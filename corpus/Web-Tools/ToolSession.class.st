@@ -1454,7 +1454,7 @@ ToolSession >> unpackagedName [
 
 { #category : #'operations - browsing' }
 ToolSession >> packageNameOf: aClass [
-	^ aClass package ifNil: [ self unpackagedName ] ifNotNil: [ :symbol | symbol asString ]
+	^ (Behavior packageOf: aClass) ifNil: [ self unpackagedName ] ifNotNil: [ :symbol | symbol asString ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1506,7 +1506,7 @@ ToolSession >> boundClassNamed: aNameOrNil [
 	| value |
 	aNameOrNil isNil ifTrue: [ ^ nil ].
 	value := Smalltalk at: aNameOrNil asSymbol ifAbsent: [ nil ].
-	^ (value notNil and: [ value isClass ]) ifTrue: [ value ] ifFalse: [ nil ]
+	^ (value notNil and: [ (Behavior isClass: value) ]) ifTrue: [ value ] ifFalse: [ nil ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1546,7 +1546,7 @@ ToolSession >> packages [
 	registry do: [ :key | counts at: key put: 0 ].
 	bound := IdentitySet new.
 	self linkedClasses do: [ :class | | package key |
-		package := class package.
+		package := Behavior packageOf: class.
 		key := package isNil ifTrue: [ unpackaged ] ifFalse: [ package ].
 		counts at: key put: ((counts includesKey: key) ifTrue: [ (counts at: key) + 1 ] ifFalse: [ 1 ]).
 		((registry includes: key) or: [ (bound includes: key) or: [ self isRetiredClass: class ] ]) ifFalse: [ bound add: key ] ].
@@ -1564,7 +1564,7 @@ ToolSession >> classes: args id: id [
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.classes needs a package string' ].
 	symbol := self packageSymbolOf: package.
 	all := self linkedClasses.
-	classes := all select: [ :class | class package == symbol ].
+	classes := all select: [ :class | (Behavior packageOf: class) == symbol ].
 	(self isListedPackage: package classes: classes) ifFalse: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package ].
 	names := self namesLinkedMoreThanOnceAmong: all.
 	entries := classes collect: [ :class | self classEntry: class duplicated: (names includes: (Behavior nameOf: class)) ].
@@ -1614,7 +1614,7 @@ ToolSession >> classSummary: aClass [
 		at: 'name' put: (Behavior nameOf: aClass) asString;
 		at: 'superclass' put: (aClass superclass ifNil: [ nil ] ifNotNil: [ :superclass | (Behavior nameOf: superclass) asString ]);
 		at: 'kind' put: (self kindOf: aClass);
-		at: 'category' put: (aClass category ifNil: [ nil ] ifNotNil: [ :category | category asString ]);
+		at: 'category' put: ((Behavior categoryOf: aClass) ifNil: [ nil ] ifNotNil: [ :category | category asString ]);
 		yourself
 ]
 
@@ -1638,10 +1638,10 @@ ToolSession >> describeClass: aClass [
 	result := self classSummary: aClass.
 	result
 		at: 'package' put: (self packageNameOf: aClass);
-		at: 'comment' put: aClass comment;
+		at: 'comment' put: (Behavior commentOf: aClass);
 		at: 'instanceVariableNames' put: (aClass instanceVariableNames collect: [ :each | each asString ]);
 		at: 'classVariableNames' put: (aClass classVariableNames collect: [ :each | each asString ]);
-		at: 'classInstanceVariableNames' put: (aClass class instanceVariableNames collect: [ :each | each asString ]);
+		at: 'classInstanceVariableNames' put: ((Behavior classOf: aClass) instanceVariableNames collect: [ :each | each asString ]);
 		at: 'definition' put: (self definitionOf: aClass);
 		at: 'retired' put: (self isRetiredClass: aClass);
 		at: 'version' put: (self versionOf: aClass).
@@ -1705,14 +1705,14 @@ ToolSession >> definitionOf: aClass extras: aDictionaryOrNil [
 	(aClass isValueClass not and: [ type notNil ]) ifTrue: [ out nextPut: $,; lf; tab; nextPutAll: '#type : #'; nextPutAll: type asString ].
 	aClass isValueClass ifFalse: [ self listKey: '#instVars' values: aClass instanceVariableNames quoted: true on: out ].
 	self listKey: '#classVars' values: (self classSideEntriesOf: aClass names: aClass classVariableNames) quoted: true on: out.
-	self listKey: '#classInstVars' values: (self classSideEntriesOf: aClass names: aClass class instanceVariableNames) quoted: true on: out.
+	self listKey: '#classInstVars' values: (self classSideEntriesOf: aClass names: (Behavior classOf: aClass) instanceVariableNames) quoted: true on: out.
 	aClass isValueClass ifTrue: [ self valueKeysOf: aClass on: out ].
 	(aClass isValueClass and: [ type notNil ]) ifTrue: [ out nextPut: $,; lf; tab; nextPutAll: '#type : #'; nextPutAll: type asString ].
 	(ExceptionEscapeSchema for: aClass) ifNotNil: [ :schema | self schemaKeysOf: schema on: out ].
 	(ExportProjection for: aClass) ifNotNil: [ :projection | projection kernel isNil ifTrue: [ self projectionKeysOf: projection on: out ] ].
 	(aDictionaryOrNil isNil ifTrue: [ nil ] ifFalse: [ aDictionaryOrNil at: 'exportDescriber' ifAbsent: [ nil ] ])
 		ifNotNil: [ :describer | out nextPut: $,; lf; tab; nextPutAll: '#exportDescriber : #'; nextPutAll: describer asString ].
-	aClass category ifNotNil: [ :category |
+	(Behavior categoryOf: aClass) ifNotNil: [ :category |
 		out nextPut: $,; lf; tab; nextPutAll: '#category : '; nextPutAll: category asString printString ].
 	out lf; nextPutAll: '}'.
 	^ out contents
@@ -1758,7 +1758,7 @@ ToolSession >> declaredRulesOf: aClass [
 	"name -> rule text of every class-side binding the class's generated class-side initializeDeclaredBindings binds (ADR-021 F.1; mt_boot::plan::declared_bindings_source): `N := ProcessLocal fresh: [ ... ] asSafeCallable` and `N := WriteOnce rule: [ ... ] asSafeCallable` give the block, `N := ProcessLocal default: value` and `N := DynamicBinding default: value` the value — the header's rule as written, a default of nil none (local N and local N := nil bind the same facility). Empty for a class without the method or its source."
 	| rules method node |
 	rules := Dictionary new.
-	method := aClass class compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ].
+	method := (Behavior classOf: aClass) compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ].
 	(method isNil or: [ method sourceCode isNil ]) ifTrue: [ ^ rules ].
 	node := [ Parser parseMethod: method sourceCode ] on: Error do: [ :error | error return: nil ].
 	node isNil ifTrue: [ ^ rules ].
@@ -1862,7 +1862,7 @@ ToolSession >> behaviorFor: args id: id [
 	class isNil ifTrue: [
 		self replyError: id tag: 'notFound' text: 'no class named ', name.
 		^ nil ].
-	^ side = 'class' ifTrue: [ class class ] ifFalse: [ class ]
+	^ side = 'class' ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1871,10 +1871,10 @@ ToolSession >> editableBehaviorFor: args id: id [
 	| behavior |
 	behavior := self behaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ nil ].
-	(self isRetiredClass: behavior instanceSide) ifFalse: [ ^ behavior ].
+	(self isRetiredClass: (Behavior instanceSideOf: behavior)) ifFalse: [ ^ behavior ].
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'refused';
-		at: 'text' put: (Behavior nameOf: behavior instanceSide) asString, ' version ', (self versionOf: behavior instanceSide) printString, ' is retired — its name no longer finds it: a new version took it, or it was removed (ADR-021 C.5, section 28.6.6) —, so its methods are read-only: the browser edits the class bound to a name';
+		at: 'text' put: (Behavior nameOf: (Behavior instanceSideOf: behavior)) asString, ' version ', (self versionOf: (Behavior instanceSideOf: behavior)) printString, ' is retired — its name no longer finds it: a new version took it, or it was removed (ADR-021 C.5, section 28.6.6) —, so its methods are read-only: the browser edits the class bound to a name';
 		at: 'reason' put: nil;
 		at: 'properties' put: #('retired');
 		yourself).
@@ -1909,7 +1909,7 @@ ToolSession >> source: args id: id [
 		at: 'pragmas' put: (method pragmas collect: [ :each | self describePragma: each ]);
 		at: 'epoch' put: epoch;
 		at: 'generated' put: (self isGeneratedMethod: method);
-		at: 'retired' put: (self isRetiredClass: behavior instanceSide);
+		at: 'retired' put: (self isRetiredClass: (Behavior instanceSideOf: behavior));
 		yourself)
 ]
 
@@ -1969,7 +1969,7 @@ ToolSession >> methodRowOf: anEntry selector: aSymbol [
 	side := anEntry at: 2.
 	selector := anEntry size >= 3 ifTrue: [ anEntry at: 3 ] ifFalse: [ aSymbol ].
 	class := self boundClassNamed: name.
-	behavior := class isNil ifTrue: [ nil ] ifFalse: [ side == #class ifTrue: [ class class ] ifFalse: [ class ] ].
+	behavior := class isNil ifTrue: [ nil ] ifFalse: [ side == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ] ].
 	method := behavior isNil ifTrue: [ nil ] ifFalse: [ behavior compiledMethodAt: selector ifAbsent: [ nil ] ].
 	^ Dictionary new
 		at: 'class' put: name asString;
@@ -2084,14 +2084,14 @@ ToolSession >> collectReferencesTo: aSymbol binding: aBindingOrNil into: bound r
 	self linkedClasses do: [ :class |
 		(self isRetiredClass: class) ifFalse: [
 			self methodsOf: class side: #instance referringTo: aSymbol binding: aBindingOrNil into: bound retired: retired.
-			self methodsOf: class class side: #class referringTo: aSymbol binding: aBindingOrNil into: bound retired: retired ] ]
+			self methodsOf: (Behavior classOf: class) side: #class referringTo: aSymbol binding: aBindingOrNil into: bound retired: retired ] ]
 ]
 
 { #category : #'operations - references' }
 ToolSession >> methodsOf: aBehavior side: aSide referringTo: aSymbol binding: aBindingOrNil into: bound retired: retired [
 	"Add to bound the { className. side. selector } of each of aBehavior's own methods (its method dictionary's snapshot) whose literal frame or a block's holds aBindingOrNil, and to retired the { className. side. selector. class } of each that holds a retired binding of aSymbol instead."
 	| name |
-	name := (Behavior nameOf: aBehavior instanceSide) asSymbol.
+	name := (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol.
 	aBehavior methodDictionary keysAndValuesDo: [ :selector :method |
 		(self referenceIn: method to: aBindingOrNil retired: aSymbol) ifNotNil: [ :found |
 			found == #bound
@@ -2122,7 +2122,7 @@ ToolSession >> isRetiredBinding: anObject of: aSymbol current: aBindingOrNil [
 		and: [ anObject size >= 2
 		and: [ (anObject at: 1) == aSymbol
 		and: [ anObject ~~ aBindingOrNil
-		and: [ (anObject at: 2) isClass
+		and: [ (Behavior isClass: (anObject at: 2))
 		and: [ (Behavior nameOf: (anObject at: 2)) == aSymbol ] ] ] ] ]
 ]
 
@@ -3104,7 +3104,7 @@ ToolSession >> save: args id: id [
 		selector := [ (Parser parseMethod: source) selector ] on: Error do: [ :error | error return: nil ].
 		selector ifNotNil: [ self kernelRefusalOfMethod: selector in: behavior category: (self categorySymbol: category) application: application ] ])
 			ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { Behavior nameOf: behavior } ].
-	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
+	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: (Behavior instanceSideOf: behavior) ].
 	outcome := [ self applyExpectingAbsent: absent change: (MethodSave behavior: behavior source: source category: (self categorySymbol: category) epoch: epoch) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
@@ -3198,7 +3198,7 @@ ToolSession >> testClassesFor: aPackageOrNil class: aClassNameOrNil kernel: aBoo
 		(class notNil and: [ (class inheritsFrom: TestCase) and: [ class isAbstract not ] ]) ifFalse: [
 			self replyError: id tag: 'notFound' text: 'no test class ', aClassNameOrNil, ' is bound in this image: name a concrete subclass of TestCase'.
 			^ nil ].
-		(aPackageOrNil notNil and: [ (class package ifNil: [ '' ]) asString ~= aPackageOrNil ]) ifTrue: [
+		(aPackageOrNil notNil and: [ ((Behavior packageOf: class) ifNil: [ '' ]) asString ~= aPackageOrNil ]) ifTrue: [
 			self replyError: id tag: 'notFound' text: 'the test class ', aClassNameOrNil, ' is not in the package ', aPackageOrNil.
 			^ nil ].
 		^ Array with: class ].
@@ -3348,7 +3348,7 @@ ToolSession >> extensionPackageOf: aCategoryOrNil [
 { #category : #'operations - project' }
 ToolSession >> packageOfMethodIn: aBehavior category: aCategoryOrNil [
 	"The package a method of aBehavior filed under aCategoryOrNil belongs to, the package whose file holds it: the one its extension category names (*Package, Tonel's convention), else its class's (ADR-035 B.5: a method belongs to the kernel unless it is filed under an extension category of an application package)."
-	^ (self extensionPackageOf: aCategoryOrNil) ifNil: [ aBehavior instanceSide package ]
+	^ (self extensionPackageOf: aCategoryOrNil) ifNil: [ (Behavior packageOf: aBehavior) ]
 ]
 
 { #category : #'operations - project' }
@@ -3362,8 +3362,8 @@ ToolSession >> kernelRefusalOfMethod: aSelector in: aBehavior category: aCategor
 			^ (Behavior nameOf: aBehavior) asString, ' >> ', aSelector asString, ' is a method of the kernel''s package ', owner asString, ': under a project it is never saved over, under any category, since an override would change the kernel for every process of the image and the next build would refuse the method two files define (ADR-035 B.5; D119 question 4). Define a method of a selector of your own instead, under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), ')' ] ].
 	target := self packageOfMethodIn: aBehavior category: aCategoryOrNil.
 	(self isKernelPackage: target among: someApplicationPackages) ifTrue: [
-		^ 'a method filed under ', (aCategoryOrNil ifNil: [ 'no category' ] ifNotNil: [ :each | each asString ]), ' in ', (Behavior nameOf: aBehavior) asString, ' would belong to the kernel''s package ', target asString, ', whose files a project never writes (ADR-035 B.5): file it under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), '), which writes it to that package''s ', (Behavior nameOf: aBehavior instanceSide) asString, '.extension.st' ].
-	(existing isNil and: [ self isKernelPackage: aBehavior instanceSide package among: someApplicationPackages ]) ifTrue: [
+		^ 'a method filed under ', (aCategoryOrNil ifNil: [ 'no category' ] ifNotNil: [ :each | each asString ]), ' in ', (Behavior nameOf: aBehavior) asString, ' would belong to the kernel''s package ', target asString, ', whose files a project never writes (ADR-035 B.5): file it under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), '), which writes it to that package''s ', (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asString, '.extension.st' ].
+	(existing isNil and: [ self isKernelPackage: (Behavior packageOf: aBehavior) among: someApplicationPackages ]) ifTrue: [
 		(aBehavior superclass ifNotNil: [ :superclass | superclass lookupSelector: aSelector ]) ifNotNil: [ :inherited | | owner |
 			owner := self packageOfMethodIn: inherited methodClass category: inherited category.
 			(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
@@ -3420,7 +3420,7 @@ ToolSession >> methodWarningsFor: aSource in: aBehavior [
 ToolSession >> isSaveOfGeneratedMethod: aSource in: aBehavior [
 	"Whether a save of aSource into aBehavior would replace the class side's generated initializeDeclaredBindings (isGeneratedMethod:): aBehavior a metaclass whose method of that selector the class header generated, and aSource the unary method of that selector (its pattern is the selector alone)."
 	| text rest |
-	aBehavior isMeta ifFalse: [ ^ false ].
+	(Behavior isMeta: aBehavior) ifFalse: [ ^ false ].
 	((aBehavior compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ])
 		ifNil: [ false ]
 		ifNotNil: [ :method | self isGeneratedMethod: method ]) ifFalse: [ ^ false ].
@@ -3456,12 +3456,12 @@ ToolSession >> removeMethod: args id: id [
 	behavior isNil ifTrue: [ ^ self ].
 	selector := self stringArgument: 'selector' of: args.
 	selector isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeMethod needs a selector string' ].
-	(behavior isMeta and: [ selector = 'initializeDeclaredBindings' and: [
+	((Behavior isMeta: behavior) and: [ selector = 'initializeDeclaredBindings' and: [
 		(behavior compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ]) ifNil: [ false ] ifNotNil: [ :method | self isGeneratedMethod: method ] ] ])
 		ifTrue: [ ^ self refusedDerived: id ].
 	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfRemoving: { selector } from: behavior application: application ])
 		ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { selector } ].
-	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
+	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: (Behavior instanceSideOf: behavior) ].
 	outcome := [ self applyCodeChange: (MethodRemoval behavior: behavior selector: selector asSymbol) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: selector asSymbol ].
@@ -3491,7 +3491,7 @@ ToolSession >> removeProtocol: args id: id [
 			at: 'text' put: 'the protocol ', protocol, ' of ', (Behavior nameOf: behavior) asString, ' holds other methods than those confirmed (another change came between): nothing was removed — ask again';
 			at: 'selectors' put: (selectors collect: [ :each | each asString ]) asArray;
 			yourself) ].
-	(behavior isMeta and: [ (selectors includes: #initializeDeclaredBindings) and: [ self isGeneratedMethod: (behavior compiledMethodAt: #initializeDeclaredBindings) ] ])
+	((Behavior isMeta: behavior) and: [ (selectors includes: #initializeDeclaredBindings) and: [ self isGeneratedMethod: (behavior compiledMethodAt: #initializeDeclaredBindings) ] ])
 		ifTrue: [ ^ self replyError: id details: (Dictionary new
 			at: 'tag' put: 'refused';
 			at: 'text' put: 'the protocol ', protocol, ' holds initializeDeclaredBindings, generated from the class header (ADR-021 F.1): it is derived, never removed, so nothing was removed — remove the other methods one by one, or change the class-side declarations of the header';
@@ -3500,7 +3500,7 @@ ToolSession >> removeProtocol: args id: id [
 			yourself) ].
 	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfRemoving: selectors from: behavior application: application ])
 		ifNotNil: [ :text | ^ self replyRefusedKernel: id text: text properties: { protocol } ].
-	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
+	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: (Behavior instanceSideOf: behavior) ].
 	removed := OrderedCollection new.
 	outcomes := OrderedCollection new.
 	epoch := nil.
@@ -3578,8 +3578,8 @@ ToolSession >> writeSourcesOf: aSelector in: aBehavior categories: someCategorie
 		askSourcesWriter: #syncMethod:side:className:categories:
 		with: {
 			aSelector.
-			aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ].
-			(Behavior nameOf: aBehavior instanceSide) asString.
+			(Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ].
+			(Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asString.
 			someCategories }
 		into: aResult
 ]
@@ -3791,12 +3791,12 @@ ToolSession >> defineClass: args id: id [
 	(self applicationPackages ifNotNil: [ :application |
 		(bound notNil and: [ newVersion not ])
 			ifTrue: [
-				(self kernelRefusalOfPackage: bound package change: 'changing the header of ', (Behavior nameOf: bound) asString application: application)
+				(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'changing the header of ', (Behavior nameOf: bound) asString application: application)
 					ifNil: [ self kernelRefusalOfPackage: ((definition extraAt: #package) ifNil: [ package ]) change: 'moving ', (Behavior nameOf: bound) asString application: application ] ]
 			ifFalse: [
 				((bound isNil and: [ Smalltalk includesKey: definition name asSymbol ])
 					ifTrue: [ 'defining the class ', definition name asString, ' would rebind the global ', definition name asString, ', which the image binds already: an application never rebinds a global of the kernel (ADR-035 B.5, B.3)' ]
-					ifFalse: [ bound isNil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: bound package change: 'a new version of ', (Behavior nameOf: bound) asString application: application ] ])
+					ifFalse: [ bound isNil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'a new version of ', (Behavior nameOf: bound) asString application: application ] ])
 					ifNil: [
 						(self kernelRefusalOfPackage: package change: 'defining ', definition name asString application: application)
 							ifNil: [ self kernelRefusalOfPackage: (definition extraAt: #package) change: 'defining ', definition name asString application: application ] ] ] ])
@@ -3807,7 +3807,7 @@ ToolSession >> defineClass: args id: id [
 			ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
 				self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ] ] ].
 	categories := (sourcesWriter isNil or: [ bound isNil ]) ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: bound ].
-	oldPackage := bound isNil ifTrue: [ nil ] ifFalse: [ bound package ].
+	oldPackage := bound isNil ifTrue: [ nil ] ifFalse: [ (Behavior packageOf: bound) ].
 	outcome := [ base isNil
 		ifTrue: [ self applyExpectingAbsent: absent change: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods) ]
 		ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
@@ -3833,7 +3833,7 @@ ToolSession >> addClassWarningsOf: aCodeChangeResult into: aResult [
 	class := self boundClassNamed: name.
 	class isNil ifTrue: [ ^ self ].
 	warnings := OrderedCollection new.
-	(class class includesSelector: #name) ifTrue: [ warnings add: (self nameWarningFor: class) ].
+	((Behavior classOf: class) includesSelector: #name) ifTrue: [ warnings add: (self nameWarningFor: class) ].
 	(self linkedClasses anySatisfy: [ :each | each ~~ class and: [ (Behavior nameOf: each) == name ] ]) ifTrue: [
 		count := self retiredReferenceCountOf: name.
 		count > 0 ifTrue: [ warnings add: (self retiredReferencesText: count of: name bound: true) ] ].
@@ -3851,8 +3851,8 @@ ToolSession >> nameWarningFor: aClass [
 { #category : #'operations - class editing' }
 ToolSession >> nameWarningsOf: aSelector in: aBehavior [
 	"The warnings of a method saved as aSelector into aBehavior that concern the class's name (slice WS-K43): a class-side name, nameWarningFor:'s."
-	^ (aBehavior isMeta and: [ aSelector == #name ])
-		ifTrue: [ { self nameWarningFor: aBehavior instanceSide } ]
+	^ ((Behavior isMeta: aBehavior) and: [ aSelector == #name ])
+		ifTrue: [ { self nameWarningFor: (Behavior instanceSideOf: aBehavior) } ]
 		ifFalse: [ #() ]
 ]
 
@@ -3866,7 +3866,7 @@ ToolSession >> updateClass: aClass header: aString definition: aDefinition packa
 	(aPackageName = (self packageNameOf: aClass) or: [ headerPackage notNil and: [ headerPackage asString = aPackageName ] ]) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'a header change of ', (Behavior nameOf: aClass), ' (code.defineClass without newVersion) keeps the class in its package ', (self packageNameOf: aClass), ' unless its header names another with #package: package names the class''s package or the header''s' ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: aClass ].
-	oldPackage := aClass package.
+	oldPackage := Behavior packageOf: aClass.
 	outcome := [ self applyCodeChange: (ClassUpdate className: (Behavior nameOf: aClass) asSymbol definition: aString comment: aCommentOrNil) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
@@ -3933,7 +3933,7 @@ ToolSession >> removeClass: args id: id [
 	name := self stringArgument: 'name' of: args.
 	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeClass needs a name string' ].
 	(self applicationPackages ifNotNil: [ :application |
-		(self boundClassNamed: name) ifNotNil: [ :class | self kernelRefusalOfPackage: class package change: 'removing ', name application: application ] ])
+		(self boundClassNamed: name) ifNotNil: [ :class | self kernelRefusalOfPackage: (Behavior packageOf: class) change: 'removing ', name application: application ] ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { name } ].
 	outcome := [ self applyCodeChange: (ClassRemoval className: name) ]
 		on: Error
@@ -4197,10 +4197,10 @@ ToolSession >> tonelOfClass: aClass extras: aDictionaryOrNil [
 	"The Tonel text of aClass in the corpus's file form (ADR-004; mt-syntax's reader): the class comment in double quotes (quotes doubled), the header as definitionOf:extras: renders it, then every method that is the class's own — a method filed under a *Package category is an extension of that package and belongs to its <Class>.extension.st, tonelOfExtensionsOf:inPackage: —, the class side first, each side sorted by selector, in tonelOfMethod:of:'s form, the class side's generated initializeDeclaredBindings left out (ownMethodsOf:). The header carries #type from the image's instance shape and, through aDictionaryOrNil — the class's file's, under --sources-dir —, #variable and #exportDescriber, which the image cannot answer (slice WS-E8.4); the class-side declarations carry their forms and rules since slice WS-B6.3."
 	| out |
 	out := StringBuilder new.
-	aClass comment ifNotNil: [ :comment |
+	(Behavior commentOf: aClass) ifNotNil: [ :comment |
 		comment isEmpty ifFalse: [ out nextPut: $"; nextPutAll: (self doubledQuotes: comment); nextPut: $"; lf ] ].
 	out nextPutAll: (self definitionOf: aClass extras: aDictionaryOrNil); lf.
-	(self ownMethodsOf: aClass class) do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: aClass class) ].
+	(self ownMethodsOf: (Behavior classOf: aClass)) do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: (Behavior classOf: aClass)) ].
 	(self ownMethodsOf: aClass) do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: aClass) ].
 	^ out contents
 ]
@@ -4216,7 +4216,7 @@ ToolSession >> ownMethodsOf: aBehavior [
 ToolSession >> isGeneratedMethod: aMethod [
 	"Whether aMethod is a class side's initializeDeclaredBindings generated from the class header (ADR-021 F.1; mt_boot::plan::declared_bindings_source): its source begins with the selector and the comment the boot and classDefine generate."
 	| source |
-	(aMethod selector == #initializeDeclaredBindings and: [ aMethod methodClass isMeta ]) ifFalse: [ ^ false ].
+	(aMethod selector == #initializeDeclaredBindings and: [ (Behavior isMeta: aMethod methodClass) ]) ifFalse: [ ^ false ].
 	source := aMethod sourceCode.
 	^ source notNil and: [ source beginsWith: 'initializeDeclaredBindings', (String with: Character lf), (String with: Character tab), '"Generated from the class header' ]
 ]
@@ -4226,7 +4226,7 @@ ToolSession >> extensionCategoriesOf: aClass [
 	"The extension categories (*Package, *Package-protocol) of aClass's methods of both sides, a read-only Array of Strings: what a save's sources writer needs to know the extension files the class had before the change."
 	| categories |
 	categories := Set new.
-	{ aClass. aClass class } do: [ :behavior |
+	{ aClass. (Behavior classOf: aClass) } do: [ :behavior |
 		behavior selectors do: [ :selector | | category |
 			category := (behavior compiledMethodAt: selector) category.
 			(self isExtensionCategory: category) ifTrue: [ categories add: category asString ] ] ].
@@ -4268,7 +4268,7 @@ ToolSession >> extensionFilesOfPackage: aPackageName [
 ToolSession >> tonelOfExtensionsOf: aClass inPackage: aPackageName [
 	"The Extension file text of aClass's methods of both sides filed under *aPackageName (the class side first, each side sorted by selector), or nil when it has none."
 	| methods out |
-	methods := (self extensionMethodsOf: aClass class forPackage: aPackageName), (self extensionMethodsOf: aClass forPackage: aPackageName).
+	methods := (self extensionMethodsOf: (Behavior classOf: aClass) forPackage: aPackageName), (self extensionMethodsOf: aClass forPackage: aPackageName).
 	methods isEmpty ifTrue: [ ^ nil ].
 	out := StringBuilder new.
 	out nextPutAll: 'Extension { #name : #'; nextPutAll: (Behavior nameOf: aClass) asString; nextPutAll: ' }'; lf.
@@ -4291,8 +4291,8 @@ ToolSession >> tonelOfMethod: aMethod of: aBehavior [
 	body := split at: 2.
 	out := StringBuilder new.
 	out nextPutAll: '{ #category : '; nextPutAll: (self categoryLiteralOf: aMethod); nextPutAll: ' }'; lf.
-	out nextPutAll: (Behavior nameOf: aBehavior instanceSide) asString.
-	aBehavior isMeta ifTrue: [ out nextPutAll: ' class' ].
+	out nextPutAll: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asString.
+	(Behavior isMeta: aBehavior) ifTrue: [ out nextPutAll: ' class' ].
 	out nextPutAll: ' >> '; nextPutAll: (split at: 1); nextPutAll: ' ['; nextPutAll: body.
 	(body notEmpty and: [ body last = Character lf ]) ifFalse: [ out lf ].
 	out nextPut: $]; lf.
@@ -4462,7 +4462,7 @@ ToolSession >> isProtocolObject: anObject [
 { #category : #'operations - inspector' }
 ToolSession >> kindOfObject: anObject [
 	"inspect.object's kind (ADR-021 D.3): class for a class or a metaclass, protocol for an object of a protocol class (isProtocolObject:), value for a value (section 1), identity otherwise."
-	anObject isClass ifTrue: [ ^ 'class' ].
+	(Behavior isClass: anObject) ifTrue: [ ^ 'class' ].
 	(self isProtocolObject: anObject) ifTrue: [ ^ 'protocol' ].
 	^ anObject isValue
 		ifTrue: [ 'value' ]
@@ -4500,7 +4500,7 @@ ToolSession >> describeInspected: anObject [
 		at: 'identityHash' put: anObject identityHash;
 		at: 'hash' put: ([ anObject hash ] on: Error do: [ :e | e return: nil ]);
 		at: 'isValue' put: anObject isValue;
-		at: 'retired' put: (self isRetiredClass: class instanceSide);
+		at: 'retired' put: (self isRetiredClass: (Behavior instanceSideOf: class));
 		yourself.
 	(anObject isValue and: [ class isValueClass ]) ifTrue: [
 		class valueDescriptor ifNotNil: [ :descriptor | result at: 'descriptor' put: (self describeDescriptor: descriptor) ] ].
@@ -4658,7 +4658,7 @@ ToolSession >> replyClassExists: id name: aClassName [
 ToolSession >> class: aClass isAtBase: aBase [
 	"Whether aClass's header and comment are those of aBase, { definition, comment } as code.class answered them when the class pane loaded (slice WS-MV2; a missing comment is the empty one)."
 	^ (self definitionOf: aClass) = (aBase at: 'definition')
-		and: [ (aClass comment ifNil: [ '' ]) = ((aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ]) ]
+		and: [ ((Behavior commentOf: aClass) ifNil: [ '' ]) = ((aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ]) ]
 ]
 
 { #category : #'operations - conflicts' }
@@ -4676,7 +4676,7 @@ ToolSession >> replyClassStale: id class: aClassOrNil [
 		at: 'tag' put: 'stale';
 		at: 'text' put: (Behavior nameOf: aClassOrNil) asString, ' changed in the image since the class pane loaded it: compare the two versions — keep yours, take theirs or merge them —; nothing changed';
 		at: 'definition' put: (self definitionOf: aClassOrNil);
-		at: 'comment' put: (aClassOrNil comment ifNil: [ '' ]);
+		at: 'comment' put: ((Behavior commentOf: aClassOrNil) ifNil: [ '' ]);
 		at: 'state' put: (self classStateOf: aClassOrNil);
 		yourself)
 ]
@@ -5393,7 +5393,7 @@ ToolSession >> adoptMethod: aTarget application: someApplicationPackagesOrNil [
 	source := aTarget at: 7.
 	class isNil ifTrue: [
 		^ source isNil ifTrue: [ nil ] ifFalse: [ 'no class named ', (aTarget at: 3), ' in the image: take its class file in first' ] ].
-	behavior := (aTarget at: 4) == #class ifTrue: [ class class ] ifFalse: [ class ].
+	behavior := (aTarget at: 4) == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	selector := (aTarget at: 5) asSymbol.
 	source isNil ifTrue: [
 		(behavior compiledMethodAt: selector ifAbsent: [ nil ]) isNil ifTrue: [ ^ nil ].
@@ -5416,7 +5416,7 @@ ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPacka
 	header isNil ifTrue: [
 		bound isNil ifTrue: [ ^ nil ].
 		someApplicationPackagesOrNil ifNotNil: [ :application |
-			(self kernelRefusalOfPackage: bound package change: 'removing ', name application: application) ifNotNil: [ :text | ^ text ] ].
+			(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'removing ', name application: application) ifNotNil: [ :text | ^ text ] ].
 		^ [ self applyCodeChange: (ClassRemoval className: name) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
 	parts := SourcesWriter commentAndDefinitionOf: header.
 	bound isNil ifTrue: [
@@ -5424,6 +5424,6 @@ ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPacka
 			(self kernelRefusalOfPackage: package change: 'defining ', name application: application) ifNotNil: [ :text | ^ text ] ].
 		^ [ self applyCodeChange: (ClassSave package: package definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
 	someApplicationPackagesOrNil ifNotNil: [ :application |
-		(self kernelRefusalOfPackage: bound package change: 'changing the header of ', name application: application) ifNotNil: [ :text | ^ text ] ].
+		(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'changing the header of ', name application: application) ifNotNil: [ :text | ^ text ] ].
 	^ [ self applyCodeChange: (ClassUpdate className: name asSymbol definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ]
 ]

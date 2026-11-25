@@ -147,7 +147,7 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 		{ self categoryOf: aSystemChange method. aSystemChange previousCategory } do: [ :each |
 			(aBlock value: each) ifNotNil: [ :package | add value: (self wholePackage: package) ] ].
 		(Smalltalk at: class ifAbsent: [ nil ]) ifNotNil: [ :bound |
-			(bound isClass and: [ bound package notNil ]) ifTrue: [ add value: (self wholePackage: bound package) ] ].
+			((Behavior isClass: bound) and: [ (Behavior packageOf: bound) notNil ]) ifTrue: [ add value: (self wholePackage: (Behavior packageOf: bound)) ] ].
 		^ aspects asArray ].
 	aSystemChange isClassChange ifTrue: [
 		add value: (self definitionOf: class).
@@ -173,7 +173,7 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 CodeAspect class >> listsOfMethodsOf: someClasses do: aBlock [
 	"Evaluate aBlock with the query lists the methods of someClasses, either side, are in — the implementors of their selectors, the senders of what their literal frames name, the references to the classes they name —: what a class's definition, new version or removal changes in those lists (the review of slice WS-MV1, m2)."
 	someClasses do: [ :each |
-		{ each. each class } do: [ :behavior |
+		{ each. (Behavior classOf: each) } do: [ :behavior |
 			behavior methodDictionary keysAndValuesDo: [ :selector :method |
 				aBlock value: (self implementorsOf: selector).
 				(self selectorsNamedBy: method) do: [ :sent | aBlock value: (self sendersOf: sent) ].
@@ -204,7 +204,7 @@ CodeAspect class >> classesReferredToBy: aCompiledCode [
 	self literalsOf: aCompiledCode do: [ :each |
 		((each isKindOf: Array) and: [ each size >= 2 and: [ (each at: 1) isKindOf: Symbol ] ]) ifTrue: [ | name |
 			name := each at: 1.
-			((found includes: name) not and: [ (each at: 2) isClass and: [ (Behavior nameOf: (each at: 2)) asSymbol == name and: [ (Smalltalk includesKey: name) not or: [ (Smalltalk bindingAt: name) == each ] ] ] ])
+			((found includes: name) not and: [ (Behavior isClass: (each at: 2)) and: [ (Behavior nameOf: (each at: 2)) asSymbol == name and: [ (Smalltalk includesKey: name) not or: [ (Smalltalk bindingAt: name) == each ] ] ] ])
 				ifTrue: [ found add: name ] ] ].
 	^ found
 ]

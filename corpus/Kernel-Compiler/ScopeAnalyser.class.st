@@ -120,7 +120,7 @@ ScopeAnalyser class >> formOf: aSymbol in: declarations [
 { #category : #policies }
 ScopeAnalyser class >> temporariesPolicyOf: aBehavior [
 	"The #temporaries policy of the package the class was loaded from (ADR-012 §6)."
-	^ self temporariesPolicyOfPackage: aBehavior instanceSide package
+	^ self temporariesPolicyOfPackage: (Behavior packageOf: aBehavior)
 ]
 
 { #category : #policies }
@@ -147,8 +147,8 @@ ScopeAnalyser >> setBehavior: aBehavior [
 	record."
 	| instanceSide chain names forms |
 	behavior := aBehavior.
-	isMeta := aBehavior isMeta.
-	instanceSide := aBehavior instanceSide.
+	isMeta := Behavior isMeta: aBehavior.
+	instanceSide := Behavior instanceSideOf: aBehavior.
 	className := (Behavior nameOf: instanceSide) asSymbol.
 	chain := aBehavior withAllSuperclasses.
 	names := OrderedCollection new.
@@ -166,7 +166,7 @@ ScopeAnalyser >> setBehavior: aBehavior [
 			classVariables add: (BindingReference classVariable: name asSymbol of: (Behavior nameOf: each) asSymbol).
 			forms add: (self class formOf: name asSymbol in: declarations) ].
 		isMeta ifTrue: [
-			each class instanceVariableNames do: [ :name |
+			(Behavior classOf: each) instanceVariableNames do: [ :name |
 				| form |
 				form := self class formOf: name asSymbol in: declarations.
 				(self class facilityForms includes: form) ifTrue: [ slotForms at: name asSymbol put: form ] ] ] ].
@@ -183,7 +183,7 @@ ScopeAnalyser >> setDefinition: aDefinition superclass: aSuperclass meta: aBoole
 	behavior := nil.
 	isMeta := aBoolean.
 	className := aDefinition name asSymbol.
-	chain := aBoolean ifTrue: [ aSuperclass class withAllSuperclasses ] ifFalse: [ aSuperclass withAllSuperclasses ].
+	chain := aBoolean ifTrue: [ (Behavior classOf: aSuperclass) withAllSuperclasses ] ifFalse: [ aSuperclass withAllSuperclasses ].
 	names := OrderedCollection new.
 	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: (Behavior nameOf: each) asSymbol ] ])
 		ifTrue: [ names addAll: self class classObjectSlotNames ].
@@ -207,7 +207,7 @@ ScopeAnalyser >> setDefinition: aDefinition superclass: aSuperclass meta: aBoole
 			classVariables add: (BindingReference classVariable: name asSymbol of: (Behavior nameOf: each) asSymbol).
 			forms add: (self class formOf: name asSymbol in: declarations) ].
 		isMeta ifTrue: [
-			each class instanceVariableNames do: [ :name |
+			(Behavior classOf: each) instanceVariableNames do: [ :name |
 				| form |
 				form := self class formOf: name asSymbol in: declarations.
 				(self class facilityForms includes: form) ifTrue: [ slotForms at: name asSymbol put: form ] ] ] ].

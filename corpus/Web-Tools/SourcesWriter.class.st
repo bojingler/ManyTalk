@@ -133,8 +133,8 @@ SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 	"What the class's file declares and the image cannot answer, for code.export under --sources-dir (ToolSession >> headerExtrasOf:): a read-only { type. exportDescriber } of its header — Symbols or nil (headerExtrasOf:) —, both nil without a readable file."
 	| class bytes headerEnd extras |
 	class := Smalltalk classNamed: aClassName asSymbol.
-	(class isNil or: [ class package isNil ]) ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
-	bytes := self read: class package asString, '/', (Behavior nameOf: class) asString, '.class.st'.
+	(class isNil or: [ (Behavior packageOf: class) isNil ]) ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
+	bytes := self read: (Behavior packageOf: class) asString, '/', (Behavior nameOf: class) asString, '.class.st'.
 	bytes isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
 	headerEnd := self headerEndOf: bytes.
 	headerEnd isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
@@ -173,7 +173,7 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 	class := Smalltalk classNamed: aClassName asSymbol.
 	class isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file was written: no class named ', aClassName asString } ].
 	known := PackageManager packageNames.
-	own := class package.
+	own := Behavior packageOf: class.
 	(own notNil and: [ known includes: own ])
 		ifTrue: [
 			"Under a project a kernel class's own file is never written (ADR-035 B.5): the session refused every change of it, so only an extension of the application's brought me here."
@@ -287,7 +287,7 @@ SourcesWriter >> headerOf: aClass replacing: aHeaderString [
 	"The comment and class header of aClass rendered from the image (ToolSession >> definitionOf:extras:), with the #type and #exportDescriber of aHeaderString — the header the file had — where the image cannot answer them: #variable, which no reflection tells from #normal, and the export describer, which the image does not keep (ADR-016 section 4)."
 	| out |
 	out := StringBuilder new.
-	aClass comment ifNotNil: [ :comment |
+	(Behavior commentOf: aClass) ifNotNil: [ :comment |
 		comment isEmpty ifFalse: [ out nextPut: $"; nextPutAll: (renderer doubledQuotes: comment); nextPut: $"; lf ] ].
 	out nextPutAll: (renderer definitionOf: aClass extras: (self headerExtrasOf: aHeaderString)).
 	^ out contents
@@ -325,14 +325,14 @@ SourcesWriter >> tonelOfPackage: aPackage [
 { #category : #methods }
 SourcesWriter >> methodsOf: aClass kind: aKind package: aPackageName [
 	"The image's methods that belong to the file: for the class file aClass's own methods of both sides, the class side first, the generated initializeDeclaredBindings left out (ToolSession >> ownMethodsOf:); for an extension file the methods of both sides filed under *aPackageName."
-	aKind == #class ifTrue: [ ^ (renderer ownMethodsOf: aClass class), (renderer ownMethodsOf: aClass) ].
-	^ (renderer extensionMethodsOf: aClass class forPackage: aPackageName), (renderer extensionMethodsOf: aClass forPackage: aPackageName)
+	aKind == #class ifTrue: [ ^ (renderer ownMethodsOf: (Behavior classOf: aClass)), (renderer ownMethodsOf: aClass) ].
+	^ (renderer extensionMethodsOf: (Behavior classOf: aClass) forPackage: aPackageName), (renderer extensionMethodsOf: aClass forPackage: aPackageName)
 ]
 
 { #category : #methods }
 SourcesWriter >> keyOf: aMethod [
 	"{ side. selector } of a method: #class for a metaclass's, #instance otherwise."
-	^ { aMethod methodClass isMeta ifTrue: [ #class ] ifFalse: [ #instance ]. aMethod selector }
+	^ { (Behavior isMeta: aMethod methodClass) ifTrue: [ #class ] ifFalse: [ #instance ]. aMethod selector }
 ]
 
 { #category : #methods }

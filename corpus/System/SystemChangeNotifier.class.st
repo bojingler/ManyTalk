@@ -230,8 +230,8 @@ SystemChangeNotifier class >> conflictOfEvaluationIn: aBehavior selector: aSymbo
 	Transaction isActive ifTrue: [ ^ nil ].
 	ChangeJournal isWorkspaceEvaluation ifFalse: [ ^ nil ].
 	session := self sessionOfEvaluation.
-	side := aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ].
-	className := Behavior nameOf: aBehavior instanceSide.
+	side := (Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ].
+	className := Behavior nameOf: (Behavior instanceSideOf: aBehavior).
 	last := self lastWriterOf: className side: side selector: aSymbol.
 	(last isNil and: [ self isImageMethod: className side: side selector: aSymbol ]) ifTrue: [
 		^ className asString, (side == #class ifTrue: [ ' class' ] ifFalse: [ '' ]), ' >> ', aSymbol asString, ' is the image''s own code, as the build loaded it: an evaluation does not replace or remove it (the administrator''s decision D143). Read it (method_source) and save it with save_method on that base, which asks the user' ].
@@ -670,11 +670,11 @@ SystemChangeNotifier >> isImageMethod: aClassName side: aSide selector: aSelecto
 	(methodWriters includesKey: { aClassName. aSide. aSelector }) ifTrue: [ ^ false ].
 	(methodWriters includesKey: { aClassName. nil. nil }) ifTrue: [ ^ false ].
 	class := Smalltalk at: aClassName ifAbsent: [ nil ].
-	(class notNil and: [ class isClass ]) ifFalse: [ ^ false ].
-	behavior := aSide == #class ifTrue: [ class class ] ifFalse: [ class ].
+	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ false ].
+	behavior := aSide == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	method := behavior compiledMethodAt: aSelector ifAbsent: [ nil ].
 	method isNil ifTrue: [ ^ false ].
-	^ self isImagePackage: ((registry packageOfCategory: method category) ifNil: [ class package ])
+	^ self isImagePackage: ((registry packageOfCategory: method category) ifNil: [ (Behavior packageOf: class) ])
 ]
 
 { #category : #'image code' }
@@ -684,8 +684,8 @@ SystemChangeNotifier >> isImageName: aName [
 	(methodWriters includesKey: { aName. nil. nil }) ifTrue: [ ^ false ].
 	(Smalltalk includesKey: aName) ifFalse: [ ^ false ].
 	bound := Smalltalk at: aName.
-	bound isClass ifFalse: [ ^ true ].
-	^ self isImagePackage: bound package
+	(Behavior isClass: bound) ifFalse: [ ^ true ].
+	^ self isImagePackage: (Behavior packageOf: bound)
 ]
 
 { #category : #querying }

@@ -26,8 +26,8 @@ MethodRemoval class >> className: aName side: aSide selector: aSelector [
 MethodRemoval class >> behavior: aBehavior selector: aSelector [
 	"The removal of aSelector from aBehavior, a class or a metaclass."
 	^ self
-		className: (Behavior nameOf: aBehavior instanceSide)
-		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
+		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior))
+		side: ((Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ])
 		selector: aSelector
 ]
 

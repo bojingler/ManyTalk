@@ -118,7 +118,7 @@ SystemChange class >> kind: aKind ofClass: aClass named: aSymbol replacing: anOl
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: nil
 		replacing: nil
-		package: aClass package
+		package: (Behavior packageOf: aClass)
 		since: anEpochOrNil
 		advances: anInteger.
 	(#(#classDeclared #classDefined #classVersioned #classRemoved) includes: aKind) ifFalse: [ ^ change ].
@@ -167,13 +167,13 @@ SystemChange class >> installed: aCompiledMethod in: aBehavior selector: aSymbol
 	"An installation (Behavior >> primAddSelector:withMethod:; slice WS-MV1): #methodChanged when it replaced aPreviousOrNil, #methodAdded otherwise, naming both methods, its class's package (the notifier refines an extension method's), the epoch before and after, one advance."
 	^ self
 		kind: (aPreviousOrNil isNil ifTrue: [ #methodAdded ] ifFalse: [ #methodChanged ])
-		className: (Behavior nameOf: aBehavior instanceSide) asSymbol
-		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
+		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol
+		side: ((Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ])
 		selector: aSymbol
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: aCompiledMethod
 		replacing: aPreviousOrNil
-		package: aBehavior instanceSide package
+		package: (Behavior packageOf: aBehavior)
 		since: anEpoch
 		advances: 1
 ]
@@ -183,13 +183,13 @@ SystemChange class >> removed: aPreviousOrNil from: aBehavior selector: aSymbol 
 	"A removal (Behavior >> primRemoveSelector:; slice WS-MV1): #methodRemoved naming the method removed, its class's package, the epoch before and after, one advance."
 	^ self
 		kind: #methodRemoved
-		className: (Behavior nameOf: aBehavior instanceSide) asSymbol
-		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
+		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol
+		side: ((Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ])
 		selector: aSymbol
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: nil
 		replacing: aPreviousOrNil
-		package: aBehavior instanceSide package
+		package: (Behavior packageOf: aBehavior)
 		since: anEpoch
 		advances: 1
 ]
@@ -249,8 +249,8 @@ SystemChange class >> kind: aKind behavior: aBehavior selector: aSelector method
 	"An installation into aBehavior under aSelector (#methodAdded or #methodChanged) naming the installed method aCompiledMethod (ADR-035 J.9: the journal takes its source from the record); the epoch is read now."
 	^ self
 		kind: aKind
-		className: (Behavior nameOf: aBehavior instanceSide) asSymbol
-		side: (aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
+		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol
+		side: ((Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ])
 		selector: aSelector
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		method: aCompiledMethod
@@ -261,8 +261,8 @@ SystemChange class >> kind: aKind behavior: aBehavior selector: aSelectorOrNil [
 	"A change of aBehavior (a class or a metaclass): a method change when aSelectorOrNil names the method, a class change otherwise; the epoch is read now."
 	^ self
 		kind: aKind
-		className: (Behavior nameOf: aBehavior instanceSide) asSymbol
-		side: (aSelectorOrNil isNil ifTrue: [ nil ] ifFalse: [ aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ] ])
+		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol
+		side: (aSelectorOrNil isNil ifTrue: [ nil ] ifFalse: [ (Behavior isMeta: aBehavior) ifTrue: [ #class ] ifFalse: [ #instance ] ])
 		selector: aSelectorOrNil
 		epoch: RuntimeDiagnostics codeModificationEpoch
 ]

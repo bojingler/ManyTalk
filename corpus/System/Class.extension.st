@@ -48,10 +48,10 @@ Class >> primBind [
 	(SystemChangeNotifier conflictOfEvaluationForName:methods:)."
 	| before bound |
 	bound := Smalltalk at: (Behavior nameOf: self) asSymbol ifAbsent: [ nil ].
-	(SystemChangeNotifier conflictOfEvaluationForName: (Behavior nameOf: self) methods: (bound notNil and: [ bound isClass ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
+	(SystemChangeNotifier conflictOfEvaluationForName: (Behavior nameOf: self) methods: (bound notNil and: [ (Behavior isClass: bound) ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	before := RuntimeDiagnostics codeModificationEpoch.
 	self privateBind.
-	(bound notNil and: [ bound isClass and: [ bound ~~ self ] ])
+	(bound notNil and: [ (Behavior isClass: bound) and: [ bound ~~ self ] ])
 		ifTrue: [ SystemChangeNotifier notify: (SystemChange kind: #classVersioned ofClass: self replacing: bound since: before advances: 1) ]
 		ifFalse: [ SystemChangeNotifier notify: (SystemChange kind: #classDefined ofClass: self replacing: nil since: before advances: 1) ]
 ]
