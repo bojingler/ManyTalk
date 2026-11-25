@@ -6569,21 +6569,18 @@ before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
   `instanceSide`, `package`, `category`, `comment` and `superclass`. Test: `ToolSessionTest >>
   testAClassSideOverrideOfItsOwnStateMisleadsNoTool`, the review's probes over eight overrides,
   without a project and under one.
-- **The known limit, a follow-up** (stated exactly since the re-check's n6). The tools read a
-  class's name, class, kind, sides, package, category and comment without a message to it; *every
-  other message the tools send a class* is still sent to it, so a class-side override of any of
-  them can mislead the tools as `name` did. Two examples the re-check confirmed: a class-side
-  `isValueClass ^ true` makes `define_class` answer `refused` while the class is bound and
-  `describe_class` then raise; a class-side `addSelector:withMethod:` makes `save_method` report
-  success while nothing is installed and no file is written. Others: `superclass` — which the
-  header the tools render, the classifier's comparison and the in-image compiler's chains take
-  —, `withAllSuperclasses` and `allInstanceVariableNames` (which send `superclass` to the class),
+- **The known limit, a follow-up** (stated exactly since the re-check's n6; closed by slice
+  WS-K44, whose notes below say what remains). The tools read a class's name, class, kind, sides,
+  package, category and comment without a message to it; every other message the tools sent a
+  class was still sent to it, so a class-side override of any of them could mislead the tools as
+  `name` did — the re-check confirmed a class-side `isValueClass ^ true` (`define_class` answered
+  `refused` while the class was bound, `describe_class` raised) and a class-side
+  `addSelector:withMethod:` (`save_method` reported success while nothing was installed and no
+  file written), and `superclass`, `withAllSuperclasses`, `allInstanceVariableNames`,
   `subclasses`, `methodDictionary`, `includesSelector:`, `compiledMethodAt:`, `removeSelector:`,
-  `instanceVariableNames`, `classVariableNames`, `classSideDeclarations`, `instanceShape`,
-  `protocolOf:`. Fixing it means a reader per selector or a
-  reflective mirror of the class's slots for the whole protocol, through the compiler and
-  Behavior's own chain walks: a slice of its own. Until then a definition or a save of a
-  class-side `superclass` warns that the tools may follow it; the others warn of nothing.
+  `instanceVariableNames`, `classVariableNames`, `classSideDeclarations`, `instanceShape` and
+  `protocolOf:` were the others listed. Slice WS-K44 reads and changes all of them without a
+  message to the class.
 - **n1, the walk.** The primitive `methodsHoldingBindingsNamed` (`Behavior class >>
   methodsHoldingBindingsNamed: aSymbol`) walks the class table's method dictionaries and literal
   frames, nested blocks included, and answers the methods holding a global binding of a key as
@@ -6632,3 +6629,157 @@ new one about 115 s on the debug binary); clippy for mt-interp, mt-tx and manyta
 mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
 `docs_check.py`, `cli_doc_check.py`, and `plugin_check --write` (the tools reference and the
 evals' table regenerated) and its check.
+
+## Implementation notes of slice WS-K44 (2026-11-25)
+
+Slice WS-K43's known limit: the tools read a class's name, class, kind, sides, package, category
+and comment without a message to it, and sent it every other message, so that a class-side
+override of `isValueClass`, `addSelector:withMethod:`, `superclass` and the rest of the reflective
+protocol could mislead them. No decision of the administrator was needed; overriding stays legal
+(D6). Begun 2026-11-25 20:38 on main 36b353d3; these notes 21:2x.
+
+**The design** (in the slice's `progress.md` before the build, 20:47). The brief offered three
+forms; the slice took the third, named readers and writers over generic primitives:
+
+- *A reader per selector*, as K43 did, would add some fifteen rows, each a copy of an instance-side
+  row's code reading the class from an argument.
+- *A mirror* (`Behavior mirrorOf:` answering an object of the kernel's) would allocate per read,
+  add a kernel class, and its methods would still need primitives that take the class as an
+  argument; K43's readers are class-side messages of `Behavior` already.
+- *Generic rows*: `behaviorReadOf` and `behaviorModifyOf` each run an existing instance-side row's
+  own function, unchanged, on the class the `Behavior class` method passes as its first argument.
+  The method's receiver slot is taken out of the stack — kept in the interpreter's scratch, a
+  root, meanwhile — so that the stack is exactly a direct send's, the class in the receiver's
+  place: the row's checks, its refusals and signals (which truncate to the receiver's slot), its
+  native frames (`methodDictionary`'s snapshot builder) and its world stops are the row's own; on
+  a failure the slot is put back and the method's body runs with its arguments
+  (`mt_interp::primitives::objects::on_argument`). Which row runs is the declaring method's
+  selector's (`READ_OF`, `MODIFY_OF`), as `integerArithmetic` goes by its selector: no Symbol
+  argument, one send less, and the reader is itself the primitive method.
+
+Two rows, not one, since their effects differ: `behaviorReadOf` is an immutable read
+(transactional) and a Level 0 guard as K43's rows are — its rows' own speculative columns are
+their sends', and a column of its own could dispatch to them once a measurement asks for it —;
+`behaviorModifyOf` is a reflective modification (forbidden in a transaction), a code-modification
+primitive of `manytalk lint` declared in Behavior's class definition alone, and its methods are
+private ones, so that `code_change_permitted` applies to them as to the instance side's. Both are
+last in the kernel table, after `methodsHoldingBindingsNamed`, so that no other index moves:
+mt-tx's registry counts 287 (157 transactional, 88 forbidden); WS-MV6 may append one too, and the
+integrator renumbers at the merge — these two rows are this slice's.
+
+**What was built.**
+
+- **The readers** (Kernel-Objects, `Behavior class`): `superclassOf:` (the row
+  `behaviorSuperclass`), `subclassesOf:` (`behaviorSubclasses`), `instanceVariableNamesOf:`
+  (`behaviorInstVarNames`), `instanceShapeOf:` (`behaviorInstanceShape`), `classVariableNamesOf:`
+  (`classVariableNames`), `classSideDeclarationsOf:` (`classSideDeclarations`),
+  `classVariableBindingOf:at:` (`globalBinding`), `valueDescriptorOf:` (`valueDescriptor`),
+  `methodDictionaryOf:` (`behaviorMethodDictionary`, one published version) and `methodOf:at:`
+  (`behaviorMethodAt`, nil when absent); and composites over them: `withAllSuperclassesOf:`,
+  `allInstanceVariableNamesOf:`, `allSubclassesOf:`, `withAllSubclassesOf:`, `selectorsOf:`,
+  `includesSelector:in:`, `lookupSelector:in:`, `isValueClass:` (the chain holds `ValueObject`, as
+  the instance side answers), `protocolOfMethod:`, `protocolsOf:` and `selectorsIn:protocol:`.
+- **The writers.** `privateIn:addSelector:withMethod:` (`behaviorInstallMethod`),
+  `privateIn:removeSelector:` (`behaviorRemoveSelector`), `privateSealDefined:` (`classSeal`),
+  `privateBind:` (`classBind`), `privateIn:update:` (`classUpdate`) and, beyond the brief's list,
+  `privateSealClassSideOf:` (`bindingsSeal`, the boot's seal of every class side), each with the
+  instance side's fallback body. System's `Behavior class >> in:addSelector:withMethod:` and
+  `in:removeSelector:` are the bodies `primAddSelector:withMethod:` and `primRemoveSelector:`
+  had — the conflict check, the replaced method, the epoch, the private install, the
+  announcement — over the readers, and those two instance-side methods now call them: one
+  install point, so a change is checked, announced and recorded exactly once whichever selector
+  reached it.
+- **The sweep**, in commits of its own (a95b7e73, 4e45d6d4), over the places K43 swept: every send
+  of the protocol to a class in PackageManager (the classifier: `kindOf:`, `superclassNameOf:`,
+  `instanceVariablesOf:`, the descriptor's fields, key, constraints and domain, `declaredRulesOf:`,
+  `declarationsOf:`, the class-side state, the shape, `liveSubclassNamesOf:`, `hasSourcesOf:`; the
+  sources; the selector index; the journal's prior states and `stateTextOf:`; a save's and a
+  removal's install; the header change in place; a definition's and a new version's installs,
+  seal and bind), ToolSession with the browser tab's `code.*` operations (the classes' tree, the
+  summary, the header and its type, the class-side entries, `code.protocols`, `code.source`, the
+  kernel's refusals under a project, the export's and the files' methods — `methodsOf:`, one
+  snapshot —, the generated method's checks, the inspector's slots and descriptor, test.run's
+  `TestCase` check), McpEndpoint (the recovery's reinstall and removal, the bases' method state),
+  SystemChangeNotifier (`isImageMethod:side:selector:`), CodeAspect (the methods' lists),
+  SystemDictionary (`classNamed:`, `allClasses`, the boot's class walks and seal), Behavior's own
+  `isCodeModifyingCaller:` (its `instanceSide` send), and the in-image compiler: ScopeAnalyser's
+  chain, its instance and class variables and declarations, BoundaryRules' walks and method reads,
+  the Recompiler's groups (with `packageOf:`), method dictionaries and class-variable bindings
+  (`respondsTo:` no longer asked). McpTools, SourcesWriter, SystemChange, CodeRegistry and the
+  journal send the class none of these.
+- **The warning.** `ToolSession class >> ownStateSelectors` names the 44 selectors the tools no
+  longer send a class — K43's eight, and the chain, subclasses, method dictionary, selectors,
+  methods and protocols, variables, declarations, shape, value kind and descriptor, the installs,
+  the removals and a definition's private steps — and `overrideWarningFor:selector:` says, for
+  every one, that only the application's own code sees the override; the guide, the workflow
+  skill and `docs/web-tools.md` say so.
+- **Tests.** `ToolSessionTest`'s table, `reflectiveOverrides`: 32 class-side overrides, each a lie
+  (`superclass ^ ToolSessionEditFixture`, `subclasses ^ { ToolSessionEditFixture }`,
+  `instanceShape ^ #bytes`, `isValueClass ^ true` …) or a swallowed change
+  (`addSelector: aSymbol withMethod: aMethod ^ self`, `privateBind ^ self`, `privateUpdate:` …),
+  two rows a test without a project and under one (`testAClassSideOverrideOfTheTableMisleadsNoTool1`
+  to `16` and `…UnderAProject1` to `16`, `assertNoToolFollows:underAProject:`): defined, its file
+  written with its own header, described (`code.class`), listed (`code.classes`), browsed
+  (`code.protocols` of both sides, `code.source`), inspected (`inspect.fields` of an instance),
+  saved on both sides into the class and its metaclass and their file, the journal's prior states
+  of the class and of a method read from the class's own state, the method removed as a replay
+  removes it (expecting that prior state), defined again (its comment, in place), given a new
+  version (an instance variable more; the old version's methods recompiled), removed.
+  `testTheMetaclassOfAClassWithOverridesIsReadAndChangedAsItsOwn`, the metaclass's side: a message
+  to a metaclass is Metaclass's, so seven class-side overrides at once mislead none, the readers
+  answer for the metaclass what its own messages answer, class-side saves and removals land in
+  it, and the overrides are removed one by one. `McpEndpointTest`'s two named cases of K43's
+  re-check: `testAClassSideIsValueClassOverrideIsDefinedAndDescribedAsWhatItIs` and
+  `testAClassSideAddSelectorOverrideKeepsNoSaveFromBeingMade`. `tests/journal.rs`'
+  `a_class_whose_class_side_overrides_its_reflective_protocol_is_written_recovered_and_replayed`:
+  one class with eight overrides, defined, described, saved, crashed and recovered to its files,
+  the offered save replayed, a new version, the swallowing `removeSelector:` removed, the class
+  removed, the journal's records naming it.
+
+**What remains** — what still follows a class's own answer, stated exactly:
+
+- the class-side `initialize` and `initializeDeclaredBindings`, which a definition, a new version
+  and the boot send the class: its own code, by design;
+- SUnit's protocol in `test.run`/`run_tests`: a test class's `isAbstract`, and the runner's
+  `TestCase allSubclasses`, `testSelectors` and `suite` — SUnit's override points, followed as
+  SUnit means them;
+- the object protocol every object answers, sent to classes as to any object: `=`, `hash`,
+  `identityHash` (an IdentityDictionary's key, the manager's `versions`), `printString` and
+  `printOn:` (the inspector's text of a class), `isNil`, `notNil`, `ifNil:` (real sends here),
+  `isKindOf:`, `respondsTo:` — never warned of;
+- `primBind`, `primUpdate:` and `primDefine:`, the announcing forms an application's own code
+  calls, which no tool sends;
+- Behavior's instance-side walks (`withAllSuperclasses`, `allInstanceVariableNames`,
+  `inheritsFrom:`, `lookupSelector:` …) stay message-based on purpose: what an application's
+  `withAllSuperclasses` answers its own code is its business (D6); the tools take the class-side
+  readers.
+
+No path of the tools, the classifier, the change records, the journal, the files, the in-image
+compiler or the boot follows an override of a selector of `ownStateSelectors`.
+
+**Departures and readings, each with its reason.**
+
+1. *Two generic rows, not one*: their effect categories, transaction classes, Level 0 classes and
+   the lint's code-modification list differ, and one row would have taken the more permissive.
+2. *The stack rearranged rather than the rows rewritten*: refactoring every instance-side row to
+   read its class from an argument position would have touched each, the install's world-stop
+   loop among them; running them unchanged keeps one implementation of each check.
+3. *Beyond the brief's list*: `privateSealClassSideOf:` (the boot seals every class side by a
+   message to it, so a project's class could have stayed unsealed), `valueDescriptorOf:` and
+   `classVariableBindingOf:at:` (the classifier's and the Recompiler's), the protocols, `selectors`
+   and `lookupSelector:` (code.protocols, the export, the kernel's refusals), and test.run's
+   `inheritsFrom: TestCase`, read along `withAllSuperclassesOf:`.
+4. *The table two rows a test.* One case costs some 0.4 s and a dozen manager round trips, and
+   every case leaves two retired classes linked, which the later walks visit; a test of six rows
+   ran out of the runner's step budget (200 million steps), one of three did late in the package.
+   So the table is 32 tests of two rows, without a project and under one, each well inside the
+   budget and the parallel executor's 10 s whatever the suite defined before it.
+5. *The table's bite.* Run against the tree before the sweep (1c68bdf7's corpus with the new tests
+   and warning), 25 of the 32 rows fail; the other seven — `allSubclasses`, `withAllSubclasses`,
+   `lookupSelector:`, `classVariableBindingAt:`, `valueDescriptor`, `privateRemoveSelector:`,
+   `privateSealClassSide` — reach no path the case exercises on an identity class without
+   subclasses (the boot, a value class, a superclass's lookup), and they guard the sweep's reads
+   there. The two named MCP tests fail before the sweep as the re-check found.
+6. *The warning uniform.* K43's `name` text ("may answer another name than …") and its
+   `superclass` text (the known limit) give way to the one sentence the brief asks for; K43's name
+   test takes the new wording.

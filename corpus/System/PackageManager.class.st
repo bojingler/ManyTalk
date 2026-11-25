@@ -104,7 +104,15 @@ read a class's name through Behavior nameOf:, the name it was defined under, whe
 — isRetired:, the removal's removeKey:, the results' className, the selector index, the classes of
 a package —, never through name, which the class's own class side may override (D6); since the
 slice's review its kind, sides, package, category and comment likewise (Behavior isClass:,
-isMeta:, classOf:, instanceSideOf:, packageOf:, categoryOf:, commentOf:).
+isMeta:, classOf:, instanceSideOf:, packageOf:, categoryOf:, commentOf:). Since slice WS-K44 every
+other read of a class too — the classifier's superclass, instance and class variables, class-side
+declarations, shape, value kind and descriptor, the sources, the selector index, the journal's
+prior states (Behavior superclassOf:, methodDictionaryOf:, methodOf:at: and kin) — and every
+change I make to one: a save's and a removal's install (Behavior in:addSelector:withMethod:,
+in:removeSelector:), the header change in place (privateIn:update:) and a definition's and a new
+version's steps (privateIn:addSelector:withMethod:, privateSealDefined:, privateBind:), so that a
+class side overriding any of them, legal, neither misleads my classification nor keeps a change
+from being made; the class-side initialize alone is sent to the class, as its own.
 
 Removal and packages (C.6). A ClassRemoval refuses a class of the kernel's packages and a class
 with subclasses (the refusal names them), otherwise unbinds the name through Smalltalk removeKey:

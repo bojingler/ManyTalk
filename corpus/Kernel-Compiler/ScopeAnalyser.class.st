@@ -1,7 +1,9 @@
 "I am the class context of a Behavior for the compiler (ADR-021 B.1), the mirror of
 mt_compiler::scope's ClassContext and GlobalScope as mt_boot::live::class_context builds them
 from an image: the instance variables of the receiver in layout order — the whole superclass
-chain, root first (Behavior >> allInstanceVariableNames), prefixed for a class-like receiver (a
+chain, root first (Behavior >> allInstanceVariableNames, read since slice WS-K44 without a
+message to the class: Behavior withAllSuperclassesOf:, instanceVariableNamesOf:,
+classVariableNamesOf:, classSideDeclarationsOf:), prefixed for a class-like receiver (a
 metaclass, or a class whose chain holds Behavior, Class or Metaclass) with the sixteen runtime
 slots of a class object (classObjectSlotNames, mt_boot::CLASS_OBJECT_SLOT_NAMES: names no source
 can spell, which give the declared variables their indices) —, the class variables visible to a

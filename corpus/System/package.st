@@ -9,7 +9,9 @@ failures) and SystemChangeNotifier (immutable SystemChange records of every code
 offered to subscribers), each reached through a sealed class variable and sharing the subscriber
 list ServiceSubscribers (actor references and SharedQueues, never blocks). The code-modification
 methods announce their changes from here: Behavior >> addSelector:withMethod: and removeSelector:
-and ValueClass named:... are System's extensions over the kernel's primitive methods. Since M7
+and ValueClass named:... are System's extensions over the kernel's primitive methods — since slice
+WS-K44 over Behavior class >> in:addSelector:withMethod: and in:removeSelector:, which install and
+remove without a message to the class, the tools' path. Since M7
 (ADR-021 C.1, C.2, C.6, C.7; slice WS-C8.1) the third service is PackageManager, the one writer of
 compound code modification: the tools' changes reach it as CodeChange values — MethodSave,
 MethodRemoval, PackageDefinition, PackageRemoval, and ClassSave, ClassUpdate and

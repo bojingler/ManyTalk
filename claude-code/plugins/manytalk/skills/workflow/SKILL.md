@@ -193,10 +193,12 @@ Which tool for what:
   leaves none behind.
 - **A class-side `name`** answering another string is legal, but the tools, the files and the
   change records go by the name the class was defined under, and the reply warns so; for a
-  display name a selector of its own (`label`) keeps the two apart. Likewise for a class side's
-  `class`, `isClass`, `isMeta`, `instanceSide`, `package`, `category`, `comment` (the class's own
-  state counts) and every other message the tools send a class (`superclass`, `isValueClass`,
-  `addSelector:withMethod:` — those can still mislead them): choose selectors of your own.
+  display name a selector of its own (`label`) keeps the two apart. Likewise for every other
+  message that tells what a class is or changes its code — `class`, `isClass`, `package`,
+  `comment`, `superclass`, `subclasses`, `methodDictionary`, `compiledMethodAt:`,
+  `instanceVariableNames`, `isValueClass`, `addSelector:withMethod:`, `removeSelector:` and kin:
+  the tools read the class's own state and change its code without a message to it, so the reply
+  warns only that your own code sees the override. Still, choose selectors of your own.
 - **A write that failed** leaves the image's change in place, with a warning naming the file:
   saving again closes the gap. Check `git status` after a batch of changes.
 - **Files edited on disk while the server runs** — a hand edit, a checkout, your own `Edit` of a

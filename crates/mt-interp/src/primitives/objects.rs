@@ -2269,7 +2269,10 @@ pub fn behavior_modify_of(
 /// the interpreter's scratch, a root, meanwhile — so that the stack is exactly a direct send's
 /// (the class, then the other arguments) and the row's own function runs unchanged, its signals
 /// and its native frames included (they truncate to the receiver's slot, the same for both). On a
-/// failure the slot is put back, so that the method's body runs with its own arguments.
+/// failure the slot is put back, so that the method's body runs with its own arguments. The rows
+/// run through their `fun`: none of them has an attempt column (`behaviorModifyOf`'s are refused in
+/// an attempt before they run, `behaviorReadOf`'s read the same there) nor runs in a speculative
+/// attempt, where both generic rows are guards; a row given an attempt column would need it here.
 fn on_argument(
     interp: &mut Interpreter,
     heap: &mut Heap,

@@ -29,7 +29,20 @@ it: the name the tools, the change records and the files go by, whatever the cla
 answers. Since the slice's review its siblings — classOf:, isClass:, isMeta:, instanceSideOf:,
 classSideOf:, packageOf:, categoryOf:, commentOf: — read the rest of a class's own state the same
 way, since a class's class side may override any message sent to the class, and
-methodsHoldingBindingsNamed: finds the code that holds a name's bindings."
+methodsHoldingBindingsNamed: finds the code that holds a name's bindings. Since slice WS-K44 the
+rest of the reflective protocol is read so too — superclassOf:, subclassesOf:,
+instanceVariableNamesOf:, instanceShapeOf:, classVariableNamesOf:, classSideDeclarationsOf:,
+classVariableBindingOf:at:, valueDescriptorOf:, methodDictionaryOf: and methodOf:at:, one
+primitive behind them all, behaviorReadOf, which runs the instance-side row on the class passed as
+an argument, and composites over them (withAllSuperclassesOf:, allInstanceVariableNamesOf:,
+allSubclassesOf:, includesSelector:in:, lookupSelector:in:, isValueClass:, protocolsOf: and kin)
+— and a class's code is changed without a message to it: privateIn:addSelector:withMethod:,
+privateIn:removeSelector:, privateSealDefined:, privateBind:, privateIn:update: and
+privateSealClassSideOf: (behaviorModifyOf, the code-modification rows run the same way), with
+System's announcing in:addSelector:withMethod: and in:removeSelector:, the one install point that
+the instance side's primAddSelector:withMethod: and primRemoveSelector: call. The tools, the
+classifier, the in-image compiler and the boot take these; an application's own code sends the
+class its own messages, overridden or not (D6)."
 Class {
 	#name : #Behavior,
 	#superclass : #IdentityObject,
