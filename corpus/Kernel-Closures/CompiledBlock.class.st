@@ -4,7 +4,10 @@ construction validate against. I am a literal of my enclosing CompiledMethod and
 runtime-protected; the accessors are primitives. The reflection of ADR-021 B.2 (slice WS-B6.2)
 reads my compiled form for the bootstrap fixpoint (Recompiler, B.4): bytecodes, literals, header
 ({ numArgs. numTemps. maxStack. homeDepth. hasNonLocalReturn }, from which homeDepth reads),
-temps and disassembly (my instructions alone, mt_bytecode::disassemble_code), each a fresh copy."
+temps and disassembly (my instructions alone, mt_bytecode::disassemble_code), each a fresh copy.
+cleanRefusal and isClean say whether a closure of mine can be taken apart into its captured values
+and rebuilt from them (BlockClosure >> cleanParts, CompiledMethod >> cleanBlockAt:copying:;
+branch TESSERA, ADR-T01 F row H10)."
 Class {
 	#name : #CompiledBlock,
 	#superclass : #IdentityObject,
@@ -34,6 +37,21 @@ CompiledBlock >> captureManifest [
 	"The protected CaptureManifest (§6.8.3), as a read-only description."
 	<primitive: #compiledBlockManifest>
 	self primitiveFailed
+]
+
+{ #category : #'clean blocks' }
+CompiledBlock >> cleanRefusal [
+	"nil when I am clean, otherwise the Symbol of the first reason I am not: #receiver,
+	#classVariable, #thisContext, #mutableCell or #nonLocalReturn, as BlockClosure >>
+	cleanRefusal answers it for a closure of mine (ADR-T01 F row H10)."
+	<primitive: #blockCleanRefusal>
+	self primitiveFailed
+]
+
+{ #category : #'clean blocks' }
+CompiledBlock >> isClean [
+	"Whether a closure of mine can be taken apart and rebuilt (ADR-T01 F row H10)."
+	^ self cleanRefusal isNil
 ]
 
 { #category : #testing }

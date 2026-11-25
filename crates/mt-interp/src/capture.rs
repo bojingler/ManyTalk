@@ -273,7 +273,7 @@ fn is_nil(interp: &Interpreter, oop: Oop) -> bool {
 }
 
 /// `(name, level, index)` of the entries in a manifest Array (none for `nil`).
-fn manifest_entries(
+pub(crate) fn manifest_entries(
     interp: &Interpreter,
     heap: &Heap,
     entries: Oop,
@@ -463,8 +463,8 @@ fn entry_names(interp: &Interpreter, heap: &Heap, closure: Oop) -> Result<Vec<Oo
 }
 
 /// The current contents of the outer binding `level`/`index` of `closure` (a snapshot read under
-/// the creator's authority, §6.8.6).
-fn captured_value(
+/// the creator's authority, §6.8.6; a clean closure's captured value, `blockCleanParts`).
+pub(crate) fn captured_value(
     interp: &Interpreter,
     heap: &Heap,
     closure: Oop,
