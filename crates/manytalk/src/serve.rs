@@ -232,8 +232,9 @@ pub struct ServeArgs {
     pub mcp_token_file: Option<PathBuf>,
     /// `--mcp-tools all|read` (D.5); `None` when not given (all).
     pub mcp_tools: Option<crate::mcp::ToolProfile>,
-    /// `--watch on|off`, `--approval call|task` (ADR-035 K.4 items 5 and 6; slice WS-MV3) and
-    /// `--approve-in any|browser` (D142; slice WS-MV3b) with `--mcp`; `None` when none is given.
+    /// `--watch on|off`, `--approval call|task` (ADR-035 K.4 items 5 and 6; slice WS-MV3),
+    /// `--approve-in any|browser` (D142; slice WS-MV3b) and `--writer NAME` (D146; slice WS-MV8)
+    /// with `--mcp`; `None` when none is given.
     pub mcp_notices: Option<crate::mcp::NoticeOptions>,
 }
 
@@ -1289,7 +1290,7 @@ fn serve_with(
         if let Some(writer) = read_only {
             host.push(("readOnly", writer.to_string()));
         }
-        host.extend(args.mcp_notices.unwrap_or_default().host_pairs());
+        host.extend(args.mcp_notices.clone().unwrap_or_default().host_pairs());
         // A supervised child: the private listener bound here and adopted, its port the parent's
         // (ADR-035 J.6; slice WS-RJ2).
         let adopted = match child {

@@ -5079,15 +5079,18 @@ ToolSession >> standingGrants [
 
 { #category : #'operations - approvals' }
 ToolSession >> describeGrant: aRecord [
-	"A grant's record (McpEndpoint >> boardRecordOfGrant:) as the page reads it: { grant, client, session, by, at, approval } — the Claude Code session's id, the granting workspace's session number, who gave it ('the dialog', 'browser session 3'), when (wall-clock milliseconds) and the approval it came with (D145; slice WS-MV7)."
-	^ Dictionary new
+	"A grant's record (McpEndpoint >> boardRecordOfGrant:) as the page reads it: { grant, client, session, by, at, approval } — the Claude Code session's id, the granting workspace's session number, who gave it ('the dialog', 'browser session 3'), when (wall-clock milliseconds) and the approval it came with (D145; slice WS-MV7) —, since slice WS-MV8 with writer, the writer the grant is ('Claude Code session' and the id, or 'Claude Code' and the one writer name of all of one's sessions, D146), where the record names it."
+	| grant |
+	grant := Dictionary new
 		at: 'grant' put: (aRecord at: 1);
 		at: 'client' put: (aRecord at: 2);
 		at: 'session' put: (aRecord at: 3);
 		at: 'by' put: (aRecord at: 4);
 		at: 'at' put: (aRecord at: 5);
 		at: 'approval' put: (aRecord at: 6);
-		yourself
+		yourself.
+	(aRecord size >= 7 and: [ (aRecord at: 7) isKindOf: String ]) ifTrue: [ grant at: 'writer' put: (aRecord at: 7) ].
+	^ grant
 ]
 
 { #category : #'operations - approvals' }

@@ -94,6 +94,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   what Claude Code's hooks page says of a server that is not connected and of both sets firing. A
   debug build's `MANYTALK_OPEN_STUB=FILE` records the opens instead of launching a browser, for
   the tests.
+- One writer name for all of one's Claude Code sessions (ADR-035 K.4 as amended; the
+  administrator's decision D146; slice WS-MV8). The plugin's new option `writer`, `ClaudeMCP` by
+  default, reaches the image as `manytalk mcp --writer <name>` (also `serve --mcp --writer`):
+  every workspace a Claude Code session opens with its `client` is then the one writer `Claude Code
+  <name>`, so that a later session replaces the code an earlier one wrote without the user's
+  dialog, and D145's grant is the name's, its choice reading "replace, and don't ask again for
+  Claude Code <name>", ending with the name's last open workspace. Two sessions working at once
+  under one name are one writer too and replace each other's code unasked; the notices still tell
+  each workspace of the other's changes. The word `session` (or an empty value) keeps a writer per
+  session (D144) — Claude Code may hand a cleared option's default, so the option says to type it; a
+  placeholder left unexpanded is the default; a name is visible ASCII of at most 64 bytes, not in
+  a session id's shape, anything else refused at the start. The change journal's lines name the
+  writer (`client`), so that the restore after a restart, and after a change of the option, keeps
+  the writer a change was made under; `image_info` names the name (`writer`), and the page's
+  Standing grants names a grant's writer.
 - "Replace, and don't ask again for this session" (ADR-035 K.4 as amended; the administrator's
   decision D145; slice WS-MV7). The approval of an overwrite asked for a Claude Code session offers
   a third choice, in the dialog and in the browser page (in the page alone under `--approve-in

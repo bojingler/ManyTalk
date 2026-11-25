@@ -67,7 +67,7 @@ Commands:
                                   run the image's SUnit tests, one process per test and seed
   serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]
         [--token-file <file>] [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]
-        [--watch on|off] [--approval call|task] [--approve-in any|browser]]
+        [--watch on|off] [--approval call|task] [--approve-in any|browser] [--writer <name>]]
                                   serve the browser tools on 127.0.0.1 and print their URL;
                                   with --mcp also the MCP endpoint at /mcp (ADR-035 C.5)
   run, test, serve and lint --project <dir> [--kernel <dir>]
@@ -77,7 +77,7 @@ Commands:
                                   (ADR-035 B)
   mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n>] [--token-file <file>]
       [--open] [--browser on|off] [--trace-file <file>] [--mcp-tools all|read] [--watch on|off]
-      [--approval call|task] [--approve-in any|browser] [--list-tools]
+      [--approval call|task] [--approve-in any|browser] [--writer <name>] [--list-tools]
                                   serve the image's MCP endpoint over standard input and output,
                                   for Claude Code or another MCP client (ADR-035 C.3)
   mcp header (--token-file <file> | --port <n>)
@@ -400,7 +400,8 @@ macro_rules! serve_usage {
 Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>]
                       [--open] [--token-file <file>]
                       [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]
-                      [--watch on|off] [--approval call|task] [--approve-in any|browser]]
+                      [--watch on|off] [--approval call|task] [--approve-in any|browser]
+                      [--writer <name>]]
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -484,6 +485,11 @@ Options:
   --approve-in any|browser   with --mcp: where the user approves such a write — any (the
                              default): Claude Code's dialog or the page's Approvals; browser: the
                              page alone, the dialog's answer never a yes (D142)
+  --writer <name>            with --mcp: the one writer every workspace a Claude Code session
+                             opens (its client) is, Claude Code <name>, so that one's sessions
+                             replace each other's code unasked, two at once included (D146);
+                             visible ASCII, at most 64 bytes; session, empty or not given: a
+                             writer per session (D144); a placeholder left unexpanded: ClaudeMCP
   --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
                              also --level0=restricted), off by default; --level0=broad runs
                              broader Level 0 (ADR-028 A.2)
@@ -585,6 +591,13 @@ Options:
   --approve-in any|browser   where the user approves such a write: any (the default), the dialog
                              or the browser page's Approvals; browser, the page alone, the
                              dialog's answer never a yes — needs --web-port (D142)
+  --writer <name>            the one writer every workspace a Claude Code session opens (its
+                             client) is, Claude Code <name>: one's sessions, later ones and two
+                             at once, replace each other's code without asking, and a grant is
+                             the name's (D146) — the plugin's writer option, ClaudeMCP by
+                             default; visible ASCII, at most 64 bytes; session, empty or not
+                             given: a writer per session (D144); a placeholder left unexpanded:
+                             ClaudeMCP
   --list-tools               print the tool table of a fresh image — the tools/list definitions,
                              one JSON object a line, in the table's order — and exit
 
@@ -1377,6 +1390,14 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
                     .get_or_insert_with(Default::default)
                     .approve_in_browser = browser;
             }
+            "--writer" => {
+                let writer =
+                    crate::mcp::NoticeOptions::parse_writer(&value(args, &mut i, "--writer")?)?;
+                serve
+                    .mcp_notices
+                    .get_or_insert_with(Default::default)
+                    .writer = writer;
+            }
             flag if is_help(flag) => return Ok(Command::Help(Some("serve".into()))),
             flag => {
                 if !parse_runtime_flag(args, &mut i, &mut serve.runtime)? {
@@ -1400,7 +1421,7 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
             || serve.mcp_notices.is_some())
     {
         return Err(
-            "`--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval` and `--approve-in` are options of the MCP endpoint: add `--mcp` (ADR-035 C.5)"
+            "`--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval`, `--approve-in` and `--writer` are options of the MCP endpoint: add `--mcp` (ADR-035 C.5)"
                 .to_string(),
         );
     }
@@ -1500,6 +1521,10 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
                 mcp.notices.approve_in_browser = crate::mcp::NoticeOptions::parse_approve_in(
                     &value(args, &mut i, "--approve-in")?,
                 )?;
+            }
+            "--writer" => {
+                mcp.notices.writer =
+                    crate::mcp::NoticeOptions::parse_writer(&value(args, &mut i, "--writer")?)?;
             }
             flag if is_help(flag) => return Ok(Command::Help(Some("mcp".into()))),
             flag => {
@@ -2347,7 +2372,8 @@ mod tests {
             crate::mcp::NoticeOptions {
                 watch: true,
                 approval_task: true,
-                approve_in_browser: false
+                approve_in_browser: false,
+                writer: None
             }
         );
         let Command::Mcp(mcp) = parse(&args(&["mcp", "--watch", "${user_config.watch}"])).unwrap()
@@ -2381,6 +2407,55 @@ mod tests {
             mcp.notices.host_pairs()[2],
             ("approveIn", "browser".to_string())
         );
+        // D146 (slice WS-MV8): one writer name for all of one's Claude Code sessions, the
+        // plugin's default for a placeholder left unexpanded, a writer per session when empty.
+        for (given, writer) in [
+            ("ClaudeMCP", Some("ClaudeMCP")),
+            ("alice@laptop", Some("alice@laptop")),
+            ("${user_config.writer}", Some(crate::mcp::DEFAULT_WRITER)),
+            ("", None),
+            // The review's m1: the word for a writer per session, never a name.
+            ("session", None),
+            ("sessions", Some("sessions")),
+        ] {
+            let Command::Mcp(mcp) = parse(&args(&["mcp", "--writer", given])).unwrap() else {
+                panic!("not mcp");
+            };
+            assert_eq!(mcp.notices.writer.as_deref(), writer, "{given:?}");
+            assert_eq!(
+                mcp.notices.host_pairs().get(3),
+                writer.map(|name| ("writer", name.to_string())).as_ref(),
+                "{given:?}"
+            );
+        }
+        let Command::Serve(serve) =
+            parse(&args(&["serve", "--mcp", "--writer", "ClaudeMCP"])).unwrap()
+        else {
+            panic!("not serve");
+        };
+        assert_eq!(
+            serve.mcp_notices.and_then(|notices| notices.writer),
+            Some("ClaudeMCP".to_string())
+        );
+        for (refused, says) in [
+            (&["mcp", "--writer", "two words"][..], "visible ASCII"),
+            (&["mcp", "--writer", "tab\there"], "visible ASCII"),
+            (&["mcp", "--writer", "Grüezi"], "visible ASCII"),
+            (&["mcp", "--writer", &"w".repeat(65)], "at most 64 bytes"),
+            (
+                &["mcp", "--writer", "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10"],
+                "session id's shape",
+            ),
+            (&["mcp", "--writer"], "--writer"),
+            (&["serve", "--writer", "ClaudeMCP"], "add `--mcp`"),
+        ] {
+            let error = parse(&args(refused)).unwrap_err();
+            assert!(error.contains(says), "{refused:?}: {error}");
+        }
+        assert!(
+            parse(&args(&["mcp", "--writer", &"w".repeat(64)])).is_ok(),
+            "64 bytes are a name"
+        );
         for (refused, says) in [
             (&["mcp", "--watch", "maybe"][..], "on or off"),
             (&["mcp", "--approval", "later"], "on the call or as a task"),
@@ -2402,7 +2477,8 @@ mod tests {
             Some(crate::mcp::NoticeOptions {
                 watch: false,
                 approval_task: true,
-                approve_in_browser: false
+                approve_in_browser: false,
+                writer: None
             })
         );
         let Command::Serve(serve) =

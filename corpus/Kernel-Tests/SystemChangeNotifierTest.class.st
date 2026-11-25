@@ -557,18 +557,18 @@ SystemChangeNotifierTest >> testTheStreamHoldsNoCodeObject [
 
 { #category : #tests }
 SystemChangeNotifierTest >> testTheWriterIsTheClaudeCodeSessionAndEveryTabIsOne [
-	"The administrator's decision D144 (slice WS-MV7): the conflict check compares writers (SystemChange class >> writerNameOf:clients:) — every MCP workspace of one Claude Code session one writer, its session named by client:ofWorkspace:, the first naming standing; every browser tab one writer, the browser —: an evaluation in workspace 2 of session S replaces the method workspace 1 of S changed last; one in a workspace of another session, or of one that named no session, is refused; a tab stays another writer to a workspace; and a workspace's evaluation may not name a workspace's session."
+	"The administrator's decision D144 (slice WS-MV7): the conflict check compares writers (SystemChange class >> writerNameOf:clients:) — every MCP workspace of one Claude Code session one writer, its session named by client:ofWorkspace:, the first naming standing (a session id, a UUID, since slice WS-MV8: another client is a writer name, D146); every browser tab one writer, the browser —: an evaluation in workspace 2 of session S replaces the method workspace 1 of S changed last; one in a workspace of another session, or of one that named no session, is refused; a tab stays another writer to a workspace; and a workspace's evaluation may not name a workspace's session."
 	| one two other plain |
 	one := 'w00000000007a0001'.
 	two := 'w00000000007a0002'.
 	other := 'w00000000007a0003'.
 	plain := 'w00000000007a0004'.
-	SystemChangeNotifier client: 'mv7-notifier-session' ofWorkspace: one.
-	SystemChangeNotifier client: 'mv7-notifier-session' ofWorkspace: two.
-	SystemChangeNotifier client: 'mv7-notifier-other' ofWorkspace: other.
+	SystemChangeNotifier client: '7a000000-0000-4000-8000-000000000001' ofWorkspace: one.
+	SystemChangeNotifier client: '7a000000-0000-4000-8000-000000000001' ofWorkspace: two.
+	SystemChangeNotifier client: '7a000000-0000-4000-8000-000000000002' ofWorkspace: other.
 	SystemChangeNotifier client: nil ofWorkspace: plain.
-	SystemChangeNotifier client: 'mv7-notifier-session' ofWorkspace: plain.
-	self assert: 'Claude Code session mv7-notifier-session' equals: (SystemChangeNotifier writerNameOf: 'evaluation in workspace ', two).
+	SystemChangeNotifier client: '7a000000-0000-4000-8000-000000000001' ofWorkspace: plain.
+	self assert: 'Claude Code session 7a000000-0000-4000-8000-000000000001' equals: (SystemChangeNotifier writerNameOf: 'evaluation in workspace ', two).
 	self assert: 'workspace ', plain equals: (SystemChangeNotifier writerNameOf: 'workspace ', plain).
 	self assert: 'browser' equals: (SystemChangeNotifier writerNameOf: 'browser session 3').
 	self assert: 'browser' equals: (SystemChange writerNameOf: 'evaluation in browser session 8' clients: nil).
@@ -596,7 +596,39 @@ SystemChangeNotifierTest >> testTheWriterIsTheClaudeCodeSessionAndEveryTabIsOne 
 	SystemChangeNotifier flush.
 	self should: [ ChangeJournal writer: 'evaluation in workspace ', two during: [
 			SystemChangeFixture addSelector: #oneWriter withMethod: (Compiler compile: 'oneWriter ^ 5' in: SystemChangeFixture classified: #probes) ] ] raise: CodeChangeConflict.
-	self should: [ ChangeJournal writer: 'evaluation in workspace ', two during: [ SystemChangeNotifier client: 'mv7-notifier-other' ofWorkspace: 'w00000000007a0005' ] ] raise: CodeChangeConflict.
+	self should: [ ChangeJournal writer: 'evaluation in workspace ', two during: [ SystemChangeNotifier client: '7a000000-0000-4000-8000-000000000002' ofWorkspace: 'w00000000007a0005' ] ] raise: CodeChangeConflict.
 	self assert: 4 equals: SystemChangeFixture new oneWriter ]
 		ensure: [ (SystemChangeFixture includesSelector: #oneWriter) ifTrue: [ SystemChangeFixture removeSelector: #oneWriter ] ]
+]
+
+{ #category : #tests }
+SystemChangeNotifierTest >> testAWriterNameIsOneWriterForEverySession [
+	"The administrator's decision D146 (slice WS-MV8): a client that is no Claude Code session id is the one writer name the endpoint was given for all of one's sessions (manytalk mcp --writer) — 'Claude Code' and the name, SystemChange class >> writerNameOf:clients: —: an evaluation in a workspace one session opened under the name replaces what a workspace another session opened under it changed last; one in a workspace under another name, or of a session named by its id, is refused."
+	| one two other session |
+	one := 'w00000000008a0001'.
+	two := 'w00000000008a0002'.
+	other := 'w00000000008a0003'.
+	session := 'w00000000008a0004'.
+	SystemChangeNotifier client: 'mv8-notifier-name' ofWorkspace: one.
+	SystemChangeNotifier client: 'mv8-notifier-name' ofWorkspace: two.
+	SystemChangeNotifier client: 'mv8-notifier-other' ofWorkspace: other.
+	SystemChangeNotifier client: '8a000000-0000-4000-8000-000000000001' ofWorkspace: session.
+	self assert: 'Claude Code mv8-notifier-name' equals: (SystemChangeNotifier writerNameOf: 'evaluation in workspace ', two).
+	self assert: 'Claude Code session 8a000000-0000-4000-8000-000000000001' equals: (SystemChangeNotifier writerNameOf: 'workspace ', session).
+	self assert: 'Claude Code mv8-other' equals: (SystemChange writerNameOf: 'workspace w1' clients: (Dictionary new at: 'workspace w1' put: 'mv8-other'; yourself)).
+	self deny: (SystemChangeNotifier isAnotherWriter: 'workspace ', one than: 'workspace ', two).
+	self assert: (SystemChangeNotifier isAnotherWriter: 'workspace ', one than: 'workspace ', other).
+	self assert: (SystemChangeNotifier isAnotherWriter: 'workspace ', one than: 'workspace ', session).
+	[ ChangeJournal writer: 'workspace ', one during: [
+		SystemChangeFixture addSelector: #namedWriter withMethod: (Compiler compile: 'namedWriter ^ 1' in: SystemChangeFixture classified: #probes) ].
+	SystemChangeNotifier flush.
+	ChangeJournal writer: 'evaluation in workspace ', two during: [
+		SystemChangeFixture addSelector: #namedWriter withMethod: (Compiler compile: 'namedWriter ^ 2' in: SystemChangeFixture classified: #probes) ].
+	self assert: 2 equals: SystemChangeFixture new namedWriter.
+	SystemChangeNotifier flush.
+	{ other. session } do: [ :each |
+		self should: [ ChangeJournal writer: 'evaluation in workspace ', each during: [
+				SystemChangeFixture addSelector: #namedWriter withMethod: (Compiler compile: 'namedWriter ^ 3' in: SystemChangeFixture classified: #probes) ] ] raise: CodeChangeConflict ].
+	self assert: 2 equals: SystemChangeFixture new namedWriter ]
+		ensure: [ (SystemChangeFixture includesSelector: #namedWriter) ifTrue: [ SystemChangeFixture removeSelector: #namedWriter ] ]
 ]

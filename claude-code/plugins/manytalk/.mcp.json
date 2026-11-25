@@ -9,7 +9,9 @@
         "--watch",
         "${user_config.watch}",
         "--browser",
-        "${user_config.browser}"
+        "${user_config.browser}",
+        "--writer",
+        "${user_config.writer}"
       ],
       "timeout": 1560000
     }

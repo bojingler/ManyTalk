@@ -81,7 +81,7 @@ your word (section 12).
 | Path | What |
 |---|---|
 | `claude-code/.claude-plugin/marketplace.json` | the marketplace `manytalk`, its one entry `./plugins/manytalk` |
-| `claude-code/plugins/manytalk/.claude-plugin/plugin.json` | the plugin: its name, the release's version, and three options: `manytalk`, the binary; `watch`, the watch task; `browser`, the browser tools opened beside Claude (both `off` by default) |
+| `claude-code/plugins/manytalk/.claude-plugin/plugin.json` | the plugin: its name, the release's version, and four options: `manytalk`, the binary; `watch`, the watch task; `browser`, the browser tools opened beside Claude (both `off` by default); since slice WS-MV8 `writer`, one writer name for all your Claude Code sessions (`ClaudeMCP` by default, D146) |
 | `claude-code/plugins/manytalk/.mcp.json` | the MCP server `image`: `${user_config.manytalk} mcp --project ${CLAUDE_PROJECT_DIR} --watch ${user_config.watch} --browser ${user_config.browser}`, a call's wall clock 1 560 s |
 | `claude-code/plugins/manytalk/skills/<name>/` | the six skills, each a `SKILL.md` with its `references/` |
 | `claude-code/plugins/manytalk/hooks/hooks.json` | the recovery's end intents: `Stop` and `UserPromptSubmit` call the image's `checkpoint` (ADR-035 J.5); `UserPromptSubmit` also calls `notices`, the count of other writers' changes (K.4 item 7) |
@@ -122,7 +122,11 @@ your word (section 12).
   watch Claude's changes as it makes them and work beside it. The page's address carries its
   token, which the browser's launch shows other local processes for a moment: leave it off on a
   shared machine. After the image restarts (a crash, /manytalk:rewind-image) the page no longer
-  answers; reconnect the server in /mcp to open it again."
+  answers; reconnect the server in /mcp to open it again." `writer`, `ClaudeMCP` by default (slice
+  WS-MV8, the administrator's decision D146), is the one writer every Claude Code session the
+  plugin serves writes under (`manytalk mcp --writer`), so that your sessions replace each
+  other's code without asking, two at once included; the word `session`, each session is a writer
+  of its own (section 12).
 - **The hooks** ([ADR-035 J.5](adr/ADR-035-claude-code-mcp.md); slice WS-RJ1): at a turn's end
   (`Stop`) and before the next prompt (`UserPromptSubmit`) a hook of type `mcp_tool` calls
   `plugin:manytalk:image`'s `checkpoint`, 5 seconds at most: an end intent, after which the image
@@ -289,8 +293,10 @@ install would start one in every session. Claude Code asks for the option `manyt
 plugin is enabled; accept `manytalk`, or give the binary's path (also `--config manytalk=<path>`
 on the install, or `/config`). It asks for `watch` and `browser` too, both `off` by default:
 `browser` `on` (`--config browser=on`) opens the browser tools on the session's image in your
-default browser at each start (section 5). A plugin installed before an option leaves its
-placeholder unexpanded, which the binary takes as `off`.
+default browser at each start (section 5). It asks for `writer` as well, `ClaudeMCP` by default
+(`--config writer=<name>`, or `--config writer=session` for a writer per session; section 12). A
+plugin installed before an option leaves its placeholder unexpanded, which the binary takes as
+`off` — and, for `writer`, as the default name.
 
 ### 3.6 The read-only tools allowed
 
@@ -1040,6 +1046,36 @@ once) and the base (a write on a base another workspace's change made stale is s
 `stale`); between tabs, likewise, the compare view still opens when another tab's change lands under
 your unsaved text.
 
+**One writer name for all your sessions** (the administrator's decision D146; slice WS-MV8). The
+plugin's option **writer** (in `/plugin`, the plugin's settings) names one writer for every Claude
+Code session the plugin's server serves: `ClaudeMCP` unless you name another, which the plugin
+passes as `manytalk mcp --writer ${user_config.writer}`. Every workspace a session opens with its
+`client` is then the writer **Claude Code ClaudeMCP**: today's session replaces what yesterday's
+saved without asking, as does a session after `/clear`, and a grant (below) given in one session
+holds for every session under the name (a fork that passes its parent's id is still told
+`clientRefused`, and its workspace stays a writer of its own). **Two sessions working at once on
+one image under one name are one writer too** — sessions that share a `manytalk serve --mcp`,
+whose own `--writer` names theirs, since a second `manytalk mcp` on a project serves it read-only:
+they replace each other's code without asking. Each workspace is still told of the other's changes
+— the notices, the gate and the base stay the workspace's, as above —, but no dialog stops one
+session from overwriting what the other just saved. Where several people, or
+several unrelated tasks, work on one image at once, give each a name of its own, or type the word
+**`session`** in the option for a writer per Claude Code session as above — not an empty field,
+which Claude Code may hand back as the default, `ClaudeMCP` (`manytalk mcp --writer ""` is a writer
+per session too). The name is visible ASCII — letters,
+digits and punctuation, no space —, at most 64 characters, and not in a session id's shape;
+anything else stops the server at its start with a message saying why. A placeholder left
+unexpanded (a plugin installed before the option, so that Claude Code has no value for it) counts as
+the default, `ClaudeMCP`, as an unexpanded `browser` counts as off. The change journal's lines name
+the writer (`client`), so that a change keeps the name it was made under across a restart and a
+change of the option: after switching to another name, or from a name to a writer per session, the
+first write over the old writer's code asks once. The workspace still knows its own session: the
+prompt hook counts that session's workspaces, and over stdio the binding to the hook's session id
+(`clientRefused`) holds as before. `image_info` answers the name as `writer` (`null` for a writer
+per session); `manytalk serve --mcp --writer <name>` gives the sessions of a shared server one name
+the same way. The two readings — `session` (or an empty value) a writer per session, two sessions
+at once one writer — are the integrator's, for the administrator to confirm or change.
+
 **What registers.** Every read naming a workspace registers what it read with the image's
 dependency registry: `method_source` the method, `describe_class` the class's header, comment and
 protocols, `list_classes` the package's classes, `list_packages` the packages, `implementors`,
@@ -1132,7 +1168,10 @@ contents as shown: a file edited again after the dialog is asked about again.
   and when you **Revoke** it in the page's **Approvals** view, which lists every grant in force. The
   grant is your answer, given in the dialog or the page like any other; no tool call of Claude's
   can make one. Under `--approve-in browser` it is given in the page alone. These limits are the
-  integrator's defaults, for the administrator to confirm or change.
+  integrator's defaults, for the administrator to confirm or change. Under a writer name (D146,
+  above) the grant is the name's: the choice reads **replace, and don't ask again for Claude Code
+  ClaudeMCP**, it holds for every session under the name, the page's **Standing grants** names the
+  writer, and it ends when the name's last open workspace closes.
 - **What the dialog cannot guarantee.** Claude Code lets an `Elicitation` or `ElicitationResult`
   hook answer a dialog, or change your answer, without showing it to you ([its MCP
   page](https://code.claude.com/docs/en/mcp#respond-to-mcp-elicitation-requests); [its hooks

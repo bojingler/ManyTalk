@@ -1687,6 +1687,24 @@ the page (the page alone under `--approve-in browser`) by the one answer path, l
 in the page's Approvals view, never covering the image's own code, never opening the gate (item 2),
 never kept across a restart.
 
+*Amended 2026-11-25 by the administrator's decision D146: one writer name for all of one's Claude
+Code sessions* (slice WS-MV8; its notes below). The option D144 left open is built: the plugin's
+`userConfig` option `writer`, `ClaudeMCP` by default, passed as `manytalk mcp --writer
+${user_config.writer}` (`serve --mcp` takes the same flag), names **one writer for every Claude Code
+session the entry serves** — `Claude Code <name>`: every workspace a session opens with its `client`
+is that writer in the endpoint's record, the notifier's and the change journal's lines (`client`,
+the name), so that a later session replaces an earlier one's code without item 6's dialog, the
+restore after a restart keeps the name a change was made under, and D145's grant is the name's
+(**replace, and don't ask again for Claude Code ClaudeMCP**), ending with the name's last open
+workspace. The integrator's reading, for the administrator to confirm or change: the word
+`session` (or an empty value) keeps D144's writer per session — the option's text says to type the
+word, since Claude Code may resolve a cleared option to its default (WS-MV8's review, m1) —, and
+**two sessions working at once under one name are one writer**, replacing each other's code unasked,
+while the notices (item 1), the gate (item 2) and the base
+(item 3) stay the workspace's, so that each still hears of the other's changes. The workspace keeps
+its session for item 7's hook and the stdio binding; a workspace without a `client` stays a writer
+of its own.
+
 *The test: does Claude learn of a change to something it took into account before it acts on it?*
 
 - **Before its next call that changes or runs code: yes**, for every change made before that call
@@ -6022,10 +6040,11 @@ the last corpus change too); `cargo test -p manytalk` for the unit tests (126), 
 
 **For the administrator.**
 
-- *Not built* (D144's option text): a plugin setting for a fixed writer name for all of one's
-  sessions, so that every Claude Code session of one person would be one writer. It would be a
-  `userConfig` option passed as the `client` (or beside it); it widens what one writer is, and the
-  grant with it. Listed for the administrator's word.
+- *Built by slice WS-MV8* (the administrator's decision D146, 2026-11-25; see its notes below),
+  first listed here as not built (D144's option text): a plugin setting for a fixed writer name for
+  all of one's sessions. It is the `userConfig` option `writer`, `ClaudeMCP` by default, passed as
+  `--writer`; the name is noted as the workspace's writer client in the three holders and the
+  journal's lines, and the grant is the name's.
 - *Not built*: between tabs, rebasing an editor under unsaved text onto another tab's change
   instead of the compare view (departure 2).
 - *D145's defaults*, for the administrator to confirm or change: the image's own code still asks;
@@ -7065,3 +7084,150 @@ fresh image (2 088 tests: 1 958 passed, 130 skipped, 0 failed); `Conformance-Lev
 mcp` (18) and `--test journal` (9); `manytalk lint corpus`; `tools/docs_check.py`;
 `tools/plugin_check.py` (10 of 10); the review's `r1_claim`, `r2_notnil` and `fuzz_args`, and every
 group's probe of the slice, rerun.
+
+## Implementation notes of slice WS-MV8 (2026-11-25)
+
+The administrator's decision D146 (2026-11-25 21:22, answering the option D144 left open: "yes,
+please build it as an overridable setting with a default name "e.g. just ClaudeMCP""), K.4 amended
+above; WS-MV7's first item for the administrator. Begun 2026-11-25 21:45 on main 36b353d3; these
+notes 22:07.
+
+**What was built.**
+
+- **The setting.** `plugin.json`'s `userConfig` option `writer` — "One writer name for all your
+  Claude Code sessions", `ClaudeMCP` by default, its description in the style of `browser` and
+  `watch`: what one writer means, the grant, two sessions at once, the empty value —, and
+  `.mcp.json` passes `--writer ${user_config.writer}`. `manytalk mcp --writer <name>` and `serve
+  --mcp --writer <name>` (`NoticeOptions::parse_writer`, its `writer` beside `watch`, `approval` and
+  `approveIn`; the host pair `writer`, absent for none; a supervised child gets the same
+  arguments): the word `session` (`PER_SESSION`, the review's m1) and an empty value are none,
+  D144's writer per session; a value beginning `${` is `ClaudeMCP`
+  (`DEFAULT_WRITER`), as `--browser`'s placeholder is off; anything else is visible ASCII (33 to
+  126) of at most 64 bytes (`WRITER_LIMIT`), not in a session id's shape, or a usage error at the
+  start (exit 2) that says why.
+- **The writer.** `McpEndpoint >> host:` takes `writer` (`writerName`, checked again by `class >>
+  isWriterName:`; `writerName:` for the tests). `openWorkspace:` notes for a workspace, in the
+  three holders of the client table as before (`noteClient:ofHandle:` — the endpoint's
+  `writerClients`, the notifier's service, the journal's recorder), its writer's client
+  (`writerClientOf:`): the name where one is set, else the session (D144), nil for a workspace
+  without a `client`. `SystemChange class >> writerNameOf:clients:` words a client that is a
+  session id (`SystemChange class >> isSessionId:`, which `McpEndpoint class >> isSessionId:` now
+  asks) `Claude Code session <id>`, any other `Claude Code <name>`, so that the endpoint's checks
+  (`othersOf:for:`), the install point's (`isAnotherWriter:than:`) and the record's `name` see one
+  writer. The workspace keeps its own `client`, the session: the hook's count (`notices`), the
+  channel's binding (`boundClientOf:`, `clientRefused`) and `open_workspace`'s answer are the
+  session's still.
+- **The journal and the restore.** A line's `client` is the writer's client, the name under a
+  name; the host's reader takes it as it is (visible ASCII, at most 128 bytes), so
+  `crates/manytalk/src/journal` is unchanged. `restoreWriters:` and the replay's
+  `noteClientOfLine:` read an entry's client as a session id or a writer name
+  (`writerClientOfLine:`), whatever name the endpoint was given now.
+- **The grant.** Keyed by the writer as before (`grantFor:`, `grantOf:`,
+  `endGrantsWithoutWorkspace`): under a name every session's workspaces share it, and it ends when
+  the name's last open workspace closes, at Revoke and at the endpoint's stop. Its words name the
+  writer: `McpApproval class >> grantWordFor:` and `grantMeaningFor:` (nil, D145's "this
+  session"), `beGrantableFor:` keeping it as the approval's `grantee`, `choices`, `dialogMessage`
+  and `decisionIn:` reading the approval's own word, the endpoint's message too (`namedWriterOf:`).
+  The page: `boardRecordOfGrant:` adds the writer as a seventh value, `ToolSession >>
+  describeGrant:` answers it as `writer`, `grantText` (`web/mt-approvals.js`) names it; `WebAssets`
+  regenerated. `image_info` answers `writer` (null for a writer per session).
+- **Tests.** `McpEndpointTest`: `testOneWriterNameMakesEveryClaudeCodeSessionOneWriter` (two
+  sessions' workspaces open at once under one name: a save over the other's unasked, an evaluation
+  over it too; the notices still the workspace's; `open_workspace` answering the session; the hook
+  counting the session's workspaces alone; a workspace without a `client` asked; `image_info`'s
+  `writer`), `testAnotherWriterNameAsksAndNoNameKeepsAWriterPerSession` (the host's `writer` taken
+  or, empty, absent, a UUID or with a space, not; another name asked, its grant worded for it; no
+  name, the same session unasked and another asked, as D144),
+  `testUnderAWriterNameTheGrantIsTheNames` (the grant's word in the enum, the dialog's text and the board; given in one session, another
+  session's write under the name unasked; the board's record naming the writer; closing one of two
+  workspaces keeps it, the last ends it; a later workspace asked) and
+  `testAWriterNameIsTheSameWriterAfterARestart` (a restored entry whose client is the name: another
+  session under the name unasked, its evaluation too; another name asked);
+  `SystemChangeNotifierTest >> testAWriterNameIsOneWriterForEverySession`; `tests/journal.rs`'
+  `one_writer_name_replaces_another_sessions_code_after_a_restart_unasked` (a clean stop, a new
+  start under the name with another session id unasked; the line's `client` the name, the
+  session's id in no line; under another name, and with `--writer ""`, asked; `image_info`'s
+  `writer`); the CLI's flag and its refusals (`cli.rs`' unit test: a name, the placeholder, empty, `serve --mcp`; a
+  space, a control character, a non-ASCII letter, 65 bytes, a UUID, no value, `serve` without
+  `--mcp`); `tools/tests/test_plugin_check.py`'s `test_the_writer_option_and_its_argument`
+  (`plugin_check.py`'s `OPTIONS` and `SERVER_ARGS` take the option and its argument).
+
+**Departures and readings, each with its reason.**
+
+1. *The wording `Claude Code <name>`*, the brief's: beside D144's `Claude Code session <id>` it
+   says that the writer is Claude Code under the user's name for it; the default reads `Claude Code
+   ClaudeMCP`, the grant's choice "replace, and don't ask again for Claude Code ClaudeMCP".
+2. *The name is the client* in the three holders and in the journal's line, no new field: a
+   session's client is a UUID (WS-MV7's n1) and a name never has that shape, so the one value
+   tells them apart (`isSessionId:`) and the host's reader stays as it is. Under a name the
+   journal's `client` no longer names the Claude Code session: the line kept it for the writer's
+   sake alone, and the session is no writer then.
+3. *A name in a session id's shape is refused*, beyond the brief's visible ASCII and 64 bytes: it
+   would be that session's writer. `SystemChangeNotifierTest`'s MV7 test, which named sessions
+   `mv7-notifier-session`, uses UUIDs now: under the new rule such a client is a name.
+4. *A change keeps the writer it was made under*: the restore takes a line's client whatever the
+   setting is now, so that after switching names, or between a name and a writer per session, the
+   first write over the old writer's code asks once — the fail-safe direction; mapping every old
+   line to today's name would hand the name code it never wrote.
+5. *The setting is read at the server's start*, and a workspace's writer is fixed when it opens
+   (the first naming stands); `writerName:` applies to the workspaces opened after it, as the tests
+   use it.
+6. *Two sessions at once under one name are one writer* (the integrator's reading in D146): the
+   notices stay the workspace's (WS-MV7's departure 1), so each session hears of the other's change
+   before its next code call (the gate), and a write on a base the other made stale is refused
+   `stale`; only the dialog goes. With the plugin's stdio entry a second session on a project
+   serves it read-only (WS-MV5), so the case is a shared `serve --mcp`, whose own `--writer` names
+   its sessions. Said in the option's description, the guide, the workflow skill and SECURITY.md.
+7. *A fork keeps its refusal*: a workspace whose `client` the stdio binding refuses
+   (`clientRefused`) names no session and stays a writer of its own under a name too — the safe
+   side; it opens its next workspace with its own id.
+8. *The dialog's "who changed it"* names the workspace by number as before (`wordsOfWriter:`); the
+   grant's words and the page's grant line name the writer.
+
+**Checks** (the Mac, no timed runs; 2026-11-25 22:13). `Mcp-Server`, `Web-Server`, `Web-Tools`
+and `Kernel-Tests`' `SystemChangeNotifierTest` on a fresh image under the reference and the
+parallel executor (397 each, 0 failed); the image suite once under the reference executor (2 089
+tests: 1 959 passed, 130 skipped, 0 failed); `cargo test -p manytalk` for the unit tests (133),
+`--test cli` (4), `--test mcp` (18) and `--test journal` (10); clippy for macOS and
+`x86_64-pc-windows-msvc` with the tests, rustdoc, rustfmt; `tools/plugin_check.py` (10 of 10) and
+`tools/tests/test_plugin_check.py` (32); `manytalk lint corpus`; `web/embed.py --check`;
+`tools/docs_check.py`; `tools/cli_doc_check.py`.
+
+**For the administrator.**
+
+- *D146's reading*, to confirm or change: the word `session` — typed in the option, since a cleared
+  field may come back as `ClaudeMCP` — keeps a writer per session, as an empty `--writer` does; two
+  sessions at once under one name replace each other's code unasked, the notices telling each.
+- *For the administrator's Claude Code session* (no agent ran Claude Code): that `/plugin` shows
+  the option with its default and its text; what a cleared field reaches the server as (the
+  default, an empty argument — a writer per session —, or none, which the server would refuse as
+  `--writer` without a value), and that `session` gives a writer per session; that two
+  sessions one after another under the default replace each other's code without the dialog; and
+  that the dialog's third choice reads "replace, and don't ask again for Claude Code ClaudeMCP".
+
+### After the review (2026-11-25 23:38)
+
+The review asked for m1 before the merge and for n1 to n3.
+
+- **m1: a writer per session needs a word.** Claude Code's plugin reference calls a `userConfig`
+  option's `default` the "value used when the user provides nothing", so a field the user clears
+  may reach the server as `ClaudeMCP`, and the guide's "leave it empty" would not give a writer per
+  session. `--writer session` (`PER_SESSION`) now means a writer per Claude Code session, as an
+  empty value still does, and `session` is never a name (`parse_writer`, `McpEndpoint class >>
+  isWriterName:`). The option's text, the guide, the workflow skill, `docs/cli.md`, SECURITY.md,
+  the CHANGELOG and D146's reading above tell the user to type the word; `plugin_check.py` checks
+  that the option's text names it (`PER_SESSION_WORD`). The flag keeps its two-argument form.
+  Tests: the CLI's (`session` none, `sessions` a name), `test_plugin_check.py`'s writer test, and
+  `McpEndpointTest`'s host `writer` of `session`.
+- **n1**: `docs/web-tools.md`'s Standing grants and the grants' fields name the writer (`writer`).
+- **n2**: WS-MV7's first item for the administrator reads as built.
+- **n3**: `tests/journal.rs`' `a_per_session_change_stays_the_sessions_after_a_start_under_a_name`
+  (`--writer session`, the line naming the session; a start under `ClaudeMCP`: the same session's
+  workspace asked about its per-session code, the name's own code unasked).
+
+Checks of the fixes (2026-11-25 23:43): `Mcp-Server`, `Web-Server`, `Web-Tools` and
+`SystemChangeNotifierTest` on a fresh image under the reference and the parallel executor (397
+each, 0 failed); `cargo test -p manytalk` for the unit tests (133), `--test cli` (4) and `--test
+journal` (11); clippy for macOS with the tests, rustdoc, rustfmt; `tools/plugin_check.py` (10 of
+10) and its tests (32); `manytalk lint corpus`; `web/embed.py --check`; `tools/docs_check.py`;
+`tools/cli_doc_check.py`.

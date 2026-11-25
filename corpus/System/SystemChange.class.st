@@ -13,7 +13,7 @@
 Since slice WS-MV1 (ADR-035 K.2, K.3; the administrator's decision D140) the stream's fields:
 - seq: the notifier's number of the change, its published count in acceptance order (§15.3) — nil until SystemChangeNotifier published the record, which then hands its subscribers and dependents a copy carrying it (published:package:);
 - package: the package the change concerns — an installed or removed method's extension package when its category names one (*Package or *Package-protocol, the longest package name the notifier knows that fits), else its class's; a class change's class's; a package change's package — or nil (a global; a class with none);
-- writer: who made the change, in the change journal's words (ChangeJournal writer, the dynamic binding the parties establish, as origin is): 'workspace w…' for an MCP workspace's tool request, 'browser session 3' for a browser tab's, 'mcp' for the endpoint's own, 'evaluation in workspace w…' or 'evaluation in browser session 3' for what an evaluation or a test run changed, 'evaluation' for one no session ran, 'recovery' for what a recovery installed again, later 'disk' (K.8) — nil where nobody said (the boot, a test) —; sessionWord is its session part, which a dependent's owner is compared with (isMadeBy:); since slice WS-MV7 (D144) writerNameOf:clients: names the writer the conflict checks compare — an MCP workspace's Claude Code session, every browser tab the browser —;
+- writer: who made the change, in the change journal's words (ChangeJournal writer, the dynamic binding the parties establish, as origin is): 'workspace w…' for an MCP workspace's tool request, 'browser session 3' for a browser tab's, 'mcp' for the endpoint's own, 'evaluation in workspace w…' or 'evaluation in browser session 3' for what an evaluation or a test run changed, 'evaluation' for one no session ran, 'recovery' for what a recovery installed again, later 'disk' (K.8) — nil where nobody said (the boot, a test) —; sessionWord is its session part, which a dependent's owner is compared with (isMadeBy:); since slice WS-MV7 (D144) writerNameOf:clients: names the writer the conflict checks compare — an MCP workspace's Claude Code session, every browser tab the browser —, and since slice WS-MV8 (D146) the one writer name of all of one's Claude Code sessions where the endpoint was given one;
 - previousSource, previousCategory and previousNames: for #methodChanged and #methodRemoved what the replaced or removed method was — its source, a fresh copy, its category, and the names its literal frame (its blocks' included) holds, { selectors. class names } — read as the record is built, never the method itself, so that the dependency registry matches the senders and references lists that listed it and the protocol it left, and nothing a record holds keeps replaced code alive (the batch check of slice WS-MV1: stage C's re-form, ADR-033, reclaims a replaced method once nothing holds it); nil otherwise;
 - since and advances: the code-modification epoch read before the change's first primitive (nil when not read) and how many times the change advanced the epoch — 1 for one primitive, a class definition's or new version's primDefine:, installations and primBind together, 0 for a package change —, which the notifier counts against the epoch so that a change through a private primitive method, which announces nothing, shows as a gap (the backstop of ADR-035 K.2).
 
@@ -48,7 +48,7 @@ SystemChange class >> sessionWordOf: aWriterOrNil [
 
 { #category : #accessing }
 SystemChange class >> writerNameOf: aWriterOrNil clients: aDictionaryOrNil [
-	"The writer a writer word names as the conflict check compares writers (the administrator's decision D144; slice WS-MV7): its session part (sessionWordOf:), but an MCP workspace's — 'workspace w…' — is the Claude Code session that opened it, 'Claude Code session' and its id, when aDictionaryOrNil (session word → client) names one, so that every workspace of one session, and the same session after a restart, is one writer; a browser tab's — 'browser session 3' — is 'browser', every tab of the page one writer; any other the session word itself ('disk', 'image', 'mcp'); nil for none, 'evaluation' and 'recovery'."
+	"The writer a writer word names as the conflict check compares writers (the administrator's decision D144; slice WS-MV7): its session part (sessionWordOf:), but an MCP workspace's — 'workspace w…' — is the Claude Code session that opened it, 'Claude Code session' and its id, when aDictionaryOrNil (session word → client) names one, so that every workspace of one session, and the same session after a restart, is one writer; a browser tab's — 'browser session 3' — is 'browser', every tab of the page one writer; any other the session word itself ('disk', 'image', 'mcp'); nil for none, 'evaluation' and 'recovery'. Since slice WS-MV8 (the administrator's decision D146) a client that is no session id is the one writer name the endpoint was given for all of one's Claude Code sessions (manytalk mcp --writer, the plugin's writer option): 'Claude Code' and the name, every workspace any session opened under it one writer."
 	| word client |
 	word := self sessionWordOf: aWriterOrNil.
 	word isNil ifTrue: [ ^ nil ].
@@ -56,7 +56,19 @@ SystemChange class >> writerNameOf: aWriterOrNil clients: aDictionaryOrNil [
 	(word beginsWith: 'workspace ') ifFalse: [ ^ word ].
 	client := aDictionaryOrNil isNil ifTrue: [ nil ] ifFalse: [ aDictionaryOrNil at: word ifAbsent: [ nil ] ].
 	client isNil ifTrue: [ ^ word ].
+	(self isSessionId: client) ifFalse: [ ^ 'Claude Code ', client ].
 	^ 'Claude Code session ', client
+]
+
+{ #category : #accessing }
+SystemChange class >> isSessionId: aString [
+	"Whether aString has a Claude Code session id's shape, a UUID: 36 characters, hexadecimal digits in groups of 8, 4, 4, 4 and 12 between hyphens (the review of slice WS-MV7, n1; here since slice WS-MV8, which tells a session's client from a writer name by it, D146: a writer name never has the shape, manytalk mcp --writer refusing it)."
+	(aString isKindOf: String) ifFalse: [ ^ false ].
+	aString size = 36 ifFalse: [ ^ false ].
+	^ (1 to: 36) allSatisfy: [ :i |
+		(#(9 14 19 24) includes: i)
+			ifTrue: [ (aString at: i) = $- ]
+			ifFalse: [ '0123456789abcdefABCDEF' includes: (aString at: i) ] ]
 ]
 
 { #category : #accessing }
