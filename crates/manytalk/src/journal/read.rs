@@ -1590,10 +1590,19 @@ pub(crate) mod tests {
             of("method Integer instance tabs").get("client"),
             Some(&Value::Null)
         );
-        for bad in [r#""""#, r#""a b""#, "7", &format!("\"{}\"", "x".repeat(129))] {
+        for bad in [
+            r#""""#,
+            r#""a b""#,
+            "7",
+            &format!("\"{}\"", "x".repeat(129)),
+        ] {
             let lines = vec![
                 closed(1, 0),
-                save(2, "bad", &format!(r#","writer":"workspace {H}","client":{bad}"#)),
+                save(
+                    2,
+                    "bad",
+                    &format!(r#","writer":"workspace {H}","client":{bad}"#),
+                ),
             ];
             let reading = read(&text(&lines));
             assert_eq!(reading.lines.len(), 1, "{bad}");

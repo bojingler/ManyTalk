@@ -3799,15 +3799,24 @@ fn a_grant_is_given_listed_and_revoked_in_the_browser_page() {
         let arguments = format!(
             r#"{{"workspace":"{workspace}","class":"McpEndpointFixture","side":"instance","source":"{source}","base":"{base}"}}"#
         );
-        (modern_call(port, &token, id + 1, "save_method", &arguments), arguments)
+        (
+            modern_call(port, &token, id + 1, "save_method", &arguments),
+            arguments,
+        )
     };
     let (pending, arguments) = save(42, "mcpGrantPaged ^ 2");
     assert!(pending.body.contains("approvalPending"), "{pending:?}");
     let number =
         json_number(&pending.body, "approval").unwrap_or_else(|| panic!("no number: {pending:?}"));
-    send_text(&mut tab, r#"{"id": 33, "op": "approvals.list", "args": {}}"#);
+    send_text(
+        &mut tab,
+        r#"{"id": 33, "op": "approvals.list", "args": {}}"#,
+    );
     let listed = reply_to(&mut tab, 33);
-    assert!(listed.contains(&format!(r#""grant":"{GRANT}""#)), "{listed}");
+    assert!(
+        listed.contains(&format!(r#""grant":"{GRANT}""#)),
+        "{listed}"
+    );
     send_text(
         &mut tab,
         &format!(
@@ -3815,12 +3824,21 @@ fn a_grant_is_given_listed_and_revoked_in_the_browser_page() {
         ),
     );
     let answered = reply_to(&mut tab, 34);
-    assert!(answered.contains(&format!(r#""decision":"{GRANT}""#)), "{answered}");
+    assert!(
+        answered.contains(&format!(r#""decision":"{GRANT}""#)),
+        "{answered}"
+    );
     let applied = modern_call(port, &token, 44, "save_method", &arguments);
     assert!(applied.body.contains(r#""isError":false"#), "{applied:?}");
-    send_text(&mut tab, r#"{"id": 35, "op": "approvals.list", "args": {}}"#);
+    send_text(
+        &mut tab,
+        r#"{"id": 35, "op": "approvals.list", "args": {}}"#,
+    );
     let granted = reply_to(&mut tab, 35);
-    assert!(granted.contains(&format!(r#""client":"{SESSION}""#)), "{granted}");
+    assert!(
+        granted.contains(&format!(r#""client":"{SESSION}""#)),
+        "{granted}"
+    );
     let grant = granted
         .split(r#""grants":["#)
         .nth(1)
@@ -3834,7 +3852,10 @@ fn a_grant_is_given_listed_and_revoked_in_the_browser_page() {
         &format!(r#"{{"id": 37, "op": "approvals.revoke", "args": {{"grant": {grant}}}}}"#),
     );
     let revoked = reply_to(&mut tab, 37);
-    assert!(revoked.contains(&format!(r#""grant":{grant}"#)), "{revoked}");
+    assert!(
+        revoked.contains(&format!(r#""grant":{grant}"#)),
+        "{revoked}"
+    );
     tab_save(&mut tab, 38, "mcpGrantPaged ^ 5", false);
     let (asked, _) = save(47, "mcpGrantPaged ^ 6");
     assert!(asked.body.contains("approvalPending"), "{asked:?}");
