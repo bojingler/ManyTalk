@@ -8,8 +8,9 @@
 //! place and answers in the client's era, and `replay_unit` undoes it; a line that does not
 //! validate stops the reading there and the journal from it on is set aside; the journal is
 //! owner-only; `serve --project --mcp` keeps the journal from its start unit to its clean stop;
-//! and since slice WS-MV7 (D144) the same Claude Code session's code is its own after a restart.
-//! Standard library only (ADR-007): JSON is matched as text.
+//! and since slice WS-MV7 (D144) the same Claude Code session's code is its own after a restart;
+//! since slice WS-K43 a class whose class side overrides `name` is written, recovered and replayed
+//! by its defined name. Standard library only (ADR-007): JSON is matched as text.
 
 mod common;
 
@@ -894,5 +895,112 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     let journal = read(&project.join("build/journal/journal.jsonl"));
     assert!(journal.contains("accepted"), "{journal}");
     mcp.stop();
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_its_defined_name() {
+    // Slice WS-K43 (ADR-021 C.5, C.6; §28.6.6; D6): a class-side `name` override is legal, and the
+    // tools go by the name the class was defined under (`Behavior nameOf:`), never by what `name`
+    // answers: `define_class` writes `Tag.class.st` and warns, `describe_class` calls the class
+    // not retired, its journal's records name `Tag`, a crash is recovered to its files with the
+    // class, the offered save replays onto it, and its override and the class itself are removed
+    // through the tools — every write through one Claude Code session's workspaces, so that its
+    // code stays its own across the crash (D144).
+    const SESSION: &str = "4a3e2b1c-0d9f-4e8a-9b7c-6d5e4f3a2b10";
+    let Some(project) = shapes("named") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&project);
+    mcp.workspace = Some(open_for(&mut mcp, Some(SESSION)));
+    let header =
+        "Class {\n\t#name : #Tag,\n\t#superclass : #IdentityObject,\n\t#category : 'Shapes'\n}";
+    let workspace = mcp.workspace();
+    let defined = mcp.call(
+        "define_class",
+        &format!(
+            r#"{{"workspace":"{workspace}","package":"Shapes","definition":{},"base":"absent","methods":[{{"side":"class","source":{},"category":"accessing"}},{{"side":"instance","source":"size ^ 1","category":"accessing"}}]}}"#,
+            quoted(header),
+            quoted("name ^ 'Label'")
+        ),
+    );
+    assert!(defined.contains(r#""isError":false"#), "{defined}");
+    assert!(defined.contains(r#""name":"Tag""#), "{defined}");
+    assert!(defined.contains("Tag class >> name overrides"), "{defined}");
+    assert!(!defined.contains("no class named"), "{defined}");
+    let file = project.join("src/Shapes/Tag.class.st");
+    let text = read(&file);
+    assert!(text.contains("#name : #Tag"), "{text}");
+    assert!(text.contains("Tag class >> name ["), "{text}");
+    let described = mcp.call(
+        "describe_class",
+        &format!(r#"{{"workspace":"{workspace}","class":"Tag"}}"#),
+    );
+    assert!(described.contains(r#""retired":false"#), "{described}");
+    let saved = mcp.save_in("Tag", "double ^ 2", "accessing");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    assert!(read(&file).contains("Tag >> double ["));
+    mcp.checkpoint();
+    let at_unit = read(&file);
+    // Unit 2, never closed: another save, then the crash.
+    let again = mcp.save_in("Tag", "triple ^ 3", "accessing");
+    assert!(again.contains(r#""isError":false"#), "{again}");
+    mcp.kill();
+
+    let mut mcp = Mcp::start(&project);
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""reason":"crash""#), "{info}");
+    mcp.workspace = Some(open_for(&mut mcp, Some(SESSION)));
+    assert_eq!(read(&file), at_unit);
+    let source = mcp.call(
+        "method_source",
+        r#"{"class":"Tag","side":"instance","selector":"double"}"#,
+    );
+    assert!(source.contains(r#""source":"double"#), "{source}");
+    assert!(source.contains("^ 2"), "{source}");
+    let described = mcp.call("describe_class", r#"{"class":"Tag"}"#);
+    assert!(described.contains(r#""retired":false"#), "{described}");
+    let offered = info
+        .split(r#""offered":["#)
+        .nth(1)
+        .expect("offered entries");
+    let seq = number(offered, "seq").expect("an offered seq");
+    assert!(offered.contains("triple"), "{offered}");
+    let replayed = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
+    assert!(replayed.contains(r#""outcome":"applied""#), "{replayed}");
+    assert!(read(&file).contains("Tag >> triple ["));
+
+    // The override removed through the tools, then the class.
+    let workspace = mcp.workspace();
+    let read_name = mcp.call(
+        "method_source",
+        &format!(r#"{{"workspace":"{workspace}","class":"Tag","side":"class","selector":"name"}}"#),
+    );
+    let removed = mcp.call(
+        "remove_method",
+        &format!(
+            r#"{{"workspace":"{workspace}","class":"Tag","side":"class","selector":"name","base":"{}"}}"#,
+            base_in(&read_name).expect("the method's base")
+        ),
+    );
+    assert!(removed.contains(r#""isError":false"#), "{removed}");
+    assert!(!read(&file).contains("Tag class >> name ["));
+    let described = mcp.call(
+        "describe_class",
+        &format!(r#"{{"workspace":"{workspace}","class":"Tag"}}"#),
+    );
+    let gone = mcp.call(
+        "remove_class",
+        &format!(
+            r#"{{"workspace":"{workspace}","class":"Tag","base":"{}"}}"#,
+            base_in(&described).expect("the class's base")
+        ),
+    );
+    assert!(gone.contains(r#""isError":false"#), "{gone}");
+    assert!(gone.contains(r#""retiredReferences":0"#), "{gone}");
+    mcp.stop();
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(journal.contains(r#""className":"Tag""#), "{journal}");
+    assert!(!journal.contains(r#""className":"Label""#), "{journal}");
     let _ = std::fs::remove_dir_all(&project);
 }
