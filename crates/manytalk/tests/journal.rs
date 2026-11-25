@@ -95,11 +95,17 @@ struct Mcp {
 
 impl Mcp {
     fn start(project: &Path) -> Mcp {
+        Mcp::start_with(project, &[])
+    }
+
+    /// `manytalk mcp` over `project` with the further arguments `extra` (`--writer`, slice WS-MV8).
+    fn start_with(project: &Path, extra: &[&str]) -> Mcp {
         let mut child = common::manytalk_command()
             .args(["mcp", "--project"])
             .arg(project)
             .arg("--kernel")
             .arg(repo_root().join("corpus"))
+            .args(extra)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -692,6 +698,55 @@ fn the_same_claude_code_session_replaces_its_own_code_after_a_restart_unasked() 
             .is_some_and(|l| l.contains(r#""kind":"writers""#)),
         "{journal}"
     );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+/// The administrator's decision D146 (slice WS-MV8): under one writer name (`--writer`, the
+/// plugin's `writer` option) every Claude Code session is one writer, and the journal's lines name
+/// the name (`client`). After a clean stop and a new start under the name, a workspace of another
+/// session replaces what the first session wrote with no question; after a start under another
+/// name, and after one with a writer per session (an empty `--writer`, D144), a workspace is asked
+/// (this client declares no elicitation: `approvalUnavailable`) — the code stays the name's.
+#[test]
+fn one_writer_name_replaces_another_sessions_code_after_a_restart_unasked() {
+    const SESSION: &str = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+    const NEXT: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    const OTHER: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    let Some(project) = shapes("named-writer") else {
+        return;
+    };
+    let extension = project.join("src/Shapes/Integer.extension.st");
+    let mut mcp = Mcp::start_with(&project, &["--writer", "ClaudeMCP"]);
+    let first = open_for(&mut mcp, Some(SESSION));
+    let saved = save_through(&mut mcp, &first, "isTiny ^ self < 3");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""writer":"ClaudeMCP""#), "{info}");
+    mcp.stop();
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(journal.contains(r#""client":"ClaudeMCP""#), "{journal}");
+    assert!(!journal.contains(SESSION), "{journal}");
+
+    let mut mcp = Mcp::start_with(&project, &["--writer", "ClaudeMCP"]);
+    let next = open_for(&mut mcp, Some(NEXT));
+    let own = save_through(&mut mcp, &next, "isTiny ^ self < 4");
+    assert!(own.contains(r#""isError":false"#), "{own}");
+    mcp.stop();
+
+    let mut mcp = Mcp::start_with(&project, &["--writer", "someone-else"]);
+    let other = open_for(&mut mcp, Some(OTHER));
+    let asked = save_through(&mut mcp, &other, "isTiny ^ self < 5");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    mcp.stop();
+
+    let mut mcp = Mcp::start_with(&project, &["--writer", ""]);
+    let per_session = open_for(&mut mcp, Some(NEXT));
+    let asked = save_through(&mut mcp, &per_session, "isTiny ^ self < 6");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""writer":null"#), "{info}");
+    mcp.stop();
+    assert!(read(&extension).contains("self < 4"));
     let _ = std::fs::remove_dir_all(&project);
 }
 

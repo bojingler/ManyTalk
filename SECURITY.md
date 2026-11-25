@@ -320,6 +320,19 @@ The baseline protections, as implemented in milestones M1 to M9:
   listed in the page's Approvals view, where Revoke — taken from a live tab alone, as an answer is —
   ends it, and under `--approve-in browser` is given in the page alone. A hook that answers the
   dialog could choose it, as it could choose `replace`: the dialog's limit above holds for it too.
+  **One writer name** (the administrator's decision D146; slice WS-MV8): the plugin's option
+  `writer`, `ClaudeMCP` by default (`manytalk mcp --writer`, `serve --mcp --writer`), makes every
+  workspace any Claude Code session opens with its `client` the one writer `Claude Code <name>`:
+  a later session, and **another session working at the same time**, replaces the code an earlier
+  or a concurrent one wrote **without the dialog**, and a grant given in one session holds for
+  every session under the name until its last workspace closes. That widens what one writer is
+  from a session to every session the entry serves, by the user's choice of the setting; the
+  notices still tell each workspace of the other's changes, and the gate, the base and the image's
+  own code hold as before. Where people or unrelated tasks share an image, give each its own name,
+  or leave the option empty for a writer per session (D144). The name is no credential either: it
+  is the setting's, not the model's — no tool argument chooses it —, and a session's `client`
+  still binds the hook's count and the stdio binding as above. A change keeps the name it was made
+  under in the change journal, so that a later start under another name, or none, asks about it.
 - **`manytalk mcp`, the stdio host** (ADR-035 C.3, D.2; the administrator's decision D127; slice
   WS-MC1b). Its channel is the pipes of the process that started it: it needs no credential, binds
   no port and makes no token unless `--web-port` (or `--browser on`) asks, and its standard

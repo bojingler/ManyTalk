@@ -1393,7 +1393,10 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
             "--writer" => {
                 let writer =
                     crate::mcp::NoticeOptions::parse_writer(&value(args, &mut i, "--writer")?)?;
-                serve.mcp_notices.get_or_insert_with(Default::default).writer = writer;
+                serve
+                    .mcp_notices
+                    .get_or_insert_with(Default::default)
+                    .writer = writer;
             }
             flag if is_help(flag) => return Ok(Command::Help(Some("serve".into()))),
             flag => {
@@ -2471,7 +2474,8 @@ mod tests {
             Some(crate::mcp::NoticeOptions {
                 watch: false,
                 approval_task: true,
-                approve_in_browser: false
+                approve_in_browser: false,
+                writer: None
             })
         );
         let Command::Serve(serve) =

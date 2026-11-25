@@ -318,7 +318,11 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   `open_workspace` answers `clientRefused`, the id you passed is not the session Claude Code's own
   hook named — after a `--fork-session`, say —: the workspace is a writer of its own; open the next
   one with the id this skill's text shows now, and tell the user if you are asked about your own
-  code.
+  code. Where `image_info` names a `writer` — the plugin's `writer` option, `ClaudeMCP` by
+  default —, every Claude Code session of the user is that one writer: a later session replaces
+  your code unasked, and so does another session working at the same time. Still pass this
+  session's id; the notices then are your only word of the other session's changes: read them
+  before you build on what changed, and tell the user when another session replaced your work.
 - **Notices head the replies.** When another writer changes something the workspace registered,
   the next reply naming the workspace begins with `Notices:` (structured `notices`): what changed,
   who changed it and when, and for a method its source now and its `base` now. Read them before
@@ -358,6 +362,8 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   `replace, and don't ask again for this session`, is the user's grant: from then on this session's
   writes over other writers' versions are applied without asking, except the image's own code,
   until the user revokes it in the browser page, your last workspace closes or the image restarts.
+  Under a `writer` name the choice names it (`… for Claude Code ClaudeMCP`) and the grant holds for
+  every session under the name, until its last workspace closes.
   Never ask the user to choose it and never count on it: write on a fresh base as always, read the
   notices first, and still tell the user whose work you replaced and why. Where the image's
   browser page serves it, the user may answer there instead (Approvals); an image started with
