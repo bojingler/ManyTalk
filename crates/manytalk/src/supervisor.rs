@@ -2179,10 +2179,12 @@ const EXHAUSTED_NOTE: Duration = Duration::from_secs(10);
 /// only then handed to a thread of its own, which connects to the child; the connections that sent
 /// none wait without a thread or a hop, at most the rule's number at once, each at most its wait,
 /// the oldest closed first. The listener blocks while none waits, so an idle server costs nothing,
-/// and is looked at every [`mt_net::ACCEPT_POLL`] while some do. An accept that finds no
-/// descriptor free closes the oldest waiting connection and backs off — up to
-/// [`mt_net::EXHAUSTED_BACKOFF`] —, never spinning or ending, with a line on standard error at
-/// most every [`EXHAUSTED_NOTE`].
+/// and is looked at every [`mt_net::ACCEPT_POLL`] while some do. Before each accept it looks for a
+/// free descriptor ([`mt_net::descriptor_free`]: macOS's accept drops a connection it finds none
+/// for); when there is none, or the accept failed for lack of one, it closes the oldest waiting
+/// connection for it and tries again, or with none to close backs off — up to
+/// [`mt_net::EXHAUSTED_BACKOFF`] —, never spinning or ending, with a line on standard error at most
+/// every [`EXHAUSTED_NOTE`].
 fn accept(
     listener: &std::net::TcpListener,
     admission: &Arc<mt_net::Admission>,
@@ -2216,7 +2218,32 @@ fn accept(
             blocking = Some(idle);
         }
         let mut wait = None;
-        if admission.has_room() {
+        let mut exhausted = || {
+            let shed = admission.shed_oldest();
+            if noted.is_none_or(|at| at.elapsed() >= EXHAUSTED_NOTE) {
+                noted = Some(Instant::now());
+                errln!(
+                    "manytalk serve: no file descriptor was free for a connection on the held port ({}); the oldest connection that sent no request is closed and the accept waits",
+                    admission.rule().descriptor_limit().map_or_else(
+                        || "the limit unknown".to_string(),
+                        |limit| format!("the limit is {limit}")
+                    )
+                );
+            }
+            // A descriptor freed: the accept tries again at once; else it waits, longer while
+            // descriptors stay short.
+            if shed {
+                return None;
+            }
+            backoff = (backoff * 2).clamp(mt_net::ACCEPT_POLL, mt_net::EXHAUSTED_BACKOFF);
+            Some(backoff)
+        };
+        if !admission.has_room() {
+            wait = Some(mt_net::ACCEPT_POLL);
+        } else if !mt_net::descriptor_free(listener) {
+            // macOS's accept drops a connection it finds no descriptor for: look first.
+            wait = exhausted();
+        } else {
             match listener.accept() {
                 Ok((client, peer)) => {
                     backoff = Duration::ZERO;
@@ -2224,25 +2251,10 @@ fn accept(
                         hand_on(admitted);
                     }
                 }
-                Err(error) if mt_net::descriptors_exhausted(&error) => {
-                    admission.shed_oldest();
-                    backoff = (backoff * 2).clamp(mt_net::ACCEPT_POLL, mt_net::EXHAUSTED_BACKOFF);
-                    wait = Some(backoff);
-                    if noted.is_none_or(|at| at.elapsed() >= EXHAUSTED_NOTE) {
-                        noted = Some(Instant::now());
-                        errln!(
-                            "manytalk serve: no file descriptor was free for a connection on the held port ({}); the oldest connection that sent no request is closed and the accept waits",
-                            admission.rule().descriptor_limit().map_or_else(
-                                || "the limit unknown".to_string(),
-                                |limit| format!("the limit is {limit}")
-                            )
-                        );
-                    }
-                }
+                // Another thread took the descriptor since the look.
+                Err(error) if mt_net::descriptors_exhausted(&error) => wait = exhausted(),
                 Err(_) => wait = Some(mt_net::ACCEPT_POLL),
             }
-        } else {
-            wait = Some(mt_net::ACCEPT_POLL);
         }
         while let Some(admitted) = admission.ready() {
             hand_on(admitted);

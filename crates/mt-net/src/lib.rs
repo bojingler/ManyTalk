@@ -55,7 +55,7 @@ pub mod sync;
 
 pub use admission::{
     Admission, AdmissionRule, Admitted, FIRST_REQUEST, MAX_HEAD, PENDING_MAX, PENDING_MIN,
-    RESERVED_DESCRIPTORS, descriptors_exhausted, pending_for,
+    RESERVED_DESCRIPTORS, descriptor_free, descriptors_exhausted, pending_for,
 };
 pub use effect::{
     PRIMITIVES, PrimitiveEffect, SUSPENDING, primitive_effect, primitive_may_suspend,

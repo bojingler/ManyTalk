@@ -28,17 +28,20 @@
 //!
 //! The limit comes from the process's descriptor limit, read at the start
 //! ([`AdmissionRule::for_descriptors`]): a quarter of what is left once [`RESERVED_DESCRIPTORS`] are
-//! set aside for the process's own files, between [`PENDING_MIN`] and [`PENDING_MAX`] — so that
+//! set aside for the process's own files, between [`PENDING_MIN`] (an eighth of a limit below 64)
+//! and [`PENDING_MAX`] — so that
 //! three quarters stay for the connections that sent their requests, which cost the supervisor
 //! four descriptors each (the client's socket and the hop's, each cloned for its second thread) and
-//! the image one. When the descriptors run out all the same, an accept that fails for lack of them
-//! ([`descriptors_exhausted`]) is no error: the oldest waiting connection is closed and the accept
-//! backs off, and the server goes on serving.
+//! the image one. When the descriptors run out all the same, the accept looks first
+//! ([`descriptor_free`]) — macOS's `accept` drops a connection it finds no descriptor for, which
+//! may be a genuine one —, and neither a look that found none nor an accept that failed for lack of
+//! one ([`descriptors_exhausted`]) is an error: the oldest waiting connection is closed and the
+//! accept backs off, and the server goes on serving.
 
 use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, Read};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -52,15 +55,20 @@ pub const FIRST_REQUEST: Duration = Duration::from_secs(10);
 /// the blank line is admitted, and the image refuses its head as before.
 pub const MAX_HEAD: usize = 16 << 10;
 
-/// How long the oldest waiting connection has waited at least before a newer one closes it.
-pub const EVICT_AFTER: Duration = Duration::from_millis(100);
+/// How long the oldest waiting connection has waited at least before a newer one closes it: a
+/// local client's head arrives within a millisecond of its connect, and a full set lets the
+/// listener accept at most [`AdmissionRule::pending`] connections in this time, 2 400 a second at
+/// 48.
+pub const EVICT_AFTER: Duration = Duration::from_millis(20);
 
 /// The descriptors set aside for the process's own files — the standard streams, the image's file,
 /// the journal, a sources file being written, the child's pipes, the trace, the listeners — before
 /// the waiting connections are counted from the limit.
 pub const RESERVED_DESCRIPTORS: u64 = 64;
 
-/// The fewest connections that may wait at once, whatever the limit.
+/// The fewest connections that may wait at once under a limit of 64 or more; below it an eighth of
+/// the limit, at least one, so that the waiting connections never take what the process needs for
+/// its own files — the entropy a connection's hand-over reads, a sources file written.
 pub const PENDING_MIN: usize = 8;
 
 /// The most connections that may wait at once, whatever the limit; also the number where no limit
@@ -69,23 +77,28 @@ pub const PENDING_MAX: usize = 64;
 
 /// How many connections may wait for their request at once under the descriptor limit `limit`
 /// (`None`: none known): a quarter of what is left once [`RESERVED_DESCRIPTORS`] are set aside,
-/// between [`PENDING_MIN`] and [`PENDING_MAX`] — 48 at the macOS default of 256.
+/// between [`PENDING_MIN`] — an eighth of a limit below 64, at least one — and [`PENDING_MAX`]: 48
+/// at the macOS default of 256, 64 from 320 on.
 pub fn pending_for(limit: Option<u64>) -> usize {
     match limit {
         None => PENDING_MAX,
         Some(limit) => {
+            let floor = usize::try_from(limit / 8)
+                .unwrap_or(PENDING_MIN)
+                .clamp(1, PENDING_MIN);
             let quarter = limit.saturating_sub(RESERVED_DESCRIPTORS) / 4;
             usize::try_from(quarter)
                 .unwrap_or(PENDING_MAX)
-                .clamp(PENDING_MIN, PENDING_MAX)
+                .clamp(floor, PENDING_MAX)
         }
     }
 }
 
-/// Whether `error`, an accept's, says that no descriptor (or no socket buffer) was free: `EMFILE`,
-/// `ENFILE`, `ENOBUFS` or `ENOMEM` on POSIX, `WSAEMFILE` or `WSAENOBUFS` on Windows. The connection
-/// stays in the listener's backlog, so an accept retried at once fails again: the caller frees a
-/// descriptor or waits.
+/// Whether `error`, an accept's or a socket's, says that no descriptor (or no socket buffer) was
+/// free: `EMFILE`, `ENFILE`, `ENOBUFS` or `ENOMEM` on POSIX, `WSAEMFILE` or `WSAENOBUFS` on
+/// Windows. Linux leaves the connection in the listener's backlog, so an accept retried at once
+/// fails again; macOS closes it (its `accept` drops the connection it found no descriptor for):
+/// the caller looks first ([`descriptor_free`]) and frees a descriptor or waits.
 pub fn descriptors_exhausted(error: &io::Error) -> bool {
     #[cfg(windows)]
     const CODES: &[i32] = &[10024, 10055];
@@ -96,6 +109,22 @@ pub fn descriptors_exhausted(error: &io::Error) -> bool {
     error
         .raw_os_error()
         .is_some_and(|code| CODES.contains(&code))
+}
+
+/// Whether a descriptor is free for `listener`'s next connection, looked at before the accept: a
+/// copy of the listener's descriptor made and closed at once. An accept that found none would fail
+/// — and on macOS drop the connection at the head of the backlog, which may be a genuine one —, so
+/// the caller closes a waiting connection first, or waits ([`descriptors_exhausted`]). Another
+/// thread may take the descriptor between the look and the accept; the accept's own failure is
+/// handled as before.
+pub fn descriptor_free(listener: &TcpListener) -> bool {
+    match listener.try_clone() {
+        Ok(copy) => {
+            drop(copy);
+            true
+        }
+        Err(error) => !descriptors_exhausted(&error),
+    }
 }
 
 /// What a listener holds a connection to before it is admitted: how many may wait, how long, and
@@ -441,8 +470,12 @@ mod tests {
         assert_eq!(pending_for(None), PENDING_MAX);
         assert_eq!(pending_for(Some(256)), 48);
         assert_eq!(pending_for(Some(128)), 16);
+        assert_eq!(pending_for(Some(96)), PENDING_MIN);
         assert_eq!(pending_for(Some(64)), PENDING_MIN);
-        assert_eq!(pending_for(Some(0)), PENDING_MIN);
+        assert_eq!(pending_for(Some(32)), 4);
+        assert_eq!(pending_for(Some(12)), 1);
+        assert_eq!(pending_for(Some(0)), 1);
+        assert_eq!(pending_for(Some(320)), PENDING_MAX);
         assert_eq!(pending_for(Some(1024)), PENDING_MAX);
         assert_eq!(pending_for(Some(u64::MAX)), PENDING_MAX);
         let rule = AdmissionRule::for_descriptors(Some(256)).with_tokens(["a", ""]);
@@ -543,13 +576,15 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let admission = Admission::new(AdmissionRule::for_descriptors(None).with_pending(3));
         let mut clients = Vec::new();
+        let started = Instant::now();
         for _ in 0..3 {
             let (client, server, peer) = pair(&listener);
             assert!(admission.admit(server, peer).is_none());
             clients.push(client);
         }
         // Full, and the oldest younger than EVICT_AFTER: no room yet.
-        assert!(!admission.has_room());
+        let full = admission.has_room();
+        assert!(!full || started.elapsed() >= EVICT_AFTER);
         std::thread::sleep(EVICT_AFTER + Duration::from_millis(20));
         assert!(admission.has_room());
         let (client, server, peer) = pair(&listener);

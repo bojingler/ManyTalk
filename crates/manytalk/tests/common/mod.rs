@@ -24,3 +24,113 @@ pub fn command_at(exe: impl AsRef<OsStr>) -> Command {
     }
     command
 }
+
+/// `manytalk` as [`manytalk_command`] starts it, under a soft limit of `limit` open descriptors
+/// (slice WS-RJ3): on POSIX through `/bin/sh -c 'ulimit -S -n <limit> && exec "$0" "$@"'`, the
+/// arguments added after it reaching the binary, which keeps the shell's process; elsewhere —
+/// Windows counts no socket against such a limit — the plain command.
+#[allow(dead_code)]
+pub fn manytalk_with_descriptors(limit: u32) -> Command {
+    if cfg!(unix) {
+        let mut command = command_at("/bin/sh");
+        command.args([
+            "-c".to_string(),
+            format!("ulimit -S -n {limit} && exec \"$0\" \"$@\""),
+            env!("CARGO_BIN_EXE_manytalk").to_string(),
+        ]);
+        command
+    } else {
+        manytalk_command()
+    }
+}
+
+/// Silent connections to a served port (slice WS-RJ3): a thread of its own opens one every
+/// `1 / per_second` and keeps it, never writing a byte, until [`Flood::stop`].
+#[allow(dead_code)]
+pub struct Flood {
+    done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<(Vec<std::net::TcpStream>, usize)>>,
+}
+
+#[allow(dead_code)]
+impl Flood {
+    /// Starts the flood on 127.0.0.1:`port`.
+    pub fn start(port: u16, per_second: u32) -> Flood {
+        use std::sync::atomic::Ordering;
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let thread = {
+            let done = std::sync::Arc::clone(&done);
+            std::thread::spawn(move || {
+                let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
+                let pause = std::time::Duration::from_secs(1) / per_second.max(1);
+                let (mut held, mut refused) = (Vec::new(), 0);
+                while !done.load(Ordering::Acquire) {
+                    match std::net::TcpStream::connect_timeout(
+                        &address,
+                        std::time::Duration::from_millis(200),
+                    ) {
+                        Ok(stream) => held.push(stream),
+                        Err(_) => refused += 1,
+                    }
+                    std::thread::sleep(pause);
+                }
+                (held, refused)
+            })
+        };
+        Flood {
+            done,
+            thread: Some(thread),
+        }
+    }
+
+    /// Stops the flood: answers how many connections it opened, how many of them the server has
+    /// closed by now — their end there to read, or a reset —, and how many connects failed.
+    pub fn stop(mut self) -> (usize, usize, usize) {
+        self.done.store(true, std::sync::atomic::Ordering::Release);
+        let (held, refused) = self.thread.take().unwrap().join().unwrap();
+        let closed = held
+            .iter()
+            .filter(|stream| {
+                use std::io::Read;
+                let _ = stream.set_nonblocking(true);
+                let mut byte = [0u8; 1];
+                match (&**stream).read(&mut byte) {
+                    Ok(0) => true,
+                    Ok(_) => false,
+                    Err(error) => error.kind() != std::io::ErrorKind::WouldBlock,
+                }
+            })
+            .count();
+        (held.len(), closed, refused)
+    }
+}
+
+impl Drop for Flood {
+    fn drop(&mut self) {
+        self.done.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The CPU time process `pid` has used, in seconds, as `ps -o time=` prints it (`M:SS.hh` on
+/// macOS, `[DD-]HH:MM:SS` on Linux); `None` where `ps` does not answer (Windows; slice WS-RJ3).
+#[allow(dead_code)]
+pub fn cpu_seconds(pid: u32) -> Option<f64> {
+    let output = Command::new("ps")
+        .args(["-o", "time=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    let text = text.trim();
+    let (days, clock) = match text.split_once('-') {
+        Some((days, clock)) => (days.parse::<f64>().ok()?, clock),
+        None => (0.0, text),
+    };
+    let mut seconds = 0.0;
+    for part in clock.split(':') {
+        seconds = seconds * 60.0 + part.parse::<f64>().ok()?;
+    }
+    Some(days * 86_400.0 + seconds)
+}

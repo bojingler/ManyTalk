@@ -57,7 +57,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::admission::{Admission, AdmissionRule, Admitted, descriptors_exhausted};
+use crate::admission::{
+    Admission, AdmissionRule, Admitted, descriptor_free, descriptors_exhausted,
+};
 use crate::effect::{PrimitiveEffect, primitive_effect, primitive_may_suspend};
 use crate::error::{NetError, NetErrorKind};
 use crate::handshake::Handshake;
@@ -1011,8 +1013,22 @@ impl Shared {
             // is ready, else keep it among their waiting ones, looked at at every turn. A full
             // admission whose oldest is young leaves the next connection in the backlog for now.
             let ready = || gate.as_ref().and_then(Gate::ready);
+            // No descriptor for the next connection (slice WS-RJ3): never an error to the image,
+            // whose serving would end, nor an accept that fails — macOS's drops the connection at
+            // the head of the backlog. The oldest connection that sent no request is closed for
+            // it, and the accept tries again at once; with none to close it waits, longer while
+            // descriptors stay short.
+            let mut exhausted = || {
+                if gate.as_ref().is_some_and(Gate::shed_oldest) {
+                    return (ready(), None);
+                }
+                backoff = (backoff * 2).clamp(ACCEPT_POLL, EXHAUSTED_BACKOFF);
+                (ready(), Some(backoff))
+            };
             let (accepted, wait) = if gate.as_ref().is_some_and(|gate| !gate.has_room()) {
                 (ready(), Some(ACCEPT_POLL))
+            } else if !descriptor_free(&listener) {
+                exhausted()
             } else {
                 match listener.accept() {
                     Ok((stream, peer)) => {
@@ -1032,16 +1048,8 @@ impl Shared {
                     Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => {
                         (ready(), None)
                     }
-                    // No descriptor for the connection (slice WS-RJ3): never an error to the image,
-                    // whose serving would end. The oldest connection that sent no request is
-                    // closed, and the accept waits, longer while it keeps failing so.
-                    Err(error) if descriptors_exhausted(&error) => {
-                        if let Some(gate) = &gate {
-                            gate.shed_oldest();
-                        }
-                        backoff = (backoff * 2).clamp(ACCEPT_POLL, EXHAUSTED_BACKOFF);
-                        (ready(), Some(backoff))
-                    }
+                    // Another thread took the descriptor since the look: the same.
+                    Err(error) if descriptors_exhausted(&error) => exhausted(),
                     Err(error) => return Err(error.into()),
                 }
             };
@@ -1051,6 +1059,14 @@ impl Shared {
                 prefix,
             }) = accepted
             {
+                // What the image does with a connection takes a descriptor too — its hand-over's
+                // entropy is read from a file on POSIX —, so a connection answered under a gate
+                // leaves one free, a waiting connection closed for it where none is (slice WS-RJ3).
+                if let Some(gate) = &gate
+                    && !descriptor_free(&listener)
+                {
+                    gate.shed_oldest();
+                }
                 // BSD-derived systems hand out accepted sockets that inherit the listener's
                 // non-blocking mode; reads and writes rely on blocking mode with timeouts.
                 stream.set_nonblocking(false)?;
