@@ -150,7 +150,18 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    by key (§6.2), keeps the staging places (§1.2 rule 8) and hands the state actor one ready
    attempt at a time. Since an actor's reply comes from the turn that ran the request, a caller's
    answer travels on a queue the caller provides (a `SharedQueue`'s reference crosses, each side
-   builds its facade; spike (b)).
+   builds its facade; spike (b)). **As built in TM1** (2026-11-26) there is no second actor yet:
+   the home's one serial actor holds the slot across its entry's commit, so a delivery queued
+   behind an attempt in progress is served after it, a retry from the completion and another
+   binding as `RequestIdConflict`, with no entry of its own; each status lookup is its own logged
+   observation. §7.2's one-home coalescing cases that this covers are tested (a burst of retries
+   while the completion is in flight, another binding beside the attempt, an attempt after a
+   lookup, two deliveries side by side). Left for TM2, where a turn stops holding the slot while
+   its entry resolves: the waiting groups of §6.2 (members kept by their binding's digest,
+   `BindingNotRetained`, the group bound of 64, queue positions), lookups coalesced to one
+   observation per commit round, and a retry of a recorded key answered by a logged observation
+   of the key's group of lookups rather than from the applied state, as one replica without
+   elections can afford.
 5. **Queries.** A send from outside any turn is a strict query at the receiver's home (§1.1.4):
    the same turn, whose evaluation must have written no published object (checked from the
    attempt's write set, H2), logged as a `StrictObservation` (§2.3), and answered by value or by

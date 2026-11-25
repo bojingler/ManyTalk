@@ -132,3 +132,46 @@ TesseraExampleTest >> tearDown [
 	"Drop the deployment's route, so that its actors can be reclaimed."
 	deployment ifNotNil: [ :each | each close ]
 ]
+
+{ #category : #tests }
+TesseraExampleTest >> testABurstOfRetriesWhileTheCompletionIsInFlight [
+	"TESSERA §7.2, the coalescing cases: a burst of retries of one key while its completion is in flight; the log gains the completion and no other entry, and every attempt receives the same recorded outcome. The home's one serial actor holds the slot across the commit, so each retry queued behind the first finds the completion (ADR-T01 C.4; §6.2's waiting groups come with TM2)."
+	| entries deliveries responses |
+	deployment replenish: 4 token: 'more'.
+	entries := deployment entries size.
+	deliveries := (1 to: 8) collect: [ :i | self deliver: alice token: 'order-a' send: #sellOneFor: withArguments: { 'order-a' } attempt: i ].
+	responses := (deliveries collect: [ :each | each observation value ]) asArray.
+	self assert: (responses allSatisfy: [ :each | each isCommitted ]).
+	self assert: (responses allSatisfy: [ :each | each receipt = responses first receipt ]) description: 'one key, one transition, one receipt (§1.4)'.
+	self assert: deployment entries size = (entries + 1) description: 'the log gains the completion and nothing else'.
+	self assert: deployment stock count equals: 4.
+	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') }
+]
+
+{ #category : #tests }
+TesseraExampleTest >> testAnotherBindingBesideTheAttemptIsAConflict [
+	"TESSERA §6.2, 'what remains of a group': a delivery under the key with another binding, sent while the first attempt is in flight, is not answered by its completion as a retry is: it is a RequestIdConflict (§1.4), and records nothing."
+	| entries first other |
+	entries := deployment entries size.
+	first := self deliver: alice token: 'order-a' send: #sellOneFor: withArguments: { 'order-a' } attempt: 1.
+	other := self deliver: alice token: 'order-a' send: #sellOneFor: withArguments: { 'order-b' } attempt: 2.
+	self assert: first observation value isCommitted.
+	self assert: other observation value kind equals: #requestIdConflict.
+	self assert: deployment entries size = (entries + 1) description: 'the conflict records nothing'.
+	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') }
+]
+
+{ #category : #tests }
+TesseraExampleTest >> testAnAttemptAfterALookupIsNotAnsweredByIt [
+	"TESSERA §7.2, the coalescing cases: an attempt received after an observation was evaluated is not answered by that observation. A status lookup sent just before the attempt finds the key unrecorded; the attempt then runs and commits; a later lookup finds its receipt."
+	| attempt lookup request committed after |
+	attempt := Tessera attemptOn: deployment stock requestId: (alice requestId: 'order-a') send: #sellOneFor: withArguments: { 'order-a' } attempt: 1.
+	lookup := deployment home request: #lookUp: with: attempt.
+	request := deployment home request: #submit: with: attempt.
+	self assert: lookup observation value kind equals: #unrecorded.
+	committed := request observation value.
+	self assert: committed isCommitted.
+	after := (deployment home request: #lookUp: with: attempt) observation value.
+	self assert: after isCommitted.
+	self assert: after receipt equals: committed receipt
+]
