@@ -56,6 +56,29 @@ McpApproval class >> kind: aKind tool: aToolName arguments: someArguments worksp
 	^ self basicNew setKind: aKind tool: aToolName arguments: someArguments workspace: aHandleOrNil targets: someTargets message: aString choices: aPair theirs: aTextOrNil
 ]
 
+{ #category : #matching }
+McpApproval class >> canonicalTextOf: anObject [
+	"anObject's JSON text with the members of every object written in the order of their keys, at every depth (slice WS-MV9): a JSON object is an unordered collection of members (RFC 8259, section 4), while Json render: writes a Dictionary's members in its table's order, which hangs on the order its keys were added in where two of them collide — define_class's base and definition do —, so that a retry whose client sent the same arguments in another order rendered another text, was taken for another call's and was refused approvalExpired at once (the TESSERA session's observation 5)."
+	| var out |
+	(anObject isKindOf: Dictionary) ifTrue: [
+		out := StringBuilder new.
+		out nextPutAll: '{'.
+		((anObject keys asArray collect: [ :each | each asString ]) sorted: [ :x :y | x <= y ]) doWithIndex: [ :key :index |
+			index > 1 ifTrue: [ out nextPutAll: ',' ].
+			out nextPutAll: (Json render: key); nextPutAll: ':'; nextPutAll: (self canonicalTextOf: (anObject at: key ifAbsent: [ anObject at: key asSymbol ])) ].
+		out nextPutAll: '}'.
+		^ out contents ].
+	((anObject isKindOf: SequenceableCollection) and: [ (anObject isKindOf: String) not ]) ifTrue: [
+		out := StringBuilder new.
+		out nextPutAll: '['.
+		anObject doWithIndex: [ :each :index |
+			index > 1 ifTrue: [ out nextPutAll: ',' ].
+			out nextPutAll: (self canonicalTextOf: each) ].
+		out nextPutAll: ']'.
+		^ out contents ].
+	^ Json render: anObject
+]
+
 { #category : #diffing }
 McpApproval class >> linesOf: aStringOrNil [
 	"The lines of a text (cr, lf and crlf ends), an empty Array for nil."
@@ -147,7 +170,7 @@ McpApproval >> setKind: aKind tool: aToolName arguments: someArguments workspace
 	nonce := Hex encode: (SystemEntropy bytes: 16).
 	kind := aKind.
 	tool := aToolName.
-	argumentsText := Json render: someArguments.
+	argumentsText := self class canonicalTextOf: someArguments.
 	workspaceHandle := aHandleOrNil.
 	targets := someTargets asArray.
 	message := aString.
@@ -354,9 +377,9 @@ McpApproval >> expireNow [
 
 { #category : #testing }
 McpApproval >> matches: anMcpCall [
-	"Whether anMcpCall is the retry of the call I was made for: the same tool, the same arguments (their JSON text) and the same workspace."
+	"Whether anMcpCall is the retry of the call I was made for: the same tool, the same arguments (their canonical JSON text, canonicalTextOf: — the members of every object in the order of their keys, since slice WS-MV9) and the same workspace."
 	^ anMcpCall toolName = tool
-		and: [ (Json render: anMcpCall arguments) = argumentsText
+		and: [ (self class canonicalTextOf: anMcpCall arguments) = argumentsText
 			and: [ (anMcpCall argument: 'workspace') = workspaceHandle ] ]
 ]
 

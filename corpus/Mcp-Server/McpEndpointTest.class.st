@@ -1806,6 +1806,43 @@ McpEndpointTest >> testALegacyQuestionNobodyAnswersIsCancelledWithItsApproval [
 ]
 
 { #category : #'tests - approval' }
+McpEndpointTest >> testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall [
+	"Slice WS-MV9 (the TESSERA session's observation 5): a 2026-07-28 retry is the same call when its arguments are the same members in another order — a JSON object is unordered —; before, an approval kept its arguments as Json render: wrote them, in the table order of a Dictionary, which hangs on the order its keys were added in where two collide, as define_class's base and definition do, so that the retry of B's define_class with newVersion over A's class, its arguments sent base first, was refused approvalExpired at once and nothing was written."
+	| a b package name |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	package := self freshName: 'McpOrderPackage'.
+	name := self freshName: 'McpOrdered'.
+	[ | header defined firstOrder retryOrder message base first state retried written |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := [ :variables | 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ' , variables , ' ], #category : ''' , package , ''' }' ].
+	defined := self call: 'define_class' arguments: (Dictionary new at: 'workspace' put: a; at: 'package' put: package asString; at: 'definition' put: (header value: ''); at: 'base' put: 'absent'; yourself).
+	self assert: (defined at: 'isError') == false description: (self text: defined).
+	firstOrder := [ :aBase | '{"workspace":' , (Json render: b) , ',"package":' , (Json render: package asString) , ',"definition":' , (Json render: (header value: '''x''')) , ',"base":' , (Json render: aBase) , ',"newVersion":true}' ].
+	retryOrder := [ :aBase | '{"workspace":' , (Json render: b) , ',"package":' , (Json render: package asString) , ',"base":' , (Json render: aBase) , ',"definition":' , (Json render: (header value: '''x''')) , ',"newVersion":true}' ].
+	"The two orders are two texts to Json render: — what the approval compared before."
+	self deny: (Json render: (Json parse: (firstOrder value: 'c0.1'))) = (Json render: (Json parse: (retryOrder value: 'c0.1'))) description: 'the orders render alike: the test proves nothing'.
+	message := [ :anId :someArguments :someExtras | '{"jsonrpc":"2.0","id":' , anId printString , ',"method":"tools/call","params":{"name":"define_class","arguments":' , someArguments , someExtras , ',"_meta":' , (Json render: self meta) , '}}' ].
+	base := (self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: b; at: 'class' put: name asString; yourself))) at: 'base'.
+	capabilities := self asking.
+	first := self nextId.
+	endpoint receive: (message value: first value: (firstOrder value: base) value: '').
+	state := ((self awaitResponse: first) at: 'result') at: 'requestState' ifAbsent: [ nil ].
+	self assert: state notNil description: 'B''s define_class over A''s class asks the user'.
+	retried := self nextId.
+	endpoint receive: (message
+		value: retried
+		value: (retryOrder value: base)
+		value: ',"requestState":' , (Json render: state) , ',"inputResponses":' , (Json render: (Dictionary new at: 'approval' put: (self answer: 'replace'); yourself))).
+	written := (self awaitResponse: retried) at: 'result'.
+	self assert: (written at: 'isError') == false description: (self text: written).
+	self assert: #('x') equals: ((Smalltalk at: name) instanceVariableNames asArray collect: [ :each | each asString ]) ]
+		ensure: [
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - approval' }
 McpEndpointTest >> testTheApprovalTaskHoldsTheWorkspaceUntilTheUserAnswers [
 	"K.4 item 6's fallback (--approval task, a request with the tasks extension): the save is answered as a task in input_required, the dialog among tasks/get's inputRequests; meanwhile the workspace's evaluate is refused awaitingApproval, its text naming no task id, and another client's tasks/get finds no such task (the review of slice WS-MV3, n1), and since slice WS-MV3b the task's id is 128 bits of entropy; tasks/update with replace applies it and the task completes with the save's result; a second one cancelled by tasks/cancel writes nothing and frees the workspace; tasks/get without the extension is -32021, of an unknown task -32602."
 	| a b |

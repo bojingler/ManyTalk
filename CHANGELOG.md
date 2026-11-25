@@ -593,6 +593,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- A retry of a call that asked the user's approval is the same call whatever the order of its
+  arguments (slice WS-MV9; the TESSERA session's observation 5). Under the 2026-07-28 revision
+  Claude Code asks by retrying the call; the image compared the retry's arguments with the first
+  attempt's as its JSON writer wrote them, in an order that hangs on the order the keys came in,
+  so that a `define_class` whose retry sent `base` before `definition` was refused at once
+  `approvalExpired`, nothing written, though the model had sent it once. The arguments are now
+  compared with every object's members in the order of their keys.
 - An approval's dialog that nobody answered is withdrawn with the approval (slice WS-MV9; ADR-035
   K.4 item 6; a look at a save the TESSERA session saw held for 26 minutes). In the legacy
   revisions the image asks by an `elicitation/create` request; when the approval expired after ten

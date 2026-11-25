@@ -6708,3 +6708,34 @@ rustfmt; `manytalk lint corpus`; `tools/docs_check.py`; `tools/cli_doc_check.py`
 client against the fixed build — the expiry over stdio and HTTP and the client's cancel, each with
 its `notifications/cancelled` before the call's answer. Not run: the image suite and `--test
 serve` and `--test journal`, whose legacy sessions declare no elicitation.
+
+### The TESSERA session's observation 5 (2026-11-26 00:00)
+
+A second bounded look. On a binary over main 36b353d3, in a workspace opened with `client`, the
+first `define_class` with `newVersion: true` of a value class an earlier session's workspace wrote
+last, on the base `describe_class` answered, was answered at once `approvalExpired` — "the
+approval this retry carries is unknown, used or expired, or another call's" — though the model
+had made no retry; the same call sent again was written.
+
+**The cause, in the endpoint.** `approvalExpired` comes only from a request whose params carry a
+`requestState`: the model never writes one, so Claude Code's runtime had asked by the 2026-07-28
+round trip — the first attempt answered `input_required`, its retry carrying the state — and the
+retry was taken for another call's. `McpApproval >> matches:` compared the arguments as `Json
+render:` wrote them, and `Json render:` writes a Dictionary's members in its table's order, which
+hangs on the order the keys were added in where two collide. Among `define_class`'s arguments
+`base` and `definition` collide: of the 120 orders of `workspace`, `package`, `definition`, `base`
+and `newVersion`, 60 render one text and 60 another (`save_method`'s five or six keys collide in
+no order). A retry whose client sent the same members in another order — RFC 8259: an object is
+an unordered collection — was refused, and the approval consumed. **Fixed:** an approval keeps,
+and `matches:` compares, the arguments' canonical text (`McpApproval class >>
+canonicalTextOf:`: every object's members in the order of their keys, at every depth). Test:
+`McpEndpointTest >> testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall` — B's
+`define_class` with `newVersion` over A's class, its retry sending `base` before `definition` —,
+which fails without the fix with the observation's text.
+
+**For the administrator's Claude Code session** (outside the repository): with `--trace-file` on
+the plugin's server, a `define_class` that asks (a class another session wrote, the 2026-07-28
+revision): whether the retry's `arguments` hold the same members as the first attempt's, in
+another order — the reading above — or other content, which `approvalExpired` would still refuse.
+Checks (2026-11-26 00:02): `Mcp-Server` under the reference and the parallel executor (116 each,
+0 failed).
