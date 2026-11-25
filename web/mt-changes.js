@@ -88,7 +88,7 @@ export function changeSubject(change) {
   if (METHOD_KINDS.includes(kind)) {
     return `${change.class}${change.side === 'class' ? ' class' : ''} >> ${change.selector}`;
   }
-  if (kind === 'packageDefined' || kind === 'packageRemoved') {
+  if (kind === 'packageDefined' || kind === 'packageChanged' || kind === 'packageRemoved') {
     return `package ${change.class}`;
   }
   return String(change.class ?? '');
