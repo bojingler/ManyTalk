@@ -443,8 +443,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   start names it too, and a session a crash continued or a rewind recovered keeps the session
   before's writers under its own. Every tab of the browser page is one writer, the browser. Another
   session, the browser, files on disk and the image's own code are other writers as before; the
-  notices and the base stay per workspace; a workspace without a `client`, or with an unexpanded
-  `${CLAUDE_SESSION_ID}`, is a writer of its own.
+  notices and the base stay per workspace; a workspace without a `client` — a UUID, bound over
+  stdio to the session the plugin's prompt hook names, so that a forked session passing its
+  parent's id is told `clientRefused` — is a writer of its own. A new session carries the latest
+  writers into its journal's first line (the new kind `writers`), so that the record outlives
+  sessions that change nothing; `image_info` names no workspace's `client`. A keep stands before
+  the grant: an answered approval is read before it, and leaves the page.
 
 - The project's lock is a marker that refuses no start (ADR-035 C.3, C.5 and K.7 as amended; the
   administrator's decisions D139 and D140, K6 (b); slice WS-MV5). Every `--project` of `manytalk

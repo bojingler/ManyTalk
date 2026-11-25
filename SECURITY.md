@@ -299,9 +299,15 @@ The baseline protections, as implemented in milestones M1 to M9:
   before: another session, the browser, files on disk and the image's own code are asked about and
   refused to an evaluation as stated above. A `client` is the model's word: a session that passed
   another session's id would be that session's writer, which is within the threat model above —
-  a guard against mistakes, not against a model that sets out to get around it —; a placeholder
-  left unexpanded (`${CLAUDE_SESSION_ID}`) names no session, and a workspace without a `client` is
-  a writer of its own. **The grant** (D145): the approval of an overwrite asked for a session offers
+  a guard against mistakes, not against a model that sets out to get around it —; only a UUID names
+  a session, so a placeholder left unexpanded names none, and a workspace without a `client` is a
+  writer of its own. Over stdio the image binds a workspace to the session id the plugin's prompt
+  hook reports through `notices` — Claude Code's own `${session_id}` —, so that a forked session
+  (`--fork-session`) passing its parent's id from the conversation is a writer of its own
+  (`clientRefused`). Over HTTP, before the hook first ran or with hooks off, the `client` is taken
+  as given: a fork is then its parent's writer, its grant included. `image_info` names no
+  workspace's `client`, so that no session's id reaches another session's model.
+  **The grant** (D145): the approval of an overwrite asked for a session offers
   "replace, and don't ask again for this session"; the user's yes with it — the dialog's, or the
   page's, by the one answer path above, never a tool's argument — lets that session replace other
   writers' versions unasked while it has a workspace open in this image. It never covers the image's

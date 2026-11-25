@@ -37,7 +37,7 @@ Claude Code shows as the call's failure.
  "watch": false, "approval": "call", "approveIn": "any", "note": null,
  "changesNotWritten": [], "changesLost": 0,
  "workspaces": [{"workspace": "we5b21c3c26f23876", "name": "try", "session": 1,
-                 "evaluating": false, "idleSeconds": 1, "client": "…", "notices": 0,
+                 "evaluating": false, "idleSeconds": 1, "notices": 0,
                  "watching": false, "awaitingApproval": false}],
  "workspaceLimit": 8, "profile": "all", "transport": "stdio", "...": "..."}
 ```

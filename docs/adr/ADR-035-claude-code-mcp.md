@@ -1653,19 +1653,20 @@ is refused it (WS-MV3b's notes, D143).
 *Amended 2026-11-25 by the administrator's decisions D144 and D145: the writer, and a grant for one
 session* (slice WS-MV7; its notes below). Item 6's "another writer" is no longer another workspace:
 **the writer of an MCP change is the Claude Code session that made it** — item 4's `client`,
-`${CLAUDE_SESSION_ID}` —, so that every workspace of one session, and the same session after
-`claude --resume` or a restart of the image or its supervised child, overwrites its own code
-without the dialog; the change journal's lines name the session (`client`, J.3), and the record of
-latest writers restored at a start (WS-MV3's m5) names it too, a crash's continued session keeping
-the session before's writers under its own. A workspace without a `client` is a writer of its own,
-as before; every tab of the browser page is one writer, the browser, by the same principle. The
-notices (item 1) and the base (item 3) stay per workspace; another session, the browser, `disk`
-and D143's `image` stay other writers. Item 6's dialog gains a third choice for a workspace a
-session opened, **replace, and don't ask again for this session** (D145): a grant to that session
-to replace other writers' versions without asking while it has a workspace open in this image,
-given in the dialog or the page (the page alone under `--approve-in browser`) by the one answer
-path, listed and revocable in the page's Approvals view, never covering the image's own code,
-never opening the gate (item 2), never kept across a restart.
+`${CLAUDE_SESSION_ID}` —, so that every workspace of one session, and the same session after `claude
+--resume` or a restart of the image or its supervised child, overwrites its own code without the
+dialog; the change journal's lines name the session (`client`, J.3), and the record of latest
+writers restored at a start (WS-MV3's m5) names it too, a crash's continued session keeping the
+session before's writers under its own. A workspace without a `client` — a UUID, bound over stdio to
+the session the plugin's prompt hook names (the review's m3) — is a writer of its own, as before;
+every tab of the browser page is one writer, the browser, by the same principle. The notices (item
+1) and the base (item 3) stay per workspace; another session, the browser, `disk` and D143's `image`
+stay other writers. Item 6's dialog gains a third choice for a workspace a session opened,
+**replace, and don't ask again for this session** (D145): a grant to that session to replace other
+writers' versions without asking while it has a workspace open in this image, given in the dialog or
+the page (the page alone under `--approve-in browser`) by the one answer path, listed and revocable
+in the page's Approvals view, never covering the image's own code, never opening the gate (item 2),
+never kept across a restart.
 
 *The test: does Claude learn of a change to something it took into account before it acts on it?*
 
@@ -5975,9 +5976,10 @@ these notes 01:13.
    session to grant. It covers every other writer's version but the image's own code — the
    browser's, another session's, what `adopt_changes` took in from disk —; `checkpoint`'s accept
    and `adopt_changes`' own approval are never grantable.
-9. *The grant is recorded when the approved write applies*, with its targets as the user saw them,
-   not at the answer: a grant given while another writer changed a target meanwhile asks again, the
-   grant with the new question.
+9. *The grant is recorded when the user's yes is taken for its write* — the targets as the user
+   saw them —, just before the write is applied (whose base may still refuse it), not at the
+   answer: where a target changed meanwhile, nothing is recorded, and the new question offers the
+   grant again (corrected by the review, n4).
 10. *Grants are numbered on the approvals' counter*, under the endpoint's prefix (WS-MV3b's n1), so
     that a grant's number never names an approval on the page, and a page that outlived a
     restart finds no grant of the old child's.
@@ -6006,6 +6008,54 @@ the last corpus change too); `cargo test -p manytalk` for the unit tests (126), 
 - *D145's defaults*, for the administrator to confirm or change: the image's own code still asks;
   a grant is not kept across a restart; it never opens the gate.
 - *For the administrator's Claude Code session* (no agent ran Claude Code): that
-  `${CLAUDE_SESSION_ID}` in the workflow skill's text is the same after `claude --resume` (Claude
-  Code's `--fork-session` makes a new id, which then is another writer), and that the dialog shows
-  the third choice of the enum.
+  `${CLAUDE_SESSION_ID}` in the workflow skill's text is the same after `claude --resume`, that the
+  prompt hook's `${session_id}` is that same id (the stdio binding of the review's m3 rests on it),
+  that after `--fork-session` a workspace opened with the parent's id is told `clientRefused` once
+  the hook ran, and that the dialog shows the third choice of the enum.
+
+### After the review (2026-11-25 01:50)
+
+The review asked for M1 before the merge and for m1 to m3 fixed or stated; its probes are tests
+now.
+
+- **M1: a keep stands before the grant.** `approves:targets:yours:` checked the grant before it read
+  the call's own answer: with two approvals of one session pending, a grant given on one let the
+  other's write through on its retry answered `keep`, its approval left on the page, and so did the
+  model's repeated call after the page's no. The answer is read first now (`answeredApprovalOf:`):
+  a keep declines the write and its approval leaves the page whatever grant covers it; a question
+  asked before a grant and unanswered is applied under it, withdrawn from the page.
+  `testAKeepStandsBeforeTheGrant` (the dialog's keep, the page's no, the withdrawn question).
+- **m1: the record outlives sessions that change nothing.** A new session restored its writers from
+  `previous/1`'s lines alone, and the start record's writers were never journaled, so one session
+  without changes erased the record. The host now carries them into the new session's first line,
+  a new kind `writers` at seq 1 in unit 0 (`Journal >> carry_writers`, as many as fit half a line's
+  limit; `read::check_writers`, `last_writers` reading it under the later lines), so the guide's
+  "outlives a restart" holds over any number of sessions. `journal.rs`'
+  `the_latest_writers_outlive_sessions_that_change_nothing` (a tab's save still the browser's, a
+  session's still its own, after two empty sessions), and `tests/journal.rs`' restart test with two
+  empty sessions.
+- **m2: `image_info` names no workspace's `client`.** Another session's id names its writer; only
+  `open_workspace` answers a workspace's own. `testImageInfoNamesNoWorkspacesClient`.
+- **m3: a fork copying its parent's id.** `client` is the model's argument, copied from the skill's
+  text, so a session forked with `--fork-session` would pass its parent's id and be its parent's
+  writer, grant included. Over **stdio**, where the channel's one client is one Claude Code session,
+  the image now binds a workspace to the session id the plugin's `UserPromptSubmit` hook names
+  through `notices` — Claude Code's own `${session_id}`, which the model does not write
+  (`channelClient`, the first the hook names): a workspace opened after it with another `client` is
+  a writer of its own and is told so (`clientRefused`, `boundClientOf:`). **The limit**, stated in
+  SECURITY.md, the guide and the skill under D143's reading: over HTTP (`serve --mcp`), where every
+  holder of the token is one client (D.3) and nothing ties a request to a session, before the hook
+  first ran, with hooks off, or where its `${session_id}` is not substituted, the `client` is taken
+  as given, and a fork shares its parent's writer. `testAWorkspaceIsBoundToTheSessionTheHookNamed`.
+- **n1**: only a UUID names a session (`McpEndpoint class >> isSessionId:`), so that
+  `$CLAUDE_SESSION_ID` or `unknown` is a writer of its own (`testOnlyASessionIdNamesASession`).
+- **n2**: an approval whose targets are all the image's own code offers no grant
+  (`isGrantableFor:others:`; `testAnApprovalOfTheImagesCodeAloneOffersNoGrant`).
+- **n3**: a replay notes its line's `client` for its workspace before it writes
+  (`noteClientOfLine:`), so that the replayed line names the session too, though its workspace wrote
+  nothing before the unit recovered to.
+- **n4**: `McpWorkspace`'s comment says that its client decides the writer; the dialog under
+  `--approve-in browser` names the grant, the page's alone; departure 9 corrected above; and
+  `tests/journal.rs`' `the_writers_after_rewind_image_are_the_units_and_a_replay_names_its_session`
+  (the same session unasked after `rewind_image`, another session and a workspace of its own asked,
+  the replayed line's `client`).

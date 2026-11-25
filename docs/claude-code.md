@@ -828,18 +828,25 @@ permissions and your settings: which tools and shells the session may use, and w
 run `evaluate` at all (section 8).
 
 **Who is one writer** (the administrator's decision D144; slice WS-MV7). A writer may overwrite its
-own code without being asked. The writer of Claude's change is the **Claude Code session** that
-made it: `open_workspace`'s `client`, which the workflow skill passes as Claude Code's session id.
-Every workspace of that session — a subagent's included — is the same writer, and so is the same
-session after `claude --resume` or after the image or its supervised child restarted, since the
-change journal names the session on every line and the image starts from it. A workspace opened
-without a `client` (or with a placeholder left unexpanded) is a writer of its own, as before. Every
-tab of the browser page is one writer, **the browser**. Another Claude Code session, the browser,
-files changed on disk and the image's own code stay other writers: the checks below hold for them
-as they did. What stays per workspace: the notices (a workspace still hears of what another
-workspace of its session changed, and the gate still holds it once) and the base (a write on a base
-another workspace's change made stale is still refused `stale`); between tabs, likewise, the
-compare view still opens when another tab's change lands under your unsaved text.
+own code without being asked. The writer of Claude's change is the **Claude Code session** that made
+it: `open_workspace`'s `client`, which the workflow skill passes as Claude Code's session id (a
+UUID: anything else names no session). Every workspace of that session — a subagent's included — is
+the same writer, and so is the same session after `claude --resume` or after the image or its
+supervised child restarted, since the change journal names the session on every line and the image
+starts from it. A workspace opened without a `client` (or with a placeholder left unexpanded) is a
+writer of its own, as before. The `client` is Claude's argument, copied from the skill's text: over
+stdio — the plugin's own server — the image binds a workspace to the session id the plugin's prompt
+hook reports, which Claude Code fills in itself, so that a session forked with `--fork-session`,
+passing its parent's id, is told `clientRefused` and is a writer of its own; over HTTP (`serve
+--mcp`), before the hook first ran or with hooks off, the `client` is taken as given, and a fork is
+its parent's writer — a guard against mistakes, as the rest of this section, not against a model
+that sets out to get around it. Every tab of the browser page is one writer, **the browser**.
+Another Claude Code session, the browser, files changed on disk and the image's own code stay other
+writers: the checks below hold for them as they did. What stays per workspace: the notices (a
+workspace still hears of what another workspace of its session changed, and the gate still holds it
+once) and the base (a write on a base another workspace's change made stale is still refused
+`stale`); between tabs, likewise, the compare view still opens when another tab's change lands under
+your unsaved text.
 
 **What registers.** Every read naming a workspace registers what it read with the image's
 dependency registry: `method_source` the method, `describe_class` the class's header, comment and

@@ -299,7 +299,11 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   of this session — a subagent's too — and this session after `claude --resume` or a restart of
   the image is one writer, which overwrites its own code without the user's dialog. Pass this
   session's id and no other: never another session's, never a made-up one. A workspace without it
-  is a writer of its own, asked about what other workspaces of the session wrote.
+  is a writer of its own, asked about what other workspaces of the session wrote. When
+  `open_workspace` answers `clientRefused`, the id you passed is not the session Claude Code's own
+  hook named — after a `--fork-session`, say —: the workspace is a writer of its own; open the next
+  one with the id this skill's text shows now, and tell the user if you are asked about your own
+  code.
 - **Notices head the replies.** When another writer changes something the workspace registered,
   the next reply naming the workspace begins with `Notices:` (structured `notices`): what changed,
   who changed it and when, and for a method its source now and its `base` now. Read them before
