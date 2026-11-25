@@ -144,6 +144,18 @@
 //! line (slice WS-K38); a process that ends otherwise leaves its pid, and the system's lock goes
 //! with it.
 //!
+//! # Connections that send no request (ADR-035 C.5, D.3; slice WS-RJ3)
+//!
+//! The listener the setup doit binds is held to an admission rule ([`admission_rule`],
+//! `mt_net::ServicePool::admit_listens`, set around the doit and cleared after it): its accept
+//! answers a connection only once it has sent its request's head, or a line presenting the page's
+//! or the MCP token; at most a quarter of what the descriptor limit leaves once 64 are set aside
+//! wait for theirs, ten seconds each, the oldest closed first, outside the image — so a local
+//! process that opens connections and sends nothing takes neither the descriptors nor the accept.
+//! An accept that finds no descriptor free closes a waiting connection for the next one or waits.
+//! Under `--project --mcp` the supervisor admits the same way on its held port
+//! ([`crate::supervisor::serve_http`]), and its child's private listener needs no rule.
+//!
 //! # Signals (D134; slice WS-MC3b)
 //!
 //! The administrator's decision D134: once a token file is to be written, `SIGINT` and `SIGTERM` —

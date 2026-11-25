@@ -75,6 +75,11 @@
 //! tracked for its deadline and, when its child died before its answer was whole, answered by the
 //! parent once the next child serves, or the restarting stopped: a JSON response, or the last event
 //! of its event stream. Standard library alone: no foreign function, the same code on every system.
+//!
+//! Since slice WS-RJ3 the held port forwards only a connection that has sent its request
+//! ([`mt_net::Admission`]; ADR-035 C.5, D.3): the others wait in the acceptor, without a thread
+//! or a hop, under the descriptor limit's bounds, and an accept that finds no descriptor free
+//! closes one of them or waits, never spinning.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;

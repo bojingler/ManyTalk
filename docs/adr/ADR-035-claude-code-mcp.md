@@ -513,6 +513,14 @@ it for an authenticated server.
   built by WS-RJ2, J.6, J5 (b): under `--project` the server is a supervisor that binds the port
   once and keeps it and both tokens across its child's restarts — a restart of the server still
   makes them afresh, a restart of its image does not.)
+- *Connections that send no request* (as built by WS-RJ3; its notes). A served port — `serve`'s,
+  `serve --mcp`'s, the supervisor's held port, `mcp --web-port`'s — answers a connection only once
+  it has sent its request's whole head, or a line of it presenting the page's or the MCP token;
+  the others wait outside the image and the hop, at most a quarter of what the process's descriptor
+  limit leaves once 64 are set aside (8 to 64; 48 at 256), ten seconds each, the oldest closed
+  first once it waited 20 ms. A tab's WebSocket and an exchange's event stream have sent their
+  heads and are never closed by this. An accept that finds no descriptor free is no error: a
+  waiting connection is closed for the next one, or the accept waits.
 - *Windows.* As `serve` today (ADR-024).
 
 ### D. Security (item 4; ADR-008's amendment)
@@ -583,7 +591,11 @@ binds no port unless `--web-port` asks.
   must name `127.0.0.1:<port>` or `localhost:<port>`, else `403`; and a `/ws` upgrade carrying
   another `Origin` than the server's is refused as `/mcp`'s is (browsers send `Origin` on every
   upgrade). The token still decides; these make a rebinding page fail before the token is read.
-- *Bounds*: a body of 1 MiB at most (unchanged); results bounded by E.6.
+- *Bounds*: a body of 1 MiB at most (unchanged); results bounded by E.6. *As built by WS-RJ3:*
+  a connection that has sent no request — neither its whole head nor a line presenting a token —
+  never reaches the image: at most a quarter of the descriptor limit less 64 (8 to 64, 48 at
+  macOS's 256) wait, ten seconds each, the oldest closed unanswered, so that a local process
+  without a token takes neither the descriptors nor the accept (C.5; the slice's notes).
 
 **D.4 The authority of a workspace** is a tab's (ADR-021 D.8): evaluation in a turn of its evaluator
 actor with that turn's authority (§28.1), never another process's objects (§28.2); every code change
@@ -6632,3 +6644,165 @@ new one about 115 s on the debug binary); clippy for mt-interp, mt-tx and manyta
 mt-interp and mt-tx; `manytalk lint corpus`; the browser legs `--edit` and `--menus`;
 `docs_check.py`, `cli_doc_check.py`, and `plugin_check --write` (the tools reference and the
 evals' table regenerated) and its check.
+
+## Implementation notes of slice WS-RJ3 (2026-11-25)
+
+WS-RJ2's re-check found that a local process with no token exhausts the parent's descriptors
+within about six seconds: it connects to the held port and keeps the connections open, sending
+nothing; the unsupervised `serve --mcp` has the same problem ("After the re-check", above). The
+private port's handshake was bounded by WS-RJ2 (`mt_net::handshake`); the held port and the plain
+serve port were not. Begun 2026-11-25 20:38; built and tested by 21:20.
+
+**Reproduced first** (`flood_any.py`, the re-check's probe; release builds; the server's soft
+limit 256, set before its exec; 25 s each; a client with the MCP token asking `image_info` every
+2 s):
+
+| Target | Rate | Before | After (the slice's last build) |
+|---|---|---|---|
+| held port | 50/s | the parent at its limit (259 `lsof` lines) from 6 s; 3 asked, 1 answered after 20.3 s, then resets | parent 58, child 8, flat; 12 of 12 answered, at most 0.38 s |
+| held port | 200/s | the parent at its limit from 6 s; 4 asked, 1 answered after 10.7 s | parent 58, child 8; 12 of 12, at most 0.37 s |
+| unsupervised `--mcp` | 50/s | 30 descriptors but the accept starved — every silent connection a task polling it on one of the pool's four threads —; the second request unanswered for 23 s, 572 connects refused | 55 descriptors, flat; 13 of 13, at most 0.29 s; none refused |
+| unsupervised `--mcp` | 200/s | none answered in 20 s; 2 294 refused | 55; 13 of 13, at most 0.29 s |
+
+**What was built.**
+
+- **`mt_net::admission`** (new): an `Admission` holds a listener's connections that have sent no
+  request. A connection is admitted — answered by the accept, or forwarded — once it has sent its
+  request's whole head, through the blank line (`MAX_HEAD`, 16 KiB, the image's
+  `maxHeadBytes`; a longer one passes, for the image to refuse as before), or a whole line of it
+  that presents one of the server's tokens: the request line's `token=` (the page's), an
+  `Authorization: Bearer` header (the MCP token's), compared in constant time. That is enough: the
+  image refuses every request without a token before it reads a body and answers every other with
+  `Connection: close`, so a connection that sent its head is served and closed at once, or is a
+  client's — a tab's WebSocket, an exchange's event stream —, which nothing here limits. Until
+  then a connection waits among at most `AdmissionRule::pending`, looked at without blocking at
+  every turn of the accept, its bytes read and kept (`Admitted::prefix`, which the image's first
+  reads answer — `ConnectionEntry::prefix` — and the hop sends first); it is closed unanswered once
+  it waited `FIRST_REQUEST` (ten seconds, the image's `headTimeoutMillis`), when it fails, and as
+  the oldest when the set is full, but only once it waited `EVICT_AFTER`: a full set of younger
+  connections, a burst of genuine ones, leaves the next in the backlog for a moment. FreeBSD's
+  `accf_http` accept filter does the same in the kernel; this is std alone.
+- **The limits** (`pending_for`), read from the process's descriptor limit at the start: a quarter
+  of what is left once `RESERVED_DESCRIPTORS` (64) are set aside for the process's own files — the
+  standard streams, the image, the journal, a sources file being written, the child's pipes, the
+  trace, the listeners: a served image held 4 at rest, the supervisor about 10 —, between
+  `PENDING_MIN` (8; below a limit of 64 an eighth of it, at least one) and `PENDING_MAX` (64): 48 at
+  macOS's default of 256, 64 from 320 on and where no limit is known (Windows, which counts no
+  socket against one). Three quarters stay for the connections that sent their requests, which
+  cost the supervisor four descriptors each (the client's socket and the hop's, each cloned for its
+  second thread) and the image one: 36 such connections at 256 under the supervisor, 144 in an
+  unsupervised server. `EVICT_AFTER` is 20 ms — a local client's head arrives within a millisecond
+  of its connect — so that a full set lets the accept take 2 400 connections a second at 48.
+- **The descriptor limit without a foreign function** (`mt_platform::descriptor_limit`, ADR-007's
+  rule): the soft column of `/proc/self/limits` on Linux, a file; `ulimit -n` of `/bin/sh -c` on
+  macOS and the other POSIX systems, a process, whose limits are this one's; none on Windows. An
+  `unlimited` or unreadable limit is `None`, the most waiting connections.
+- **Never an accept that fails to the image, never a spin.** `mt-net`'s accept, every listener's,
+  looks for a free descriptor before it accepts (`descriptor_free`: a copy of the listener's
+  descriptor made and closed) — macOS's `accept` drops the connection it finds no descriptor for,
+  which may be a genuine one (XNU closes it rather than leave it queued) —, and when none is free,
+  or the accept failed for lack of one all the same (`descriptors_exhausted`: `EMFILE`, `ENFILE`,
+  `ENOBUFS`, `ENOMEM`; `WSAEMFILE`, `WSAENOBUFS`), it closes the oldest waiting connection for the
+  next one and tries again at once, or with none to close waits, from `ACCEPT_POLL` doubling up to
+  `EXHAUSTED_BACKOFF` (250 ms) while descriptors stay short: the image sees a timed-out accept,
+  never an error. An accepted connection under a gate leaves one descriptor free behind it, a
+  waiting connection closed for it where none is: what the image does with a connection takes one
+  too (its hand-over's key is entropy, read from `/dev/urandom`), and without it the image closed
+  the connection it had just been handed. `ECONNABORTED` (a peer gone before its accept) is the
+  next connection, no error.
+- **The unsupervised server** (`serve.rs`): the host holds the listeners the setup doit binds to
+  the rule — `ServicePool::admit_listens`, set around the doit and cleared after it, so that a
+  listener a workspace binds later, for a protocol whose server speaks first, stays as it was, and
+  a test run's listeners too —, with both tokens. `manytalk mcp --web-port`'s listener the same
+  (`mcp.rs`), the page's token being the image's there.
+- **The held port** (`supervisor.rs`): the acceptor admits before it hands a connection to a
+  thread of its own, which connects to the child; a waiting connection costs one descriptor and
+  no thread, and its child nothing. The listener blocks while none waits, so an idle server costs
+  nothing, and is looked at every `ACCEPT_POLL` while some do; the descriptor look before each
+  accept, the shed and the backoff as `mt-net`'s, with a line on standard error at most every ten
+  seconds (`manytalk serve: no file descriptor was free for a connection on the held port (the
+  limit is <n>); …`). A connection that sent its request takes the descriptors it needs — the hop,
+  the two clones — before a waiting connection keeps them (`with_descriptor`: on exhaustion the
+  oldest waiting connection closed and the call tried again, 40 times at most, 5 ms apart). The
+  bytes the admission read go to the child first and into the capture of a `POST /mcp`, so the
+  deadlines and the answers at a crash are as before. The m8 hang ("accepted no connection for
+  30 s while one waited") counts admitted connections alone, so a flood is no hang.
+- **The handshake** (`mt_net::handshake`) sheds its oldest pending connection too when an accept
+  finds no descriptor (`shed_oldest`).
+
+**Departures and decisions of the slice, each with its reason.**
+
+1. *A complete request is the whole head, not the head and its body*: the image decides on the
+   head — it refuses a request without a token before it reads a byte of a body (WS-MC3's m8) —, so
+   a body never holds a connection that has no token, and a token-bearing exchange is a client's.
+   A body read to its end would cost the parent a megabyte a connection for nothing.
+2. *A token in a line passes a head not yet whole* (the brief's "a connection with a valid token
+   does not count"): a client whose head comes in pieces is never closed for a flood. Within the
+   ten seconds every genuine local client's head is whole anyway.
+3. *The oldest goes only once it waited 20 ms* (the brief: the oldest closed first): without the
+   floor a burst of genuine connections, each accepted before its head arrived, could close its own
+   members (`many_connections_at_once_are_all_served`, 64 at once, against 48 waiting at 256); with
+   it a full set of younger connections waits in the backlog for a moment instead.
+4. *The listeners the setup binds, not every listener*: a listener the image binds later — a
+   workspace's server that speaks first, a test run's (`NetSocketTest`, `HttpServerTest` under
+   `run_tests`) — would never see its connections under an HTTP rule. The rule is set around the
+   doit and cleared after it.
+5. *Look before the accept* (found while testing): macOS's accept that finds no descriptor drops
+   the connection at the head of the backlog, so the first version, which shed after a failed
+   accept, closed the very genuine request it then had room for. And a connection answered under
+   exhaustion left the image no descriptor for its hand-over's entropy (found the same way): the
+   accept now leaves one free.
+6. *The floor below a limit of 64*: at a limit of 12 the first version's eight waiting
+   connections took every descriptor the image had, and genuine requests waited for the ten
+   seconds to pass; an eighth of the limit leaves the image its own.
+7. *A connection that sent a whole head without a token is a request*: `GET /favicon.ico` and the
+   like are answered and closed by the image as before, so a flood of them costs the image its
+   work, not its descriptors, and is not this slice's bound.
+
+**Not built, recorded.** The image's pool has four threads, and every connection the image holds —
+a tab's session polling its socket every 20 ms, a connection task reading the rest of a head that
+presented a token — takes one for the length of its read, so a few dozen of the server's own
+clients slow its accept (`an_accept_that_finds_no_descriptor_keeps_the_server_serving`'s tabs);
+silent strangers no longer reach the pool, which was the slice's case. Under the supervisor a
+connection that sent its request and waits for a child that serves (a restart) keeps its
+descriptor and its thread up to `ROUTE_WAIT`, as before.
+
+**Tests.** `mt-net`: `admission`'s unit tests — the limits from the descriptor limit, a request as
+a whole head or a token's line, a whole head passing at once with its bytes, a silent connection
+closed unanswered at its wait, a full set closing its oldest only once it waited, a token passing a
+partial head and a long head passing for the image, the exhaustion's error codes —, the handshake's
+shed, and `tests/pool.rs`' `an_admitted_listener_answers_only_connections_that_sent_a_request`
+(six silent connections and a half head beside a genuine one split in two writes, which is accepted
+within half a second and read whole, the prefix first; the oldest two closed for newer ones within
+the wait, the rest at it; a listener bound after the rule was cleared plain). `mt-platform`: the
+descriptor limit's two forms and this process's. `tests/supervisor.rs`:
+`silent_connections_to_the_held_port_leave_its_clients_served` (the limit 256 set before the exec;
+up to a hundred silent connections a second for eight seconds; a genuine `GET /mcp` through the
+held port within two seconds every time; a tab's WebSocket and an evaluation's event stream —
+progress at five and ten seconds, its answer at fourteen — open across the flood and answering
+after it; all but the waiting few closed by the parent; no hang, no restart). `tests/serve.rs`:
+the same over an unsupervised `serve --mcp` (`silent_connections_to_the_served_port_leave_its_clients_served`),
+and `an_accept_that_finds_no_descriptor_keeps_the_server_serving` (the limit 24; two dozen tabs'
+upgrades take what the three waiting connections leave, silent ones keep coming; the server stays
+up — its CPU time printed, 1.8 s in three seconds on the debug build, the tabs' sessions polling —
+and once the tabs close a genuine request is served, 1.3 s after; before the slice, by the probe on
+release builds, 11.9 s, the accepts having failed and dropped what came). The tests set the limit
+through `/bin/sh -c 'ulimit -S -n <n> && exec …'` (`common::manytalk_with_descriptors`): no foreign
+function in the tests either.
+
+**Readings at a tiny limit** (release builds, the scratch probes `exhaust.py`, `exhaust2.py`,
+`exhaust3.py`): the held port at a limit of 16 under a hundred silent connections a second — the
+parent out of descriptors, its line on standard error twice in fifteen seconds — answered seven of
+seven requests within 0.33 s; the unsupervised server at 16 answered every request within 35 ms,
+using 0.23 s of CPU in five seconds; at 12 (one waiting connection) every request was answered,
+the latency growing to 3 s with the backlog, where the first version left two of four unanswered.
+
+**For WS-MC4's Windows visit** (untested there; clippy and rustdoc for `x86_64-pc-windows-msvc`
+pass): Windows counts no socket against a descriptor limit, so `descriptor_limit` answers `None`
+and 64 connections may wait; `WSAEMFILE` and `WSAENOBUFS` are the exhaustion's codes; the
+non-blocking reads of a waiting connection (`WSAEWOULDBLOCK`) and its return to blocking mode
+before the image reads it under ADR-024 B.12's `WSAPoll`; the held port's acceptor switching its
+listener between blocking and non-blocking mode. Run there: `cargo test -p mt-net` and
+`tests/serve.rs`' and `tests/supervisor.rs`' three flood legs (without a limit there: the flood
+alone, whose starvation of the pool Windows shares), and the probe (`flood_any.py`, the limit 0)
+against `serve --project --mcp` and `serve --mcp --image`.

@@ -278,6 +278,13 @@ would write ourselves.
   Ctrl-C, Ctrl-Break and closed window, its handler only setting the host loop's flag, to be built
   and tested in slice WS-MC4's Windows visit (its design in ADR-035's notes of slice WS-K38); that
   slice adds it to this list with its note.*
+  *Note 2026-11-25 (ADR-035 C.5, D.3; slice WS-RJ3):* no foreign function and no `unsafe` block
+  joins `mt-platform`. `descriptor_limit`, the soft limit on the process's open descriptors that
+  bounds the connections a served port lets wait for their request, reads the `Max open files`
+  row of `/proc/self/limits` as a file on Linux and runs `/bin/sh -c 'ulimit -n'` as a process on
+  macOS and the other POSIX systems (a child inherits its parent's limits) — `getrlimit` stays
+  undeclared —; on Windows, which counts no socket against such a limit, it answers `None`. The
+  tests set a limit the same way, through `/bin/sh`. No dependency is added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

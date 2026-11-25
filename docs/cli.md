@@ -760,6 +760,25 @@ output or standard error whose reader went away ends the server quietly with sta
 WS-K7) at whichever write meets it — the serving line, the MCP token's note, the `stopped` line —,
 since slice WS-K38 only after it has removed its token files and released the project's lock.
 
+**Connections that send no request** ([ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md); slice
+WS-RJ3) never reach the image. The port answers a connection only once it has sent its request's
+whole head (16 KiB at most; a longer one is passed on, for the image to refuse), or a line of it
+that presents the page's token (`?token=` on the request line) or the MCP token (`Authorization:
+Bearer`). The others wait without a task of the image's: at most a quarter of what the descriptor
+limit leaves once 64 descriptors are set aside — between 8 (an eighth of a limit below 64) and 64;
+48 at macOS's default of 256, read when the server starts (`ulimit -n`; on Windows, which counts no
+socket against such a limit, 64) —, each for ten seconds, the image's own wait for a head; when more
+come, the oldest is closed unanswered, once it has waited 20 ms. A tab's WebSocket, an MCP
+exchange and its event stream have sent their heads and are never closed by this. When no
+descriptor is free all the same, the accept closes a waiting connection for the next one or waits
+(up to 250 ms, doubling while descriptors stay short) and the server goes on serving: before the
+slice a hundred silent connections a second took a server's descriptors, or its accept, within
+seconds. Under `--project --mcp` the supervisor does the same on the port it holds, before it
+connects to its child, and says on standard error, at most every ten seconds, `manytalk serve: no
+file descriptor was free for a connection on the held port (the limit is <n>); the oldest
+connection that sent no request is closed and the accept waits`. `manytalk mcp --web-port`'s
+listener is held the same way.
+
 #### Serving a project
 
 Under `--project` ([ADR-035 B.4, B.5](adr/ADR-035-claude-code-mcp.md); slice WS-AP1) the grant is
@@ -843,7 +862,9 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
   greeting, without which the command forwards nothing — no process that connects to the private
   port learns the greeting, and none that takes a dead child's port receives a request; a
   connection that sends nothing waits among at most 64 pending handshakes for a second, off the
-  serial accept, and delays no genuine one. Standard
+  serial accept, and delays no genuine one. The command forwards only a connection that has sent
+  its request (slice WS-RJ3; [above](#serve)): one that has not costs it one descriptor and its
+  child nothing. Standard
   error names the private port (`the image's process <pid> serves on its private port <n>`). The
   serving line comes once the first child serves. A child that crashes or hangs (as
   [`mcp`](#mcp) tells it: the health lines, a request's deadline and the endpoint's ping, here a
@@ -892,7 +913,7 @@ Code](claude-code.md)), with `--browser` its `browser` option.
 |---|---|
 | `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — since slice WS-MV5 a marker that refuses no start (ADR-035 K.7, K6 (b)): while another `manytalk mcp` or a `manytalk serve --project` holds it, this one serves the project read-only, naming that process on standard error, in `image_info`'s `readOnly` and in the refusal of every write, keeps no change journal and builds and loads an image of its own (`<dir>/build/<name>.readonly-<pid>.mtimage`, the pid the supervised child's, which removes it at its stop; a dead child's is removed at the restart); the supervisor takes the marker and tells its child, whose start line must say explicitly that it writes, else it serves read-only; a lock whose holder is gone is taken over, since the operating system releases it with its process (on Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock holds; slice WS-K35) —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
 | `--image <image>` | Without `--project`: the image to serve, found otherwise as `run` finds it ([where the image comes from](#where-the-image-comes-from)) |
-| `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` or `--open` (else a usage error, exit 2): standard output carries MCP messages alone, so the URL goes to the file, the browser or both |
+| `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` or `--open` (else a usage error, exit 2): standard output carries MCP messages alone, so the URL goes to the file, the browser or both. A connection that sends no request is held as `serve`'s are (slice WS-RJ3; [above](#serve)) |
 | `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error. Without `--web-port` (or `--browser on`) a usage error. Optional with `--open` (slice WS-CC3): its readers are a script that connects to the page and the person after a restart of the image — a crash's, a hang's or `rewind_image`'s —, whose listener has a new token (with port 0 a new port) while the browser opens once; nothing else reads it, neither the plugin nor the image |
 | `--open` | With `--web-port` (slice WS-CC3; ADR-021 G.4, as `serve --open`): once the browser tools serve, launches the default browser on their URL with `serve`'s launcher — `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows, a URL the image's setup answered in any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` refused first — and says so on standard error, naming the port, never the token; a launch that fails is a note there, not an error. **Once per command**: for the first image of the first supervised child alone — a child restarted after a crash or a hang, and the image a `rewind_image` restarts, open nothing, and without `--token-file` standard error says that their new URL is in no file and that reconnecting the server opens the browser again. Off by default: the URL carries the page's token, and the launcher's argument is visible to local processes for a moment ([SECURITY.md](../SECURITY.md)), so opening it is opt-in. Without `--web-port` (or `--browser on`) a usage error |
 | `--browser on\|off` | `on`: the browser tools on a free port and the browser opened on them — `--web-port 0 --open` in one word, a `--web-port` given beside it keeping its port, a `--token-file` optional (slice WS-CC3) —; `off`, the default: neither, and nothing undone that `--web-port` or `--open` asked. `true` and `false` are taken too, and a value that begins with `${` — a placeholder Claude Code left unexpanded, a plugin installed before the option — is `off`, as `--watch` reads it. The plugin's `browser` option ([Claude Code](claude-code.md#2-the-plugin)), a string flag its `.mcp.json` always passes |

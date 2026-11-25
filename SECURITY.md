@@ -412,7 +412,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   that connects to the private port learns the greeting, and one that took a dead child's private
   port receives at most that dead child's parent secret, which opens nothing, never a request or a
   token; a connection that sends nothing holds one of at most 64 pending handshakes for a second
-  and delays no other; the parent stops routing to a child before it kills or stops it. A request the parent
+  and delays no other; the parent forwards only a connection that has sent its request (the
+  bounded input below: one that has not costs the parent one descriptor and the child nothing); the
+  parent stops routing to a child before it kills or stops it. A request the parent
   answers itself (one a dead child left unanswered, and only one the image would take: the MCP
   token presented, `Host` the held port) carries the restart's text alone, never a token. A crash or a hang is answered by killing the
   child (`SIGKILL`, `TerminateProcess`) and starting another, three times within ten minutes at
@@ -429,8 +431,15 @@ The baseline protections, as implemented in milestones M1 to M9:
   their class sides afterwards. An application's defect is therefore never a defect of the image's
   shared region 0.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
-  the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
-  its own task. Only `/mcp` reads a body: every other route refuses a request that declares one
+  the frame limit are refused. A connection that has sent no request never reaches the image
+  (slice WS-RJ3; ADR-035 C.5, D.3): the port answers it only once its whole head has come, or a
+  line of it presenting a token of the server's, and until then it waits without a task, at most a
+  quarter of what the descriptor limit leaves once 64 descriptors are set aside (48 at macOS's
+  default of 256, 8 to 64), for ten seconds each, the oldest closed first, unanswered — so a local
+  process without a token that opens connections and sends nothing takes neither the server's
+  descriptors nor its accept, as a hundred a second did within seconds before. An accept that
+  finds no descriptor free closes a waiting connection for the next one or waits, and the server
+  goes on serving. Only `/mcp` reads a body: every other route refuses a request that declares one
   before a byte of it is read, and a body or a payload is read in time proportional to its length
   (slice WS-MC3b: before, each 4 KiB chunk copied the whole buffer again, and a 1 MiB body —
   without any token, on any route — held its connection's task for about twelve minutes).

@@ -36,6 +36,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   knowledge or overwriting the user's work by mistake — no sandbox against a model that sets out to
   circumvent them, where Claude Code's permissions and the user's settings are the limit. The
   remaining paths by which a privileged process meets an evaluation's objects are slice WS-MV6.
+- Connections that send nothing no longer take a server's descriptors or its accept (slice
+  WS-RJ3). A local process without a token that opened connections to `serve`'s port and kept
+  them silent took every descriptor of `serve --project --mcp`'s supervisor within about six
+  seconds at macOS's default limit of 256, its clients unanswered, and starved an unsupervised
+  server's accept, each connection a task that polled it on one of four pool threads. A served
+  port — `serve`'s, `serve --mcp`'s, the supervisor's held port, `mcp --web-port`'s — now answers a
+  connection only once it has sent its request's head, or a line presenting a token; the others
+  wait outside the image, at most a quarter of what the descriptor limit leaves once 64 are set
+  aside (48 at 256; read at the start, without a foreign function), ten seconds each, the oldest
+  closed first. A tab's WebSocket and an MCP event stream are never closed by this. An accept
+  that finds no descriptor free closes a waiting connection or waits, rather than failing to the
+  image or spinning; it looks for one first, since macOS's accept drops the connection it finds
+  none for. Under a flood of 200 silent connections a second, a genuine request is answered
+  within 0.4 s on either server, where none was answered before (ADR-035's notes of the slice).
 
 ### Added
 
