@@ -1476,7 +1476,7 @@ ToolSession >> classNamed: aString [
 	| name bound |
 	name := aString asSymbol.
 	bound := self boundClassNamed: name.
-	bound notNil ifTrue: [ ^ bound ].
+	bound ~~ nil ifTrue: [ ^ bound ].
 	^ self linkedClasses detect: [ :each | (Behavior nameOf: each) == name ] ifNone: [ nil ]
 ]
 
@@ -1519,7 +1519,7 @@ ToolSession >> boundClassNamed: aNameOrNil [
 	| value |
 	aNameOrNil isNil ifTrue: [ ^ nil ].
 	value := Smalltalk at: aNameOrNil asSymbol ifAbsent: [ nil ].
-	^ (value notNil and: [ (Behavior isClass: value) ]) ifTrue: [ value ] ifFalse: [ nil ]
+	^ (value ~~ nil and: [ (Behavior isClass: value) ]) ifTrue: [ value ] ifFalse: [ nil ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1648,7 +1648,7 @@ ToolSession >> classDescription: args id: id [
 	hash := args at: 'identityHash' ifAbsent: [ nil ].
 	(hash isNil or: [ hash isInteger ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'identityHash must be an integer: the one code.classes answers for a retired class' ].
 	class := self classNamed: name identityHash: hash.
-	class isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class named ', name, (hash isNil ifTrue: [ '' ] ifFalse: [ ' with the identity hash ', hash printString ]) ].
+	class == nil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class named ', name, (hash isNil ifTrue: [ '' ] ifFalse: [ ' with the identity hash ', hash printString ]) ].
 	self reply: id result: (self describeClass: class)
 ]
 
@@ -1880,7 +1880,7 @@ ToolSession >> behaviorFor: args id: id [
 		self replyError: id tag: 'badRequest' text: 'identityHash must be an integer: the one code.classes answers for a retired class'.
 		^ nil ].
 	class := self classNamed: name identityHash: hash.
-	class isNil ifTrue: [
+	class == nil ifTrue: [
 		self replyError: id tag: 'notFound' text: 'no class named ', name.
 		^ nil ].
 	^ side = 'class' ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ]
@@ -1891,7 +1891,7 @@ ToolSession >> editableBehaviorFor: args id: id [
 	"behaviorFor:id: for code.save and code.removeMethod, which change a class through PackageManager: the class bound to the name, never a retired version — one a request addresses by its identityHash, or a removed class its name still finds through the class enumeration (Smalltalk classNamed:), whose methods its instances run —, which is read-only: refused { reason: null, properties: [retired] } (slice WS-E8.2). nil after the matching error reply."
 	| behavior |
 	behavior := self behaviorFor: args id: id.
-	behavior isNil ifTrue: [ ^ nil ].
+	behavior == nil ifTrue: [ ^ nil ].
 	(self isRetiredClass: (Behavior instanceSideOf: behavior)) ifFalse: [ ^ behavior ].
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'refused';
@@ -1907,7 +1907,7 @@ ToolSession >> protocols: args id: id [
 	"code.protocols: the protocols of one side of a class with their selectors, both sorted."
 	| behavior |
 	behavior := self behaviorFor: args id: id.
-	behavior isNil ifTrue: [ ^ self ].
+	behavior == nil ifTrue: [ ^ self ].
 	self reply: id result: ((Behavior protocolsOf: behavior) collect: [ :name |
 		Dictionary new at: 'name' put: name; at: 'selectors' put: (Behavior selectorsIn: behavior protocol: name); yourself ])
 ]
@@ -1917,7 +1917,7 @@ ToolSession >> source: args id: id [
 	"code.source: the source, category, primitive name and pragmas of one method, and the code-modification epoch at the read (read before the method, so that a change between the two makes a later save stale rather than fresh), which code.save takes back as its epoch for PackageManager's staleness check (ADR-021 C.2); since slice WS-MV2 retired, whether the class is a retired version — which a name finds when no class is bound to it any more: the browser takes such a method for a removed one —; and since slice WS-E8.2 generated, whether the method is the class side's initializeDeclaredBindings the class header generates (isGeneratedMethod:; ADR-021 F.1): derived, never saved or removed — the browser shows it read-only."
 	| behavior selector epoch method |
 	behavior := self behaviorFor: args id: id.
-	behavior isNil ifTrue: [ ^ self ].
+	behavior == nil ifTrue: [ ^ self ].
 	selector := self stringArgument: 'selector' of: args.
 	selector isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.source needs a selector string' ].
 	epoch := RuntimeDiagnostics codeModificationEpoch.
@@ -1990,13 +1990,13 @@ ToolSession >> methodRowOf: anEntry selector: aSymbol [
 	side := anEntry at: 2.
 	selector := anEntry size >= 3 ifTrue: [ anEntry at: 3 ] ifFalse: [ aSymbol ].
 	class := self boundClassNamed: name.
-	behavior := class isNil ifTrue: [ nil ] ifFalse: [ side == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ] ].
-	method := behavior isNil ifTrue: [ nil ] ifFalse: [ Behavior methodOf: behavior at: selector ].
+	behavior := class == nil ifTrue: [ nil ] ifFalse: [ side == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ] ].
+	method := behavior == nil ifTrue: [ nil ] ifFalse: [ Behavior methodOf: behavior at: selector ].
 	^ Dictionary new
 		at: 'class' put: name asString;
 		at: 'side' put: side asString;
 		at: 'selector' put: selector asString;
-		at: 'package' put: (class isNil ifTrue: [ nil ] ifFalse: [ self packageNameOf: class ]);
+		at: 'package' put: (class == nil ifTrue: [ nil ] ifFalse: [ self packageNameOf: class ]);
 		at: 'protocol' put: (method isNil ifTrue: [ nil ] ifFalse: [ Behavior protocolOfMethod: method ]);
 		yourself
 ]
@@ -2051,15 +2051,15 @@ ToolSession >> classReferences: args id: id [
 	from := page at: 1.
 	limit := page at: 2.
 	class := self boundClassNamed: name.
-	references := self referencesTo: name asSymbol binding: (class isNil ifTrue: [ nil ] ifFalse: [ Smalltalk bindingAt: (Behavior nameOf: class) asSymbol ]).
+	references := self referencesTo: name asSymbol binding: (class == nil ifTrue: [ nil ] ifFalse: [ Smalltalk bindingAt: (Behavior nameOf: class) asSymbol ]).
 	entries := references at: 1.
 	retired := references at: 2.
-	(class isNil and: [ retired isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class is bound to the name ', name ].
+	(class == nil and: [ retired isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class is bound to the name ', name ].
 	rows := OrderedCollection new.
 	last := (from + limit - 1) min: entries size.
 	from to: last do: [ :index | rows add: (self methodRowOf: (entries at: index) selector: nil) ].
 	result := Dictionary new
-		at: 'name' put: (class isNil ifTrue: [ name asString ] ifFalse: [ (Behavior nameOf: class) asString ]);
+		at: 'name' put: (class == nil ifTrue: [ name asString ] ifFalse: [ (Behavior nameOf: class) asString ]);
 		at: 'total' put: entries size;
 		at: 'from' put: from;
 		at: 'limit' put: limit;
@@ -2069,7 +2069,7 @@ ToolSession >> classReferences: args id: id [
 		result
 			at: 'retired' put: ((from to: ((from + limit - 1) min: retired size)) collect: [ :index | self retiredReferenceRowOf: (retired at: index) ]) asArray;
 			at: 'retiredTotal' put: retired size;
-			at: 'retiredText' put: (self retiredReferencesText: retired size of: name bound: class notNil) ].
+			at: 'retiredText' put: (self retiredReferencesText: retired size of: name bound: class ~~ nil) ].
 	self reply: id result: result
 ]
 
@@ -2096,7 +2096,7 @@ ToolSession >> retiredReferenceCountOf: aName [
 	"How many methods of the classes bound to their names hold a retired binding of aName (referencesTo:binding:): the code that still refers to a removed class of that name — what code.defineClass and code.removeClass warn of (slice WS-K43)."
 	| class |
 	class := self boundClassNamed: aName.
-	^ ((self referencesTo: aName asSymbol binding: (class isNil ifTrue: [ nil ] ifFalse: [ Smalltalk bindingAt: (Behavior nameOf: class) asSymbol ])) at: 2) size
+	^ ((self referencesTo: aName asSymbol binding: (class == nil ifTrue: [ nil ] ifFalse: [ Smalltalk bindingAt: (Behavior nameOf: class) asSymbol ])) at: 2) size
 ]
 
 { #category : #'operations - references' }
@@ -2707,7 +2707,7 @@ ToolSession >> tally: records key: aKey [
 	counts := Dictionary new.
 	records do: [ :each | | value text |
 		value := each at: aKey ifAbsent: [ nil ].
-		text := value isNil ifTrue: [ 'null' ] ifFalse: [ value isString ifTrue: [ value ] ifFalse: [ value printString ] ].
+		text := value == nil ifTrue: [ 'null' ] ifFalse: [ value isString ifTrue: [ value ] ifFalse: [ value printString ] ].
 		counts at: text put: (counts at: text ifAbsent: [ 0 ]) + 1 ].
 	^ counts
 ]
@@ -3096,7 +3096,7 @@ ToolSession >> save: args id: id [
 	"code.save { class, side, source, category, epoch? | absent? } (ADR-021 D.1, D.2, C.2; section 28.3; absent since slice WS-MV2, ADR-035 K.3: a New method pane's base — refused stale { exists: true } when the method exists by the manager's turn, applyExpectingAbsent:change:): one PackageManager apply: of a MethodSave (WS-C8.1). In the manager's turn the source is compiled as a method of the class or metaclass, the save is refused as stale when the method changed since the epoch the page read it at (any announced writer's change), and the method is installed through Behavior >> addSelector:withMethod:, which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged; the answer is { selector, category, epoch, warnings } with the epoch read after the install. Every refusal comes before any effect and maps onto D.1's error tags (reply:refusal:): compileFailed { line, column, text }, stale { epoch }, refused { reason, properties } (a protected selector of a value class: ProtectedSemanticsError, section 1.10), notFound. A request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } here, and so, since slice WS-E8.2, are a save of the class side's generated initializeDeclaredBindings, which the class header derives (ADR-021 F.1; refusedDerived:), and a save addressed to a retired version (editableBehaviorFor:id:). warnings are the saved method's boundary-capture warnings since slice WS-E8.2 (methodWarningsFor:in:, MethodCompiler warningsFor:in:, worded as eval.evaluate words its own), and since slice WS-K43 a class-side name's warning that the tools go by the class's defined name, since its review that of every one of the ownStateSelectors (overrideWarningsOf:in:). With a sources writer (manytalk serve --sources-dir) the class's Tonel files are rewritten after the install (writeSourcesOf:in:categories:into:): the reply gains written, and a file not written adds a sentence to warnings; the image keeps the change either way."
 	| behavior source category epoch absent categories outcome result |
 	behavior := self editableBehaviorFor: args id: id.
-	behavior isNil ifTrue: [ ^ self ].
+	behavior == nil ifTrue: [ ^ self ].
 	source := self stringArgument: 'source' of: args.
 	source isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.save needs a source string' ].
 	category := args at: 'category' ifAbsent: [ nil ].
@@ -3460,7 +3460,7 @@ ToolSession >> removeMethod: args id: id [
 	"code.removeMethod { class, side, selector } → { epoch } (ADR-021 D.1, C.2; section 28.3): one PackageManager apply: of a MethodRemoval (WS-C8.1) — in the manager's turn Behavior >> removeSelector: removes the class's own method, the primitive advances the code-modification epoch and the extension announces #methodRemoved —; notFound when the class does not define the selector itself, refused { reason, properties } when the removal is refused before effect (inside a transaction, TransactionEffectError; since slice WS-E8.2 the class side's generated initializeDeclaredBindings, derived from the header, and a method of a retired version)."
 	| behavior selector categories outcome result |
 	behavior := self editableBehaviorFor: args id: id.
-	behavior isNil ifTrue: [ ^ self ].
+	behavior == nil ifTrue: [ ^ self ].
 	selector := self stringArgument: 'selector' of: args.
 	selector isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeMethod needs a selector string' ].
 	((Behavior isMeta: behavior) and: [ selector = 'initializeDeclaredBindings' and: [
@@ -3484,7 +3484,7 @@ ToolSession >> removeProtocol: args id: id [
 	"code.removeProtocol { class, side, protocol, selectors? } → { protocol, removed, epoch } (slice WS-E10.1): the browser's Remove protocol of a protocol with methods, as VisualWorks and Pharo remove one — every method of the side filed under it (Behavior >> selectorsInProtocol:; as yet unclassified, the methods without a category) removed in selector order, each one PackageManager apply: of a MethodRemoval as code.removeMethod applies it, with its change record (#methodRemoved) and, under manytalk serve --sources-dir, the class's files rewritten after it (writeSourcesOf:in:categories:into:; the reply's written and warnings) —; removed lists the selectors removed and epoch is the last removal's. A protocol is its methods' categories (ADR-005): one without a method exists in no class, only in a browser's session, which keeps and removes such a one itself, and is notFound here. Every check comes before the first removal, so that a protocol the session refuses keeps all its methods: refused { reason, properties } for a retired version (editableBehaviorFor:id:) and for a protocol that holds the class side's generated initializeDeclaredBindings, which the header derives and code.removeMethod refuses to remove (ADR-021 F.1; properties [initializeDeclaredBindings]); stale { selectors } when selectors — the methods the page counted when it asked for the confirmation — are not the protocol's methods now (another tab added or removed one), so that nothing the user was not asked about is removed. A method that went meanwhile (notFound) is passed over. A removal refused once others were applied — another writer came between the checks and the removals, which are a turn of the manager each — stops the walk: refused, its text naming the methods removed and those kept, with removed (reply:protocol:removed:of:refusedAt:text:reason:). badRequest for a missing or mistyped argument; refused inside a transaction, before effect, as code.removeMethod is."
 	| behavior protocol confirmed selectors categories removed outcomes var epoch result |
 	behavior := self editableBehaviorFor: args id: id.
-	behavior isNil ifTrue: [ ^ self ].
+	behavior == nil ifTrue: [ ^ self ].
 	protocol := self stringArgument: 'protocol' of: args.
 	(protocol isNil or: [ protocol isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeProtocol needs a protocol string' ].
 	confirmed := args at: 'selectors' ifAbsent: [ nil ].
@@ -3717,7 +3717,7 @@ ToolSession >> classify: args id: id [
 	definition := self readHeader: text id: id.
 	definition isNil ifTrue: [ ^ self ].
 	class := self boundClassNamed: (className ifNil: [ definition name ]).
-	class isNil ifTrue: [
+	class == nil ifTrue: [
 		^ self replyError: id tag: 'notFound' text: 'no class named ', (className ifNil: [ definition name asString ]), ' is bound: a header of a new class has nothing to be classified against — code.defineClass defines it' ].
 	classification := [ PackageManager classify: definition package: (self packageArgument: package) against: class ]
 		on: Error
@@ -3788,33 +3788,33 @@ ToolSession >> defineClass: args id: id [
 	definition := self readHeader: text id: id.
 	definition isNil ifTrue: [ ^ self ].
 	bound := self boundClassNamed: definition name.
-	(absent and: [ bound notNil ]) ifTrue: [ ^ self replyClassExists: id name: definition name ].
+	(absent and: [ bound ~~ nil ]) ifTrue: [ ^ self replyClassExists: id name: definition name ].
 	base notNil ifTrue: [
 		"The class pane's base (ADR-035 K.3): a class removed since is a conflict, never defined again
 		silently; the header as rendered here is compared now, the deciding parts and the comment again
 		in PackageManager's turn (classBaseOf:class:)."
-		bound isNil ifTrue: [ ^ self replyClassStale: id class: nil ].
+		bound == nil ifTrue: [ ^ self replyClassStale: id class: nil ].
 		(self class: bound isAtBase: base) ifFalse: [ ^ self replyClassStale: id class: bound ] ].
 	(self applicationPackages ifNotNil: [ :application |
-		(bound notNil and: [ newVersion not ])
+		(bound ~~ nil and: [ newVersion not ])
 			ifTrue: [
 				(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'changing the header of ', (Behavior nameOf: bound) asString application: application)
 					ifNil: [ self kernelRefusalOfPackage: ((definition extraAt: #package) ifNil: [ package ]) change: 'moving ', (Behavior nameOf: bound) asString application: application ] ]
 			ifFalse: [
-				((bound isNil and: [ Smalltalk includesKey: definition name asSymbol ])
+				((bound == nil and: [ Smalltalk includesKey: definition name asSymbol ])
 					ifTrue: [ 'defining the class ', definition name asString, ' would rebind the global ', definition name asString, ', which the image binds already: an application never rebinds a global of the kernel (ADR-035 B.5, B.3)' ]
-					ifFalse: [ bound isNil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'a new version of ', (Behavior nameOf: bound) asString application: application ] ])
+					ifFalse: [ bound == nil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'a new version of ', (Behavior nameOf: bound) asString application: application ] ])
 					ifNil: [
 						(self kernelRefusalOfPackage: package change: 'defining ', definition name asString application: application)
 							ifNil: [ self kernelRefusalOfPackage: (definition extraAt: #package) change: 'defining ', definition name asString application: application ] ] ] ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { definition name } ].
-	(bound notNil and: [ newVersion not ]) ifTrue: [
+	(bound ~~ nil and: [ newVersion not ]) ifTrue: [
 		^ base isNil
 			ifTrue: [ self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ]
 			ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
 				self updateClass: bound header: text definition: definition package: package comment: comment methods: methods id: id ] ] ].
-	categories := (sourcesWriter isNil or: [ bound isNil ]) ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: bound ].
-	oldPackage := bound isNil ifTrue: [ nil ] ifFalse: [ (Behavior packageOf: bound) ].
+	categories := (sourcesWriter isNil or: [ bound == nil ]) ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: bound ].
+	oldPackage := bound == nil ifTrue: [ nil ] ifFalse: [ (Behavior packageOf: bound) ].
 	outcome := [ base isNil
 		ifTrue: [ self applyExpectingAbsent: absent change: (ClassSave package: package definition: text comment: comment newVersion: newVersion methods: methods) ]
 		ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
@@ -3838,7 +3838,7 @@ ToolSession >> addClassWarningsOf: aCodeChangeResult into: aResult [
 	(#(#classDefined #classVersioned) includes: aCodeChangeResult kind) ifFalse: [ ^ self ].
 	name := aCodeChangeResult className asSymbol.
 	class := self boundClassNamed: name.
-	class isNil ifTrue: [ ^ self ].
+	class == nil ifTrue: [ ^ self ].
 	warnings := OrderedCollection new.
 	self class ownStateSelectors do: [ :each |
 		(Behavior includesSelector: each in: (Behavior classOf: class)) ifTrue: [ warnings add: (self overrideWarningFor: class selector: each) ] ].
@@ -3940,7 +3940,7 @@ ToolSession >> removeClass: args id: id [
 	name := self stringArgument: 'name' of: args.
 	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeClass needs a name string' ].
 	(self applicationPackages ifNotNil: [ :application |
-		(self boundClassNamed: name) ifNotNil: [ :class | self kernelRefusalOfPackage: (Behavior packageOf: class) change: 'removing ', name application: application ] ])
+		(self boundClassNamed: name) == nil ifFalse: [ self kernelRefusalOfPackage: (Behavior packageOf: (self boundClassNamed: name)) change: 'removing ', name application: application ] ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { name } ].
 	outcome := [ self applyCodeChange: (ClassRemoval className: name) ]
 		on: Error
@@ -4180,7 +4180,7 @@ ToolSession >> export: args id: id [
 	(ToolSession >> #export:id:) sourceCode isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this image was built without sources (manytalk build --no-sources): there is nothing to export' ].
 	name notNil ifTrue: [
 		class := self classNamed: name.
-		class isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class named ', name ].
+		class == nil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class named ', name ].
 		^ self replyExport: id files: { self tonelFileOf: class } ].
 	classes := (Smalltalk allClasses select: [ :each |
 			(self packageNameOf: each) = package and: [ package = self unpackagedName or: [ (self isRetiredClass: each) not ] ] ])
@@ -4714,7 +4714,7 @@ ToolSession >> class: aClass isAtBase: aBase [
 { #category : #'operations - conflicts' }
 ToolSession >> replyClassStale: id class: aClassOrNil [
 	"stale { definition, comment, state } (ADR-035 K.3; slice WS-MV2): the class pane's save named the header and the comment it loaded, and another writer changed either since — the header as I render it compared before, the deciding parts and the comment in PackageManager's turn (classBaseOf:class:) —; nothing changed. The error carries theirs, the class's header, comment and state now, which the page shows beside the base and the pane's text; a class removed since is stale { removed: true }, its header and comment null."
-	aClassOrNil isNil ifTrue: [
+	aClassOrNil == nil ifTrue: [
 		^ self replyError: id details: (Dictionary new
 			at: 'tag' put: 'stale';
 			at: 'text' put: 'the class was removed from the image since the class pane loaded it: compare — Keep mine defines it again —; nothing changed';
@@ -4943,7 +4943,7 @@ ToolSession >> marks: args id: id [
 		(aspect className notNil and: [ aspect kind ~~ #references ]) ifTrue: [ | name |
 			name := aspect className asString.
 			add value: classes value: name value: who.
-			(self boundClassNamed: name) ifNotNil: [ :class | add value: packages value: (self packageNameOf: class) value: who ] ].
+			(self boundClassNamed: name) == nil ifFalse: [ add value: packages value: (self packageNameOf: (self boundClassNamed: name)) value: who ] ].
 		aspect kind == #method ifTrue: [
 			add value: methods value: aspect className asString, ' ', aspect side asString, ' ', aspect selector asString value: who ].
 		aspect kind == #class ifTrue: [ add value: wholeClasses value: aspect className asString value: who ].
@@ -5441,7 +5441,7 @@ ToolSession >> adoptMethod: aTarget application: someApplicationPackagesOrNil [
 	| class behavior selector source |
 	class := self boundClassNamed: (aTarget at: 3).
 	source := aTarget at: 7.
-	class isNil ifTrue: [
+	class == nil ifTrue: [
 		^ source isNil ifTrue: [ nil ] ifFalse: [ 'no class named ', (aTarget at: 3), ' in the image: take its class file in first' ] ].
 	behavior := (aTarget at: 4) == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	selector := (aTarget at: 5) asSymbol.
@@ -5464,12 +5464,12 @@ ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPacka
 	bound := self boundClassNamed: name.
 	package := aPath copyFrom: 1 to: (aPath indexOf: $/) - 1.
 	header isNil ifTrue: [
-		bound isNil ifTrue: [ ^ nil ].
+		bound == nil ifTrue: [ ^ nil ].
 		someApplicationPackagesOrNil ifNotNil: [ :application |
 			(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'removing ', name application: application) ifNotNil: [ :text | ^ text ] ].
 		^ [ self applyCodeChange: (ClassRemoval className: name) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
 	parts := SourcesWriter commentAndDefinitionOf: header.
-	bound isNil ifTrue: [
+	bound == nil ifTrue: [
 		someApplicationPackagesOrNil ifNotNil: [ :application |
 			(self kernelRefusalOfPackage: package change: 'defining ', name application: application) ifNotNil: [ :text | ^ text ] ].
 		^ [ self applyCodeChange: (ClassSave package: package definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ] ].

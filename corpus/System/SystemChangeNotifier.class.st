@@ -670,7 +670,7 @@ SystemChangeNotifier >> isImageMethod: aClassName side: aSide selector: aSelecto
 	(methodWriters includesKey: { aClassName. aSide. aSelector }) ifTrue: [ ^ false ].
 	(methodWriters includesKey: { aClassName. nil. nil }) ifTrue: [ ^ false ].
 	class := Smalltalk at: aClassName ifAbsent: [ nil ].
-	(class notNil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ false ].
+	(class ~~ nil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ false ].
 	behavior := aSide == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	method := Behavior methodOf: behavior at: aSelector.
 	method isNil ifTrue: [ ^ false ].
@@ -708,7 +708,7 @@ SystemChangeNotifier >> lastChangeOf: aClassName side: aSide selector: aSelector
 	method := methodChanges at: { aClassName. aSide. aSelector } ifAbsent: [ nil ].
 	class := methodChanges at: { aClassName. nil. nil } ifAbsent: [ nil ].
 	method isNil ifTrue: [ ^ class ].
-	class isNil ifTrue: [ ^ method ].
+	class == nil ifTrue: [ ^ method ].
 	^ method max: class
 ]
 

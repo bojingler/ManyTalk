@@ -666,7 +666,7 @@ Behavior class >> isCodeModifyingCaller: aContextOrNil [
 	(code isKindOf: CompiledMethod) ifFalse: [ code := [ code method ] on: Error do: [ :error | error return: nil ] ].
 	(code isKindOf: CompiledMethod) ifFalse: [ ^ false ].
 	class := code methodClass.
-	class isNil ifTrue: [ ^ false ].
+	class == nil ifTrue: [ ^ false ].
 	^ self codeModifyingClassNames includes: (Behavior nameOf: (Behavior instanceSideOf: class)) asSymbol
 ]
 

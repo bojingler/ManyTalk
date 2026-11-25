@@ -146,8 +146,9 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 		aSystemChange package isNil ifFalse: [ add value: (self wholePackage: aSystemChange package) ].
 		{ self categoryOf: aSystemChange method. aSystemChange previousCategory } do: [ :each |
 			(aBlock value: each) ifNotNil: [ :package | add value: (self wholePackage: package) ] ].
-		(Smalltalk at: class ifAbsent: [ nil ]) ifNotNil: [ :bound |
-			((Behavior isClass: bound) and: [ (Behavior packageOf: bound) notNil ]) ifTrue: [ add value: (self wholePackage: (Behavior packageOf: bound)) ] ].
+		[ :bound |
+			(bound ~~ nil and: [ (Behavior isClass: bound) and: [ (Behavior packageOf: bound) notNil ] ]) ifTrue: [ add value: (self wholePackage: (Behavior packageOf: bound)) ] ]
+				value: (Smalltalk at: class ifAbsent: [ nil ]).
 		^ aspects asArray ].
 	aSystemChange isClassChange ifTrue: [
 		add value: (self definitionOf: class).

@@ -392,7 +392,7 @@ ScopeAnalyser >> isSpecialName: aSymbol [
 ScopeAnalyser >> receiverKind [
 	"What self is in a method of the behavior (ReceiverKind::of_chain): #shareable for a class
 	side, below ValueObject or Behavior; #owned below IdentityObject; #unknown for a root."
-	behavior isNil ifTrue: [ ^ declaredReceiverKind ].
+	behavior == nil ifTrue: [ ^ declaredReceiverKind ].
 	isMeta ifTrue: [ ^ #shareable ].
 	^ self class receiverKindOfChain: (Behavior withAllSuperclassesOf: behavior)
 ]
@@ -413,7 +413,7 @@ ScopeAnalyser class >> receiverKindOfChain: classes [
 { #category : #accessing }
 ScopeAnalyser >> temporariesPolicy [
 	"The #temporaries policy of the behavior's package; #immutable for a synthetic context."
-	behavior isNil ifTrue: [ ^ #immutable ].
+	behavior == nil ifTrue: [ ^ #immutable ].
 	^ self class temporariesPolicyOf: behavior
 ]
 
