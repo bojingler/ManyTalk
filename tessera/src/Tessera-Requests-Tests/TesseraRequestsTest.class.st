@@ -120,3 +120,99 @@ TesseraRequestsTest >> testAStandInIsOfItsObjectsClassAndAnswersItsProtocolLocal
 	self assert: root == (RemoteStandIn for: TesseraShopFixture oid: root oid timeline: timeline) description: 'identity is the OID and the timeline (ADR-T01 D.4)'.
 	self assert: root timeline equals: timeline
 ]
+
+{ #category : #helpers }
+TesseraRequestsTest >> on: aShop request: aToken stock: aLabel count: anInteger [
+	"A request in the block form whose block, one of this method, captures aShop, aLabel and anInteger: the same block, so the same binding, for the same inputs at every call."
+	^ Tessera atomicOn: aShop requestId: (session requestId: aToken) do: [ aShop stock: aLabel count: anInteger ]
+]
+
+{ #category : #helpers }
+TesseraRequestsTest >> twoBlocksCapturing: aValue [
+	"Two clean blocks of one method, its first and its second, capturing aValue."
+	^ { [ aValue ]. [ aValue printString ] }
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testTheCodeIdentityNamesTheBlocksCode [
+	"Decision T22: a block's code identity is H(TCE([67, className, isMeta, selector, disassembly, blockIndex])), one for every closure of one block, another for another block; its locator finds the code, which the home takes only under that identity."
+	| blocks one again other method |
+	blocks := self twoBlocksCapturing: 7.
+	one := TesseraCode requestBlockOf: blocks first.
+	again := TesseraCode requestBlockOf: (self twoBlocksCapturing: 7) first.
+	other := TesseraCode requestBlockOf: (blocks at: 2).
+	method := self class compiledMethodAt: #twoBlocksCapturing:.
+	self assert: one first codeIdentity = (TesseraRecords digestOf: { 67. 'TesseraRequestsTest' utf8Encoded. false. 'twoBlocksCapturing:' utf8Encoded. method disassembly utf8Encoded. 1 }) description: 'H of the record 67'.
+	self assert: one first = again first description: 'one block with the same inputs: one value of kind 9'.
+	self deny: one first codeIdentity = other first codeIdentity description: 'another block of the method, another identity'.
+	self assert: one first inputs equals: #(7).
+	self assert: (one at: 2) equals: { one first codeIdentity. #TesseraRequestsTest. false. #twoBlocksCapturing:. 1 }.
+	self assert: (TesseraCode blockFor: one first tesseraStructure locators: { one at: 2 }) equals: { method. 1 }.
+	self assert: (TesseraCode blockFor: one first tesseraStructure locators: { other at: 2 }) isNil description: 'a locator of another identity finds nothing'.
+	self assert: (TesseraCode blockFor: other first tesseraStructure locators: { { other first codeIdentity. #TesseraRequestsTest. false. #twoBlocksCapturing:. 1 } }) isNil description: 'a locator naming another block is not taken'
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testABlockRequestRunsOnceUnderItsKey [
+	"TESSERA §1.2, §1.4; edition 16 R6's operation [2, block]: the block runs at its receiver's home once under its key, the stand-in it captures resolved to the resident there; the same block with the same inputs under the key answers the recorded result; other inputs, or the send form, under the key are another binding."
+	self assert: (self on: root request: 'b1' stock: 'widget' count: 5) equals: 5.
+	self assert: (self on: root request: 'b1' stock: 'widget' count: 5) = 5 description: 'the retry answers the recorded result; it does not run again'.
+	self assert: (root countOf: 'widget') equals: 5.
+	self should: [ self on: root request: 'b1' stock: 'widget' count: 6 ] raise: TesseraRequestIdConflict.
+	self should: [ self on: root request: 'b1' send: #stock:count: with: { 'widget'. 5 } ] raise: TesseraRequestIdConflict.
+	self assert: (self on: root request: 'b2' stock: 'widget' count: 1) equals: 6
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testABlockThatCannotShipIsRefusedBeforeItIsSent [
+	"A block that is not clean (hood item H10: here self, and a non-local return) signals CleanBlockError, one that captures an object that is no value TesseraEncodingError, at the caller: nothing is sent, and the key stays free."
+	| notes shop |
+	notes := OrderedCollection new.
+	shop := root.
+	self should: [ Tessera atomicOn: shop requestId: (session requestId: 'b1') do: [ self assert: true ] ] raise: CleanBlockError.
+	self should: [ Tessera atomicOn: shop requestId: (session requestId: 'b1') do: [ ^ shop ] ] raise: CleanBlockError.
+	self should: [ Tessera atomicOn: shop requestId: (session requestId: 'b1') do: [ notes size ] ] raise: TesseraEncodingError.
+	self assert: (self on: shop request: 'b1' stock: 'widget' count: 2) = 2 description: 'nothing was recorded under the key'
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testABlockWhoseCodeTheHomeCannotFindIsMalformed [
+	"Decision T22: an attempt whose block the home cannot find from its locators, or whose locator names a clean block of another identity, is malformed and creates no request record (§1.4); the same request with its locator then commits under the key."
+	| shop parts home identity missing wrong |
+	shop := root.
+	parts := Tessera blockRequestOn: shop provided: #() do: [ shop stock: 'widget' count: 3 ].
+	home := TesseraRouter homeOf: shop.
+	missing := (home request: #submit: with: (Tessera attemptOn: shop requestId: (session requestId: 'b1') request: { parts first. parts at: 2. #() } attempt: 1)) observation value.
+	self assert: missing kind equals: #malformed.
+	identity := (parts at: 3) first first.
+	wrong := (home request: #submit: with: (Tessera attemptOn: shop requestId: (session requestId: 'b1') request: { parts first. parts at: 2. { { identity. #TesseraRequestsTest. false. #twoBlocksCapturing:. 1 } } } attempt: 1)) observation value.
+	self assert: wrong kind equals: #malformed.
+	self assert: (Tessera deliver: parts on: shop requestId: (session requestId: 'b1') attempt: 1) equals: 3.
+	self assert: (root countOf: 'widget') equals: 3
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testPreconditionsAreEvaluatedBeforeTheOperation [
+	"Edition 16 R6, R7; decision T22: each precondition is evaluated in order against the home's state before the operation; the first that does not answer true records the request as rejected with reason 2 and its index from 0, one that fails as an application failure; the operation then does not run."
+	| shop done refused failed |
+	shop := root.
+	self on: shop request: 'p0' stock: 'widget' count: 2.
+	done := Tessera atomicOn: shop requestId: (session requestId: 'p1') provided: { [ (shop countOf: 'widget') > 0 ]. [ true ] } do: [ shop reserve: 1 of: 'widget' ].
+	self assert: done equals: 1.
+	refused := [ Tessera atomicOn: shop requestId: (session requestId: 'p2') provided: { [ true ]. [ (shop countOf: 'widget') > 5 ] } do: [ shop reserve: 1 of: 'widget' ] ] on: TesseraRejected do: [ :e | e return: { e reason. e detail } ].
+	self assert: refused equals: #(2 1).
+	failed := [ Tessera atomicOn: shop requestId: (session requestId: 'p3') provided: { [ shop noSuchQuery ] } do: [ shop reserve: 1 of: 'widget' ] ] on: TesseraRejected do: [ :e | e return: { e reason. e detail } ].
+	self assert: failed equals: #(1 #(#doesNotUnderstand #noSuchQuery)).
+	self assert: (shop countOf: 'widget') equals: 1
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testACapturedStandInOfAnotherHomeIsAnUndeclaredRead [
+	"A stand-in a block captures of another home's object arrives as a stand-in of its class; a send to it inside the turn is Rejected(UndeclaredRead), R7 reason 9 (§1.2, rule 7), as for an argument."
+	| shop other reason |
+	shop := root.
+	other := self openShop.
+	self on: other request: 'r1' send: #stock:count: with: { 'widget'. 4 }.
+	reason := [ Tessera atomicOn: shop requestId: (session requestId: 'b1') do: [ other countOf: 'widget' ] ] on: TesseraRejected do: [ :e | e return: e reason ].
+	self assert: reason = 9 description: 'Rejected(UndeclaredRead), R7 reason 9'
+]

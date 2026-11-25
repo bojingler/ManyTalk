@@ -177,9 +177,9 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    applied, for the candidates alone (`TesseraHome >> candidateObjects`, 2026-11-25): the remote
    objects in `Transaction writtenObjects` (H2), every other object of the home — H2 lists a
    collection's internal storage, which has no OID, not the collection, so the home-private
-   objects stay compared —, and every object published by this evaluation. Not yet:
-   `NotAdmitted(Unsupported)` for a block operation or preconditions (they need code identities,
-   T1), `NotAdmitted(UnstagedDependency)` for a declared object of another home (staging, TM5).
+   objects stay compared —, and every object published by this evaluation. A block operation and
+   preconditions are D.10's. Not yet: `NotAdmitted(UnstagedDependency)` for a declared object of
+   another home (staging, TM5).
 
 8. **Effects as built in TM1** (decision T20 of the TESSERA session within C, 2026-11-25).
    `Tessera outbox enqueue: anInstruction` signals a resumable notification (`TesseraEnqueue`)
@@ -269,8 +269,34 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    that of every stand-in among its arguments (`references`, `{ oid. className }`), since R2's
    live reference carries none; the home trusts a named class only to make a stand-in of another
    home's object, which that home answers by OID. A stand-in held in a field is a stored
-   reference `[6, oid]` (D.1). The façade's requests name a selector (edition 16's send form): the
-   block form needs code identities and captured inputs that the kernel cannot give yet (T18).
+   reference `[6, oid]` (D.1). The façade's requests name a selector (edition 16's send form) or,
+   since H10, ship a block (D.10).
+
+10. **The block form as built in TM1** (`Tessera-Homes`, `Tessera-Requests`; decision T22 of the
+   TESSERA session within D and G, 2026-11-25, after the administrator's T18). `Tessera atomicOn:
+   stock requestId: id do: [ … ]` (§1.2) describes a clean block by H10's `cleanParts`: its code
+   identity is `H(TCE([67, className, isMeta, selector, disassembly, blockIndex]))`, the port's
+   record 67 (`TesseraCode`; the instance side's name of the home method's class, the method's
+   side and selector, its `disassembly` text and the block's index from 1, the strings as UTF-8),
+   and its inputs are its copied values in manifest order as values of R2, a stand-in `[7, t,
+   oid]`; the binding's operation is `[2, [9, identity, inputs]]` (R6). A block that is not clean
+   signals `CleanBlockError`, a captured value that is no value `TesseraEncodingError`, before
+   anything is sent; a doit's blocks cannot ship. An attempt carries a locator per block, `{
+   identity. className. isMeta. selector. blockIndex }`, beside the binding as `references` are
+   (D.9); the home finds the method it names, checks that the block is clean and takes as many
+   inputs, and runs it only when the identity it computes is the one the binding carries, so a
+   locator finds code and names none. A block the home cannot so find makes the request
+   malformed: no record, and no retry would help, since the code identity is fixed for a
+   manifest (G item 9). At the home the inputs are decoded as arguments are (a reference of the
+   home → the resident, another's → a stand-in of the class `references` names) and, inside the
+   turn's transaction, the block is rebuilt with `cleanBlockAt:copying:` and valued with the
+   arguments. Preconditions (`atomicOn:requestId:provided:do:`, the port's selector; the
+   Foundation's façade names none) are clean blocks of no argument, evaluated in order before the
+   operation: one that answers anything but `true` ends the turn as REJ reason 2 with its index
+   from 0 (R7), one that fails as reason 1; what they write or enqueue is the turn's. A query
+   keeps the send form: a send from outside a turn is a query by itself (§1.1.4). The identity
+   costs one SHA-384 of the method's disassembly at the caller and one at the home (about 3 KB
+   a method, up to 13 KB in the project), slow until H6.
 
 ### E. The encoding
 
@@ -341,7 +367,8 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
 
 1. Turns run ManyTalk bytecode over the kernel's corpus, handlers allowed; an unhandled exception
    is the application-signalled failure; code identity is `H` of a canonical description of the
-   compiled code. The vectors of `TIS-1` (`CODE`, `CLASS`, `MAN`, `EXE`) are not reproduced (T1).
+   compiled code, the port's record 67 (D.10, T22). The vectors of `TIS-1` (`CODE`, `CLASS`,
+   `MAN`, `EXE`) are not reproduced (T1).
 2. The data types of E.2.
 3. The work bound limits work and reproduces no number until H3, and then counts ManyTalk's steps,
    which are not the same under both executors.
@@ -352,6 +379,8 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
 6. Loopback only until H8: a deployment of three nodes is three processes on one machine.
 7. One code base per image: the homes of one image run one manifest.
 8. Hashes per image (E.4).
+9. A request whose block names code that the home does not hold is malformed (D.10); edition 16
+   names no answer for it.
 
 ### H. The security layer: late, with its seam from the start
 
@@ -440,6 +469,7 @@ D-numbers at the merge):
   preserve this division."; since then code and §1 agree.
 - **T11, the write set:** `Transaction class >> writtenObjects` in TM1 (H2).
 - **T12, the float type:** CBOR's binary64 item (E.2).
+- **T18, blocks (2026-11-25):** "Hood item now, in TM1": H10 (F), the block form D.10.
 
 Working names, settled before the merge: `RemoteObject`, the stand-ins' protocol `RemoteStandIn`,
 the façade `Tessera` as TESSERA's text writes it (`Tessera atomicOn: stock requestId: orderId do:

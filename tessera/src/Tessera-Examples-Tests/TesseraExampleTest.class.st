@@ -111,3 +111,18 @@ TesseraExampleTest >> testTwoBuyersRaceForTheLastItem [
 	winnerOrder := answers first isCommitted ifTrue: [ 'order-a' ] ifFalse: [ 'order-b' ].
 	self assert: self instructionsInOutbox equals: { { #shipOrder. winnerOrder } }
 ]
+
+{ #category : #tests }
+TesseraExampleTest >> testTheExampleInItsOwnText [
+	"TESSERA §1.2's example as written, its block shipped to the home (decision T22; TesseraExampleDeployment class >> reserveFrom:requestId:orderId:): the reservation, the recorded value of remaining and the shipment instruction are one transition; the same request again answers its recorded result and writes no entry; the next buyer is answered sold out, with no shipment."
+	| entries sold |
+	self assert: (deployment reserve: 'order-1' for: alice) equals: 0.
+	self assert: self instructionsInOutbox equals: { TesseraShipOrder for: 'order-1' }.
+	entries := deployment entries size.
+	self assert: (deployment reserve: 'order-1' for: alice) = 0 description: 'the same request again answers its recorded result'.
+	self assert: deployment entries size = entries description: 'and is not run or logged again'.
+	sold := [ deployment reserve: 'order-2' for: bob ] on: TesseraRejected do: [ :e | e return: e detail ].
+	self assert: sold equals: #(#signal #TesseraSoldOut 'sold out').
+	self assert: deployment stock count equals: 0.
+	self assert: self instructionsInOutbox equals: { TesseraShipOrder for: 'order-1' }
+]

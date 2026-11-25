@@ -1,4 +1,4 @@
-"I am TESSERA's façade for callers (§1.2, §1.4), class side only. atomicOn: aStandIn requestId: aRequestId send: aSelector withArguments: anArray is a keyed request at the home of aStandIn's object: it runs there at most once under its key (timeline, home, caller, session, token); a delivery the home does not admit is sent again under the same key, a new attempt, up to attemptBound times; the answer is the recorded result, a value or a stand-in of its object's class, or the recorded rejection signalled (TesseraRejected), or TesseraRequestIdConflict for another binding under the key, or TesseraUnavailable. The block form of §1.2, atomicOn:requestId:do:, needs a block's code identity and captured inputs (edition 16 R6, kind 9), which the kernel cannot yet give (decision T18): until then a request names a selector, edition 16's send form."
+"I am TESSERA's façade for callers (§1.2, §1.4), class side only. atomicOn: aStandIn requestId: aRequestId do: aBlock is §1.2's keyed request: aBlock, a clean block of no argument (hood item H10), runs at the home of aStandIn's object at most once under its key (timeline, home, caller, session, token), its captured values — values, or stand-ins, which become the residents at their home — its inputs (edition 16 R2 kind 9, R6; decision T22); atomicOn:requestId:provided:do: adds preconditions, blocks of no argument the home evaluates first, each of which must answer true (REJ reason 2 otherwise); atomicOn:requestId:send:withArguments: is edition 16's send form, a selector and its arguments. A block that is not clean signals CleanBlockError and a captured value that is no value TesseraEncodingError, before anything is sent. A delivery the home does not admit is sent again under the same key, a new attempt with the same binding, up to attemptBound times; the answer is the recorded result, a value or a stand-in of its object's class, or the recorded rejection signalled (TesseraRejected), or TesseraRequestIdConflict for another binding under the key, or TesseraUnavailable (a malformed request among them: a block whose code the home cannot find). The attemptOn: selectors make one raw delivery, for races and retries sent side by side."
 Class {
 	#name : #Tessera,
 	#superclass : #IdentityObject,
@@ -15,18 +15,8 @@ Tessera class >> answerOf: aResponse [
 
 { #category : #requests }
 Tessera class >> atomicOn: aStandIn requestId: aRequestId send: aSelector withArguments: someArguments [
-	^ self atomicOn: aStandIn requestId: aRequestId send: aSelector withArguments: someArguments attempt: 1
-]
-
-{ #category : #requests }
-Tessera class >> atomicOn: aStandIn requestId: aRequestId send: aSelector withArguments: someArguments attempt: anInteger [
-	| home response |
-	home := TesseraRouter homeOf: aStandIn.
-	home ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
-	response := (home request: #submit: with: (self attemptOn: aStandIn requestId: aRequestId send: aSelector withArguments: someArguments attempt: anInteger)) observation value.
-	response kind == #notAdmitted ifFalse: [ ^ self answerOf: response ].
-	anInteger < self attemptBound ifTrue: [ ^ self atomicOn: aStandIn requestId: aRequestId send: aSelector withArguments: someArguments attempt: anInteger + 1 ].
-	^ TesseraUnavailable new signal: 'not admitted: ' , response text
+	"The send form (edition 16 R6, operation [1, selector]): aSelector sent to aStandIn's object with someArguments, values or stand-ins, at its home, at most once under the key."
+	^ self deliver: (self sendRequestOn: aStandIn send: aSelector withArguments: someArguments) on: aStandIn requestId: aRequestId attempt: 1
 ]
 
 { #category : #requests }
@@ -37,15 +27,79 @@ Tessera class >> attemptBound [
 
 { #category : #requests }
 Tessera class >> attemptOn: aStandIn requestId: aRequestId send: aSelector withArguments: someArguments attempt: anInteger [
-	"One delivery: the canonical KEY and BIND (edition 16 R6), the statement of the session's issuance, a fresh attempt ID, and the classes of the stand-ins among the arguments."
-	| key binding |
-	key := TesseraRecords keyTimeline: aStandIn timeline home: (TesseraOids homeOf: aStandIn oid) caller: aRequestId caller session: aRequestId session token: aRequestId token.
-	binding := TesseraRecords bindingReceiver: aStandIn operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments preconditions: #() declared: (TesseraRecords declared: #()).
-	^ TesseraAttempt key: (TesseraTce encode: key) binding: (TesseraTce encode: binding) statement: aRequestId statement attempt: anInteger references: (TesseraRouter referencesOf: someArguments)
+	"One raw delivery of the send form, for races and retries sent side by side."
+	^ self attemptOn: aStandIn requestId: aRequestId request: (self sendRequestOn: aStandIn send: aSelector withArguments: someArguments) attempt: anInteger
 ]
 
 { #category : #effects }
 Tessera class >> outbox [
 	"The outbox of the turn that runs (TESSERA §1.2: Tessera outbox enqueue: (ShipOrder for: orderId)); see TesseraOutbox."
 	^ TesseraOutbox
+]
+
+{ #category : #requests }
+Tessera class >> sendRequestOn: aStandIn send: aSelector withArguments: someArguments [
+	"{ BIND. the references of its stand-ins. no locators } of the send form (edition 16 R6, operation [1, selector])."
+	^ { TesseraRecords bindingReceiver: aStandIn operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments preconditions: #() declared: (TesseraRecords declared: #()).
+		TesseraRouter referencesOf: someArguments.
+		#() }
+]
+
+{ #category : #requests }
+Tessera class >> blockRequestOn: aStandIn provided: somePreconditions do: aBlock [
+	"{ BIND. the references of the stand-ins the blocks capture. the blocks' locators } of the block form (edition 16 R6, operation [2, block], preconditions; TesseraCode, decision T22). CleanBlockError for a block that is not clean, TesseraEncodingError for a captured value that is no value."
+	| operation preconditions blocks |
+	operation := TesseraCode requestBlockOf: aBlock.
+	preconditions := (somePreconditions collect: [ :each | TesseraCode requestBlockOf: each ]) asArray.
+	blocks := { operation } , preconditions.
+	^ { TesseraRecords bindingReceiver: aStandIn operation: (TesseraRecords blockOperation: operation first) arguments: #() preconditions: (preconditions collect: [ :each | each first ]) asArray declared: (TesseraRecords declared: #()).
+		TesseraRouter referencesOf: (self capturedValuesOf: blocks).
+		(blocks collect: [ :each | each at: 2 ]) asArray }
+]
+
+{ #category : #requests }
+Tessera class >> capturedValuesOf: someRequestBlocks [
+	"The captured values of every block TesseraCode requestBlockOf: described, in order."
+	| values |
+	values := OrderedCollection new.
+	someRequestBlocks do: [ :each | values addAll: (each at: 3) ].
+	^ values asArray
+]
+
+{ #category : #requests }
+Tessera class >> attemptOn: aStandIn requestId: aRequestId request: someParts attempt: anInteger [
+	"One delivery of a request whose parts sendRequestOn:send:withArguments: or blockRequestOn:provided:do: made: the canonical KEY and BIND (edition 16 R6), the statement of the session's issuance, the attempt ID, and what lets the home make the stand-ins and find the blocks' code."
+	| key |
+	key := TesseraRecords keyTimeline: aStandIn timeline home: (TesseraOids homeOf: aStandIn oid) caller: aRequestId caller session: aRequestId session token: aRequestId token.
+	^ TesseraAttempt key: (TesseraTce encode: key) binding: (TesseraTce encode: someParts first) statement: aRequestId statement attempt: anInteger references: (someParts at: 2) code: (someParts at: 3)
+]
+
+{ #category : #requests }
+Tessera class >> deliver: someParts on: aStandIn requestId: aRequestId attempt: anInteger [
+	"Deliver the request to the home of aStandIn's object, and again under the same key, a new attempt with the same binding, while the home does not admit it, up to attemptBound deliveries; answer what answerOf: makes of the home's response."
+	| home response |
+	home := TesseraRouter homeOf: aStandIn.
+	home ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
+	response := (home request: #submit: with: (self attemptOn: aStandIn requestId: aRequestId request: someParts attempt: anInteger)) observation value.
+	response kind == #notAdmitted ifFalse: [ ^ self answerOf: response ].
+	anInteger < self attemptBound ifTrue: [ ^ self deliver: someParts on: aStandIn requestId: aRequestId attempt: anInteger + 1 ].
+	^ TesseraUnavailable new signal: 'not admitted: ' , response text
+]
+
+{ #category : #requests }
+Tessera class >> atomicOn: aStandIn requestId: aRequestId provided: somePreconditions do: aBlock [
+	"The block form with preconditions (edition 16 R6; the port's addition, decision T22): each of somePreconditions, a clean block of no argument, is evaluated in order at the home, inside the turn, before aBlock, and must answer true; otherwise the request is recorded as rejected, reason 2 with the index of the first that did not, from 0 (R7)."
+	^ self deliver: (self blockRequestOn: aStandIn provided: somePreconditions do: aBlock) on: aStandIn requestId: aRequestId attempt: 1
+]
+
+{ #category : #requests }
+Tessera class >> atomicOn: aStandIn requestId: aRequestId do: aBlock [
+	"TESSERA §1.2's keyed request: aBlock, a clean block of no argument (hood item H10), runs at the home of aStandIn's object at most once under the key (§1.4); its captured values, each a value or a stand-in, are its inputs (edition 16 R2 kind 9, R6). A block that is not clean signals CleanBlockError, a captured value that is no value TesseraEncodingError, before anything is sent. Answers as atomicOn:requestId:send:withArguments: does."
+	^ self atomicOn: aStandIn requestId: aRequestId provided: #() do: aBlock
+]
+
+{ #category : #requests }
+Tessera class >> attemptOn: aStandIn requestId: aRequestId provided: somePreconditions do: aBlock attempt: anInteger [
+	"One raw delivery of the block form, for races and retries sent side by side."
+	^ self attemptOn: aStandIn requestId: aRequestId request: (self blockRequestOn: aStandIn provided: somePreconditions do: aBlock) attempt: anInteger
 ]

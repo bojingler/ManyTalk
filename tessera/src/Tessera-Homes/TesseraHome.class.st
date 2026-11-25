@@ -1,4 +1,4 @@
-"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. open publishes the home's root; recover rebuilds the applied state from the log, applying every entry of the home in order. submit: is one keyed request as one turn: key, binding and receiver checked (malformed otherwise), the request table consulted (a completion answers a retry exactly, or RequestIdConflict for another binding), the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the operation evaluated inside Transaction atomic:. An application failure is recorded as a rejection (REJ reason 1), a send to another home's object as Rejected(UndeclaredRead) (reason 9); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the home's reservation (§6.4.1). The evaluation publishes the objects its result, its instructions and the home's objects reach (T16), finds what changed by comparing every object's version with the one applied — Transaction writtenObjects (H2) narrows that later; a collection's write lands in its internal storage, so collections stay compared —, charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply it in a transaction of my own, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). lookUp: and query: are logged observations (§2.3); a query that stores or enqueues is refused (R5.6). One serial actor holding the slot across the commit: a retry queued behind its key's first attempt finds the completion (coalescing proper, §6.2, comes with TM2's replicas). Not yet: block operations and preconditions (NotAdmitted(Unsupported), until hood item H10), staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), retirement."
+"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. open publishes the home's root; recover rebuilds the applied state from the log, applying every entry of the home in order. submit: is one keyed request as one turn: key, binding and receiver checked (malformed otherwise), the request table consulted (a completion answers a retry exactly, or RequestIdConflict for another binding), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the home's reservation (§6.4.1). The evaluation publishes the objects its result, its instructions and the home's objects reach (T16), finds what changed by comparing the versions of its candidates with the ones applied (candidateObjects: the remote objects Transaction writtenObjects lists, H2, every home-private object, since a collection's write lands in its internal storage, and every object published now), charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply it in a transaction of my own, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). lookUp: and query: are logged observations (§2.3); a query names a selector, and one that stores or enqueues is refused (R5.6). One serial actor holding the slot across the commit: a retry queued behind its key's first attempt finds the completion (coalescing proper, §6.2, comes with TM2's replicas). Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), retirement."
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
@@ -124,18 +124,6 @@ TesseraHome >> leaveFromQuery: aQuery arguments: someArguments [
 ]
 
 { #category : #evaluating }
-TesseraHome >> leaveFromRequest: aBinding arguments: someArguments key: aKey [
-	"Inside the transaction: evaluate the operation and leave with its transition."
-	| receiver instructions answer |
-	receiver := table objectAt: ((aBinding at: 2) at: 3).
-	receiver ifNil: [ ^ self leaveRejecting: (self unpublished: (aBinding at: 2)) key: aKey binding: aBinding ].
-	instructions := OrderedCollection new.
-	answer := self perform: (self selectorOf: aBinding) on: receiver with: someArguments into: instructions.
-	answer first = #failure ifTrue: [ ^ self leaveRejecting: answer last key: aKey binding: aBinding ].
-	^ self leaveCommitting: answer last instructions: instructions asArray key: aKey binding: aBinding
-]
-
-{ #category : #evaluating }
 TesseraHome >> leaveRejecting: aRejection key: aKey binding: aBinding [
 	"A recorded rejection writes no object and has no effect; it is charged the binding, its dependencies and the REJ (R5.5). The counters keep what was burned."
 	(TesseraRecords chargeOfBinding: aBinding dependencies: (aBinding at: 6) size objects: #() outcome: aRejection effects: #()) > TesseraProfile transitionBound
@@ -253,8 +241,7 @@ TesseraHome >> recover [
 
 { #category : #admission }
 TesseraHome >> refusalOfBinding: aBinding [
-	"What this build cannot admit yet: a block operation or preconditions (blocks need code identities, T1), and a declared dependency of another home (staging, TM5); a declared object of the turn's own home needs nothing (§1.2, rule 5)."
-	((aBinding at: 3) first = 1 and: [ (aBinding at: 5) isEmpty ]) ifFalse: [ ^ TesseraResponse notAdmitted: #Unsupported ].
+	"What this build cannot admit yet: a declared dependency of another home (staging, TM5); a declared object of the turn's own home needs nothing (§1.2, rule 5)."
 	((aBinding at: 6) allSatisfy: [ :each | self isOwnReference: (each at: 2) ]) ifFalse: [ ^ TesseraResponse notAdmitted: #UnstagedDependency ].
 	^ nil
 ]
@@ -334,8 +321,8 @@ TesseraHome >> stateDigest [
 
 { #category : #serving }
 TesseraHome >> submit: anAttempt [
-	"One keyed request as one turn (§1.2 serialized admission, steps 3 and 4; §1.4's outcome decision)."
-	| key binding arguments completion refusal entry |
+	"One keyed request as one turn (§1.2 serialized admission, steps 3 and 4; §1.4's outcome decision). A retry answers its key's completion before its blocks are looked for; a block whose code this image does not hold makes the request malformed (T22)."
+	| key binding arguments completion blocks refusal entry |
 	key := self keyFrom: anAttempt key.
 	key ifNil: [ ^ TesseraResponse malformed: 'a key that is malformed, past the key bound or not of this home' ].
 	binding := self bindingFrom: anAttempt binding.
@@ -345,9 +332,11 @@ TesseraHome >> submit: anAttempt [
 	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
 	completion := completions at: (TesseraRecords digestOf: key) ifAbsent: [ nil ].
 	completion ifNotNil: [ ^ self withReferences: (completion responseFor: (TesseraRecords digestOf: binding)) ].
+	blocks := self blocksOf: binding attempt: anAttempt.
+	blocks ifNil: [ ^ TesseraResponse malformed: 'a block whose code this image does not hold, or whose inputs are not values' ].
 	refusal := (self refusalOfSession: key statement: anAttempt statement) ifNil: [ self refusalOfBinding: binding ].
 	refusal ifNotNil: [ ^ refusal ].
-	entry := self evaluateLeaving: [ self leaveFromRequest: binding arguments: arguments key: key ].
+	entry := self evaluateLeaving: [ self leaveFromRequest: binding arguments: arguments blocks: blocks key: key ].
 	(entry isKindOf: TesseraResponse) ifTrue: [ ^ entry ].
 	self commit: entry type: #mutationCompletion.
 	^ self withReferences: ((completions at: (TesseraRecords digestOf: key)) responseFor: (TesseraRecords digestOf: binding))
@@ -429,16 +418,6 @@ TesseraHome >> query: someBytes references: somePairs [
 	outcome first = 21 ifTrue: [ ^ TesseraResponse queryFailed: answer ].
 	self commit: (TesseraTce encode: (TesseraHomeEntries observation: (TesseraRecords readObservationQuery: query revision: revision + 1 result: outcome))) type: #strictObservation.
 	^ self withReferences: (TesseraResponse read: answer revision: revision)
-]
-
-{ #category : #evaluating }
-TesseraHome >> perform: aSelector on: aReceiver with: someArguments into: someInstructions [
-	"A request's evaluation: { #answer. the result } or { #failure. its REJ } (R7 reason 1, R5.3's details); each outbox instruction it enqueues is added to someInstructions and answered its ordinal (TesseraEnqueue); a refusal passes on."
-	^ [ [ { #answer. aReceiver perform: aSelector withArguments: someArguments } ]
-		on: TesseraEnqueue
-		do: [ :n | someInstructions add: n instruction. n resume: someInstructions size ] ]
-		on: Error
-		do: [ :e | (self isRefusal: e) ifTrue: [ e pass ] ifFalse: [ e return: { #failure. self failureOf: e } ] ]
 ]
 
 { #category : #evaluating }
@@ -562,4 +541,75 @@ TesseraHome >> candidateObjects [
 		(written includes: each)
 			or: [ (each isKindOf: TesseraObject) not
 				or: [ (versionBytes includesKey: (table oidOf: each)) not ] ] ]) asArray
+]
+
+{ #category : #admission }
+TesseraHome >> blockOf: aBlockStructure attempt: anAttempt [
+	"{ compiled method. block index. its captured inputs as objects } of a block value [9, identity, inputs] whose code the attempt's locators find (TesseraCode, decision T22), the inputs decoded as arguments are; nil when the code is not found or an input is no value."
+	| code inputs |
+	code := TesseraCode blockFor: aBlockStructure locators: anAttempt code.
+	code ifNil: [ ^ nil ].
+	inputs := [ ((aBlockStructure at: 3) collect: [ :each | self argumentOf: each references: anAttempt references ]) asArray ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	inputs ifNil: [ ^ nil ].
+	^ { code first. code last. inputs }
+]
+
+{ #category : #admission }
+TesseraHome >> blocksOf: aBinding attempt: anAttempt [
+	"{ the operation's block, or nil for a send. the preconditions' blocks } of a binding (R6), each as blockOf:attempt: answers it; nil when one names code this image cannot find or captures what is no value: the request is then malformed (T22)."
+	| operation preconditions |
+	operation := (aBinding at: 3) first = 2
+		ifTrue: [ self blockOf: ((aBinding at: 3) at: 2) attempt: anAttempt ]
+		ifFalse: [ #send ].
+	operation ifNil: [ ^ nil ].
+	preconditions := ((aBinding at: 5) collect: [ :each | self blockOf: each attempt: anAttempt ]) asArray.
+	(preconditions includes: nil) ifTrue: [ ^ nil ].
+	^ { operation == #send ifTrue: [ nil ] ifFalse: [ operation ]. preconditions }
+]
+
+{ #category : #evaluating }
+TesseraHome >> closureOf: aBlock [
+	"A request's block rebuilt in this process from its code and its inputs (CompiledMethod >> cleanBlockAt:copying:, hood item H10): a clean closure, with no receiver and no outer context to return to."
+	^ aBlock first cleanBlockAt: (aBlock at: 2) copying: (aBlock at: 3)
+]
+
+{ #category : #evaluating }
+TesseraHome >> evaluate: aBlock into: someInstructions [
+	"A request's evaluation of aBlock, its operation or one of its preconditions: { #answer. its result } or { #failure. its REJ } (R7 reason 1, R5.3's details); each outbox instruction it enqueues is added to someInstructions and answered its ordinal (TesseraEnqueue); a refusal passes on."
+	^ [ [ { #answer. aBlock value } ]
+		on: TesseraEnqueue
+		do: [ :n | someInstructions add: n instruction. n resume: someInstructions size ] ]
+		on: Error
+		do: [ :e | (self isRefusal: e) ifTrue: [ e pass ] ifFalse: [ e return: { #failure. self failureOf: e } ] ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> failedPreconditionOf: someBlocks into: someInstructions [
+	"nil when every precondition, evaluated in order against the home's state inside the turn, answers true (R6); otherwise the REJ of the first that does not: reason 2 with its index from 0 (R7), or the failure it met. What a precondition writes or enqueues belongs to the turn (T22)."
+	1 to: someBlocks size do: [ :i | | answer |
+		answer := self evaluate: [ (self closureOf: (someBlocks at: i)) value ] into: someInstructions.
+		answer first = #failure ifTrue: [ ^ answer last ].
+		answer last == true ifFalse: [ ^ TesseraRecords failedPrecondition: i - 1 ] ].
+	^ nil
+]
+
+{ #category : #evaluating }
+TesseraHome >> operationOf: aBinding block: aBlockOrNil on: aReceiver with: someArguments [
+	"The request's operation as a block of no argument (R6): a send of the binding's selector to aReceiver with the arguments, or the request's block, rebuilt from its code and inputs, valued with them."
+	aBlockOrNil ifNil: [ ^ [ aReceiver perform: (self selectorOf: aBinding) withArguments: someArguments ] ].
+	^ [ (self closureOf: aBlockOrNil) valueWithArguments: someArguments ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> leaveFromRequest: aBinding arguments: someArguments blocks: someBlocks key: aKey [
+	"Inside the transaction: evaluate the preconditions in order, then the operation, and leave with the transition (R6); someBlocks are blocksOf:attempt:'s."
+	| receiver instructions failure answer |
+	receiver := table objectAt: ((aBinding at: 2) at: 3).
+	receiver ifNil: [ ^ self leaveRejecting: (self unpublished: (aBinding at: 2)) key: aKey binding: aBinding ].
+	instructions := OrderedCollection new.
+	failure := self failedPreconditionOf: someBlocks last into: instructions.
+	failure ifNotNil: [ ^ self leaveRejecting: failure key: aKey binding: aBinding ].
+	answer := self evaluate: (self operationOf: aBinding block: someBlocks first on: receiver with: someArguments) into: instructions.
+	answer first = #failure ifTrue: [ ^ self leaveRejecting: answer last key: aKey binding: aBinding ].
+	^ self leaveCommitting: answer last instructions: instructions asArray key: aKey binding: aBinding
 ]

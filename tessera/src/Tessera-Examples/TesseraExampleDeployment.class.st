@@ -98,3 +98,19 @@ TesseraExampleDeployment >> stock [
 	"The stock's stand-in, as a caller holds it."
 	^ stock
 ]
+
+{ #category : #requests }
+TesseraExampleDeployment class >> reserveFrom: stock requestId: requestId orderId: orderId [
+	"TESSERA §1.2's example in its own text, the block form of a request (decision T22): the reservation, the recorded value of remaining and the shipment instruction are one transition, made at most once under requestId; answers what remains, or signals TesseraRejected (sold out). The block captures stock, a stand-in, and orderId, a String. ShipOrder is TesseraShipOrder here, and the request ID and the order's token are apart, since a TesseraRequestId is no value of R2."
+	^ Tessera atomicOn: stock requestId: requestId do: [
+		| remaining |
+		remaining := stock reserveOneOrFail.
+		Tessera outbox enqueue: (TesseraShipOrder for: orderId).
+		remaining ]
+]
+
+{ #category : #requests }
+TesseraExampleDeployment >> reserve: anOrderId for: aSession [
+	"TESSERA §1.2's request in its block form, under anOrderId (TesseraExampleDeployment class >> reserveFrom:requestId:orderId:); sell:for: is the same request in the send form."
+	^ self class reserveFrom: stock requestId: (aSession requestId: anOrderId) orderId: anOrderId
+]

@@ -804,7 +804,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   effects kept as self-contained outbox items, and the caller's side — stand-ins of remote objects
   whose messages go to their home as strict queries, and keyed requests through the façade `Tessera`
   —, and TESSERA §1.2's example with §7.2's one-home cases, each package with its tests, against
-  edition 16's vectors where it has them (milestone TM1, in progress).
+  edition 16's vectors where it has them (milestone TM1, in progress). A request is §1.2's block
+  form, `Tessera atomicOn: stock requestId: id do: [ … ]`, or edition 16's send form; its block,
+  and each precondition, is a clean block (H10) shipped by its code identity, the port's record 67
+  (the branch's decision T22), and its captured inputs, and the home runs it only when the code it
+  finds has that identity.
 - `Transaction writtenObjects` (ADR-T01 F row H2; the branch's decision T11; slice
   tessera-hood-tx-float): inside a transaction a fresh Array of the distinct objects the running
   attempt has written, read from its undo log and redo buffer — owned objects in the order of their
