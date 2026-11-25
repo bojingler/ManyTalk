@@ -661,6 +661,92 @@ fn the_same_claude_code_session_replaces_its_own_code_after_a_restart_unasked() 
     let asked = save_through(&mut mcp, &other, "isTiny ^ self < 7");
     assert!(asked.contains("approvalUnavailable"), "{asked}");
     assert!(read(&extension).contains("self < 6"));
+    let plain = open_for(&mut mcp, None);
+    let small = save_through(&mut mcp, &plain, "isSmall ^ self < 10");
+    assert!(small.contains(r#""isError":false"#), "{small}");
+    mcp.stop();
+
+    // The review's m1: two sessions that change nothing, and the record is still the journal's —
+    // carried by each new session's first line (`writers`).
+    for _ in 0..2 {
+        let mut mcp = Mcp::start(&project);
+        mcp.call("image_info", "{}");
+        mcp.stop();
+    }
+    let mut mcp = Mcp::start(&project);
+    let later = open_for(&mut mcp, Some(SESSION));
+    let own = save_through(&mut mcp, &later, "isTiny ^ self < 8");
+    assert!(own.contains(r#""isError":false"#), "{own}");
+    let theirs = save_through(&mut mcp, &later, "isSmall ^ self < 11");
+    assert!(theirs.contains("approvalUnavailable"), "{theirs}");
+    let other = open_for(&mut mcp, Some(OTHER));
+    let asked = save_through(&mut mcp, &other, "isTiny ^ self < 9");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    mcp.stop();
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(
+        journal
+            .lines()
+            .next()
+            .is_some_and(|l| l.contains(r#""kind":"writers""#)),
+        "{journal}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+/// The review of slice WS-MV7, n4 and n3: after `rewind_image` the record of latest writers is the
+/// unit's — the same session's code its own, another session and a workspace of its own asked —,
+/// and a replayed change names its writer's Claude Code session (`client`) as the line it replays
+/// did, though its workspace wrote nothing before the unit.
+#[test]
+fn the_writers_after_rewind_image_are_the_units_and_a_replay_names_its_session() {
+    const SESSION: &str = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+    const OTHER: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    let Some(project) = shapes("rewound-writers") else {
+        return;
+    };
+    let extension = project.join("src/Shapes/Integer.extension.st");
+    let mut mcp = Mcp::start(&project);
+    let first = open_for(&mut mcp, Some(SESSION));
+    let saved = save_through(&mut mcp, &first, "isTiny ^ self < 3");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    let plain = open_for(&mut mcp, None);
+    let huge = save_through(&mut mcp, &plain, "isHuge ^ self > 1000");
+    assert!(huge.contains(r#""isError":false"#), "{huge}");
+    mcp.checkpoint();
+    let unit1 = read(&extension);
+    let third = open_for(&mut mcp, Some(SESSION));
+    let again = save_through(&mut mcp, &third, "isTiny ^ self < 4");
+    assert!(again.contains(r#""isError":false"#), "{again}");
+    mcp.checkpoint();
+    // Claude Code's rewind of the files, by hand, then the image's.
+    std::fs::write(&extension, &unit1).unwrap();
+    let rewound = mcp.call("rewind_image", "{}");
+    assert!(
+        rewound.contains("recovered to unit 1 (rewind)"),
+        "{rewound}"
+    );
+    let replayed = mcp.call("replay_unit", r#"{"unit":2}"#);
+    assert!(replayed.contains("applied"), "{replayed}");
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    let last_change = journal
+        .lines()
+        .rfind(|l| l.contains(r#""kind":"codeChange""#))
+        .unwrap_or("");
+    assert!(last_change.contains("self < 4"), "{last_change}");
+    assert!(
+        last_change.contains(&format!(r#""client":"{SESSION}""#)),
+        "{last_change}"
+    );
+    let after = open_for(&mut mcp, Some(SESSION));
+    let own = save_through(&mut mcp, &after, "isTiny ^ self < 5");
+    assert!(own.contains(r#""isError":false"#), "{own}");
+    let theirs = save_through(&mut mcp, &after, "isHuge ^ self > 999");
+    assert!(theirs.contains("approvalUnavailable"), "{theirs}");
+    let other = open_for(&mut mcp, Some(OTHER));
+    let asked = save_through(&mut mcp, &other, "isTiny ^ self < 6");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    assert!(read(&extension).contains("self < 5"));
     mcp.stop();
     let _ = std::fs::remove_dir_all(&project);
 }

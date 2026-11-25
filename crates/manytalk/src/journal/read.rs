@@ -44,6 +44,9 @@ pub enum Kind {
     Stop,
     /// The journal closed at its cap.
     JournalClosed,
+    /// The latest writers a new session started from, carried from the session before (slice
+    /// WS-MV7, its review's m1), so that the record outlives sessions that change nothing.
+    Writers,
 }
 
 impl Kind {
@@ -59,6 +62,7 @@ impl Kind {
             "recovered" => Kind::Recovered,
             "stop" => Kind::Stop,
             "journalClosed" => Kind::JournalClosed,
+            "writers" => Kind::Writers,
             _ => return None,
         })
     }
@@ -76,6 +80,7 @@ impl Kind {
             Kind::Recovered => "recovered",
             Kind::Stop => "stop",
             Kind::JournalClosed => "journalClosed",
+            Kind::Writers => "writers",
         }
     }
 }
@@ -312,6 +317,7 @@ impl Checker {
             Kind::Recovered => &["to", "reason", "report"],
             Kind::Stop => &[],
             Kind::JournalClosed => &["reason"],
+            Kind::Writers => &["writers"],
         };
         for (key, _) in members {
             let common = matches!(
@@ -442,6 +448,7 @@ impl Checker {
             Kind::JournalClosed => {
                 text_field(&value, "reason", 512)?;
             }
+            Kind::Writers => check_writers(field(&value, "writers")?)?,
         }
         if !self.lenient_order {
             self.order(kind, seq, unit, &value)?;
@@ -511,6 +518,28 @@ fn optional_text(value: &Value, key: &str, max: usize) -> Result<(), String> {
         Some(Value::Str(text)) if text.len() <= max => Ok(()),
         Some(_) => Err(format!("{key} is no string of at most {max} bytes")),
     }
+}
+
+/// A `writers` line's entries (slice WS-MV7, its review's m1): objects of `last_writers`' fields —
+/// `key` (`method <Class> <side> <selector>`, `class <Class>`, `package <name>`), `writer`,
+/// `client`, `seq`, `time`, `kind` — and no other.
+fn check_writers(writers: &Value) -> Result<(), String> {
+    let Value::Array(entries) = writers else {
+        return Err("writers is no array".to_string());
+    };
+    for entry in entries {
+        allowed_keys(entry, &["key", "writer", "client", "seq", "time", "kind"])?;
+        let key = text_field(entry, "key", 3 * MAX_NAME + 16)?;
+        if key.chars().any(char::is_control) {
+            return Err("a writer's key holds a control character".to_string());
+        }
+        optional_text(entry, "writer", 128)?;
+        client_field(entry)?;
+        optional_count(entry, "seq")?;
+        optional_count(entry, "time")?;
+        text_field(entry, "kind", 32)?;
+    }
+    Ok(())
 }
 
 /// The longest `client` the image keeps (`McpEndpoint class >> clientLimit`).
@@ -826,6 +855,20 @@ pub struct Walk {
 pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
     let mut latest: BTreeMap<String, Value> = BTreeMap::new();
     for line in reading.lines.iter().take(upto) {
+        if line.kind == Kind::Writers {
+            // The writers the session started from (its review's m1), under every later line's.
+            for entry in line
+                .value
+                .get("writers")
+                .and_then(Value::as_array)
+                .unwrap_or(&[])
+            {
+                if let Some(key) = entry.get("key").and_then(Value::as_str) {
+                    latest.insert(key.to_string(), writer_entry(entry));
+                }
+            }
+            continue;
+        }
         let Some(change) = line.value.get("change") else {
             continue;
         };
@@ -859,6 +902,19 @@ pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
         );
     }
     latest.into_values().collect()
+}
+
+/// A `writers` line's entry as [`last_writers`] answers it: its six fields, null where absent.
+fn writer_entry(entry: &Value) -> Value {
+    let field = |key: &str| entry.get(key).cloned().unwrap_or(Value::Null);
+    Value::object([
+        ("key", field("key")),
+        ("writer", field("writer")),
+        ("client", field("client")),
+        ("seq", field("seq")),
+        ("time", field("time")),
+        ("kind", field("kind")),
+    ])
 }
 
 /// [`last_writers`] of every line of `before`, the session before's journal, and then of the first
