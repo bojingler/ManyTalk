@@ -51,6 +51,12 @@ TranscriptStream class >> initialize [
 			admission: #wait ])) reference
 ]
 
+{ #category : #writing }
+TranscriptStream class >> plainText: anObject [
+	"anObject as the text a piece of output is: a String of its own when it is a String or a Symbol, told by its class without a message to it, else a String that says what it was (SystemChange class >> plainText:what:; slice WS-MV6, the audit's group 6): asString may answer any object, which went to the Transcript service and every tab's transcript queue, where size and do: ran its class's methods in their processes."
+	^ SystemChange plainText: anObject what: 'the transcript text'
+]
+
 { #category : #accessing }
 TranscriptStream class >> service [
 	"The ActorReference of the Transcript service, or nil before the boot phase spawned it."
@@ -82,7 +88,7 @@ TranscriptStream >> nextPutAll: aString [
 	to the device, see isDirect). Inside a transaction all of it is deferred to the commit
 	(ADR-019 H.4). Answers the receiver."
 	| text |
-	text := aString asString.
+	text := self class plainText: aString asString.
 	Transaction isActive ifTrue: [
 		Transaction afterCommit: [ self nextPutAll: text ].
 		^ self ].

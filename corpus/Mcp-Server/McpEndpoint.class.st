@@ -1081,7 +1081,10 @@ McpEndpoint >> serveBrowserAnswers [
 McpEndpoint >> takeBrowserAnswer: anItem [
 	"The browser page's answer { number. #yes, #no or — since slice WS-MV7, D145 — #grant. session number } to one of my approvals (D142; slice WS-MV3b), or its revocation of a grant { number. #revoke. session number } (revokeGrant:by:), settled by the one path every answer takes: an approval task resumed (resumeTask:decision:answer:by:), a held call — the legacy era's, a 2026-07-28 retry held for the page — applied or declined at once (settle:decision:answer:for:), and an approval no call holds — Claude Code's dialog still open — decided for the retry that names it, or the model's call that matches it (answeredApprovalOf:). An approval already decided, gone or unknown is passed over: the first answer decides. Answers whether one was settled."
 	| approval decision who task call |
-	((anItem isKindOf: Array) and: [ anItem size = 3 ]) ifFalse: [ ^ false ].
+	"Since slice WS-MV6 plain data alone, told by class (SystemChange class >> isPlainData:)."
+	((SystemChange classOf: anItem) == Array and: [ anItem size = 3 ]) ifFalse: [ ^ false ].
+	(SystemChange isPlainData: anItem) ifFalse: [ ^ false ].
+	((SystemChange classOf: (anItem at: 1)) == SmallInteger and: [ (SystemChange classOf: (anItem at: 3)) == SmallInteger ]) ifFalse: [ ^ false ].
 	(anItem at: 2) == #revoke ifTrue: [ ^ self revokeGrant: (anItem at: 1) by: (anItem at: 3) ].
 	approval := approvals values detect: [ :each | each number = (anItem at: 1) ] ifNone: [ nil ].
 	(approval isNil or: [ approval decision notNil ]) ifTrue: [ ^ false ].
@@ -1253,6 +1256,10 @@ McpEndpoint >> progressOf: aCall [
 McpEndpoint >> takeReply: aText from: aWorkspace [
 	"One text of a workspace's outbox: a reply to a request of its current call — the call answered once all have theirs —, or a push, ignored."
 	| reply id call |
+	"Since slice WS-MV6 (the audit's groups 4 and 11) a String alone, told by its class without a
+	message to it: what a workspace's session puts on the outbox may come from an evaluation that
+	reached it, and an object of its own class would run its methods here, beside the approvals."
+	(SystemChange isPlainText: aText) ifFalse: [ ^ self ].
 	reply := [ Json parse: aText ] on: Error do: [ :error | error return: nil ].
 	(reply isKindOf: Dictionary) ifFalse: [ ^ self ].
 	(reply includesKey: 'id') ifFalse: [ ^ self ].
@@ -2092,7 +2099,8 @@ McpEndpoint >> drainTranscript [
 	transcriptQueue isNil ifTrue: [ ^ self ].
 	[ transcriptQueue isEmpty ] whileFalse: [ | text |
 		text := transcriptQueue next.
-		(text isKindOf: String) ifTrue: [
+		"Told by its class without a message to it (slice WS-MV6)."
+		(SystemChange isPlainText: text) ifTrue: [
 			transcript add: text.
 			(transport respondsTo: #transcript:) ifTrue: [ transport transcript: text ] ] ]
 ]
@@ -2103,9 +2111,10 @@ McpEndpoint >> drainChanges [
 	changeQueue isNil ifTrue: [ ^ self ].
 	[ changeQueue isEmpty ] whileFalse: [ | item |
 		item := changeQueue next.
-		item isInteger
+		"Since slice WS-MV6 told by class: an Integer gap mark, or a record of the notifier's own."
+		(SystemChange classOf: item) == SmallInteger
 			ifTrue: [ self takeGap: item ]
-			ifFalse: [ self takeChange: item ] ]
+			ifFalse: [ (SystemChange classOf: item) == SystemChange ifTrue: [ self takeChange: item ] ] ]
 ]
 
 { #category : #draining }

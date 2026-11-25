@@ -211,6 +211,61 @@ PackageManager class >> initialize [
 ]
 
 { #category : #constants }
+PackageManager class >> serviceProtocol [
+	"The selectors my service takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6): those my class side sends it. Every other — a private method of mine, instVarAt:put:, perform:with: — is refused before it runs, whoever holds the reference (classVarNamed: 'Service')."
+	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classify:package:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #packageNamed: #packageNames #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
+]
+
+{ #category : #constants }
+PackageManager class >> changeClasses [
+	"The code changes I apply, my own classes (slice WS-MV6): a change of any other class — a subclass a program defined — is refused before it reaches my turn and in it (isPlainChange:), since my turn sends a change its protocol (applyIn:, kind, source, …), whose methods would run there."
+	^ { MethodSave. MethodRemoval. PackageDefinition. PackageRemoval. ClassSave. ClassUpdate. ClassRemoval }
+]
+
+{ #category : #testing }
+PackageManager class >> isPlainChange: anObject [
+	"Whether anObject is a change of one of my own classes (changeClasses) whose every field is plain data — nil, a Boolean, an Integer, a Symbol, a String, an Array of such —, each told by its class without a message to it (SystemChange class >> classOf:, isPlainData:; slice WS-MV6): so that no object a program made runs a method of its class in my turn, which applies the change with a tool's writer bound, where it could walk thisContext to me and change the image's code past every check (the audit's group 10)."
+	| class |
+	class := SystemChange classOf: anObject.
+	(self changeClasses includes: class) ifFalse: [ ^ false ].
+	1 to: class instanceVariableNames size do: [ :index |
+		(SystemChange isPlainData: (anObject instVarAt: index)) ifFalse: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #testing }
+PackageManager class >> isPlainDefinition: anObject [
+	"Whether anObject is a ClassDefinition — what ClassDefinitionReader reads from a header — whose fields are plain data all the way down (isPlainDeep:depth:), told by class without a message to it (slice WS-MV6): what classify:package:against: takes into my turn."
+	^ (SystemChange classOf: anObject) == ClassDefinition and: [ self isPlainDeep: anObject depth: 6 ]
+]
+
+{ #category : #testing }
+PackageManager class >> isPlainDeep: anObject depth: anInteger [
+	"Whether anObject is plain data at most anInteger levels deep, each told by its class (slice WS-MV6): nil, a Boolean, a number, a Character, a Symbol, a String, a ByteArray; an Array, an Association, a ClassDefinition, a VariableDeclaration, an EscapeSchemaDefinition or an ExportProjectionDefinition — what a header's definition holds — of such."
+	| class |
+	(anObject == nil or: [ anObject == true or: [ anObject == false ] ]) ifTrue: [ ^ true ].
+	class := SystemChange classOf: anObject.
+	({ SmallInteger. LargeInteger. Character. Symbol. String. ByteArray } includes: class) ifTrue: [ ^ true ].
+	((Behavior nameOf: class) == #Float and: [ (Smalltalk at: #Float ifAbsent: [ nil ]) == class ]) ifTrue: [ ^ true ].
+	anInteger > 0 ifFalse: [ ^ false ].
+	class == Array ifTrue: [ ^ anObject allSatisfy: [ :each | self isPlainDeep: each depth: anInteger - 1 ] ].
+	class == Association ifTrue: [ ^ (self isPlainDeep: anObject key depth: anInteger - 1) and: [ self isPlainDeep: anObject value depth: anInteger - 1 ] ].
+	({ ClassDefinition. VariableDeclaration. EscapeSchemaDefinition. ExportProjectionDefinition } includes: class) ifFalse: [ ^ false ].
+	1 to: class instanceVariableNames size do: [ :index |
+		(self isPlainDeep: (anObject instVarAt: index) depth: anInteger - 1) ifFalse: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #testing }
+PackageManager class >> isPlainExpectation: anObject [
+	"Whether anObject is what expecting: takes as plain data (slice WS-MV6): nil, a String, or an Array of entries of Strings, told by class."
+	anObject == nil ifTrue: [ ^ true ].
+	(SystemChange isPlainName: anObject) ifTrue: [ ^ true ].
+	(SystemChange isPlainData: anObject) ifFalse: [ ^ false ].
+	^ self isExpectationList: anObject
+]
+
+{ #category : #constants }
 PackageManager class >> mailboxCapacity [
 	"How many accepted requests may wait for their turn before a requesting process waits for room."
 	^ 1024
@@ -275,7 +330,7 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 	slice WS-MV3 (M1; ADR-035 K.4 item 6) a workspace's evaluation that saves or removes a method
 	another writer changed last is refused with CodeChangeConflict, before the request, as the
 	announcing install path refuses it (conflictOfEvaluation:)."
-	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
+	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (slice WS-MV6: no subclass a program defined)' ].
 	(self conflictOfEvaluation: aCodeChange) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	^ self reply: (self request: #apply:origin:filesFollow:throughTools: withArguments: { aCodeChange. ChangeJournal origin. false. false }) ifRefused: aBlock
 ]
@@ -348,7 +403,7 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 	missing files entry always means a crash between the two. InvalidArgument for anything but a
 	CodeChange, an origin that is not a String or nil, or a flag that is not a Boolean."
 	| reply |
-	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
+	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (slice WS-MV6: no subclass a program defined)' ].
 	self refuseToolsFormInEvaluation.
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].
@@ -359,7 +414,7 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 { #category : #applying }
 PackageManager class >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean expecting: aPriorStateTextOrNil ifRefused: aBlock [
 	"As apply:origin:filesFollow:ifRefused:, a tool's request, naming its writer and, for a replay, the prior state it expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). aWriterOrNil names who asks, as the change journal's entry keeps it — 'workspace w…' for an MCP workspace's call, 'browser session 3' for a browser tab's, 'mcp' for an MCP call naming no workspace (ToolSession >> writer) —, so that recovery tells whose change is whose. aPriorStateTextOrNil, the state an offered entry found as ChangeJournal textOfState: wrote it: in the manager's turn, before anything is applied, a target in another state refuses the change as stale, naming both; since slice WS-MV2 also a class pane's base and since WS-MV3's review every MCP write's, in one form, an expectation list (isExpectationList:) whose entry for the change's target — { key. state }, for a class { key. state. comment } (classStateOf: or expectationOf: and the comment loaded) — the turn compares with the target's state and the class's comment; nil expects nothing."
-	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
+	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (slice WS-MV6: no subclass a program defined)' ].
 	self refuseToolsFormInEvaluation.
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aWriterOrNil isNil or: [ aWriterOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the writer of a change is a String or nil' ].
@@ -842,6 +897,18 @@ PackageManager >> bootPackageRecords [
 	^ Smalltalk packages
 ]
 
+{ #category : #'actor behaviour' }
+PackageManager >> acceptsActorMessage: aSelector [
+	"As my service's behaviour, a turn of my protocol alone (serviceProtocol; slice WS-MV6)."
+	^ self class serviceProtocol includes: aSelector
+]
+
+{ #category : #'plain data' }
+PackageManager >> isPlainName: anObject [
+	"Whether anObject is a Symbol or a String, told by its class without a message to it (slice WS-MV6): what my queries take."
+	^ anObject ~~ nil and: [ SystemChange isPlainName: anObject ]
+]
+
 { #category : #applying }
 PackageManager >> apply: aCodeChange [
 	"A turn of the service: apply aCodeChange for no workspace, with no files to follow, not a tool's request (apply:origin:filesFollow:throughTools:)."
@@ -869,6 +936,10 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil filesFollow: aBoolean
 PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean throughTools: aToolBoolean expecting: aPriorStateTextOrNil [
 	"apply:origin:filesFollow:throughTools:, the seam's turn, with the change's writer and the prior state a replay expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). The journal's entry names aWriterOrNil — or, without one, the workspace a tool's request came for, else 'tools', and for a change no tool asked for (an evaluation's own apply:) 'evaluation', with its workspace. With aPriorStateTextOrNil the target's state now — priorStateOf:, as ChangeJournal textOfState: writes it — is compared with it before anything is applied, and another state refuses the change as stale, naming both, so that a replay never overwrites a target that changed since its entry was made. Since WS-MV2's review (m5) and WS-MV3's, a write's base is compared here too, in one check: an expectation list's entry for the change's target (expectationOf:in:) — its state, and for a class its comment —, so that a change landing between a base's check and this turn is refused."
 	| expected prior writer result |
+	"Since slice WS-MV6 the request is plain data of my own classes alone, as the class side
+	checked it in the caller's process: a request sent another way is refused here."
+	((self class isPlainChange: aCodeChange) and: [ (SystemChange isPlainName: anOriginOrNil) and: [ (SystemChange isPlainName: aWriterOrNil) and: [ (aBoolean == true or: [ aBoolean == false ]) and: [ (aToolBoolean == true or: [ aToolBoolean == false ]) and: [ self class isPlainExpectation: aPriorStateTextOrNil ] ] ] ] ])
+		ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'PackageManager takes a change of its own classes and plain data alone (slice WS-MV6)' ].
 	Checkpoint reach: #packageManagerApplying.
 	expected := self expectationOf: aCodeChange in: aPriorStateTextOrNil.
 	prior := (ChangeJournal isRecording or: [ expected notNil ]) ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
@@ -955,6 +1026,7 @@ PackageManager >> staleTextOf: aCodeChange expected: anExpectation now: aStateTe
 PackageManager >> expectationOf: aTargetKey [
 	"A request (the class side's): an expectation list's entry for the target, its state and, for a class, its comment, read in this one turn (a package's comment is part of its state, priorStateOfPackage:)."
 	| state parts class |
+	(self isPlainName: aTargetKey) ifFalse: [ ^ { 'absent'. 'absent' } asReadOnlyCopy ].
 	state := self stateTextOf: aTargetKey.
 	parts := aTargetKey substrings: ' '.
 	class := (parts size = 2 and: [ parts first = 'class' ]) ifTrue: [ self boundClassNamed: (parts at: 2) ] ifFalse: [ nil ].
@@ -985,6 +1057,7 @@ PackageManager >> keyOfChange: aCodeChange [
 PackageManager >> stateTextOf: aTargetKey [
 	"A request (the class side's): the target's state as priorStateOf: reads it for a change of it."
 	| parts kind |
+	(self isPlainName: aTargetKey) ifFalse: [ ^ 'absent' ].
 	parts := aTargetKey substrings: ' '.
 	parts isEmpty ifTrue: [ ^ 'absent' ].
 	kind := parts first.
@@ -1015,7 +1088,8 @@ PackageManager >> briefState: aStateText [
 
 { #category : #journal }
 PackageManager >> classStateOf: aName [
-	"A request (the class side's)."
+	"A request (the class side's); 'absent' for a name that is no text (slice WS-MV6)."
+	(self isPlainName: aName) ifFalse: [ ^ ChangeJournal textOfState: #absent ].
 	^ ChangeJournal textOfState: (self priorStateOfClass: (self boundClassNamed: aName))
 ]
 
@@ -1536,7 +1610,11 @@ PackageManager >> updateOf: aClass to: aDefinition comment: aCommentOrNil [
 { #category : #classifying }
 PackageManager >> classify: aDefinition package: aPackageNameOrNil against: aClass [
 	"A request (ADR-021 C.4): the Classification of aDefinition against aClass, read in my turn —
-	a dry run, nothing changes."
+	a dry run, nothing changes. Since slice WS-MV6 of plain data alone (isPlainDefinition:, a
+	class told without a message to it): InvalidArgument otherwise."
+	(self class isPlainDefinition: aDefinition) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a ClassDefinition of plain data' ].
+	(aPackageNameOrNil == nil or: [ self isPlainName: aPackageNameOrNil ]) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a package name or nil' ].
+	(Behavior isClass: aClass) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a class' ].
 	^ self classificationOf: aDefinition package: aPackageNameOrNil comment: nil against: aClass
 ]
 
@@ -1725,13 +1803,15 @@ PackageManager >> newVersionRefusalFor: aClassification of: aClass [
 
 { #category : #'accessing classes' }
 PackageManager >> versionOf: aClass [
-	"A request: the class's number among the versions of its name (1 unless I made it a new version)."
+	"A request: the class's number among the versions of its name (1 unless I made it a new version); 1 for anything that is no class, told without a message to it (slice WS-MV6)."
+	(Behavior isClass: aClass) ifFalse: [ ^ 1 ].
 	^ versions at: aClass ifAbsent: [ 1 ]
 ]
 
 { #category : #'accessing packages' }
 PackageManager >> classNamesInPackage: aSymbol [
-	"A request: the sorted names of the classes bound to their names whose package is aSymbol."
+	"A request: the sorted names of the classes bound to their names whose package is aSymbol; none for a name that is no text (slice WS-MV6)."
+	(self isPlainName: aSymbol) ifFalse: [ ^ #() ].
 	^ ((self classesInPackage: aSymbol) collect: [ :each | (Behavior nameOf: each) asSymbol ]) asArray sorted asReadOnlyCopy
 ]
 
@@ -1743,13 +1823,15 @@ PackageManager >> packageNames [
 
 { #category : #'accessing packages' }
 PackageManager >> packageNamed: aSymbol [
-	"A request: the record of the package aSymbol names, or nil."
+	"A request: the record of the package aSymbol names, or nil (nil too for a name that is no text, slice WS-MV6)."
+	(self isPlainName: aSymbol) ifFalse: [ ^ nil ].
 	^ packages at: aSymbol ifAbsent: [ nil ]
 ]
 
 { #category : #'accessing packages' }
 PackageManager >> includesPackage: aSymbol [
-	"A request: whether the registry holds aSymbol."
+	"A request: whether the registry holds aSymbol (false for a name that is no text, slice WS-MV6)."
+	(self isPlainName: aSymbol) ifFalse: [ ^ false ].
 	^ packages includesKey: aSymbol
 ]
 
@@ -1892,6 +1974,7 @@ PackageManager >> implementorsOf: aSymbol [
 	whose own method dictionary holds aSymbol, from the index made exact first (validIndex), sorted
 	by name, the instance side first, read-only."
 	| pairs |
+	(self isPlainName: aSymbol) ifFalse: [ ^ #() ].
 	self validIndex.
 	pairs := OrderedCollection new.
 	(instanceImplementors at: aSymbol ifAbsent: [ #() ]) do: [ :name | pairs add: (Array with: name with: #instance) asReadOnlyCopy ].
@@ -1906,6 +1989,7 @@ PackageManager >> sendersOf: aSymbol [
 	once (literalsOf:include:), the walk bracketed by the epoch and repeated when a modification
 	came between, at most walkAttempts times, so that the answer is one moment's."
 	| var answer |
+	(self isPlainName: aSymbol) ifFalse: [ ^ #() ].
 	answer := #().
 	1 to: self class walkAttempts do: [ :attempt |
 		| epoch triples |

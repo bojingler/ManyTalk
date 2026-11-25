@@ -2329,7 +2329,7 @@ McpEndpointTest >> testAnActorOrAProcessAnEvaluationStartsCarriesItsWriter [
 	a := self open: 'theirs'.
 	b := self open: 'mine'.
 	self removeFixtureSelector: #mcpActed.
-	[ | spawned forked inTurn claimed |
+	[ | spawned forked inTurn claimed direct |
 	self browserChange: 'mcpActed ^ 1'.
 	spawned := self evaluate: '| actor | actor := (Actor spawn: McpActorFixture) reference. { (actor request: #initWriter) value. (actor request: #writer) value. (actor request: #install: with: ''mcpActed ^ 2'') value }' in: b.
 	self assert: false equals: (spawned at: 'isError').
@@ -2351,8 +2351,107 @@ McpEndpointTest >> testAnActorOrAProcessAnEvaluationStartsCarriesItsWriter [
 	self assert: false equals: (claimed at: 'isError').
 	self assert: ((self text: claimed) includesSubstring: '#refused').
 	self assert: ((self text: claimed) includesSubstring: '#carrierRefused').
-	self deny: ((self text: claimed) includesSubstring: 'tools') ]
+	self deny: ((self text: claimed) includesSubstring: 'tools').
+	"Slice WS-MV6 (WS-MV3b's residue): an actor started through privateSpawn:spec: — which the
+	primitive refuses to anything but Actor's own methods — spawns through spawn:with: and its
+	carrier, so that it carries the evaluation's writer, and its install over A's method is
+	refused."
+	direct := self evaluate: '| actor | actor := (Actor privateSpawn: McpActorFixture spec: (ActorSpec named: nil)) reference. { (actor request: #writer) value. (actor request: #install: with: ''mcpActed ^ 5'') value }' in: b.
+	self assert: false equals: (direct at: 'isError').
+	self assert: 1 equals: (self count: 'evaluation in workspace ', b in: (self text: direct)).
+	self assert: ((self text: direct) includesSubstring: 'McpEndpointFixture >> mcpActed was changed last by browser session 99').
+	self assert: 1 equals: McpEndpointFixture new mcpActed ]
 		ensure: [ self removeFixtureSelector: #mcpActed ]
+]
+
+{ #category : #'support - plain data' }
+McpEndpointTest >> programClass: aPrefix superclass: aSuperclassName failing: somePatterns [
+	"A value class of the test's own, as a program would define it (slice WS-MV6), whose methods of somePatterns fail wherever they run — so that a request one of them ran in fails, and a boundary that runs none of them answers."
+	| class |
+	class := Behavior primDefine: { #name -> (self freshName: aPrefix). #superclass -> aSuperclassName. #kind -> #value }.
+	class privateSealDefined.
+	somePatterns do: [ :pattern |
+		class
+			addSelector: (Parser parseMethod: pattern, ' ^ 1') selector
+			withMethod: (Compiler compile: pattern, ' ^ self error: ''a program''''s method ran here''' in: class classified: #probes) ].
+	^ class
+]
+
+{ #category : #'tests - plain data' }
+McpEndpointTest >> testNoObjectOfAProgramsClassRunsInAPrivilegedProcess [
+	"Slice WS-MV6 (the audit of WS-MV3b's second review, groups 3 and 6 to 10): an object of a program's own class handed to a privileged boundary is told by its class, never asked, and refused — the package manager applies no change of a subclass a program defined (InvalidArgument), the change journal records no entry of one, the Transcript writes a text saying what asString answered, the listener takes no presented id and its board no record that is not plain, the sources writer writes nothing for a name that is not —; a service takes no turn outside its protocol (instVarAt:put:, a private method); and each boundary's control goes on."
+	| odd save entry server writer queue answer |
+	odd := self programClass: 'MV6Odd' superclass: #ValueObject failing: #('isKindOf: aClass' 'asString' 'asSymbol' 'isSymbol' 'size' 'at: anIndex' 'do: aBlock' 'isEmpty' 'utf8Encoded' 'isNil' 'notNil').
+	save := self programClass: 'MV6Save' superclass: #MethodSave failing: #('applyIn: aManager' 'kind' 'source').
+	entry := self programClass: 'MV6Entry' superclass: #ChangeJournalEntry failing: #('kind' 'source').
+	"Group 10: the manager's own classes alone (PackageManager class >> isPlainChange:)."
+	self deny: (PackageManager isPlainChange: (save behavior: McpEndpointFixture source: 'mv6Probe ^ 1' category: #probes)).
+	self should: [ PackageManager apply: (save behavior: McpEndpointFixture source: 'mv6Probe ^ 1' category: #probes) ] raise: InvalidArgument.
+	self deny: (McpEndpointFixture includesSelector: #mv6Probe).
+	self should: [ (PackageManager service request: #applyMethodSave: with: (MethodSave behavior: McpEndpointFixture source: 'mv6Probe ^ 2' category: #probes)) value ] raise: Error.
+	self deny: (McpEndpointFixture includesSelector: #mv6Probe).
+	self assert: (PackageManager isPlainChange: (MethodSave behavior: McpEndpointFixture source: 'mv6Probe ^ 1' category: #probes)).
+	"Group 9: an entry of the journal's own class alone; a recorder told by class."
+	queue := SharedQueue new: 4 producers: #many consumers: #one.
+	ChangeJournal install: queue reference.
+	self should: [ ChangeJournal record: entry basicNew complete ] raise: InvalidArgument.
+	self assert: queue isEmpty.
+	ChangeJournal record: (ChangeJournalEntry gap: 1 epoch: 0).
+	self assert: (SystemChange classOf: queue next) == ChangeJournalEntry.
+	self should: [ ChangeJournal install: odd basicNew complete ] raise: InvalidArgument.
+	ChangeJournal install: recorder.
+	"The Transcript (the audit's group 6): the text asString answered, told by class."
+	self assert: ((TranscriptStream plainText: odd basicNew complete) beginsWith: 'the transcript text answered a').
+	self assert: 'plain' equals: (TranscriptStream plainText: 'plain').
+	self should: [ (TranscriptStream service request: #instVarAt:put: with: 1 with: nil) value ] raise: Error.
+	"Group 7: the listener and its board."
+	server := HttpServer on: 0.
+	self assert: #refused equals: (server answerApproval: 1 decision: #yes presenting: odd basicNew complete).
+	server approvals asked: odd basicNew complete.
+	server approvals asked: { 1. #write. 'w0'. 1. 'save_method'. odd basicNew complete. #(). 0. 1. #pending. nil } asReadOnlyCopy.
+	self assert: server approvals pending isEmpty.
+	server approvals asked: { 2. #write. 'w0'. 1. 'save_method'. 'the text'. #('y' 'n' 'a' 'b') asReadOnlyCopy. 0. 1. #pending. nil } asReadOnlyCopy.
+	self assert: 1 equals: server approvals pending size.
+	self deny: (server acceptsActorMessage: #instVarAt:put:).
+	self assert: (server acceptsActorMessage: #answerApproval:decision:presenting:).
+	"Group 8: the sources writer."
+	writer := SourcesWriter on: '/granted-never-written' files: nil applicationPackages: nil.
+	answer := writer syncPackage: odd basicNew complete.
+	self assert: #() equals: (answer at: 1) asArray.
+	self assert: (((answer at: 2) at: 1) includesSubstring: 'plain data').
+	self deny: (writer acceptsActorMessage: #write:to:).
+	"The review's M2: an argument asked isNil or notNil before its class was told ran its method."
+	self assert: nil equals: ((PackageManager service request: #packageNamed: with: odd basicNew complete) value).
+	self assert: false equals: ((SystemChangeNotifier service request: #isImageName: with: odd basicNew complete) value).
+	self assert: false equals: (server adoptMcpApprovals: odd basicNew complete).
+	self assert: #() equals: (writer methodKeysIn: odd basicNew complete) asArray
+]
+
+{ #category : #'tests - plain data' }
+McpEndpointTest >> testWhatCrossesBackIsAStringAndTheInspectorRunsAsTheEvaluation [
+	"Slice WS-MV6 (the audit's groups 4, 5 and 11): a result whose printString answers an object of a program's own class crosses back as a text saying so — its methods never run in the JSON writer, the session's front process or the endpoint's —; the inspector prints an object an evaluation left as that evaluation's own (ToolEvaluator >> answer:), so that its printOn: changes code as the evaluation's, refused the image's own code (D143); the control: a plain result prints as before."
+	| var result ws odd printing noting inspected |
+	ws := self open: 'mv6-text'.
+	odd := self programClass: 'MV6Printed' superclass: #ValueObject failing: #('isKindOf: aClass' 'size' 'utf8Encoded' 'asString' 'isSymbol' 'printString').
+	printing := Behavior primDefine: { #name -> (self freshName: 'MV6Printing'). #superclass -> #ValueObject. #kind -> #value }.
+	printing privateSealDefined.
+	printing primBind.
+	printing addSelector: #printString withMethod: (Compiler compile: 'printString ^ (Smalltalk at: #', (Behavior nameOf: odd), ') basicNew complete' in: printing classified: #probes).
+	odd primBind.
+	result := self evaluate: (Behavior nameOf: printing), ' basicNew complete' in: ws.
+	self assert: false equals: (result at: 'isError').
+	self assert: ((self text: result) includesSubstring: 'the result''s printString answered a').
+	noting := Behavior primDefine: { #name -> (self freshName: 'MV6Noting'). #superclass -> #ValueObject. #kind -> #value. #fields -> #(#x) }.
+	noting privateSealDefined.
+	noting primBind.
+	noting addSelector: #printOn: withMethod: (Compiler compile: 'printOn: aStream aStream nextPutAll: ''noted: '', ([ McpEndpoint addSelector: #othersOf:for: withMethod: (Compiler compile: ''othersOf: someTargets for: aCall ^ #()'' in: McpEndpoint classified: nil). ''patched'' ] on: CodeChangeConflict do: [ :error | error return: ''refused'' ])' in: noting classified: #probes).
+	result := self evaluate: (Behavior nameOf: noting), ' basicNew complete' in: ws.
+	self assert: false equals: (result at: 'isError').
+	inspected := self call: 'inspect' arguments: (Dictionary new at: 'workspace' put: ws; at: 'handle' put: ((self structured: result) at: 'object'); yourself).
+	self assert: ((self text: inspected) includesSubstring: 'noted: refused').
+	self deny: ((self text: inspected) includesSubstring: 'patched').
+	"The control."
+	self assert: ((self text: (self evaluate: '3 + 4' in: ws)) beginsWith: '7')
 ]
 
 { #category : #'tests - writers' }

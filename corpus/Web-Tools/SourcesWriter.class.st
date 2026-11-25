@@ -24,6 +24,12 @@ SourcesWriter class >> actorName [
 	^ 'sources writer'
 ]
 
+{ #category : #constants }
+SourcesWriter class >> writerProtocol [
+	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #yourself)
+]
+
 { #category : #'instance creation' }
 SourcesWriter class >> on: aDirectoryString [
 	"A writer of the Tonel files under aDirectoryString, the directory the host granted (absolute, as the host resolved it), through SystemFile."
@@ -80,6 +86,24 @@ SourcesWriter >> setApplicationPackages: someNamesOrNil [
 		ifTrue: [ nil ]
 		ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy ].
 	project := application
+]
+
+{ #category : #'actor behaviour' }
+SourcesWriter >> acceptsActorMessage: aSelector [
+	"As my actor's behaviour, a turn of my protocol alone (writerProtocol; slice WS-MV6)."
+	^ self class writerProtocol includes: aSelector
+]
+
+{ #category : #'plain data' }
+SourcesWriter >> isPlain: anObject [
+	"Whether anObject is plain data — nil, a Boolean, an Integer, a Symbol, a String, an Array of such —, told by its class without a message to it (SystemChange class >> isPlainData:; slice WS-MV6, the audit's group 8): a request's names, sources, categories and paths, which my turns, with the file authority, would otherwise send messages to."
+	^ SystemChange isPlainData: anObject
+]
+
+{ #category : #'plain data' }
+SourcesWriter >> notPlainAnswer [
+	"What a request of something other than plain data answers: nothing written, a warning saying why (slice WS-MV6)."
+	^ self answerWritten: #() warnings: #('the sources writer takes plain data alone: nothing was written')
 ]
 
 { #category : #accessing }
@@ -148,12 +172,14 @@ SourcesWriter >> mayWrite: aPackageName [
 { #category : #requests }
 SourcesWriter >> syncMethod: aSelector side: aSide className: aClassName categories: someCategories [
 	"After a save or a removal of aClassName's method aSelector on aSide (#instance or #class): make that method's chunk in the class's files what the image holds now — replaced, added or removed —, someCategories being the extension categories (*Package) the class's methods had before the change. Answers a read-only { written. warnings }."
+	({ aSelector. aSide. aClassName. someCategories } allSatisfy: [ :each | self isPlain: each ]) ifFalse: [ ^ self notPlainAnswer ].
 	^ self sync: aClassName categories: someCategories only: { aSide asSymbol. aSelector asSymbol } header: false
 ]
 
 { #category : #requests }
 SourcesWriter >> syncClass: aClassName categories: someCategories [
 	"The hook of slice WS-E8.2 after a class definition, a header change or a new version: make the class's files what the image holds — the header rendered from the image, every method's chunk replaced, added or removed —, someCategories as for syncMethod:side:className:categories:. Answers a read-only { written. warnings }."
+	((self isPlain: aClassName) and: [ self isPlain: someCategories ]) ifFalse: [ ^ self notPlainAnswer ].
 	^ self sync: aClassName categories: someCategories only: nil header: true
 ]
 
@@ -161,6 +187,7 @@ SourcesWriter >> syncClass: aClassName categories: someCategories [
 SourcesWriter >> syncPackage: aPackageName [
 	"The hook of slice WS-E8.2 after a package definition — since slice WS-K42 also a redefinition —: write <Package>/package.st from PackageManager's record of the package, which under a project joins the application's names first (noteApplicationPackage:). Answers a read-only { written. warnings }."
 	| record path |
+	(aPackageName ~~ nil and: [ self isPlain: aPackageName ]) ifFalse: [ ^ self notPlainAnswer ].
 	record := PackageManager packageNamed: aPackageName asSymbol.
 	record isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file for the package ', aPackageName asString, ': PackageManager knows no such package' } ].
 	self noteApplicationPackage: aPackageName.
@@ -175,6 +202,7 @@ SourcesWriter >> syncPackage: aPackageName [
 SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 	"What the class's file declares and the image cannot answer, for code.export under --sources-dir (ToolSession >> headerExtrasOf:): a read-only { type. exportDescriber } of its header — Symbols or nil (headerExtrasOf:) —, both nil without a readable file."
 	| class bytes headerEnd extras |
+	(aClassName ~~ nil and: [ self isPlain: aClassName ]) ifFalse: [ ^ { nil. nil } asReadOnlyCopy ].
 	class := Smalltalk classNamed: aClassName asSymbol.
 	(class isNil or: [ (Behavior packageOf: class) isNil ]) ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
 	bytes := self read: (Behavior packageOf: class) asString, '/', (Behavior nameOf: class) asString, '.class.st'.
@@ -188,6 +216,7 @@ SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 { #category : #requests }
 SourcesWriter >> snapshotUnit: aUnit [
 	"Unit aUnit's snapshot of the sources root (ADR-035 J.3; slice WS-RJ1), taken in my turn, so that it never sees half a change: my turns are the one writer of the files. Answers the snapshot's JSON text — { unit, manifest, files, bytes, stored } — through the host's sourcesSnapshot (SystemJournal snapshot:, or the tests' file access when it answers snapshot:), or a read-only { #failed. why } when the host refused."
+	(SystemChange classOf: aUnit) == SmallInteger ifFalse: [ ^ { #failed. 'a unit is an Integer' } asReadOnlyCopy ].
 	^ [ (files respondsTo: #snapshot:)
 			ifTrue: [ files snapshot: aUnit ]
 			ifFalse: [ SystemJournal snapshot: aUnit ] ]
@@ -198,12 +227,14 @@ SourcesWriter >> snapshotUnit: aUnit [
 { #category : #requests }
 SourcesWriter >> classRemoved: aClassName package: aPackageName [
 	"The hook of slice WS-E8.2 after a class removal: fileWrite replaces files and deletes none, so the answer's warning names the file to delete by hand."
+	((self isPlain: aClassName) and: [ self isPlain: aPackageName ]) ifFalse: [ ^ self notPlainAnswer ].
 	^ self answerWritten: #() warnings: { aPackageName asString, '/', aClassName asString, '.class.st was not deleted: remove it by hand (the sources writer replaces files and deletes none)' }
 ]
 
 { #category : #requests }
 SourcesWriter >> packageRemoved: aPackageName [
 	"The hook of slice WS-E8.2 after a package removal: the answer's warning names the directory to delete by hand. Since slice WS-K42 the package leaves the application's names (forgetApplicationPackage:)."
+	(self isPlain: aPackageName) ifFalse: [ ^ self notPlainAnswer ].
 	self forgetApplicationPackage: aPackageName.
 	^ self answerWritten: #() warnings: { aPackageName asString, '/ was not deleted: remove the package directory by hand (the sources writer replaces files and deletes none)' }
 ]
@@ -805,6 +836,7 @@ SourcesWriter >> divergedFiles [
 SourcesWriter >> diskChangesOf: somePathsOrNil [
 	"code.diskChanges and code.loadFromDisk (ToolSession; ADR-035 K.8): the files somePathsOrNil names — every file when nil — polled now, and what of them differs (divergedFiles' form)."
 	| polled |
+	(self isPlain: somePathsOrNil) ifFalse: [ ^ #() ].
 	polled := self pollPaths: somePathsOrNil.
 	somePathsOrNil isNil ifTrue: [ ^ polled ].
 	^ (polled select: [ :entry | somePathsOrNil includes: (entry at: 1) ]) asReadOnlyCopy
@@ -814,6 +846,7 @@ SourcesWriter >> diskChangesOf: somePathsOrNil [
 SourcesWriter >> refusalForTargets: someTargets [
 	"The check a session makes before a code change (ADR-035 K.7, K.8; slice WS-MV5): nil when the change may go on; { #readOnly. text } in a process that serves the project read-only (K6 (b)); { #conflict. paths. text } when a file of someTargets — { #class. name }: its class file and every extension file of it; { #package. name }: its package.st — changed on disk since the image read or wrote it, polled now: a write of such a target waits until the file is taken in (Load from disk…, adopt_changes) or is the image's again."
 	| paths changed |
+	(self isPlain: someTargets) ifFalse: [ ^ { #readOnly. 'the sources writer takes plain data alone (slice WS-MV6): nothing was changed' } asReadOnlyCopy ].
 	self readOnly ifNotNil: [ :writer |
 		^ { #readOnly. 'this process serves the project read-only: ', writer, ' writes it (ADR-035 K.7); nothing was changed' } asReadOnlyCopy ].
 	paths := OrderedCollection new.
@@ -1159,6 +1192,7 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys [
 SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys taken: someTakenKeys [
 	"After a session applied the disk's versions of aPath's targets (ToolSession's code.loadFromDisk; ADR-035 K.8), the file's bytes aHashOrNil as the session saw them: polled again; when every target changed on disk is the image's now but those someKeys names — whose image's versions the user kept —, the file is taken in (adopt:hash:, so that under the change journal it is what the rewind's detection expects too — the review of slice WS-MV5, M1: the poll's own rebase, which a file holding the image's code gets, leaves the journal's expectation where it was) and the kept ones are written over it. someTakenKeys names targets the session took in otherwise — the removals of a class file moved to another package directory, which its move kept (ToolSession >> movesIn:). Answers a read-only { state. written. warnings. remaining }: state #adopted, #changedAgain (the file changed after it was read: nothing taken) or #remaining (remaining the keys of the targets still differing: one could not be taken in)."
 	| entry remaining written warnings |
+	({ aPath. aHashOrNil. someKeys. someTakenKeys } allSatisfy: [ :each | self isPlain: each ]) ifFalse: [ ^ { #changedAgain. #(). #('the sources writer takes plain data alone: nothing was taken in'). #() } asReadOnlyCopy ].
 	self pollPaths: { aPath }.
 	entry := diverged at: aPath ifAbsent: [ nil ].
 	entry isNil ifTrue: [
@@ -1184,6 +1218,7 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys taken: someTaken
 { #category : #requests }
 SourcesWriter >> classFileOf: aClassName except: aPath [
 	"Where aClassName's class file is on disk now, other than aPath — a file moved to another package directory (git mv; the review of slice WS-MV5, m2) —, or nil. A full poll first, so that a package directory new on disk is among those looked in (packageDirectories)."
+	((self isPlain: aClassName) and: [ self isPlain: aPath ]) ifFalse: [ ^ nil ].
 	self poll.
 	^ (self pathsOfTarget: { #class. aClassName })
 		detect: [ :path | path ~= aPath and: [ (path endsWith: '.class.st') and: [ (self read: path) notNil ] ] ]
@@ -1194,6 +1229,7 @@ SourcesWriter >> classFileOf: aClassName except: aPath [
 SourcesWriter >> methodKeysIn: aPath [
 	"The keys of the methods the file aPath holds on disk ('instance area', 'class new'; wordOfKey:), a read-only Array: what a class file moved elsewhere still defines."
 	| bytes split |
+	(aPath ~~ nil and: [ self isPlain: aPath ]) ifFalse: [ ^ #() ].
 	bytes := self read: aPath.
 	bytes isNil ifTrue: [ ^ #() ].
 	split := self chunksOf: bytes.

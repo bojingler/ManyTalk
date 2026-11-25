@@ -170,9 +170,8 @@ pub fn code_change_permitted(
     process: &Process,
     call: &PrimCall,
 ) -> bool {
-    use mt_bytecode::layout::{block, method};
+    use mt_bytecode::layout::method;
     use mt_core::layout::class_object;
-    use mt_process::FrameKind;
     // Read the kernel's classes before anything this primitive could change rebinds a name.
     let kernel = interp.code_modifying_indices(heap);
     if interp.load_step() {
@@ -189,32 +188,45 @@ pub fn code_change_permitted(
     if !private {
         return true;
     }
-    let Some(frame) = process.frames.last() else {
+    let Some(class) = caller_instance_class(interp, heap, process) else {
         return false;
     };
+    crate::runtime::rt_int(heap, class, class_object::CLASS_INDEX)
+        .is_ok_and(|index| kernel.contains(&index))
+}
+
+/// The class whose method sends the running primitive's method — the sender's frame, a block's
+/// home method's class, its instance side for a metaclass — or `None` when the frame names none
+/// (the shared reading of [`code_change_permitted`] and, since slice WS-MV6, of the spawn's
+/// caller check, `actors::prim_spawn`).
+pub fn caller_instance_class(interp: &Interpreter, heap: &Heap, process: &Process) -> Option<Oop> {
+    use mt_bytecode::layout::{block, method};
+    use mt_core::layout::class_object;
+    use mt_process::FrameKind;
+    let frame = process.frames.last()?;
     let code = frame.code;
     if !code.is_reference() || !heap.format(code).holds_oops() {
-        return false;
+        return None;
     }
     let home = if frame.kind == FrameKind::Block {
         if heap.len(code) <= block::HOME_METHOD {
-            return false;
+            return None;
         }
         heap.slot(code, block::HOME_METHOD)
     } else {
         code
     };
     if !home.is_reference() || !heap.format(home).holds_oops() || heap.len(home) <= method::CLASS {
-        return false;
+        return None;
     }
     let mut class = heap.slot(home, method::CLASS);
     if !class.is_reference()
         || !heap.format(class).holds_oops()
         || heap.len(class) < class_object::SLOT_COUNT
     {
-        return false;
+        return None;
     }
-    // A metaclass names no class: its instance side's index is the class's.
+    // A metaclass names no class: its instance side is the class.
     let name = heap.slot(class, class_object::NAME);
     if name.is_null() || name == interp.nil {
         class = heap.slot(class, class_object::THIS_CLASS);
@@ -222,11 +234,10 @@ pub fn code_change_permitted(
             || !heap.format(class).holds_oops()
             || heap.len(class) < class_object::SLOT_COUNT
         {
-            return false;
+            return None;
         }
     }
-    crate::runtime::rt_int(heap, class, class_object::CLASS_INDEX)
-        .is_ok_and(|index| kernel.contains(&index))
+    Some(class)
 }
 
 /// A primitive implementation. `Err` is fatal to the process.

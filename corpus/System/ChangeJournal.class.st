@@ -37,10 +37,13 @@ ChangeJournal class >> initialize [
 ChangeJournal class >> record: aChangeJournalEntry [
 	"The one seam: hand aChangeJournalEntry to the recorder — nothing without one (the no-op recorder until WS-RJ1), a request #record: to a recorder actor, waited for, or a put on a recorder queue — and answer it. A recorder that fails is passed over: the change it records stands."
 	| recorder |
-	(aChangeJournalEntry isKindOf: ChangeJournalEntry) ifFalse: [ ^ InvalidArgument signal: 'ChangeJournal record: takes a ChangeJournalEntry' ].
+	"Since slice WS-MV6 (the audit's group 9) an entry of my own class and plain data alone
+	(ChangeJournalEntry class >> isPlainEntry:), told by class: the recorder's turns write the
+	journal's file and the endpoint's replay reads it."
+	(ChangeJournalEntry isPlainEntry: aChangeJournalEntry) ifFalse: [ ^ InvalidArgument signal: 'ChangeJournal record: takes a ChangeJournalEntry of plain data' ].
 	recorder := Recorder.
 	recorder isNil ifTrue: [ ^ aChangeJournalEntry ].
-	[ (recorder isKindOf: ActorReference)
+	[ (Behavior classOf: recorder) == ActorReference
 		ifTrue: [ (recorder request: #record: with: aChangeJournalEntry) value ]
 		ifFalse: [ (SharedQueue on: recorder) nextPut: aChangeJournalEntry ] ]
 		on: Error
@@ -53,7 +56,7 @@ ChangeJournal class >> settle [
 	"Answer once the recorder has handled every entry recorded before: a request #settle to a recorder actor, waited for; at once for a recorder queue, whose puts are complete when they return, and without a recorder. A tool reply waits for it (ADR-035 J.3, J.9)."
 	| recorder |
 	recorder := Recorder.
-	(recorder isKindOf: ActorReference) ifFalse: [ ^ self ].
+	(Behavior classOf: recorder) == ActorReference ifFalse: [ ^ self ].
 	[ (recorder request: #settle) value ] on: Error do: [ :error | error return: nil ]
 ]
 
@@ -73,7 +76,10 @@ ChangeJournal class >> recorder [
 ChangeJournal class >> install: aRecorderOrNil [
 	"Install aRecorderOrNil — an ActorReference whose behaviour answers record: and settle, the SharedReference of a SharedQueue of many producers, or nil for none — and answer the recorder it replaces. InvalidArgument for anything else."
 	| previous |
-	(aRecorderOrNil isNil or: [ (aRecorderOrNil isKindOf: ActorReference) or: [ aRecorderOrNil isKindOf: SharedReference ] ])
+	"Since slice WS-MV6 told by class without a message to it: record: asks the recorder's class
+	in every process that records — PackageManager's turn, the endpoint's —, where an object of a
+	program's own class would have run its isKindOf:."
+	(aRecorderOrNil == nil or: [ (Behavior classOf: aRecorderOrNil) == ActorReference or: [ (Behavior classOf: aRecorderOrNil) == SharedReference ] ])
 		ifFalse: [ ^ InvalidArgument signal: 'a journal recorder is an ActorReference, the SharedReference of a SharedQueue, or nil' ].
 	previous := Recorder.
 	Recorder := aRecorderOrNil.

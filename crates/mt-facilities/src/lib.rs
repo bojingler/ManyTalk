@@ -414,6 +414,15 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         mt_interp::primitives::shared_region_control,
     ),
+    // Slice WS-MV6 (ADR-017's amendment "an actor's protocol"; ADR-035 K.4 item 6, D143): the
+    // turn's selector, read before the behaviour's method runs so that a service refuses a turn
+    // outside its protocol. Last, so that no other row's index moves; a turn never begins inside
+    // an attempt.
+    entry(
+        "actorMessageSelector",
+        E::ImmutableRead,
+        actors::MESSAGE_SELECTOR,
+    ),
 ];
 
 #[cfg(test)]
@@ -440,8 +449,8 @@ mod tests {
         // `callbackLeaseGranted` since WS-F3.6, `scopedResultState` since the scoped results
         // observed per fork (E.7 as amended), `actorDefaultMailboxCapacity` since slice A14, and
         // the four rows of shared storage's waiting forms and shared regions since slice M5.0
-        // (ADR-019 O).
-        assert_eq!(PRIMITIVES.len(), 66);
+        // (ADR-019 O), and since slice WS-MV6 `actorMessageSelector`, the turn's selector.
+        assert_eq!(PRIMITIVES.len(), 67);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

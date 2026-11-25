@@ -36,6 +36,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   knowledge or overwriting the user's work by mistake — no sandbox against a model that sets out to
   circumvent them, where Claude Code's permissions and the user's settings are the limit. The
   remaining paths by which a privileged process meets an evaluation's objects are slice WS-MV6.
+- Plain data at the privileged processes' boundaries (slice WS-MV6, the audit of WS-MV3b's second
+  review). An evaluation could still get the image's code counted as its own — a change record it
+  notified itself, a direct request naming the kernel's packages the application's — and then
+  replace it unasked; and any service whose reference reflection reads ran whatever it was sent:
+  a private method that rewrote the writers' table, `instVarAt:put:`, an argument of a program's
+  own class whose methods then ran in the service's turn as nobody, past every check. Now an
+  actor's turn asks its behaviour whether it takes the selector (`Object >>
+  acceptsActorMessage:`, the new primitive `actorMessageSelector`), and the change notifier, the
+  package manager, the Transcript, the change journal's recorder, the listener and the sources
+  writer take their protocol alone, each argument told by its class without a message to it; the
+  package manager applies changes of its own classes alone, the journal records entries of its own
+  class alone; `notify:` takes a workspace's evaluation's records only from the kernel's
+  announcing methods, no such record makes the evaluation the writer of image code that exists —
+  only what the install point found absent becomes its own —, and the application's packages are
+  named once in a run. A result's print
+  string, an exception's text, the Transcript's text and an evaluator's reply cross back as
+  Strings — or as a text saying what was answered, "the result's printString answered a Foo, not a
+  String" —, the inspector prints an object as the evaluation that left it, and an actor an
+  evaluation starts through `Actor privateSpawn:spec:` carries its writer (the spawn primitive
+  spawns for `Actor`'s own methods alone). What stays — a service's own protocol sent past its
+  class side with another writer's words — is stated in SECURITY.md and ADR-035's notes (D149).
 
 ### Added
 

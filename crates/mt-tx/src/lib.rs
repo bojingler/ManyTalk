@@ -278,11 +278,14 @@ mod tests {
         // bindings (transactional). Slice WS-K44: `behaviorReadOf`, the rest of a class's state
         // read without a send (transactional), and `behaviorModifyOf`, its code changed without
         // one (forbidden).
+        // Slice WS-MV6 (ADR-017's amendment "an actor's protocol"):
+        // `actorMessageSelector`, the turn's selector read before its method runs (transactional,
+        // as an immutable read; a turn never begins inside an attempt).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 287);
+        assert_eq!(entries.len(), 288);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -292,7 +295,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 88),
-                ("transactional", 157),
+                ("transactional", 158),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

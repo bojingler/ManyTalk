@@ -54,8 +54,8 @@ ApprovalBoard >> adoptAnswers: aQueueReferenceOrNil [
 
 { #category : #publishing }
 ApprovalBoard >> asked: aRecord [
-	"An approval the endpoint asks: kept, its number the key, and told to every subscriber. Something that is no record is ignored; past recordLimit the oldest goes."
-	((aRecord isKindOf: Array) and: [ aRecord size >= 11 and: [ (aRecord at: 1) isInteger ] ]) ifFalse: [ ^ self ].
+	"An approval the endpoint asks: kept, its number the key, and told to every subscriber. Something that is no record is ignored; past recordLimit the oldest goes. Since slice WS-MV6 a record is a read-only Array of plain values, told by class without a message to it (isPlainRecord:): every tab's session reads it."
+	(self isPlainRecord: aRecord size: 11) ifFalse: [ ^ self ].
 	records size >= self class recordLimit ifTrue: [ | oldest |
 		oldest := records keys asArray sorted first.
 		self settled: oldest how: #dropped ].
@@ -89,6 +89,17 @@ ApprovalBoard >> answer: aNumber decision: aDecision by: aSessionNumber [
 	^ #taken
 ]
 
+{ #category : #'plain data' }
+ApprovalBoard >> isPlainRecord: anObject size: anInteger [
+	"Whether anObject is an Array of at least anInteger plain values — nil, Booleans, Integers, Symbols, Strings, Arrays of such —, its first an Integer, each told by its class without a message to it (SystemChange class >> isPlainData:; slice WS-MV6)."
+	| first |
+	(SystemChange classOf: anObject) == Array ifFalse: [ ^ false ].
+	(SystemChange isPlainData: anObject) ifFalse: [ ^ false ].
+	anObject size >= anInteger ifFalse: [ ^ false ].
+	first := SystemChange classOf: (anObject at: 1).
+	^ first == SmallInteger or: [ first == LargeInteger ]
+]
+
 { #category : #grants }
 ApprovalBoard >> grants [
 	"The grants in force, by number: read-only records (the class comment; slice WS-MV7)."
@@ -97,8 +108,8 @@ ApprovalBoard >> grants [
 
 { #category : #grants }
 ApprovalBoard >> granted: aRecord [
-	"A grant the endpoint recorded (D145): kept, its number the key, and told to every subscriber; something that is no record is ignored."
-	((aRecord isKindOf: Array) and: [ aRecord size >= 6 and: [ (aRecord at: 1) isInteger ] ]) ifFalse: [ ^ self ].
+	"A grant the endpoint recorded (D145): kept, its number the key, and told to every subscriber; something that is no record is ignored (isPlainRecord:, since slice WS-MV6)."
+	(self isPlainRecord: aRecord size: 6) ifFalse: [ ^ self ].
 	grants size >= self class recordLimit ifTrue: [ ^ self ].
 	grants at: (aRecord at: 1) put: aRecord.
 	self publish: { #granted. aRecord }
@@ -128,7 +139,7 @@ ApprovalBoard >> revoke: aNumber by: aSessionNumber [
 ApprovalBoard >> subscribe: aQueueReference [
 	"A tab's counting queue for the board's changes; something that is no queue's reference is ignored."
 	(ServiceSubscribers isSubscriber: aQueueReference) ifFalse: [ ^ self ].
-	(aQueueReference isKindOf: ActorReference) ifTrue: [ ^ self ].
+	(SystemChange classOf: aQueueReference) == ActorReference ifTrue: [ ^ self ].
 	subscribers addCounting: aQueueReference
 ]
 

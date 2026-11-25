@@ -10,7 +10,13 @@ the runtime-internal checkpoint #actorTurnStarted, performs the message on aTarg
 #actorTurnEnded after the method and its cleanups. A method that answers the behaviour itself
 answers the actor's reference instead (Actor current; ADR-017 open question 12): Smalltalk
 methods without an explicit return answer self, and the behaviour is actor-owned, so a request's
-reply could never carry it."
+reply could never carry it.
+
+Since slice WS-MV6 (ADR-017's amendment on an actor's protocol) runOn: first asks the target whether
+it takes a turn of my selector (Object >> acceptsActorMessage:, which a service overrides with its
+protocol) and fails the turn with InvalidArgument, before any of the target's methods runs,
+when it does not; my selector is read through the actorMessageSelector primitive (selector), the
+only part of me Smalltalk reads."
 Class {
 	#name : #ActorMessage,
 	#superclass : #IdentityObject,
@@ -30,9 +36,27 @@ ActorMessage >> runOn: aTarget [
 	reference."
 	| result |
 	Checkpoint reach: #actorTurnStarted.
-	result := [ self privateRunOn: aTarget ] ensure: [ Checkpoint reach: #actorTurnEnded ].
+	result := [ (aTarget acceptsActorMessage: self selector)
+			ifTrue: [ self privateRunOn: aTarget ]
+			ifFalse: [ self refuseOn: aTarget ] ]
+		ensure: [ Checkpoint reach: #actorTurnEnded ].
 	result == aTarget ifTrue: [ ^ Actor current ].
 	^ result
+]
+
+{ #category : #accessing }
+ActorMessage >> selector [
+	"The selector my turn performs, a Symbol (the actorMessageSelector primitive; slice WS-MV6)."
+	<primitive: #actorMessageSelector>
+	self primitiveFailed
+]
+
+{ #category : #private }
+ActorMessage >> refuseOn: aTarget [
+	"The turn of a selector outside aTarget's protocol (acceptsActorMessage:; slice WS-MV6): it
+	fails with InvalidArgument before any of the target's methods runs — a request's Task fails
+	with it, a one-way message's failure is reported."
+	^ InvalidArgument signal: 'this actor takes no ', self selector printString, ': it is outside its protocol (Object >> acceptsActorMessage:)'
 ]
 
 { #category : #private }
