@@ -6065,6 +6065,20 @@ now.
   The binding is the latest id the hook named now; a workspace opened under the earlier id stays
   that id's writer. `testTheBindingMovesWithTheSessionTheHookNames`.
 
+- **The batch check's failure** (2026-11-25 02:50): `testAFullFeedLeavesAGapEntryAndTheReplySaysSo`
+  counted 101 for 100 once, in the image suite under the verifying binary at 15 workers with
+  `MANYTALK_GC_STRESS=10000`. Not the feed's bound: the counting queue has one producer, the
+  notifier's turns, and each value is put or counted once. The test flushed the notifier as soon as
+  it saw the evaluation's hundredth binding, but a binding's record is sent after the binding, from
+  the evaluating process; a flush between the two publishes the advance as a gap of 1 — by design,
+  "more notices, never fewer" (WS-MV1's review) — and the record comes after it, both counted. A
+  probe (an evaluation binding 300 times, flushed after each binding it sees, a counting queue large
+  enough) showed 300 records and 9 to 16 gap marks in each of five runs at 15 workers. The test no
+  longer flushes there (the reply's own settling flushes after the evaluation returned) and settles
+  the notifier before its feed subscribes; 25 runs of `Mcp-Server` under the verifying binary at 15
+  workers with the stress passed before the fix and after it (the failure needs the whole suite's
+  timing).
+
 Checks of the fixes (2026-11-25 01:58): the image suite once on a fresh image (2 065 tests: 1 935
 passed, 130 skipped, 0 failed); `Mcp-Server`, `Web-Server`, `Web-Tools` and `Kernel-Tests`'
 notifier, registry and manager tests under the reference and the parallel executor (406 each, 0

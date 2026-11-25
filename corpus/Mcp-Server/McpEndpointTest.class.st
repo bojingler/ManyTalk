@@ -944,9 +944,11 @@ McpEndpointTest >> testTheRecoveryTextNamesWhatIsNotRecovered [
 
 { #category : #'tests - journal' }
 McpEndpointTest >> testAFullFeedLeavesAGapEntryAndTheReplySaysSo [
-	"A feed of 16 records and an evaluation that binds a global 100 times: the records the feed missed are a #gap entry through the journal's one seam, in their place, every record accounted for; the reply's notWritten and the workspace's next report say that changes were lost and that the client should re-read. Since slice WS-MV3b the endpoint is not served while the evaluation binds, so that the feed overflows under either executor: each bind of an evaluation now asks the notifier who changed the name last (SystemChangeNotifier conflictOfEvaluationForName:methods:), which paces the binds to the notifier's turns, and the endpoint served meanwhile would drain the feed as fast."
+	"A feed of 16 records and an evaluation that binds a global 100 times: the records the feed missed are a #gap entry through the journal's one seam, in their place, every record accounted for; the reply's notWritten and the workspace's next report say that changes were lost and that the client should re-read. Since slice WS-MV3b the endpoint is not served while the evaluation binds, so that the feed overflows under either executor: each bind of an evaluation now asks the notifier who changed the name last (SystemChangeNotifier conflictOfEvaluationForName:methods:), which paces the binds to the notifier's turns, and the endpoint served meanwhile would drain the feed as fast. Since the integrator's check of slice WS-MV7 nothing flushes the notifier between the last bind and its record (the reply's own settling does, after it), and the notifier is settled before the feed subscribes."
 	| journal handle other var before var after entries gaps var reply var report var id |
 	endpoint stop.
+	"Settled before the feed subscribes (the integrator's check of slice WS-MV7): a gap an earlier test's late record leaves is published to nobody's feed of this test."
+	SystemChangeNotifier flush.
 	endpoint := (McpEndpoint on: transport) changeQueueCapacity: 16; start; yourself.
 	journal := SharedQueue new: 1024 producers: #many consumers: #one.
 	handle := self open: 'full'.
@@ -957,7 +959,7 @@ McpEndpointTest >> testAFullFeedLeavesAGapEntryAndTheReplySaysSo [
 	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '1 to: 100 do: [ :i | Smalltalk at: #McpGapProbeGlobal put: i ]. 0'; yourself) id: id.
 	self serveUntil: [ (Smalltalk at: #McpGapProbeGlobal ifAbsent: [ 0 ]) > 0 ].
 	[ (Smalltalk at: #McpGapProbeGlobal ifAbsent: [ 0 ]) < 100 ] whileTrue: [ SystemClock sleepMillis: 1 ].
-	SystemChangeNotifier flush.
+	"No flush here (the integrator's check of slice WS-MV7, its failure at 15 workers under GC stress): the last bind's record is sent after its binding, from the evaluating process, so a flush between the two published the bind's advance as a gap of 1, and the record came after it — counted twice, 101 for 100. The reply settles the notifier itself (settleFor:), after the evaluation returned, so after its last record."
 	reply := (self awaitResponse: id) at: 'result'.
 	after := SystemChangeNotifier flush.
 	report := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: other; yourself) ]
