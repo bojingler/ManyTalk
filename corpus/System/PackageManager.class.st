@@ -1199,7 +1199,7 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	| bound superclass triples models before class |
 	bound := Smalltalk at: aDefinition name ifAbsent: [ nil ].
 	bound isNil ifFalse: [
-		^ Behavior isClass: bound
+		^ (Behavior isClass: bound)
 			ifTrue: [ CodeChangeRefusal
 				tag: #refused
 				text: 'a class named ', aDefinition name printString, ' exists: a ClassUpdate changes its header, a ClassSave with newVersion: true defines its new version'

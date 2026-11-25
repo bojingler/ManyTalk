@@ -96,9 +96,10 @@ Behavior class >> classOf: anObject [
 
 { #category : #testing }
 Behavior class >> isClass: anObject [
-	"Whether anObject is a class — an instance of a metaclass —, told without a message to it
-	(classOf:; slice WS-K43's review): a class side may override isClass."
-	^ (self classOf: (self classOf: anObject)) == Metaclass
+	"Whether anObject is a behavior — a class or a metaclass, what Behavior >> isClass answers true
+	for —, told without a message to it (isMeta:, classOf:; slice WS-K43's review): a class side
+	may override isClass."
+	^ (self isMeta: anObject) or: [ self isMeta: (self classOf: anObject) ]
 ]
 
 { #category : #testing }
