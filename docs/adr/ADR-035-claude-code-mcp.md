@@ -6792,4 +6792,17 @@ side sent, about S to M.
 
 **For the merge.** The new primitive is last in `mt-facilities`' table (its count 67, mt-tx's
 286); WS-K44 and WS-RJ3 may add rows too. `ToolSession`, `PackageManager`, `SourcesWriter`, the
-notifier and `McpEndpoint` are WS-K44's files as well.
+notifier and `McpEndpoint` are WS-K44's files as well. A new method that hands `notify:` a record
+in a workspace's evaluation must join `SystemChangeNotifier class >> announcingMethods`, and a new
+request to one of the six services its protocol list.
+
+Checks (the Mac, no timed runs; 2026-11-25 21:46; targeted, the integrator's batch runs
+`scripts/check.sh`): `Mcp-Server`, `Web-Server`, `Web-Tools` and `Kernel-Tests` under the reference
+and the parallel executor (1 414 each, 0 failed); the image suite once on a fresh image (2 088
+tests: 1 958 passed, 130 skipped, 0 failed); `Conformance-LevelZero` under `--level0` (48 passed,
+34 broad-only skipped) and `--level0=broad` (82 passed), under both executors; `cargo test` of
+mt-tx, mt-facilities and mt-interp's unit tests; `manytalk`'s unit tests (133), `--test serve`
+(40), `--test mcp` (18) and `--test journal` (9); clippy for mt-interp, mt-facilities and mt-tx on
+macOS and `x86_64-pc-windows-msvc`, rustdoc, rustfmt; `manytalk lint corpus`;
+`tools/docs_check.py`; `cli_doc_check`; `tools/plugin_check.py` (10 of 10); every group's probe
+before (main's binary and image) and after, with its control.
