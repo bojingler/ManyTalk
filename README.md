@@ -49,7 +49,7 @@ that changes the collector's settings while the session runs. It leaves out repl
 `become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels, a
 debugger, platforms other than macOS on Apple Silicon and Windows on x86_64, and remote access,
 each refused before effect with a test: see the staged-conformance statement in
-[docs/conformance.md](docs/conformance.md#the-staged-conformance-statement-of-manytalk-05), of which
+[docs/conformance.md](docs/conformance.md#the-staged-conformance-statement-of-manytalk-06), of which
 the image carries its own copy, `StagedConformance current`. Broader Level 0 gains, as in 0.3, where
 restricted Level 0 stopped: several independent pure sends of 100 µs or more inside one method,
 separated by stores to the method's own objects or to shared cells — 3.05× for four and 4.84× for
