@@ -79,7 +79,7 @@ ChangeJournal class >> install: aRecorderOrNil [
 	"Since slice WS-MV6 told by class without a message to it: record: asks the recorder's class
 	in every process that records — PackageManager's turn, the endpoint's —, where an object of a
 	program's own class would have run its isKindOf:."
-	(aRecorderOrNil isNil or: [ (Behavior classOf: aRecorderOrNil) == ActorReference or: [ (Behavior classOf: aRecorderOrNil) == SharedReference ] ])
+	(aRecorderOrNil == nil or: [ (Behavior classOf: aRecorderOrNil) == ActorReference or: [ (Behavior classOf: aRecorderOrNil) == SharedReference ] ])
 		ifFalse: [ ^ InvalidArgument signal: 'a journal recorder is an ActorReference, the SharedReference of a SharedQueue, or nil' ].
 	previous := Recorder.
 	Recorder := aRecorderOrNil.

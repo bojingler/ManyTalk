@@ -2311,7 +2311,7 @@ McpEndpointTest >> programClass: aPrefix superclass: aSuperclassName failing: so
 McpEndpointTest >> testNoObjectOfAProgramsClassRunsInAPrivilegedProcess [
 	"Slice WS-MV6 (the audit of WS-MV3b's second review, groups 3 and 6 to 10): an object of a program's own class handed to a privileged boundary is told by its class, never asked, and refused — the package manager applies no change of a subclass a program defined (InvalidArgument), the change journal records no entry of one, the Transcript writes a text saying what asString answered, the listener takes no presented id and its board no record that is not plain, the sources writer writes nothing for a name that is not —; a service takes no turn outside its protocol (instVarAt:put:, a private method); and each boundary's control goes on."
 	| odd save entry server writer queue answer |
-	odd := self programClass: 'MV6Odd' superclass: #ValueObject failing: #('isKindOf: aClass' 'asString' 'asSymbol' 'isSymbol' 'size' 'at: anIndex' 'do: aBlock' 'isEmpty' 'utf8Encoded').
+	odd := self programClass: 'MV6Odd' superclass: #ValueObject failing: #('isKindOf: aClass' 'asString' 'asSymbol' 'isSymbol' 'size' 'at: anIndex' 'do: aBlock' 'isEmpty' 'utf8Encoded' 'isNil' 'notNil').
 	save := self programClass: 'MV6Save' superclass: #MethodSave failing: #('applyIn: aManager' 'kind' 'source').
 	entry := self programClass: 'MV6Entry' superclass: #ChangeJournalEntry failing: #('kind' 'source').
 	"Group 10: the manager's own classes alone (PackageManager class >> isPlainChange:)."
@@ -2349,7 +2349,12 @@ McpEndpointTest >> testNoObjectOfAProgramsClassRunsInAPrivilegedProcess [
 	answer := writer syncPackage: odd basicNew complete.
 	self assert: #() equals: (answer at: 1) asArray.
 	self assert: (((answer at: 2) at: 1) includesSubstring: 'plain data').
-	self deny: (writer acceptsActorMessage: #write:to:)
+	self deny: (writer acceptsActorMessage: #write:to:).
+	"The review's M2: an argument asked isNil or notNil before its class was told ran its method."
+	self assert: nil equals: ((PackageManager service request: #packageNamed: with: odd basicNew complete) value).
+	self assert: false equals: ((SystemChangeNotifier service request: #isImageName: with: odd basicNew complete) value).
+	self assert: false equals: (server adoptMcpApprovals: odd basicNew complete).
+	self assert: #() equals: (writer methodKeysIn: odd basicNew complete) asArray
 ]
 
 { #category : #'tests - plain data' }

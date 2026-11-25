@@ -304,7 +304,9 @@ SystemChangeNotifierTest >> testAnEvaluationClaimsNoImageCodeByARecord [
 	self assert: (SystemChangeNotifier isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
 	self deny: (SystemChangeNotifier isAnnouncingCaller: thisContext).
 	self deny: (SystemChangeNotifier isAnnouncingCaller: nil).
-	self assert: (SystemChangeNotifier announcingMethods allSatisfy: [ :pair | (pair at: 1) includesSelector: (pair at: 2) ]).
+	self assert: (SystemChangeNotifier announcingMethods allSatisfy: [ :pair | | class |
+		class := (pair at: 1) isSymbol ifTrue: [ Smalltalk at: (pair at: 1) ifAbsent: [ nil ] ] ifFalse: [ pair at: 1 ].
+		class isNil or: [ class includesSelector: (pair at: 2) ] ]).
 	plain := SystemChangeNotifier new.
 	key := #(#SystemChangeNotifier #instance #changed:).
 	plain remember: 'evaluation in workspace w00000000000000mv' at: key kind: #methodChanged.
@@ -312,6 +314,20 @@ SystemChangeNotifierTest >> testAnEvaluationClaimsNoImageCodeByARecord [
 	self assert: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
 	plain remember: 'evaluation in workspace w00000000000000mv' at: #(#SystemChangeNotifier nil nil) kind: #classChanged.
 	self assert: (plain isImageName: #SystemChangeNotifier).
+	"The review's M1: no kind claims what exists — a #classDefined of the image's class (as
+	PackageManager >> publishClass:of:… announces it), a #methodAdded of its method sent to the
+	service directly."
+	plain remember: 'evaluation in workspace w00000000000000mv' at: #(#SystemChangeNotifier nil nil) kind: #classDefined.
+	self assert: (plain isImageName: #SystemChangeNotifier).
+	self assert: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
+	plain remember: 'evaluation in workspace w00000000000000mv' at: key kind: #methodAdded.
+	self assert: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #changed:) isNil.
+	plain changed: (ChangeJournal writer: 'evaluation in workspace w00000000000000mv' during: [ SystemChange kind: #methodAdded className: #SystemChangeNotifier side: #instance selector: #changed: epoch: RuntimeDiagnostics codeModificationEpoch ]).
+	self assert: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
+	"What the install point found absent is the evaluation's once its record comes."
+	self deny: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #mv6Absent).
+	self assert: (plain takeAbsent: #(#SystemChangeNotifier #instance #mv6Absent)).
+	self deny: (plain takeAbsent: #(#SystemChangeNotifier #instance #mv6Absent)).
 	added := #(#SystemChangeNotifier #instance #mv6Added).
 	plain remember: 'evaluation in workspace w00000000000000mv' at: added kind: #methodAdded.
 	self assert: 'evaluation in workspace w00000000000000mv' equals: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #mv6Added).
@@ -342,11 +358,13 @@ SystemChangeNotifierTest >> testTheServiceTakesItsProtocolAndPlainDataAlone [
 	odd := Behavior primDefine: { #name -> (self freshName: 'MV6Odd'). #superclass -> #ValueObject. #kind -> #value }.
 	odd privateSealDefined.
 	"Each method fails where it runs: run in the service's turn, it would fail the request."
-	#('isInteger' 'isKindOf: aClass' 'asSymbol' 'isReadWrite' 'size') do: [ :pattern |
+	#('isInteger' 'isKindOf: aClass' 'asSymbol' 'isReadWrite' 'size' 'isNil' 'notNil') do: [ :pattern |
 		odd addSelector: (Parser parseMethod: pattern, ' ^ 1') selector withMethod: (Compiler compile: pattern, ' ^ self error: ''ran in the service''' in: odd classified: #probes) ].
 	self assert: ((service request: #changesSince: with: odd basicNew complete) value isKindOf: Array).
 	self assert: false equals: (service request: #isImageName: with: odd basicNew complete) value.
 	self assert: nil equals: (service request: #lastWriterOf:side:selector: withArguments: { odd basicNew complete. #instance. #changed: }) value.
+	self assert: #() equals: (service request: #aspectsWithOwnersBeginning: with: odd basicNew complete) value.
+	self assert: false equals: (service request: #isSameWriter:as: with: odd basicNew complete with: 'workspace w1') value.
 	self deny: (ServiceSubscribers isSubscriber: odd basicNew complete).
 	"The control: the class side's requests."
 	self assert: SystemChangeNotifier latestSeq isInteger.

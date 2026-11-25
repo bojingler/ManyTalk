@@ -251,7 +251,7 @@ PackageManager class >> isPlainDeep: anObject depth: anInteger [
 { #category : #testing }
 PackageManager class >> isPlainExpectation: anObject [
 	"Whether anObject is what expecting: takes as plain data (slice WS-MV6): nil, a String, or an Array of entries of Strings, told by class."
-	anObject isNil ifTrue: [ ^ true ].
+	anObject == nil ifTrue: [ ^ true ].
 	(SystemChange isPlainName: anObject) ifTrue: [ ^ true ].
 	(SystemChange isPlainData: anObject) ifFalse: [ ^ false ].
 	^ self isExpectationList: anObject
@@ -895,7 +895,7 @@ PackageManager >> acceptsActorMessage: aSelector [
 { #category : #'plain data' }
 PackageManager >> isPlainName: anObject [
 	"Whether anObject is a Symbol or a String, told by its class without a message to it (slice WS-MV6): what my queries take."
-	^ anObject notNil and: [ SystemChange isPlainName: anObject ]
+	^ anObject ~~ nil and: [ SystemChange isPlainName: anObject ]
 ]
 
 { #category : #applying }
@@ -1602,7 +1602,7 @@ PackageManager >> classify: aDefinition package: aPackageNameOrNil against: aCla
 	a dry run, nothing changes. Since slice WS-MV6 of plain data alone (isPlainDefinition:, a
 	class told without a message to it): InvalidArgument otherwise."
 	(self class isPlainDefinition: aDefinition) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a ClassDefinition of plain data' ].
-	(aPackageNameOrNil isNil or: [ self isPlainName: aPackageNameOrNil ]) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a package name or nil' ].
+	(aPackageNameOrNil == nil or: [ self isPlainName: aPackageNameOrNil ]) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a package name or nil' ].
 	(Behavior isClass: aClass) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a class' ].
 	^ self classificationOf: aDefinition package: aPackageNameOrNil comment: nil against: aClass
 ]

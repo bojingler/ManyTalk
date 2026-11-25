@@ -171,9 +171,9 @@ ChangeJournalEntry class >> isPlainEntry: anObject [
 		(self instanceVariableNames at: index) == #change
 			ifTrue: [ change := value ]
 			ifFalse: [ (PackageManager isPlainDeep: value depth: 6) ifFalse: [ ^ false ] ] ].
-	change isNil ifTrue: [ ^ true ].
+	change == nil ifTrue: [ ^ true ].
 	(PackageManager isPlainChange: change) ifTrue: [ ^ true ].
-	^ (SystemChange plainRecordOf: change) notNil
+	^ (SystemChange plainRecordOf: change) ~~ nil
 ]
 
 { #category : #initialization }

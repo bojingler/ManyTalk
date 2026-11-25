@@ -1961,7 +1961,9 @@ in the service's turn. And `Actor class >> privateSpawn:spec:` spawned an evalua
   as before; the services a program can reach override it with their protocol: the change
   notifier, `PackageManager`, `TranscriptService`, the change journal's recorder (`McpJournal`),
   the listener (`HttpServer`) and the sources writer. No layout changed: the message's selector
-  slot was there; the cost is one primitive and one send per turn.
+  slot was there. The cost (the review of slice WS-MV6, m2): about two sends more per turn — the
+  primitive and `acceptsActorMessage:` —, some 1 % of an application actor's short turn; a
+  service's turn adds a linear scan of its protocol list, up to 28 selectors.
 - **The spawn's caller.** `actorSpawn` spawns only when the method sending `privateSpawn:spec:` is
   one of `Actor`'s own, either side — the sender's frame, a block's home method's class, compared
   by identity with the global `Actor` (`mt_interp::primitives::caller_instance_class`, now shared

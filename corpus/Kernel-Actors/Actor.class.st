@@ -55,7 +55,7 @@ Actor class >> spawn: aBehaviourClass with: anActorSpec [
 	"Since slice WS-MV6 the class and the spec are told without a message to them (Behavior
 	isClass:, classOf:, as the primitive tells them): a class side may override isClass, and one
 	that answered false took its evaluation's actor past the carrier, writerless."
-	((Behavior isClass: aBehaviourClass) and: [ (spec isNil or: [ (Behavior classOf: spec) == ActorSpec ]) and: [ ChangeJournal isEvaluation ] ])
+	((Behavior isClass: aBehaviourClass) and: [ (spec == nil or: [ (Behavior classOf: spec) == ActorSpec ]) and: [ ChangeJournal isEvaluation ] ])
 		ifTrue: [ ^ self privateSpawn: ChangeJournalCarrier spec: (ChangeJournalCarrier spec: spec for: aBehaviourClass) ].
 	^ self privateSpawn: aBehaviourClass spec: spec
 ]

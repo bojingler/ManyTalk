@@ -6671,9 +6671,10 @@ of its class there. Arguments are plain read-only or not: a request's argument c
    takes a record from a workspace's evaluation only from the kernel's announcing methods, compared
    by identity with the methods installed there (`SystemChangeNotifier class >> announcingMethods`,
    `isAnnouncingCaller:`), else `CodeChangeConflict`; in the service's turn a workspace's
-   evaluation's record of a change the install point refuses for the image's code takes no empty
-   entry of it (`remember:at:kind:`, `refusesForImageCode:`; a method added, a class defined, a
-   global bound are the evaluation's own); the application's packages are named once in a run of
+   evaluation's record — of any kind, through any announcing method or sent directly — takes no
+   empty entry of image code that exists unless the install point found the target absent when it
+   checked the change (`remember:at:kind:`, `noteAbsent:`, `takeAbsent:`; corrected after the
+   review, M1), so that only what the evaluation added is its own; the application's packages are named once in a run of
    the image (the host's setups name them first, nil without a project; a later naming is refused,
    `CodeChangeConflict` on the class side) — and `restoreWriters:`, the same kind of claim, names
    no writer of the image's code. Tests: `SystemChangeNotifierTest >>
@@ -6770,13 +6771,15 @@ install replaced the tab's version; after, it carries 'evaluation in workspace w
 is refused; McpEndpointTest's actor test asserts it.
 
 **What stays** (D143's reading: guards against mistakes; each needs the sender's identity or a
-language rule, D143's option (b)):
+language rule, D143's option (b); the administrator kept it a stated limit, D149):
 
 - A message of a service's own protocol sent past its class side, with plain words its sender
-  writes into it: a `changed:` record naming another writer, or no writer, which the notifier
-  takes as the record says; `PackageManager`'s tools forms naming a tool's writer, which apply as
-  the tools' (the gate and the install point's evaluation check do not see them); the registry's
-  `releaseDependent:` of another owner. It takes `classVarNamed: 'Service'`, a deliberate reach.
+  writes into it: a `changed:` record naming a writer that is not a workspace's evaluation —
+  another writer's word, or none —, which the notifier takes as the record says;
+  `PackageManager`'s tools forms naming a tool's writer, which apply as the tools' (the gate and
+  the install point's evaluation check do not see them); the registry's `releaseDependent:` of
+  another owner. It takes `classVarNamed: 'Service'`, a deliberate reach. A record naming the
+  sender's own workspace's evaluation claims no image code (group 1).
 - A method an evaluation adds to a class whose methods the kernel trusts by their class: the
   code-modifying classes, `DynamicBinding`, `Actor class` (WS-MV1's and WS-MV3b's residue).
   `notify:`'s check is by the listed methods' identity and leaves no such residue.
@@ -6784,11 +6787,11 @@ language rule, D143's option (b)):
   writer; and a workspace's evaluation may still `ChangeJournal install:` another recorder (a test
   run's hygiene restores one), which loses journal lines but runs nothing.
 
-**For the administrator** (no decision needed for this slice): should the services also take their
-protocol only from their own class side? (A) Leave the residue above as the stated limit — the
-recommendation, within D143. (B) Give each actor message its sending class (a runtime layout
-change, ADR-005 and ADR-017 amended), so that a service refuses a request no method of its class
-side sent, about S to M.
+**For the administrator**: should the services also take their protocol only from their own class
+side? (A) Leave the residue above as the stated limit — the recommendation, within D143. (B) Give
+each actor message its sending class (a runtime layout change, ADR-005 and ADR-017 amended), so
+that a service refuses a request no method of its class side sent, about S to M. *Decided
+2026-11-25: (A), D149.*
 
 **For the merge.** The new primitive is last in `mt-facilities`' table (its count 67, mt-tx's
 286); WS-K44 and WS-RJ3 may add rows too. `ToolSession`, `PackageManager`, `SourcesWriter`, the
@@ -6806,3 +6809,41 @@ mt-tx, mt-facilities and mt-interp's unit tests; `manytalk`'s unit tests (133), 
 macOS and `x86_64-pc-windows-msvc`, rustdoc, rustfmt; `manytalk lint corpus`;
 `tools/docs_check.py`; `cli_doc_check`; `tools/plugin_check.py` (10 of 10); every group's probe
 before (main's binary and image) and after, with its control.
+
+### After the review (2026-11-25 23:30)
+
+The independent review asked for M1 and M2 before the merge and for the rest fixed or stated; its
+probes `r1_claim` and `fuzz_args` were rerun against the fixes.
+
+- **M1: group 1 was open two ways.** `PackageManager basicNew publishClass: #classDefined of:
+  McpEndpoint …`, an announcing method, made the evaluation McpEndpoint's writer — the image rule
+  of `remember:at:kind:` left `#classDefined` out —, and a `#methodAdded` record of an existing
+  image method sent to `changed:` did the same; then `isImageMethod:` answered false and the patch
+  installed unasked. Now the decision is the install point's: its check asks the notifier whether
+  the target is the image's code (`isImageMethod:side:selector:`, `isImageName:`), and a target
+  that does not exist is noted absent there (`noteAbsent:`, at most `absentLimit` notes); a
+  workspace's evaluation's record of any kind takes the empty entry of image code that exists only
+  for a target so noted (`takeAbsent:`), so that a method, a class or a global the evaluation
+  added is its own and nothing that existed is. `testAnEvaluationClaimsNoImageCodeByARecord` has
+  both routes. `r1_claim` control, classdef and added: `#refused`, the image's method still the
+  image's; the control unchanged.
+- **M2: `isNil` and `notNil` are sends.** Some boundaries asked an argument `notNil` or `isNil`
+  before telling its class (the notifier's `client:ofSession:`, `changesSince:`, the prefix, the
+  names; `PackageManager >> isPlainName:`; three of the sources writer's; three of the
+  listener's): a program's `notNil` ran in the service's turn. Each now compares with `== nil` or
+  `~~ nil`; the tests' program classes fail `isNil` and `notNil` too. `fuzz_args` over the
+  notifier (63 requests), the manager (34), the Transcript (8), the listener (53) and the sources
+  writer (33): nothing ran in a turn; `r2_notnil` manager and notifier: nothing ran.
+- **m1**: SECURITY.md, the CHANGELOG and K.4's line say what holds after M1 and M2; the residue is
+  restated above ("What stays").
+- **m2**: ADR-017's amendment states the cost: about two sends more per turn, some 1 % of a short
+  turn, and a service's linear protocol scan of up to 28 selectors.
+- **n1, the naming's run**: a run is told by the stream's `life`, the host's clock less the run's
+  own; where the host serves no clock (`life` 0) the naming now stays open, so that a saved image
+  restarted is named again. Stated: a step of the wall clock over two seconds within a run reopens
+  the naming for that run.
+- **n2**: `SourcesWriter >> announce:in:` joined `announcingMethods` (by its class's name, Web-Tools
+  loading after System), so that a writer a workspace's test run makes announces what it reads
+  from disk.
+- For the merge: WS-K44's announcing pairs (`Behavior class >> in:addSelector:withMethod:`,
+  `in:removeSelector:`) replace the first two of `announcingMethods` (the reviewer's diff).

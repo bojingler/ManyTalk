@@ -1246,7 +1246,7 @@ ToolSession >> failureText: anException [
 	exception, which may be of a program's own class."
 	description := SystemChange plainText: anException description what: 'the exception''s description'.
 	raw := anException messageText.
-	text := raw isNil ifTrue: [ description ] ifFalse: [ SystemChange plainText: raw what: 'the exception''s messageText' ].
+	text := raw == nil ifTrue: [ description ] ifFalse: [ SystemChange plainText: raw what: 'the exception''s messageText' ].
 	^ text = description
 		ifTrue: [ text ]
 		ifFalse: [ (Behavior nameOf: (Behavior classOf: anException)) asString , ': ' , text ]

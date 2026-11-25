@@ -187,7 +187,7 @@ SourcesWriter >> syncClass: aClassName categories: someCategories [
 SourcesWriter >> syncPackage: aPackageName [
 	"The hook of slice WS-E8.2 after a package definition — since slice WS-K42 also a redefinition —: write <Package>/package.st from PackageManager's record of the package, which under a project joins the application's names first (noteApplicationPackage:). Answers a read-only { written. warnings }."
 	| record path |
-	(aPackageName notNil and: [ self isPlain: aPackageName ]) ifFalse: [ ^ self notPlainAnswer ].
+	(aPackageName ~~ nil and: [ self isPlain: aPackageName ]) ifFalse: [ ^ self notPlainAnswer ].
 	record := PackageManager packageNamed: aPackageName asSymbol.
 	record isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file for the package ', aPackageName asString, ': PackageManager knows no such package' } ].
 	self noteApplicationPackage: aPackageName.
@@ -202,7 +202,7 @@ SourcesWriter >> syncPackage: aPackageName [
 SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 	"What the class's file declares and the image cannot answer, for code.export under --sources-dir (ToolSession >> headerExtrasOf:): a read-only { type. exportDescriber } of its header — Symbols or nil (headerExtrasOf:) —, both nil without a readable file."
 	| class bytes headerEnd extras |
-	(aClassName notNil and: [ self isPlain: aClassName ]) ifFalse: [ ^ { nil. nil } asReadOnlyCopy ].
+	(aClassName ~~ nil and: [ self isPlain: aClassName ]) ifFalse: [ ^ { nil. nil } asReadOnlyCopy ].
 	class := Smalltalk classNamed: aClassName asSymbol.
 	(class isNil or: [ (Behavior packageOf: class) isNil ]) ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
 	bytes := self read: (Behavior packageOf: class) asString, '/', (Behavior nameOf: class) asString, '.class.st'.
@@ -1229,7 +1229,7 @@ SourcesWriter >> classFileOf: aClassName except: aPath [
 SourcesWriter >> methodKeysIn: aPath [
 	"The keys of the methods the file aPath holds on disk ('instance area', 'class new'; wordOfKey:), a read-only Array: what a class file moved elsewhere still defines."
 	| bytes split |
-	(aPath notNil and: [ self isPlain: aPath ]) ifFalse: [ ^ #() ].
+	(aPath ~~ nil and: [ self isPlain: aPath ]) ifFalse: [ ^ #() ].
 	bytes := self read: aPath.
 	bytes isNil ifTrue: [ ^ #() ].
 	split := self chunksOf: bytes.

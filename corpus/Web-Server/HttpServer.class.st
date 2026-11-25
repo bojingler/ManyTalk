@@ -295,7 +295,7 @@ HttpServer >> attach: aPresentedIdOrNil handle: aHandle queue: aQueueReference t
 HttpServer >> attach: aPresentedIdOrNil handle: aHandle key: aKeyOrNil queue: aQueueReference token: aSessionToken [
 	"attach:handle:queue:token: whose socket the asking task handed over (slice WS-MV3b): a live session presenting the id is handed the socket with aKeyOrNil, which it claims."
 	| record |
-	((self isPlainInteger: aHandle) and: [ aKeyOrNil isNil or: [ (SystemChange classOf: aKeyOrNil) == ByteArray or: [ (SystemChange classOf: aKeyOrNil) == String ] ] ]) ifFalse: [ ^ #unknown ].
+	((self isPlainInteger: aHandle) and: [ aKeyOrNil == nil or: [ (SystemChange classOf: aKeyOrNil) == ByteArray or: [ (SystemChange classOf: aKeyOrNil) == String ] ] ]) ifFalse: [ ^ #unknown ].
 	record := self sessionPresenting: aPresentedIdOrNil.
 	(record notNil and: [ record isFinished not ]) ifTrue: [
 		^ (record hand: (SessionRequest attach: aHandle key: aKeyOrNil))
@@ -343,7 +343,7 @@ HttpServer >> cancelEvaluation: aPid [
 { #category : #'mcp workspaces' }
 HttpServer >> adoptMcpCancels: aQueueReferenceOrNil [
 	"A request of the MCP endpoint serving this image beside the tabs (manytalk mcp --web-port; ADR-035 C.4; slice WS-MC1b): the SharedReference of the queue its workspaces' cancels go on — my turns its one producer, the endpoint its one consumer —, or nil. Answers true."
-	(aQueueReferenceOrNil isNil or: [ self isPlainQueue: aQueueReferenceOrNil ]) ifFalse: [ ^ false ].
+	(aQueueReferenceOrNil == nil or: [ self isPlainQueue: aQueueReferenceOrNil ]) ifFalse: [ ^ false ].
 	mcpCancels := aQueueReferenceOrNil.
 	^ true
 ]
@@ -411,7 +411,7 @@ HttpServer >> approvals [
 { #category : #approvals }
 HttpServer >> adoptMcpApprovals: aQueueReferenceOrNil [
 	"A request of the MCP endpoint (slice WS-MV3b; D142): the SharedReference of the queue the page's answers to its approvals go on — my turns its one producer, the endpoint its one consumer —, or nil at its stop, which clears the board. Answers true."
-	(aQueueReferenceOrNil isNil or: [ self isPlainQueue: aQueueReferenceOrNil ]) ifFalse: [ ^ false ].
+	(aQueueReferenceOrNil == nil or: [ self isPlainQueue: aQueueReferenceOrNil ]) ifFalse: [ ^ false ].
 	self approvals adoptAnswers: aQueueReferenceOrNil.
 	^ true
 ]

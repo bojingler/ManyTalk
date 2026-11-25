@@ -233,9 +233,12 @@ The baseline protections, as implemented in milestones M1 to M9:
   instead; the inspector prints an object as the evaluation that left it; an evaluation claims no
   image code by a change record of its own or by naming the application's packages, which the
   host names once in a run; and an actor an evaluation starts, by any spawn, carries its writer.
-  What stays outside: a message of a service's own protocol sent past its class side, which names
-  whatever words its sender writes into it (a change record naming another writer, a tools' request
-  to the package manager); a new method an evaluation adds to the kernel classes trusted by their
+  No change record a workspace's evaluation causes — through any announcing method, of any kind —
+  makes it the writer of the image's code that exists: only what the install point found absent
+  when it checked the change becomes its own. What stays outside (the administrator's decision
+  D149): a message of a service's own protocol sent past its class side, which names whatever words
+  its sender writes into it (a change record naming another writer or none, a tools' request to
+  the package manager); a new method an evaluation adds to the kernel classes trusted by their
   class (`Behavior`, `Class`, `ValueClass`, `SystemDictionary`, `PackageManager`, `DynamicBinding`
   for the binding, `Actor` for the spawn); a primitive method a program compiles under a name of
   its own; an actor or service the evaluation did not start that installs code on its request; and
