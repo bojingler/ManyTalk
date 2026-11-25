@@ -1147,8 +1147,8 @@ target/release/manytalk run --heap-fixed 64M --eval '3 + 4'
 
 **The frozen code region** (ADR-033's stage C; the administrator's decisions D135 and D136). At
 the load of `run`, `test`, `serve`, `verify --fixpoint` and `mcp` the image's code — its methods
-and blocks, their literals, the Symbols and the completed values, about 13 MiB of the kernel
-image's 13.9 — is laid out in a region that no collection copies or traces, the few slots of it
+and blocks, their literals, the Symbols and the completed values, 15.55 MiB for the kernel image
+in a reservation of 64 MiB — is laid out in a region that no collection copies or traces, the few slots of it
 that point into the heap listed at the load; so a small program copies only its own data at every
 collection, 5 to 22 % of the MiB it copied before on the release machine. Nothing changes for a
 program but the collector's work: the region's objects are immutable, and no store barrier is
