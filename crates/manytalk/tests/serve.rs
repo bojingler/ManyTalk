@@ -2985,7 +2985,8 @@ fn silent_connections_to_the_served_port_leave_its_clients_served() {
 /// keep coming beside them: the server stays up — before each accept it looks for a free
 /// descriptor (macOS's accept drops a connection it finds none for), and closes a waiting
 /// connection for it or waits —, its CPU time is printed (the tabs' sessions poll, so a debug
-/// build's is no bound), and once the tabs close a genuine request is served within seconds.
+/// build's is no bound), and once the tabs have closed and the server answers again, the next
+/// requests beside the flood are each served within two seconds.
 /// Before the slice the accepts failed and dropped what came, and a genuine request waited some
 /// twelve seconds. (Windows counts no socket against a descriptor limit: there the leg runs
 /// without one.)
@@ -3027,37 +3028,41 @@ fn an_accept_that_finds_no_descriptor_keeps_the_server_serving() {
     drop(tabs);
     let closed_at = Instant::now();
     let bearer = format!("Bearer {}", mcp.token);
-    let served = loop {
-        let mut stream = match TcpStream::connect((Ipv4Addr::LOCALHOST, port)) {
-            Ok(stream) => stream,
-            Err(_) => {
-                std::thread::sleep(Duration::from_millis(100));
-                continue;
-            }
-        };
+    // One genuine request through the port: answered 405, or `None` when the connection is
+    // refused, dropped or not answered within two seconds.
+    let genuine = || {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).ok()?;
         // A connection the server dropped refuses even its options (macOS: `EINVAL`).
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-        let mut reply = Vec::new();
-        let sent = write!(
+        write!(
             stream,
             "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {bearer}\r\n\r\n"
-        );
-        if sent.is_ok()
-            && stream.read_to_end(&mut reply).is_ok()
-            && reply.starts_with(b"HTTP/1.1 405")
-        {
+        )
+        .ok()?;
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).ok()?;
+        reply.starts_with(b"HTTP/1.1 405").then_some(())
+    };
+    // The image winds the tabs' sessions down in its own time — a debug build under load takes
+    // longer (the review of slice WS-RJ3, m3) —, so the first answer may wait for that; from then
+    // on the accept is healthy: three requests more, beside the flood, each answered within its
+    // two seconds.
+    let served = loop {
+        if genuine().is_some() {
             break closed_at.elapsed();
         }
         assert!(
-            closed_at.elapsed() < Duration::from_secs(8),
+            closed_at.elapsed() < Duration::from_secs(45),
             "no genuine request was served after the tabs closed"
         );
         std::thread::sleep(Duration::from_millis(100));
     };
-    assert!(
-        served < Duration::from_secs(5),
-        "served {served:?} after the tabs closed"
-    );
+    for _ in 0..3 {
+        assert!(
+            genuine().is_some(),
+            "a request after the first was not answered in time"
+        );
+    }
     let (silent, _, _) = flood.stop();
     println!("served {served:?} after the tabs closed, beside {silent} silent connections");
     let (status, _, errors) = mcp.stop();

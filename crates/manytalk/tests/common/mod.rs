@@ -45,11 +45,27 @@ pub fn manytalk_with_descriptors(limit: u32) -> Command {
 }
 
 /// Silent connections to a served port (slice WS-RJ3): a thread of its own opens one every
-/// `1 / per_second` and keeps it, never writing a byte, until [`Flood::stop`].
+/// `1 / per_second` and keeps it, never writing a byte, until [`Flood::stop`]. A connection the
+/// server has closed is let go at once (the review of slice WS-RJ3, M1): the test process holds
+/// only those still open, so that it stays within a default limit of 256 descriptors however many
+/// the flood opens.
 #[allow(dead_code)]
 pub struct Flood {
     done: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    thread: Option<std::thread::JoinHandle<(Vec<std::net::TcpStream>, usize)>>,
+    thread: Option<std::thread::JoinHandle<(usize, usize, usize)>>,
+}
+
+/// Whether the server closed `stream`: its end there to read, or a reset; the stream is in
+/// non-blocking mode.
+#[allow(dead_code)]
+fn closed_by_server(stream: &std::net::TcpStream) -> bool {
+    use std::io::Read;
+    let mut byte = [0u8; 1];
+    match (&*stream).read(&mut byte) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(error) => error.kind() != std::io::ErrorKind::WouldBlock,
+    }
 }
 
 #[allow(dead_code)]
@@ -63,18 +79,30 @@ impl Flood {
             std::thread::spawn(move || {
                 let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
                 let pause = std::time::Duration::from_secs(1) / per_second.max(1);
-                let (mut held, mut refused) = (Vec::new(), 0);
+                let mut held: Vec<std::net::TcpStream> = Vec::new();
+                let (mut opened, mut closed, mut refused) = (0, 0, 0);
                 while !done.load(Ordering::Acquire) {
                     match std::net::TcpStream::connect_timeout(
                         &address,
                         std::time::Duration::from_millis(200),
                     ) {
-                        Ok(stream) => held.push(stream),
+                        Ok(stream) => {
+                            opened += 1;
+                            let _ = stream.set_nonblocking(true);
+                            held.push(stream);
+                        }
                         Err(_) => refused += 1,
                     }
+                    let before = held.len();
+                    held.retain(|stream| !closed_by_server(stream));
+                    closed += before - held.len();
                     std::thread::sleep(pause);
                 }
-                (held, refused)
+                closed += held
+                    .iter()
+                    .filter(|stream| closed_by_server(stream))
+                    .count();
+                (opened, closed, refused)
             })
         };
         Flood {
@@ -87,21 +115,7 @@ impl Flood {
     /// closed by now — their end there to read, or a reset —, and how many connects failed.
     pub fn stop(mut self) -> (usize, usize, usize) {
         self.done.store(true, std::sync::atomic::Ordering::Release);
-        let (held, refused) = self.thread.take().unwrap().join().unwrap();
-        let closed = held
-            .iter()
-            .filter(|stream| {
-                use std::io::Read;
-                let _ = stream.set_nonblocking(true);
-                let mut byte = [0u8; 1];
-                match (&**stream).read(&mut byte) {
-                    Ok(0) => true,
-                    Ok(_) => false,
-                    Err(error) => error.kind() != std::io::ErrorKind::WouldBlock,
-                }
-            })
-            .count();
-        (held.len(), closed, refused)
+        self.thread.take().unwrap().join().unwrap()
     }
 }
 
