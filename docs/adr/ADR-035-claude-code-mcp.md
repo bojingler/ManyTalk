@@ -6701,7 +6701,10 @@ an approval left unanswered for ten minutes, read with `--trace-file` — which 
 negotiated, whether the dialog showed, whether the `approvalTimedOut` line was written and whether
 Claude Code then ended the call.
 
-**Checks** (targeted, the Mac; 2026-11-25 23:4x): `Mcp-Server` under the reference and the
-parallel executor (115 each, 0 failed); `cargo test -p manytalk`'s supervisor unit tests (13);
-the slice's client against the fixed build — the expiry over stdio and HTTP and the client's
-cancel, each with its `notifications/cancelled` before the call's answer.
+**Checks** (targeted, the Mac; 2026-11-25 23:45): `Mcp-Server` under the reference and the
+parallel executor (115 each, 0 failed); `cargo test -p manytalk`'s supervisor unit tests (13),
+`--test mcp` (18) and `--test supervisor` (18); clippy for `manytalk` with its tests, rustdoc,
+rustfmt; `manytalk lint corpus`; `tools/docs_check.py`; `tools/cli_doc_check.py`; the slice's
+client against the fixed build — the expiry over stdio and HTTP and the client's cancel, each with
+its `notifications/cancelled` before the call's answer. Not run: the image suite and `--test
+serve` and `--test journal`, whose legacy sessions declare no elicitation.
