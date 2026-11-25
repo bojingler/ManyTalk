@@ -73,9 +73,24 @@
 //!
 //! `--web-port <n> --token-file <file>` also starts the browser tools' listener on 127.0.0.1, on
 //! the agent's image: the URL with the page's token goes to the file alone (created afresh,
-//! readable by its user alone, removed at a clean stop; D.3), and standard error names the file. A
+//! readable by its user alone, removed at a clean stop; D.3), and standard error names the file —
+//! or, with `--open` and no file, to the browser alone (below). A
 //! tab's **Cancel…** of a workspace's evaluation reaches the endpoint through the listener
 //! (`HttpServer >> cancelEvaluation:`; WS-MC1a's departure 12, m5 of its review).
+//!
+//! # `--open` and `--browser on|off` (slice WS-CC3)
+//!
+//! `--open` launches the default browser on the browser tools' URL once the listener serves, with
+//! `serve --open`'s launcher ([`crate::serve::open_browser`]; ADR-021 G.4): the URL carries the
+//! page's token, and the launcher's argument is visible to local `ps` for a moment (SECURITY.md),
+//! so it is opt-in. With it `--token-file` is optional: the file's readers are a script that
+//! connects to the page and the person after a restart, since the browser opens once per command
+//! — in the first supervised child alone, before any `rewind_image` ([`OpenBrowser`]) —, while a
+//! restarted child's or a rewound image's listener has a new token, and with port 0 a new port;
+//! without the file standard error says that the new URL is in no file. `--browser on` is
+//! `--web-port 0 --open` in one word, for the plugin's `browser` option, a string the plugin's
+//! `.mcp.json` always passes: `off` — and a placeholder Claude Code left unexpanded — is neither
+//! ([`parse_browser`]); a `--web-port` given beside it keeps its port.
 //!
 //! # `--mcp-tools` (D.5; slice WS-MC3)
 //!
@@ -165,10 +180,15 @@ pub struct McpArgs {
     pub image: Option<PathBuf>,
     /// `--list-tools`: print the tool table and exit.
     pub list_tools: bool,
-    /// `--web-port N`: also serve the browser tools on 127.0.0.1 at N (0 picks a free port).
+    /// `--web-port N`: also serve the browser tools on 127.0.0.1 at N (0 picks a free port); 0
+    /// under `--browser on` when no `--web-port` names a port (slice WS-CC3).
     pub web_port: Option<u16>,
-    /// `--token-file FILE`: where the browser tools' URL with its token goes (with `--web-port`).
+    /// `--token-file FILE`: where the browser tools' URL with its token goes (with `--web-port`;
+    /// optional with `--open`).
     pub token_file: Option<PathBuf>,
+    /// `--open`, or `--browser on` (slice WS-CC3; ADR-021 G.4 as `serve --open`): launch the
+    /// default browser on the browser tools once they serve, in the first image alone.
+    pub open: bool,
     /// `--trace-file FILE`: every line in and out copied to the file ([`crate::channel::Trace`]).
     pub trace_file: Option<PathBuf>,
     /// `--mcp-tools all|read` (D.5): the endpoint's profile.
@@ -203,14 +223,9 @@ impl NoticeOptions {
     /// placeholder Claude Code left unexpanded (`${user_config.watch}`, a plugin installed before
     /// the option) or an empty value is off, so that the server starts all the same.
     pub fn parse_watch(text: &str) -> Result<bool, String> {
-        match text {
-            "on" | "true" => Ok(true),
-            "off" | "false" | "" => Ok(false),
-            placeholder if placeholder.starts_with("${") => Ok(false),
-            other => Err(format!(
-                "`--watch {other}`: the watch task is on or off (ADR-035 K.4 item 5)"
-            )),
-        }
+        switch(text).ok_or_else(|| {
+            format!("`--watch {text}`: the watch task is on or off (ADR-035 K.4 item 5)")
+        })
     }
 
     /// `--approval`'s value: `call` or `task`.
@@ -254,6 +269,29 @@ impl NoticeOptions {
             ),
         ]
     }
+}
+
+/// A switch's value as a plugin option hands it (ADR-035's notes of slice WS-MV3, departure 9):
+/// `on` or `true`, `off`, `false` or empty, and a placeholder Claude Code left unexpanded (`${…}`,
+/// a plugin installed before its option) off; anything else `None`.
+fn switch(text: &str) -> Option<bool> {
+    match text {
+        "on" | "true" => Some(true),
+        "off" | "false" | "" => Some(false),
+        placeholder if placeholder.starts_with("${") => Some(false),
+        _ => None,
+    }
+}
+
+/// `--browser`'s value (slice WS-CC3), read as `--watch`'s: `on` or `off`, `true` or `false`, and
+/// a placeholder left unexpanded (`${user_config.browser}`, a plugin installed before the option)
+/// or an empty value off, so that the server starts all the same.
+pub fn parse_browser(text: &str) -> Result<bool, String> {
+    switch(text).ok_or_else(|| {
+        format!(
+            "`--browser {text}`: the browser tools are on (served on a free port, the browser opened on them) or off"
+        )
+    })
 }
 
 /// The endpoint's tools (ADR-035 D.5): every tool, or the read-only profile.
@@ -508,6 +546,8 @@ pub struct Body {
     pub web_port: Option<u16>,
     /// `--token-file`.
     pub token_file: Option<PathBuf>,
+    /// `--open` for this image (slice WS-CC3).
+    pub open: OpenBrowser,
     /// `--mcp-tools` (D.5).
     pub tools: ToolProfile,
     /// `--watch` and `--approval` (K.4 items 5 and 6).
@@ -523,6 +563,41 @@ pub struct Body {
     /// for `image_info`, which the endpoint also names when a workspace's handle is unknown
     /// (ADR-035 J.6; slice WS-RJ2).
     pub restarted: Option<String>,
+}
+
+/// What `--open` does for one image (slice WS-CC3): the browser opens once per command, on the
+/// first image's browser tools — never again for a supervised child restarted after a crash or a
+/// hang, nor for the image a `rewind_image` restarts (J.7), whose URL is new all the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpenBrowser {
+    /// No `--open`.
+    #[default]
+    Never,
+    /// Open the default browser once this image's browser tools serve.
+    Now,
+    /// `--open` was given and an earlier image had the browser opened: this one opens nothing,
+    /// and without `--token-file` its new URL is in no file, which standard error says.
+    Opened,
+}
+
+impl OpenBrowser {
+    /// The value for a supervised child: [`OpenBrowser::Now`] for the first child alone, which
+    /// a start line naming no restart marks; [`OpenBrowser::Opened`] for a restarted one.
+    pub fn for_child(open: bool, restarted: bool) -> OpenBrowser {
+        match (open, restarted) {
+            (false, _) => OpenBrowser::Never,
+            (true, false) => OpenBrowser::Now,
+            (true, true) => OpenBrowser::Opened,
+        }
+    }
+
+    /// The value for the image after this one in the same child (a `rewind_image`'s restart).
+    pub fn after(self) -> OpenBrowser {
+        match self {
+            OpenBrowser::Never => OpenBrowser::Never,
+            OpenBrowser::Now | OpenBrowser::Opened => OpenBrowser::Opened,
+        }
+    }
 }
 
 /// The termination flag `SIGINT` and `SIGTERM` set (D127), and `SIGHUP` (slice WS-K38).
@@ -758,6 +833,12 @@ fn child(args: &McpArgs) -> ExitCode {
             note,
             web_port: args.web_port,
             token_file: args.token_file.clone(),
+            // Slice WS-CC3: the browser opens for the first child alone; a restarted child's
+            // start line names why it restarted.
+            open: OpenBrowser::for_child(
+                args.open,
+                crate::supervisor::restarted_word(start).is_some(),
+            ),
             tools: args.tools,
             notices: args.notices,
             read_only,
@@ -1338,6 +1419,8 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
                 // The rewind's file work is a start's step: no slice deadline (slice WS-RJ2).
                 progress.enter(Phase::Building);
                 errln!("manytalk mcp: {}", restart(journal, &request));
+                // Slice WS-CC3: the browser opened once; the next image opens nothing.
+                config.open = config.open.after();
                 if let Some(project) = &mut config.project
                     && let Ok(names) =
                         mt_syntax::tonel::package_names(&project.project.sources_root())
@@ -1530,6 +1613,9 @@ fn serve_body(
         }
         _ => None,
     };
+    if let Some(url) = &url {
+        open_once(config.open, url, token_file.is_some());
+    }
     // The same process, re-armed with the carrier's `serve`: the endpoint and its workspaces are
     // the process's that made the carrier.
     let selector = session
@@ -1656,6 +1742,42 @@ fn serve_body(
         Served::Restart(_) => unreachable!("a restart returned above"),
     };
     Ok(Service::Exit(code))
+}
+
+/// `--open` for one image (slice WS-CC3; ADR-021 G.4 as `serve --open`): with
+/// [`OpenBrowser::Now`] the default browser launched on the browser tools' `url`, which the setup
+/// answered once the listener serves; with [`OpenBrowser::Opened`] — a restarted child, a rewound
+/// image — nothing opened, and without a token file (`with_file`) standard error says that the new
+/// URL is in no file. Standard error names the port alone, never the token; the launcher's
+/// argument carries it, visible to local `ps` for a moment (SECURITY.md). A launch that fails is a
+/// note, not an error.
+fn open_once(open: OpenBrowser, url: &str, with_file: bool) {
+    let port = url
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or("?");
+    match open {
+        OpenBrowser::Never => {}
+        OpenBrowser::Now => match crate::serve::open_browser(url) {
+            Ok(()) => errln!(
+                "manytalk mcp: the browser tools serve this image on port {port}; the default browser was opened on them"
+            ),
+            Err(error) => errln!(
+                "manytalk mcp: the browser tools serve this image on port {port}, but the browser could not be opened ({error}){}",
+                if with_file {
+                    "; open the URL in the token file yourself"
+                } else {
+                    "; give --token-file to have their URL in a file"
+                }
+            ),
+        },
+        OpenBrowser::Opened if !with_file => errln!(
+            "manytalk mcp: the image restarted, and its browser tools serve a new URL on port {port}, in no file (no --token-file); the page opened before no longer answers: reconnect the server to open the browser on them again"
+        ),
+        OpenBrowser::Opened => errln!(
+            "manytalk mcp: the image restarted, and its browser tools serve a new URL; the page opened before no longer answers: open the one in the token file"
+        ),
+    }
 }
 
 /// The serving process's answer as a restart request: a String (`McpStdio >> serve` answers the
@@ -2009,5 +2131,44 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Slice WS-CC3: the browser opens for the first child alone and for its first image alone —
+    /// a restarted child (its start line names the restart) and a rewound image open nothing —,
+    /// and `--browser` reads as `--watch`, a placeholder off.
+    #[test]
+    fn the_browser_opens_for_the_first_image_alone() {
+        assert_eq!(OpenBrowser::default(), OpenBrowser::Never);
+        assert_eq!(OpenBrowser::for_child(false, false), OpenBrowser::Never);
+        assert_eq!(OpenBrowser::for_child(false, true), OpenBrowser::Never);
+        assert_eq!(OpenBrowser::for_child(true, false), OpenBrowser::Now);
+        assert_eq!(OpenBrowser::for_child(true, true), OpenBrowser::Opened);
+        assert_eq!(OpenBrowser::Now.after(), OpenBrowser::Opened);
+        assert_eq!(OpenBrowser::Opened.after(), OpenBrowser::Opened);
+        assert_eq!(OpenBrowser::Never.after(), OpenBrowser::Never);
+        for (text, on) in [
+            ("on", true),
+            ("true", true),
+            ("off", false),
+            ("false", false),
+            ("", false),
+            ("${user_config.browser}", false),
+        ] {
+            assert_eq!(parse_browser(text), Ok(on), "{text:?}");
+        }
+        assert!(
+            parse_browser("yes")
+                .unwrap_err()
+                .contains("`--browser yes`")
+        );
+        assert_eq!(
+            NoticeOptions::parse_watch("${user_config.watch}"),
+            Ok(false)
+        );
+        assert!(
+            NoticeOptions::parse_watch("maybe")
+                .unwrap_err()
+                .contains("on or off")
+        );
     }
 }

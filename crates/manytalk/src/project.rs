@@ -6,7 +6,8 @@
 //! [`mt_syntax::tonel::read_project`]) naming the project and its sources root (`src` by
 //! default), under which each package is a directory as in `corpus/`. Its image is built from two
 //! roots (B.3): the **kernel's** — `--kernel <dir>`, else the corpus `run` finds (ADR-021 G.1:
-//! `corpus/` in the working directory, else next to the executable) — and the project's sources
+//! `corpus/` in the working directory, else next to the executable, else, since slice WS-CC3, the
+//! cargo checkout's that built the executable, [`default_kernel`]) — and the project's sources
 //! root, ordered together by their requirements, the kernel's packages first
 //! (`mt_syntax::tonel::read_roots`); a package name or a method two roots define is an error. The
 //! image goes to `<dir>/build/<name>.mtimage`. The application's packages are the package
@@ -34,7 +35,7 @@ use std::path::{Path, PathBuf};
 use mt_boot::{BootOptions, BootPlan, plan_roots};
 use mt_syntax::tonel::{Project, package_names, read_project};
 
-use crate::session::{DEFAULT_CORPUS, executable_dir, primitive_effects};
+use crate::session::{CorpusFound, DEFAULT_CORPUS, find_corpus, primitive_effects};
 
 /// `--project <dir>` and `--kernel <dir>` as a command parsed them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -91,6 +92,8 @@ pub struct ResolvedProject {
     pub project: Project,
     /// The kernel's corpus root.
     pub kernel: PathBuf,
+    /// Where the binary found the kernel's corpus, `None` when `--kernel` named it.
+    pub kernel_found: Option<CorpusFound>,
     /// The names of the packages under the project's sources root, in directory order.
     pub application: Vec<String>,
 }
@@ -112,29 +115,34 @@ impl ResolvedProject {
         plan_roots(&[&kernel, &sources], options).map_err(|e| e.to_string())
     }
 
-    /// The roots as the build's messages name them.
+    /// The roots as the build's messages name them — the startup's message under `mcp` and
+    /// `serve` —, a checkout's corpus said to be one (slice WS-CC3).
     pub fn describe(&self) -> String {
         let [kernel, sources] = self.roots();
         format!(
-            "the kernel's corpus {} and the project's sources {}",
+            "the kernel's corpus {}{} and the project's sources {}",
             kernel.display(),
+            if self.kernel_found == Some(CorpusFound::Checkout) {
+                " (the cargo checkout's that built this binary)"
+            } else {
+                ""
+            },
             sources.display()
         )
     }
 }
 
-/// The kernel's corpus as the binary finds it (ADR-035 B.2, ADR-021 G.1's order): `corpus/` in
-/// the working directory, else next to the executable.
-pub fn default_kernel() -> Result<PathBuf, String> {
-    [PathBuf::from(DEFAULT_CORPUS)]
-        .into_iter()
-        .chain(executable_dir().map(|dir| dir.join(DEFAULT_CORPUS)))
-        .find(|dir| dir.is_dir())
-        .ok_or_else(|| {
-            format!(
-                "no kernel corpus: no {DEFAULT_CORPUS}/ in the working directory or next to the executable (give --kernel <dir>)"
-            )
-        })
+/// The kernel's corpus as the binary finds it, and where (ADR-035 B.2, ADR-021 G.1's order):
+/// `corpus/` in the working directory, else next to the executable, else — since slice WS-CC3 —
+/// the corpus of the cargo checkout that built the executable, when it is
+/// `<checkout>/target/<profile>/manytalk` beside the workspace's `Cargo.toml`
+/// ([`crate::session::checkout_corpus`]).
+pub fn default_kernel() -> Result<(PathBuf, CorpusFound), String> {
+    find_corpus().ok_or_else(|| {
+        format!(
+            "no kernel corpus: no {DEFAULT_CORPUS}/ in the working directory, next to the executable or in the cargo checkout that built it (give --kernel <dir>)"
+        )
+    })
 }
 
 /// Resolves `--project` and `--kernel`: `None` without a project; else the project read from its
@@ -146,17 +154,21 @@ pub fn resolve(args: &ProjectArgs) -> Result<Option<ResolvedProject>, String> {
         return Ok(None);
     };
     let project = read_project(dir).map_err(|e| e.to_string())?;
-    let kernel = match &args.kernel {
-        Some(kernel) if kernel.is_dir() => kernel.clone(),
+    let (kernel, kernel_found) = match &args.kernel {
+        Some(kernel) if kernel.is_dir() => (kernel.clone(), None),
         Some(kernel) => {
             return Err(format!("--kernel {}: not a directory", kernel.display()));
         }
-        None => default_kernel()?,
+        None => {
+            let (kernel, found) = default_kernel()?;
+            (kernel, Some(found))
+        }
     };
     let application = package_names(&project.sources_root()).map_err(|e| e.to_string())?;
     Ok(Some(ResolvedProject {
         project,
         kernel,
+        kernel_found,
         application,
     }))
 }
@@ -327,6 +339,82 @@ mod tests {
                 .unwrap_err()
                 .contains("given twice")
         );
+    }
+
+    /// Slice WS-CC3 (ADR-035 B.2's note): a checkout's binary, `<root>/target/<profile>/`, finds
+    /// `<root>/corpus/` beside the workspace's `Cargo.toml` — and no other `corpus/`: a fake
+    /// layout in a temporary directory, found and not found.
+    #[test]
+    fn a_checkouts_binary_finds_the_checkouts_corpus_and_no_other() {
+        use crate::session::checkout_corpus;
+        let base = std::env::temp_dir().join(format!("manytalk-checkout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let checkout = |root: &Path, workspace: bool, member: bool, corpus: bool| {
+            std::fs::create_dir_all(root).unwrap();
+            let manifest = if workspace {
+                "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n"
+            } else {
+                "[package]\nname = \"other\"\n"
+            };
+            std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+            if member {
+                std::fs::create_dir_all(root.join("crates/manytalk")).unwrap();
+                std::fs::write(root.join("crates/manytalk/Cargo.toml"), "[package]\n").unwrap();
+            }
+            if corpus {
+                std::fs::create_dir_all(root.join("corpus/Kernel-Objects")).unwrap();
+            }
+            for profile in ["target/release", "target/debug", "target/optimised"] {
+                std::fs::create_dir_all(root.join(profile)).unwrap();
+            }
+        };
+        // Found: every profile's directory of the checkout.
+        let root = base.join("ManyTalk");
+        checkout(&root, true, true, true);
+        for profile in ["release", "debug", "optimised"] {
+            assert_eq!(
+                checkout_corpus(&root.join("target").join(profile)),
+                Some(root.join("corpus")),
+                "{profile}"
+            );
+        }
+        // Not found: a directory not `target/<profile>/` — the root, `target/` itself, a cross
+        // build's `target/<triple>/<profile>/`, a `bin/` beside the corpus.
+        std::fs::create_dir_all(root.join("target/x86_64-pc-windows-msvc/release")).unwrap();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        for dir in [
+            root.clone(),
+            root.join("target"),
+            root.join("target/x86_64-pc-windows-msvc/release"),
+            root.join("bin"),
+        ] {
+            assert_eq!(checkout_corpus(&dir), None, "{}", dir.display());
+        }
+        // Not found: no corpus, a corpus that is a file, a package's manifest instead of the
+        // workspace's, another workspace (no crates/manytalk).
+        for (name, workspace, member, corpus) in [
+            ("no-corpus", true, true, false),
+            ("package", false, true, true),
+            ("other-workspace", true, false, true),
+        ] {
+            let other = base.join(name);
+            checkout(&other, workspace, member, corpus);
+            assert_eq!(
+                checkout_corpus(&other.join("target/release")),
+                None,
+                "{name}"
+            );
+        }
+        let file = base.join("corpus-file");
+        checkout(&file, true, true, false);
+        std::fs::write(file.join("corpus"), "not a directory").unwrap();
+        assert_eq!(checkout_corpus(&file.join("target/release")), None);
+        // Not found: a checkout's corpus further up the tree, under a project of its own that
+        // cargo built into its own target/ (no Cargo.toml of the workspace's beside it).
+        let nested = root.join("examples/app");
+        std::fs::create_dir_all(nested.join("target/release")).unwrap();
+        assert_eq!(checkout_corpus(&nested.join("target/release")), None);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

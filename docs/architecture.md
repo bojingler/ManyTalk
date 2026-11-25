@@ -2578,8 +2578,10 @@ lines and nothing else; the image takes and puts them through two host primitive
 `stdioWriteLine`, which the host grants to the process that serves the endpoint alone
 (`Host::admits`). That process first runs the setup — the sources writer and, with `--web-port`,
 the listener — and is then re-armed with the carrier's `serve`, so that the process-owned endpoint
-and its workspaces are its own. Standard error passes a bounded writer thread, so that a client that
-does not read it never holds the interpreter up.
+and its workspaces are its own. With `--open` (or `--browser on`; slice WS-CC3) the body launches
+the default browser on the listener's URL between the two, through `serve`'s launcher, for the
+first image of the first child alone (`mcp::OpenBrowser`). Standard error passes a bounded writer
+thread, so that a client that does not read it never holds the interpreter up.
 
 *Supervision (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b); slice WS-RJ2,
 2026-11-24).* `manytalk mcp` and `manytalk serve --project --mcp` are a parent and a child of one
@@ -2643,4 +2645,7 @@ manifests at the workspace's version, the tools the skills and the guide name in
 table (`manytalk mcp --list-tools`), the tables rendered from it (the workflow skill's
 `references/tools.md` and, since slice WS-CC2, the guide's), the skills' examples evaluated, the
 server's instructions within their bound ([Claude Code](claude-code.md), the guide to developing
-applications with Claude Code).
+applications with Claude Code). Its options — the binary, the watch task and, since slice WS-CC3,
+`browser` — reach the binary as flags its `.mcp.json` always passes, a placeholder left unexpanded
+read as off; a checkout's binary finds the checkout's corpus (`session::find_corpus`), so the
+plugin's entry serves a checkout too.

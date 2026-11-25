@@ -559,6 +559,10 @@ Every option and environment variable below is listed with its value, default an
   tests rather than the gate's thousand of all. At the end of the run it prints
   `ledger watch: at most N actor record(s) at once over the run (the actor table's slots), M exist
   now` (slice WS-W2.3).
+- **The browser stub.** `MANYTALK_OPEN_STUB=<file>` makes `--open` — `serve`'s, and `manytalk
+  mcp`'s with `--browser on` — launch nothing and append the URL it would open to the file, one
+  line (created 0600), so that a test counts the opens and never starts a browser
+  (`tests/supervisor.rs`; slice WS-CC3).
 - **Checkpoints and scripts.** `Checkpoint reach: #name` is arrive-and-hold; a `ScheduleScript`
   (`corpus/System`) installed through `TestCase >> runSchedule:during:` forces an order; names bound
   to a role (`checkpoint:for:`, `thread:sequence:`) constrain only the process whose name is the

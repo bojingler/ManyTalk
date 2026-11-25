@@ -87,7 +87,10 @@
 //! `serving …` line so the token is on standard output first. It is off by default: the URL
 //! carries the session token and `open`'s argument is visible to local `ps` for a moment
 //! (SECURITY.md), the same trust domain as the terminal. A launch failure is a note on standard
-//! error, not a command failure — the URL is opened by hand as it is without the flag.
+//! error, not a command failure — the URL is opened by hand as it is without the flag. Supervised
+//! (`--project --mcp`) the parent opens it once, when its first child serves: a restarted child
+//! serves the same URL. `manytalk mcp --open` shares the launcher ([`open_browser`]; slice
+//! WS-CC3), and `MANYTALK_OPEN_STUB` ([`OPEN_STUB_ENV`]) stands in for it in the tests.
 //!
 //! # The MCP endpoint (ADR-035 C.5, D.3; slice WS-MC3)
 //!
@@ -311,6 +314,38 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
     } else {
         Err(std::io::Error::other(format!("cmd.exe exited {status}")))
     }
+}
+
+/// The test knob that stands in for the browser (slice WS-CC3): set to a file, `--open` — of
+/// `serve` and of `manytalk mcp` — launches nothing and appends the URL it would have opened, one
+/// line, to that file (created readable by its user alone), so that a test counts the opens
+/// without opening a browser. A debugging aid the shipped binary reads too, as
+/// `MANYTALK_GC_STRESS`; empty is unset.
+pub const OPEN_STUB_ENV: &str = "MANYTALK_OPEN_STUB";
+
+/// Launches the default browser on `url` for `--open` (ADR-021 G.4; `serve`'s and, since slice
+/// WS-CC3, `manytalk mcp`'s): the platform's launcher ([`open_in_browser`]), or under
+/// [`OPEN_STUB_ENV`] the line appended to the stub's file instead. The URL carries the page's
+/// token, and the launcher's argument is visible to local `ps` for a moment (SECURITY.md).
+pub(crate) fn open_browser(url: &str) -> std::io::Result<()> {
+    match std::env::var_os(OPEN_STUB_ENV).filter(|value| !value.is_empty()) {
+        Some(stub) => record_open(Path::new(&stub), url),
+        None => open_in_browser(url),
+    }
+}
+
+/// [`OPEN_STUB_ENV`]'s line: `url` appended to `stub`, a file created readable by its user alone.
+fn record_open(stub: &Path, url: &str) -> std::io::Result<()> {
+    let mut options = std::fs::File::options();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(stub)?;
+    writeln!(file, "{url}")?;
+    file.sync_all()
 }
 
 /// Whether `manytalk serve` launches the browser for these arguments (ADR-021 G.4): only with
@@ -949,9 +984,10 @@ fn announce(
     // the `serving …` line so the token is on standard output first. The URL carries the token and
     // `open`'s argument is visible to local `ps` for a moment — the terminal's trust domain
     // (SECURITY.md) — so it is opt-in. A launch failure is a note on standard error, not an error:
-    // the printed URL is opened by hand as without the flag.
+    // the printed URL is opened by hand as without the flag. Under supervision (`serve --project
+    // --mcp`) this runs once, for the first child that serves: a restarted child keeps the URL.
     if should_open(args)
-        && let Err(error) = open_in_browser(url)
+        && let Err(error) = open_browser(url)
     {
         errln!("manytalk serve: could not open the browser ({error}); open the URL above yourself");
     }
@@ -1653,6 +1689,29 @@ mod tests {
         let settings = HostSettings::default();
         assert!(settings.file_root.borrow().is_none());
         assert!(!settings.discard_transcript.get());
+    }
+
+    /// Slice WS-CC3: the stub opener's file — each URL a line, appended, readable by its user
+    /// alone; nothing launched.
+    #[test]
+    fn the_stub_opener_appends_each_url_to_a_private_file() {
+        let dir = std::env::temp_dir().join(format!("manytalk-open-stub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stub = dir.join("opened");
+        record_open(&stub, "http://127.0.0.1:1/?token=00").unwrap();
+        record_open(&stub, "http://127.0.0.1:2/?token=11").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&stub).unwrap(),
+            "http://127.0.0.1:1/?token=00\nhttp://127.0.0.1:2/?token=11\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&stub).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
