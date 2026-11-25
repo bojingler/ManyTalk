@@ -722,11 +722,74 @@ pub fn behavior_name_of(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let class = call.arg(process, 0);
-    if !interp.is_recorded_behavior(heap, class) {
+    let Some(class) = recorded_argument(interp, heap, process, call) else {
         return Ok(PrimResult::Fail);
-    }
+    };
     defined_name(interp, heap, process, class)
+}
+
+/// The argument of one of `Behavior class`'s `…Of:` primitives when it is a recorded class or
+/// metaclass ([`Interpreter::is_recorded_behavior`]), `None` otherwise (slice WS-K43): the
+/// receiver plays no part, and the argument is read by trusted access as a behavior primitive
+/// reads its receiver ([`recorded_receiver`]).
+fn recorded_argument(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &Process,
+    call: &PrimCall,
+) -> Option<Oop> {
+    let class = call.arg(process, 0);
+    interp.is_recorded_behavior(heap, class).then_some(class)
+}
+
+/// `Behavior class >> packageOf: aBehavior` (slice WS-K43; ADR-021 C.6, ADR-035 B.5): what
+/// `behaviorPackage` answers for its receiver — the PACKAGE slot's Symbol, `nil` for a class
+/// declared at run time — read without a message to the argument, so that a class-side override of
+/// `package` decides neither the class's files nor the kernel's refusals.
+pub fn behavior_package_of(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(class) = recorded_argument(interp, heap, process, call) else {
+        return Ok(PrimResult::Fail);
+    };
+    ret(rt_slot(heap, class, class_object::PACKAGE)?)
+}
+
+/// `Behavior class >> categoryOf: aBehavior` (slice WS-K43): what `behaviorCategory` answers for
+/// its receiver — the class header's `#category` — read without a message to the argument, so that
+/// a class-side override of `category` is never written into the class's file.
+pub fn behavior_category_of(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(class) = recorded_argument(interp, heap, process, call) else {
+        return Ok(PrimResult::Fail);
+    };
+    ret(rt_slot(heap, class, class_object::CATEGORY)?)
+}
+
+/// `Behavior class >> commentOf: aBehavior` (slice WS-K43): what `behaviorComment` answers for its
+/// receiver — the class comment, `''` when none — read without a message to the argument, so that
+/// a class-side override of `comment` is never written into the class's file.
+pub fn behavior_comment_of(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(class) = recorded_argument(interp, heap, process, call) else {
+        return Ok(PrimResult::Fail);
+    };
+    let comment = rt_slot(heap, class, class_object::COMMENT)?;
+    if comment.is_null() || comment == interp.nil {
+        return ret(interp.new_string(heap, process, "")?);
+    }
+    ret(comment)
 }
 
 /// The defined name of a recorded behavior: its NAME slot, or for a metaclass its sole instance's
@@ -1994,6 +2057,106 @@ pub fn class_table_includes(
     };
     let answer = holds(class)? && holds(metaclass)?;
     ret(interp.boolean(answer))
+}
+
+/// `Behavior class >> methodsHoldingBindingsNamed: aSymbol` (slice WS-K43's review; ADR-021 B.2,
+/// C.6; §28.6.6): every method of every class and metaclass the class table records whose literal
+/// frame, or a nested block's, holds a global binding of the key `aSymbol` — an `Array` of
+/// [`global_binding::SLOT_COUNT`] slots tagged [`Tag::IMMUTABLE`], what `Smalltalk bindingAt:`
+/// answers, bound or left by a removal —, as a flat `Array` of `behavior, selector, binding`
+/// triples. The walk allocates nothing, so no safepoint comes in it and no publication completes
+/// meanwhile: every method dictionary is read in one published version, as
+/// `behaviorMethodDictionary`'s snapshot is. It answers what the tools' references walk found in
+/// Smalltalk over a copy of every method dictionary and literal frame, without the copies.
+pub fn methods_holding_bindings_named(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let key = call.arg(process, 0);
+    if !interp.is_instance_of_well_known(heap, key, well_known_classes::SYMBOL) {
+        return Ok(PrimResult::Fail);
+    }
+    let mark = interp.scratch.len();
+    let table = heap.slot(heap.image_root(), special_objects::CLASS_TABLE);
+    if table.is_reference() && table != interp.nil {
+        for i in 0..heap.len(table) {
+            let behavior = heap.slot(table, i);
+            if !behavior.is_reference()
+                || behavior == interp.nil
+                || !interp.is_recorded_behavior(heap, behavior)
+            {
+                continue;
+            }
+            let md = rt_slot(heap, behavior, class_object::METHOD_DICTIONARY)?;
+            if md.is_null() || md == interp.nil {
+                continue;
+            }
+            let selectors = rt_slot(heap, md, method_dictionary::SELECTORS)?;
+            let methods = rt_slot(heap, md, method_dictionary::METHODS)?;
+            let size = rt_int(heap, md, method_dictionary::SIZE)? as usize;
+            for j in 0..size {
+                let method = rt_slot(heap, methods, j)?;
+                if let Some(binding) = binding_named_in(interp, heap, method, key, 0)? {
+                    let selector = rt_slot(heap, selectors, j)?;
+                    interp.scratch.extend([behavior, selector, binding]);
+                }
+            }
+        }
+    }
+    let count = interp.scratch.len() - mark;
+    let rule = interp.fill_rule(process);
+    let result = match interp.new_array(heap, process, count) {
+        Ok(result) => result,
+        Err(e) => {
+            interp.scratch.truncate(mark);
+            return Err(e);
+        }
+    };
+    for i in 0..count {
+        let element = interp.scratch[mark + i];
+        if let Err(e) = interp.fill_slot(heap, rule, result, i, element) {
+            interp.scratch.truncate(mark);
+            return Err(e);
+        }
+    }
+    interp.scratch.truncate(mark);
+    ret(result)
+}
+
+/// The global binding of the key `key` the literal frame of `code` — a `CompiledMethod` or a
+/// `CompiledBlock` the runtime made —, or a nested block's, holds; `None` when it holds none
+/// ([`methods_holding_bindings_named`]). Nested blocks at most 64 deep.
+fn binding_named_in(
+    interp: &Interpreter,
+    heap: &Heap,
+    code: Oop,
+    key: Oop,
+    depth: usize,
+) -> Result<Option<Oop>, VmError> {
+    if depth > 64 || compiled_code_kind(interp, heap, code).is_none() {
+        return Ok(None);
+    }
+    let count = heap.len(code).saturating_sub(method::LITERALS_START);
+    for i in 0..count {
+        let literal = rt_slot(heap, code, method::LITERALS_START + i)?;
+        if !literal.is_reference() || literal == interp.nil {
+            continue;
+        }
+        if compiled_code_kind(interp, heap, literal) == Some(false) {
+            if let Some(binding) = binding_named_in(interp, heap, literal, key, depth + 1)? {
+                return Ok(Some(binding));
+            }
+        } else if heap.tag(literal) == Tag::IMMUTABLE
+            && interp.is_instance_of_well_known(heap, literal, well_known_classes::ARRAY)
+            && heap.len(literal) == global_binding::SLOT_COUNT
+            && heap.slot(literal, global_binding::KEY) == key
+        {
+            return Ok(Some(literal));
+        }
+    }
+    Ok(None)
 }
 
 // ----- compiled-code reflection and assembly (ADR-021 B.2; slice WS-B6.2) -------------------

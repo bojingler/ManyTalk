@@ -1264,11 +1264,34 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("objectClassOf", E::ImmutableRead, objects::object_class_of),
     // Slice WS-K43 (ADR-021 C.5, C.6): a class's defined name read without a message to it, so
     // that the tools go by the name a class was bound under whatever its class side answers to
-    // `name`. Last, as the three above.
+    // `name`; and, after its review, its package, category and comment, which the class's files
+    // and the kernel's refusals take. Last, as the three above.
     entry(
         "behaviorNameOf",
         E::ImmutableRead,
         objects::behavior_name_of,
+    ),
+    entry(
+        "behaviorPackageOf",
+        E::ImmutableRead,
+        objects::behavior_package_of,
+    ),
+    entry(
+        "behaviorCategoryOf",
+        E::ImmutableRead,
+        objects::behavior_category_of,
+    ),
+    entry(
+        "behaviorCommentOf",
+        E::ImmutableRead,
+        objects::behavior_comment_of,
+    ),
+    // Slice WS-K43's review: the methods whose frames hold a global binding of a name, found
+    // without a copy of every method dictionary and frame (code.references, code.removeClass).
+    entry(
+        "methodsHoldingBindingsNamed",
+        E::ImmutableRead,
+        objects::methods_holding_bindings_named,
     ),
 ];
 
@@ -1710,10 +1733,12 @@ mod tests {
         // slice WS-MV5's two of the sources root's poll (ADR-035 K.8): `sourcesDiverged`,
         // `sourcesRebase`; slice WS-MV3b's two of the socket handles' holders, `netHandOver` and
         // `netClaim`, and its `objectClassOf`, an object's class read without a message to it;
-        // slice WS-K43's `behaviorNameOf`, a class's defined name read without a message to it.
+        // slice WS-K43's `behaviorNameOf`, `behaviorPackageOf`, `behaviorCategoryOf` and
+        // `behaviorCommentOf`, a class's own state read without a message to it, and
+        // `methodsHoldingBindingsNamed`, the code that holds a name's bindings.
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 1
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
