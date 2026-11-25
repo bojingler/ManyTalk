@@ -5984,6 +5984,17 @@ these notes 01:13.
 11. *A hook that answers the dialog can choose the grant*, as it can choose `replace`: the dialog's
     limit (WS-MV3's M3) holds for it too; under `--approve-in browser` the dialog offers no grant.
 
+**Checks** (the Mac, no timed runs; 2026-11-25 01:25). The image suite once on a fresh image under
+the reference executor (2 060 tests: 1 930 passed, 130 skipped, 0 failed); `Mcp-Server`,
+`Web-Server`, `Web-Tools` and `Kernel-Tests`' `SystemChangeNotifierTest`, `CodeRegistryTest` and
+`PackageManagerTest` under the parallel executor (401, 0 failed; under the reference executor before
+the last corpus change too); `cargo test -p manytalk` for the unit tests (126), `--test mcp` (18),
+`--test serve` (40), `--test journal` (6) and `--test supervisor` (17); clippy for macOS and
+`x86_64-pc-windows-msvc` with the tests, rustdoc, rustfmt; the browser legs `''` (its
+`approvals.ok` with no standing grant) and `--two-tabs` on throw-away servers (2 of 2);
+`tools/plugin_check.py` (10 of 10); `tools/tests` (587); `manytalk lint corpus`; `web/embed.py
+--check`; `tools/docs_check.py`; `cli_doc_check`.
+
 **For the administrator.**
 
 - *Not built* (D144's option text): a plugin setting for a fixed writer name for all of one's
