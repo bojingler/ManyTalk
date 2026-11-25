@@ -6,11 +6,11 @@ diffFrom:to: is a line difference by the longest common subsequence (at most dif
 
 The browser page (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b). The endpoint numbers me when it keeps me (number:, its count: a name, never my nonce) and, where a listener serves browser tabs on the image (beServedByPage), publishes my board record (boardRecord: the number, kind, workspace, its session number, the tool, the dialog's text, the page's choices, when I was asked and expire, wall clock) for the page's Approvals view; the dialog's text then names me there. The page's answer reaches me as the dialog's does — decide:by:, the endpoint settling a held call at once and keeping the decision for a retry otherwise; the first answer decides (decidedBy says whose). Under --approve-in browser (beBrowserOnly) the dialog's choices are continue and keep (dialogChoices): its continue is #continue (decisionIn:), which holds a retry for the page's answer up to the endpoint's browserHoldMillis (holdUntil:), and anything else is the no — a hook that answers the dialog can decline, never approve.
 
-The grant (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a workspace a Claude Code session opened is grantable (beGrantable): its choices gain a third, grantWord — replace, and don't ask again for this session — with grantMeaning, in the dialog's enum and on the page's board (six choices); the dialog's answer with it, under --approve-in any, or the page's #grant, is decide: #grant — a yes that also grants (isGranting) —, which the endpoint records once the write applies (McpEndpoint >> grantFor:). Under --approve-in browser the dialog offers no grant: it is the page's alone."
+The grant (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a workspace a Claude Code session opened is grantable (beGrantable): its choices gain a third, grantWord — replace, and don't ask again for this session — with grantMeaning, in the dialog's enum and on the page's board (six choices); the dialog's answer with it, under --approve-in any, or the page's #grant, is decide: #grant — a yes that also grants (isGranting) —, which the endpoint records once the write applies (McpEndpoint >> grantFor:). Under --approve-in browser the dialog offers no grant: it is the page's alone. Since slice WS-MV8 (the administrator's decision D146), where the asking workspace writes under the one writer name of all of one's Claude Code sessions, the grant is that writer's and its words name it (beGrantableFor:, grantee, grantWordFor:, grantMeaningFor:): replace, and don't ask again for Claude Code ClaudeMCP."
 Class {
 	#name : #McpApproval,
 	#superclass : #IdentityObject,
-	#instVars : [ 'nonce', 'kind', 'tool', 'argumentsText', 'workspaceHandle', 'targets', 'message', 'choices', 'expires', 'serverRequestId', 'call', 'theirs', 'decision', 'number', 'workspaceNumber', 'browserOnly', 'served', 'decidedBy', 'holdUntil', 'askedWall', 'grantable', 'granting' ],
+	#instVars : [ 'nonce', 'kind', 'tool', 'argumentsText', 'workspaceHandle', 'targets', 'message', 'choices', 'expires', 'serverRequestId', 'call', 'theirs', 'decision', 'number', 'workspaceNumber', 'browserOnly', 'served', 'decidedBy', 'holdUntil', 'askedWall', 'grantable', 'granting', 'grantee' ],
 	#category : 'Mcp-Server'
 }
 
@@ -41,13 +41,28 @@ McpApproval class >> inputKey [
 { #category : #constants }
 McpApproval class >> grantWord [
 	"The third choice of an overwrite's approval for a Claude Code session (the administrator's decision D145; slice WS-MV7): replace now, and grant the session to replace other writers' versions without asking."
-	^ 'replace, and don''t ask again for this session'
+	^ self grantWordFor: nil
+]
+
+{ #category : #constants }
+McpApproval class >> grantWordFor: aWriterNameOrNil [
+	"The grant's choice for the writer aWriterNameOrNil names — since slice WS-MV8 (the administrator's decision D146) 'Claude Code' and the one writer name of all of one's sessions, every session under it granted —, or for this Claude Code session where nil (D145)."
+	aWriterNameOrNil isNil ifTrue: [ ^ 'replace, and don''t ask again for this session' ].
+	^ 'replace, and don''t ask again for ', aWriterNameOrNil
 ]
 
 { #category : #constants }
 McpApproval class >> grantMeaning [
 	"What the grant does, as the dialog and the page say it (D145's defaults)."
-	^ 'Claude''s version replaces theirs, and this Claude Code session replaces other writers'' versions without asking while it works in this image — not the image''s own code, which still asks; ended by Revoke in the browser page (Approvals), by the session''s last workspace closing and by a restart'
+	^ self grantMeaningFor: nil
+]
+
+{ #category : #constants }
+McpApproval class >> grantMeaningFor: aWriterNameOrNil [
+	"What the grant does for the writer aWriterNameOrNil names (grantWordFor:; D146, slice WS-MV8), or for this Claude Code session where nil (D145's defaults)."
+	aWriterNameOrNil isNil ifTrue: [
+		^ 'Claude''s version replaces theirs, and this Claude Code session replaces other writers'' versions without asking while it works in this image — not the image''s own code, which still asks; ended by Revoke in the browser page (Approvals), by the session''s last workspace closing and by a restart' ].
+	^ 'Claude''s version replaces theirs, and ', aWriterNameOrNil, ' — every Claude Code session under that name, two at once included — replaces other writers'' versions without asking while it works in this image — not the image''s own code, which still asks; ended by Revoke in the browser page (Approvals), by its last workspace closing and by a restart'
 ]
 
 { #category : #'instance creation' }
@@ -249,7 +264,33 @@ McpApproval >> isGrantable [
 
 { #category : #accessing }
 McpApproval >> beGrantable [
-	kind == #write ifTrue: [ grantable := true ]
+	self beGrantableFor: nil
+]
+
+{ #category : #accessing }
+McpApproval >> beGrantableFor: aWriterNameOrNil [
+	"Offer the grant (D145) — since slice WS-MV8 to the writer aWriterNameOrNil names, the one writer name of all of one's Claude Code sessions (D146), or to the asking session where nil."
+	kind == #write ifTrue: [
+		grantable := true.
+		grantee := aWriterNameOrNil ]
+]
+
+{ #category : #accessing }
+McpApproval >> grantee [
+	"The named writer my grant is offered to (D146), or nil for the asking Claude Code session."
+	^ grantee
+]
+
+{ #category : #accessing }
+McpApproval >> grantWord [
+	"My grant's choice (grantWordFor:)."
+	^ self class grantWordFor: grantee
+]
+
+{ #category : #accessing }
+McpApproval >> grantMeaning [
+	"What my grant does (grantMeaningFor:)."
+	^ self class grantMeaningFor: grantee
 ]
 
 { #category : #reading }
@@ -315,7 +356,7 @@ McpApproval >> holdUntil: aMillisOrNil [
 McpApproval >> choices [
 	"The page's choices { yes word. no word. what yes does. what no does }: replace and keep, accept and keep — since slice WS-MV7, for a grantable approval (D145), followed by the grant's word and what it does."
 	grantable == true ifFalse: [ ^ choices ].
-	^ choices, { self class grantWord. self class grantMeaning }
+	^ choices, { self grantWord. self grantMeaning }
 ]
 
 { #category : #accessing }
@@ -330,7 +371,7 @@ McpApproval >> dialogMessage [
 	"The dialog's text: mine, and where a page lists me where to answer there."
 	served == true ifFalse: [ ^ message ].
 	browserOnly == true ifTrue: [ ^ message, '
-This image takes the answer in its browser page alone: under Approvals, approval ', number printString, ', choose ', (choices at: 1), ' or ', (choices at: 2), (grantable == true ifTrue: [ ' — or ', self class grantWord, ', the grant, given there alone —' ] ifFalse: [ '' ]), ' there. continue: wait here for that answer.' ].
+This image takes the answer in its browser page alone: under Approvals, approval ', number printString, ', choose ', (choices at: 1), ' or ', (choices at: 2), (grantable == true ifTrue: [ ' — or ', self grantWord, ', the grant, given there alone —' ] ifFalse: [ '' ]), ' there. continue: wait here for that answer.' ].
 	^ message, '
 You can answer here or in the image''s browser page, under Approvals (approval ', number printString, ').'
 ]
@@ -408,7 +449,7 @@ McpApproval >> decisionIn: anElicitResultOrNil [
 	content := anElicitResultOrNil at: 'content' ifAbsent: [ nil ].
 	(content isKindOf: Dictionary) ifFalse: [ ^ #no ].
 	"The grant's choice (D145; slice WS-MV7), offered by the dialog only where it takes a yes."
-	((content at: 'decision' ifAbsent: [ nil ]) = self class grantWord and: [ grantable == true and: [ browserOnly ~~ true ] ]) ifTrue: [ ^ #grant ].
+	((content at: 'decision' ifAbsent: [ nil ]) = self grantWord and: [ grantable == true and: [ browserOnly ~~ true ] ]) ifTrue: [ ^ #grant ].
 	(content at: 'decision' ifAbsent: [ nil ]) = (self dialogChoices at: 1) ifFalse: [ ^ #no ].
 	^ browserOnly == true ifTrue: [ #continue ] ifFalse: [ #yes ]
 ]

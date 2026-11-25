@@ -2734,6 +2734,191 @@ McpEndpointTest >> testEveryWorkspaceOfOneClaudeCodeSessionIsOneWriter [
 			#(#mcpOneWriter #mcpPlaceholder) do: [ :each | self removeFixtureSelector: each ] ]
 ]
 
+{ #category : #'support - writers' }
+McpEndpointTest >> freshWriterName [
+	"A writer name of the test's own for all of one's Claude Code sessions (manytalk mcp --writer; the administrator's decision D146, slice WS-MV8): no session id's shape, never used in this image before, since the notifier keeps a workspace's writer for the image's run."
+	^ 'mv8-', (Hex encode: (SystemEntropy bytes: 6))
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testOneWriterNameMakesEveryClaudeCodeSessionOneWriter [
+	"The administrator's decision D146 (slice WS-MV8): under a writer name (manytalk mcp --writer, the plugin's writer option) every workspace a Claude Code session opens with its client is one writer, Claude Code and the name. Workspace B of session T replaces what workspace A of session S saved, both open at once, with no dialog, and A's evaluation then replaces B's — the install point compares the named writer too —; the notices stay the workspace's (A hears of B's change), open_workspace still answers the workspace's own session and the hook counts that session's workspaces alone; a workspace that named no client, D, is a writer of its own and asked; image_info names the writer."
+	| name s t a b d |
+	name := self freshWriterName.
+	endpoint writerName: name.
+	s := self freshSession.
+	t := self freshSession.
+	a := self open: 'first' client: s.
+	b := self open: 'second' client: t.
+	d := self open: 'plain' client: nil.
+	self removeFixtureSelector: #mcpNamedWriter.
+	[ | saved own notice evaluated plain opened hook quiet info |
+	capabilities := self asking.
+	saved := self save: 'mcpNamedWriter ^ 1' in: a base: 'absent'.
+	self assert: false equals: (saved at: 'isError').
+	own := self save: 'mcpNamedWriter ^ 2' in: b base: (self baseOf: #mcpNamedWriter in: b).
+	self assert: false equals: (own at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpNamedWriter.
+	hook := self call: 'notices' arguments: (Dictionary new at: 'client' put: s; yourself).
+	self assert: ((self text: hook) includesSubstring: '1 change by other writers').
+	quiet := self call: 'notices' arguments: (Dictionary new at: 'client' put: t; yourself).
+	self assert: '{}' equals: (self text: quiet).
+	notice := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself).
+	self assert: (((self structured: notice) at: 'notices') anySatisfy: [ :each | (each at: 'selector') = 'mcpNamedWriter' ]).
+	evaluated := self change: 'mcpNamedWriter ^ 3' by: a.
+	self assert: false equals: (evaluated at: 'isError').
+	self assert: 3 equals: McpEndpointFixture new mcpNamedWriter.
+	plain := self call: 'save_method' arguments: (self saveArguments: 'mcpNamedWriter ^ 4' in: d base: (self baseOf: #mcpNamedWriter in: d)).
+	self assert: 'input_required' equals: (plain at: 'resultType').
+	self assert: 3 equals: McpEndpointFixture new mcpNamedWriter.
+	opened := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'third'; at: 'client' put: t; yourself)).
+	self assert: t equals: (opened at: 'client').
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: name equals: (info at: 'writer') ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpNamedWriter ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAnotherWriterNameAsksAndNoNameKeepsAWriterPerSession [
+	"D146 (slice WS-MV8): the host's writer is a writer name or nothing — empty, absent or in a session id's shape it is none —; a workspace opened under another writer name is another writer, asked about the first name's version, its grant worded for its own name; with no name (an empty --writer: D144) each Claude Code session is a writer of its own again — another workspace of the same session unasked, another session asked and offered this session's grant — and the same session's workspace is not the name's writer either."
+	| first second s t |
+	first := self freshWriterName.
+	second := self freshWriterName.
+	s := self freshSession.
+	t := self freshSession.
+	endpoint host: (Dictionary new at: 'writer' put: first; yourself).
+	self assert: first equals: endpoint writerName.
+	#('' '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10' 'two words') do: [ :each |
+		endpoint host: (Dictionary new at: 'writer' put: each; yourself).
+		self assert: endpoint writerName isNil ].
+	endpoint host: Dictionary new.
+	self assert: endpoint writerName isNil.
+	self should: [ endpoint writerName: 'two words' ] raise: InvalidArgument.
+	#(#mcpNamedOther #mcpUnnamed) do: [ :each | self removeFixtureSelector: each ].
+	[ | a b c d e saved asked savedToo own other askedToo |
+	capabilities := self asking.
+	endpoint writerName: first.
+	a := self open: 'first' client: s.
+	saved := self save: 'mcpNamedOther ^ 1' in: a base: 'absent'.
+	self assert: false equals: (saved at: 'isError').
+	endpoint writerName: second.
+	b := self open: 'second' client: s.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpNamedOther ^ 2' in: b base: (self baseOf: #mcpNamedOther in: b)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: { 'replace'. 'keep'. McpApproval grantWordFor: 'Claude Code ', second } equals: (self enumOf: asked).
+	self assert: 1 equals: McpEndpointFixture new mcpNamedOther.
+	endpoint writerName: nil.
+	c := self open: 'third' client: s.
+	d := self open: 'fourth' client: s.
+	e := self open: 'fifth' client: t.
+	savedToo := self save: 'mcpUnnamed ^ 1' in: c base: 'absent'.
+	self assert: false equals: (savedToo at: 'isError').
+	own := self save: 'mcpUnnamed ^ 2' in: d base: (self baseOf: #mcpUnnamed in: d).
+	self assert: false equals: (own at: 'isError').
+	other := self call: 'save_method' arguments: (self saveArguments: 'mcpUnnamed ^ 3' in: e base: (self baseOf: #mcpUnnamed in: e)).
+	self assert: 'input_required' equals: (other at: 'resultType').
+	self assert: { 'replace'. 'keep'. McpApproval grantWord } equals: (self enumOf: other).
+	self assert: 2 equals: McpEndpointFixture new mcpUnnamed.
+	askedToo := self call: 'save_method' arguments: (self saveArguments: 'mcpNamedOther ^ 3' in: c base: (self baseOf: #mcpNamedOther in: c)).
+	self assert: 'input_required' equals: (askedToo at: 'resultType').
+	self assert: 1 equals: McpEndpointFixture new mcpNamedOther ]
+		ensure: [
+			capabilities := nil.
+			#(#mcpNamedOther #mcpUnnamed) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testUnderAWriterNameTheGrantIsTheNames [
+	"D145 under D146 (slice WS-MV8): the grant offered to a workspace that writes under a writer name is the name's — its word and meaning name Claude Code and the name, in the dialog's enum and text and on the page's board —; given in one session's workspace, it lets another session's workspace under the name replace other writers' versions unasked; the page's record of it names the writer; it lasts while a workspace of the name is open — closing one of two keeps it, closing the last ends it —, and a workspace opened later is asked again."
+	| name writer word b c |
+	self withPage.
+	name := self freshWriterName.
+	writer := 'Claude Code ', name.
+	word := McpApproval grantWordFor: writer.
+	endpoint writerName: name.
+	b := self open: 'granted' client: self freshSession.
+	c := self open: 'other' client: self freshSession.
+	self removeFixtureSelector: #mcpNamedGrant.
+	[ | arguments asked granted grants other e again |
+	self browserChange: 'mcpNamedGrant ^ 1'.
+	capabilities := self asking.
+	arguments := self saveArguments: 'mcpNamedGrant ^ 2' in: b base: (self baseOf: #mcpNamedGrant in: b).
+	asked := self call: 'save_method' arguments: arguments.
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: { 'replace'. 'keep'. word } equals: (self enumOf: asked).
+	self assert: ((self dialogTextOf: asked) includesSubstring: (McpApproval grantMeaningFor: writer)).
+	self assert: ((self board first at: 7) includes: word).
+	granted := self retry: arguments state: (asked at: 'requestState') decision: word.
+	self assert: false equals: (granted at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpNamedGrant.
+	self assert: 1 equals: endpoint grants size.
+	self assert: writer equals: (endpoint grants first at: 'writer').
+	grants := (listener reference request: #standingGrants) value.
+	self assert: 1 equals: grants size.
+	self assert: writer equals: (grants first at: 7).
+	self browserChange: 'mcpNamedGrant ^ 3'.
+	other := self save: 'mcpNamedGrant ^ 4' in: c base: (self baseOf: #mcpNamedGrant in: c).
+	self assert: false equals: (other at: 'isError').
+	self assert: 4 equals: McpEndpointFixture new mcpNamedGrant.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+	self assert: 1 equals: endpoint grants size.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: c; yourself).
+	self assert: endpoint grants isEmpty.
+	e := self open: 'later' client: self freshSession.
+	self browserChange: 'mcpNamedGrant ^ 5'.
+	again := self call: 'save_method' arguments: (self saveArguments: 'mcpNamedGrant ^ 6' in: e base: (self baseOf: #mcpNamedGrant in: e)).
+	self assert: 'input_required' equals: (again at: 'resultType').
+	self assert: 5 equals: McpEndpointFixture new mcpNamedGrant ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpNamedGrant ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAWriterNameIsTheSameWriterAfterARestart [
+	"D146 and WS-MV7's restore (slice WS-MV8): a change journal entry written under a writer name — its client the name — is the name's after a restart, whatever name the new endpoint was given: a new workspace of another Claude Code session under the same name replaces it with no dialog, its evaluation too, and one under another name is asked."
+	| name old selectors |
+	name := self freshWriterName.
+	old := 'w', (Hex encode: (SystemEntropy bytes: 8)).
+	selectors := #(#mcpRestartNamed #mcpRestartNamedToo).
+	selectors do: [ :each | self removeFixtureSelector: each ].
+	[ | entry b c asked own evaluated |
+	endpoint stop.
+	selectors do: [ :each |
+		McpEndpointFixture addSelector: each withMethod: (Compiler compile: each asString, ' ^ 1' in: McpEndpointFixture classified: nil) ].
+	SystemChangeNotifier flush.
+	endpoint := McpEndpoint on: transport.
+	endpoint start.
+	entry := [ :selector | Dictionary new
+		at: 'key' put: 'method McpEndpointFixture instance ', selector;
+		at: 'writer' put: 'workspace ', old;
+		at: 'client' put: name;
+		at: 'seq' put: 1;
+		at: 'time' put: nil;
+		at: 'kind' put: 'methodChanged';
+		yourself ].
+	endpoint restoreWriters: { entry value: 'mcpRestartNamed'. entry value: 'mcpRestartNamedToo' }.
+	endpoint writerName: self freshWriterName.
+	c := self open: 'another name' client: self freshSession.
+	endpoint writerName: name.
+	b := self open: 'the name' client: self freshSession.
+	capabilities := self asking.
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpRestartNamed ^ 2' in: c base: (self baseOf: #mcpRestartNamed in: c)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: 1 equals: McpEndpointFixture new mcpRestartNamed.
+	own := self save: 'mcpRestartNamed ^ 3' in: b base: (self baseOf: #mcpRestartNamed in: b).
+	self assert: false equals: (own at: 'isError').
+	self assert: 3 equals: McpEndpointFixture new mcpRestartNamed.
+	evaluated := self change: 'mcpRestartNamedToo ^ 2' by: b.
+	self assert: false equals: (evaluated at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpRestartNamedToo ]
+		ensure: [
+			capabilities := nil.
+			selectors do: [ :each | self removeFixtureSelector: each ] ]
+]
+
 { #category : #'tests - writers' }
 McpEndpointTest >> testTheSameSessionIsTheSameWriterAfterARestart [
 	"D144 and WS-MV3's m5 (slice WS-MV7): after a restart — here a new endpoint over the image, its record of latest writers restored as the host hands it from the change journal, each entry naming the Claude Code session of its line's workspace (client) — a new workspace of that session replaces what its workspace wrote before the restart with no dialog; the same session is asked about an entry that named no session (a workspace of its own) and a tab's (the browser's), its evaluation refused the tab's (the install point's record restored too), and another session is asked about the session's own."
