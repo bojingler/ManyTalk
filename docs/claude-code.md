@@ -385,8 +385,10 @@ New-Item -ItemType Junction -Path $HOME\manytalk\current -Target $HOME\manytalk\
   extraction, and the README's notes on what Smart App Control refuses
   ([the README](../README.md#the-release-archive)).
 - **The project**: the files of section 3.3, saved as UTF-8 by an editor — with or without a
-  byte-order mark, with CRLF or LF line ends: the build and the poll read them alike (slice
-  WS-MC4) —, then `manytalk test --project .`.
+  byte-order mark, with CRLF or LF line ends: the build, the poll and the image's saves read them
+  alike, a save keeping the mark (slice WS-MC4) —, then `manytalk test --project .`. A known limit:
+  a file rewritten with the same size within a few milliseconds of the image's own write of it can
+  go unnoticed when nothing polls within two seconds (ADR-035's notes of slice WS-MC4).
 - **Claude Code**: `claude plugin marketplace add $HOME\manytalk\current\claude-code` once, and
   `claude plugin install manytalk@manytalk --scope project` in the project, as on macOS. Whether
   Claude Code starts the option's default, `manytalk`, as `manytalk.exe` from `PATH` is for
@@ -994,7 +996,8 @@ The workflow skill's section 9 tells Claude the same.
   and their print strings — whatever Claude typed or an evaluation printed, secrets included — for
   the last five sessions, and every replaced source. No prompt text reaches it: the hooks pass
   none. Its directory is owner-only (0700, its files 0600, on POSIX; on Windows a project outside
-  the user's profile does not inherit the profile's owner-only access, which WS-MC4 verifies).
+  the user's profile does not inherit the profile's owner-only access — unverified: WS-MC4's visit
+  read the token files' access, not the journal's, which a later visit reads).
   Remove `build/journal/` to forget the sessions. Recovery reads the journal as untrusted data:
   every line validated, a line that fails stopping the reading and set aside, a stored file checked
   against its hash, a source compiled under the session's rules and never evaluated for being

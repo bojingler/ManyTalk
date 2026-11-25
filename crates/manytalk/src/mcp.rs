@@ -1220,7 +1220,9 @@ pub(crate) fn packages_literal(application: Option<&[String]>) -> String {
 }
 
 /// A file created afresh at `path` for `flag`, readable by its user alone (mode 0600 on POSIX; on
-/// Windows the directory's ACL, which WS-MC4 verifies): an old file there is removed first, a
+/// Windows the directory's ACL — under the profile owner-only, as slice WS-MC4 read it for the token
+/// files; elsewhere, a project's journal outside the profile, unverified): an old file there is
+/// removed first, a
 /// missing parent directory created.
 pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, String> {
     let failed = |error: std::io::Error| format!("cannot write {flag} {}: {error}", path.display());
@@ -1229,7 +1231,7 @@ pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, Strin
         && !parent.is_dir()
     {
         // A directory made here is its user's alone on POSIX (D.3); on Windows it inherits the
-        // profile's owner-only ACL, which WS-MC4 verifies.
+        // profile's owner-only ACL (read by slice WS-MC4 for the token files' directory).
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]

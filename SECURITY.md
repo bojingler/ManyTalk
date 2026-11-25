@@ -190,7 +190,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   change with the source it replaced, the test runs' selections, and copies of the sources root's
   Tonel files at each unit's close (`store/`). The directory is created owner-only (0700, its files
   0600, on POSIX; on Windows a project outside the user's profile does not inherit its owner-only
-  ACL, which WS-MC4 verifies), a symbolic link where it or the journal is expected is refused, and
+  ACL — unverified: slice WS-MC4's visit read the token files' access, not the journal's, which a
+  later visit reads), a symbolic link where it or the journal is expected is refused, and
   the journal is appended through one handle opened at the start, capped at 256 MiB. No prompt
   text reaches it unless the administrator opts in through the plugin's configuration, and then a
   unit's label is the first line, cut at 80 characters. `build/` is git-ignored; remove

@@ -14,7 +14,8 @@
 //!
 //! Every directory is created owner-only (0700 on POSIX) and every file 0600; a symbolic link on
 //! the journal's path, or where a directory or the journal is expected, is refused. On Windows a
-//! project outside the user's profile does not inherit its owner-only ACL, which WS-MC4 verifies.
+//! project outside the user's profile does not inherit its owner-only ACL — unverified: slice
+//! WS-MC4's visit read the token files' access, not the journal's, which a later visit reads.
 //!
 //! # Sessions
 //!
@@ -202,7 +203,8 @@ fn private_dir(path: &Path) -> Result<(), String> {
             path.display()
         )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // On Windows the directory inherits its parent's ACL (WS-MC4 verifies it, J.8).
+            // On Windows the directory inherits its parent's ACL (J.8; unverified for the journal,
+            // which slice WS-MC4's visit did not read).
             #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]

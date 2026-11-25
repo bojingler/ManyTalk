@@ -6859,7 +6859,11 @@ is written as steps for the administrator (kept outside the repository).
   shared a stamp and the second was missed — `journal.rs`' comparison test failed so there, once
   in two runs. The journal's compare and the sources' poll now read and hash a file modified within
   `sources::SETTLED_AFTER` (2 s) whatever its stamp, git's "racily clean" rule; the cost is a read
-  of the files written in the last two seconds.
+  of the files written in the last two seconds. *A known limit* (the review's m2): the age is
+  measured against now, not against when the base was taken, so a same-size rewrite within one
+  NTFS tick of the base's own write is still missed for good when no poll or compare runs within
+  those two seconds; recording the base's time and distrusting a stamp within a tick of it would
+  close it, left for a later slice.
 - **Two test fixes**: `mt-platform`'s `nothing_is_installed_elsewhere` held for Windows too;
   `tests/mcp.rs`' disk leg put a Windows path's backslashes into a JSON string unescaped.
 
@@ -6929,6 +6933,20 @@ connections, 7 of 7 genuine requests answered, at most 1.04 s, the parent's hand
 - *The 300 ms stop* and *`mcp.held`*: above.
 - *The poll's times on NTFS*: no timed runs this round; a file saved again was seen at the next
   call's poll; a same-size rewrite within a clock tick was not, before the settled rule above.
+
+**After the review** (2026-11-25, 23:49). M1: the two flood legs kept every silent connection open
+in the test process (about 800), so under a Terminal's default limit of 256 the test ran out first;
+the flood now lets go of what the server closed and counts what it opened — both legs, and the
+exhaustion leg, pass under `ulimit -n 256` in a fresh shell. m1: the sources writer refused every
+save into a file that begins with a byte-order mark (`headerEndOf:` answered nil); it reads past
+the mark and keeps it on every edit (`SourcesWriter >> bomSizeOf:`, `SourcesWriterTest >>
+testAFileWithAByteOrderMarkIsEditedAndKeepsIt`, both executors). m2: stated above as a known
+limit. m3: the exhaustion leg's first answer may wait up to 45 s for the image to wind the tabs'
+sessions down under load; the three after it must each come within two seconds. n1: the free
+descriptor look of WS-RJ3 (a copy of the listener's descriptor made and closed before each
+accept, every 5 ms while the pool's accept idles; on Windows a `WSADuplicateSocket`) is left as it
+is. n2: the journal's directory ACL outside the profile was not read by the visit; the documents
+say so, left for a later visit.
 
 **For the administrator** (steps kept outside the repository): (b) the window's X on a serving
 console; (e) Git Bash's mintty; (f) Ctrl-C in Claude Code's console; the plugin from the zip with
