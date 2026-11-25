@@ -6853,6 +6853,13 @@ is written as steps for the administrator (kept outside the repository).
   taken in; the host's `sourcesDiverged` now hands both texts to the image without the mark, so a
   file saved again with one and no other change is its base again, and one with an edit shows its
   method. CRLF line ends read already.
+- **A stamp is trusted only for a file left alone two seconds** (the row's "the poll's times on
+  NTFS"): on Windows a stamp is the size and the time alone (WS-MV5's n2), and NTFS takes its time
+  from a clock that ticks every few milliseconds, so two writes of the same size within one tick
+  shared a stamp and the second was missed — `journal.rs`' comparison test failed so there, once
+  in two runs. The journal's compare and the sources' poll now read and hash a file modified within
+  `sources::SETTLED_AFTER` (2 s) whatever its stamp, git's "racily clean" rule; the cost is a read
+  of the files written in the last two seconds.
 - **Two test fixes**: `mt-platform`'s `nothing_is_installed_elsewhere` held for Windows too;
   `tests/mcp.rs`' disk leg put a Windows path's backslashes into a JSON string unescaped.
 
@@ -6921,7 +6928,7 @@ connections, 7 of 7 genuine requests answered, at most 1.04 s, the parent's hand
   administrator's step (Windows' process creation adds `.exe` to a name without one).
 - *The 300 ms stop* and *`mcp.held`*: above.
 - *The poll's times on NTFS*: no timed runs this round; a file saved again was seen at the next
-  call's poll, and the stamp there is its size and time (WS-MV5's n2).
+  call's poll; a same-size rewrite within a clock tick was not, before the settled rule above.
 
 **For the administrator** (steps kept outside the repository): (b) the window's X on a serving
 console; (e) Git Bash's mintty; (f) Ctrl-C in Claude Code's console; the plugin from the zip with

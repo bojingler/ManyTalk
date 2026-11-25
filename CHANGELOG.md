@@ -620,6 +620,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - A Tonel file saved with a UTF-8 byte-order mark, as editors on Windows may save one, is read as
   without it (slice WS-MC4): the build refused it, and the poll listed it as a file that does not
   read as Tonel text, its changes not taken in.
+- A file rewritten with the same size within a moment of its last write is seen as changed on
+  Windows too (slice WS-MC4): a stamp there is the size and the time alone, which NTFS takes from a
+  clock that ticks every few milliseconds, so the change journal's compare and the sources' poll
+  missed such a rewrite. A file modified within the last two seconds is now read and hashed
+  whatever its stamp.
 - A console whose window went without its close event no longer leaves `manytalk serve`'s token
   files behind (slice WS-MC4): Windows answers every write to it `ERROR_PIPE_NOT_CONNECTED`, which
   is now a reader gone, as a broken pipe is, where the stop's next line panicked.
