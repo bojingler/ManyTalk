@@ -3014,8 +3014,9 @@ McpEndpoint class >> isSessionId: aString [
 
 { #category : #constants }
 McpEndpoint class >> isWriterName: aStringOrNil [
-	"Whether aStringOrNil is a writer name for all of one's Claude Code sessions (the administrator's decision D146; slice WS-MV8): visible ASCII, at most writerNameLimit characters, not in a session id's shape (isSessionId:), which would name that session's writer — what manytalk mcp --writer takes."
+	"Whether aStringOrNil is a writer name for all of one's Claude Code sessions (the administrator's decision D146; slice WS-MV8): visible ASCII, at most writerNameLimit characters, not in a session id's shape (isSessionId:), which would name that session's writer — what manytalk mcp --writer takes —, and not the word session, which asks for a writer per session (the review's m1)."
 	(aStringOrNil isKindOf: String) ifFalse: [ ^ false ].
+	aStringOrNil = 'session' ifTrue: [ ^ false ].
 	(aStringOrNil isEmpty or: [ aStringOrNil size > self writerNameLimit ]) ifTrue: [ ^ false ].
 	(aStringOrNil allSatisfy: [ :each | each asInteger between: 33 and: 126 ]) ifFalse: [ ^ false ].
 	^ (self isSessionId: aStringOrNil) not

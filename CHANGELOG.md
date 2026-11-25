@@ -81,7 +81,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   dialog, and D145's grant is the name's, its choice reading "replace, and don't ask again for
   Claude Code <name>", ending with the name's last open workspace. Two sessions working at once
   under one name are one writer too and replace each other's code unasked; the notices still tell
-  each workspace of the other's changes. An empty value keeps a writer per session (D144); a
+  each workspace of the other's changes. The word `session` (or an empty value) keeps a writer per
+  session (D144) — Claude Code may hand a cleared option's default, so the option says to type it; a
   placeholder left unexpanded is the default; a name is visible ASCII of at most 64 bytes, not in
   a session id's shape, anything else refused at the start. The change journal's lines name the
   writer (`client`), so that the restore after a restart, and after a change of the option, keeps

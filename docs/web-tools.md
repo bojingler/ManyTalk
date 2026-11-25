@@ -451,8 +451,15 @@ session is one writer, which overwrites its own code unasked — offers a third 
 and don't ask again for this session**: the write is applied, and the session replaces other
 writers' versions without asking while it has a workspace open in the image — never the image's
 own code, never past the notices' gate. **Standing grants**, under the approvals, lists every grant
-in force — the session's id, who gave it — with **Revoke**, which ends it; a grant ends too with the
-session's last workspace and with a restart of the image. Every tab of the page is one writer, the
+in force — its writer, who gave it — with **Revoke**, which ends it; a grant ends too with its
+writer's last workspace and with a restart of the image. Since slice WS-MV8 (the administrator's
+decision D146), where the image was given one writer name for all of one's Claude Code sessions
+(`manytalk mcp --writer`, the plugin's `writer` option, `ClaudeMCP` by default), every session's
+workspaces are that one writer, **Claude Code ClaudeMCP**: the third choice reads **Replace, and
+don't ask again for Claude Code ClaudeMCP**, the grant holds for every session under the name, its
+line names that writer (`grants`' `writer`, beside the granting session's `client`), and it ends
+with the name's last open workspace; without a name (`--writer session`) the writer is the session,
+`Claude Code session <id>`, as above. Every tab of the page is one writer, the
 browser: Claude's dialog names it so; between tabs the compare view still opens when another tab's
 change lands under unsaved text, as a workspace's stale base is still refused.
 
@@ -1692,9 +1699,11 @@ workspace, session, tool, message, choices: { yes, no, yesMeans, noMeans, grant?
 askedAt, expiresAt, state, decision?, answeredBy? }` — `kind` `write` or `accept`, the times the
 wall clock's milliseconds, `state` `pending` or `answered`, `grant` the third choice of an
 overwrite asked for a Claude Code session (since slice WS-MV7, D145) —, and the grants in force,
-each `{ grant, client, session, by, at, approval }` — the grant's number, the Claude Code
+each `{ grant, client, session, by, at, approval, writer }` — the grant's number, the Claude Code
 session's id, the granting workspace's session number, who gave it (`the dialog`, `browser session
-3`), when, and the approval it came with —; every later change is pushed as `approval { kind:
+3`), when, the approval it came with and, since slice WS-MV8, the writer it is (`Claude Code session
+<id>`, or `Claude Code <name>` under one writer name for all of one's sessions, D146) —; every later
+change is pushed as `approval { kind:
 asked, approval }`, `{ kind: answered, approval, decision: yes|no|grant, session }`, `{ kind:
 settled, approval, how }` (`applied`, `declined`, `expired`, `withdrawn`, `closed`, `dropped`),
 `{ kind: granted, grant }`, `{ kind: grantEnded, grant, how }` (`revoked`, `ended`, `closed`) or

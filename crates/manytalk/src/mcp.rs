@@ -221,9 +221,9 @@ pub struct NoticeOptions {
     /// `--writer NAME` (K.4 item 6 as amended; the administrator's decision D146; slice WS-MV8):
     /// the one writer every workspace a Claude Code session opens is — `Claude Code NAME` in the
     /// conflict check, whichever session passed its `client` —, so that the user's later sessions
-    /// replace their earlier sessions' code unasked and D145's grant is the name's; `None`, the
-    /// default and an empty value, keeps D144's writer per session. The plugin's `writer` option,
-    /// `ClaudeMCP` by default ([`DEFAULT_WRITER`]).
+    /// replace their earlier sessions' code unasked and D145's grant is the name's; `None` — the
+    /// default, the word [`PER_SESSION`] or an empty value — keeps D144's writer per session. The
+    /// plugin's `writer` option, `ClaudeMCP` by default ([`DEFAULT_WRITER`]).
     pub writer: Option<String>,
 }
 
@@ -233,6 +233,11 @@ pub const DEFAULT_WRITER: &str = "ClaudeMCP";
 
 /// The longest writer name `--writer` takes, in bytes (slice WS-MV8).
 pub const WRITER_LIMIT: usize = 64;
+
+/// The word `--writer` takes for a writer per Claude Code session (D144) instead of a name (the
+/// review of slice WS-MV8, m1): Claude Code may resolve a plugin option the user cleared to its
+/// default, so the plugin's settings need a word to say it; never a name.
+pub const PER_SESSION: &str = "session";
 
 impl NoticeOptions {
     /// `--watch`'s value: `on` or `off` (also `true`/`false`, as a plugin option may hand it); a
@@ -268,13 +273,14 @@ impl NoticeOptions {
 
     /// `--writer`'s value (the administrator's decision D146; slice WS-MV8): the name, visible
     /// ASCII — letters, digits and punctuation, no space —, at most [`WRITER_LIMIT`] bytes, and not
-    /// in a Claude Code session id's shape (a UUID, which would name that session's writer); an
-    /// empty value is `None`, D144's writer per session; a placeholder Claude Code left unexpanded
-    /// (`${user_config.writer}`, a plugin installed before the option) is the plugin's default,
-    /// [`DEFAULT_WRITER`], as `--browser`'s placeholder is off. Anything else is refused, so that
-    /// the server does not start under a name the user did not mean.
+    /// in a Claude Code session id's shape (a UUID, which would name that session's writer); the
+    /// word [`PER_SESSION`] and an empty value are `None`, D144's writer per session (the review's
+    /// m1: Claude Code may hand a cleared option's default, so the word says it); a placeholder
+    /// Claude Code left unexpanded (`${user_config.writer}`, a plugin installed before the option)
+    /// is the plugin's default, [`DEFAULT_WRITER`], as `--browser`'s placeholder is off. Anything
+    /// else is refused, so that the server does not start under a name the user did not mean.
     pub fn parse_writer(text: &str) -> Result<Option<String>, String> {
-        if text.is_empty() {
+        if text.is_empty() || text == PER_SESSION {
             return Ok(None);
         }
         if text.starts_with("${") {
@@ -282,7 +288,7 @@ impl NoticeOptions {
         }
         if text.len() > WRITER_LIMIT || !text.bytes().all(|b| (33..=126).contains(&b)) {
             return Err(format!(
-                "`--writer {text:?}`: a writer name is visible ASCII — letters, digits and punctuation, no space — of at most {WRITER_LIMIT} bytes, or empty for a writer per Claude Code session (ADR-035 K.4 item 6, D146)"
+                "`--writer {text:?}`: a writer name is visible ASCII — letters, digits and punctuation, no space — of at most {WRITER_LIMIT} bytes, or `{PER_SESSION}` for a writer per Claude Code session (ADR-035 K.4 item 6, D146)"
             ));
         }
         if is_session_id(text) {

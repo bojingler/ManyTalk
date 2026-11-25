@@ -323,6 +323,8 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   your code unasked, and so does another session working at the same time. Still pass this
   session's id; the notices then are your only word of the other session's changes: read them
   before you build on what changed, and tell the user when another session replaced your work.
+  A user who wants each session asked about the others' code types the word `session` in the
+  option (`/plugin`; not an empty field, which may come back as `ClaudeMCP`).
 - **Notices head the replies.** When another writer changes something the workspace registered,
   the next reply naming the workspace begins with `Notices:` (structured `notices`): what changed,
   who changed it and when, and for a method its source now and its `base` now. Read them before

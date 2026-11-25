@@ -132,6 +132,10 @@ TOOL_PREFIX = f"mcp__plugin_{NAME}_{SERVER}__"
 OPTIONS = {NAME: NAME, "watch": "off", "browser": "off", "writer": "ClaudeMCP"}
 SERVER_ARGS = ["mcp", "--project", "${CLAUDE_PROJECT_DIR}", "--watch", "${user_config.watch}",
                "--browser", "${user_config.browser}", "--writer", "${user_config.writer}"]
+# The writer option's word for a writer per Claude Code session (`--writer session`; the review of
+# slice WS-MV8, m1): Claude Code may resolve a cleared option to its default, so the option's text
+# must tell the user to type it.
+PER_SESSION_WORD = "the word session"
 # H.4's skills.
 SKILLS = ("workflow", "language", "concurrency", "testing", "diagnostics", "converting")
 # Claude Code's limits (its skills and MCP pages, ADR-035's sources): the skill listing cuts a
@@ -739,6 +743,11 @@ def check_manifests(root: Path, stdio_limit_seconds: int | None = None) -> tuple
         for key, default in OPTIONS.items():
             if (options.get(key) or {}).get("default") != default:
                 problems.append(f"{PLUGIN_JSON}: userConfig.{key}.default must be {default!r}")
+        writer_text = str((options.get("writer") or {}).get("description", ""))
+        if "writer" in options and PER_SESSION_WORD not in writer_text:
+            problems.append(f"{PLUGIN_JSON}: userConfig.writer.description must name "
+                            f"{PER_SESSION_WORD!r}, the value for a writer per session "
+                            f"(`--writer session`; D146)")
     if mcp is not None:
         servers = mcp.get("mcpServers") or {}
         if set(servers) != {SERVER}:

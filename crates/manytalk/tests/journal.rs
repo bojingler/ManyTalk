@@ -750,6 +750,47 @@ fn one_writer_name_replaces_another_sessions_code_after_a_restart_unasked() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// The review of slice WS-MV8 (m1, n3): `--writer session` is a writer per Claude Code session,
+/// whose lines name the session; after a clean stop and a start under a name, the code stays that
+/// session's — the same session's workspace under the name is asked once (`approvalUnavailable`)
+/// —, and the name's own code is its own from then on.
+#[test]
+fn a_per_session_change_stays_the_sessions_after_a_start_under_a_name() {
+    const SESSION: &str = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+    let Some(project) = shapes("per-session-then-named") else {
+        return;
+    };
+    let extension = project.join("src/Shapes/Integer.extension.st");
+    let mut mcp = Mcp::start_with(&project, &["--writer", "session"]);
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""writer":null"#), "{info}");
+    let first = open_for(&mut mcp, Some(SESSION));
+    let saved = save_through(&mut mcp, &first, "isTiny ^ self < 3");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    mcp.stop();
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(
+        journal.contains(&format!(r#""client":"{SESSION}""#)),
+        "{journal}"
+    );
+
+    let mut mcp = Mcp::start_with(&project, &["--writer", "ClaudeMCP"]);
+    let named = open_for(&mut mcp, Some(SESSION));
+    let asked = save_through(&mut mcp, &named, "isTiny ^ self < 4");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    let own = save_through(&mut mcp, &named, "isSmall ^ self < 10");
+    assert!(own.contains(r#""isError":false"#), "{own}");
+    let again = save_through(&mut mcp, &named, "isSmall ^ self < 11");
+    assert!(again.contains(r#""isError":false"#), "{again}");
+    mcp.stop();
+    let text = read(&extension);
+    assert!(
+        text.contains("self < 3") && text.contains("self < 11"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 /// The review of slice WS-MV7, n4 and n3: after `rewind_image` the record of latest writers is the
 /// unit's — the same session's code its own, another session and a workspace of its own asked —,
 /// and a replayed change names its writer's Claude Code session (`client`) as the line it replays

@@ -2782,7 +2782,7 @@ McpEndpointTest >> testOneWriterNameMakesEveryClaudeCodeSessionOneWriter [
 
 { #category : #'tests - writers' }
 McpEndpointTest >> testAnotherWriterNameAsksAndNoNameKeepsAWriterPerSession [
-	"D146 (slice WS-MV8): the host's writer is a writer name or nothing — empty, absent or in a session id's shape it is none —; a workspace opened under another writer name is another writer, asked about the first name's version, its grant worded for its own name; with no name (an empty --writer: D144) each Claude Code session is a writer of its own again — another workspace of the same session unasked, another session asked and offered this session's grant — and the same session's workspace is not the name's writer either."
+	"D146 (slice WS-MV8): the host's writer is a writer name or nothing — empty, absent, the word session (the review's m1) or in a session id's shape it is none —; a workspace opened under another writer name is another writer, asked about the first name's version, its grant worded for its own name; with no name (an empty --writer: D144) each Claude Code session is a writer of its own again — another workspace of the same session unasked, another session asked and offered this session's grant — and the same session's workspace is not the name's writer either."
 	| first second s t |
 	first := self freshWriterName.
 	second := self freshWriterName.
@@ -2790,7 +2790,7 @@ McpEndpointTest >> testAnotherWriterNameAsksAndNoNameKeepsAWriterPerSession [
 	t := self freshSession.
 	endpoint host: (Dictionary new at: 'writer' put: first; yourself).
 	self assert: first equals: endpoint writerName.
-	#('' '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10' 'two words') do: [ :each |
+	#('' 'session' '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10' 'two words') do: [ :each |
 		endpoint host: (Dictionary new at: 'writer' put: each; yourself).
 		self assert: endpoint writerName isNil ].
 	endpoint host: Dictionary new.

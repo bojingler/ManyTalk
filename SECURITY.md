@@ -329,7 +329,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   from a session to every session the entry serves, by the user's choice of the setting; the
   notices still tell each workspace of the other's changes, and the gate, the base and the image's
   own code hold as before. Where people or unrelated tasks share an image, give each its own name,
-  or leave the option empty for a writer per session (D144). The name is no credential either: it
+  or type the word `session` in the option for a writer per session (D144; a cleared field may
+  come back as the default). The name is no credential either: it
   is the setting's, not the model's — no tool argument chooses it —, and a session's `client`
   still binds the hook's count and the stdio binding as above. A change keeps the name it was made
   under in the change journal, so that a later start under another name, or none, asks about it.

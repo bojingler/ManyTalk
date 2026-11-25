@@ -136,7 +136,8 @@ class Fixture:
                            "browser": {"type": "string", "title": "Browser",
                                        "description": "on or off.", "default": "off"},
                            "writer": {"type": "string", "title": "Writer",
-                                      "description": "A name.", "default": "ClaudeMCP"}}}))
+                                      "description": "A name, or the word session.",
+                                      "default": "ClaudeMCP"}}}))
         self.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {"image": {
             "command": "${user_config.manytalk}",
             "args": ARGS, "timeout": 1560000}}}))
@@ -323,6 +324,11 @@ class PluginCheckTest(unittest.TestCase):
         plugin["userConfig"]["writer"]["default"] = ""
         path.write_text(json.dumps(plugin), encoding="utf-8")
         self.assertFails("userConfig.writer.default must be 'ClaudeMCP'")
+        # The review's m1: the text names the word for a writer per session.
+        plugin["userConfig"]["writer"]["default"] = "ClaudeMCP"
+        plugin["userConfig"]["writer"]["description"] = "A name; empty for one per session."
+        path.write_text(json.dumps(plugin), encoding="utf-8")
+        self.assertFails("userConfig.writer.description must name 'the word session'")
         del plugin["userConfig"]["writer"]
         path.write_text(json.dumps(plugin), encoding="utf-8")
         self.assertFails("the writer name, D146")

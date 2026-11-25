@@ -489,8 +489,8 @@ Options:
   --writer <name>            with --mcp: the one writer every workspace a Claude Code session
                              opens (its client) is, Claude Code <name>, so that one's sessions
                              replace each other's code unasked, two at once included (D146);
-                             visible ASCII, at most 64 bytes; empty or not given: a writer per
-                             session (D144); a placeholder left unexpanded: ClaudeMCP
+                             visible ASCII, at most 64 bytes; session, empty or not given: a
+                             writer per session (D144); a placeholder left unexpanded: ClaudeMCP
   --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
                              also --level0=restricted), off by default; --level0=broad runs
                              broader Level 0 (ADR-028 A.2)
@@ -596,8 +596,9 @@ Options:
                              client) is, Claude Code <name>: one's sessions, later ones and two
                              at once, replace each other's code without asking, and a grant is
                              the name's (D146) — the plugin's writer option, ClaudeMCP by
-                             default; visible ASCII, at most 64 bytes; empty or not given: a
-                             writer per session (D144); a placeholder left unexpanded: ClaudeMCP
+                             default; visible ASCII, at most 64 bytes; session, empty or not
+                             given: a writer per session (D144); a placeholder left unexpanded:
+                             ClaudeMCP
   --list-tools               print the tool table of a fresh image — the tools/list definitions,
                              one JSON object a line, in the table's order — and exit
 
@@ -2414,6 +2415,9 @@ mod tests {
             ("alice@laptop", Some("alice@laptop")),
             ("${user_config.writer}", Some(crate::mcp::DEFAULT_WRITER)),
             ("", None),
+            // The review's m1: the word for a writer per session, never a name.
+            ("session", None),
+            ("sessions", Some("sessions")),
         ] {
             let Command::Mcp(mcp) = parse(&args(&["mcp", "--writer", given])).unwrap() else {
                 panic!("not mcp");

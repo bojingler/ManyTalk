@@ -125,8 +125,8 @@ your word (section 12).
   answers; reconnect the server in /mcp to open it again." `writer`, `ClaudeMCP` by default (slice
   WS-MV8, the administrator's decision D146), is the one writer every Claude Code session the
   plugin serves writes under (`manytalk mcp --writer`), so that your sessions replace each
-  other's code without asking, two at once included; empty, each session is a writer of its own
-  (section 12).
+  other's code without asking, two at once included; the word `session`, each session is a writer
+  of its own (section 12).
 - **The hooks** ([ADR-035 J.5](adr/ADR-035-claude-code-mcp.md); slice WS-RJ1): at a turn's end
   (`Stop`) and before the next prompt (`UserPromptSubmit`) a hook of type `mcp_tool` calls
   `plugin:manytalk:image`'s `checkpoint`, 5 seconds at most: an end intent, after which the image
@@ -294,9 +294,9 @@ plugin is enabled; accept `manytalk`, or give the binary's path (also `--config 
 on the install, or `/config`). It asks for `watch` and `browser` too, both `off` by default:
 `browser` `on` (`--config browser=on`) opens the browser tools on the session's image in your
 default browser at each start (section 5). It asks for `writer` as well, `ClaudeMCP` by default
-(`--config writer=<name>`, or empty for a writer per session; section 12). A plugin installed
-before an option leaves its placeholder unexpanded, which the binary takes as `off` — and, for
-`writer`, as the default name.
+(`--config writer=<name>`, or `--config writer=session` for a writer per session; section 12). A
+plugin installed before an option leaves its placeholder unexpanded, which the binary takes as
+`off` — and, for `writer`, as the default name.
 
 ### 3.6 The read-only tools allowed
 
@@ -1051,8 +1051,10 @@ whose own `--writer` names theirs, since a second `manytalk mcp` on a project se
 they replace each other's code without asking. Each workspace is still told of the other's changes
 — the notices, the gate and the base stay the workspace's, as above —, but no dialog stops one
 session from overwriting what the other just saved. Where several people, or
-several unrelated tasks, work on one image at once, give each a name of its own, or leave the option
-**empty** for a writer per Claude Code session as above. The name is visible ASCII — letters,
+several unrelated tasks, work on one image at once, give each a name of its own, or type the word
+**`session`** in the option for a writer per Claude Code session as above — not an empty field,
+which Claude Code may hand back as the default, `ClaudeMCP` (`manytalk mcp --writer ""` is a writer
+per session too). The name is visible ASCII — letters,
 digits and punctuation, no space —, at most 64 characters, and not in a session id's shape;
 anything else stops the server at its start with a message saying why. A placeholder left
 unexpanded (a plugin installed before the option, so that Claude Code has no value for it) counts as
@@ -1063,8 +1065,8 @@ first write over the old writer's code asks once. The workspace still knows its 
 prompt hook counts that session's workspaces, and over stdio the binding to the hook's session id
 (`clientRefused`) holds as before. `image_info` answers the name as `writer` (`null` for a writer
 per session); `manytalk serve --mcp --writer <name>` gives the sessions of a shared server one name
-the same way. The two readings — an empty value a writer per session, two sessions at once one
-writer — are the integrator's, for the administrator to confirm or change.
+the same way. The two readings — `session` (or an empty value) a writer per session, two sessions
+at once one writer — are the integrator's, for the administrator to confirm or change.
 
 **What registers.** Every read naming a workspace registers what it read with the image's
 dependency registry: `method_source` the method, `describe_class` the class's header, comment and
