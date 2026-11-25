@@ -297,11 +297,13 @@ McpJournal >> changeOf: aCodeChange [
 			yourself ].
 	kind == #classRemoval ifTrue: [ ^ change at: 'className' put: aCodeChange className asString; yourself ].
 	kind == #packageDefinition ifTrue: [
-		^ change
+		change
 			at: 'name' put: aCodeChange name asString;
 			at: 'requires' put: (aCodeChange requires collect: [ :each | each asString ]) asArray;
-			at: 'comment' put: aCodeChange comment;
-			yourself ].
+			at: 'comment' put: aCodeChange comment.
+		"A redefinition in place (slice WS-K42) says so; a definition's line is as before."
+		aCodeChange redefines ifTrue: [ change at: 'redefines' put: true ].
+		^ change ].
 	kind == #packageRemoval ifTrue: [ ^ change at: 'name' put: aCodeChange name asString; yourself ].
 	^ change
 ]

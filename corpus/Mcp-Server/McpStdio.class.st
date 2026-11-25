@@ -1,6 +1,6 @@
 "The MCP endpoint's carrier under manytalk mcp (ADR-035 C.1, C.3, J.9; slice WS-MC1b): standard input and standard output, one JSON-RPC message a line, through the host's line channel (SystemStdio: the primitives stdioReadLine and stdioWriteLine, which the host grants under manytalk mcp alone). Rust moves the lines; I hand each to the endpoint and put each message it sends on the output — standard output carries nothing else. The Transcript does not pass me: the host copies it to standard error itself, and the endpoint keeps its buffer.
 
-The host evaluates sourcesDir:applicationPackages:webPort:host: first, in a fresh process: the sources writer over the granted sources root (none without a project), with a web port the listener of the browser tools on 127.0.0.1 sharing that writer, so that the developer watches the agent's image, and a carrier holding them, answered as { the carrier. the browser tools' URL with its token, or nil. the listener's reference, or nil }. The host writes the URL to --token-file alone and re-arms the same process with my serve: the endpoint and its workspaces are that process's, as an endpoint is process-owned. serve runs the endpoint over me as its inbox (isEmpty and next, McpEndpoint >> serveInbox:) until the input ends — the client closed standard input, or SIGINT or SIGTERM arrived (the host's channel then answers the end mark) —, then the endpoint stops, closing every workspace, and I stop the listener. toolListing answers the tool table, one definition a line (manytalk mcp --list-tools; H.5). Process-owned."
+The host evaluates sourcesDir:applicationPackages:webPort:host: first, in a fresh process: the sources writer over the granted sources root (none without a project), with a web port the listener of the browser tools on 127.0.0.1 sharing that writer, so that the developer watches the agent's image, and a carrier holding them, answered as { the carrier. the browser tools' URL with its token, or nil. the listener's reference, or nil }. The host writes the URL to --token-file, hands it to the default browser with --open (manytalk mcp --open or --browser on, the first image alone; slice WS-CC3), never to an output, and re-arms the same process with my serve: the endpoint and its workspaces are that process's, as an endpoint is process-owned. serve runs the endpoint over me as its inbox (isEmpty and next, McpEndpoint >> serveInbox:) until the input ends — the client closed standard input, or SIGINT or SIGTERM arrived (the host's channel then answers the end mark) —, then the endpoint stops, closing every workspace, and I stop the listener. toolListing answers the tool table, one definition a line (manytalk mcp --list-tools; H.5). Process-owned."
 Class {
 	#name : #McpStdio,
 	#superclass : #IdentityObject,
@@ -66,7 +66,7 @@ McpStdio >> profile: aProfile [
 
 { #category : #accessing }
 McpStdio >> url [
-	"The browser tools' URL with the page's token, or nil without a web port: the host writes it to --token-file alone, never to an output (D.3)."
+	"The browser tools' URL with the page's token, or nil without a web port: the host writes it to --token-file and, with --open, hands it to the default browser once (slice WS-CC3), never to an output (D.3)."
 	^ url
 ]
 

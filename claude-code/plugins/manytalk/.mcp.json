@@ -7,7 +7,9 @@
         "--project",
         "${CLAUDE_PROJECT_DIR}",
         "--watch",
-        "${user_config.watch}"
+        "${user_config.watch}",
+        "--browser",
+        "${user_config.browser}"
       ],
       "timeout": 1560000
     }

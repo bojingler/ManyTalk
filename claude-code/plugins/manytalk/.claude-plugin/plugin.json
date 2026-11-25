@@ -17,13 +17,19 @@
     "manytalk": {
       "type": "string",
       "title": "The manytalk binary",
-      "description": "The manytalk command the image's MCP server starts: manytalk on PATH by default, else the path of the binary in an unpacked ManyTalk release.",
+      "description": "The manytalk command the image's MCP server starts: manytalk on PATH by default, else the path of the binary in an unpacked ManyTalk release, or a ManyTalk checkout's target/release/manytalk, which finds the checkout's corpus.",
       "default": "manytalk"
     },
     "watch": {
       "type": "string",
       "title": "Watch for other writers' changes",
       "description": "on or off (the default). On: Claude keeps an MCP task open per workspace that ends as soon as someone else changes code Claude depends on, so that Claude hears of it sooner and an idle Claude reports it and asks you. Needs Claude Code's MCP tasks (interactive terminal sessions). Leave it off if you set CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS to 0 or CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND to 1: Claude would then wait on the watch for up to ten minutes.",
+      "default": "off"
+    },
+    "browser": {
+      "type": "string",
+      "title": "Open the browser tools beside Claude",
+      "description": "on or off (the default). On: the image also serves the browser tools (the system browser, workspaces, the Transcript, the processes) on a free port of 127.0.0.1 and opens your default browser on them once the session's image serves, so that you watch Claude's changes as it makes them and work beside it. The page's address carries its token, which the browser's launch shows other local processes for a moment: leave it off on a shared machine. After the image restarts (a crash, /manytalk:rewind-image) the page no longer answers; reconnect the server in /mcp to open it again.",
       "default": "off"
     }
   }

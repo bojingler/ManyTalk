@@ -122,8 +122,8 @@ const SIDES = ['instance', 'class'];
 const UNCLASSIFIED = 'as yet unclassified';
 const UNPACKAGED = '(unpackaged)';
 const METHOD_KINDS = ['methodAdded', 'methodChanged', 'methodRemoved'];
-const CLASS_KINDS = ['classDeclared', 'classDefined', 'classChanged', 'classRemoved', 'classVersioned', 'packageDefined', 'packageRemoved'];
-const PACKAGE_KINDS = ['packageDefined', 'packageRemoved'];
+const CLASS_KINDS = ['classDeclared', 'classDefined', 'classChanged', 'classRemoved', 'classVersioned', 'packageDefined', 'packageChanged', 'packageRemoved'];
+const PACKAGE_KINDS = ['packageDefined', 'packageChanged', 'packageRemoved'];
 // A file on disk that differs from the image (ADR-035 K.8; slice WS-MV5): the stream's records of
 // the writer disk, which change nothing in the image.
 const DISK_KINDS = ['methodOnDisk', 'classOnDisk', 'packageOnDisk'];

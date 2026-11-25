@@ -26,7 +26,8 @@ import plugin_check
 
 WINDOWS = os.name == "nt"
 PREFIX = "mcp__plugin_manytalk_image__"
-ARGS = ["mcp", "--project", "${CLAUDE_PROJECT_DIR}", "--watch", "${user_config.watch}"]
+ARGS = ["mcp", "--project", "${CLAUDE_PROJECT_DIR}", "--watch", "${user_config.watch}",
+        "--browser", "${user_config.browser}"]
 
 LISTING = [
     {"name": "image_info", "title": "Image information", "description": "What this image is.",
@@ -131,7 +132,9 @@ class Fixture:
             "userConfig": {"manytalk": {"type": "string", "title": "The binary",
                                         "description": "The binary.", "default": "manytalk"},
                            "watch": {"type": "string", "title": "Watch",
-                                     "description": "on or off.", "default": "off"}}}))
+                                     "description": "on or off.", "default": "off"},
+                           "browser": {"type": "string", "title": "Browser",
+                                       "description": "on or off.", "default": "off"}}}))
         self.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {"image": {
             "command": "${user_config.manytalk}",
             "args": ARGS, "timeout": 1560000}}}))
@@ -289,6 +292,25 @@ class PluginCheckTest(unittest.TestCase):
             "image": {"command": "${user_config.manytalk}",
                       "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR}"], "timeout": 1560000}}}))
         self.assertFails("args ['mcp', '--project', '${CLAUDE_PROJECT_DIR}'], not")
+
+    def test_the_browser_option_and_its_argument(self):
+        # Slice WS-CC3: the option browser, off by default, reaches the image as --browser; a
+        # plugin without it, with another default or without the argument fails.
+        self.fixture.generate()
+        path = self.fixture.root / "claude-code/plugins/manytalk/.claude-plugin/plugin.json"
+        plugin = json.loads(path.read_text(encoding="utf-8"))
+        plugin["userConfig"]["browser"]["default"] = "on"
+        path.write_text(json.dumps(plugin), encoding="utf-8")
+        self.assertFails("userConfig.browser.default must be 'off'")
+        del plugin["userConfig"]["browser"]
+        path.write_text(json.dumps(plugin), encoding="utf-8")
+        self.assertFails("the browser tools, slice WS-CC3")
+        self.fixture.generate()
+        self.fixture.write("claude-code/plugins/manytalk/.mcp.json", json.dumps({"mcpServers": {
+            "image": {"command": "${user_config.manytalk}", "args": ARGS[:5],
+                      "timeout": 1560000}}}))
+        self.assertFails("args ['mcp', '--project', '${CLAUDE_PROJECT_DIR}', '--watch', "
+                         "'${user_config.watch}'], not")
 
     def test_an_undeclared_user_config_option_fails(self):
         self.fixture.generate()

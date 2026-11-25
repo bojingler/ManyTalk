@@ -678,8 +678,15 @@ fn check_change(change: &Value) -> Result<(), String> {
             class_field(change, "className")
         }
         "packageDefinition" => {
-            allowed_keys(change, &["kind", "name", "requires", "comment"])?;
+            // `redefines` (slice WS-K42): present and true for a package redefined in place.
+            allowed_keys(
+                change,
+                &["kind", "name", "requires", "comment", "redefines"],
+            )?;
             package_field(change, "name")?;
+            if !matches!(change.get("redefines"), None | Some(Value::Bool(true))) {
+                return Err("redefines is true when present".to_string());
+            }
             let requires = field(change, "requires")?
                 .as_array()
                 .ok_or("requires is no array")?;
@@ -716,7 +723,7 @@ fn check_installed(change: &Value) -> Result<(), String> {
         ],
     )?;
     let kind = text_field(change, "kind", 32)?;
-    const KINDS: [&str; 11] = [
+    const KINDS: [&str; 12] = [
         "methodAdded",
         "methodChanged",
         "methodRemoved",
@@ -727,6 +734,7 @@ fn check_installed(change: &Value) -> Result<(), String> {
         "classVersioned",
         "classRemoved",
         "packageDefined",
+        "packageChanged",
         "packageRemoved",
     ];
     if !KINDS.contains(&kind) {
@@ -851,7 +859,7 @@ pub struct Walk {
 /// <side> <selector>`, `class <Class>`, `package <name>`), the client the Claude Code session the
 /// line names or null (slice WS-MV7: the session is the writer, D144), the kind a change record's
 /// (`methodChanged`, `methodRemoved`, `classChanged`, `classRemoved`, `packageDefined`,
-/// `packageRemoved`).
+/// `packageChanged` — a package's record redefined in place, slice WS-K42 —, `packageRemoved`).
 pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
     let mut latest: BTreeMap<String, Value> = BTreeMap::new();
     for line in reading.lines.iter().take(upto) {
@@ -946,7 +954,12 @@ fn code_change_target(change: &Value) -> Option<(String, &'static str)> {
         }
         "classRemoval" => class_of_change(change).map(|c| (format!("class {c}"), "classRemoved")),
         "packageDefinition" => {
-            package_of(change).map(|p| (format!("package {p}"), "packageDefined"))
+            let kind = if change.get("redefines") == Some(&Value::Bool(true)) {
+                "packageChanged"
+            } else {
+                "packageDefined"
+            };
+            package_of(change).map(|p| (format!("package {p}"), kind))
         }
         "packageRemoval" => package_of(change).map(|p| (format!("package {p}"), "packageRemoved")),
         _ => None,
@@ -967,6 +980,7 @@ fn record_target(change: &Value) -> Option<(String, &'static str)> {
         }
         "classRemoved" => Some((format!("class {name}"), "classRemoved")),
         "packageDefined" => Some((format!("package {name}"), "packageDefined")),
+        "packageChanged" => Some((format!("package {name}"), "packageChanged")),
         "packageRemoved" => Some((format!("package {name}"), "packageRemoved")),
         _ => None,
     }
@@ -1660,6 +1674,58 @@ pub(crate) mod tests {
                     &format!(r#","writer":"workspace {H}","client":{bad}"#),
                 ),
             ];
+            let reading = read(&text(&lines));
+            assert_eq!(reading.lines.len(), 1, "{bad}");
+            assert!(reading.stopped.is_some(), "{bad}");
+        }
+    }
+
+    /// Slice WS-K42 (ADR-035 K.4 item 3): a package's redefinition is a `packageDefinition` code
+    /// change with `redefines` true, whose latest writer's kind is `packageChanged`, as is an
+    /// installed `packageChanged` record's; a definition without the key stays `packageDefined`,
+    /// and `redefines` other than true stops the reading there.
+    #[test]
+    fn a_packages_redefinition_is_its_latest_change() {
+        let package = |seq: u64, name: &str, rest: &str| {
+            line(
+                seq,
+                1,
+                "codeChange",
+                &format!(
+                    r#""change":{{"kind":"packageDefinition","name":"{name}","requires":["Kernel-Objects"],"comment":"c"{rest}}},"prior":"absent","sequence":{seq},"files":[],"writer":"workspace {H}""#
+                ),
+            )
+        };
+        let lines = vec![
+            closed(1, 0),
+            package(2, "Shapes", ""),
+            package(3, "Shapes", r#","redefines":true"#),
+            package(4, "Defined", ""),
+            line(
+                5,
+                1,
+                "installed",
+                r#""change":{"kind":"packageChanged","className":"Other","side":null,"selector":null}"#,
+            ),
+        ];
+        let reading = read(&text(&lines));
+        assert_eq!(reading.lines.len(), 5, "{:?}", reading.stopped);
+        let writers = last_writers(&reading, reading.lines.len());
+        let kind_of = |key: &str| {
+            writers
+                .iter()
+                .find(|each| each.get("key").and_then(Value::as_str) == Some(key))
+                .and_then(|each| each.get("kind").and_then(Value::as_str))
+                .map(str::to_string)
+        };
+        assert_eq!(kind_of("package Shapes").as_deref(), Some("packageChanged"));
+        assert_eq!(
+            kind_of("package Defined").as_deref(),
+            Some("packageDefined")
+        );
+        assert_eq!(kind_of("package Other").as_deref(), Some("packageChanged"));
+        for bad in [r#","redefines":false"#, r#","redefines":"yes""#] {
+            let lines = vec![closed(1, 0), package(2, "Shapes", bad)];
             let reading = read(&text(&lines));
             assert_eq!(reading.lines.len(), 1, "{bad}");
             assert!(reading.stopped.is_some(), "{bad}");

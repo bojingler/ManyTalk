@@ -52,7 +52,8 @@ the tool's reply text. A tool error is a text that begins with its tag (`evaluat
   `remove_method` `{"epoch":4,"warnings":[],"written":["Shapes/Square.class.st"]}`;
   `define_class` `{"package":"Shapes","kind":"value","name":"Circle","version":1,"epoch":8,"change":"classDefined","written":["Shapes/Circle.class.st"],"warnings":[]}`;
   `remove_class` `{"epoch":9,"warnings":["Shapes/Circle.class.st was not deleted: remove it by hand (the sources writer replaces files and deletes none)"],"written":[]}`;
-  `define_package` `{"name":"Shapes-Extras","epoch":2,"warnings":[],"written":["Shapes-Extras/package.st"]}`.
+  `define_package` `{"name":"Shapes-Extras","epoch":2,"base":"p2.1460733261","warnings":[],"written":["Shapes-Extras/package.st"]}`,
+  and on an existing package's base `{"name":"Shapes","epoch":2,"change":"packageChanged","base":"p2.902558147","warnings":[],"written":["Shapes/package.st"]}`.
   A method source that does not parse answers `compileFailed: <line>:<column>: <what was
   expected>`. A plain temporary assigned twice, or inside a block, answers `compileFailed:
   <line>:<column>: `t` is assigned more than once, but a plain temporary is an assign-once binding

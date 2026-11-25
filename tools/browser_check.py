@@ -2600,8 +2600,8 @@ def attempts(page_url, shot_path):
 # --edit (ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2: the editing half) -----------------
 
 METHOD_KINDS = ("methodAdded", "methodChanged", "methodRemoved")
-CLASS_KINDS = ("classDeclared", "classDefined", "classChanged", "classRemoved", "classVersioned", "packageDefined", "packageRemoved")
-PACKAGE_KINDS = ("packageDefined", "packageRemoved")
+CLASS_KINDS = ("classDeclared", "classDefined", "classChanged", "classRemoved", "classVersioned", "packageDefined", "packageChanged", "packageRemoved")
+PACKAGE_KINDS = ("packageDefined", "packageChanged", "packageRemoved")
 NEW_CLASS_NAME = "MyClass"
 NEW_CLASS_COMMENT = "I am MyClass: say what I am for, what I hold and who uses me."
 EDIT_PROTOCOL = "accessing"

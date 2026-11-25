@@ -26,9 +26,12 @@ subscribes withdraws its subscription, and the fixture's probes are removed afte
 class tests define their classes into packages of their own under fresh names and remove them.
 Since slice WS-E9.1 (ADR-022 J row 7) the selector index: implementorsOf: as a walk of the global
 table finds the implementors, as read-only values, and the index maintained in place by every
-change the manager applies, never walked again for one. Since slice WS-K43 a class whose class
-side overrides name is still its defined name (Behavior nameOf:) to the manager, its results and
-its records, from its definition to its removal."
+change the manager applies, never walked again for one. Since slice WS-K42 (ADR-035 K.4 item 3)
+a package redefined in place: its requirements and comment replaced, #packageChanged published,
+#noChange for a record that stays, and the refusals — notFound, an unknown requirement, a cycle,
+inside a transaction. Since slice WS-K43 a class whose class side overrides name is still its
+defined name (Behavior nameOf:) to the manager, its results and its records, from its definition
+to its removal."
 Class {
 	#name : #PackageManagerTest,
 	#superclass : #TestCase,
@@ -368,6 +371,66 @@ PackageManagerTest >> testPackagesAreDefinedAndRemovedThroughTheManager [
 	self assert: (refusal text includesSubstring: 'class').
 	self assert: (PackageManager includesPackage: #System).
 	self should: [ PackageManager apply: (PackageRemoval name: #'Kernel-Shared') ] raise: CodeChangeRefused
+]
+
+{ #category : #tests }
+PackageManagerTest >> testAPackageIsRedefinedInPlaceThroughTheManager [
+	"Slice WS-K42 (ADR-035 K.4 item 3; ADR-021 C.6, C.7): a PackageDefinition that redefines replaces the record of a package the registry holds — its requirements and its comment, its policies kept — and publishes #packageChanged; a record that would stay as it is answers #noChange and publishes nothing; a package the registry does not hold is notFound, an unknown requirement and a cycle — through another package, or the package itself — are refused before effect; inside a transaction the request is refused; the redefinition is a value."
+	| first second |
+	first := self scratchPackageNamed: 'PMRedefined'.
+	second := self freshName: 'PMRequiring'.
+	PackageManager apply: (PackageDefinition name: second requires: { first } comment: nil).
+	[ | var changes var result var refusal record |
+	changes := self changesDuring: [
+		result := PackageManager apply: (PackageDefinition redefining: first requires: #(#System #'Kernel-Tests') comment: 'Redefined by PackageManagerTest.') ].
+	self assert: #packageChanged equals: result kind.
+	self assert: first equals: result className.
+	record := PackageManager packageNamed: first.
+	self assert: #(#System #'Kernel-Tests') equals: record requires asArray.
+	self assert: 'Redefined by PackageManagerTest.' equals: record comment.
+	self assert: #immutable equals: record temporaries.
+	self assert: #immutable equals: record classVariables.
+	self assert: 1 equals: changes size.
+	self assert: #packageChanged equals: changes first kind.
+	self assert: first equals: changes first className.
+	self assert: first equals: changes first package.
+	self assert: changes first isPackageChange.
+	self assert: result epoch equals: changes first epoch.
+	changes := self changesDuring: [
+		result := PackageManager apply: (PackageDefinition redefining: first requires: #(#System #'Kernel-Tests') comment: 'Redefined by PackageManagerTest.') ].
+	self assert: #noChange equals: result kind.
+	self assert: changes isEmpty.
+	result := PackageManager apply: (PackageDefinition redefining: first requires: #(#System) comment: nil).
+	self assert: #packageChanged equals: result kind.
+	self assert: #(#System) equals: (PackageManager packageNamed: first) requires asArray.
+	self assert: (PackageManager packageNamed: first) comment isNil.
+	changes := self changesDuring: [
+		refusal := PackageManager apply: (PackageDefinition redefining: first requires: #(#NoSuchPackageAnywhere) comment: 'x') ifRefused: [ :each | each ].
+		self assert: #refused equals: refusal tag.
+		self assert: (refusal text includesSubstring: 'NoSuchPackageAnywhere').
+		refusal := PackageManager apply: (PackageDefinition redefining: first requires: { #System. second } comment: 'x') ifRefused: [ :each | each ].
+		self assert: #refused equals: refusal tag.
+		self assert: (refusal text includesSubstring: 'would require itself').
+		self assert: (refusal text includesSubstring: first asString, ' requires ', second asString, ', which requires ', first asString).
+		refusal := PackageManager apply: (PackageDefinition redefining: first requires: { first } comment: 'x') ifRefused: [ :each | each ].
+		self assert: #refused equals: refusal tag.
+		self assert: (refusal text includesSubstring: first asString, ' requires ', first asString).
+		refusal := PackageManager apply: (PackageDefinition redefining: #'PackageManagerTest-NoSuchPackage' requires: #() comment: nil) ifRefused: [ :each | each ].
+		self assert: #notFound equals: refusal tag.
+		self should: [ Transaction atomic: [ PackageManager apply: (PackageDefinition redefining: first requires: #() comment: 'x') ] ] raise: TransactionEffectError ].
+	self assert: changes isEmpty.
+	self assert: #(#System) equals: (PackageManager packageNamed: first) requires asArray.
+	self assert: (PackageManager packageNamed: first) comment isNil.
+	self deny: (PackageManager includesPackage: #'PackageManagerTest-NoSuchPackage').
+	"A redefinition is a value, and a definition is no redefinition."
+	self assert: (PackageDefinition redefining: #X requires: #(#System) comment: 'c') redefines.
+	self deny: (PackageDefinition name: #X requires: #(#System) comment: 'c') redefines.
+	self deny: (PackageDefinition redefining: #X requires: #() comment: nil) = (PackageDefinition name: #X requires: #() comment: nil).
+	self assert: (PackageDefinition redefining: #X requires: #() comment: nil) isValue.
+	self should: [ PackageDefinition redefining: 3 requires: #() comment: nil ] raise: InvalidArgument ]
+		ensure: [
+			PackageManager apply: (PackageRemoval name: second) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: first) ifRefused: [ :each | each ] ]
 ]
 
 { #category : #support }

@@ -597,6 +597,229 @@ McpEndpointTest >> testCodeToolsWriteOnTheirBaseAndReadsRegister [
 		ensure: [ self removeFixtureSelector: #mcpProbe ]
 ]
 
+{ #category : #support }
+McpEndpointTest >> packageArguments: aName in: aHandle base: aBase with: somePairs [
+	"define_package's arguments: the workspace aHandle, the package aName and aBase, with somePairs' { key. value } besides."
+	| arguments |
+	arguments := Dictionary new at: 'workspace' put: aHandle; at: 'name' put: aName; at: 'base' put: aBase; yourself.
+	somePairs do: [ :pair | arguments at: (pair at: 1) put: (pair at: 2) ].
+	^ arguments
+]
+
+{ #category : #support }
+McpEndpointTest >> packageBaseOf: aName in: aHandle [
+	"The base list_packages answers for the package aName in the workspace aHandle — a read that registers the packages and delivers the workspace's notices."
+	^ (((self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: aHandle; yourself))) at: 'packages')
+		detect: [ :each | (each at: 'name') = aName ]) at: 'base'
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testDefinePackageOnItsBaseRedefinesIt [
+	"Slice WS-K42 (ADR-035 K.4 item 3): define_package on the base list_packages answered redefines the package — its comment, an argument left out keeping its requirements, then its requirements, keeping its comment —, answering the new base; the old base is stale, absent for a package that exists stale, a base of another kind a badRequest; the manager refuses an unknown requirement and a cycle, named; under a project a kernel package is refused (kernel). Workspace B, which read the packages, gets the redefinition as a notice heading its next reply — packageChanged, who, the record and the new base —, and A's own reply carries none. What the write expects of the record goes with its request, its state with the comment (the review's n1): the manager's turn refuses a redefinition whose package's comment changed after its base was checked."
+	| writer a b name other |
+	writer := SourcesWriter spawnOn: '/granted-never-written' applicationPackages: #() asReadOnlyCopy.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	a := self open: 'writer'.
+	b := self open: 'reader'.
+	name := (self freshName: 'K42Package') asString.
+	other := (self freshName: 'K42Requiring') asString.
+	[ | var reply base var newBase var record notice var refused kernel expected |
+	reply := self call: 'define_package' arguments: (self packageArguments: name in: a base: 'absent' with: #(#('requires' #('Kernel-Objects')) #('comment' 'First.'))).
+	self assert: false equals: (reply at: 'isError').
+	base := (self structured: reply) at: 'base'.
+	self assert: (base beginsWith: 'p').
+	self assert: base equals: (self packageBaseOf: name in: b).
+	reply := self call: 'define_package' arguments: (self packageArguments: name in: a base: base with: #(#('comment' 'Second.'))).
+	self assert: false equals: (reply at: 'isError').
+	newBase := (self structured: reply) at: 'base'.
+	self deny: base = newBase.
+	record := PackageManager packageNamed: name asSymbol.
+	self assert: { #(#'Kernel-Objects'). 'Second.' } equals: { record requires asArray. record comment }.
+	self assert: 'stale' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: base with: #(#('comment' 'Third.'))))).
+	self assert: 'stale' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: 'absent' with: #()))).
+	self assert: 'badRequest' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: 'c1.2' with: #()))).
+	self assert: 'Second.' equals: (PackageManager packageNamed: name asSymbol) comment.
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+	notice := ((self structured: reply) at: 'notices') detect: [ :each | (each at: 'change') = 'packageChanged' and: [ (each at: 'class') = name ] ] ifNone: [ nil ].
+	self assert: notice notNil.
+	self assert: ((notice at: 'by') beginsWith: 'workspace ').
+	self assert: newBase equals: (notice at: 'base').
+	self assert: ((notice at: 'record') includesSubstring: 'Second.').
+	self assert: ((self text: reply) includesSubstring: 'package ', name, ' redefined by').
+	self deny: ((self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself))) includesKey: 'notices').
+	reply := self call: 'define_package' arguments: (self packageArguments: name in: a base: newBase with: #(#('requires' #('Kernel-Objects' 'Kernel-Collections')))).
+	self assert: false equals: (reply at: 'isError').
+	newBase := (self structured: reply) at: 'base'.
+	record := PackageManager packageNamed: name asSymbol.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Second.' } equals: { record requires asArray. record comment }.
+	self assert: 'refused' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: newBase with: #(#('requires' #('No-Such-Package')))))).
+	self call: 'define_package' arguments: (self packageArguments: other in: a base: 'absent' with: { { 'requires'. { name } } }).
+	refused := self call: 'define_package' arguments: (self packageArguments: name in: a base: newBase with: { { 'requires'. { other } } }).
+	self assert: 'refused' equals: (self tagOf: refused).
+	self assert: ((((self structured: refused) at: 'error') at: 'text') includesSubstring: 'would require itself').
+	kernel := self call: 'define_package' arguments: (self packageArguments: 'Kernel-Objects' in: a base: (self packageBaseOf: 'Kernel-Objects' in: a) with: #(#('comment' 'Redefined by McpEndpointTest.'))).
+	self assert: 'refused' equals: (self tagOf: kernel).
+	self assert: 'kernel' equals: (((self structured: kernel) at: 'error') at: 'reason').
+	self deny: (PackageManager packageNamed: #'Kernel-Objects') comment = 'Redefined by McpEndpointTest.'.
+	expected := PackageManager expectationOf: 'package ', name.
+	self assert: 2 equals: expected size.
+	self assert: ((expected at: 2) includesSubstring: '''Second.''').
+	PackageManager apply: (PackageDefinition redefining: name requires: record requires comment: 'Meanwhile.') origin: nil writer: 'browser session 99' filesFollow: false expecting: nil ifRefused: [ :each | self fail: each text ].
+	refused := PackageManager apply: (PackageDefinition redefining: name requires: record requires comment: 'Mine.') origin: nil writer: 'mcp' filesFollow: false expecting: { expected } asReadOnlyCopy ifRefused: [ :each | each ].
+	self assert: #stale equals: refused tag.
+	self assert: (refused text includesSubstring: 'changed after its base was checked').
+	self assert: (refused text includesSubstring: 'Meanwhile.').
+	self assert: 'Meanwhile.' equals: (PackageManager packageNamed: name asSymbol) comment ]
+		ensure: [
+			PackageManager apply: (PackageRemoval name: other asSymbol) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testAnEvaluationDoesNotRedefineAPackagesRecord [
+	"The review of slice WS-K42, M1 (its probes): a workspace's evaluation that redefines a package's record through its own PackageManager apply: is refused before its request (CodeChangeConflict, pointing to define_package) — over another workspace's package, and over the record of a package the image was built with (D143's image code, without a project) —, as its removal of the image's class is (the control); nothing changes. A new package's definition by an evaluation stays its own."
+	| a b name fresh |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	name := (self freshName: 'K42EvalOther') asString.
+	fresh := (self freshName: 'K42EvalFresh') asString.
+	[ | before refused image removal defined |
+	before := (PackageManager packageNamed: #'Kernel-Tests') comment.
+	self assert: false equals: ((self call: 'define_package' arguments: (self packageArguments: name in: a base: 'absent' with: #(#('comment' 'Theirs.')))) at: 'isError').
+	refused := self evaluate: '[ (PackageManager apply: (PackageDefinition redefining: #', name, ' requires: #() comment: ''Evaluated over theirs.'')) kind ] on: CodeChangeConflict do: [ :e | e return: e messageText asString ]' in: b.
+	self assert: ((self text: refused) includesSubstring: 'does not redefine the package') description: (self text: refused).
+	self assert: ((self text: refused) includesSubstring: 'define_package').
+	image := self evaluate: '[ (PackageManager apply: (PackageDefinition redefining: #''Kernel-Tests'' requires: (PackageManager packageNamed: #''Kernel-Tests'') requires comment: ''Evaluated over the image.'')) kind ] on: CodeChangeConflict do: [ :e | e return: e messageText asString ]' in: b.
+	self assert: ((self text: image) includesSubstring: 'does not redefine the package') description: (self text: image).
+	removal := self evaluate: '[ (PackageManager apply: (ClassRemoval className: #McpEndpointFixture)) kind ] on: CodeChangeConflict do: [ :e | e return: e messageText asString ]' in: b.
+	self assert: ((self text: removal) includesSubstring: 'own code, as the build loaded it') description: (self text: removal).
+	self assert: 'Theirs.' equals: (PackageManager packageNamed: name asSymbol) comment.
+	self assert: before equals: (PackageManager packageNamed: #'Kernel-Tests') comment.
+	self assert: (Smalltalk includesKey: #McpEndpointFixture).
+	defined := self evaluate: '(PackageManager apply: (PackageDefinition name: #', fresh, ' requires: #() comment: nil)) kind' in: b.
+	self assert: ((self text: defined) includesSubstring: 'packageDefined') description: (self text: defined) ]
+		ensure: [
+			PackageManager apply: (PackageRemoval name: fresh asSymbol) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testAnEvaluationDoesNotRedefineAKernelPackagesRecordUnderAProject [
+	"The review of slice WS-K42, M1 (its second probe): under a project the tool refuses a kernel package's redefinition (kernel, B.5), and a workspace's evaluation is refused it too, before its request; the record stays as it was."
+	| writer b before |
+	writer := SourcesWriter spawnOn: '/granted-never-written' applicationPackages: #() asReadOnlyCopy.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	b := self open: 'mine'.
+	before := (PackageManager packageNamed: #'Kernel-Objects') comment.
+	[ | tool refused |
+	tool := self call: 'define_package' arguments: (self packageArguments: 'Kernel-Objects' in: b base: (self packageBaseOf: 'Kernel-Objects' in: b) with: #(#('comment' 'Tool over the kernel.'))).
+	self assert: 'refused' equals: (self tagOf: tool).
+	refused := self evaluate: '[ (PackageManager apply: (PackageDefinition redefining: #''Kernel-Objects'' requires: (PackageManager packageNamed: #''Kernel-Objects'') requires comment: ''Evaluated over the kernel.'')) kind ] on: CodeChangeConflict do: [ :e | e return: e messageText asString ]' in: b.
+	self assert: ((self text: refused) includesSubstring: 'does not redefine the package').
+	self assert: before equals: (PackageManager packageNamed: #'Kernel-Objects') comment ]
+		ensure: [
+			(PackageManager packageNamed: #'Kernel-Objects') comment = before ifFalse: [
+				PackageManager apply: (PackageDefinition redefining: #'Kernel-Objects' requires: (PackageManager packageNamed: #'Kernel-Objects') requires comment: before) ifRefused: [ :each | each ] ] ]
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testAProjectsPackageRemovedIsTheApplicationsAgainOnceDefinedAgain [
+	"The review of slice WS-K42, n2 (its third probe): under a project whose host names a package, the package removed through the tools leaves the application's packages, and defined again — here by a workspace's evaluation, which writes no file — is the application's again as soon as the registry holds it, not only after a restart: image_info names it again, and list_packages calls it the application's."
+	| writer b name |
+	name := (self freshName: 'K42Project') asString.
+	writer := SourcesWriter spawnOn: '/granted-never-written' applicationPackages: { name asSymbol } asReadOnlyCopy.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	b := self open: 'mine'.
+	[ | listed |
+	self assert: false equals: ((self call: 'define_package' arguments: (self packageArguments: name in: b base: 'absent' with: #())) at: 'isError').
+	self assert: { name } equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	self assert: false equals: ((self call: 'remove_package' arguments: (Dictionary new at: 'workspace' put: b; at: 'name' put: name; at: 'base' put: (self packageBaseOf: name in: b); yourself)) at: 'isError').
+	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	self assert: ((self text: (self evaluate: '(PackageManager apply: (PackageDefinition name: #', name, ' requires: #() comment: nil)) kind' in: b)) includesSubstring: 'packageDefined').
+	self assert: { name } equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	listed := ((self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself))) at: 'packages') detect: [ :each | (each at: 'name') = name ].
+	self assert: 'application' equals: (listed at: 'origin') ]
+		ensure: [ PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testRedefiningAnotherWritersPackageAsksTheUser [
+	"Slice WS-K42 (ADR-035 K.4 item 6, as for define_class): B redefines a package a browser tab redefined last — the user is asked, the dialog showing the record's difference —; keep declines it and writes nothing; replace on a retry redefines it. Without a project the record of a package the image was built with is the image's own code (D143): its redefinition asks too, the dialog naming the build, and keep leaves it as it is."
+	| b name |
+	b := self open: 'mine'.
+	name := (self freshName: 'K42Asked') asString.
+	[ | defined arguments var result dialog var kept replaced image |
+	capabilities := self asking.
+	defined := self call: 'define_package' arguments: (self packageArguments: name in: b base: 'absent' with: #(#('requires' #('Kernel-Objects')) #('comment' 'Mine first.'))).
+	self assert: false equals: (defined at: 'isError').
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Theirs.') origin: nil writer: 'browser session 99' filesFollow: false expecting: nil ifRefused: [ :each | self fail: each text ].
+	SystemChangeNotifier flush.
+	arguments := self packageArguments: name in: b base: (self packageBaseOf: name in: b) with: #(#('comment' 'Mine again.')).
+	result := self call: 'define_package' arguments: arguments.
+	self assert: 'input_required' equals: (result at: 'resultType').
+	dialog := (((result at: 'inputRequests') at: 'approval') at: 'params') at: 'message'.
+	self assert: (dialog includesSubstring: 'package ', name, ' — redefined by').
+	self assert: (dialog includesSubstring: '- comment ''Theirs.''').
+	self assert: (dialog includesSubstring: '+ comment ''Mine again.''').
+	kept := self retryTool: 'define_package' arguments: arguments state: (result at: 'requestState') decision: 'keep'.
+	self assert: 'declined' equals: (self tagOf: kept).
+	self assert: 'Theirs.' equals: (PackageManager packageNamed: name asSymbol) comment.
+	result := self call: 'define_package' arguments: arguments.
+	self assert: 'input_required' equals: (result at: 'resultType').
+	replaced := self retryTool: 'define_package' arguments: arguments state: (result at: 'requestState') decision: 'replace'.
+	self assert: false equals: (replaced at: 'isError').
+	self assert: 'Mine again.' equals: (PackageManager packageNamed: name asSymbol) comment.
+	image := self packageArguments: 'Kernel-Tests' in: b base: (self packageBaseOf: 'Kernel-Tests' in: b) with: #(#('comment' 'Redefined by McpEndpointTest.')).
+	result := self call: 'define_package' arguments: image.
+	self assert: 'input_required' equals: (result at: 'resultType').
+	self assert: (((((result at: 'inputRequests') at: 'approval') at: 'params') at: 'message') includesSubstring: 'the build').
+	kept := self retryTool: 'define_package' arguments: image state: (result at: 'requestState') decision: 'keep'.
+	self assert: 'declined' equals: (self tagOf: kept).
+	self deny: (PackageManager packageNamed: #'Kernel-Tests') comment = 'Redefined by McpEndpointTest.' ]
+		ensure: [
+			capabilities := nil.
+			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - packages' }
+McpEndpointTest >> testTheApplicationsPackagesFollowDefinePackageAndRemovePackage [
+	"Slice WS-K42 (ADR-035 B.4, E.3): under a project — here one whose build loaded no package — a package define_package adds is the application's at once: image_info's applicationPackages names it, and run_tests without a package runs its tests, the workspace's evaluator getting the names from its front process; remove_package takes it out again."
+	| writer handle name class |
+	writer := SourcesWriter spawnOn: '/granted-never-written' applicationPackages: #() asReadOnlyCopy.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	handle := self open: 'application'.
+	name := (self freshName: 'K42App') asString.
+	class := (self freshName: 'K42AppTest') asString.
+	[ | defined classBase structured removed |
+	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	defined := self call: 'define_package' arguments: (self packageArguments: name in: handle base: 'absent' with: #(#('requires' #('SUnit')))).
+	self assert: false equals: (defined at: 'isError').
+	self assert: { name } equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	classBase := (self structured: (self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: handle;
+		at: 'package' put: name;
+		at: 'base' put: 'absent';
+		at: 'definition' put: 'Class { #name : #', class, ', #superclass : #TestCase, #category : #K42 }';
+		at: 'methods' put: { Dictionary new at: 'side' put: 'instance'; at: 'source' put: 'testK42Default
+	self assert: true'; at: 'category' put: 'tests'; yourself };
+		yourself))) at: 'base'.
+	structured := self structured: (self runTests: #() in: handle).
+	self assert: 1 equals: (structured at: 'selected').
+	self assert: name, '.', class, '>>testK42Default' equals: ((structured at: 'tests') first at: 'name').
+	self assert: false equals: ((self call: 'remove_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: class; at: 'base' put: classBase; yourself)) at: 'isError').
+	removed := self call: 'remove_package' arguments: (Dictionary new at: 'workspace' put: handle; at: 'name' put: name; at: 'base' put: (self packageBaseOf: name in: handle); yourself).
+	self assert: false equals: (removed at: 'isError').
+	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	self assert: 0 equals: ((self structured: (self runTests: #() in: handle)) at: 'selected') ]
+		ensure: [
+			(Smalltalk includesKey: class asSymbol) ifTrue: [ PackageManager apply: (ClassRemoval className: class asSymbol) ifRefused: [ :each | each ] ].
+			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
 { #category : #'tests - code' }
 McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix [
 	"Slice WS-K43 (ADR-021 C.6; section 28.6.2, 28.6.6; TESSERA's observation of 2026-11-25): over MCP remove_class says how many methods still refer to the removed class, define_class of its name again — on the base describe_class answers for the removed class — warns with their count and the fix, and class_references shows them apart, under retired, with the short text that saving them again with their source rebinds them; save_method of one with its source moves it to the bound references."

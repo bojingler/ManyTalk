@@ -37,7 +37,12 @@ The baseline protections, as implemented in milestones M1 to M9:
   on a machine that audits process creation with command lines (Security event 4688 with
   command-line logging, or Sysmon), the event log keeps `cmd.exe`'s command line, token included,
   for as long as it keeps its events, readable by the machine's administrators. Where such auditing
-  is on, open the printed URL yourself rather than with `--open`. `--token-file <file>` (slice
+  is on, open the printed URL yourself rather than with `--open`. The same holds for `manytalk mcp
+  --open` and its `--browser on`, the Claude Code plugin's `browser` option (slice WS-CC3), which
+  launch the browser the same way once per server, on the browser tools of the agent's image —
+  a URL of any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` is never handed
+  to the launcher, since the image's setup answers it —: leave that option off on such a
+  machine. `--token-file <file>` (slice
   WS-MC3) also writes the URL, token included, to that file, for a script: created afresh,
   readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the
   serving line and removed at a clean stop; it replaces only an empty file or one manytalk wrote.
@@ -317,10 +322,10 @@ The baseline protections, as implemented in milestones M1 to M9:
   dialog could choose it, as it could choose `replace`: the dialog's limit above holds for it too.
 - **`manytalk mcp`, the stdio host** (ADR-035 C.3, D.2; the administrator's decision D127; slice
   WS-MC1b). Its channel is the pipes of the process that started it: it needs no credential, binds
-  no port and makes no token unless `--web-port` asks, and its standard output carries the
-  endpoint's messages alone: the host grants the channel to the process that serves the endpoint,
-  and every other process — an evaluation, a browser tab's session, an application's test — is
-  refused its two primitives before effect, so that none writes a forged response or request
+  no port and makes no token unless `--web-port` (or `--browser on`) asks, and its standard
+  output carries the endpoint's messages alone: the host grants the channel to the process that
+  serves the endpoint, and every other process — an evaluation, a browser tab's session, an
+  application's test — is refused its two primitives before effect, so that none writes a forged response or request
   (`sampling/createMessage`, say) to the client or reads one of its requests. Everything else goes
   to standard error — the build's messages, the command's notes and the **Transcript**, whatever an
   evaluation prints, secrets included —, which an MCP client may keep in its logs; standard error
@@ -329,7 +334,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   the same image on 127.0.0.1, and the URL with the page's token goes to that file alone: created
   afresh, readable by its user alone (mode 0600 on POSIX; on Windows the directory's ACL), removed
   at a clean stop; standard error names the file, never the token. Keep the file outside every
-  project, since an agent reads files under its working directory. `--trace-file <file>` copies
+  project, since an agent reads files under its working directory. With `--open` (slice WS-CC3)
+  the file is optional: the URL then goes to the default browser alone, through the launcher's
+  command line as `serve --open`'s does, and no file holds the token. `--trace-file <file>` copies
   every message in and out — sources, print strings and transcript text among them — to a file
   created the same way; it holds no token, since stdio has none. Under `--project` the command takes
   the project's lock (`build/mcp.lock`, the operating system's lock on the file, its pid inside; on

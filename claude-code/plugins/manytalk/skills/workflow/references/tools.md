@@ -235,13 +235,13 @@ Remove a class; the reply names its file to delete by hand and how many methods 
 
 ### `define_package`
 
-Define a new package and write its package.st; base is absent (a package that appeared meanwhile is refused as stale).
+Define a package, or redefine one that exists, and write its package.st. base is absent for a new package, or the base list_packages answered for one that exists, whose requirements and comment the call replaces, an argument left out keeping the package's own: a package changed since is refused as stale, and one another writer changed last is replaced only when the user approves it. Under a project a kernel package is never redefined. Answers the package's new base.
 
 - `workspace` (string; required): The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.
 - `name` (string; required): The package name.
-- `base` (string; required): absent: the package is new.
-- `comment` (string; optional): Optional: the package comment.
-- `requires` (array of string; optional): Optional: the packages it requires.
+- `base` (string; required): absent for a new package, or the base list_packages answered.
+- `comment` (string; optional): Optional: the package comment; left out, a redefinition keeps it, null removes it.
+- `requires` (array of string; optional): Optional: the packages it requires; left out, a redefinition keeps them.
 
 ### `remove_package`
 

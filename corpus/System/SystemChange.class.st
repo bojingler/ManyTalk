@@ -1,6 +1,6 @@
 "I am one code modification as SystemChangeNotifier publishes it (ADR-014 §5; ADR-017 J): an immutable value of Symbols, an Integer, a Boolean, a String and, for an installation, the installed method, so I cross into every subscriber — an actor or a SharedQueue — as data (ADR-016 §2).
 
-- kind: #methodAdded, #methodChanged (a method replaced under its selector), #methodRemoved, #classDeclared (a value class declared at run time, ValueClass named:...) or #globalBound (Smalltalk at:put:, ADR-014 §3); and, since slice M7.0, the kinds of M7's code-modification path (ADR-021 C.7), each published by the slice that builds its change: #classDefined (a class defined at run time through PackageManager, C.3; WS-C8.2), #classChanged (an ordinary header change in place — comment, category, package, an added class-side variable —, C.4; WS-C8.2), #classVersioned (a new version of a class, C.5: className the name, epoch the epoch after the rebind; WS-C8.2), #classRemoved (Smalltalk removeKey:, C.6; WS-C8.2), #packageDefined and #packageRemoved (the manager's registry, C.6; WS-C8.1) — SystemChange kinds lists all eleven. PackageManager publishes the package kinds since slice WS-C8.1 and #classDefined, #classChanged and #classVersioned since slice WS-C8.2, and Smalltalk removeKey: #classRemoved (#globalBound when the removed global is no class); every subscriber keeps receiving the five existing kinds unchanged, and the browser subscribes to all of them through code.subscribe (WS-E8.1);
+- kind: #methodAdded, #methodChanged (a method replaced under its selector), #methodRemoved, #classDeclared (a value class declared at run time, ValueClass named:...) or #globalBound (Smalltalk at:put:, ADR-014 §3); and, since slice M7.0, the kinds of M7's code-modification path (ADR-021 C.7), each published by the slice that builds its change: #classDefined (a class defined at run time through PackageManager, C.3; WS-C8.2), #classChanged (an ordinary header change in place — comment, category, package, an added class-side variable —, C.4; WS-C8.2), #classVersioned (a new version of a class, C.5: className the name, epoch the epoch after the rebind; WS-C8.2), #classRemoved (Smalltalk removeKey:, C.6; WS-C8.2), #packageDefined and #packageRemoved (the manager's registry, C.6; WS-C8.1), and since slice WS-K42 #packageChanged (a package's record — its requirements, its comment — redefined in place, as #classChanged is a header's change; ADR-035 K.4 item 3) — SystemChange kinds lists all twelve. PackageManager publishes the package kinds since slice WS-C8.1 and #classDefined, #classChanged and #classVersioned since slice WS-C8.2, and Smalltalk removeKey: #classRemoved (#globalBound when the removed global is no class); every subscriber keeps receiving the five existing kinds unchanged, and the browser subscribes to all of them through code.subscribe (WS-E8.1);
 - className: the name of the class whose method dictionary or definition changed — for a class-side method the name of its instance side; since slice WS-K43 the name it was defined under (Behavior nameOf:), never what a class-side name answers — or, for #globalBound, the global's name, for a package kind the package's name;
 - side: #instance or #class for a method change, nil otherwise;
 - selector: the method's selector, nil otherwise;
@@ -224,7 +224,7 @@ SystemChange class >> globalBound: aSymbol since: anEpochOrNil [
 
 { #category : #'instance creation' }
 SystemChange class >> kind: aKind package: aSymbol [
-	"A package change, #packageDefined or #packageRemoved (PackageManager), naming the package and advancing no epoch (slice WS-MV1)."
+	"A package change, #packageDefined, #packageChanged or #packageRemoved (PackageManager), naming the package and advancing no epoch (slice WS-MV1; #packageChanged since slice WS-K42)."
 	^ self
 		kind: aKind
 		className: aSymbol
@@ -241,7 +241,7 @@ SystemChange class >> kind: aKind package: aSymbol [
 { #category : #constants }
 SystemChange class >> advancesOf: aKind [
 	"How many times a change of aKind alone advances the code-modification epoch, when its maker does not say: 0 for a package change, 1 for every other (one primitive). PackageManager says how many its class definitions and new versions make (slice WS-MV1)."
-	^ (aKind == #packageDefined or: [ aKind == #packageRemoved ]) ifTrue: [ 0 ] ifFalse: [ 1 ]
+	^ (#(#packageDefined #packageChanged #packageRemoved) includes: aKind) ifTrue: [ 0 ] ifFalse: [ 1 ]
 ]
 
 { #category : #'instance creation' }
@@ -277,8 +277,9 @@ SystemChange class >> globalBound: aSymbol [
 SystemChange class >> kind: aKind named: aSymbol [
 	"A change of the whole class, global or package aSymbol names (no side, no selector): one of
 	the kinds that are not method changes — #globalBound, #classDeclared, and M7's #classDefined,
-	#classChanged, #classVersioned, #classRemoved, #packageDefined and #packageRemoved (ADR-021
-	C.7). The epoch is read now, so build the change after the modification succeeded."
+	#classChanged, #classVersioned, #classRemoved, #packageDefined, #packageChanged and
+	#packageRemoved (ADR-021 C.7; #packageChanged since slice WS-K42). The epoch is read now,
+	so build the change after the modification succeeded."
 	^ self kind: aKind className: aSymbol side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch
 ]
 
@@ -286,8 +287,9 @@ SystemChange class >> kind: aKind named: aSymbol [
 SystemChange class >> kinds [
 	"Every kind a change may carry (the vocabulary of ADR-014 §5 and ADR-021 C.7): the three
 	method kinds, #classDeclared and #globalBound, and the six kinds of M7's code-modification
-	path, which their slices publish (see the class comment)."
-	^ #(#methodAdded #methodChanged #methodRemoved #classDeclared #globalBound #classDefined #classChanged #classVersioned #classRemoved #packageDefined #packageRemoved)
+	path, which their slices publish, with #packageChanged since slice WS-K42 (see the class
+	comment)."
+	^ #(#methodAdded #methodChanged #methodRemoved #classDeclared #globalBound #classDefined #classChanged #classVersioned #classRemoved #packageDefined #packageChanged #packageRemoved)
 ]
 
 { #category : #initialization }
@@ -521,7 +523,7 @@ SystemChange >> time [
 SystemChange >> kind [
 	"One of SystemChange kinds: #methodAdded, #methodChanged, #methodRemoved, #classDeclared or
 	#globalBound, or one of M7's #classDefined, #classChanged, #classVersioned, #classRemoved,
-	#packageDefined and #packageRemoved (ADR-021 C.7)."
+	#packageDefined, #packageChanged (since slice WS-K42) and #packageRemoved (ADR-021 C.7)."
 	^ kind
 ]
 
@@ -618,8 +620,8 @@ SystemChange >> isClassChange [
 
 { #category : #testing }
 SystemChange >> isPackageChange [
-	"Whether the change is a package's (#packageDefined, #packageRemoved)."
-	^ kind == #packageDefined or: [ kind == #packageRemoved ]
+	"Whether the change is a package's (#packageDefined, #packageChanged, #packageRemoved)."
+	^ #(#packageDefined #packageChanged #packageRemoved) includes: kind
 ]
 
 { #category : #testing }

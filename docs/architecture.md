@@ -1829,8 +1829,9 @@ refused by the primitive) and answers a `CodeChangeResult` (`kind`, `className`,
 (`ToolSession`, WS-E8.1) are one `apply:` each. The primitives stay individually atomic (§28.3), so
 a direct `addSelector:withMethod:` outside the manager stays legal; every change the manager applies
 is published to `SystemChangeNotifier` as the direct path publishes it, the package operations as
-`#packageDefined` and `#packageRemoved` (C.7). Inside a transaction the request is refused before
-effect (ADR-019 H.4). The class changes the manager applies since slice WS-C8.2 — a class defined
+`#packageDefined` and `#packageRemoved` (C.7) — and since slice WS-K42 a package's redefinition in
+place (its requirements and comment, ADR-035 K.4 item 3) as `#packageChanged`. Inside a
+transaction the request is refused before effect (ADR-019 H.4). The class changes the manager applies since slice WS-C8.2 — a class defined
 at run time, the classifier, new versions, removal — and the browser that sends every change are
 §9's. Beside the manager, `Kernel-Shared` gained the facilities of D19's forms (ADR-021 F.1,
 F.2): `WriteOnce`, the once form's cell — unbound until a first store that wins by one `Transaction
@@ -2578,8 +2579,11 @@ lines and nothing else; the image takes and puts them through two host primitive
 `stdioWriteLine`, which the host grants to the process that serves the endpoint alone
 (`Host::admits`). That process first runs the setup — the sources writer and, with `--web-port`,
 the listener — and is then re-armed with the carrier's `serve`, so that the process-owned endpoint
-and its workspaces are its own. Standard error passes a bounded writer thread, so that a client that
-does not read it never holds the interpreter up.
+and its workspaces are its own. With `--open` (or `--browser on`; slice WS-CC3) the body launches
+the default browser on the listener's URL between the two, through `serve`'s launcher, for the
+first image of the first child alone (`mcp::OpenBrowser`), a URL of any other shape than the
+page's refused first. Standard error passes a bounded writer
+thread, so that a client that does not read it never holds the interpreter up.
 
 *Supervision (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b); slice WS-RJ2,
 2026-11-24).* `manytalk mcp` and `manytalk serve --project --mcp` are a parent and a child of one
@@ -2643,4 +2647,7 @@ manifests at the workspace's version, the tools the skills and the guide name in
 table (`manytalk mcp --list-tools`), the tables rendered from it (the workflow skill's
 `references/tools.md` and, since slice WS-CC2, the guide's), the skills' examples evaluated, the
 server's instructions within their bound ([Claude Code](claude-code.md), the guide to developing
-applications with Claude Code).
+applications with Claude Code). Its options — the binary, the watch task and, since slice WS-CC3,
+`browser` — reach the binary as flags its `.mcp.json` always passes, a placeholder left unexpanded
+read as off; a checkout's binary finds the checkout's corpus for a project
+(`session::find_corpus`), so the plugin's entry serves a checkout's binary too.

@@ -1615,7 +1615,8 @@ retired version's. `code.subscribe` and `code.unsubscribe` answer `true` and swi
 offers, between two polls, as `code.changed { kind, class, side, selector, epoch }` — the three
 method kinds, `#classDeclared` and `#globalBound`, and since slice WS-E8.2 the class and package
 kinds `classDefined`, `classChanged`, `classVersioned`, `classRemoved`, `packageDefined` and
-`packageRemoved` (`class` the class's or the package's name, `side` and `selector` `null`) —, so
+`packageRemoved`, and since slice WS-K42 `packageChanged` (`class` the class's or the package's
+name, `side` and `selector` `null`) —, so
 every tab that subscribed sees another tab's change. Since slice WS-MV1 (ADR-035 K.3)
 `changes.subscribe { since?, life? }` subscribes the tab to the image's ordered stream instead and
 answers `{ seq, life }`, the number `SystemChangeNotifier` gave the change it published last and the
@@ -1838,7 +1839,14 @@ the subclasses' names for a class with subclasses bound to their names; `notFoun
 class is bound to. `code.definePackage { name, requires?, comment? }` answers `{ name, epoch }`: the
 package joins the registry with the `#immutable` policies of code written in the image
 (`packageDefined`) and is listed at once; refused for a name the registry holds or a requirement it
-does not. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the registry
+does not. Since slice WS-K42 (ADR-035 K.4 item 3) `redefine: true` redefines a package the registry
+holds instead and answers `{ name, epoch, change }`: its requirements and its comment replaced — an
+argument absent keeps the record's value, `null` requires nothing or removes the comment —, its
+policies kept (`packageChanged`, or `noChange` when the record stays as it is, nothing published),
+its `package.st` written; refused for a requirement the registry does not hold or one that would
+make the package require itself (the cycle named), under a project for a package of the kernel
+(`kernel`), `notFound` for a package the registry does not hold. The browser's **New package…**
+sends no `redefine`, so a name the registry holds stays refused there. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the registry
 (`packageRemoved`); refused while a class bound to its name is in the package or another package
 requires it, `notFound` for a name the registry does not hold. A package change advances no
 code-modification epoch: its `epoch` is the epoch it was published at.

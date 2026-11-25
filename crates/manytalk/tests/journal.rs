@@ -898,6 +898,95 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// The base `list_packages` answers for the package `name` in `reply`, or `None`.
+fn package_base_in(reply: &str, name: &str) -> Option<String> {
+    let at = reply.find(&format!("\"name\":\"{name}\""))?;
+    let start = reply[..at].rfind('{')?;
+    let end = at + reply[at..].find('}')?;
+    base_in(&reply[start..end])
+}
+
+/// `define_package` of `name` through `workspace`, `rest` its further arguments, on the base
+/// `list_packages` answers for it (`absent` for a new package).
+fn define_package_through(mcp: &mut Mcp, workspace: &str, name: &str, rest: &str) -> String {
+    let listed = mcp.call(
+        "list_packages",
+        &format!(r#"{{"workspace":"{workspace}"}}"#),
+    );
+    let base = package_base_in(&listed, name).unwrap_or_else(|| "absent".to_string());
+    mcp.call(
+        "define_package",
+        &format!(r#"{{"workspace":"{workspace}","name":"{name}","base":"{base}"{rest}}}"#),
+    )
+}
+
+/// Slice WS-K42's review, n1 and n3: a package's redefinition through `define_package` is a line
+/// that says `redefines`, an entry a crash's recovery offers and `replay_entry` makes again — its
+/// `package.st` written again — only while the package's record is as the entry found it: a
+/// comment changed since refuses the replay, the file kept; the record as it was lets it apply.
+#[test]
+fn a_packages_redefinition_is_replayed_only_while_its_record_is_as_it_was() {
+    const SESSION: &str = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+    let Some(project) = shapes("package") else {
+        return;
+    };
+    let manifest = project.join("src/Shapes-Extras/package.st");
+    let mut mcp = Mcp::start(&project);
+    let first = open_for(&mut mcp, Some(SESSION));
+    let defined = define_package_through(
+        &mut mcp,
+        &first,
+        "Shapes-Extras",
+        r#","requires":["Kernel-Objects"],"comment":"First.""#,
+    );
+    assert!(defined.contains(r#""isError":false"#), "{defined}");
+    mcp.checkpoint();
+    assert!(read(&manifest).contains("\"First.\""));
+    let redefined =
+        define_package_through(&mut mcp, &first, "Shapes-Extras", r#","comment":"Second.""#);
+    assert!(redefined.contains(r#""isError":false"#), "{redefined}");
+    assert!(read(&manifest).contains("\"Second.\""));
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(journal.contains(r#""redefines":true"#), "{journal}");
+    mcp.kill();
+
+    let mut mcp = Mcp::start(&project);
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""reason":"crash""#), "{info}");
+    assert!(read(&manifest).contains("\"First.\""));
+    let offered = info
+        .split(r#""offered":["#)
+        .nth(1)
+        .expect("offered entries");
+    assert!(offered.contains("Shapes-Extras"), "{offered}");
+    let seq = number(offered, "seq").expect("an offered seq");
+    let after = open_for(&mut mcp, Some(SESSION));
+    let meanwhile = define_package_through(
+        &mut mcp,
+        &after,
+        "Shapes-Extras",
+        r#","comment":"Meanwhile.""#,
+    );
+    assert!(meanwhile.contains(r#""isError":false"#), "{meanwhile}");
+    let refused = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
+    assert!(refused.contains(r#""outcome":"refused""#), "{refused}");
+    assert!(read(&manifest).contains("\"Meanwhile.\""));
+    let back = define_package_through(&mut mcp, &after, "Shapes-Extras", r#","comment":"First.""#);
+    assert!(back.contains(r#""isError":false"#), "{back}");
+    let replayed = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
+    assert!(replayed.contains(r#""outcome":"applied""#), "{replayed}");
+    assert!(read(&manifest).contains("\"Second.\""));
+    mcp.stop();
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    let last_change = journal
+        .lines()
+        .rfind(|l| l.contains(r#""kind":"codeChange""#))
+        .unwrap_or("");
+    assert!(last_change.contains(r#""redefines":true"#), "{last_change}");
+    assert!(last_change.contains("Second."), "{last_change}");
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 #[test]
 fn a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_its_defined_name() {
     // Slice WS-K43 (ADR-021 C.5, C.6; §28.6.6; D6): a class-side `name` override is legal, and the
