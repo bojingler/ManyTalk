@@ -1823,6 +1823,96 @@ McpEndpointTest >> testTheLegacyEraAsksByARequestOfTheServers [
 ]
 
 { #category : #'tests - approval' }
+McpEndpointTest >> testALegacyQuestionNobodyAnswersIsCancelledWithItsApproval [
+	"Slice WS-MV9: an elicitation/create the client never answered is withdrawn from the client with its approval — notifications/cancelled naming the request, on the call's stream before the call's answer —: at the approval's expiry (approvalTimedOut, the page's list empty, the workspace's next call served), when the page answered it (the write applied), when the client cancelled the call, and when the workspace closed; never after the client's own answer."
+	| a b |
+	self withPage.
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpUnanswered.
+	self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-11-25'; at: 'capabilities' put: self asking; at: 'clientInfo' put: (Dictionary new at: 'name' put: 'legacy'; at: 'version' put: '1'; yourself); yourself) id: 9401 session: 'legacy-u'.
+	self awaitResponse: 9401.
+	[ | cancelOf var request number answer cancels |
+	cancelOf := [ :anId | (transport notifications: 'notifications/cancelled') detect: [ :each | ((each at: 'params') at: 'requestId') = anId ] ifNone: [ nil ] ].
+	"The expiry."
+	self browserChange: 'mcpUnanswered ^ 1'.
+	request := self legacySave: 'mcpUnanswered ^ 2' in: b base: (self baseOf: #mcpUnanswered in: b) id: 9402 session: 'legacy-u'.
+	number := self board first at: 1.
+	(endpoint approvalNumbered: number) expireNow.
+	answer := self awaitResponse: 9402.
+	self assert: 'approvalTimedOut' equals: (self tagOf: (answer at: 'result')).
+	self assert: (cancelOf value: (request at: 'id')) notNil description: 'the expiry cancels its request'.
+	self assert: ((((cancelOf value: (request at: 'id')) at: 'params') at: 'reason') includesSubstring: 'expired') description: 'the reason names the expiry'.
+	self assert: (transport sentObjects indexOf: (cancelOf value: (request at: 'id'))) < (transport sentObjects indexOf: answer) description: 'the cancel comes before the answer'.
+	self assert: self board isEmpty description: 'the page lists nothing'.
+	self assert: false equals: ((self evaluate: '1' in: b) at: 'isError').
+	"The page's answer while the dialog waits: the write applied, the dialog withdrawn."
+	request := self legacySave: 'mcpUnanswered ^ 3' in: b base: (self baseOf: #mcpUnanswered in: b) id: 9403 session: 'legacy-u'.
+	self assert: #taken equals: (self pageAnswers: (self board first at: 1) decision: #yes).
+	self assert: false equals: (((self awaitResponse: 9403) at: 'result') at: 'isError').
+	self assert: 3 equals: McpEndpointFixture new mcpUnanswered.
+	self assert: (cancelOf value: (request at: 'id')) notNil description: 'the page answer cancels the dialog'.
+	"The client's own answer: nothing to cancel."
+	self browserChange: 'mcpUnanswered ^ 4'.
+	request := self legacySave: 'mcpUnanswered ^ 5' in: b base: (self baseOf: #mcpUnanswered in: b) id: 9404 session: 'legacy-u'.
+	endpoint receive: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: (request at: 'id'); at: 'result' put: (self answer: 'keep'); yourself)) exchange: nil session: 'legacy-u'.
+	self assert: 'declined' equals: (self tagOf: ((self awaitResponse: 9404) at: 'result')).
+	self assert: nil equals: (cancelOf value: (request at: 'id')).
+	"The client's cancel of the call."
+	request := self legacySave: 'mcpUnanswered ^ 6' in: b base: (self baseOf: #mcpUnanswered in: b) id: 9405 session: 'legacy-u'.
+	endpoint receive: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: 9405; yourself); yourself)) exchange: nil session: 'legacy-u'.
+	self assert: (cancelOf value: (request at: 'id')) notNil description: 'the client cancel cancels the dialog'.
+	self assert: nil equals: (transport responseTo: 9405).
+	"The workspace's close."
+	request := self legacySave: 'mcpUnanswered ^ 7' in: b base: (self baseOf: #mcpUnanswered in: b) id: 9406 session: 'legacy-u'.
+	self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+	self assert: 'closed' equals: (self tagOf: ((self awaitResponse: 9406) at: 'result')).
+	self assert: (cancelOf value: (request at: 'id')) notNil description: 'the close cancels the dialog'.
+	cancels := transport notifications: 'notifications/cancelled'.
+	self assert: 4 equals: cancels size.
+	self assert: 4 equals: (cancels collect: [ :each | (each at: 'params') at: 'requestId' ]) asSet size.
+	self assert: 4 equals: McpEndpointFixture new mcpUnanswered ]
+		ensure: [ self removeFixtureSelector: #mcpUnanswered ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall [
+	"Slice WS-MV9 (the TESSERA session's observation 5): a 2026-07-28 retry is the same call when its arguments are the same members in another order — a JSON object is unordered —; before, an approval kept its arguments as Json render: wrote them, in the table order of a Dictionary, which hangs on the order its keys were added in where two collide, as define_class's base and definition do, so that the retry of B's define_class with newVersion over A's class, its arguments sent base first, was refused approvalExpired at once and nothing was written."
+	| a b package name |
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	package := self freshName: 'McpOrderPackage'.
+	name := self freshName: 'McpOrdered'.
+	[ | header defined firstOrder retryOrder message base first state retried written |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := [ :variables | 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ' , variables , ' ], #category : ''' , package , ''' }' ].
+	defined := self call: 'define_class' arguments: (Dictionary new at: 'workspace' put: a; at: 'package' put: package asString; at: 'definition' put: (header value: ''); at: 'base' put: 'absent'; yourself).
+	self assert: (defined at: 'isError') == false description: (self text: defined).
+	firstOrder := [ :aBase | '{"workspace":' , (Json render: b) , ',"package":' , (Json render: package asString) , ',"definition":' , (Json render: (header value: '''x''')) , ',"base":' , (Json render: aBase) , ',"newVersion":true}' ].
+	retryOrder := [ :aBase | '{"workspace":' , (Json render: b) , ',"package":' , (Json render: package asString) , ',"base":' , (Json render: aBase) , ',"definition":' , (Json render: (header value: '''x''')) , ',"newVersion":true}' ].
+	"The two orders are two texts to Json render: — what the approval compared before."
+	self deny: (Json render: (Json parse: (firstOrder value: 'c0.1'))) = (Json render: (Json parse: (retryOrder value: 'c0.1'))) description: 'the orders render alike: the test proves nothing'.
+	message := [ :anId :someArguments :someExtras | '{"jsonrpc":"2.0","id":' , anId printString , ',"method":"tools/call","params":{"name":"define_class","arguments":' , someArguments , someExtras , ',"_meta":' , (Json render: self meta) , '}}' ].
+	base := (self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: b; at: 'class' put: name asString; yourself))) at: 'base'.
+	capabilities := self asking.
+	first := self nextId.
+	endpoint receive: (message value: first value: (firstOrder value: base) value: '').
+	state := ((self awaitResponse: first) at: 'result') at: 'requestState' ifAbsent: [ nil ].
+	self assert: state notNil description: 'B''s define_class over A''s class asks the user'.
+	retried := self nextId.
+	endpoint receive: (message
+		value: retried
+		value: (retryOrder value: base)
+		value: ',"requestState":' , (Json render: state) , ',"inputResponses":' , (Json render: (Dictionary new at: 'approval' put: (self answer: 'replace'); yourself))).
+	written := (self awaitResponse: retried) at: 'result'.
+	self assert: (written at: 'isError') == false description: (self text: written).
+	self assert: #('x') equals: ((Smalltalk at: name) instanceVariableNames asArray collect: [ :each | each asString ]) ]
+		ensure: [
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - approval' }
 McpEndpointTest >> testTheApprovalTaskHoldsTheWorkspaceUntilTheUserAnswers [
 	"K.4 item 6's fallback (--approval task, a request with the tasks extension): the save is answered as a task in input_required, the dialog among tasks/get's inputRequests; meanwhile the workspace's evaluate is refused awaitingApproval, its text naming no task id, and another client's tasks/get finds no such task (the review of slice WS-MV3, n1), and since slice WS-MV3b the task's id is 128 bits of entropy; tasks/update with replace applies it and the task completes with the save's result; a second one cancelled by tasks/cancel writes nothing and frees the workspace; tasks/get without the extension is -32021, of an unknown task -32602."
 	| a b |

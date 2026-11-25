@@ -218,6 +218,22 @@ impl Mcp {
         self.response(id)
     }
 
+    /// The next line holding `needle`, the lines before it skipped.
+    fn line_with(&mut self, needle: &str) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) if line.contains(needle) => return line,
+                Ok(_) => {}
+                Err(_) => panic!(
+                    "no line holding {needle:?}; standard error:\n{}",
+                    self.stderr.lock().unwrap()
+                ),
+            }
+        }
+    }
+
     /// The legacy session's start.
     fn initialize(&mut self) {
         let answer = self.ask(0, INITIALIZE);
@@ -422,6 +438,95 @@ fn a_child_killed_mid_call_is_restarted_and_the_call_answered() {
         "",
         "the lock is released"
     );
+}
+
+/// Slice WS-MV9 (the review's m1): a child killed while its approval's question waits for the
+/// client. The parent withdraws the question toward the client (`notifications/cancelled`), and
+/// the new child's questions are named afresh, so that a late answer to the dead child's dialog —
+/// `replace` here — is taken for none of the new child's: its question is decided by its own
+/// answer, `keep`. Before, both were `manytalk-approval-1`, and the late `replace` wrote the new
+/// child's save.
+#[test]
+fn a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_other() {
+    let Some(image) = kernel("question") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&["--image".to_string(), image.to_str().unwrap().to_string()]);
+    let answer = mcp.ask(
+        0,
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{}},"clientInfo":{"name":"supervisor.rs","version":"1"}}}"#,
+    );
+    assert!(answer.contains("\"protocolVersion\""), "{answer}");
+    mcp.send(INITIALIZED);
+    let fixture = r#""class":"McpEndpointFixture","side":"instance""#;
+    // A's method, which B's save replaces: the user is asked; returns the question's id.
+    let ask_in_a_fresh_pair = |mcp: &mut Mcp, first: u32| -> String {
+        let opened = mcp.ask(
+            first,
+            &call(first, "open_workspace", r#"{"name":"theirs"}"#),
+        );
+        let a = json_string(&opened, "workspace").expect("a handle");
+        let opened = mcp.ask(
+            first + 1,
+            &call(first + 1, "open_workspace", r#"{"name":"mine"}"#),
+        );
+        let b = json_string(&opened, "workspace").expect("a handle");
+        let saved = mcp.ask(
+            first + 2,
+            &call(
+                first + 2,
+                "save_method",
+                &format!(
+                    r#"{{"workspace":"{a}",{fixture},"source":"mv9Asked ^ 1","base":"absent"}}"#
+                ),
+            ),
+        );
+        assert!(saved.contains("\"isError\":false"), "{saved}");
+        let read = mcp.ask(
+            first + 3,
+            &call(
+                first + 3,
+                "method_source",
+                &format!(r#"{{"workspace":"{b}",{fixture},"selector":"mv9Asked"}}"#),
+            ),
+        );
+        let base = json_string(&read, "base").expect("a base");
+        mcp.send(&call(
+            first + 4,
+            "save_method",
+            &format!(r#"{{"workspace":"{b}",{fixture},"source":"mv9Asked ^ 2","base":"{base}"}}"#),
+        ));
+        let asked = mcp.line_with("elicitation/create");
+        json_string(&asked, "id").expect("the question's id")
+    };
+    let old = ask_in_a_fresh_pair(&mut mcp, 1);
+    kill(mcp.child_pid(1));
+    let answer = mcp.response(5);
+    assert!(answer.contains("\"tag\":\"restarted\""), "{answer}");
+    let withdrawn = format!(r#""requestId":"{old}""#);
+    assert!(
+        mcp.stdout
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("notifications/cancelled") && line.contains(&withdrawn)),
+        "no withdrawal of {old}: {:?}",
+        mcp.stdout.lock().unwrap()
+    );
+    let new = ask_in_a_fresh_pair(&mut mcp, 11);
+    assert_ne!(old, new, "the new child names its questions afresh");
+    // The dead child's dialog answered late, then the new one's own answer.
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":"{old}","result":{{"action":"accept","content":{{"decision":"replace"}}}}}}"#
+    ));
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":"{new}","result":{{"action":"accept","content":{{"decision":"keep"}}}}}}"#
+    ));
+    let decided = mcp.response(15);
+    assert!(decided.contains("\"tag\":\"declined\""), "{decided}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
 }
 
 /// J.6: a hung child — stopped by `SIGSTOP`, so that no line comes from it — is killed and a new
