@@ -330,7 +330,7 @@ McpApproval >> dialogMessage [
 	"The dialog's text: mine, and where a page lists me where to answer there."
 	served == true ifFalse: [ ^ message ].
 	browserOnly == true ifTrue: [ ^ message, '
-This image takes the answer in its browser page alone: under Approvals, approval ', number printString, ', choose ', (choices at: 1), ' or ', (choices at: 2), ' there. continue: wait here for that answer.' ].
+This image takes the answer in its browser page alone: under Approvals, approval ', number printString, ', choose ', (choices at: 1), ' or ', (choices at: 2), (grantable == true ifTrue: [ ' — or ', self class grantWord, ', the grant, given there alone —' ] ifFalse: [ '' ]), ' there. continue: wait here for that answer.' ].
 	^ message, '
 You can answer here or in the image''s browser page, under Approvals (approval ', number printString, ').'
 ]

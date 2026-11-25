@@ -1583,24 +1583,24 @@ McpEndpointTest >> testTheNoticesToolCountsAClientsWorkspacesForTheHook [
 	"K.4 item 7: notices { client } answers, for the workspaces the client opened, the counts of notices not yet delivered and the workspaces' numbers as the UserPromptSubmit hook's JSON output, no free text; {} for another client and once the notices were delivered; it delivers nothing itself."
 	| a b number |
 	a := self open: 'changer'.
-	b := (self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'hooked'; at: 'client' put: 'session-0123'; yourself))) at: 'workspace'.
+	b := (self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'hooked'; at: 'client' put: '5e1d3c7f-0123-4f7e-b2a0-8d6e3a529c41'; yourself))) at: 'workspace'.
 	number := ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'workspaces') detect: [ :each | (each at: 'workspace') = b ].
 	self removeFixtureSelector: #mcpHooked.
 	[ | counted other again output |
 	self browserChange: 'mcpHooked ^ 1'.
 	self sourceOf: #mcpHooked in: b.
 	self browserChange: 'mcpHooked ^ 2'.
-	counted := self call: 'notices' arguments: (Dictionary new at: 'client' put: 'session-0123'; yourself).
+	counted := self call: 'notices' arguments: (Dictionary new at: 'client' put: '5e1d3c7f-0123-4f7e-b2a0-8d6e3a529c41'; yourself).
 	output := Json parse: (self text: counted).
 	self assert: 'UserPromptSubmit' equals: ((output at: 'hookSpecificOutput') at: 'hookEventName').
 	self assert: (((output at: 'hookSpecificOutput') at: 'additionalContext') includesSubstring: 'workspace ', (number at: 'session') printString).
 	self assert: (((output at: 'hookSpecificOutput') at: 'additionalContext') includesSubstring: '1 change').
 	other := self call: 'notices' arguments: (Dictionary new at: 'client' put: 'another'; yourself).
 	self assert: '{}' equals: (self text: other).
-	again := self call: 'notices' arguments: (Dictionary new at: 'client' put: 'session-0123'; yourself).
+	again := self call: 'notices' arguments: (Dictionary new at: 'client' put: '5e1d3c7f-0123-4f7e-b2a0-8d6e3a529c41'; yourself).
 	self assert: (self text: again) ~= '{}'.
 	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself).
-	self assert: '{}' equals: (self text: (self call: 'notices' arguments: (Dictionary new at: 'client' put: 'session-0123'; yourself))) ]
+	self assert: '{}' equals: (self text: (self call: 'notices' arguments: (Dictionary new at: 'client' put: '5e1d3c7f-0123-4f7e-b2a0-8d6e3a529c41'; yourself))) ]
 		ensure: [ self removeFixtureSelector: #mcpHooked ]
 ]
 
@@ -2411,8 +2411,10 @@ McpEndpointTest >> open: aName client: aClientOrNil [
 
 { #category : #'support - writers' }
 McpEndpointTest >> freshSession [
-	"A Claude Code session id of the test's own, never used in this image before: the notifier keeps a workspace's session for the image's run (slice WS-MV7)."
-	^ 'mv7-', (Hex encode: (SystemEntropy bytes: 8))
+	"A Claude Code session id of the test's own, a UUID of entropy never used in this image before: the notifier keeps a workspace's session for the image's run (slice WS-MV7), and only a UUID names a session (its review, n1)."
+	| hex |
+	hex := Hex encode: (SystemEntropy bytes: 16).
+	^ (hex copyFrom: 1 to: 8), '-', (hex copyFrom: 9 to: 12), '-', (hex copyFrom: 13 to: 16), '-', (hex copyFrom: 17 to: 20), '-', (hex copyFrom: 21 to: 32)
 ]
 
 { #category : #'support - writers' }
@@ -2666,4 +2668,138 @@ McpEndpointTest >> testUnderTheBrowserSettingTheGrantIsGivenInThePageAlone [
 		ensure: [
 			capabilities := nil.
 			self removeFixtureSelector: #mcpPageGrant ]
+]
+
+{ #category : #'tests - grants' }
+McpEndpointTest >> testAKeepStandsBeforeTheGrant [
+	"The review of slice WS-MV7, M1 (its probe): two approvals of one session pending, the user grants on one and keeps on the other — the dialog's keep on its retry, and the page's keep found by the model's repeated call —: the kept write is declined, nothing written, and its approval leaves the page; a question asked before the grant and unanswered is applied under it, withdrawn from the page."
+	| s b b2 |
+	self withPage.
+	s := self freshSession.
+	b := self open: 'one' client: s.
+	b2 := self open: 'two' client: s.
+	#(#mcpKeepA #mcpKeepB #mcpKeepC #mcpKeepD #mcpKeepE) do: [ :each | self removeFixtureSelector: each ].
+	[ | argsA argsB askedA askedB kept argsC argsD argsE pendingC pendingD pendingE declined withdrawn |
+	#('mcpKeepA ^ 1' 'mcpKeepB ^ 1' 'mcpKeepC ^ 1' 'mcpKeepD ^ 1' 'mcpKeepE ^ 1') do: [ :each | self browserChange: each ].
+	capabilities := self asking.
+	argsA := self saveArguments: 'mcpKeepA ^ 2' in: b base: (self baseOf: #mcpKeepA in: b).
+	askedA := self call: 'save_method' arguments: argsA.
+	argsB := self saveArguments: 'mcpKeepB ^ 2' in: b2 base: (self baseOf: #mcpKeepB in: b2).
+	askedB := self call: 'save_method' arguments: argsB.
+	self assert: 'input_required' equals: (askedB at: 'resultType').
+	self assert: false equals: ((self retry: argsA state: (askedA at: 'requestState') decision: McpApproval grantWord) at: 'isError').
+	self assert: 1 equals: endpoint grants size.
+	kept := self retry: argsB state: (askedB at: 'requestState') decision: 'keep'.
+	self assert: 'declined' equals: (self tagOf: kept).
+	self assert: 1 equals: McpEndpointFixture new mcpKeepB.
+	1 to: 5 do: [ :i | endpoint serveSlice ].
+	self assert: self board isEmpty.
+	"The page's keep, found by the model's repeated call (a client without the dialog); and an unanswered question the grant now covers."
+	endpoint revokeGrant: (endpoint grants first at: 'number') by: nil.
+	capabilities := nil.
+	argsC := self saveArguments: 'mcpKeepC ^ 2' in: b base: (self baseOf: #mcpKeepC in: b).
+	pendingC := self call: 'save_method' arguments: argsC.
+	self assert: 'approvalPending' equals: (self tagOf: pendingC).
+	argsD := self saveArguments: 'mcpKeepD ^ 2' in: b2 base: (self baseOf: #mcpKeepD in: b2).
+	pendingD := self call: 'save_method' arguments: argsD.
+	self assert: 'approvalPending' equals: (self tagOf: pendingD).
+	argsE := self saveArguments: 'mcpKeepE ^ 2' in: b2 base: (self baseOf: #mcpKeepE in: b2).
+	pendingE := self call: 'save_method' arguments: argsE.
+	self assert: 'approvalPending' equals: (self tagOf: pendingE).
+	self assert: #taken equals: (self pageAnswers: (((self structured: pendingC) at: 'error') at: 'approval') decision: #grant).
+	self assert: false equals: ((self call: 'save_method' arguments: argsC) at: 'isError').
+	self assert: 1 equals: endpoint grants size.
+	self assert: #taken equals: (self pageAnswers: (((self structured: pendingD) at: 'error') at: 'approval') decision: #no).
+	declined := self call: 'save_method' arguments: argsD.
+	self assert: 'declined' equals: (self tagOf: declined).
+	self assert: 1 equals: McpEndpointFixture new mcpKeepD.
+	1 to: 5 do: [ :i | endpoint serveSlice ].
+	self assert: 1 equals: self board size.
+	withdrawn := self call: 'save_method' arguments: argsE.
+	self assert: false equals: (withdrawn at: 'isError').
+	self assert: 2 equals: McpEndpointFixture new mcpKeepE.
+	1 to: 5 do: [ :i | endpoint serveSlice ].
+	self assert: self board isEmpty ]
+		ensure: [
+			capabilities := nil.
+			#(#mcpKeepA #mcpKeepB #mcpKeepC #mcpKeepD #mcpKeepE) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testImageInfoNamesNoWorkspacesClient [
+	"The review of slice WS-MV7, m2 (its probe): image_info lists the workspaces without their clients, so that no session's id — which names its writer — reaches another session's model; open_workspace answers the workspace's own."
+	| s1 s2 opened info |
+	s1 := self freshSession.
+	s2 := self freshSession.
+	opened := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'a'; at: 'client' put: s1; yourself)).
+	self assert: s1 equals: (opened at: 'client').
+	self open: 'b' client: s2.
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: 2 equals: (info at: 'workspaces') size.
+	self deny: ((info at: 'workspaces') anySatisfy: [ :each | each includesKey: 'client' ]).
+	self deny: ((Json render: info) includesSubstring: s1)
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testOnlyASessionIdNamesASession [
+	"The review of slice WS-MV7, n1 (its probe): only a UUID, a Claude Code session id's shape, names a session; two workspaces that pass $CLAUDE_SESSION_ID without braces, or unknown, are writers of their own and ask each other."
+	#('$CLAUDE_SESSION_ID' 'unknown') do: [ :client | | e f |
+		e := self open: 'x' client: client.
+		f := self open: 'y' client: client.
+		self removeFixtureSelector: #mcpNoSession.
+		[ | other |
+		capabilities := self asking.
+		self assert: false equals: ((self save: 'mcpNoSession ^ 1' in: e base: 'absent') at: 'isError').
+		other := self call: 'save_method' arguments: (self saveArguments: 'mcpNoSession ^ 2' in: f base: (self baseOf: #mcpNoSession in: f)).
+		self assert: 'input_required' equals: (other at: 'resultType').
+		self assert: #('replace' 'keep') equals: (self enumOf: other) ]
+			ensure: [
+				capabilities := nil.
+				self removeFixtureSelector: #mcpNoSession ] ].
+	self assert: (McpEndpoint isSessionId: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10').
+	self deny: (McpEndpoint isSessionId: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a1').
+	self deny: (McpEndpoint isSessionId: '8d6e3a52x9c41-4f7e-b2a0-5e1d3c7f9a10').
+	self deny: (McpEndpoint isSessionId: '8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a1g')
+]
+
+{ #category : #'tests - grants' }
+McpEndpointTest >> testAnApprovalOfTheImagesCodeAloneOffersNoGrant [
+	"The review of slice WS-MV7, n2 (its probe): an approval whose only target is the image's own code offers replace and keep alone, since no grant covers it; one over a tab's version beside it offers the grant."
+	| b |
+	b := self open: 'img' client: self freshSession.
+	capabilities := self asking.
+	[ | asked |
+	asked := self call: 'save_method' arguments: (self saveArguments: 'fixed ^ 0' in: b base: (self baseOf: #fixed in: b)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	self assert: #('replace' 'keep') equals: (self enumOf: asked).
+	self deny: ((self dialogTextOf: asked) includesSubstring: McpApproval grantWord) ]
+		ensure: [ capabilities := nil ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAWorkspaceIsBoundToTheSessionTheHookNamed [
+	"The review of slice WS-MV7, m3: over stdio the plugin's prompt hook names the channel's Claude Code session through notices — Claude Code's own ${session_id}, which the model does not write —; a workspace opened after it whose client differs — a forked session copying its parent's id from the conversation — is a writer of its own, told so (clientRefused), and asked about the parent's code; one opened with the hook's id is the session's."
+	| parent fork early |
+	parent := self freshSession.
+	fork := self freshSession.
+	early := self open: 'parent' client: parent.
+	self removeFixtureSelector: #mcpBound.
+	[ | opened forked asked own mine |
+	capabilities := self asking.
+	self assert: false equals: ((self save: 'mcpBound ^ 1' in: early base: 'absent') at: 'isError').
+	self call: 'notices' arguments: (Dictionary new at: 'client' put: fork; yourself).
+	self call: 'notices' arguments: (Dictionary new at: 'client' put: parent; yourself).
+	opened := self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: 'copied'; at: 'client' put: parent; yourself)).
+	forked := opened at: 'workspace'.
+	self assert: nil equals: (opened at: 'client').
+	self assert: true equals: (opened at: 'clientRefused').
+	asked := self call: 'save_method' arguments: (self saveArguments: 'mcpBound ^ 2' in: forked base: (self baseOf: #mcpBound in: forked)).
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	own := self open: 'fork' client: fork.
+	self assert: false equals: ((self save: 'mcpOwnBound ^ 1' in: own base: 'absent') at: 'isError').
+	mine := self open: 'forkToo' client: fork.
+	self assert: false equals: ((self save: 'mcpOwnBound ^ 2' in: mine base: (self baseOf: #mcpOwnBound in: mine)) at: 'isError') ]
+		ensure: [
+			capabilities := nil.
+			#(#mcpBound #mcpOwnBound) do: [ :each | self removeFixtureSelector: each ] ]
 ]

@@ -24,7 +24,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient' ],
 	#category : 'Mcp-Server'
 }
 
@@ -1335,7 +1335,7 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 
 { #category : #tools }
 McpEndpoint >> describeWorkspace: aWorkspace [
-	"A workspace as image_info lists it."
+	"A workspace as image_info lists it — since the review of slice WS-MV7 (m2) without its client: another Claude Code session's id, which names that session's writer (D144), never reaches the model; open_workspace answers a workspace's own."
 	^ Dictionary new
 		at: 'workspace' put: aWorkspace handle;
 		at: 'name' put: aWorkspace name;
@@ -1343,7 +1343,6 @@ McpEndpoint >> describeWorkspace: aWorkspace [
 		at: 'process' put: aWorkspace processName;
 		at: 'evaluating' put: aWorkspace evaluationPid notNil;
 		at: 'idleSeconds' put: (SystemClock monotonicMillis - aWorkspace lastUsed) // 1000;
-		at: 'client' put: aWorkspace client;
 		at: 'notices' put: aWorkspace pendingNotices size + aWorkspace noticesMore;
 		at: 'watching' put: (aWorkspace watchTask notNil and: [ aWorkspace watchTask isTerminal not ]);
 		at: 'awaitingApproval' put: (aWorkspace approvalTask notNil and: [ aWorkspace approvalTask isTerminal not ]);
@@ -1362,7 +1361,7 @@ McpEndpoint >> openWorkspace: aCall [
 		self close: (idle inject: idle first into: [ :oldest :each | each lastUsed < oldest lastUsed ifTrue: [ each ] ifFalse: [ oldest ] ]) ].
 	number := self nextSessionNumber.
 	workspace := McpWorkspace open: number named: (McpWorkspace safeName: (aCall argument: 'name') number: number) sourcesWriter: ((sourcesWriter isKindOf: ActorReference) ifTrue: [ sourcesWriter ] ifFalse: [ nil ]).
-	workspace client: (self clientOf: (aCall argument: 'client')).
+	workspace client: (self boundClientOf: aCall).
 	self noteClient: workspace client ofHandle: workspace handle.
 	handleNumbers at: workspace handle put: number.
 	workspaces addLast: workspace.
@@ -1377,9 +1376,21 @@ McpEndpoint >> openWorkspace: aCall [
 			at: 'evaluator' put: workspace evaluatorName;
 			at: 'idleCloseSeconds' put: idleMillis // 1000;
 			at: 'client' put: workspace client;
+			at: 'clientRefused' put: (workspace client isNil and: [ (self clientOf: (aCall argument: 'client')) notNil ]);
 			at: 'watch' put: watchOn;
 			yourself)
-		text: 'workspace ', workspace handle, ' (', workspace name, ', session ', number printString, ')'
+		text: 'workspace ', workspace handle, ' (', workspace name, ', session ', number printString, ')', ((workspace client isNil and: [ (self clientOf: (aCall argument: 'client')) notNil ])
+			ifTrue: [ ' — its client is not the Claude Code session this channel''s prompt hook named, so the workspace is a writer of its own (after a fork, open workspaces with the new session''s id)' ]
+			ifFalse: [ '' ])
+]
+
+{ #category : #workspaces }
+McpEndpoint >> boundClientOf: aCall [
+	"open_workspace's client as the workspace keeps it (clientOf:), bound to the channel (the review of slice WS-MV7, m3): over stdio, where one Claude Code session is the channel's one client, a client that differs from the session id the plugin's prompt hook named through notices — Claude Code's own ${session_id}, which the model does not write (channelClient) — names no session, and the workspace is a writer of its own: a forked session that copies its parent's id from the conversation is not its parent's writer. Before the hook named one, and over HTTP — where every holder of the token is one client and nothing ties a request to a session (D.3) —, the client is taken as given: the limit SECURITY.md states under D143."
+	| claimed |
+	claimed := self clientOf: (aCall argument: 'client').
+	(claimed notNil and: [ aCall exchange isNil and: [ channelClient notNil and: [ claimed ~= channelClient ] ] ]) ifTrue: [ ^ nil ].
+	^ claimed
 ]
 
 { #category : #tools }
@@ -2850,7 +2861,8 @@ McpEndpoint >> replayChange: aLine seq: aSeq for: aCall into: aResult [
 		^ aResult at: 'outcome' put: 'refused'; at: 'text' put: (self textOfFiles: filesState conflicts: conflicts); yourself ].
 	operation := self argumentsOfChange: change.
 	operation isNil ifTrue: [ ^ aResult at: 'outcome' put: 'refused'; at: 'text' put: 'the change cannot be made again: ', (change at: 'kind') asString; yourself ].
-	"Under the entry's own writer (the review of slice WS-MV3, m5), so that the record of latest writers names whose version the replay made again."
+	"Under the entry's own writer (the review of slice WS-MV3, m5), so that the record of latest writers names whose version the replay made again — and since the review of slice WS-MV7 (n3) its Claude Code session, the line's client noted for the entry's workspace, so that the replayed line names it too."
+	self noteClientOfLine: aLine.
 	reply := session writing: (aLine at: 'writer' ifAbsent: [ nil ]) during: [ session expecting: (aLine at: 'prior') during: [ self ask: (operation at: 1) args: (operation at: 2) for: aCall ] ].
 	(reply includesKey: 'error') ifTrue: [
 		^ aResult
@@ -2864,6 +2876,17 @@ McpEndpoint >> replayChange: aLine seq: aSeq for: aCall into: aResult [
 		at: 'text' put: (change at: 'kind') asString, ' applied again';
 		at: 'result' put: (reply at: 'result');
 		yourself
+]
+
+{ #category : #journal }
+McpEndpoint >> noteClientOfLine: aLine [
+	"The Claude Code session a journal line names for its workspace writer (client), noted for the workspace's handle (noteClient:ofHandle:), the first naming standing; nothing for a line of another writer or without a client."
+	| word client |
+	word := SystemChange sessionWordOf: (aLine at: 'writer' ifAbsent: [ nil ]).
+	(word notNil and: [ word beginsWith: 'workspace ' ]) ifFalse: [ ^ self ].
+	client := self clientOf: (aLine at: 'client' ifAbsent: [ nil ]).
+	client isNil ifTrue: [ ^ self ].
+	self noteClient: client ofHandle: (word copyFrom: 11 to: word size)
 ]
 
 { #category : #journal }
@@ -2956,6 +2979,17 @@ McpEndpoint class >> textLimit [
 McpEndpoint class >> backgroundMillis [
 	"How long a call may run and still answer in the foreground: Claude Code moves a call to the background after two minutes; ten seconds' margin."
 	^ 110000
+]
+
+{ #category : #constants }
+McpEndpoint class >> isSessionId: aString [
+	"Whether aString has a Claude Code session id's shape, a UUID: 36 characters, hexadecimal digits in groups of 8, 4, 4, 4 and 12 between hyphens (the review of slice WS-MV7, n1)."
+	(aString isKindOf: String) ifFalse: [ ^ false ].
+	aString size = 36 ifFalse: [ ^ false ].
+	^ (1 to: 36) allSatisfy: [ :i |
+		(#(9 14 19 24) includes: i)
+			ifTrue: [ (aString at: i) = $- ]
+			ifFalse: [ '0123456789abcdefABCDEF' includes: (aString at: i) ] ]
 ]
 
 { #category : #constants }
@@ -3557,9 +3591,11 @@ McpEndpoint >> othersOf: someTargets for: aCall [
 ]
 
 { #category : #grants }
-McpEndpoint >> isGrantableFor: aCall [
-	"Whether the approval of aCall offers the grant, replace and don't ask again for this session (the administrator's decision D145; slice WS-MV7): the asking workspace was opened by a Claude Code session (open_workspace's client, D144's writer) — a grant is the session's, and a workspace that named none has no session to grant."
-	^ aCall workspace notNil and: [ aCall workspace client notNil ]
+McpEndpoint >> isGrantableFor: aCall others: someOthers [
+	"Whether the approval of aCall over someOthers offers the grant, replace and don't ask again for this session (the administrator's decision D145; slice WS-MV7): the asking workspace was opened by a Claude Code session (open_workspace's client, D144's writer) — a grant is the session's, and a workspace that named none has no session to grant —, and since the review (n2) a target is another writer's than the image's own code, which no grant covers."
+	aCall workspace isNil ifTrue: [ ^ false ].
+	aCall workspace client isNil ifTrue: [ ^ false ].
+	^ someOthers anySatisfy: [ :pair | ((pair at: 2) at: 'session') ~= SystemChangeNotifier imageWriter ]
 ]
 
 { #category : #grants }
@@ -3687,21 +3723,28 @@ McpEndpoint >> writerEntryOf: aTarget [
 
 { #category : #approval }
 McpEndpoint >> approves: aCall targets: someTargets yours: aTextOrNil [
-	"The user's approval of a write that would replace another writer's version (ADR-035 K.4 item 6; the administrator's decision D140, K4 (a); slice WS-MV3): true when no target's latest change is another writer's (othersOf:for:) — since slice WS-MV7 none but the image's own code where the user granted the call's Claude Code session to replace them without asking (ungranted:for:, the administrator's decision D145), a grant the yes to an approval records (grantFor:) —, or when the user said yes for this call with its targets still as the dialog or the page showed them — a retry's requestState and inputResponses (2026-07-28), the answer to my elicitation/create (the legacy era) or to an approval task, which resume the call, since slice WS-MV3b the browser page's (D142), and the model's repeated call matching an approval the page answered —; else the user is asked (ask:for:) — again for the same approval when one waits for this call unanswered —, or the call refused or declined, and false answered: the call is answered, or stays in flight until the user's answer."
-	| others approval |
-	others := self ungranted: (self othersOf: someTargets for: aCall) for: aCall.
+	"The user's approval of a write that would replace another writer's version (ADR-035 K.4 item 6; the administrator's decision D140, K4 (a); slice WS-MV3): true when no target's latest change is another writer's (othersOf:for:) — since slice WS-MV7 none but the image's own code where the user granted the call's Claude Code session to replace them without asking (ungranted:for:, the administrator's decision D145), a grant the yes to an approval records (grantFor:) —, or when the user said yes for this call with its targets still as the dialog or the page showed them — the user's answer read first, before the grant, so that a keep stands (the review of slice WS-MV7, M1) — a retry's requestState and inputResponses (2026-07-28), the answer to my elicitation/create (the legacy era) or to an approval task, which resume the call, since slice WS-MV3b the browser page's (D142), and the model's repeated call matching an approval the page answered —; else the user is asked (ask:for:) — again for the same approval when one waits for this call unanswered —, or the call refused or declined, and false answered: the call is answered, or stays in flight until the user's answer."
+	| others approval ungranted |
+	others := self othersOf: someTargets for: aCall.
 	others isEmpty ifTrue: [ ^ true ].
+	"The user's answer for this call is read before the grant is (the review of slice WS-MV7, M1): a keep — the dialog's for this retry, the page's for the model's repeated call — declines the write even where a grant would now cover it, and an answered approval leaves the page either way."
 	approval := self answeredApprovalOf: aCall.
 	approval == #refused ifTrue: [ ^ false ].
+	ungranted := self ungranted: others for: aCall.
 	approval isNil ifFalse: [
-		(self targetsOf: approval unchangedIn: others) ifTrue: [
+		(self targetsOf: approval unchangedIn: ungranted) ifTrue: [
 			approval decision == #yes ifTrue: [
 				approval isGranting ifTrue: [ self grantFor: approval ].
+				^ true ].
+			ungranted isEmpty ifTrue: [
+				"Asked before the grant, unanswered, and covered by it now: applied, the question withdrawn."
+				self drop: approval how: #withdrawn.
 				^ true ].
 			self ask: approval for: aCall.
 			^ false ].
 		approval decision isNil ifTrue: [ self drop: approval how: #withdrawn ] ].
-	self ask: (self approvalOf: aCall others: others yours: aTextOrNil) for: aCall.
+	ungranted isEmpty ifTrue: [ ^ true ].
+	self ask: (self approvalOf: aCall others: ungranted yours: aTextOrNil) for: aCall.
 	^ false
 ]
 
@@ -3802,7 +3845,7 @@ McpEndpoint >> targetsOf: anApproval unchangedIn: someOthers [
 
 { #category : #approval }
 McpEndpoint >> approvalOf: aCall others: someOthers yours: aTextOrNil [
-	"The approval to ask for aCall: the dialog's message — who asks (the workspace), each target another writer changed with who and when, and since the review of slice WS-MV3 (m3) every such target's difference from their version to the call's (proposedTextOf:for:), within McpApproval diffLineLimit lines in all —, the choices replace and keep — since slice WS-MV7, for a workspace a Claude Code session opened, the grant's third (D145; isGrantableFor:) —, the targets as shown and their versions for a declined answer. A target another writer removed is re-created on the user's word (m5)."
+	"The approval to ask for aCall: the dialog's message — who asks (the workspace), each target another writer changed with who and when, and since the review of slice WS-MV3 (m3) every such target's difference from their version to the call's (proposedTextOf:for:), within McpApproval diffLineLimit lines in all —, the choices replace and keep — since slice WS-MV7, for a workspace a Claude Code session opened, the grant's third where a target is not the image's own code (D145; isGrantableFor:others:) —, the targets as shown and their versions for a declined answer. A target another writer removed is re-created on the user's word (m5)."
 	| per theirs message approval |
 	per := (McpApproval diffLineLimit // someOthers size) max: 6.
 	message := StringBuilder new.
@@ -3820,7 +3863,7 @@ Their version of '; nextPutAll: (self wordsOfTarget: (pair at: 1)); nextPutAll: 
 … and '; nextPutAll: (someOthers size - 8) printString; nextPutAll: ' more targets, their differences not shown' ].
 	message nextPutAll: '
 replace: Claude''s version replaces theirs. keep: theirs stays, nothing is written.'.
-	(self isGrantableFor: aCall) ifTrue: [
+	(self isGrantableFor: aCall others: someOthers) ifTrue: [
 		message nextPutAll: '
 ', McpApproval grantWord, ': ', McpApproval grantMeaning, '.' ].
 	theirs := someOthers size = 1
@@ -3839,7 +3882,7 @@ replace: Claude''s version replaces theirs. keep: theirs stays, nothing is writt
 		message: message contents
 		choices: { 'replace'. 'keep'. 'Claude''s version replaces theirs'. 'theirs stays, nothing is written' }
 		theirs: theirs.
-	(self isGrantableFor: aCall) ifTrue: [ approval beGrantable ].
+	(self isGrantableFor: aCall others: someOthers) ifTrue: [ approval beGrantable ].
 	^ approval
 ]
 
@@ -4253,6 +4296,8 @@ McpEndpoint >> noticesTool: aCall [
 	"notices { client } (ADR-035 K.4 item 7; slice WS-MV3): the plugin's UserPromptSubmit hook's call between turns. For the workspaces the Claude Code session client opened (open_workspace's client), how many notices each holds not yet delivered — counts and the workspaces' numbers alone, no free text, since the hook's context reaches Claude as a system reminder — as the hook's JSON output, hookSpecificOutput's additionalContext; {} when none, which adds nothing. It delivers nothing (it names no workspace) and carries no other report."
 	| client counts context text |
 	client := aCall argument: 'client'.
+	"The channel's Claude Code session (the review of slice WS-MV7, m3): over stdio the first session id the hook names, which binds the workspaces opened after it (boundClientOf:)."
+	(aCall exchange isNil and: [ channelClient isNil ]) ifTrue: [ channelClient := self clientOf: client ].
 	self settleNotices.
 	counts := OrderedCollection new.
 	workspaces do: [ :each |
@@ -4291,6 +4336,8 @@ McpEndpoint >> clientOf: aStringOrNil [
 	(aStringOrNil isEmpty or: [ aStringOrNil size > self class clientLimit ]) ifTrue: [ ^ nil ].
 	(aStringOrNil allSatisfy: [ :each | each asInteger between: 33 and: 126 ]) ifFalse: [ ^ nil ].
 	(aStringOrNil includesSubstring: '${') ifTrue: [ ^ nil ].
+	"A Claude Code session id is a UUID (the review of slice WS-MV7, n1): anything else — $CLAUDE_SESSION_ID unexpanded, unknown, a made-up name — names no session."
+	(self class isSessionId: aStringOrNil) ifFalse: [ ^ nil ].
 	^ aStringOrNil
 ]
 
