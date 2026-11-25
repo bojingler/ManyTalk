@@ -408,8 +408,14 @@ pub(crate) struct ChildLink {
 /// a demultiplexer thread — messages to `feeder` when there is one (an `mcp` child), control lines
 /// to [`ChildControl`] — and the start line waited for.
 pub(crate) fn child_start(feeder: Option<Feeder>) -> Result<ChildLink, String> {
-    if cfg!(unix) && !mt_platform::on_termination(&IGNORED) {
-        errln!("manytalk: the supervised child cannot ignore SIGHUP, SIGINT and SIGTERM");
+    // On Windows too (slice WS-MC4): the child is a process group of its own, so a console's
+    // Ctrl-C does not reach it, but its Ctrl-Break and a closed window do, which would end it
+    // before its parent decided — a crash the parent would restart.
+    if !mt_platform::on_termination(&IGNORED) {
+        errln!(
+            "manytalk: the supervised child cannot ignore {}",
+            crate::output::TERMINATIONS
+        );
     }
     let out = FramedOut::stdout();
     let control = ChildControl::default();

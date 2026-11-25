@@ -746,12 +746,15 @@ fn resolve_project(
 
 fn front(args: &McpArgs) -> Result<ExitCode, String> {
     // D127: SIGINT and SIGTERM, and since slice WS-K38 SIGHUP unless it is ignored (D139: `nohup`
-    // keeps it ignored), end the channel's input instead of the process (nothing on Windows, where
-    // Claude Code closes standard input) — caught first, so that a signal during the start is a
-    // stop too (the review's m4).
-    if cfg!(unix) && !mt_platform::on_termination(&TERMINATION) {
+    // keeps it ignored), end the channel's input instead of the process — and since slice WS-MC4 a
+    // Windows console's Ctrl-C, Ctrl-Break and closed window (D139), where Claude Code closes
+    // standard input — caught first, so that a signal during the start is a stop too (the
+    // review's m4).
+    if !mt_platform::on_termination(&TERMINATION) {
         errln!(
-            "manytalk mcp: cannot catch SIGHUP, SIGINT and SIGTERM; they end the process at once"
+            "manytalk mcp: cannot catch {}; {} the process at once",
+            crate::output::TERMINATIONS,
+            if cfg!(windows) { "it ends" } else { "they end" }
         );
     }
     let (project, note) = resolve_project(&args.project)?;

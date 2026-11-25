@@ -40,13 +40,15 @@
 //! - [`on_termination`]: `SIGINT` and `SIGTERM` — since slice WS-K38 `SIGHUP` too, the terminal
 //!   closed — set a flag instead of ending the process, so that
 //!   `manytalk mcp` stops cleanly (ADR-035 C.3; the administrator's decision D127) — `signal` from
-//!   the C library on macOS and Linux, its handler two atomic stores; nothing on Windows, where
-//!   Claude Code closes a stdio server's standard input instead. [`last_termination_signal`]
+//!   the C library on macOS and Linux, its handler two atomic stores; on Windows, where Claude
+//!   Code closes a stdio server's standard input instead, a console's Ctrl-C, Ctrl-Break and
+//!   closed window set it since slice WS-MC4 (the administrator's decision D139:
+//!   `SetConsoleCtrlHandler`). [`last_termination_signal`]
 //!   answers which signal it was, [`on_termination_unless_ignored`] leaves an ignored signal
 //!   ignored, and [`end_by`] ends the process as that signal ends one that
-//!   does not catch it — `signal` with `SIG_DFL`, then `/bin/kill` run as a process —, what
-//!   `manytalk serve` does once it has removed its token files (the administrator's decision
-//!   D134).
+//!   does not catch it — `signal` with `SIG_DFL`, then `/bin/kill` run as a process; on Windows an
+//!   exit with [`CONTROL_C_EXIT`] —, what `manytalk serve` does once it has removed its token files
+//!   (the administrator's decision D134).
 //! - [`descriptor_limit`]: the soft limit on the process's open descriptors, which bounds the
 //!   connections a served port lets wait for their request (ADR-035 C.5, D.3; slice WS-RJ3) — no
 //!   foreign function: `/proc/self/limits` read as a file on Linux, `ulimit -n` of `/bin/sh -c`
@@ -135,7 +137,7 @@ pub use memory::{Memory, memory, physical_memory};
 pub use pages::{Atomics, GRANULE, advise_huge_pages, give_back, take_back};
 pub use placement::ThreadPlacement;
 pub use signals::{
-    TerminationSignal, end_by, last_termination_signal, on_termination,
+    CONTROL_C_EXIT, TerminationSignal, end_by, last_termination_signal, on_termination,
     on_termination_unless_ignored,
 };
 pub use topology::{Core, Placement, Processor, Slice, Topology, current_processor, topology};

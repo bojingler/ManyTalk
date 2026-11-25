@@ -46,6 +46,15 @@ use std::time::Duration;
 /// what a shell reports for a process that `SIGPIPE` stopped (128 + 13).
 pub const BROKEN_PIPE_STATUS: i32 = 141;
 
+/// What a process's termination handler catches, in words for its messages: the three signals on
+/// POSIX, a console's Ctrl-C and Ctrl-Break and its closed window on Windows (the administrator's
+/// decision D139; slice WS-MC4).
+pub const TERMINATIONS: &str = if cfg!(windows) {
+    "a console's Ctrl-C, Ctrl-Break and closed window"
+} else {
+    "SIGHUP, SIGINT and SIGTERM"
+};
+
 /// `print!` that ends the process quietly when standard output's reader is gone (see the module).
 macro_rules! out {
     ($($arg:tt)*) => {

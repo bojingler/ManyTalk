@@ -697,10 +697,12 @@ impl TokenFiles {
     /// &` in a script starts with `SIGINT` ignored, `nohup manytalk serve …` with `SIGHUP`, and it
     /// does not end there, as before. The watcher
     /// comes first, so that no signal is caught without one to act on it: a watcher that cannot
-    /// start leaves the signals' default, as on Windows, where nothing is caught (D127's scope:
-    /// Ctrl-C in a console ends the process at once there and leaves the files).
+    /// start leaves the signals' default. On Windows since slice WS-MC4 (D139) a console's Ctrl-C
+    /// and Ctrl-Break and its closed window do the same through `SetConsoleCtrlHandler` — a Ctrl-C
+    /// the process inherited ignored stays ignored, Ctrl-Break never is —, and the process ends
+    /// with `0xC000013A`, the status the console's default handler gave it.
     fn catch_signals(&self) {
-        if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        if !cfg!(any(target_os = "macos", target_os = "linux", windows)) {
             return;
         }
         let files = Arc::clone(&self.files);
@@ -709,7 +711,9 @@ impl TokenFiles {
             .spawn(move || watch_termination(&files));
         if watcher.is_err() || !mt_platform::on_termination_unless_ignored(&TERMINATION) {
             errln!(
-                "manytalk serve: cannot catch SIGHUP, SIGINT and SIGTERM; they end the process at once and leave the token files"
+                "manytalk serve: cannot catch {}; {} the process at once and leave the token files",
+                crate::output::TERMINATIONS,
+                if cfg!(windows) { "it ends" } else { "they end" }
             );
         }
     }
