@@ -20,6 +20,8 @@ Several writers (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). 
 
 The browser page's approval (the administrator's decision D142; slice WS-MV3b; ADR-035 K.4 item 6 as amended). Every approval I ask is kept and numbered (keep:, drop:how:) and, where a listener serves browser tabs, published to its ApprovalBoard (HttpServer >> approvalAsked:, approvalSettled:how:); the page's answer, which the listener takes only from a live tab, reaches me on the queue I gave it (adoptBrowserApprovals, serveBrowserAnswers) and is settled by the one path (takeBrowserAnswer:): an approval task resumed (resumeTask:decision:answer:by:), a held call applied or declined at once, an approval no call holds decided for the 2026-07-28 retry that names it (answeredApprovalOf:) or the model's repeated call that matches it (matchingApprovalOf:) — the first answer decides. A client that shows no dialog is refused approvalPending where a page serves (pending:approval:). Under --approve-in browser (approveIn, the host's approveIn) only the page says yes: the dialog's continue holds a retry up to browserHoldMillis for it (holdFor:approval:), after which it is asked again, and anything else the dialog says is a no. Since slice WS-MV3b too an MCP task's id is 128 bits of entropy (McpTask class >> newId).
 
+A package's record through the tools (slice WS-K42; ADR-035 K.4 item 3: define_package of an existing package). define_package on the base list_packages answered redefines the package — its requirements and its comment, an argument absent keeping the record's (code.definePackage's redefine) —: the base checked (refusesBase:of:for:) and compared again in the manager's turn, the expectation of a package carrying its comment; another writer's record replaced only on the user's word, the dialog showing the record's difference (proposedRecordOf:for:); a kernel package refused under a project, an unknown requirement and a cycle refused by the manager. Its record is #packageChanged, which the notices of the workspaces that registered the package carry with the record and its new base (addPackageVersionOf:), as a definition's do; the journal's line says redefines, and a replay redefines again. Under a project the application's packages — image_info's applicationPackages, run_tests' default — are the sources writer's names, which a definition through the tools extends and a removal shrinks at once (SourcesWriter >> noteApplicationPackage:, forgetApplicationPackage:); the notifier's set, which the host's setup names (D143), stays as it is: a package defined at run time is no package the image was built with, so never the image's own code whatever the set says.
+
 Stopping (stop): every workspace closed — its evaluation cancelled —, the subscriptions withdrawn. Process-owned."
 Class {
 	#name : #McpEndpoint,
@@ -1903,12 +1905,19 @@ McpEndpoint >> removeClass: aCall [
 
 { #category : #tools }
 McpEndpoint >> definePackage: aCall [
-	"define_package { workspace, name, base, requires?, comment? } (E.2; toolset 2, K.4 item 3): code.definePackage — base absent, the package new: one that appeared meanwhile is refused as stale —; a package defined again has files to expect (deletions)."
-	| expected |
+	"define_package { workspace, name, base, requires?, comment? } (E.2; toolset 2, K.4 item 3): code.definePackage — base absent, the package new: one that appeared meanwhile is refused as stale —; a package defined again has files to expect (deletions). Since slice WS-K42 K.4 item 3's define_package of an existing package: on the base list_packages answered it redefines the package (code.definePackage's redefine) — its requirements and its comment, an argument absent keeping the record's —, the base checked here and, as an expectation, again in the manager's turn, another writer's record replaced only on the user's word (K.4 item 6), the dialog showing the record's difference; the reply carries the package's new base either way."
+	| target expected redefine args reply |
 	(self prepare: aCall) ifFalse: [ ^ self ].
-	expected := self expectationsOf: { self packageTarget: (aCall argument: 'name') }.
-	(self refusesBase: (aCall argument: 'base') of: (self packageTarget: (aCall argument: 'name')) for: aCall) ifTrue: [ ^ self ].
-	(self finish: aCall reply: (self expecting: expected ask: 'code.definePackage' args: (self args: aCall keys: #(#('name' 'name') #('requires' 'requires') #('comment' 'comment'))) for: aCall) wrap: nil)
+	target := self packageTarget: (aCall argument: 'name').
+	expected := self expectationsOf: { target }.
+	(self refusesBase: (aCall argument: 'base') of: target for: aCall) ifTrue: [ ^ self ].
+	redefine := (aCall argument: 'base') ~= 'absent'.
+	(redefine and: [ (self approves: aCall targets: { target } yours: nil) not ]) ifTrue: [ ^ self ].
+	args := self args: aCall keys: #(#('name' 'name') #('requires' 'requires') #('comment' 'comment')).
+	redefine ifTrue: [ args at: 'redefine' put: true ].
+	reply := self expecting: expected ask: 'code.definePackage' args: args for: aCall.
+	(reply includesKey: 'result') ifTrue: [ (reply at: 'result') at: 'base' put: (self tokenOf: target) ].
+	(self finish: aCall reply: reply wrap: nil)
 		ifTrue: [ deletions remove: { #package. (aCall argument: 'name') asString } ifAbsent: [ nil ] ]
 ]
 
@@ -2598,7 +2607,7 @@ McpEndpoint >> targetsOfChange: aChange [
 	"The targets of a journal entry's change (targetsOf:), or nil when they cannot be read."
 	| kind |
 	kind := aChange at: 'kind' ifAbsent: [ nil ].
-	(#('packageDefinition' 'packageRemoval' 'packageDefined' 'packageRemoved') includes: kind) ifTrue: [
+	(#('packageDefinition' 'packageRemoval' 'packageDefined' 'packageChanged' 'packageRemoved') includes: kind) ifTrue: [
 		^ { { #package. (aChange at: 'name' ifAbsent: [ aChange at: 'className' ifAbsent: [ '' ] ]) asString } } ].
 	(aChange at: 'className' ifAbsent: [ nil ]) ifNotNil: [ :class | ^ { { #class. class asString } } ].
 	^ (self classNameOfDefinition: (aChange at: 'definition' ifAbsent: [ nil ])) ifNil: [ nil ] ifNotNil: [ :class | { { #class. class } } ]
@@ -2912,6 +2921,7 @@ McpEndpoint >> argumentsOfChange: aChange [
 	kind = 'classRemoval' ifTrue: [ args at: 'name' put: (aChange at: 'className'). ^ { 'code.removeClass'. args } ].
 	kind = 'packageDefinition' ifTrue: [
 		args at: 'name' put: (aChange at: 'name'); at: 'requires' put: (aChange at: 'requires' ifAbsent: [ #() ]); at: 'comment' put: (aChange at: 'comment' ifAbsent: [ nil ]).
+		(aChange at: 'redefines' ifAbsent: [ false ]) == true ifTrue: [ args at: 'redefine' put: true ].
 		^ { 'code.definePackage'. args } ].
 	kind = 'packageRemoval' ifTrue: [ args at: 'name' put: (aChange at: 'name'). ^ { 'code.removePackage'. args } ].
 	^ nil
@@ -3074,7 +3084,8 @@ McpEndpoint >> addNewVersionOf: aChange to: aNotice [
 			aNotice at: (aChange kind == #methodOnDisk ifTrue: [ 'source' ] ifFalse: [ 'definition' ]) put: aChange sourceText ].
 		^ self ].
 	(aChange isMethodChange and: [ aChange kind ~~ #methodRemoved ]) ifTrue: [ ^ self addMethodVersionOf: aChange to: aNotice ].
-	(#(#classDefined #classChanged #classVersioned) includes: aChange kind) ifTrue: [ ^ self addClassVersionOf: aChange to: aNotice ]
+	(#(#classDefined #classChanged #classVersioned) includes: aChange kind) ifTrue: [ ^ self addClassVersionOf: aChange to: aNotice ].
+	(#(#packageDefined #packageChanged) includes: aChange kind) ifTrue: [ ^ self addPackageVersionOf: aChange to: aNotice ]
 ]
 
 { #category : #notices }
@@ -3092,6 +3103,16 @@ McpEndpoint >> addClassVersionOf: aChange to: aNotice [
 	target := self classTarget: aChange className asString.
 	state := self stateOf: target.
 	((state at: 'text') notNil and: [ (state at: 'text') size <= self class noticeSourceLimit ]) ifTrue: [ aNotice at: 'definition' put: (state at: 'text') ].
+	aNotice at: 'base' put: (self tokenOf: target)
+]
+
+{ #category : #notices }
+McpEndpoint >> addPackageVersionOf: aChange to: aNotice [
+	"A package defined or redefined (slice WS-K42): its record's text — requires and comment — within noticeSourceLimit, under record, and its base now, which define_package takes back."
+	| target state |
+	target := self packageTarget: aChange className asString.
+	state := self stateOf: target.
+	((state at: 'text') notNil and: [ (state at: 'text') size <= self class noticeSourceLimit ]) ifTrue: [ aNotice at: 'record' put: (state at: 'text') ].
 	aNotice at: 'base' put: (self tokenOf: target)
 ]
 
@@ -3166,6 +3187,7 @@ McpEndpoint >> textOfNotice: aNotice [
 		^ text contents ].
 	(aNotice at: 'source' ifAbsent: [ nil ]) ifNotNil: [ :source | text nextPutAll: '; its source now:'; nextPutAll: (self indented: source) ].
 	(aNotice at: 'definition' ifAbsent: [ nil ]) ifNotNil: [ :definition | text nextPutAll: '; its definition now:'; nextPutAll: (self indented: definition) ].
+	(aNotice at: 'record' ifAbsent: [ nil ]) ifNotNil: [ :record | text nextPutAll: '; its record now:'; nextPutAll: (self indented: record) ].
 	(aNotice at: 'cut' ifAbsent: [ false ]) == true ifTrue: [ text nextPutAll: '; too long for this reply: read it again' ].
 	^ text contents
 ]
@@ -3184,10 +3206,10 @@ McpEndpoint >> wordsOfNoticeTarget: aNotice [
 McpEndpoint >> wordsOfChange: aKind [
 	"A change's kind as a verb."
 	| kinds index |
-	kinds := #('methodAdded' 'methodChanged' 'methodRemoved' 'classDeclared' 'globalBound' 'classDefined' 'classChanged' 'classVersioned' 'classRemoved' 'packageDefined' 'packageRemoved' 'methodOnDisk' 'classOnDisk' 'packageOnDisk' 'imageLoaded').
+	kinds := #('methodAdded' 'methodChanged' 'methodRemoved' 'classDeclared' 'globalBound' 'classDefined' 'classChanged' 'classVersioned' 'classRemoved' 'packageDefined' 'packageChanged' 'packageRemoved' 'methodOnDisk' 'classOnDisk' 'packageOnDisk' 'imageLoaded').
 	index := kinds indexOf: aKind asString.
 	index = 0 ifTrue: [ ^ 'changed' ].
-	^ #('added' 'changed' 'removed' 'declared' 'bound' 'defined' 'changed' 'given a new version' 'removed' 'defined' 'removed' 'changed on disk' 'changed on disk' 'changed on disk' 'loaded') at: index
+	^ #('added' 'changed' 'removed' 'declared' 'bound' 'defined' 'changed' 'given a new version' 'removed' 'defined' 'redefined' 'removed' 'changed on disk' 'changed on disk' 'changed on disk' 'loaded') at: index
 ]
 
 { #category : #notices }
@@ -3435,9 +3457,15 @@ McpEndpoint >> stateOfPackage: aTarget [
 	| record text |
 	record := [ PackageManager packageNamed: (aTarget at: 'package') asSymbol ] on: Error do: [ :error | error return: nil ].
 	record isNil ifTrue: [ ^ self absentState ].
-	text := 'requires ', ((record requires ifNil: [ #() ]) collect: [ :each | each asString ]) printString, '
-comment ', record comment printString.
+	text := self textOfPackageRequiring: (record requires ifNil: [ #() ]) comment: record comment.
 	^ self presentState: text hashing: text
+]
+
+{ #category : #bases }
+McpEndpoint >> textOfPackageRequiring: someNames comment: aCommentOrNil [
+	"A package record's text, as its base hashes it and a dialog shows it: its requirements and its comment."
+	^ 'requires ', (someNames collect: [ :each | each asString ]) printString, '
+comment ', aCommentOrNil printString
 ]
 
 { #category : #bases }
@@ -3702,13 +3730,16 @@ McpEndpoint >> noteClient: aClientOrNil ofHandle: aHandle [
 
 { #category : #approval }
 McpEndpoint >> writerEntryOf: aTarget [
-	"The entry of aTarget's latest writer: the one I recorded, or — for a method or a class of the image's own code that nobody changed since the build loaded it (SystemChangeNotifier isImageMethod:side:selector:, isImageName:) — the image's (the administrator's decision D143), so that a write of it asks the user as a write of another writer's version does; nil otherwise."
+	"The entry of aTarget's latest writer: the one I recorded, or — for a method or a class of the image's own code that nobody changed since the build loaded it (SystemChangeNotifier isImageMethod:side:selector:, isImageName:) and, since slice WS-K42, such a package's record (isImagePackageRecord:) — the image's (the administrator's decision D143), so that a write of it asks the user as a write of another writer's version does; nil otherwise."
 	| kind image |
 	(lastWriters at: (aTarget at: 'key') ifAbsent: [ nil ]) ifNotNil: [ :entry | ^ entry ].
 	kind := aTarget at: 'kind'.
 	image := kind == #method
 		ifTrue: [ SystemChangeNotifier isImageMethod: (aTarget at: 'class') side: (aTarget at: 'side') asSymbol selector: (aTarget at: 'selector') ]
-		ifFalse: [ kind == #class and: [ SystemChangeNotifier isImageName: (aTarget at: 'class') ] ].
+		ifFalse: [
+			kind == #class
+				ifTrue: [ SystemChangeNotifier isImageName: (aTarget at: 'class') ]
+				ifFalse: [ self isImagePackageRecord: (aTarget at: 'package') ] ].
 	image ifFalse: [ ^ nil ].
 	^ Dictionary new
 		at: 'writer' put: SystemChangeNotifier imageWriter;
@@ -3719,6 +3750,13 @@ McpEndpoint >> writerEntryOf: aTarget [
 		at: 'by' put: 'the build (the image''s own code)';
 		at: 'kind' put: 'imageLoaded';
 		yourself
+]
+
+{ #category : #approval }
+McpEndpoint >> isImagePackageRecord: aName [
+	"Whether the record of the package aName names is the image's own code as D143 reads it (slice WS-K42: define_package redefines a record, remove_package removes one): without a project, a package the image was built with, whose record nobody changed since — writerEntryOf: asks only after my record of latest writers —; under a project none, since the kernel's records are refused before effect (B.5) and the application's are its own."
+	session applicationPackages isNil ifFalse: [ ^ false ].
+	^ Smalltalk packages anySatisfy: [ :each | each name asString = aName asString ]
 ]
 
 { #category : #approval }
@@ -3898,6 +3936,7 @@ McpEndpoint >> proposedTextOf: aTarget for: aCall [
 	| tool |
 	tool := aCall toolName.
 	tool = 'save_method' ifTrue: [ ^ aCall argument: 'source' ].
+	tool = 'define_package' ifTrue: [ ^ self proposedRecordOf: aTarget for: aCall ].
 	tool = 'define_class' ifFalse: [ ^ '' ].
 	(aTarget at: 'kind') == #class ifTrue: [ ^ aCall argument: 'definition' ].
 	^ ((aCall argument: 'methods') ifNil: [ #() ])
@@ -3906,6 +3945,20 @@ McpEndpoint >> proposedTextOf: aTarget for: aCall [
 			((self existingMethodTargetOf: each class: (aTarget at: 'class')) ifNil: [ nil ] ifNotNil: [ :target | target at: 'key' ]) = (aTarget at: 'key')
 				ifTrue: [ each at: 'source' ifAbsent: [ '' ] ]
 				ifFalse: [ found ] ]
+]
+
+{ #category : #approval }
+McpEndpoint >> proposedRecordOf: aTarget for: aCall [
+	"The record a define_package of an existing package would leave (slice WS-K42), in its base's text: the call's requires and comment, an absent one the record's now."
+	| record |
+	record := [ PackageManager packageNamed: (aTarget at: 'package') asSymbol ] on: Error do: [ :error | error return: nil ].
+	^ self
+		textOfPackageRequiring: ((aCall arguments includesKey: 'requires')
+			ifTrue: [ (aCall argument: 'requires') ifNil: [ #() ] ]
+			ifFalse: [ record isNil ifTrue: [ #() ] ifFalse: [ record requires ] ])
+		comment: ((aCall arguments includesKey: 'comment')
+			ifTrue: [ aCall argument: 'comment' ]
+			ifFalse: [ record isNil ifTrue: [ nil ] ifFalse: [ record comment ] ])
 ]
 
 { #category : #approval }

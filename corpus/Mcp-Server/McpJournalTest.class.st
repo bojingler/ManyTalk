@@ -81,6 +81,23 @@ McpJournalTest >> testEveryEntryIsALineOfTheJournalsForm [
 ]
 
 { #category : #tests }
+McpJournalTest >> testAPackagesRedefinitionIsALineThatSaysSo [
+	"Slice WS-K42 (ADR-035 K.4 item 3): a package's redefinition is the line of a packageDefinition whose change says redefines true — its requirements and comment whole —, a definition's line is as before; the replay of the line redefines again (McpEndpoint >> argumentsOfChange:), a definition's defines."
+	| journal endpoint redefined defined |
+	journal := self journalFrom: 1 unit: 1 cap: 1000000.
+	self assert: (journal record: (ChangeJournalEntry change: (PackageDefinition name: #Shapes requires: #(#'Kernel-Objects') comment: 'c') prior: #absent sequence: 1 epoch: 5 workspace: 'w0123456789abcdef' writer: 'workspace w0123456789abcdef' filesFollow: false)).
+	self assert: (journal record: (ChangeJournalEntry change: (PackageDefinition redefining: #Shapes requires: #() comment: nil) prior: #absent sequence: 2 epoch: 5 workspace: 'w0123456789abcdef' writer: 'workspace w0123456789abcdef' filesFollow: false)).
+	defined := (self line: 1) at: 'change'.
+	redefined := (self line: 2) at: 'change'.
+	self assert: 'packageDefinition' equals: (defined at: 'kind').
+	self deny: (defined includesKey: 'redefines').
+	self assert: { 'packageDefinition'. true. #(). nil } equals: { redefined at: 'kind'. redefined at: 'redefines'. (redefined at: 'requires') asArray. redefined at: 'comment' }.
+	endpoint := McpEndpoint on: McpRecordingTransport new.
+	self assert: { 'code.definePackage'. true } equals: { (endpoint argumentsOfChange: redefined) at: 1. ((endpoint argumentsOfChange: redefined) at: 2) at: 'redefine' }.
+	self deny: (((endpoint argumentsOfChange: defined) at: 2) includesKey: 'redefine')
+]
+
+{ #category : #tests }
 McpJournalTest >> testAFilesEntryWithoutItsCodeChangeIsNotWritten [
 	"A files entry whose code change this recorder never saw (it was installed after the change) has no line to pair with: none is written, so that the reader's pairing holds."
 	| journal |

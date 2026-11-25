@@ -6,7 +6,9 @@ Slice WS-MC2 added run_tests (#workspace: test.run in the workspace's evaluator,
 
 Toolset 2 (slice WS-MV3; ADR-035 K.4, the administrator's decision D140): every write — save_method, remove_method, remove_protocol, define_class, remove_class, define_package, remove_package — takes workspace and base, required (K.4 item 3): the token method_source, describe_class or list_packages answers, absent for a new target; save_method's epoch and remove_protocol's selectors give way to base and bases (type #bases: an object of selector to base), and a define_class method item carries its base (#methods); every reply naming a workspace heads its notices (K.4 item 1) where toolset 1 reported changesElsewhere. New tools: watch and unwatch (K.2's explicit half; type #items: an array of { class, side?, selector? } or { package }), watch_changes (the watch task, K.4 item 5) and notices (the UserPromptSubmit hook's, item 7; in the read-only profile); open_workspace takes client (item 4) and checkpoint accept again, which asks the user (item 6).
 
-Slice WS-MV5 (ADR-035 K.8; the administrator's decision D140, K7 (a)) adds adopt_changes (#endpoint, toolset 2 kept: a tool added): take what changed on disk into the image on the user's approval by elicitation, held by the notice gate as a code change."
+Slice WS-MV5 (ADR-035 K.8; the administrator's decision D140, K7 (a)) adds adopt_changes (#endpoint, toolset 2 kept: a tool added): take what changed on disk into the image on the user's approval by elicitation, held by the notice gate as a code change.
+
+Slice WS-K42 (ADR-035 K.4 item 3) lets define_package take the base list_packages answered, which redefines the package — its requirements and comment, an argument left out keeping the record's —: an argument's meaning added, toolset 2 kept."
 Class {
 	#name : #McpTools,
 	#superclass : #ValueObject,
@@ -114,8 +116,8 @@ McpTools class >> rows [
 			'Remove a class; the reply names its file to delete by hand. base is the base describe_class answered.'.
 			{ writingWorkspace. #('class' #string 'The class name.'). #('base' #string 'The base describe_class answered.') }. #('workspace' 'class' 'base') }.
 		{ 'define_package'. 'Define a package'. #session. #(#destructive). #all. #definePackage:.
-			'Define a new package and write its package.st; base is absent (a package that appeared meanwhile is refused as stale).'.
-			{ writingWorkspace. #('name' #string 'The package name.'). #('base' #string 'absent: the package is new.'). #('requires' #strings 'Optional: the packages it requires.'). #('comment' #string 'Optional: the package comment.') }. #('workspace' 'name' 'base') }.
+			'Define a package, or redefine one that exists, and write its package.st. base is absent for a new package, or the base list_packages answered for one that exists, whose requirements and comment the call replaces, an argument left out keeping the package''s own: a package changed since is refused as stale, and one another writer changed last is replaced only when the user approves it. Under a project a kernel package is never redefined. Answers the package''s new base.'.
+			{ writingWorkspace. #('name' #string 'The package name.'). #('base' #string 'absent for a new package, or the base list_packages answered.'). #('requires' #strings 'Optional: the packages it requires; left out, a redefinition keeps them.'). #('comment' #string 'Optional: the package comment; left out, a redefinition keeps it, null removes it.') }. #('workspace' 'name' 'base') }.
 		{ 'remove_package'. 'Remove a package'. #session. #(#destructive). #all. #removePackage:.
 			'Remove a package without classes; the reply names its directory to delete by hand. base is the base list_packages answered.'.
 			{ writingWorkspace. #('name' #string 'The package name.'). #('base' #string 'The base list_packages answered.') }. #('workspace' 'name' 'base') }.
