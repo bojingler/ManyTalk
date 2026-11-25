@@ -114,10 +114,10 @@ Recompiler class >> packageGroupsOfImage [
 	| byPackage unpackaged groups unrecorded |
 	byPackage := Dictionary new.
 	unpackaged := OrderedCollection new.
-	Object withAllSubclasses do: [ :each |
-		each package isNil
+	(Behavior withAllSubclassesOf: Object) do: [ :each |
+		(Behavior packageOf: each) isNil
 			ifTrue: [ unpackaged add: each ]
-			ifFalse: [ (byPackage at: each package ifAbsentPut: [ OrderedCollection new ]) add: each ] ].
+			ifFalse: [ (byPackage at: (Behavior packageOf: each) ifAbsentPut: [ OrderedCollection new ]) add: each ] ].
 	groups := OrderedCollection new.
 	Smalltalk packages do: [ :record |
 		(byPackage includesKey: record name) ifTrue: [
@@ -139,7 +139,7 @@ Recompiler class >> classesOf: aPackageName [
 	classes of the package, selected from Object withAllSubclasses — allClasses' classes in
 	another order — and sorted by name (sortedByName:, stable), as allClasses' order sorted them,
 	without sorting every class first (slice WS-C9.1)."
-	^ self sortedByName: (Object withAllSubclasses select: [ :each | each package == aPackageName asSymbol ])
+	^ self sortedByName: ((Behavior withAllSubclassesOf: Object) select: [ :each | (Behavior packageOf: each) == aPackageName asSymbol ])
 ]
 
 { #category : #comparing }
@@ -234,7 +234,7 @@ Recompiler >> methodsOf: aBehavior into: aCollection [
 	"Add { aBehavior. the method. its source } for every method of aBehavior that has a source,
 	the selectors in name order."
 	| dictionary |
-	dictionary := aBehavior methodDictionary.
+	dictionary := Behavior methodDictionaryOf: aBehavior.
 	(dictionary keys asArray sorted: [ :a :b | a asString <= b asString ]) do: [ :selector |
 		| method |
 		method := dictionary at: selector.
@@ -422,9 +422,9 @@ Recompiler >> isBinding: imageLiteral of: aBindingReference [
 	^ (Smalltalk at: aBindingReference className ifAbsent: [ nil ])
 		ifNil: [ false ]
 		ifNotNil: [ :declaring |
-			(declaring respondsTo: #classVariableBindingAt:)
-				ifTrue: [ (declaring classVariableBindingAt: name) == imageLiteral ]
-				ifFalse: [ declaring classVariableNames anySatisfy: [ :each | each asSymbol == name ] ] ]
+			(Behavior isClass: declaring)
+				ifTrue: [ (Behavior classVariableBindingOf: declaring at: name) == imageLiteral ]
+				ifFalse: [ false ] ]
 ]
 
 { #category : #comparing }
