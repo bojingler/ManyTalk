@@ -2198,23 +2198,29 @@ fn binding_named_in(
 // ----- a class's state read and changed without a message to it (slice WS-K44) --------------
 
 /// A row of [`READ_OF`] or [`MODIFY_OF`]: the selector of the `Behavior class` method that
-/// declares the generic primitive, and the instance-side row's function it runs.
-type OfRow = (&'static [u8], super::PrimFn);
+/// declares the generic primitive, the instance-side row's function it runs, and whether that row
+/// is a class's alone — `Class`'s or `ValueObject class`'s, which a metaclass does not understand —
+/// so that a metaclass is refused there as a send to it would be (the review of slice WS-K44, n2).
+type OfRow = (&'static [u8], super::PrimFn, bool);
 
 /// The rows `behaviorReadOf` runs (slice WS-K44; ADR-021 C.6; ADR-035's notes of the slice), by the
 /// selector of the `Behavior class` reader that declares it: each the function of the instance-side
 /// row a send of the reader's instance-side selector to the class would run.
 const READ_OF: [OfRow; 10] = [
-    (b"superclassOf:", behavior_superclass),
-    (b"subclassesOf:", behavior_subclasses),
-    (b"instanceVariableNamesOf:", behavior_inst_var_names),
-    (b"instanceShapeOf:", behavior_instance_shape),
-    (b"classVariableNamesOf:", class_variable_names),
-    (b"classSideDeclarationsOf:", class_side_declarations),
-    (b"methodDictionaryOf:", behavior_method_dictionary),
-    (b"methodOf:at:", behavior_method_at),
-    (b"classVariableBindingOf:at:", super::system::global_binding),
-    (b"valueDescriptorOf:", value_descriptor),
+    (b"superclassOf:", behavior_superclass, false),
+    (b"subclassesOf:", behavior_subclasses, false),
+    (b"instanceVariableNamesOf:", behavior_inst_var_names, false),
+    (b"instanceShapeOf:", behavior_instance_shape, false),
+    (b"classVariableNamesOf:", class_variable_names, true),
+    (b"classSideDeclarationsOf:", class_side_declarations, true),
+    (b"methodDictionaryOf:", behavior_method_dictionary, false),
+    (b"methodOf:at:", behavior_method_at, false),
+    (
+        b"classVariableBindingOf:at:",
+        super::system::global_binding,
+        true,
+    ),
+    (b"valueDescriptorOf:", value_descriptor, true),
 ];
 
 /// The rows `behaviorModifyOf` runs (slice WS-K44), by the selector of the `Behavior class` private
@@ -2225,12 +2231,21 @@ const MODIFY_OF: [OfRow; 6] = [
     (
         b"privateIn:addSelector:withMethod:",
         behavior_install_method,
+        false,
     ),
-    (b"privateIn:removeSelector:", behavior_remove_selector),
-    (b"privateSealDefined:", super::system::class_seal),
-    (b"privateBind:", super::system::class_bind),
-    (b"privateIn:update:", super::system::class_update),
-    (b"privateSealClassSideOf:", super::system::bindings_seal),
+    (
+        b"privateIn:removeSelector:",
+        behavior_remove_selector,
+        false,
+    ),
+    (b"privateSealDefined:", super::system::class_seal, true),
+    (b"privateBind:", super::system::class_bind, true),
+    (b"privateIn:update:", super::system::class_update, true),
+    (
+        b"privateSealClassSideOf:",
+        super::system::bindings_seal,
+        true,
+    ),
 ];
 
 /// `Behavior class >> superclassOf:` and its siblings (slice WS-K44; ADR-021 C.6): a class's
@@ -2264,15 +2279,19 @@ pub fn behavior_modify_of(
 }
 
 /// Runs the row of `rows` that the declaring method's selector names on the method's first
-/// argument, a class or metaclass the class table records, as its receiver (slice WS-K44). The
-/// receiver of the `Behavior class` method plays no part: its stack slot is taken out — kept in
-/// the interpreter's scratch, a root, meanwhile — so that the stack is exactly a direct send's
-/// (the class, then the other arguments) and the row's own function runs unchanged, its signals
-/// and its native frames included (they truncate to the receiver's slot, the same for both). On a
-/// failure the slot is put back, so that the method's body runs with its own arguments. The rows
-/// run through their `fun`: none of them has an attempt column (`behaviorModifyOf`'s are refused in
-/// an attempt before they run, `behaviorReadOf`'s read the same there) nor runs in a speculative
-/// attempt, where both generic rows are guards; a row given an attempt column would need it here.
+/// argument, a class or metaclass the class table records — a class alone for a class's row —, as
+/// its receiver (slice WS-K44). The receiver of the `Behavior class` method plays no part: its
+/// stack slot is taken out — kept in the interpreter's scratch, a root, meanwhile — so that the
+/// stack is exactly a direct send's (the class, then the other arguments) and the row's own
+/// function runs unchanged, its signals and its native frames included (they truncate to the
+/// receiver's slot, the same for both). The slot is put back whenever the row left its operands in
+/// place for the send to go on with them: a failure, whose body then runs with its own arguments, a
+/// park, whose `Resend` frame issues the method's send again, and a control step that truncated
+/// nothing — broader Level 0's barrier inside a primitive (`fault`), whose chain issues the send
+/// again (the review's n4). The rows run through their `fun`: none of them has an attempt column
+/// (`behaviorModifyOf`'s are refused in an attempt before they run, `behaviorReadOf`'s read the same
+/// there) nor runs in a speculative attempt, where both generic rows are guards; a row given an
+/// attempt column would need it here.
 fn on_argument(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2293,23 +2312,34 @@ fn on_argument(
     let Ok(name) = crate::runtime::rt_bytes(heap, selector) else {
         return Ok(PrimResult::Fail);
     };
-    let Some(&(_, fun)) = rows.iter().find(|(row, _)| *row == name) else {
+    let Some(&(_, fun, class_alone)) = rows.iter().find(|(row, _, _)| *row == name) else {
         return Ok(PrimResult::Fail);
     };
-    if !interp.is_recorded_behavior(heap, call.arg(process, 0)) {
+    let class = call.arg(process, 0);
+    if !interp.is_recorded_behavior(heap, class)
+        || (class_alone && !interp.is_class_object(heap, class))
+    {
         return Ok(PrimResult::Fail);
     }
     let at = call.base - 1;
+    let height = process.stack.len();
     let mark = interp.scratch.len();
     interp.scratch.push(process.stack.remove(at));
+    interp.scratch.push(class);
     let direct = PrimCall {
         arity: call.arity - 1,
         ..*call
     };
     let result = fun(interp, heap, process, &direct);
-    let receiver = interp.scratch[mark];
+    let (receiver, class) = (interp.scratch[mark], interp.scratch[mark + 1]);
     interp.scratch.truncate(mark);
-    if matches!(result, Ok(PrimResult::Fail | PrimResult::Park(_))) {
+    let in_place = process.stack.len() == height - 1 && process.stack.get(at) == Some(&class);
+    let resumes = match result {
+        Ok(PrimResult::Fail | PrimResult::Park(_)) => true,
+        Ok(PrimResult::Control(_)) => in_place,
+        _ => false,
+    };
+    if resumes {
         process.stack.insert(at.min(process.stack.len()), receiver);
     }
     result

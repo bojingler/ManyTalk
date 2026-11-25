@@ -1299,9 +1299,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // method's selector names on the class (`objects::READ_OF`, `objects::MODIFY_OF`), so that a
     // class-side override of `superclass`, `methodDictionary`, `addSelector:withMethod:` and kin
     // misleads no tool. Last, as the five above.
+    // A managed read, as `behaviorSubclasses`, `behaviorMethodDictionary` and `behaviorMethodAt`,
+    // three of its rows, are (the review's n3): the broadest of its rows' categories.
     entry(
         "behaviorReadOf",
-        E::ImmutableRead,
+        E::ManagedReadWrite,
         objects::behavior_read_of,
     ),
     entry(
