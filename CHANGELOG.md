@@ -53,6 +53,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- A Windows console's Ctrl-C, Ctrl-Break and closed window are caught (the administrator's
+  decision D139; slice WS-MC4): `SetConsoleCtrlHandler`, whose handler only sets the host's flag.
+  `manytalk serve` removes its token files first and then ends with `0xC000013A`, as before; a
+  `manytalk mcp` run by hand stops cleanly, exit 0, its lock released and `--token-file`'s file
+  removed. A Ctrl-C a server inherited ignored stays ignored; Ctrl-Break never is.
+
 - A package's comment and requirements change through the tools (ADR-035 K.4 item 3; slice
   WS-K42). `define_package` on the base `list_packages` answered for an existing package redefines
   it — its comment and its `#requires`, an argument left out keeping the package's own, `null`
@@ -606,6 +612,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   key) and the probe's `MANYTALK_FC5_TOUCH` and `MANYTALK_FC5_BSTAR` (`gc-log`) are retired.
 
 ### Fixed
+
+- `manytalk serve --project --mcp` served nothing on Windows (slice WS-MC4): its image's child
+  built the project and then waited for ever, asking what its standard input was while its own
+  reader held the parent's pipe, which Windows makes such a query wait for. The child no longer
+  asks. Found by WS-MC4's Windows visit, which ran `tests/supervisor.rs` there for the first time.
+- A Tonel file saved with a UTF-8 byte-order mark, as editors on Windows may save one, is read as
+  without it (slice WS-MC4): the build refused it, and the poll listed it as a file that does not
+  read as Tonel text, its changes not taken in.
+- A console whose window went without its close event no longer leaves `manytalk serve`'s token
+  files behind (slice WS-MC4): Windows answers every write to it `ERROR_PIPE_NOT_CONNECTED`, which
+  is now a reader gone, as a broken pipe is, where the stop's next line panicked.
 
 - A class whose class side overrides `name` is browsed, edited, written to its file, removed and
   recovered like any other (slice WS-K43; a finding of the TESSERA session). The tools named a

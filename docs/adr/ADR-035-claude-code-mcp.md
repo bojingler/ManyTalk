@@ -507,7 +507,10 @@ it for an authenticated server.
   workspace with the server; Claude Code retries five times, then marks the server failed.
   `SIGINT` and `SIGTERM` end the process at once, as before, after removing the token files (the
   administrator's decision D134; as built by WS-MC3b), and so does `SIGHUP` (D139, as built by
-  WS-K38; one ignored at the start, under `nohup`, stays ignored). A restart
+  WS-K38; one ignored at the start, under `nohup`, stays ignored). *On Windows, as built by
+  WS-MC4 (D139):* a console's Ctrl-C and Ctrl-Break and its closed window do the same
+  (`SetConsoleCtrlHandler`), the process ending with `0xC000013A`, as the console's default
+  handler ended it before; a Ctrl-C inherited ignored stays ignored. A restart
   makes both tokens afresh, and the client's helper reads the MCP token's new file (D.3).
 - *A crash* loses the image's state, as for the browser; the files keep every written change. (As
   built by WS-RJ2, J.6, J5 (b): under `--project` the server is a supervisor that binds the port
@@ -552,7 +555,9 @@ binds no port unless `--web-port` asks.
   outside every project,
   because Claude Code reads files under its working directory without asking: a token in the project
   would be the agent's for the reading. On POSIX the file has mode 0600; on Windows the directory
-  under the user's profile inherits the profile's owner-only ACL, which the slice verifies. The
+  under the user's profile inherits the profile's owner-only ACL, which the slice verifies (*as
+  read by WS-MC4:* the user, `SYSTEM` and the Administrators, full control each, inherited by
+  the directory and the files; a file named outside the profile takes its directory's access). The
   page's token goes to a file only when `--token-file <file>` asks (with the page's URL, under the
   same rules), for a script or for `mcp --web-port`; nothing in the agent's configuration names that
   file.
@@ -563,7 +568,9 @@ binds no port unless `--web-port` asks.
   `{"Authorization": "Bearer …"}`: the token is in no configuration file, and is read again on every
   connection and after a `401`. Whether Claude Code's debug logs record a helper's headers is
   unconfirmed (WS-MC3 reads them, and the guide warns if they do), and so is which shell runs a
-  helper on Windows (WS-MC4). A client without a helper may expand `${MANYTALK_MCP_TOKEN}` in its
+  helper on Windows (WS-MC4; *as read by WS-MC4:* `manytalk mcp header --port <n>` prints the same
+  header from PowerShell and from `cmd`, so either shell serves; which one Claude Code uses is the
+  administrator's to read). A client without a helper may expand `${MANYTALK_MCP_TOKEN}` in its
   configured headers, set by its user from the file — unconfirmed for Claude Code, which reads some
   credential variables as empty in remote headers (WS-MC3).
 - *Rotation*: both tokens are made afresh at every start and die with the server, neither reused nor
@@ -6806,3 +6813,125 @@ listener between blocking and non-blocking mode. Run there: `cargo test -p mt-ne
 `tests/serve.rs`' and `tests/supervisor.rs`' three flood legs (without a limit there: the flood
 alone, whose starvation of the pool Windows shares), and the probe (`flood_any.py`, the limit 0)
 against `serve --project --mcp` and `serve --mcp --image`.
+
+## Implementation notes of slice WS-MC4 (2026-11-25)
+
+The Windows visit (I's row, J8's "an hour longer", K.9's "half an hour more"): the console's
+Ctrl-C (D139, WS-K38's point 3), the supervisor's Windows half (WS-RJ2's "For WS-MC4's Windows
+visit"), WS-RJ3 there, and the rest of the row as far as the window allowed. The administrator's
+Windows machine, ours alone this evening; begun 21:28 on `ws-rj3` (f72559d9), these notes 22:20.
+Every leg over ssh, its servers on `--port 0`, every process stopped by its exact pid; the debug
+build but where a release is named. What needs a person's keyboard, a visible window or Claude Code
+is written as steps for the administrator (kept outside the repository).
+
+**Built.**
+
+- **`SetConsoleCtrlHandler`** (`mt-platform`'s `windows/console.rs`; ADR-007's note), as WS-K38's
+  point 3 designs it: the Windows arms of `on_termination` and `on_termination_unless_ignored`
+  register one handler; Ctrl-C and Ctrl-Break mean `SIGINT` (`TerminationSignal::Interrupt`), the
+  window closed `SIGHUP` (`Hangup`); two atomic stores and TRUE, a closed window answered after up
+  to 4 s (`CLOSE_WAIT`), logging off and shutting down FALSE; `end_by` exits with `0xC000013A`
+  (`CONTROL_C_EXIT`). The callers' POSIX guards went: `manytalk mcp`'s front, the supervised
+  child (a process group of its own, so Ctrl-C does not reach it, but Ctrl-Break and a closed
+  window do, which would end it before its parent decided: a crash the parent restarts) and
+  `serve`'s token-file watcher. Their messages name what is caught on each system
+  (`output::TERMINATIONS`).
+- **A supervised serve child no longer asks what its standard input is** (found first: every
+  supervised `serve --project --mcp` hung on Windows, on main as on the branch, and with it every
+  `serve` leg of `tests/supervisor.rs`). The child built its image and never served: `serve_with`
+  asked `stdin_kind()` of the parent's pipe, whose handle a synchronous read of the child's
+  demultiplexer held, and on Windows the query (`GetFileType`, std's terminal test) waits behind it.
+  The child takes its stop from its parent alone; it no longer asks.
+- **A console whose host ended is a reader gone** (`output::reader_gone`): every write to it
+  answers `ERROR_PIPE_NOT_CONNECTED` (233), which std leaves uncategorised (read by a probe of the
+  slice's own), so `serve`'s stop panicked on its next line (exit 101) and left its token files;
+  233 is now a broken pipe there — the hook removes the files and releases the lock, exit 141.
+- **A byte-order mark is no part of a Tonel file** (the row's "Tonel files saved by an editor with a
+  byte-order mark"): the build refused a class file an editor saved with one (`'Package', 'Class'
+  or 'Extension' expected, found "\u{feff}…"`); `mt_syntax::tonel`'s file reader drops a leading
+  mark. The poll listed such a file whole as one that does not read as Tonel text, its changes not
+  taken in; the host's `sourcesDiverged` now hands both texts to the image without the mark, so a
+  file saved again with one and no other change is its base again, and one with an edit shows its
+  method. CRLF line ends read already.
+- **Two test fixes**: `mt-platform`'s `nothing_is_installed_elsewhere` held for Windows too;
+  `tests/mcp.rs`' disk leg put a Windows path's backslashes into a JSON string unescaped.
+
+**The legs.** Before: main (36b353d3) built there; after: the branch.
+
+| Leg | Before | After |
+|---|---|---|
+| (a) `serve --mcp --token-file` in a console, Ctrl-C; Ctrl-Break | ended `0xC000013A`, both files left; the same | ended `0xC000013A`, both files removed; the same |
+| (b) its console window closed | not drivable over ssh: the administrator's step; its console host ended instead: exit 101 (a panic writing to the gone console), files left | the host ended: exit 141, both files removed (`reader_gone`); with standard error a file, a clean stop, exit 0 |
+| (c) `mcp --project … --web-port 0 --token-file` in a console, Ctrl-C | `0xC000013A` in 1.1 s, the lock's pid and the file left | a clean stop, exit 0 in 1.2 s (a debug build), the lock's pid cleared, the file removed |
+| (c) its console host ended | exit 0 in 0.4 s (its input ended), lock cleared, file removed | the same |
+| (d) a server started with Ctrl-C ignored, Ctrl-C; then Ctrl-Break | serving on; ended, files left | serving on; ended `0xC000013A`, files removed |
+| (e) Ctrl-C in Git Bash's mintty | — | the administrator's step |
+| (f) Ctrl-C in Claude Code's console | — | the administrator's step |
+| (g) `cargo test -p mt-platform` there, the handler called directly | — | 52 passed, `the_console_handler_sets_the_flag_and_answers_handled` among them |
+
+The events were sent as a person's keyboard sends them to a console's processes:
+`GenerateConsoleCtrlEvent` from a helper process of the slice's own that attached to the
+server's console (a PowerShell script's own declaration; nothing of it in the repository), each
+server in a console of its own whose launcher set whether its children take Ctrl-C — a process
+an ssh session starts inherits Ctrl-C ignored, which is leg (d) by itself.
+
+**The supervisor's Windows half** (WS-RJ2's list).
+
+- `CREATE_NEW_PROCESS_GROUP`: Ctrl-C reaches the parent alone (leg (c), the supervised `mcp`:
+  the parent's clean stop, its child stopped by it); Ctrl-Break and a closed window reach the child
+  too, which now ignores them as on POSIX.
+- `TerminateProcess` as the kill and the restart: `tests/supervisor.rs` there, 18 of 18 (the
+  `SIGSTOP` leg is POSIX's), once the hang above was fixed.
+- A pipe's end reaching the child: the parent ended by `TerminateProcess`, its child ended within
+  moments.
+- Claude Code's stop over two processes (standard input closed, the tree ended 300 ms later): an
+  idle supervised `mcp --project` ended within the 300 ms by itself, twice, its lock cleared and
+  no temporary left, the next start taking the project.
+- The forwarding and the handshake on Windows' loopback: the supervisor's legs above; a socket
+  bound with `SO_REUSEADDR` to the live child's private port beside it is refused (`WSAEACCES`),
+  and ten authorised requests meanwhile were answered, nothing reaching another socket; a dead
+  child's port taken over (`the_hop_greets_no_stranger_and_a_taken_port_receives_no_request`)
+  receives no request. Another user's process: no second account and no elevation here — the
+  administrator's step.
+
+**WS-RJ3 on Windows.** Its legs in `tests/supervisor.rs` and `tests/serve.rs` pass there (no
+descriptor limit: the flood alone). The probe (`flood_any.py`'s Windows copy, the handles counted by
+PowerShell; 200 silent connections a second for 20 s, a debug build): the held port, 1 629 silent
+connections, 7 of 7 genuine requests answered, at most 1.04 s, the parent's handles flat at about
+158 and the child's at 90; the unsupervised `serve --mcp`, 1 689, 7 of 7, at most 0.85 s, flat at
+146. Main's: the held port never served (the hang above); the unsupervised server answered none in
+20 s, 18 connects refused — the pool's starvation of WS-RJ3's notes, which Windows shares.
+
+**The rest of the row.**
+
+- *The token files' access*: a token file and the directory made for it under the profile inherit
+  the profile's: the user, `SYSTEM` and the Administrators, full control each, nobody else; the
+  default directory (`%USERPROFILE%\.manytalk\tokens`) the same, read under a scratch profile.
+- *The helper's shell*: `manytalk mcp header --port <n>` prints the same header from PowerShell and
+  from `cmd`; which shell Claude Code runs it in is the administrator's to read.
+- *The lock under `LockFileEx`* (WS-K35): while `manytalk mcp --project` runs, `build\mcp.held` is
+  locked (another open is refused, a sharing violation), `mcp.lock` holds the pid readable, and the
+  stop empties it; `tests/mcp.rs`' two-process leg passes there (13 of 13).
+- *The guide's section 4*, walked through in a scratch place standing for the profile, from an
+  archive `scripts/package.sh` made there: the hash check, `Unblock-File`, `Expand-Archive`, the
+  junction, `manytalk --version` found as `manytalk.exe` through it, `run --eval`, `test
+  --project` on a copy of the example, the junction removed and the release kept. The `PATH` line
+  changes a user setting, which the visit changes nothing of: for one process only. Whether
+  Claude Code starts the plugin option's default `manytalk` as `manytalk.exe` is the
+  administrator's step (Windows' process creation adds `.exe` to a name without one).
+- *The 300 ms stop* and *`mcp.held`*: above.
+- *The poll's times on NTFS*: no timed runs this round; a file saved again was seen at the next
+  call's poll, and the stamp there is its size and time (WS-MV5's n2).
+
+**For the administrator** (steps kept outside the repository): (b) the window's X on a serving
+console; (e) Git Bash's mintty; (f) Ctrl-C in Claude Code's console; the plugin from the zip with
+the option's default; Claude Code's elicitation dialog on Windows; which shell runs the helper and
+whether its debug log records the header; two Claude Code sessions on one project; another user's
+process at the private port.
+
+**Checks.** On Windows (the branch's last commit): `mt-net` 24, 12 and 8, `mt-platform` 52,
+`mt-syntax`, `manytalk`'s unit tests, `tests/supervisor.rs` 18, `tests/serve.rs` 37, `tests/mcp.rs`
+13 — the counts of the final run are in the hand-back. On the Mac: the same crates' tests,
+`tests/serve.rs`, `tests/supervisor.rs` and `tests/mcp.rs`; clippy for macOS and
+`x86_64-pc-windows-msvc`; rustdoc; rustfmt; `tools/docs_check.py`; `cli_doc_check`;
+`tools/plugin_check.py`.
