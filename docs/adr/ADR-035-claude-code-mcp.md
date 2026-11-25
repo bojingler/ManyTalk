@@ -6748,11 +6748,13 @@ notes 22:07.
 8. *The dialog's "who changed it"* names the workspace by number as before (`wordsOfWriter:`); the
    grant's words and the page's grant line name the writer.
 
-**Checks** (the Mac, no timed runs; 2026-11-25 22:2x). `Mcp-Server`, `Web-Server`, `Web-Tools`
+**Checks** (the Mac, no timed runs; 2026-11-25 22:13). `Mcp-Server`, `Web-Server`, `Web-Tools`
 and `Kernel-Tests`' `SystemChangeNotifierTest` on a fresh image under the reference and the
-parallel executor (397 each, 0 failed); `cargo test -p manytalk` for the unit tests, `--test cli`,
-`--test mcp` (18) and `--test journal` (10); clippy for macOS with the tests, rustdoc, rustfmt;
-`tools/plugin_check.py` and `tools/tests/test_plugin_check.py` (32); `web/embed.py --check`;
+parallel executor (397 each, 0 failed); the image suite once under the reference executor (2 089
+tests: 1 959 passed, 130 skipped, 0 failed); `cargo test -p manytalk` for the unit tests (133),
+`--test cli` (4), `--test mcp` (18) and `--test journal` (10); clippy for macOS and
+`x86_64-pc-windows-msvc` with the tests, rustdoc, rustfmt; `tools/plugin_check.py` (10 of 10) and
+`tools/tests/test_plugin_check.py` (32); `manytalk lint corpus`; `web/embed.py --check`;
 `tools/docs_check.py`; `tools/cli_doc_check.py`.
 
 **For the administrator.**
