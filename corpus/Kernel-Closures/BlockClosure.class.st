@@ -14,7 +14,18 @@ inlines a literal block receiver of value:-family messages (binding blocks, ADR-
 Crossing an execution boundary as code uses my compiled block's capture manifest (§6.8.3); as
 data I am rejected (§6.8.11) unless converted first with asSafeCallable or asSafeCallableUnder:
 (a CapturePlan naming the var cells to snapshot, ADR-013), which construct a SafeCallable (§6.9)
-and reject a lexical non-local return anywhere in my body."
+and reject a lexical non-local return anywhere in my body.
+
+I am clean (branch TESSERA, ADR-T01 F row H10; decision T18) when nothing but my captured values
+ties me to my home activation: my code and every block nested in it refer to no self, super,
+instance or class-side variable and no thisContext, capture no var cell of an outer scope and
+make no non-local return; cleanRefusal names the first reason that holds, or answers nil, and
+isClean tests it. A clean closure taken apart, cleanParts, is a read-only { homeMethod.
+blockIndex. copiedValues } — the CompiledMethod my block belongs to, my block's index among its
+blocks (CompiledMethod >> blocks) and my captured values in my manifest's order of immutable
+bindings —, and CompiledMethod >> cleanBlockAt:copying: makes an equal closure from those parts,
+in this process or in another actor that finds the method by its class and selector. TESSERA
+ships a block request so (TESSERA §1.2, edition 16 R2's block value)."
 Class {
 	#name : #BlockClosure,
 	#superclass : #IdentityObject,
@@ -86,6 +97,35 @@ BlockClosure >> compiledBlock [
 { #category : #accessing }
 BlockClosure >> captureManifest [
 	^ self compiledBlock captureManifest
+]
+
+{ #category : #'clean blocks' }
+BlockClosure >> cleanRefusal [
+	"nil when I am clean; otherwise the Symbol of the first reason I am not, in this order:
+	#receiver (I or a block nested in me refer to self, super or an instance variable),
+	#classVariable (to a class-side variable), #thisContext, #mutableCell (I capture a var cell
+	of an outer scope), #nonLocalReturn (a ^); #notARuntimeBlock for a closure over a block or a
+	context the runtime did not make (ADR-T01 F row H10)."
+	<primitive: #blockCleanRefusal>
+	self primitiveFailed
+]
+
+{ #category : #'clean blocks' }
+BlockClosure >> isClean [
+	"Whether cleanParts takes me apart (ADR-T01 F row H10)."
+	^ self cleanRefusal isNil
+]
+
+{ #category : #'clean blocks' }
+BlockClosure >> cleanParts [
+	"A fresh read-only Array { homeMethod. blockIndex. copiedValues }: the CompiledMethod my block
+	belongs to, my block's index among its blocks (CompiledMethod >> blocks, from 1) and a fresh
+	read-only Array of the values I captured, in the order of my manifest's immutable bindings
+	(captureManifest immutableBindings: by scope level, then slot). CompiledMethod >>
+	cleanBlockAt:copying: rebuilds me from them. Whether the values may cross a boundary is the
+	caller's affair. CleanBlockError naming why when I am not clean (ADR-T01 F row H10)."
+	<primitive: #blockCleanParts>
+	^ CleanBlockError signalReason: (self cleanRefusal ifNil: [ #notARuntimeBlock ])
 ]
 
 { #category : #controlling }

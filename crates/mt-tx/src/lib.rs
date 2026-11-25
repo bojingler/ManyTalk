@@ -292,12 +292,14 @@ mod tests {
         // `transactionWrittenObjects`, process state, and `floatIeeeBytes` and
         // `floatFromIeeeBytes`, pure — all three transactional —, the two of H9 in the kernel
         // table's third column; slice tessera-hood-standin (ADR-T01 D.1-D.3): `standInNew`,
-        // `standInOid` and `standInTimeline`, transactional.
+        // `standInOid` and `standInTimeline`, transactional; slice tessera-hood-blocks (ADR-T01
+        // F row H10): `blockCleanRefusal`, `blockCleanParts` and `methodCleanBlockAtCopying`,
+        // transactional.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 286);
+        assert_eq!(entries.len(), 289);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -307,7 +309,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 87),
-                ("transactional", 157),
+                ("transactional", 160),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

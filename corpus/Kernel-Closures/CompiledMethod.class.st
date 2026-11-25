@@ -13,7 +13,16 @@ literals (an Array copy of the literal frame — immediates, values, the image's
 my CompiledBlocks, read-only literal Arrays), header ({ numArgs. numTemps. maxStack.
 primitiveName. category }), temps (one { name. kind } per temporary slot, the kind #argument,
 #temporary or #binding) and disassembly (the Rust disassembler's text, with every block). Every
-one is a fresh copy; none exposes an address (§31)."
+one is a fresh copy; none exposes an address (§31).
+
+My blocks (branch TESSERA, ADR-T01 F row H10; decision T18) are the CompiledBlocks of my literal
+frame and of theirs, counted from 1 depth first in literal order, a block before the blocks
+nested in it — the order disassembly lists them; a literal block of an inlined form (ifTrue:, a
+binding block, a loop body) compiled to control flow and is none. blocks answers them, blockCount
+counts them, isCleanBlockAt: tells the clean ones, and cleanBlockAt:copying: makes a closure of a
+clean one over the captured values BlockClosure >> cleanParts answered, so that a TESSERA home can
+register every clean block of its classes' methods by class, side, selector and index and run a
+block request with the captured values it carries."
 Class {
 	#name : #CompiledMethod,
 	#superclass : #IdentityObject,
@@ -139,6 +148,78 @@ CompiledMethod >> disassembly [
 	for the fixpoint's report (ADR-021 B.4); a numeric literal prints its value."
 	<primitive: #methodDisassemble>
 	self primitiveFailed
+]
+
+{ #category : #'clean blocks' }
+CompiledMethod >> blocks [
+	"A fresh Array of my CompiledBlocks in the order of their indices: depth first over my literal
+	frame in literal order, each block followed by the blocks nested in it (the order disassembly
+	lists them; ADR-T01 F row H10)."
+	| blocks |
+	blocks := OrderedCollection new.
+	self addBlocksOf: self to: blocks.
+	^ blocks asArray
+]
+
+{ #category : #'clean blocks' }
+CompiledMethod >> blockCount [
+	"How many blocks I have (blocks size; ADR-T01 F row H10)."
+	^ self blocks size
+]
+
+{ #category : #'clean blocks' }
+CompiledMethod >> isCleanBlockAt: anInteger [
+	"Whether anInteger names one of my blocks and that block is clean, so that
+	cleanBlockAt:copying: rebuilds it (ADR-T01 F row H10)."
+	| blocks |
+	blocks := self blocks.
+	^ (anInteger isInteger and: [ anInteger >= 1 and: [ anInteger <= blocks size ] ])
+		and: [ (blocks at: anInteger) isClean ]
+]
+
+{ #category : #'clean blocks' }
+CompiledMethod >> cleanBlockAt: anInteger copying: anArray [
+	"A new closure of my clean block at anInteger (blocks) whose captured values are anArray's
+	elements, in the order of the block's manifest's immutable bindings — the copiedValues
+	BlockClosure >> cleanParts answers —, made in the calling process. It has no home activation
+	to return to and never reads self, being clean. CleanBlockError naming why for an index that
+	names no clean block, anArray not an Array or not of the block's count of values; reading
+	anArray's elements is the caller's (OwnershipError). ADR-T01 F row H10."
+	<primitive: #methodCleanBlockAtCopying>
+	^ self refuseCleanBlockAt: anInteger copying: anArray
+]
+
+{ #category : #private }
+CompiledMethod >> refuseCleanBlockAt: anInteger copying: anArray [
+	"The body of cleanBlockAt:copying:, whose primitive failed: signal CleanBlockError naming the
+	first reason."
+	| blocks block count |
+	blocks := self blocks.
+	(anInteger isInteger and: [ anInteger >= 1 and: [ anInteger <= blocks size ] ])
+		ifFalse: [
+			^ CleanBlockError
+				signalReason: #noSuchBlock
+				text: self printString , ' has no block ' , anInteger printString ].
+	block := blocks at: anInteger.
+	block cleanRefusal ifNotNil: [ :reason | ^ CleanBlockError signalReason: reason ].
+	anArray class == Array
+		ifFalse: [
+			^ CleanBlockError
+				signalReason: #notAnArray
+				text: 'the captured values of a clean block are an Array, not ' , anArray printString ].
+	count := block captureManifest immutableBindings size.
+	^ CleanBlockError
+		signalReason: #valueCount
+		text: 'block ' , anInteger printString , ' of ' , self printString , ' captures '
+			, count printString , ' values, not ' , anArray size printString
+]
+
+{ #category : #private }
+CompiledMethod >> addBlocksOf: aCompiledCode to: anOrderedCollection [
+	aCompiledCode literals do: [ :each |
+		(each isKindOf: CompiledBlock) ifTrue: [
+			anOrderedCollection add: each.
+			self addBlocksOf: each to: anOrderedCollection ] ]
 ]
 
 { #category : #printing }

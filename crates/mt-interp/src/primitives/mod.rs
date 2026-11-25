@@ -28,6 +28,7 @@
 //! nothing for the classification.
 
 mod blocks;
+mod clean_blocks;
 pub mod concurrency;
 mod exceptions;
 mod numbers;
@@ -881,6 +882,25 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         blocks::safe_callable_capture_names,
     ),
+    // ADR-T01 F row H10 (the TESSERA session's decision T18; slice tessera-hood-blocks, branch
+    // TESSERA): a clean block described as its home method, its index and its captured values,
+    // and rebuilt from them. No third column: inside a speculative attempt each is a guard
+    // (ADR-022 C.4).
+    entry(
+        "blockCleanRefusal",
+        E::ImmutableRead,
+        clean_blocks::block_clean_refusal,
+    ),
+    entry(
+        "blockCleanParts",
+        E::ImmutableRead,
+        clean_blocks::block_clean_parts,
+    ),
+    entry(
+        "methodCleanBlockAtCopying",
+        E::ManagedReadWrite,
+        clean_blocks::method_clean_block_at_copying,
+    ),
     // ADR-021 B.2's compiled-code rows, declared by slice M7.0 as always-failing placeholders and
     // built by slice WS-B6.2 over `mt-boot`'s lowering (`crate::compiled_code`): the assembly of
     // a `MethodModel` into a verified `CompiledMethod` through the host, the immutable reads the
@@ -1729,13 +1749,16 @@ mod tests {
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
-        // `standInOid` and `standInTimeline`.
+        // `standInOid` and `standInTimeline`; slice tessera-hood-blocks' three of a clean block
+        // (ADR-T01 F row H10), `blockCleanRefusal`, `blockCleanParts` and
+        // `methodCleanBlockAtCopying`.
         const MAIN_ROWS: usize = 137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
+        const CLEAN_BLOCK_ROWS: usize = 3;
         assert_eq!(
             PRIMITIVES.len(),
-            MAIN_ROWS + FLOAT_BYTES_ROWS + STAND_IN_ROWS
+            MAIN_ROWS + FLOAT_BYTES_ROWS + STAND_IN_ROWS + CLEAN_BLOCK_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
