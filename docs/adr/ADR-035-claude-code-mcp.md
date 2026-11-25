@@ -6847,3 +6847,11 @@ probes `r1_claim` and `fuzz_args` were rerun against the fixes.
   from disk.
 - For the merge: WS-K44's announcing pairs (`Behavior class >> in:addSelector:withMethod:`,
   `in:removeSelector:`) replace the first two of `announcingMethods` (the reviewer's diff).
+
+Checks of the fixes (2026-11-25 23:34): `Mcp-Server`, `Web-Server`, `Web-Tools` and `Kernel-Tests`
+under the reference and the parallel executor (1 414 each, 0 failed); the image suite once on a
+fresh image (2 088 tests: 1 958 passed, 130 skipped, 0 failed); `Conformance-LevelZero` under
+`--level0` (48 passed) and `--level0=broad` (82 passed); `manytalk`'s `--test serve` (40), `--test
+mcp` (18) and `--test journal` (9); `manytalk lint corpus`; `tools/docs_check.py`;
+`tools/plugin_check.py` (10 of 10); the review's `r1_claim`, `r2_notnil` and `fuzz_args`, and every
+group's probe of the slice, rerun.
