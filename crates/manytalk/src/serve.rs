@@ -1029,7 +1029,7 @@ fn announce(
             .and_then(|()| out.flush());
         drop(out);
         match written {
-            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+            Err(error) if crate::output::reader_gone(&error) => {
                 return Ok(Some(ExitCode::from(
                     crate::output::BROKEN_PIPE_STATUS as u8,
                 )));
