@@ -226,6 +226,20 @@ goes. The form is familiar: Iceberg's `.project` names its source directory the 
 kernel is the corpus the binary finds as `run` finds it (ADR-021 G.1's order: `corpus/` in the
 working directory, else next to the executable), or the one `--kernel <dir>` names.
 
+*Note (slice WS-CC3, 2026-11-25):* a binary Cargo built in a checkout,
+`<checkout>/target/<profile>/manytalk`, had no corpus to find and needed `--kernel` — which kept
+the Claude Code plugin's own server, which passes none, from serving a checkout's binary. After
+the two places of G.1's order comes a third, narrow on purpose: when the executable's directory
+(canonicalised) is `target/<profile>/` under a directory holding the workspace's `Cargo.toml` (a
+`[workspace]` table), `crates/manytalk/Cargo.toml` and `corpus/`, that `corpus/` is the kernel's
+(`session::find_corpus`, `session::checkout_corpus`) — for `--project` without `--kernel` alone,
+never for the kernel image `run`, `test`, `serve` and `mcp` build when they find none (the slice's
+review, m1: it would be written into any working directory). No `corpus/` further up the tree,
+beside another workspace, under a `CARGO_TARGET_DIR` elsewhere or a cross build's
+`target/<triple>/<profile>/` is taken; a `CARGO_TARGET_DIR` naming another checkout's `target/`
+takes that checkout's corpus. The build's message names a corpus found so (`… (the cargo
+checkout's that built this binary)`); [the command line](../cli.md#a-checkouts-binary).
+
 **B.3 The build reads several roots.** `manytalk build <root>… -o <image>` reads every root's
 packages and orders them all by their requirements; a package name in two roots is an error, as a
 name defined twice is today, and so is a method two files define, the boot plan's rule that B.5
@@ -6287,3 +6301,144 @@ tests under both (105 each, 0 failed); the image suite once on a fresh image (2 
 passed, 130 skipped, 0 failed); `cargo test -p manytalk` for the unit tests (128), `--test mcp`
 (18) and `--test journal` (8); clippy, rustdoc and rustfmt for `manytalk`; `manytalk lint corpus`;
 `tools/plugin_check.py` (10 of 10); `tools/docs_check.py`; `cli_doc_check`; `web/embed.py --check`.
+
+## Implementation notes of slice WS-CC3 (2026-11-25)
+
+Begun 08:14 on branch `ws-cc3` from main 31ed66a5; these notes 08:36. Two observations of an
+application session that served its project through a server entry of its own: the plugin's hooks
+(`hooks/hooks.json`, J.5, K.4 item 7) name `plugin:manytalk:image` alone, so such a session got no
+automatic `checkpoint` and no `notices`; and `manytalk mcp --web-port` opened no browser where
+`serve --open` does (ADR-021 G.4). The entry of its own was needed because a checkout's
+`target/release/manytalk` found no corpus (B.2's note above) and because the plugin's entry could
+not start the browser tools. No decision of the administrator's was needed.
+
+**What was built.**
+
+- **`manytalk mcp --open`** beside `--web-port`: once the browser tools serve, the default browser
+  is launched on their URL with `serve --open`'s launcher (`serve::open_browser`; macOS
+  `/usr/bin/open`, Windows `cmd.exe /d /c start` from the system directory, ADR-024 B.3), standard
+  error naming the port, never the token; a launch that fails is a note. The URL carries the page's
+  token and the launcher's argument is visible to local `ps` for a moment (SECURITY.md), so it is
+  opt-in, as `serve`'s. **Once per command** (`mcp::OpenBrowser`): the first supervised child's
+  first image alone opens it — a child restarted after a crash or a hang (its start line names the
+  restart, J.6) and the image a `rewind_image` restarts in the same child (J.7) open nothing,
+  though their listener has a new token (and with port 0 a new port), which standard error says,
+  naming the token file or saying that the URL is in no file.
+- **`--token-file` optional with `--open`.** The file's readers, read for this: a script or test
+  that connects to the page (`tests/mcp.rs`, `tests/supervisor.rs`) and the person after a restart,
+  since the browser opens once; neither the plugin, the skills nor the image read it. So
+  `--web-port` needs `--token-file` or `--open`, and `--token-file` or `--open` without the browser
+  tools is a usage error (exit 2). Without the file no file holds the page's token, which suits
+  the guide's advice to keep the page's token from Claude (D142's browser approval).
+- **`--browser on|off`**, the plugin's flag: `on` is `--web-port 0 --open` in one word, a
+  `--web-port` given beside it keeping its port; `off` is neither and undoes nothing given. Read as
+  `--watch` is (WS-MV3's departure 9: a string the plugin's `.mcp.json` always passes, `true` and
+  `false` taken, a placeholder left unexpanded `off`; `mcp::parse_browser`).
+- **`serve --mcp --open`** had it already: `announce` opens after the serving line, and under
+  `--project --mcp` the supervisor announces once, when its first child serves, the restarted
+  child serving the same URL (J5 (b)). Now tested so.
+- **The plugin's option `browser`** (`off` by default), passed as `--browser
+  ${user_config.browser}`; its text: "on or off (the default). On: the image also serves the browser
+  tools (the system browser, workspaces, the Transcript, the processes) on a free port of 127.0.0.1
+  and opens your default browser on them once the session's image serves, so that you watch
+  Claude's changes as it makes them and work beside it. The page's address carries its token, which
+  the browser's launch shows other local processes for a moment: leave it off on a shared machine.
+  After the image restarts (a crash, /manytalk:rewind-image) the page no longer answers; reconnect
+  the server in /mcp to open it again." The `manytalk` option's text names a checkout's binary too.
+  `tools/plugin_check.py` knows the option and the argument.
+- **A checkout's binary finds its corpus** (B.2's note): `default_kernel` through
+  `session::find_corpus`, the order kept; `ensure_image` unchanged (the review's m1, below).
+- **The test knob `MANYTALK_OPEN_STUB=FILE`**: `--open` launches nothing and appends the URL it
+  would open to the file (created 0600), so that the tests count the opens; a debug build's alone
+  since the review (m2).
+- **The hooks for an entry of one's own**: the guide's section 5.1 gives them to copy into the
+  project's `.claude/settings.json` with the entry's server name, from Claude Code's hooks and MCP
+  pages (read 2026-11-25): an `mcp_tool` hook's `server` is "Name of a configured MCP server", a
+  plugin's in the scoped form `plugin:<plugin>:<server>`, a project's `.mcp.json` server or one
+  `claude mcp add` made by its own name; a hook whose server "isn't connected" fails — an MCP
+  failure, non-blocking without `onFailure: "block"`, which has no effect on `Stop`; the page names
+  a transcript notice "`<hook name>` hook error" for events such as `PreToolUse` and no silent
+  skip —; plugin hooks merge with the project's and a matching event's hooks run in parallel, a
+  plugin's copy of a handler kept apart. Since the review (M1) the guide says when an entry of
+  one's own is for: another directory, where both servers run and both sets of hooks are harmless,
+  or other flags for the session's own project, where one of the two servers must be off, and
+  which and at what cost; the plugin's options come first.
+
+**Departures and readings, each with its reason.**
+
+1. *The browser opens once, also across a rewind.* The brief asked for once across the
+   supervisor's restarts; a rewind restarts the image in the same child (J.7) with the same
+   consequence — a new token —, and one rule is easier to state than two. Without a token file the
+   page is then reached again by reconnecting the server, which opens the browser afresh.
+   Reopening after a restart where no file holds the URL was weighed and left to the administrator.
+2. *The child decides, by its start line.* The first child opens; a restarted one, whose start
+   line names the restart, does not: no new field in the start line, and the URL with its token
+   never crosses the pipe. `serve --project --mcp`'s parent, which holds the URL, opens it itself.
+3. *`ensure_image`'s corpus followed the checkout rule too* — withdrawn after the review (m1): a
+   checkout's binary in a directory without `project.st` then wrote a kernel image of 17 MB into
+   it. It fails there again, naming the places it looked; a release binary serves the
+   `kernel.mtimage` beside it and writes nothing.
+4. *The checkout is recognised by its files, not by its name or its git directory*: the
+   workspace's manifest with a `[workspace]` table and `crates/manytalk/Cargo.toml` beside
+   `corpus/`, under the executable's `target/<profile>/`.
+
+**What the record does not settle, for the administrator's Claude Code session** (its steps in the
+workspace's scratch, outside the repository; no agent ran Claude Code): the plugin's entry with
+`browser` `on` and a checkout's binary in `manytalk` opening the browser and firing the hooks;
+whether Claude Code shows a hook error at every prompt with the plugin's server disabled; a
+project's own entry with the copied hooks closing units (`image_info`'s journal).
+
+**Tests.** The parser's (`cli::tests::parses_mcp_open_and_browser`: `--open`, `--browser` and its
+placeholder, the token file's rule, the refusals), `OpenBrowser`'s once-rule, the stub's file,
+the checkout rule found and not found over a fake layout (`project::tests`) and on the binary Cargo
+built (`tests/project.rs`, from a directory without `corpus/`), `--browser on` over real processes
+with a stub opener — one open on the page's URL, which serves the page, none after a
+`rewind_image` nor after the child's crash, the token on no line of standard error
+(`tests/supervisor.rs`) — and `serve --project --mcp --open` across a restart (one open);
+`tools/plugin_check.py`'s test of the option and its argument.
+
+**Checks** (2026-11-25 08:44): `cargo test -p manytalk` for the unit tests (131), `--test cli`
+(4), `--test project` (6), `--test mcp` (18), `--test serve` (40) and `--test supervisor` (18);
+clippy for macOS and `x86_64-pc-windows-msvc`, rustdoc, rustfmt; `tools/plugin_check.py` (10 of
+10) and its tests with `cli_doc_check`'s; `tools/docs_check.py`; `cli_doc_check`.
+
+### After the review (2026-11-25 09:13)
+
+The review asked for M1 before the merge and m1 to m3 and n1 to n4; what changed (begun 09:02):
+
+- **M1: an entry of one's own on the session's project races the plugin's server.** Both take
+  `build/mcp.lock` (`ProjectLock::take_or_mark`) and whichever starts first writes, so an entry
+  chosen for `--approve-in browser` could be the read-only one. The guide's section 5.1 now puts the
+  plugin's options first (a checkout's binary in `manytalk`, `browser` `on`: no entry of one's
+  own), keeps an entry of one's own for another directory — both servers run, both sets of hooks
+  harmless — or for other flags on the session's project, where one of the two must be off: the
+  plugin's server in `/mcp` (the skills stay, its hooks fail at every prompt and turn's end), the
+  plugin for oneself in the project (`claude plugin disable manytalk@manytalk --scope local`, its
+  skills gone with it), or the entry. Nothing claims the plugin's server read-only but where the
+  lock makes it so (`serve` started first, section 5). The administrator's steps say the same.
+- **m1: no kernel image written into any directory.** The checkout rule left `ensure_image`
+  (departure 3 withdrawn): outside a project a checkout's binary fails again with the error naming
+  every place it looked; under a project it builds into `<project>/build/` as before.
+- **m2: the stub is a debug build's.** `MANYTALK_OPEN_STUB` is compiled under `debug_assertions`
+  alone, and refuses a link or anything but a regular file at its path; the shipped binary has no
+  such knob. `tests/supervisor.rs`' open-once test is ignored in a release build, and the `serve`
+  restart test leaves `--open` out there, each saying so.
+- **m3: the URL's shape is checked before any launcher.** `serve::open_browser` launches only
+  `http://127.0.0.1:<port>/?token=<32 hex digits>` (port 1 to 65535), on every platform, before
+  the stub too: the image's setup answers the URL, and application code runs before it (B.7).
+  `only_the_page_url_shape_is_launched` tests the refusals (another scheme or host, no or a zero
+  port, a path, a token of another length, trailing text, options, a newline).
+- **n1** `McpStdio`'s comment names `--open`; **n2** development.md says the stub covers every
+  `--open`; **n3** the guide quotes what the hooks page says of a server that "isn't connected"
+  and leaves a disabled one's notice to the administrator's session; **n4**
+  `the_working_directory_the_executable_and_kernel_come_before_the_checkout` tests the order
+  (`session::find_corpus_from`) and `--kernel` first, the integration test says when and why it
+  skips, and the rule's documents note that a `CARGO_TARGET_DIR` naming another checkout's
+  `target/` takes that checkout's corpus.
+
+Checks of the fixes (2026-11-25 09:12): `cargo test -p manytalk` for the unit tests (132), `--test
+cli` (4), `--test project` (6), `--test mcp` (18), `--test serve` (40) and `--test supervisor`
+(18), and `--release --test supervisor` (the open-once test ignored, as said); clippy at the
+default features in debug and release and for `x86_64-pc-windows-msvc`, rustdoc, rustfmt;
+`tools/plugin_check.py` (10 of 10) and its tests with `cli_doc_check`'s; `tools/docs_check.py`;
+`cli_doc_check`. `McpStdio`'s comment is the one corpus change (n1, at the review's request).

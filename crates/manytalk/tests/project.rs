@@ -9,8 +9,9 @@
 //! `verify --project` over both roots and its mismatch once an application file changes, `test
 //! --project` running the application's tests alone, `run --project`, `lint --project` reporting
 //! the application's findings alone, the load step announcing nothing while the primitives' own
-//! selectors announce in the running image (ADR-035 K.9, slice WS-MV1), and the usage rules of
-//! `--project` and `--kernel`. The
+//! selectors announce in the running image (ADR-035 K.9, slice WS-MV1), the binary Cargo built
+//! finding the checkout's corpus with no `--kernel` (B.2's note, slice WS-CC3), and the usage rules
+//! of `--project` and `--kernel`. The
 //! browser's write-back under `serve --project` is `serve.rs`'s. Standard library only (ADR-007).
 
 mod common;
@@ -198,6 +199,55 @@ fn the_example_project_builds_verifies_tests_and_runs() {
             .success()
     );
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
+/// Slice WS-CC3 (ADR-035 B.2's note): the binary Cargo built, `<checkout>/target/<profile>/
+/// manytalk`, finds the checkout's `corpus/` with no `--kernel`, from a working directory with no
+/// `corpus/` — and the build's message says which corpus it took. Skipped when Cargo builds
+/// elsewhere (`CARGO_TARGET_DIR`), where the rule finds nothing on purpose.
+#[test]
+fn a_checkouts_binary_finds_the_checkouts_corpus() {
+    let Some(kernel) = kernel() else { return };
+    let exe = PathBuf::from(env!("CARGO_BIN_EXE_manytalk"))
+        .canonicalize()
+        .unwrap();
+    let target = exe.parent().and_then(Path::parent);
+    if target.and_then(Path::file_name) != Some("target".as_ref())
+        || target.and_then(Path::parent) != kernel.parent()
+    {
+        // Cargo built elsewhere (`CARGO_TARGET_DIR`): the rule finds nothing there on purpose.
+        eprintln!(
+            "skipped: the binary {} is not in {}'s target/<profile>/, where the checkout rule looks",
+            exe.display(),
+            kernel.parent().unwrap().display()
+        );
+        return;
+    }
+    let project = shapes("checkout");
+    let elsewhere = project.parent().unwrap();
+    assert!(!elsewhere.join("corpus").exists());
+    let ran = manytalk()
+        .args([
+            "run",
+            "--project",
+            project.to_str().unwrap(),
+            "--eval",
+            "3 + 4",
+        ])
+        .current_dir(elsewhere)
+        .output()
+        .expect("the manytalk binary runs");
+    let err = text(&ran.stderr);
+    assert!(ran.status.success(), "{err}");
+    assert_eq!(text(&ran.stdout).trim_end(), "7");
+    assert!(
+        err.contains(&format!(
+            "from the kernel's corpus {} (the cargo checkout's that built this binary) and",
+            kernel.display()
+        )),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(elsewhere);
 }
 
 /// ADR-035 B.3: a package name the kernel's root and the application's both define is refused,

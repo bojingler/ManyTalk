@@ -11,10 +11,12 @@ and ``docs/claude-code.md`` in the same change") that a tool can see:
 
 - **manifests**: the three manifests read; their versions are the workspace's (``Cargo.toml``);
   the marketplace ``manytalk`` lists the one plugin ``manytalk`` at ``./plugins/manytalk``; the
-  plugin's ``userConfig`` options ``manytalk`` (the binary) and, since slice WS-MV3, ``watch``
-  (``off`` by default; ADR-035 K.4 item 5), and every ``${user_config.…}`` the server's
-  configuration names; the server ``image`` starts ``mcp --project ${CLAUDE_PROJECT_DIR} --watch
-  ${user_config.watch}``, and its ``timeout`` (a call's wall clock, milliseconds) exceeds the
+  plugin's ``userConfig`` options ``manytalk`` (the binary), since slice WS-MV3 ``watch`` (``off``
+  by default; ADR-035 K.4 item 5) and since slice WS-CC3 ``browser`` (``off`` by default: the
+  browser tools on a free port and the browser opened on them), and every ``${user_config.…}``
+  the server's configuration names; the server ``image`` starts ``mcp --project
+  ${CLAUDE_PROJECT_DIR} --watch ${user_config.watch} --browser ${user_config.browser}``, and its
+  ``timeout`` (a call's wall clock, milliseconds) exceeds the
   image's own stdio bound of a call and stays below Claude Code's stdio idle window (E.4, H.2);
 - **layout**: no file or directory of ``claude-code/`` that a guard entry of ``.gitignore`` names
   (``.claude/``, ``.remember/``, ``CLAUDE.md``, ``plans/``), nothing but the manifest in a plugin's
@@ -119,10 +121,13 @@ TOOLS_END = "<!-- /tools -->"
 NAME = "manytalk"
 SERVER = "image"
 TOOL_PREFIX = f"mcp__plugin_{NAME}_{SERVER}__"
-# The plugin's options and their defaults: the binary (H.2) and, since slice WS-MV3, the watch task
-# (ADR-035 K.4 item 5: opt-in, off by default), which the server's arguments hand to the image.
-OPTIONS = {NAME: NAME, "watch": "off"}
-SERVER_ARGS = ["mcp", "--project", "${CLAUDE_PROJECT_DIR}", "--watch", "${user_config.watch}"]
+# The plugin's options and their defaults: the binary (H.2), since slice WS-MV3 the watch task
+# (ADR-035 K.4 item 5: opt-in, off by default) and since slice WS-CC3 the browser tools opened
+# beside Claude (`--browser on`: a free port, the default browser opened; off by default), which the
+# server's arguments hand to the image.
+OPTIONS = {NAME: NAME, "watch": "off", "browser": "off"}
+SERVER_ARGS = ["mcp", "--project", "${CLAUDE_PROJECT_DIR}", "--watch", "${user_config.watch}",
+               "--browser", "${user_config.browser}"]
 # H.4's skills.
 SKILLS = ("workflow", "language", "concurrency", "testing", "diagnostics", "converting")
 # Claude Code's limits (its skills and MCP pages, ADR-035's sources): the skill listing cuts a
@@ -717,7 +722,8 @@ def check_manifests(root: Path, stdio_limit_seconds: int | None = None) -> tuple
         options = plugin.get("userConfig") or {}
         if set(options) != set(OPTIONS):
             problems.append(f"{PLUGIN_JSON}: userConfig must hold the options {sorted(OPTIONS)} "
-                            f"(the binary, H.2; the watch task, K.4 item 5), not {sorted(options)}")
+                            f"(the binary, H.2; the watch task, K.4 item 5; the browser tools, "
+                            f"slice WS-CC3), not {sorted(options)}")
         for key, option in options.items():
             unknown = set(option) - USER_CONFIG_KEYS
             if unknown:
