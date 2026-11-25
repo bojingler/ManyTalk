@@ -851,30 +851,30 @@ class an evaluation used — it registers with `watch` and drops with `unwatch`.
 read ones go, and the next notice says so. The registrations end with the workspace. An
 evaluation, a test run and an inspection register nothing.
 
-**An evaluation does not replace another writer's methods directly.** An evaluation or a test run in a
-workspace that would install or remove a method another writer changed last — you in the browser,
-another Claude Code session, a workspace that named no session — is refused inside the evaluation with `CodeChangeConflict`, naming the method
-and its writer, before anything changes; Claude reads the method and saves it with `save_method`
-on that base, which asks you (below). Nor can an evaluation name another writer or workspace for
-what it changes (`ChangeJournal writer:during:`, `origin:during:`, nor the binding's own
-`privateBind:` or `privateUnbind`). Since slice WS-MV3b the same holds for classes and globals: an
-evaluation that would define a class under the name of one another writer changed last, bind a new
-version over it, change its header, rebind or remove its name (`Behavior primDefine:`, `primBind`,
-`primUpdate:`, `Smalltalk at:put:`, `removeKey:`, `ValueClass named:…`, and its own `PackageManager
-apply:` of a class definition, a header change, a class's or a package's removal), or replace a
-class one of whose methods another writer changed last, is refused with `CodeChangeConflict`
-naming the class, the global or the method; Claude changes it with `define_class` or
-`remove_class`, which ask you. An actor an evaluation spawns changes code for that evaluation in
-every turn, and so does a future or a task it starts: their installs are checked as the
-evaluation's own. A method the workspace itself changed last, the image's build and a recovery are
-not affected; the notices still tell every other workspace of what an evaluation changes.
-Since D143 the **image's own code** counts as another writer's: what the build loaded and nobody
-changed since — without a project every package the image was built with, under a project every
-package that is not the application's — is refused to an evaluation that would replace or remove
-one of its methods or change, rebind or remove one of its classes or globals, naming it "the
-image's own code"; `save_method`, `define_class` and `remove_class` ask you, the dialog naming the
-build (under a project the kernel's code is refused to the tools anyway, B.5). New methods on its
-classes stay free, and the application's code follows the rules above.
+**An evaluation does not replace another writer's methods directly.** An evaluation or a test run in
+a workspace that would install or remove a method another writer changed last — you in the browser,
+another Claude Code session, a workspace that named no session — is refused inside the evaluation
+with `CodeChangeConflict`, naming the method and its writer, before anything changes; Claude reads
+the method and saves it with `save_method` on that base, which asks you (below). Nor can an
+evaluation name another writer or workspace for what it changes (`ChangeJournal writer:during:`,
+`origin:during:`, nor the binding's own `privateBind:` or `privateUnbind`). Since slice WS-MV3b the
+same holds for classes and globals: an evaluation that would define a class under the name of one
+another writer changed last, bind a new version over it, change its header, rebind or remove its
+name (`Behavior primDefine:`, `primBind`, `primUpdate:`, `Smalltalk at:put:`, `removeKey:`,
+`ValueClass named:…`, and its own `PackageManager apply:` of a class definition, a header change, a
+class's or a package's removal), or replace a class one of whose methods another writer changed
+last, is refused with `CodeChangeConflict` naming the class, the global or the method; Claude
+changes it with `define_class` or `remove_class`, which ask you. An actor an evaluation spawns
+changes code for that evaluation in every turn, and so does a future or a task it starts: their
+installs are checked as the evaluation's own. A method the workspace itself changed last, the
+image's build and a recovery are not affected; the notices still tell every other workspace of what
+an evaluation changes. Since D143 the **image's own code** counts as another writer's: what the
+build loaded and nobody changed since — without a project every package the image was built with,
+under a project every package that is not the application's — is refused to an evaluation that would
+replace or remove one of its methods or change, rebind or remove one of its classes or globals,
+naming it "the image's own code"; `save_method`, `define_class` and `remove_class` ask you, the
+dialog naming the build (under a project the kernel's code is refused to the tools anyway, B.5). New
+methods on its classes stay free, and the application's code follows the rules above.
 
 **Notices.** When another writer changes something a workspace registered, the next reply to a
 call naming that workspace begins with `Notices:` — what changed, who changed it (the browser by
@@ -900,21 +900,21 @@ not one per call. A write you approved passes the gate again when your answer re
 changed since is refused `stale`, never replaced unseen; the image compares the target once more
 in the turn that applies the write, so that a change landing in between is refused too.
 
-**Your approval.** When a write would replace a version another writer made — its latest change
-not that workspace's, whatever base the write names —, or re-create what another writer removed,
-the image asks you in a dialog: each target, who changed it and when, the difference from their
-version to Claude's for every target (40 lines in all) and one choice, **replace** or **keep**.
-Your answer goes to the image through Claude Code, not through Claude's tool calls, and it is good
-for that one write, the targets as you saw them; a call cancelled meanwhile writes nothing on a
-later yes. **replace** applies Claude's write; **keep** writes nothing, and Claude is told
-`declined` with the other version, to tell you and merge only if you want. Once Claude's version
-stands, its next write to the same target asks nothing — from any workspace of the same Claude Code
-session. The record of who changed what last outlives a restart and a `rewind_image` (it is read
-from the change journal, the session before's included after a crash): after one, the same session's
-code is still its own, and your work and other sessions' are still asked about. The same dialog asks you before a unit of the
-change journal closes over files that differ from the image (`checkpoint` with `accept`; section
-11), your answer bound to the files' contents as shown: a file edited again after the dialog is
-asked about again.
+**Your approval.** When a write would replace a version another writer made — its latest change not
+that Claude Code session's (or that workspace's, without a session), whatever base the write names
+—, or re-create what another writer removed, the image asks you in a dialog: each target, who
+changed it and when, the difference from their version to Claude's for every target (40 lines in
+all) and one choice, **replace** or **keep**. Your answer goes to the image through Claude Code, not
+through Claude's tool calls, and it is good for that one write, the targets as you saw them; a call
+cancelled meanwhile writes nothing on a later yes. **replace** applies Claude's write; **keep**
+writes nothing, and Claude is told `declined` with the other version, to tell you and merge only if
+you want. Once Claude's version stands, its next write to the same target asks nothing — from any
+workspace of the same Claude Code session. The record of who changed what last outlives a restart
+and a `rewind_image` (it is read from the change journal, the session before's included after a
+crash): after one, the same session's code is still its own, and your work and other sessions' are
+still asked about. The same dialog asks you before a unit of the change journal closes over files
+that differ from the image (`checkpoint` with `accept`; section 11), your answer bound to the files'
+contents as shown: a file edited again after the dialog is asked about again.
 
 - **Don't ask again for this session** (the administrator's decision D145; slice WS-MV7). For a
   workspace a Claude Code session opened, the dialog — and the page, below — offers a third choice,

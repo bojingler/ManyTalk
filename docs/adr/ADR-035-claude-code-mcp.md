@@ -1650,6 +1650,23 @@ nobody changed since, every package of the build that is not the application's �
 another writer's (the writer `image`): item 6 asks before the tools replace it, and an evaluation
 is refused it (WS-MV3b's notes, D143).
 
+*Amended 2026-11-25 by the administrator's decisions D144 and D145: the writer, and a grant for one
+session* (slice WS-MV7; its notes below). Item 6's "another writer" is no longer another workspace:
+**the writer of an MCP change is the Claude Code session that made it** — item 4's `client`,
+`${CLAUDE_SESSION_ID}` —, so that every workspace of one session, and the same session after
+`claude --resume` or a restart of the image or its supervised child, overwrites its own code
+without the dialog; the change journal's lines name the session (`client`, J.3), and the record of
+latest writers restored at a start (WS-MV3's m5) names it too, a crash's continued session keeping
+the session before's writers under its own. A workspace without a `client` is a writer of its own,
+as before; every tab of the browser page is one writer, the browser, by the same principle. The
+notices (item 1) and the base (item 3) stay per workspace; another session, the browser, `disk`
+and D143's `image` stay other writers. Item 6's dialog gains a third choice for a workspace a
+session opened, **replace, and don't ask again for this session** (D145): a grant to that session
+to replace other writers' versions without asking while it has a workspace open in this image,
+given in the dialog or the page (the page alone under `--approve-in browser`) by the one answer
+path, listed and revocable in the page's Approvals view, never covering the image's own code,
+never opening the gate (item 2), never kept across a restart.
+
 *The test: does Claude learn of a change to something it took into account before it acts on it?*
 
 - **Before its next call that changes or runs code: yes**, for every change made before that call
@@ -5840,3 +5857,144 @@ write, so that no reader meets half of one. `tests/supervisor.rs`'
 `a_supervised_child_leaves_its_parents_trace_file_alone` forces the window: a child started on a
 trace file holding half a line, or no trace at all, serves and leaves it untouched (the binary
 before the fix refused it, exit 2).
+
+## Implementation notes of slice WS-MV7 (2026-11-25)
+
+The administrator's decisions D144 ("Every writer should be able to overwirte its code without
+approval. Maybe we need some writer identification for that.", choosing "Claude Code session
+(Recommended)") and D145 ("approve all" for one Claude Code session, "just like the basic
+permission system works as well"), K.4 amended above. Begun 2026-11-25 00:36 on main e8a87a3f;
+these notes 01:25.
+
+**What was built.**
+
+- **The writer** (D144). `SystemChange class >> writerNameOf:clients:` names the writer the checks
+  compare: an MCP workspace's word (`workspace w…`, `evaluation in workspace w…`) stands for the
+  Claude Code session that opened it, `Claude Code session <id>`, where the client table names
+  one, else for the workspace; every tab's (`browser session 3`, its evaluations) is `browser`;
+  any other is its session word (`disk`, `image`, `mcp`). The table — workspace word to client,
+  the first naming standing — has three holders, fed together by `McpEndpoint >>
+  noteClient:ofHandle:` at `open_workspace` and for the old workspaces the change journal names at
+  a start: the endpoint (`writerNameOf:`, used by `othersOf:for:` and the record's new `name`),
+  the notifier's service (`SystemChangeNotifier class >> client:ofWorkspace:`, refused to a
+  workspace's evaluation; `isAnotherWriter:than:` asks the service, `isSameWriter:as:`, when both
+  words are workspaces', its own turns compare in place) and the journal's recorder
+  (`McpJournal >> client:ofWorkspace:`). `clientOf:` now drops a placeholder left unexpanded
+  (`${…}`).
+- **The journal and the restore** (WS-MV3's m5). A line whose writer is a workspace a session
+  opened carries `client` (`McpJournal >> clientOfWriter:`); the host's reader takes it as a
+  common field — visible ASCII, at most 128 bytes, anything else stopping the reading
+  (`read::client_field`) — and `read::last_writers` hands it on. `restoreWriters:` notes each
+  entry's client for its old handle, so that a new workspace of the session is the same writer,
+  and restores the install point's record too (`SystemChangeNotifier class >> restoreWriters:`,
+  where none is known), so that an evaluation is refused another writer's version after a restart
+  as before it. A session a crash continued, or a rewind recovered, starts from the session
+  before's writers under its own (`read::last_writers_after`): before, a crash in the session
+  after a clean stop lost them, and nobody was asked about the code the session before wrote.
+- **The browser** (the brief's item 3). Every tab of the page is one writer, the browser — read as
+  following from D144's principle, for the administrator to see: the user is one writer across
+  their tabs as a Claude Code session is across its workspaces. It is what the writer checks see:
+  a workspace's write over any tab's version asks, the dialog naming "the browser (session n)",
+  and a workspace's evaluation is refused it.
+- **The grant** (D145). `McpApproval` is grantable for an overwrite asked for a workspace a session
+  opened (`beGrantable`, the endpoint's `isGrantableFor:`): a third choice, `grantWord` with
+  `grantMeaning`, in the dialog's enum under `--approve-in any` and on the page's board (six
+  choices); `decisionIn:` reads it as `#grant`, and `decide: #grant` is a yes that grants
+  (`isGranting`). Every answer path ends in `approves:targets:yours:`, which records the grant once
+  the approved write applies with its targets as shown (`grantFor:`); `settle:decision:answer:for:`
+  goes by the approval's decision, and `takeBrowserAnswer:` takes `#grant` for a grantable approval
+  and `#revoke` for a grant. A grant — numbered on the approvals' counter, kept in memory alone —
+  lets the session's writes skip the question for every other writer's version but the image's
+  own code (`ungranted:for:`), from any of its workspaces; it ends at the page's Revoke
+  (`revokeGrant:by:`), when the session's last open workspace closes (`endGrantsWithoutWorkspace`,
+  in `close:`) and at the endpoint's stop. The listener's `ApprovalBoard` keeps the grants
+  (`granted:`, `grantEnded:how:`, `grants`, `revoke:by:`, its answer taking `#grant` only where the
+  record offers it, `clear` ending them), `HttpServer` relays them (`grantGiven:`,
+  `grantEnded:how:`, `standingGrants`, `revokeGrant:presenting:`, the last from a live tab alone),
+  and `ToolSession` answers `grants` in `approvals.list` and `approvals.subscribe`, pushes the
+  `granted` and `grantEnded` events and takes `approvals.revoke { grant }`. The page
+  (`web/mt-approvals.js`) shows the third button and **Standing grants** with **Revoke**
+  (`grantText`, `shownGrants`); `WebAssets` regenerated.
+- **Tests.** `McpEndpointTest`: `testEveryWorkspaceOfOneClaudeCodeSessionIsOneWriter` (two
+  workspaces of one session overwrite each other's code without a dialog, by save and by
+  evaluation; another session, a workspace without a client and two that passed the placeholder
+  are asked; the notices stay the workspace's), `testTheSameSessionIsTheSameWriterAfterARestart`
+  (a new endpoint, its record restored as the host hands it: the session's own code unasked, an
+  entry without a session and a tab's asked, the evaluation refused the tab's, another session
+  asked), `testTheTabsOfThePageAreOneWriterAndStayAnotherOne`,
+  `testAGrantLetsOneSessionReplaceOtherWritersVersionsUnasked` (the grant by the dialog, later
+  overwrites unasked behind the gate, the image's code still asked, another session asked and
+  offered its own, no grant without a session, Revoke from a live tab alone, a grant by the page,
+  the restart knowing none) and `testUnderTheBrowserSettingTheGrantIsGivenInThePageAlone` (the
+  dialog's grant word declined, the page's grant, the grant ending with the session's last
+  workspace); `SystemChangeNotifierTest >> testTheWriterIsTheClaudeCodeSessionAndEveryTabIsOne`;
+  `McpJournalTest >> testALineNamesTheClaudeCodeSessionOfItsWorkspace`; `ToolSessionTest >>
+  testGrantsAreListedGivenAndRevokedFromTheTab`; `HttpServerTest >>
+  testAGrantIsGivenAndRevokedOnlyByALiveTab`; `read.rs`'
+  `the_last_writers_carry_the_claude_code_session_their_lines_name`; `tests/journal.rs`'
+  `the_same_claude_code_session_replaces_its_own_code_after_a_restart_unasked` (a clean stop and a
+  new start, as `claude --resume` makes them, then a crash: the session unasked, another session
+  and a workspace without one asked); `tests/serve.rs`'
+  `a_grant_is_given_listed_and_revoked_in_the_browser_page` (end to end over `serve --mcp
+  --approve-in browser`); the browser check's default leg sees no standing grant.
+
+**Departures and readings, each with its reason.**
+
+1. *The notices and the base stay the workspace's* (the brief: "the record keeps the workspace
+   too, for the notices' text, but the conflict check compares writers"). Two workspaces of one
+   session may be two subagents that know nothing of each other: a workspace still hears of what
+   another of its session changed, the gate holds it once, and a write on a base that change made
+   stale is still refused `stale`. What D144 removes is the dialog.
+2. *Between tabs the compare view stays.* It opens when another tab's change lands under unsaved
+   text, which is the page's form of the base's check — what `stale` is for a workspace —, not an
+   approval; tabs never asked each other otherwise. Rebasing the editor onto the other tab's
+   version without the compare view would let an old unsaved text replace the user's newer save
+   unseen; it is listed below, for the administrator's word.
+3. *A placeholder names no session.* A skill whose `${CLAUDE_SESSION_ID}` was not substituted
+   passes the placeholder itself; two sessions doing so would be one writer, so `clientOf:` keeps
+   none, and the workspace is a writer of its own (the hook's `notices` count, keyed by the same
+   client, loses nothing: an unexpanded hook argument is another placeholder).
+4. *The client is the model's word.* A session that passed another session's id would be that
+   session's writer: within D143's reading — the guards are against mistakes, not against a model
+   that sets out to get around them —, stated in SECURITY.md and the skill ("pass this session's
+   id and no other").
+5. *The first naming stands*, in each of the three tables: a workspace's session cannot be renamed.
+   A direct request to the notifier's service (WS-MV6's class: `classVarNamed: 'Service'`) can name
+   only a handle nobody named, and every workspace is named before its first call, an old one at
+   the start before any workspace opens; `client:ofSession:` and `restoreWriters:` join WS-MV6's
+   list.
+6. *The install point's record is restored too*, beyond the endpoint's: without it an evaluation
+   after a restart could replace an application method another writer changed before it, since the
+   notifier recorded no writer (and under a project it is no image code). Only where no writer is
+   known, so that a change made after the start is never overwritten by the journal's word.
+7. *A grant is the session's while it works in this image*: it ends when no open workspace of the
+   endpoint is the session's — C.4's idle close after an hour included —, which fails closed; a
+   session that opens a workspace later is asked again. Read so from D145's "for as long as the
+   session lives in this image", the image knowing a session only by its open workspaces.
+8. *A grant is offered only where a session is named*: a workspace without a `client` has no
+   session to grant. It covers every other writer's version but the image's own code — the
+   browser's, another session's, what `adopt_changes` took in from disk —; `checkpoint`'s accept
+   and `adopt_changes`' own approval are never grantable.
+9. *The grant is recorded when the approved write applies*, with its targets as the user saw them,
+   not at the answer: a grant given while another writer changed a target meanwhile asks again, the
+   grant with the new question.
+10. *Grants are numbered on the approvals' counter*, under the endpoint's prefix (WS-MV3b's n1), so
+    that a grant's number never names an approval on the page, and a page that outlived a
+    restart finds no grant of the old child's.
+11. *A hook that answers the dialog can choose the grant*, as it can choose `replace`: the dialog's
+    limit (WS-MV3's M3) holds for it too; under `--approve-in browser` the dialog offers no grant.
+
+**For the administrator.**
+
+- *Not built* (D144's option text): a plugin setting for a fixed writer name for all of one's
+  sessions, so that every Claude Code session of one person would be one writer. It would be a
+  `userConfig` option passed as the `client` (or beside it); it widens what one writer is, and the
+  grant with it. Listed for the administrator's word.
+- *Not built*: between tabs, rebasing an editor under unsaved text onto another tab's change
+  instead of the compare view (departure 2).
+- *D145's defaults*, for the administrator to confirm or change: the image's own code still asks;
+  a grant is not kept across a restart; it never opens the gate.
+- *For the administrator's Claude Code session* (no agent ran Claude Code): that
+  `${CLAUDE_SESSION_ID}` in the workflow skill's text is the same after `claude --resume` (Claude
+  Code's `--fork-session` makes a new id, which then is another writer), and that the dialog shows
+  the third choice of the enum.
