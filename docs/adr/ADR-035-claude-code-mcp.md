@@ -6739,3 +6739,43 @@ revision): whether the retry's `arguments` hold the same members as the first at
 another order — the reading above — or other content, which `approvalExpired` would still refuse.
 Checks (2026-11-26 00:02): `Mcp-Server` under the reference and the parallel executor (116 each,
 0 failed).
+
+### After the review (2026-11-26 00:05)
+
+The review of the first two commits asked for nothing before the merge and found one older bug,
+which the coordinator wanted closed for 0.6.0 beside observation 5, since it can misattribute an
+approval.
+
+- **m1 (confirmed by the reviewer's probe over stdio: `SIGKILL`, no cancel, the same id), older
+  than the slice: a dead child's question.** A child killed while its approval's question waited
+  left the client's dialog open, and the new child numbered its questions from 1 again, so its
+  first was `manytalk-approval-1` too: a late answer to the dead child's dialog was taken
+  (`takeClientResponse:session:`, scope `#stdio`) as the answer to the new question. Now a
+  question's id carries a part that is its endpoint's alone (`McpEndpoint >> requestPrefix`, 16
+  hex digits of entropy, `manytalk-approval-<prefix>-<n>`), and the supervisor's `child_gone`
+  answers the ids of the questions the dead child left open, which `restart` withdraws toward the
+  client (`notifications/cancelled`, reason "the image crashed: nothing was written",
+  `withdrawal_line`) before the held calls are answered. Over HTTP a question travels on its
+  call's stream, which the tracker does not read, and the stream ends with the call's `restarted`
+  answer; the new prefix keeps a late answer from deciding another question there too. Tests:
+  `tests/supervisor.rs`' `a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_other`
+  (a kill with a question open, the withdrawal, the new child's first question under another id,
+  the late `replace` taken for none of it: the new question declined by its own `keep`), and the
+  unit test below.
+- **m2 (plausible): the hold had no bound of its own.** A request of the image's that nobody
+  answers or withdraws holds the deadlines at most `SERVER_REQUEST_HOLD`, the approval's ten
+  minutes and a minute (`Tracker::hold`, each request kept with when it was sent). Unit test:
+  `an_open_question_holds_the_deadlines_for_a_bounded_time_and_a_dead_childs_are_withdrawn`.
+- **n1: the documents said the client's dialog closes.** Nobody checked that Claude Code honours a
+  server's cancel of its request, so the CHANGELOG, the guide, the class comment and the method's
+  say what the image does — it withdraws its request; a client that honours the cancel closes its
+  dialog. **A step for the administrator's session** (outside the repository), beside the one
+  above: an approval's question in the legacy era left unanswered until it expires (or answered
+  in the browser page): whether Claude Code's dialog closes at the image's
+  `notifications/cancelled`.
+
+Checks of the fixes (2026-11-26 00:06, the Mac): `Mcp-Server` under the reference and the parallel
+executor (116 each, 0 failed); `manytalk`'s supervisor unit tests (14), `--test supervisor` (19;
+the new one fails with the old ids: `manytalk-approval-1` twice), `--test mcp` (18) and `--test
+serve` (40); clippy for `manytalk` with its tests, rustdoc, rustfmt; `manytalk lint corpus`;
+`tools/docs_check.py`; `tools/cli_doc_check.py`.

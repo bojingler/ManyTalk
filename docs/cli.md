@@ -933,7 +933,7 @@ call, `evaluate`'s `timeoutSeconds` and `margin`, `run_tests`' cap and `margin`,
 workspace counted from the moment the workspace begins it, every deadline held while the image
 builds or loads and while a request of the server's waits for the client (until the client
 answers it, or the image withdraws it: an approval's question that expired or was answered in
-the browser page, since slice WS-MV9) — **and** the endpoint
+the browser page, since slice WS-MV9; at most ten minutes and a minute) — **and** the endpoint
 then answered no ping within `probe`: a passed deadline is a question to the endpoint (said on
 standard error, `… got no answer within N s; asking the endpoint whether it is alive`), which it
 answers whatever a call waits for — its workspace, an approval in Claude Code's dialog or in the
@@ -959,8 +959,9 @@ image crashed (…)`, `restarting it (restart 1 of at most 3 within 600 s)`): un
 start recovers the session from the change journal (below), so the files go back to the last closed
 unit and what followed is offered. Every request the old image had in flight is answered once the
 new one serves — a `tools/call` with a tool error, tag `restarted`, naming the crash or the hang
-and the unit recovered to; any other request with JSON-RPC's internal error —, a legacy client's
-session goes on (its `initialize` is sent to the new image again), and a workspace handle of the
+and the unit recovered to; any other request with JSON-RPC's internal error —, a question the old
+image asked the client and left open is withdrawn (`notifications/cancelled`; slice WS-MV9) and
+the new image names its own afresh, a legacy client's session goes on (its `initialize` is sent to the new image again), and a workspace handle of the
 old image answers `closed`, "the image restarted"; `image_info` names the restart (`restarted`).
 **Three restarts within ten minutes stop the restarting**: the requests in flight are answered so
 and the command exits 1, and Claude Code's **Reconnect** starts it afresh. A first start that never

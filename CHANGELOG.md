@@ -600,7 +600,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   so that a `define_class` whose retry sent `base` before `definition` was refused at once
   `approvalExpired`, nothing written, though the model had sent it once. The arguments are now
   compared with every object's members in the order of their keys.
-- An approval's dialog that nobody answered is withdrawn with the approval (slice WS-MV9; ADR-035
+- An approval's question that nobody answered is withdrawn with the approval (slice WS-MV9; ADR-035
   K.4 item 6; a look at a save the TESSERA session saw held for 26 minutes). In the legacy
   revisions the image asks by an `elicitation/create` request; when the approval expired after ten
   minutes, was answered in the browser page, or its call or workspace ended, the call was answered
@@ -608,7 +608,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   took, and `manytalk mcp`'s supervisor, which holds every deadline while a request of the
   image's waits for the client, held them for the rest of the image's life: a hang after it was
   never detected. The image now cancels its request (`notifications/cancelled`, before the call's
-  answer), and the supervisor counts a request the image cancelled as answered. Every way of
+  answer) — a client that honours the cancel closes its dialog —, and the supervisor counts a
+  request the image cancelled as answered, and one open longer than the approval's ten minutes
+  and a minute as answered too. When the image dies with a question open, the supervisor
+  withdraws it toward the client, and a restarted image names its questions afresh, so that a late
+  answer to the dead image's dialog is taken for none of the new one's (before, both were
+  `manytalk-approval-1`, and the late answer decided the new question). Every way of
   asking — the legacy request over standard input and HTTP, the 2026-07-28 retry, `--approval
   task`, `--approve-in browser` with no tab, a client without a dialog — answers the held call at
   the ten minutes, withdraws the approval from the page and serves the workspace's next call; the
