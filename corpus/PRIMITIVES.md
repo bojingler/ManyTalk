@@ -137,8 +137,8 @@ Conventions:
   (§2.5: an attempt reserves no ID), and a row of the three categories without the third
   function. Slice WS-L1.1 classified those rows one by one: 70 rows of the kernel table have the
   third function, 72 since TESSERA's slice tessera-hood-tx-float (`floatIeeeBytes`,
-  `floatFromIeeeBytes`), listed with its form under "Restricted Level 0" below; every other row of
-  every table is a guard. Ordinary execution and a transaction's attempt read no such class.
+  `floatFromIeeeBytes`), 73 since its slice tessera-hood-sha384 (`sha384Digest`), listed with its
+  form under "Restricted Level 0" below; every other row of every table is a guard. Ordinary execution and a transaction's attempt read no such class.
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
   attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`
@@ -272,6 +272,7 @@ above every other number; `==` compares representations (`1 == 1.0` false).
 | `stringEncodeUtf8` | `String >> asByteArray` (also Symbols) | The UTF-8 encoding as a completed ByteArray. | never | pure |
 | `bytesDecodeUtf8` | `ByteArray >> decodeUtf8From: start to: stop`, `ByteBuffer >> decodeUtf8From: start to: stop` | The String decoded from bytes `start..stop` (UTF-8; invalid sequences become U+FFFD); `start = stop + 1` gives ''. | bounds not in 1..size (with the empty case allowed) | immutable read (ByteArray), managed read (ByteBuffer) |
 | `byteBufferAsByteArray` | `ByteBuffer >> byteArrayFrom: start to: stop` | A completed ByteArray copy of bytes `start..stop`. | bounds | managed read |
+| `sha384Digest` | `Sha384 class >> digest: aByteArray` (a corpus choice; TESSERA's branch) | ADR-T01 F row H6 (slice tessera-hood-sha384): the SHA-384 digest of FIPS 180-4 (§6.5: SHA-512's computation from SHA-384's own initial hash value, the first 384 bits of the result) of the argument's bytes, as a fresh completed `ByteArray` of 48 bytes, most significant first (`mt_interp`'s `primitives::sha384`, std only, ADR-007) — TESSERA's digest `H` (edition 16 R0). The argument, of any length, is read as immutable storage (a completed value, plain loads; ADR-019 C.9); the receiver is not read. One call hashes the whole message, unpolled, as a large copy runs: 1 MiB, the largest entry a turn hands it, takes about 1.7 ms in a release build. Transactional, so a turn hashes inside its transaction; admitted in a speculative attempt as it is (Restricted Level 0, *shared*). | anything but a completed `ByteArray`, before any effect: the body signals `InvalidArgument` | pure |
 | `stringBuilderNextPut` | `StringBuilder >> nextPut: aCharacter` | Appends the UTF-8 bytes of `aCharacter` to the `buffer` slot (slot 1, a ByteBuffer, replaced by a larger one in the same allocation domain when full), increments `byteCount` (slot 2) and `characterCount` (slot 3); answers `aCharacter`. The slot order is the `#instVars` order of the class header. The builder needs Write authority. The buffer is authorized on its own (§4.4): Write for an append in place, Read when it is full and copied. A refusal signals `OwnershipError` before any effect. A builder in region 0 refuses a process-owned buffer with `BoundaryViolation`. | not a Character; a byte count beyond the buffer; a closure receiver, which a method naming the primitive may give it (slice WS-K40) | managed write |
 | `stringBuilderNextPutAll` | `StringBuilder >> nextPutAll: aString` | Appends every character of a String or Symbol as `stringBuilderNextPut` does; answers `aString`. | not a String/Symbol (body falls back to `do:`); a closure receiver, which a method naming the primitive may give it (slice WS-K40) | managed write |
 
@@ -759,14 +760,16 @@ other), and the send re-executes inline. Every row's third column is one of thre
   the attempt at its next safepoint), allocating fresh storage into the attempt's chunks; the
   string rows read their bytes through the guarded barrier. The 33 rows (35 since TESSERA's slice
   tessera-hood-tx-float, which adds `floatFromIeeeBytes` and `floatIeeeBytes`, reading a completed
-  ByteArray's bytes and a Float's word): `basicSize`,
+  ByteArray's bytes and a Float's word; 36 since its slice tessera-hood-sha384, which adds
+  `sha384Digest`, reading a completed ByteArray's bytes): `basicSize`,
   `blockValue`, `blockValueWithArguments`, `byteBufferAsByteArray`, `bytesDecodeUtf8`,
   `characterCodePoint`, `characterFromCodePoint`, `classSideDeclarations`, `floatArithmetic`,
   `floatCompare`, `floatFromIeeeBytes`, `floatFunction`, `floatIeeeBytes`, `floatPrintString`,
   `floatTruncated`, `globalIncludesKey`,
   `globalKeys`, `identityEqual`, `identityHash`, `integerArithmetic`, `integerAsFloat`,
   `integerCompare`, `numberCompare`, `objectClass`, `objectIsReadOnly`, `performWithArguments`,
-  `semanticEqual`, `semanticHash`, `smallIntegerMaxVal`, `stringAsSymbol`, `stringAt`,
+  `semanticEqual`, `semanticHash`, `sha384Digest`, `smallIntegerMaxVal`, `stringAsSymbol`,
+  `stringAt`,
   `stringEncodeUtf8`, `stringSize`, `symbolAsString`, `valueIsCompleted`. The three block rows,
   of category *(that of the block)*, run the block or the send in the attempt's own mode, under
   its guards (B.2: blocks whose home is an attempt frame are evaluated there).

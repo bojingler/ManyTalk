@@ -297,12 +297,13 @@ mod tests {
         // table's third column; slice tessera-hood-standin (ADR-T01 D.1-D.3): `standInNew`,
         // `standInOid` and `standInTimeline`, transactional; slice tessera-hood-blocks (ADR-T01
         // F row H10): `blockCleanRefusal`, `blockCleanParts` and `methodCleanBlockAtCopying`,
-        // transactional.
+        // transactional; slice tessera-hood-sha384 (ADR-T01 F row H6): `sha384Digest`, pure
+        // (transactional), in the kernel table's third column.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 294);
+        assert_eq!(entries.len(), 295);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -312,7 +313,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 87),
-                ("transactional", 165),
+                ("transactional", 166),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -393,8 +394,8 @@ mod tests {
             .collect();
         assert_eq!(
             admitted.len(),
-            72,
-            "the kernel table's third column (WS-L1.1; TESSERA's H9 adds two)"
+            73,
+            "the kernel table's third column (WS-L1.1; TESSERA's H9 adds two, H6 one)"
         );
         assert!(
             PRIMITIVES.iter().all(|e| e.fun_speculative.is_none()),
