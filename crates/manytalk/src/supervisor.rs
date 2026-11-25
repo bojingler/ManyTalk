@@ -1893,6 +1893,7 @@ pub(crate) fn serve_http(
     start: Vec<(String, Value)>,
     build: Option<std::path::PathBuf>,
     token: Option<String>,
+    rule: mt_net::AdmissionRule,
     mut announce: impl FnMut() -> Result<Announced, String>,
 ) -> Result<ExitCode, String> {
     let limits = Limits::from_env();
@@ -1925,9 +1926,10 @@ pub(crate) fn serve_http(
         let proxy = Arc::clone(&proxy);
         let gate = gate.clone();
         let project = parent.project;
+        let admission = Arc::new(mt_net::Admission::new(rule));
         std::thread::Builder::new()
             .name("supervisor-accept".to_string())
-            .spawn(move || accept(&listener, &proxy, &gate, project, limits))
+            .spawn(move || accept(&listener, &admission, &proxy, &gate, project, limits))
             .map_err(|error| format!("cannot accept on the held port: {error}"))?;
     }
     let mut stop: Option<Arc<AtomicBool>> = None;
@@ -2168,30 +2170,86 @@ impl Parent {
     }
 }
 
-/// The held port's acceptor: each connection handed to a thread of its own.
+/// How often the held port's acceptor tells standard error that no descriptor was free for a
+/// connection, at most (slice WS-RJ3).
+const EXHAUSTED_NOTE: Duration = Duration::from_secs(10);
+
+/// The held port's acceptor (slice WS-RJ3; ADR-035 C.5, D.3): a connection is admitted once it
+/// sent its request ([`mt_net::Admission`]: a whole head, or a line that presents a token), and
+/// only then handed to a thread of its own, which connects to the child; the connections that sent
+/// none wait without a thread or a hop, at most the rule's number at once, each at most its wait,
+/// the oldest closed first. The listener blocks while none waits, so an idle server costs nothing,
+/// and is looked at every [`mt_net::ACCEPT_POLL`] while some do. An accept that finds no
+/// descriptor free closes the oldest waiting connection and backs off — up to
+/// [`mt_net::EXHAUSTED_BACKOFF`] —, never spinning or ending, with a line on standard error at
+/// most every [`EXHAUSTED_NOTE`].
 fn accept(
     listener: &std::net::TcpListener,
+    admission: &Arc<mt_net::Admission>,
     proxy: &Arc<Proxy>,
     gate: &Gate,
     project: bool,
     limits: Limits,
 ) {
-    for connection in listener.incoming() {
-        let Ok(client) = connection else {
-            continue;
-        };
+    let mut blocking = None;
+    let mut backoff = Duration::ZERO;
+    let mut noted: Option<Instant> = None;
+    let hand_on = |admitted: mt_net::Admitted| {
         let number = proxy.update(|state| {
             state.connections += 1;
             state.connections
         });
-        if proxy_closed(proxy) {
-            return;
-        }
-        let proxy = Arc::clone(proxy);
+        let (proxy, admission) = (Arc::clone(proxy), Arc::clone(admission));
         let gate = gate.clone();
         let _ = std::thread::Builder::new()
             .name("supervisor-connection".to_string())
-            .spawn(move || forward(client, number, &proxy, &gate, project, limits));
+            .spawn(move || {
+                forward(admitted, number, &proxy, &admission, &gate, project, limits);
+            });
+    };
+    loop {
+        if proxy_closed(proxy) {
+            return;
+        }
+        let idle = admission.waiting() == 0;
+        if blocking != Some(idle) && listener.set_nonblocking(!idle).is_ok() {
+            blocking = Some(idle);
+        }
+        let mut wait = None;
+        if admission.has_room() {
+            match listener.accept() {
+                Ok((client, peer)) => {
+                    backoff = Duration::ZERO;
+                    if let Some(admitted) = admission.admit(client, peer) {
+                        hand_on(admitted);
+                    }
+                }
+                Err(error) if mt_net::descriptors_exhausted(&error) => {
+                    admission.shed_oldest();
+                    backoff = (backoff * 2).clamp(mt_net::ACCEPT_POLL, mt_net::EXHAUSTED_BACKOFF);
+                    wait = Some(backoff);
+                    if noted.is_none_or(|at| at.elapsed() >= EXHAUSTED_NOTE) {
+                        noted = Some(Instant::now());
+                        errln!(
+                            "manytalk serve: no file descriptor was free for a connection on the held port ({}); the oldest connection that sent no request is closed and the accept waits",
+                            admission.rule().descriptor_limit().map_or_else(
+                                || "the limit unknown".to_string(),
+                                |limit| format!("the limit is {limit}")
+                            )
+                        );
+                    }
+                }
+                Err(_) => wait = Some(mt_net::ACCEPT_POLL),
+            }
+        } else {
+            wait = Some(mt_net::ACCEPT_POLL);
+        }
+        while let Some(admitted) = admission.ready() {
+            hand_on(admitted);
+        }
+        if let Some(wait) = wait {
+            std::thread::sleep(wait);
+        }
     }
 }
 
@@ -2201,6 +2259,31 @@ fn proxy_closed(proxy: &Proxy) -> bool {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .closed
+}
+
+/// How many times a connection that sent its request tries again for a descriptor it needs — for
+/// the hop, or a clone of a socket for its second thread —, each time a waiting connection closed
+/// for it ([`with_descriptor`]).
+const DESCRIPTOR_TRIES: u32 = 40;
+
+/// `make`'s socket, and when no descriptor is free, the oldest connection that sent no request
+/// closed for it and `make` tried again, [`DESCRIPTOR_TRIES`] times at most, [`mt_net::ACCEPT_POLL`]
+/// apart (slice WS-RJ3): a connection that sent its request goes before one that did not.
+fn with_descriptor<T>(
+    admission: &mt_net::Admission,
+    mut make: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut tries = 1;
+    loop {
+        match make() {
+            Err(error) if mt_net::descriptors_exhausted(&error) && tries < DESCRIPTOR_TRIES => {
+                tries += 1;
+                admission.shed_oldest();
+                std::thread::sleep(mt_net::ACCEPT_POLL);
+            }
+            made => return made,
+        }
+    }
 }
 
 /// Whether two byte strings are equal, compared in time that does not depend on where they differ.
@@ -2213,10 +2296,17 @@ fn same_secret(a: &[u8], b: &[u8]) -> bool {
 /// that fails is made again while the route holds, so that no genuine connection is dropped under
 /// load (the review's m8): the child closes a connection whose secret it did not read within its
 /// limit, and the backlog may refuse one for a moment.
-fn handshake(route: &Route, proxy: &Proxy) -> Option<std::net::TcpStream> {
+fn handshake(
+    route: &Route,
+    proxy: &Proxy,
+    admission: &mt_net::Admission,
+) -> Option<std::net::TcpStream> {
     let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, route.port));
     while proxy.current(route) {
-        let Ok(mut upstream) = std::net::TcpStream::connect_timeout(&address, HOP_STEP) else {
+        let connected = with_descriptor(admission, || {
+            std::net::TcpStream::connect_timeout(&address, HOP_STEP)
+        });
+        let Ok(mut upstream) = connected else {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
@@ -2459,20 +2549,28 @@ impl Response {
     }
 }
 
-/// One connection on the held port: a child that serves waited for, the hop's handshake made —
-/// nothing forwarded before —, then the bytes copied both ways, a half-close passed on; a `POST
+/// One connection on the held port, admitted once it sent its request (slice WS-RJ3): a child that
+/// serves waited for, the hop's handshake made — nothing forwarded before —, then the bytes the
+/// admission read and the rest copied both ways, a half-close passed on, each descriptor it needs
+/// taken before a waiting connection's ([`with_descriptor`]); a `POST
 /// /mcp` the endpoint would take is tracked for its deadline (one call at a time per workspace)
 /// and, should its child die before its answer was complete, answered by the parent: a JSON
 /// response when nothing of the answer was sent, a last event when an event stream was (J.6).
 fn forward(
-    client: std::net::TcpStream,
+    admitted: mt_net::Admitted,
     number: u64,
     proxy: &Arc<Proxy>,
+    admission: &mt_net::Admission,
     gate: &Gate,
     project: bool,
     limits: Limits,
 ) {
     use std::net::Shutdown;
+    let mt_net::Admitted {
+        stream: client,
+        prefix,
+        ..
+    } = admitted;
     let key = format!("connection {number}");
     let opened = Instant::now();
     let (route, mut upstream) = loop {
@@ -2491,7 +2589,7 @@ fn forward(
         proxy.update(|state| {
             state.waiting.entry(number).or_insert(opened);
         });
-        if let Some(upstream) = handshake(&route, proxy) {
+        if let Some(upstream) = handshake(&route, proxy, admission) {
             break (route, upstream);
         }
         if opened.elapsed() > ROUTE_WAIT {
@@ -2506,8 +2604,10 @@ fn forward(
     let _ = client.set_nodelay(true);
     let _ = upstream.set_nodelay(true);
     let capture = Arc::new(Mutex::new(Capture::default()));
-    let (Ok(mut from_client), Ok(mut to_upstream)) = (client.try_clone(), upstream.try_clone())
-    else {
+    let (Ok(mut from_client), Ok(to_upstream)) = (
+        with_descriptor(admission, || client.try_clone()),
+        with_descriptor(admission, || upstream.try_clone()),
+    ) else {
         return;
     };
     let inbound = {
@@ -2517,38 +2617,40 @@ fn forward(
         std::thread::spawn(move || {
             let mut buffer = vec![0u8; 64 << 10];
             let mut tracked = false;
-            loop {
+            // One chunk of the client's: captured, tracked once its request is whole, passed on.
+            let mut pass = |chunk: &[u8]| {
+                let request = {
+                    let mut capture = captured.lock().unwrap_or_else(PoisonError::into_inner);
+                    capture.take(chunk);
+                    if tracked {
+                        None
+                    } else {
+                        capture.request(&gate).and_then(|body| {
+                            Request::of(body, generation, &limits, Duration::from_secs(240))
+                        })
+                    }
+                };
+                if let Some(mut request) = request {
+                    tracked = true;
+                    request.key = key.clone();
+                    proxy.update(|state| state.tracker.add(request, Instant::now()));
+                }
+                (&to_upstream).write_all(chunk).is_ok()
+            };
+            // What the admission read while the connection waited for its request comes first
+            // (slice WS-RJ3).
+            let mut open = prefix.is_empty() || pass(&prefix);
+            while open {
                 match from_client.read(&mut buffer) {
                     Ok(0) => {
                         let _ = to_upstream.shutdown(Shutdown::Write);
-                        break;
+                        open = false;
                     }
-                    Ok(n) => {
-                        let request = {
-                            let mut capture =
-                                captured.lock().unwrap_or_else(PoisonError::into_inner);
-                            capture.take(&buffer[..n]);
-                            if tracked {
-                                None
-                            } else {
-                                capture.request(&gate).and_then(|body| {
-                                    Request::of(body, generation, &limits, Duration::from_secs(240))
-                                })
-                            }
-                        };
-                        if let Some(mut request) = request {
-                            tracked = true;
-                            request.key = key.clone();
-                            proxy.update(|state| state.tracker.add(request, Instant::now()));
-                        }
-                        if to_upstream.write_all(&buffer[..n]).is_err() {
-                            break;
-                        }
-                    }
+                    Ok(n) => open = pass(&buffer[..n]),
                     Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                     Err(_) => {
                         let _ = to_upstream.shutdown(Shutdown::Both);
-                        break;
+                        open = false;
                     }
                 }
             }

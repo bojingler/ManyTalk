@@ -1572,6 +1572,14 @@ fn serve_body(
     let pid = session
         .spawn_eval(method)
         .map_err(|error| error.to_string())?;
+    // Slice WS-RJ3 (ADR-035 C.5, D.3): `--web-port`'s listener, which the doit binds, answers a
+    // connection only once it sent its request, as `manytalk serve`'s does; the page's token is
+    // the image's here, so a whole head admits it (`mt_net::admission`).
+    if config.web_port.is_some() {
+        session.admit_listens(Some(mt_net::AdmissionRule::for_descriptors(
+            mt_platform::descriptor_limit(),
+        )));
+    }
     // The channel is this process's alone (the review's m1): no other may read or write a line.
     *session.settings.channel_owner.borrow_mut() = Some(pid.0);
     // The setup in slices, the channel's end read between them (the review's m4).
@@ -1594,6 +1602,7 @@ fn serve_body(
             }
         }
     };
+    session.admit_listens(None);
     let (carrier, url, listener) = setup_answer(&session, pair)?;
     // The listener's reference is pinned, so that the collections of the following slices
     // update it in place; the host reads its actor's state at the stop.

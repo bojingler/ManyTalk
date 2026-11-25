@@ -564,6 +564,18 @@ fn mcp_setup_source(
     ))
 }
 
+/// What a served port holds a connection to before it reaches the image (slice WS-RJ3; ADR-035
+/// C.5, D.3; `mt_net::admission`): the connections that have sent no request bounded by this
+/// process's descriptor limit, read now, and a head that presents the page's or the MCP token
+/// admitted at once.
+pub(crate) fn admission_rule(tokens: &Tokens) -> mt_net::AdmissionRule {
+    mt_net::AdmissionRule::for_descriptors(mt_platform::descriptor_limit()).with_tokens(
+        [Some(tokens.page.as_str()), tokens.mcp.as_deref()]
+            .into_iter()
+            .flatten(),
+    )
+}
+
 /// The two tokens of ADR-035 D.3, made by the command — apart from the image's body (J.9) — at
 /// every start: the page's, and under `--mcp` the MCP token, each 16 bytes of operating-system
 /// entropy as 32 hex digits, neither derived from the other. Never printed: [`Tokens`]' `Debug`
@@ -1067,14 +1079,23 @@ fn supervised(
     ];
     start.extend(crate::supervisor::floor_fields(read_only));
     let writer = build.clone().filter(|_| read_only.is_none());
-    crate::supervisor::serve_http(listener, start, build, tokens.mcp.clone(), || {
-        Ok(
-            match announce(args, tokens, port, &url, stdin, files, writer.as_deref())? {
-                Some(code) => crate::supervisor::Announced::End(code),
-                None => crate::supervisor::Announced::Serving(stdin.is_watched().then(watch_stdin)),
-            },
-        )
-    })
+    crate::supervisor::serve_http(
+        listener,
+        start,
+        build,
+        tokens.mcp.clone(),
+        admission_rule(tokens),
+        || {
+            Ok(
+                match announce(args, tokens, port, &url, stdin, files, writer.as_deref())? {
+                    Some(code) => crate::supervisor::Announced::End(code),
+                    None => {
+                        crate::supervisor::Announced::Serving(stdin.is_watched().then(watch_stdin))
+                    }
+                },
+            )
+        },
+    )
 }
 
 /// A supervised child's run (ADR-035 J.6; slice WS-RJ2): the body behind its parent's held port —
@@ -1348,7 +1369,17 @@ fn serve_with(
     let pid = session
         .spawn_eval(method)
         .map_err(|error| error.to_string())?;
-    let pair = match session.run_bounded(pid) {
+    // Slice WS-RJ3 (ADR-035 C.5, D.3): the port the doit binds answers a connection only once it
+    // sent its request, and the connections that have not are bounded by the descriptor limit
+    // (`mt_net::admission`); the listeners the image binds later are left as they were. A
+    // supervised child's private listener takes only its parent's connections, which the parent
+    // admitted (`crate::supervisor::serve_http`).
+    if child.is_none() {
+        session.admit_listens(Some(admission_rule(tokens)));
+    }
+    let ran = session.run_bounded(pid);
+    session.admit_listens(None);
+    let pair = match ran {
         Outcome::Step(Step::Done(pair)) => pair,
         other => return Err(format!("the server could not start: {}", describe(&other))),
     };

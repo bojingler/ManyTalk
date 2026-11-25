@@ -47,6 +47,11 @@
 //!   does not catch it — `signal` with `SIG_DFL`, then `/bin/kill` run as a process —, what
 //!   `manytalk serve` does once it has removed its token files (the administrator's decision
 //!   D134).
+//! - [`descriptor_limit`]: the soft limit on the process's open descriptors, which bounds the
+//!   connections a served port lets wait for their request (ADR-035 C.5, D.3; slice WS-RJ3) — no
+//!   foreign function: `/proc/self/limits` read as a file on Linux, `ulimit -n` of `/bin/sh -c`
+//!   run as a process elsewhere on POSIX, none on Windows, which counts no socket against such a
+//!   limit.
 //!
 //! On Windows (ADR-024 B; D52):
 //!
@@ -110,6 +115,7 @@
 // foreign calls alone; every block carries its `// SAFETY:` comment.
 #![allow(unsafe_code)]
 
+mod descriptors;
 mod groups;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -122,6 +128,7 @@ mod placement;
 mod signals;
 mod topology;
 
+pub use descriptors::{descriptor_limit, limit_of_proc_limits, limit_of_ulimit};
 pub use groups::{GroupSpread, ProcessorGroup, WorkerPlacement, active_processors, assign_groups};
 pub use mapping::Mapping;
 pub use memory::{Memory, memory, physical_memory};

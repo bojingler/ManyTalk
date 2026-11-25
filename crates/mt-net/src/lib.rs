@@ -26,6 +26,12 @@
 //!   [`NetErrorKind::RemoteBindingRefused`], and there is no switch that allows one (ADR-008).
 //! - Every wait inside a pool thread is bounded by a slice ([`WAIT_SLICE`], [`ACCEPT_POLL`]),
 //!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users.
+//! - A listener's accept never fails for lack of descriptors: it closes the oldest connection
+//!   that waits for its request, if any, and backs off up to [`EXHAUSTED_BACKOFF`]; and a host
+//!   may hold the listeners it has the image bind to an [`AdmissionRule`]
+//!   ([`ServicePool::admit_listens`]): their accepts answer a connection only once it sent a
+//!   request, and at most [`AdmissionRule::pending`] wait for theirs, each at most
+//!   [`AdmissionRule::first_request`] (ADR-035 C.5, D.3; slice WS-RJ3; [`admission`]).
 //! - Nothing in this crate prints or logs; error messages carry no addresses, tokens or
 //!   payload bytes (SECURITY.md).
 //! - The two file operations: [`Operation::ReadFile`] (`fileRead`) reads a whole file of at
@@ -37,6 +43,7 @@
 //!   `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and `<Package>/package.st`
 //!   inside the granted directory).
 
+pub mod admission;
 pub mod clock;
 pub mod effect;
 pub mod entropy;
@@ -46,14 +53,18 @@ pub mod pool;
 pub mod sources;
 pub mod sync;
 
+pub use admission::{
+    Admission, AdmissionRule, Admitted, FIRST_REQUEST, MAX_HEAD, PENDING_MAX, PENDING_MIN,
+    RESERVED_DESCRIPTORS, descriptors_exhausted, pending_for,
+};
 pub use effect::{
     PRIMITIVES, PrimitiveEffect, SUSPENDING, primitive_effect, primitive_may_suspend,
 };
 pub use error::{NetError, NetErrorKind};
 pub use handshake::{HANDSHAKE_READ, Handshake, PENDING_HANDSHAKES};
 pub use pool::{
-    ACCEPT_POLL, Completion, CompletionQueue, Handle, MAX_FILE_BYTES, MAX_READ_BYTES, Operation,
-    OperationId, Outcome, ServicePool, WAIT_SLICE, Waker,
+    ACCEPT_POLL, Completion, CompletionQueue, EXHAUSTED_BACKOFF, Handle, MAX_FILE_BYTES,
+    MAX_READ_BYTES, Operation, OperationId, Outcome, ServicePool, WAIT_SLICE, Waker,
 };
 pub use sources::{SourceFile, SourceFileKind, source_file};
 pub use sync::SyncNet;
