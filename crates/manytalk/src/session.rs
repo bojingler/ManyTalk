@@ -599,7 +599,7 @@ pub struct RuntimeOptions {
     /// a region of its own that no collection copies or traces, its slots that refer out of it
     /// roots of every collection (G.3). Without it `MANYTALK_GC_FROZEN_CODE`, then
     /// [`DEFAULT_GC_FROZEN_CODE`], off until slice WS-FC4 ([`RuntimeOptions::gc_frozen_code`];
-    /// `HeapConfig::frozen`). On Windows accepted with no effect until slice WS-FC2.
+    /// `HeapConfig::frozen`). On every platform since slice WS-FC2 (Windows' arm).
     pub gc_frozen_code: Option<bool>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
@@ -698,7 +698,7 @@ impl RuntimeOptions {
         };
         // ADR-033 stage C (G.1, H.3; slice WS-FC1): the session's load forms the frozen code
         // region where `--gc-frozen-code on` (or `MANYTALK_GC_FROZEN_CODE=on`) asks — off by
-        // default until slice WS-FC4 —; on Windows the setting has no effect until slice WS-FC2.
+        // default until slice WS-FC4 —; on Windows too since slice WS-FC2.
         let config = mt_heap::HeapConfig {
             frozen: self.gc_frozen_code(),
             ..config

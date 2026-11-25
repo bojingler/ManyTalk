@@ -3034,8 +3034,8 @@ pub fn heap_stats(
 /// frozen code region the session's load formed, a read-only record `{ setting. words. objects.
 /// outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords. lastReform
 /// }` — `#on` where the load formed it (`manytalk --gc-frozen-code on`, or
-/// `MANYTALK_GC_FROZEN_CODE=on`, on macOS and Linux) and `#off` otherwise (the option off, the
-/// default until slice WS-FC4, and every Windows build until slice WS-FC2); the region's words and
+/// `MANYTALK_GC_FROZEN_CODE=on`; on Windows since slice WS-FC2) and `#off` otherwise (the option
+/// off, the default until slice WS-FC4); the region's words and
 /// objects as they stand (G.1's selection at the load, changed by each re-form since slice WS-FC3);
 /// the outward list's slots, the region's slots that refer out of it, which every collection
 /// visits as roots (G.3); the milliseconds the region itself cost the load — the rule's walk and
@@ -3045,8 +3045,8 @@ pub fn heap_stats(
 /// many ran (`RuntimeDiagnostics collectCodeGarbage`, a ceiling's pressure), how many a trigger
 /// asked for and B.2's test declined, the words they reclaimed and folded in all, and the last
 /// one's read-only `{ pauseMillis. markMillis. selectMillis. slideMillis. foldMillis. copyMillis }`
-/// (Floats, all 0.0 before the first). Under `#off` every count 0 and `formMillis` 0.0; on Windows
-/// `loadMillis` 0.0 too until slice WS-FC2. Counts only, never an address. Diagnostics: runs
+/// (Floats, all 0.0 before the first). Under `#off` every count 0 and `formMillis` 0.0. Counts
+/// only, never an address. Diagnostics: runs
 /// inside a transaction unrolled back.
 pub fn frozen_code_stats(
     interp: &mut Interpreter,

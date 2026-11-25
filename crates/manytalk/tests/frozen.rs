@@ -6,9 +6,7 @@
 //! both settings (the review's M1); a heap with a region does not save (G.5). Under the measuring
 //! build `frozen-knobs` the report and the floor's alternative read; under the test build
 //! `frozen-verify` the region verifier passes a run under GC stress, and each seeded defect of G.8
-//! is caught by the verifier that names it. Windows compiles the region off until slice WS-FC2.
-
-#![cfg(not(windows))]
+//! is caught by the verifier that names it. On every platform since slice WS-FC2 (Windows' arm).
 
 mod common;
 

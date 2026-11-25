@@ -531,7 +531,12 @@ Every option and environment variable below is listed with its value, default an
   methods reclaimed, the installed ones folded in; `gc-log`'s `reform=1` gives its phases); under
   `frozen-knobs` `MANYTALK_FROZEN_REFORM=<n>` re-forms every n-th collection, so that GC stress
   meets re-forms, and `frozen-verify` adds the re-form's seven seeded defects, checks its mark at
-  several threads against one and its slide against a layout oracle.
+  several threads against one and its slide against a layout oracle. On Windows since slice WS-FC2
+  (ADR-024 B.6): a reservation of its own committed as the load and each re-form fill it, counted
+  once in the commit charge; its tests run there (`frozen_tests`, `reform_tests`, the arm's own
+  `on_the_reservation_arm_the_region_is_committed_as_it_fills_and_charged_once`), and clippy for
+  the Windows targets lints the region's builds on the reservation's arm at the default features
+  alone (`--all-features` takes the measuring arm `zeroed-semispaces`).
 - **The heap rule** (ADR-032 E, F item 3; slice WS-R1P.3; `mt_heap::rule`). A session's heap
   places each collection as a budget B above the copy's top: from the full collections' allocation
   rate and every collection's pause per live word, the budget that keeps pauses at 2.5 % of the

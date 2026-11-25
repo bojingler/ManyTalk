@@ -542,8 +542,10 @@ engine plan's rows RZ and RC).*
   would thaw it, is M10's. `RuntimeDiagnostics frozenCode` reads the region (`{ setting. words.
   objects. outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords.
   lastReform }`: the region's own cost at the load, the whole load's time, the re-forms);
-  `collections`, `heap` and `compactions` count the semispaces alone. Windows compiles the region
-  off until slice WS-FC2 (Windows' reservation arm): the option is accepted there with no effect.
+  `collections`, `heap` and `compactions` count the semispaces alone. On Windows since slice WS-FC2
+  the region is a reservation of its own on the reservation arm, committed up to its words as the
+  load and each re-form's fold fill it and given back above a re-form's new top, its commit counted
+  once in the heap's commit charge under the ceiling (ADR-024 B.6, ADR-034 C.6; D124, D125).
   The measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`; the floor's
   alternative read on the semispace's own L retired by D138) and re-forms every n-th collection for
   the checks (`MANYTALK_FROZEN_REFORM`), the test build `frozen-verify` its verifier (a write guard in

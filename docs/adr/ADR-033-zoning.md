@@ -3330,7 +3330,7 @@ both x86-64 machines. The plan follows the decisions; the fold-in is designed in
 |---|---|---|---|
 | The region's code | behind the measuring feature `frozen`, never on Windows | in the shipped build, formed at the load where the option asks | WS-FC1 |
 | The default and its option | `MANYTALK_FROZEN=0` keeps one space in the `frozen` build | `--gc-frozen-code on` or `off`, `MANYTALK_GC_FROZEN_CODE`, on every command that loads an image; on by default (D136) | WS-FC1; the default switched on by WS-FC4 |
-| Windows | compiled off | the region on the reservation arm and under `--zeroed-semispaces` | WS-FC2 |
+| Windows | compiled off | the region on the reservation arm and under `--zeroed-semispaces` | WS-FC2 (done 2026-11-25; its notes) |
 | The re-form | priced (G.7), its upper bound read by WS-Z5r | built with its triggers, reclaiming dead objects and folding surviving new code in (D136; H.9) | WS-FC3 |
 | The verifiers | the test build `frozen-verify`, run by hand; the serial oracles assert that the heap has no region (WS-Z5's departure 1) | gates in `scripts/check.sh` and the release gate; the copy's oracle and the layout oracle taught the region | WS-FC4 |
 | `RuntimeDiagnostics` | the semispace alone (G.2); the region in `MANYTALK_FROZEN_REPORT` | a read-only record of the region; the re-form's counts in it | WS-FC1; WS-FC3 |
@@ -3368,7 +3368,7 @@ both x86-64 machines. The plan follows the decisions; the fold-in is designed in
 | Slice | What | Size | After | Machines |
 |---|---|---|---|---|
 | WS-FC1 | The region in the shipped build: the feature `frozen` retired, its paths compiled on macOS and Linux and chosen at the load by `HeapConfig::frozen`; `--gc-frozen-code on` or `off` and `MANYTALK_GC_FROZEN_CODE` on `run`, `test`, `serve`, `verify` and `mcp` (`build` forms no region, G.1), off until WS-FC4 switches the default on (D136); `MANYTALK_FROZEN=0` retired; `RuntimeDiagnostics`' record of the region (its setting, objects, words and outward slots) with its row in `corpus/PRIMITIVES.md` and the class comment; the save's assertion a refusal returned; H.2's knobs behind a measuring feature; G.4's rule for future writers (a trusted writer refuses tags 0 and 1 outside the lowering) in `docs/architecture.md` and `docs/development.md`; `docs/cli.md`, the CHANGELOG, rustdoc; the suite under both settings and `scripts/check.sh` | M | D136 | Release machine |
-| WS-FC2 | Windows' arm (ADR-024 B.6, WS-RC3's arm): the region from a reservation beyond its load's words (H.9), committed as the load fills it and as each re-form adds to it, counted once in the commit charge under the ceiling (D124, D125); under `--zeroed-semispaces` the semispaces stay half the ceiling and the region's words lie above it, stated in `docs/cli.md` as D126 states the side tables'; the count-up's scratch heap's stride; `not(windows)` removed; clippy on both Windows targets; run there: the suite under both executors at both settings, the heap and region verifiers under GC stress at 63 workers and under `--gc-compact always`, the seeded defects, C.4's determinism at the machine's counts | S to M | WS-FC1 | Written on the release machine; run on the administrator's Windows machine, about two hours, told a day ahead |
+| WS-FC2 | **Done 2026-11-25** (its notes below). Windows' arm (ADR-024 B.6, WS-RC3's arm): the region from a reservation beyond its load's words (H.9), committed as the load fills it and as each re-form adds to it, counted once in the commit charge under the ceiling (D124, D125); under `--zeroed-semispaces` the semispaces stay half the ceiling and the region's words lie above it, stated in `docs/cli.md` as D126 states the side tables'; the count-up's scratch heap's stride; `not(windows)` removed; clippy on both Windows targets; run there: the suite under both executors at both settings, the heap and region verifiers under GC stress at 63 workers and under `--gc-compact always`, the seeded defects, C.4's determinism at the machine's counts | S to M | WS-FC1 | Written on the release machine; run on the administrator's Windows machine, about two hours, told a day ahead |
 | WS-FC3 | The re-form (G.7; D136), reclaiming the region's dead objects and folding surviving new code in (H.9): in one stop a full mark from the roots, the region traced as any object and the outward list no root; the fold-in's selection, G.1's rule run from the installed methods over the marked semispace; the region's marked objects slid down by ADR-034's summary and slide over its range, every reference into it mapped (the semispace's slots, the roots, the region's own); the selection copied above the slid top behind forwarding headers; then the semispace's copy, its `fwd` mapping region references through the slide and following the folded objects' headers; the outward list, the region's `IdTable` entries and the heap rule's floor remade, the pages above the new top given back. Its triggers, one set for both halves: the build and a save (free), `RuntimeDiagnostics collectCodeGarbage`, and under a ceiling where the region's garbage would make the heap compact or report out of memory (ADR-034 B.2's test, the garbage counted). The region's reservation to its bound (H.9); the region verifier's snapshot taken again after each re-form; seeded defects for both halves (H.9); GC stress with re-forms under the suite, which installs methods as it runs, and C.4's determinism with them; its rows in one hold (H.9's cost); the review before it merges | M to L | WS-FC1 | Release machine, one hold |
 | WS-FC4 | The verifiers as gates (G.8; D.4): `frozen-verify` in `scripts/check.sh`'s verifying binary beside `barrier-verify` and `heap-verify`, its three runs under GC stress (the reference executor, 15 workers, `--gc-compact always`) with the region formed and one leg at `off`, `cargo test --features frozen-verify` (the seeded defects) in the quiet tail; the copy's oracle (`Copier`, `copier-oracle`; ADR-032 A.2) and the layout oracle (`MANYTALK_SLIDE_ORACLE`) taught the region — the address test, the outward list as roots — so that the release gate's step 1d (the aligned comparisons and C.4's determinism, copying and compacting) runs the default that ships, its runs at `off` beside; `tools/gc_checks.py`; then the default switched on (D136), once WS-FC2 has merged | S to M | WS-FC1; WS-FC2 for the switch | Release machine |
 | WS-FC5 | The heap rule's budgets at 15 workers, a bounded look (D75, in D131's form, about two hours): where rung 10's extra MiB come from at 512 MiB and 1 GiB at 15 workers (its setup or its loop), and the 1 GiB setup's 550 MiB and +10.5 % footprint under the reference executor, all read as B* on the semispace's own pauses (G.2); whether one change — the region's words in B*'s pause term, as they are in the floor — gives back the base's budgets and keeps rung 11's gain; a fix it proposes decided separately (D136) | S | WS-FC1 | Release machine, one hold of at most 60 minutes and untimed counts |
@@ -4509,3 +4509,133 @@ machine (builds and tests only); from 12:09. ADR-032's note of the slice has its
   MiB) and the trade, a live set that grows after the request paying its first touch in its next
   full pause (about 5 ms per 100 MiB on the release machine, 18 to 21 on x86-64). H.5's second
   effect says that WS-P12.2 reads one such cell on x86-64.
+
+## Implementation notes of slice WS-FC2 (ADR-033 H.3; ADR-024 B.6; D124 to D126, D136; 2026-11-25)
+
+On branch `ws-fc2` from main 36b353d3, written on the release machine and run on the
+administrator's Windows machine (x86-64, 64 cores, 128 logical processors; untimed, beside other
+slices' builds) from 21:38 to 22:34 on 2026-11-25, its work directory removed after: H.3's
+WS-FC2 row, Windows' arm of the frozen code region, then WS-FC4's last commit, the default
+switched on (H.4), cherry-picked as this branch's last.
+
+**What was built.**
+
+- *The region compiled on Windows.* Every `not(windows)` that compiled the region out is gone —
+  `mt-heap` (the region's module and its re-form, the four spaces `locate` masks, the address test
+  in the copy, the compaction, the key states, the weak and symbol passes and the oracles, the
+  outward list's visit, the floor's and the bounds' region words, the record, the verifier and its
+  seeded defects, the tests `frozen_tests` and `reform_tests`), `manytalk`'s report lines and
+  `tests/frozen.rs` —, each with its Windows alternative (`SPACES` 2, `FrozenCode::default`, a
+  region-less load and copy). `mt_heap::FROZEN` is true in every build. The count-up's scratch
+  heap lies four strides up on Windows too.
+- *The region on the reservation arm* (ADR-024 B.6's amendment). `Space::region` makes the
+  region's space: off the arm the fresh mapping it was (D130); on it a reservation of
+  `frozen::region::reservation_words` — four times the load's selected words, at least 64 MiB —
+  of which the load's words alone are committed (the carve's step stopped at the region's top) and
+  then written. A re-form commits the words its fold adds before it writes them
+  (`Space::commit_region`); a commit the system refuses folds nothing, the selection counted as cut
+  and left in the semispace behind outward slots, so that a fold never fails a re-form (H.9); the
+  re-form's carve of the new top stops there too, and the pages above a re-form's new top are given
+  back by the decommit, as before off the arm by `madvise`.
+- *The commit charge counts the region once* (D124, D125; ADR-034 C.6's amendment):
+  `SharedHeap::region_committed_words` joins the side tables' words in both checks' `side`, which
+  neither cuts, and in the pause's peak and its charge after the cuts (`GcStats`'
+  `peak_charge_words`, `last_charge_words`).
+- *Under `--zeroed-semispaces`* the semispaces stay half the ceiling each, and the region, a
+  reservation committed as it fills whatever that option says, lies above the ceiling's commit,
+  about 13 MiB, as D126's side tables do: `docs/cli.md` says so beside D126's statement.
+- *The region's own code on the arm.* `Space::load`, `store`, `index` and `shape_at` compile on
+  the reservation's arm (they were the tests' there): the region's rule, its re-form, the outward
+  list's visit and the verifiers read the region and the semispace inside a stop or at the load
+  through the committed prefix, an acquire load an access; the mutator's operations index a
+  view's borrow as before (ADR-027 B.1 (ii)). `Space::view` answers the space itself off the arm,
+  so that a caller borrows a view on every arm alike.
+- *Clippy on both Windows targets*: at the default features and with `--all-features` (check.sh's
+  pair, the latter taking the measuring arm `zeroed-semispaces`), and by hand with the region's
+  measuring and test builds on the reservation arm (`frozen-knobs`, `frozen-verify`,
+  `frozen-census` with `frozen-verify`, the verifying binary's three, `copier-oracle` with `gc-log`
+  and `frozen-knobs`, `placement`); rustdoc `-D warnings` for Windows.
+- *FC4's n3*: the compaction's address tests, `cfg(not(windows))` in `compact.rs`, compile and run
+  on Windows; `frozen_tests` (the oracles against the parallel copy and the compaction with the
+  region) and `reform_tests` run there, with one test of the arm's own (below).
+
+**Departures.**
+
+1. *`Space::load`, `store`, `index` and `shape_at` on the arm in every build* (above), where the
+   brief left the means open: the region's code is the collector's, inside a stop or at the load,
+   and threading views through G.1's rule and the re-form would have changed every function of
+   them on macOS and Linux too.
+2. *A fold whose commit is refused folds nothing*, rather than the part that fits the commit:
+   the system's refusal is its commit limit, and H.9's cut is counted either way.
+3. *The fold's commit falls after the copy's commit ahead was capped* (`fit_copy_commit` runs
+   before the re-form): inside a re-form's stop the charge may pass the ceiling's room by the
+   words folded — the region's growth, which the semispace's copy no longer carries —, and the
+   rule step after it holds it within the ceiling again.
+4. *ADR-032 A.1's assertion lets one build off*: the measuring build `placement` on the
+   reservation's arm, four spaces of 64 bytes, puts `active` at 256; it runs on x86-64 alone,
+   where no immediate offset bounds a load, and Windows' ARM64 build is compiled, never run. The
+   shipped arm's four spaces of 56 bytes put it at 224.
+
+**The checks** (untimed: outcomes and counts; D137, targeted). The kernel image of the branch's
+corpus (8 972 methods, 10 115 blocks), its region 2 038 557 words (15.55 MiB), 193 328 objects
+and 22 384 outward slots on both machines.
+
+*On the administrator's Windows machine* (the work directory a fresh clone of a bundle of the
+branch, everything built there; first on the arm's commits, then again with the switch):
+
+| Check | Result |
+|---|---|
+| The image suite, the default build, the reference executor and the parallel one (63 workers), `--gc-frozen-code on` and `off` | 2 084 tests, 1 954 passed, 0 failed, 130 skipped in each of the four; the first run at `off` under the reference executor had one error, `HttpServerTest>>testListenerActorServesUntilStopped` ("cannot listen on 127.0.0.1 port 8799": the two reference suites ran side by side, and the test listens on a fixed port), and passed alone |
+| `mt-heap`'s and `mt-platform`'s tests | the unit tests 240 passed (the arm's new test among them, `frozen_tests` and `reform_tests` running on Windows for the first time) after the fix of `the_switch_makes_both_semispaces_zeroed_allocations` (Findings); every integration test binary and `mt-platform`'s passed |
+| `manytalk`'s `--test frozen` and `--test heap_limit` | 8 and 11 passed, at the default `off` and again at `on` (the switch) |
+| The seeded defects and the region verifier, `cargo test -p manytalk --test frozen --features manytalk/frozen-verify` | 15 passed (397 s): G.8's seeded defects and the re-form's, each caught by its verifier, the region verifier and GC stress with re-forms under both executors and `always` among them |
+| `RuntimeDiagnostics frozenCode` after a requested collection: at `on` and `off`, under `--zeroed-semispaces --heap-limit 512M` at both, and under `--heap-limit 64M` at `on` | `#on` with the counts above in each `on` run, `#off 0 0 0 0.0` at `off`; the region's own cost 12.9 to 15.5 ms of a 22.8 to 27.5 ms load (data, not a measurement) |
+| The verifying binary (`barrier-verify`, `heap-verify`, `frozen-verify`) under `MANYTALK_GC_STRESS=10000`, `--gc-frozen-code on`: 63 workers; 63 workers under `--gc-compact always` | 1 954 passed, 0 failed, 130 skipped each (140 and 143 s); barrier-verify 2 180 and 2 168 intervals, no store bypassing the site; the region checked after 2 167 and 2 161 collections, no store into it, every outward slot listed |
+| The same, the reference executor | first run: the process aborted (Git Bash's exit 127, the abort's status) at barrier-verify's report "the interval after collection 1588 overflowed and is not verified: worker 0's log lost 167 743 records past its 1 048 576", in `McpEndpointTest`, the verifiers silent before it (Findings); run again: 1 954 passed, 0 failed, 130 skipped (145 s), 2 349 intervals, the largest log 940 917 records, the region checked after 2 336 collections |
+| The leg at `off`: 63 workers under `--gc-compact always`; and the reference executor at `off` | 63 workers: 1 953 passed, 1 failed (`McpEndpointTest>>testABrowserTabsCancelReachesTheWorkspacesSession`, "schedule #mcpTabCancelHeld incomplete", without the region; Findings), 130 skipped, barrier-verify 2 169 intervals clean, the region verifier "nothing checked"; run again 1 954 passed, 0 failed, and `McpEndpointTest` alone three times 91 of 91 each; the reference executor at `off` 1 954 passed, the largest log 1 014 334 records |
+| WS-FC3's re-forms under the verifying binary (`MANYTALK_FROZEN_REFORM=5`, GC stress, `on`): the reference executor, 63 workers, 63 workers under `--gc-compact always` | 1 954 passed, 0 failed, 130 skipped each (157, 169 and 168 s); verifiers clean (the reference leg: 2 321 intervals, the region checked after 2 314 collections, 12 505 region Symbols at the last check, the folded tests' code among them) |
+| The fixpoint with re-forms (`verify corpus <image> --fixpoint --gc-frozen-code on`, `MANYTALK_FROZEN_REFORM=5`), the oracle build with `frozen-knobs` | 8 972 methods, 10 115 blocks, 0 differences (129 s); under the verifying binary the load's interval overflowed barrier-verify's log at once (the fixpoint is no check of that binary's) |
+| C.4's determinism at the machine's count (`tools/gc_checks.py determinism`, the gate's interleaving rows, seeds 1..300, the oracle build with `gc-log` and `frozen-knobs`, `--threads 63`): under the rule at `on` and at `off`, under `--gc-compact always` at `on`, and at `on` with a re-form every fifth collection (`MANYTALK_FROZEN_REFORM=5`) | passed each: 300 ran, repeated at one copy thread, alike at 63 threads and under the count-up (and to the copy under `always`); 13 973 collections and 18 900 checkpoint traces at one thread each time; the re-form leg's records 10 800 re-forms of 55 892; at `on` the copies at 63 threads took 29 to 34 threads (the heap's live words smaller by the region's), at `off` 61 to 63 |
+| The image suite once more at the default (the switch: nothing stated), the reference executor, then the parallel one | 1 954 passed, 0 failed, 130 skipped each (91 and 98 s, 63 workers) |
+
+*On the release machine* (the switch's checks with the default on, nothing stated):
+
+| Check | Result |
+|---|---|
+| The image suite, reference executor and parallel (15 workers) | 2 084 tests, 1 954 passed, 0 failed, 130 skipped each |
+| The fixpoint (`verify corpus <image> --fixpoint`) | 8 972 methods, 10 115 blocks, 0 differences |
+| C.4's determinism (`tools/gc_checks.py determinism`, the gate's interleaving rows, seeds 1..300, `MANYTALK_GC_STRESS=1000`, 15 threads, the oracle build) | passed: 300 ran, repeated at one copy thread, alike at 15 threads and under the count-up; 13 973 collections and 18 900 checkpoint traces at one thread each time |
+| The release gate's dry run (`scripts/release-gate.sh --dry-run`) | exit 0: 64 steps listed over 1 000 seeds, nothing run; every aligned comparison and determinism part at `on` and at `off` as WS-FC4 wrote them |
+| `mt-heap`'s and `mt-platform`'s tests; `manytalk`'s binary tests, `--test frozen`, `--test heap_limit` | pass (220 unit tests, every integration binary; 133; 8; 11) |
+| Lints and documents | clippy `-D warnings`: macOS over `mt-heap`, `manytalk` and `mt-interp` at the default and the region's builds (`frozen-knobs`, `frozen-verify`, `frozen-census` with `frozen-verify`, the verifying binary's three, `gc-log` with `frozen-verify`, `placement`); both Windows targets over the workspace at the default and `--all-features` and over the region's builds on the reservation arm; rustdoc `-D warnings` on macOS and Windows; `tools/docs_check.py`, `tools/cli_doc_check.py` (70 options, 40 variables, 0 missing, 0 stale), the tools' tests (588, 3 skipped) |
+
+**Findings.**
+
+- *A Windows test read every space as a semispace*: ADR-027 B.2's test
+  `the_switch_makes_both_semispaces_zeroed_allocations` iterated `SharedHeap`'s spaces, twice,
+  which hold the region's and the fourth since the region compiles there; it reads the two
+  semispaces now. No other code iterates them on the arm
+  (the count-up's huge-page advice over its scratch heap's four spaces gives nothing there).
+- *barrier-verify's log at its cap under the reference executor* (the verifying binary's
+  reference leg, GC stress 10 000): the largest interval's records read 940 917, 943 245 (the
+  release machine) and 1 014 334 (`off`) of the per-worker log's 1 048 576, so the cap is within 3
+  to 10 % on this tree's suite; on the administrator's Windows machine one interval at `on`, after
+  collection 1588 in `McpEndpointTest`, held 1 216 319, and the binary's abort form ended the run
+  at barrier-verify's own report — an overflowed interval is a failure there —, Git Bash reading
+  the abort's status as 127. The same binary at `on` again passed. The interval's stores follow a
+  test's progress against the clock (the MCP tests poll), which differ from run to run and from
+  machine to machine; the region adds no store and is outside barrier-verify's snapshot. A
+  verifier's capacity, not the region's, handed on: the release gate's step 7 and check.sh's quiet
+  tail run that leg (`--workers 15` and the reference executor) and may meet it.
+- *A schedule test at `off`*: `McpEndpointTest>>testABrowserTabsCancelReachesTheWorkspacesSession`
+  failed once under the verifying binary at 63 workers, `--gc-compact always` and `off` ("schedule
+  #mcpTabCancelHeld incomplete": a schedule the test expects to run whole under GC stress); every
+  other run of it passed — the whole leg again, and the class alone three times under the same
+  settings —: a schedule's race under GC stress, without the region.
+- *The suite's web test listens on a fixed port*: two reference-executor suites side by side on
+  one machine collide on 8799 (above); a test's port, not the region's.
+- *The region's size on this tree's image* is 15.55 MiB, where H.5 and WS-FC1 read 13.15 to 13.18
+  MiB on the images of their day (about 1 000 methods fewer): the documents give "about 16 MiB".
+- *The commit charge with the region* is WS-P12.2's reading (H.3), under the default ceiling and
+  `--zeroed-semispaces`; this slice read the record and the arm's unit test, not the process's
+  private bytes.

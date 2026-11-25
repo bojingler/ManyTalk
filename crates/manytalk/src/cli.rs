@@ -173,8 +173,7 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
   --gc-frozen-code <on|off> lay the image's code out at the load in a region of its own that no
                             collection copies or traces — its methods and blocks, their literals,
                             the Symbols and the completed values (ADR-033 G.1; the same commands
-                            and `mcp`; not `build`); default MANYTALK_GC_FROZEN_CODE, else off; on
-                            Windows accepted with no effect for now
+                            and `mcp`; not `build`); default MANYTALK_GC_FROZEN_CODE, else off
 "
 );
 
@@ -291,7 +290,7 @@ Options:
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): off (the default) or on; default
-                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
+                             MANYTALK_GC_FROZEN_CODE
 ";
 
 /// Help of `manytalk run`.
@@ -330,7 +329,7 @@ Options:
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): off (the default) or on; default
-                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
+                             MANYTALK_GC_FROZEN_CODE
 ";
 
 /// Help of `manytalk test`.
@@ -388,7 +387,7 @@ Options:
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): off (the default) or on; default
-                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
+                             MANYTALK_GC_FROZEN_CODE
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -500,7 +499,7 @@ Options:
                              always (ADR-034 B.1); default MANYTALK_GC_COMPACT
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): off (the default) or on; default
-                             MANYTALK_GC_FROZEN_CODE; on Windows no effect for now
+                             MANYTALK_GC_FROZEN_CODE
 "
         )
     };
@@ -927,7 +926,7 @@ fn parse_runtime_flag(
         }
         // ADR-033 stage C, H.3 (slice WS-FC1): whether the load forms the frozen code region,
         // handed to the image's load (`RuntimeOptions::heap_config`); `MANYTALK_GC_FROZEN_CODE`
-        // when it is absent. Accepted on Windows, where it has no effect until slice WS-FC2.
+        // when it is absent. On every platform since slice WS-FC2 (Windows' arm).
         "--gc-frozen-code" => {
             runtime.gc_frozen_code = Some(crate::session::parse_gc_frozen_code(&value(
                 args,
@@ -3241,7 +3240,7 @@ mod tests {
     /// `verify --fixpoint` and `mcp`, before the command and after it, carried into the session's
     /// heap as `HeapConfig::frozen`, off without it (the default until slice WS-FC4, H.4); another
     /// word, a missing value and `build`, which forms no region (G.1, G.5), are usage errors. On
-    /// Windows the option is accepted alike and has no effect (the heap compiles no region).
+    /// Windows alike since slice WS-FC2.
     #[test]
     fn the_gc_frozen_code_setting_is_parsed_for_run_test_serve_verify_and_mcp() {
         let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {

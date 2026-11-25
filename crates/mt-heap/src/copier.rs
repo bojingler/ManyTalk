@@ -227,7 +227,6 @@ impl Copier<'_> {
         // ADR-033 stage C (G.2; slice WS-FC4, H.3): a reference into the frozen region, which no
         // collection copies, is left as it is — the address test, as the parallel copy's —, and
         // mapped through the region's slide in a re-form's copy (G.7).
-        #[cfg(not(windows))]
         if crate::space::in_region_range(self.from.base, w.raw()) {
             return self.region_map.map_or(w, |m| m.map(w));
         }
@@ -486,7 +485,6 @@ impl Copier<'_> {
                             }
                             // ADR-033 stage C (G.3; slice WS-FC4): a referent in the frozen
                             // region is always reached; the weak pass keeps it.
-                            #[cfg(not(windows))]
                             if crate::space::in_region_range(self.from.base, w.raw()) {
                                 continue;
                             }
@@ -634,15 +632,11 @@ impl SharedHeap {
             std::mem::take(&mut *self.spare_ids.lock().unwrap_or_else(|e| e.into_inner()));
         new_ids.clear_for(old_ids.len());
         // ADR-033 G.7 (the batch review's M1): a re-form's map, held for this copy alone.
-        #[cfg(not(windows))]
         let region_map = crate::lock(&self.region_state().map);
         let mut cp = Copier {
             from,
             to,
-            #[cfg(not(windows))]
             region_map: region_map.as_ref(),
-            #[cfg(windows)]
-            region_map: None,
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             to_space,
             has_attempts: from_chunks
@@ -701,7 +695,6 @@ impl SharedHeap {
         // ADR-033 stage C (G.3; slice WS-FC4, H.3): the frozen region's outward list, the
         // remembered set's place, forwarded and stored back into the region — after the class
         // table, as the parallel copy visits it, and counted with the roots.
-        #[cfg(not(windows))]
         self.trace_outward(Visit::Copy, &mut |o| {
             visited += 1;
             *o = cp.fwd(*o);

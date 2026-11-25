@@ -335,3 +335,74 @@ fn under_a_ceiling_a_re_form_runs_where_the_estimate_covers_the_shortfall() {
         "a ceiling where the estimate keeps the trigger from marking"
     );
 }
+
+/// ADR-024 B.6 as amended by slice WS-FC2 (Windows' reservation arm; ADR-033 H.9, D124, D125):
+/// the region is a reservation beyond its load's words — [`reservation_words`] of them — committed
+/// up to those words alone, its carve's step stopped there; it is counted once in the commit
+/// charge, which a heap under a ceiling keeps within it after every collection and records with
+/// the region (`last_charge_words`); a re-form that reclaims gives the pages above its new top
+/// back, and the commit a fold asks for above the top is granted.
+///
+/// [`reservation_words`]: crate::frozen::region::reservation_words
+#[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+#[test]
+fn on_the_reservation_arm_the_region_is_committed_as_it_fills_and_charged_once() {
+    const PAGE: usize = 4096 / 8;
+    let bytes = image(METHODS);
+    let (free, _) = load(&bytes, config(1)).unwrap();
+    let image_words = free.used_words() + free.frozen_code().words;
+    drop(free);
+    let ceiling = 4 * image_words + (16 << 20) / 8;
+    let (mut heap, mut roots) = load(
+        &bytes,
+        HeapConfig {
+            copy_threads: 1,
+            copy_threads_at_live_words: usize::MAX,
+            ..HeapConfig::with_ceiling(ceiling)
+        },
+    )
+    .unwrap();
+    let words = heap.frozen_code().words;
+    let region = heap.shared.region_space();
+    assert!(words > METHODS, "{words}");
+    assert_eq!(
+        region.max_words(),
+        crate::frozen::region::reservation_words(words),
+        "reserved beyond the load's words"
+    );
+    assert_eq!(region.top(), words);
+    assert_eq!(
+        region.committed_words(),
+        words,
+        "committed up to the load's words alone"
+    );
+    assert_eq!(heap.shared.region_committed_words(), words);
+    for round in 0..4 {
+        heap.collect(&mut [&mut roots]);
+        let st = heap.stats();
+        let charge = heap.shared.charge_words();
+        assert!(charge <= ceiling, "round {round}: {charge}: {st:?}");
+        assert!(charge >= words, "round {round}: the region in the charge");
+        assert_eq!(st.last_charge_words as usize, charge, "round {round}");
+        assert_eq!(heap.shared.region_committed_words(), words, "round {round}");
+    }
+    drop_methods(&mut heap, &roots, 0..METHODS / 2);
+    heap.collect_code_garbage(&mut [&mut roots]);
+    let after = heap.frozen_code();
+    assert_eq!(after.reforms.count, 1, "{after:?}");
+    assert!(after.words < words, "{after:?}");
+    let region = heap.shared.region_space();
+    let committed = region.committed_words();
+    assert!(
+        committed >= after.words && committed <= after.words.next_multiple_of(PAGE),
+        "the pages above the new top given back: {committed} for {} words",
+        after.words
+    );
+    let st = heap.stats();
+    assert_eq!(st.last_charge_words as usize, heap.shared.charge_words());
+    // The fold's commit above the top: granted up to the reservation, the top unchanged.
+    assert!(region.commit_region(after.words + 4 * PAGE));
+    assert_eq!(region.committed_words(), after.words + 4 * PAGE);
+    assert_eq!(region.top(), after.words);
+    heap.collect(&mut [&mut roots]);
+}

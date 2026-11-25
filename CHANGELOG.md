@@ -388,8 +388,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   --fixpoint` and `mcp` has the session's load lay the image's code — its methods and blocks,
   their literals, the Symbols and the completed values, about 13 MiB of the kernel image's 13.9 —
   out in a region no collection copies or traces. **Off by default for now**: slice WS-FC4
-  switches it on once Windows' arm is built (D136, H.4); on Windows the option is accepted and
-  has no effect until slice WS-FC2. `RuntimeDiagnostics frozenCode` answers `{ setting. words.
+  switches it on once Windows' arm is built (D136, H.4); on Windows since slice WS-FC2 (below).
+  `RuntimeDiagnostics frozenCode` answers `{ setting. words.
   objects. outwardSlots. formMillis. loadMillis }`, what the region cost the load and what the
   whole load took (primitive `frozenCodeStats`). A heap with the region does
   not save: `ImageError::FrozenRegion` names G.5 where the prototype asserted. The prototype's
@@ -418,6 +418,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   of H.9's cut. The serial oracle `Copier` maps the region's references after a re-form as the
   parallel copy does. The region is reserved beyond its load's words, four times them and at least
   64 MiB of address space.
+- The frozen code region on Windows (ADR-033 H.3; ADR-024 B.6, ADR-034 C.6 as amended; D124, D125,
+  D126, D136; slice WS-FC2), where `--gc-frozen-code` had no effect: the load forms the region and
+  a re-form re-forms it as on macOS and Linux. On the reservation arm the region is a reservation
+  of its own beyond its load's words, committed up to them alone (about 16 MiB of the kernel
+  image's 64 MiB reservation) and by each re-form's fold as it adds to them, the pages above a
+  re-form's new top given back; a fold whose commit the system refuses folds nothing, counted as
+  cut. The heap's commit charge counts the region once, beside the compaction's side tables and
+  never cut, so that `--heap-limit` holds the semispaces, the tables and the region together.
+  Under `--zeroed-semispaces` the semispaces stay half the ceiling and the region's words lie above
+  it, as the side tables' do (D126). The count-up's scratch heap lies four strides up there too.
 - The frozen code region's verifiers as gates (ADR-033 G.8, D.4, H.3; slice WS-FC4):
   `scripts/check.sh`'s verifying binary (`target/barrier-verify`) adds `frozen-verify` to
   `barrier-verify` and `heap-verify`, and its quiet-tail runs under `MANYTALK_GC_STRESS=10000` form

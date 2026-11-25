@@ -232,8 +232,8 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up; changeable while the session runs ([at run time](#the-copy-threads)) | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
-| `--gc-frozen-code on\|off` | `on` or `off` | `off` (until slice WS-FC4) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)); on Windows accepted with no effect until slice WS-FC2 | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
-| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once, and the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
+| `--gc-frozen-code on\|off` | `on` or `off` | `off` (until slice WS-FC4) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
+| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
 
@@ -359,7 +359,10 @@ review, m4). The compaction's side tables are zeroed allocations under it
 too, about 22.5 MiB at its 2 GiB ceiling, committed whole at the first compaction and freed when
 given back (ADR-034 C.4; slice WS-RC3): **once the heap has compacted they are committed above
 the ceiling**, about 1.1 % of it, since the semispaces stay exactly half the ceiling each (the
-administrator's decision D126, "Keep half, document it").
+administrator's decision D126, "Keep half, document it"). **So are the frozen code region's
+words** (ADR-033 H.5; slice WS-FC2), with the region formed (`--gc-frozen-code on`): the region is
+a reservation of its own, committed as the load and each re-form fill it — about 16 MiB for the
+kernel image —, above the semispaces' halves of the ceiling, as the side tables are.
 
 ### The copy threads
 
@@ -565,8 +568,11 @@ counted, and the collection runs as it would have. The region is reserved beyond
 would pass it folds what fits. No option and no variable of the shipped binary: the measuring
 build `frozen-knobs`' `MANYTALK_FROZEN_REFORM=<n>` re-forms every n-th collection for the checks.
 **A session's heap with the region does not save**: `mt_heap::ImageError::FrozenRegion` names
-G.5 (only `build` saves, from a heap no load gave a region). On Windows the option is accepted and
-changes nothing until slice WS-FC2 builds the region there; `frozenCode` answers `#off`.
+G.5 (only `build` saves, from a heap no load gave a region). **On Windows** (since slice WS-FC2;
+ADR-024 B.6 as amended) the region is a reservation of its own, committed up to its words as the
+load and each re-form's fold fill it — about 16 MiB for the kernel image — and given back above a
+re-form's new top; the heap's commit charge counts it once, so that `--heap-limit` holds the
+semispaces, the compaction's side tables and the region together (D124, D125).
 
 ## 3. Each command's own options
 
