@@ -156,8 +156,9 @@ Behavior class >> methodsHoldingBindingsNamed: aSymbol [
 	bindingAt: answers, the name's bound binding or one a removal left its value (§28.6.6) —, as a
 	flat Array of behavior, selector, binding triples (the methodsHoldingBindingsNamed primitive;
 	slice WS-K43's review). The walk copies no method dictionary and no frame, and sees every
-	dictionary in one published version. A retired version's methods are among them; the tools
-	leave those out."
+	dictionary in one published version. A retired version's methods are among them, which the
+	tools leave out; a class no path of the image reaches — an abandoned definition's, one not
+	bound yet, unlinked from its superclass — is never answered (slice WS-K43's re-check, n5)."
 	<primitive: #methodsHoldingBindingsNamed>
 	^ InvalidArgument signal: 'methodsHoldingBindingsNamed: takes a Symbol'
 ]

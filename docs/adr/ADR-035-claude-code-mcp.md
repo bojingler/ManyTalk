@@ -6569,16 +6569,21 @@ before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
   `instanceSide`, `package`, `category`, `comment` and `superclass`. Test: `ToolSessionTest >>
   testAClassSideOverrideOfItsOwnStateMisleadsNoTool`, the review's probes over eight overrides,
   without a project and under one.
-- **The known limit, a follow-up.** `superclass` and the rest of the reflective protocol a tool
-  sends a class — `withAllSuperclasses` and `allInstanceVariableNames` (which send `superclass`
-  to the class), `subclasses`, `methodDictionary`, `includesSelector:`, `compiledMethodAt:`,
+- **The known limit, a follow-up** (stated exactly since the re-check's n6). The tools read a
+  class's name, class, kind, sides, package, category and comment without a message to it; *every
+  other message the tools send a class* is still sent to it, so a class-side override of any of
+  them can mislead the tools as `name` did. Two examples the re-check confirmed: a class-side
+  `isValueClass ^ true` makes `define_class` answer `refused` while the class is bound and
+  `describe_class` then raise; a class-side `addSelector:withMethod:` makes `save_method` report
+  success while nothing is installed and no file is written. Others: `superclass` — which the
+  header the tools render, the classifier's comparison and the in-image compiler's chains take
+  —, `withAllSuperclasses` and `allInstanceVariableNames` (which send `superclass` to the class),
+  `subclasses`, `methodDictionary`, `includesSelector:`, `compiledMethodAt:`, `removeSelector:`,
   `instanceVariableNames`, `classVariableNames`, `classSideDeclarations`, `instanceShape`,
-  `protocolOf:` — are still sent to the class, so a class-side override of one of them misleads
-  the tools as `name` did; `superclass` most, which the header the tools render, the classifier's
-  comparison and the in-image compiler's chains take. Fixing it means a reader per selector or a
+  `protocolOf:`. Fixing it means a reader per selector or a
   reflective mirror of the class's slots for the whole protocol, through the compiler and
   Behavior's own chain walks: a slice of its own. Until then a definition or a save of a
-  class-side `superclass` warns that the tools may follow it.
+  class-side `superclass` warns that the tools may follow it; the others warn of nothing.
 - **n1, the walk.** The primitive `methodsHoldingBindingsNamed` (`Behavior class >>
   methodsHoldingBindingsNamed: aSymbol`) walks the class table's method dictionaries and literal
   frames, nested blocks included, and answers the methods holding a global binding of a key as
@@ -6602,6 +6607,15 @@ before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
   does (the inspector told a metaclass an identity object), and the sweep's tidying had dropped
   the parentheses of `(Behavior isClass: bound)` before a keyword message on the next line in
   PackageManager's refusal of a bound name; both fixed in a commit of their own.
+- **The re-check's n5** (11:1x). `methodsHoldingBindingsNamed` walked the whole class table and
+  so handed an evaluation the class an abandoned definition leaves there — neither bound nor
+  linked, `Smalltalk classNamed:` nil —, which the evaluation could then instantiate and run;
+  likewise, plausibly, a class another writer is still defining. The primitive itself now skips a
+  behavior whose class is not linked (the root, or held by its superclass's SUBCLASSES:
+  `classBind` links and binds in one publication, and neither a removal nor a new version
+  unlinks, so linked is what the image's paths reach), asked once a method of it matched. Test:
+  `ToolSessionTest >> testAnAbandonedDefinitionIsNeverAnsweredByTheReferencesWalk`, the
+  reviewer's probe, under both executors.
 - **Checks after the fixes** (targeted, the Mac): Mcp-Server, Web-Tools, Web-Server and
   Kernel-Tests under both executors (1397 tests: 1380 passed, 17 skipped, each); the image suite
   on a fresh image (2071 tests: 1941 passed, 130 skipped); `tests/mcp.rs` (18) and

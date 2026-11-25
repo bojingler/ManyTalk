@@ -2064,9 +2064,10 @@ pub fn class_table_includes(
 /// frame, or a nested block's, holds a global binding of the key `aSymbol` — an `Array` of
 /// [`global_binding::SLOT_COUNT`] slots tagged [`Tag::IMMUTABLE`], what `Smalltalk bindingAt:`
 /// answers, bound or left by a removal —, as a flat `Array` of `behavior, selector, binding`
-/// triples. The walk allocates nothing, so no safepoint comes in it and no publication completes
-/// meanwhile: every method dictionary is read in one published version, as
-/// `behaviorMethodDictionary`'s snapshot is. It answers what the tools' references walk found in
+/// triples. A behavior whose class is not linked ([`is_linked_class`]: an abandoned definition's, a
+/// definition's not bound yet) is never answered. The walk allocates nothing, so no safepoint comes
+/// in it and no publication completes meanwhile: every method dictionary is read in one published
+/// version, as `behaviorMethodDictionary`'s snapshot is. It answers what the tools' references walk found in
 /// Smalltalk over a copy of every method dictionary and literal frame, without the copies.
 pub fn methods_holding_bindings_named(
     interp: &mut Interpreter,
@@ -2096,9 +2097,19 @@ pub fn methods_holding_bindings_named(
             let selectors = rt_slot(heap, md, method_dictionary::SELECTORS)?;
             let methods = rt_slot(heap, md, method_dictionary::METHODS)?;
             let size = rt_int(heap, md, method_dictionary::SIZE)? as usize;
+            let mut linked = None;
             for j in 0..size {
                 let method = rt_slot(heap, methods, j)?;
                 if let Some(binding) = binding_named_in(interp, heap, method, key, 0)? {
+                    // Asked once a method matched: a behavior no path of the image reaches is
+                    // never answered (the re-check of slice WS-K43, n5).
+                    let reached = match linked {
+                        Some(reached) => reached,
+                        None => *linked.insert(is_linked_class(interp, heap, behavior)?),
+                    };
+                    if !reached {
+                        break;
+                    }
                     let selector = rt_slot(heap, selectors, j)?;
                     interp.scratch.extend([behavior, selector, binding]);
                 }
@@ -2123,6 +2134,31 @@ pub fn methods_holding_bindings_named(
     }
     interp.scratch.truncate(mark);
     ret(result)
+}
+
+/// Whether the class a recorded behavior is a side of — itself, or a metaclass's sole instance —
+/// is linked: the root, without a superclass, or a class its superclass's SUBCLASSES hold (the
+/// re-check of slice WS-K43, n5). `classBind` links a class and binds its name in one publication,
+/// and neither a removal nor a new version unlinks the old class, so a linked class is one the
+/// image's paths reach (`Smalltalk allClasses`, the tools' `linkedClasses`); the class an abandoned
+/// definition left in the class table, or one a definition has not bound yet, is not, and
+/// [`methods_holding_bindings_named`] hands out neither.
+fn is_linked_class(interp: &Interpreter, heap: &Heap, behavior: Oop) -> Result<bool, VmError> {
+    let this_class = rt_slot(heap, behavior, class_object::THIS_CLASS)?;
+    let class = if this_class.is_reference() && this_class != interp.nil {
+        this_class
+    } else {
+        behavior
+    };
+    let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
+    if !superclass.is_reference() || superclass == interp.nil {
+        return Ok(true);
+    }
+    let subclasses = rt_slot(heap, superclass, class_object::SUBCLASSES)?;
+    if !subclasses.is_reference() || subclasses == interp.nil {
+        return Ok(false);
+    }
+    Ok((0..heap.len(subclasses)).any(|k| heap.slot(subclasses, k) == class))
 }
 
 /// The global binding of the key `key` the literal frame of `code` — a `CompiledMethod` or a

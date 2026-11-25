@@ -606,8 +606,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `classOf:`, `packageOf:` and kin; the primitives `behaviorPackageOf`, `behaviorCategoryOf` and
   `behaviorCommentOf`). Saving or defining a class-side override of one of them, or of
   `superclass`, warns; what the application does with its own answers is its business (decision
-  D6: never refused). A class-side `superclass`, and the rest of the reflective protocol, the tools
-  still send: a known limit, for a later slice.
+  D6: never refused). Every other message the tools send a class they still send to it — a known
+  limit, for a later slice: a class-side `isValueClass ^ true`, say, makes `define_class` answer
+  `refused`, and a class-side `addSelector:withMethod:` makes `save_method` report a save that
+  installed and wrote nothing.
 - `class_references` finds the code still bound to a removed class (slice WS-K43; ADR-021 C.6,
   §28.6.2, §28.6.6). A method compiled before `remove_class` keeps the removed class's binding,
   and a class defined again under the name has a binding of its own, so such methods kept

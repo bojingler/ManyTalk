@@ -662,8 +662,9 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
   the tools, the change records, the journal and the files go by the defined name (`Behavior
   nameOf:`), and saving or defining such a method warns so. The same holds for `class`, `isClass`,
   `isMeta`, `instanceSide`, `package`, `category` and `comment`, which the tools read from the
-  class's own state; a class-side `superclass` they may still follow (a known limit), and the reply
-  warns of it too.
+  class's own state. Every other message the tools send a class is still sent to it (a known
+  limit): a class-side `superclass`, which the reply warns of, `isValueClass` or
+  `addSelector:withMethod:` can mislead them.
 - **Files edited on disk** while the image runs — by hand, a checkout, Claude Code's own edit of a
   Tonel file or its `/rewind` — are not taken into the image (F.4), but noticed: a call whose
   target's file changed is refused `filesChanged`, and the image is rebuilt from the files by a

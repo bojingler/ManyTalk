@@ -3566,6 +3566,29 @@ ToolSessionTest >> testAnswersTheMethodsBoundToARetiredVersionApart [
 ]
 
 { #category : #'tests - menus' }
+ToolSessionTest >> testAnAbandonedDefinitionIsNeverAnsweredByTheReferencesWalk [
+	"The re-check of slice WS-K43 (its n5; ADR-021 C.3, C.8): a definition whose class-side initialize stores an identity object is abandoned — refused with BoundaryViolation's sentence, its class left in the class table unbound and unlinked, Smalltalk classNamed: nil —, and its method that names ToolSessionEditFixture is answered neither by Behavior methodsHoldingBindingsNamed: nor by code.references, so that no tool hands that class to an evaluation to instantiate. The reviewer's probe, made a test."
+	| session package name var refusal var found var result |
+	session := ToolSession on: connection.
+	package := self freshName: 'K43AbPkg'.
+	name := self freshName: 'K43Abandoned'.
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of ToolSessionTest.').
+	[ refusal := PackageManager
+		apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #classVars : [ ''Table'' ], #category : ''' , package , ''' }' comment: nil newVersion: false methods: { { #class. 'initialize Table := OrderedCollection new'. #init }. { #instance. 'k43Probe ^ ToolSessionEditFixture'. #x } })
+		ifRefused: [ :each | each ].
+	self assert: #refused equals: refusal tag.
+	self assert: (refusal text includesSubstring: 'shareable').
+	self deny: (Smalltalk includesKey: name).
+	self assert: (Smalltalk classNamed: name) isNil.
+	found := Behavior methodsHoldingBindingsNamed: #ToolSessionEditFixture.
+	self assert: ((1 to: found size by: 3) select: [ :index | (Behavior nameOf: (Behavior instanceSideOf: (found at: index))) == name ]) isEmpty.
+	self deny: ((1 to: found size by: 3) select: [ :index | (found at: index + 1) == #k43Probe ]) notEmpty.
+	result := (self ask: session op: 'code.references' args: (self args: { 'name'. 'ToolSessionEditFixture'. 'limit'. ToolSession methodListLimitMaximum })) at: 'result'.
+	self assert: (((result at: 'methods') , (result at: 'retired' ifAbsent: [ #() ])) select: [ :row | (row at: 'class') = name asString ]) isEmpty ]
+		ensure: [ PackageManager apply: (PackageRemoval name: package) ifRefused: [ :each | nil ] ]
+]
+
+{ #category : #'tests - menus' }
 ToolSessionTest >> testRemovesAProtocolWithItsMethodsOrNothing [
 	"code.removeProtocol { class, side, protocol, selectors? } (slice WS-E10.1): under --sources-dir — a SourcesWriter over RecordingFiles — every method filed under the protocol removed through the code.removeMethod path, the reply { protocol, removed, epoch, written, warnings } naming the class's file once and the file the class's own again; the other protocols kept. Refused before any removal, every method kept: stale { selectors } when the confirmed methods are not the protocol's; refused for the class side's protocol that holds the generated initializeDeclaredBindings (properties initializeDeclaredBindings) and for a retired version (retired); inside a transaction (TransactionEffectError); notFound for a protocol without a method; badRequest for a missing protocol or mistyped selectors."
 	| files path session doomed var result var refusal initialization package name replies |
