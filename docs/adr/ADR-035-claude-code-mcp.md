@@ -6246,6 +6246,13 @@ before effect. Begun 2026-11-25 08:14 on main 31ed66a5; these notes 08:54.
   does (the inspector told a metaclass an identity object), and the sweep's tidying had dropped
   the parentheses of `(Behavior isClass: bound)` before a keyword message on the next line in
   PackageManager's refusal of a bound name; both fixed in a commit of their own.
+- **Checks after the fixes** (targeted, the Mac): Mcp-Server, Web-Tools, Web-Server and
+  Kernel-Tests under both executors (1397 tests: 1380 passed, 17 skipped, each); the image suite
+  on a fresh image (2071 tests: 1941 passed, 130 skipped); `tests/mcp.rs` (18) and
+  `tests/journal.rs` (8); the primitive table's, the contract's and mt-tx's registry tests;
+  clippy for mt-interp, mt-tx and manytalk's targets, rustdoc for mt-interp and mt-tx; `lint
+  corpus`; `web/embed.py --check`; the browser legs `--edit` and `--menus`; `test_browser_check`;
+  `docs_check.py`, `cli_doc_check.py` and `plugin_check`.
 
 **Checks** (targeted, the Mac), before the review: Mcp-Server, Web-Tools, Web-Server and
 Kernel-Tests under both executors (1396 tests: 1379 passed, 17 skipped, each); the image suite once
