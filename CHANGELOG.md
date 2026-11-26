@@ -144,9 +144,11 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
 - The readings, numbers only, in `crates/mt-conformance/benches/RESULTS.md` (nothing of them
   ships): the frozen code region's prototype read in holds on the release machine beside zoning's
   stages I and T (ADR-033 D.4, D.5, "Outcome"), the re-form's and the budget look's holds (WS-FC3,
-  WS-FC5), the slide's chains with shadow slides on the x86-64 machines (WS-RC6), and
-  [WS-P12.2's readings on x86-64: to be filled from its sections]. The measuring builds
-  `frozen-knobs`, `frozen-verify` and `frozen-census` never ship.
+  WS-FC5), the slide's chains with shadow slides on the x86-64 machines (WS-RC6), and stage C on
+  both x86-64 machines at both settings (WS-P12.2: the counted samples under the reference
+  executor and at the machine's workers, the re-form's rows, rung 10 at equal copy threads, the
+  Windows commit charge with the region, the guard rows and the `serve` soak). The measuring
+  builds `frozen-knobs`, `frozen-verify` and `frozen-census` never ship.
 - The design records since 0.5.0: ADR-033's amendments "Stage C, the frozen code region" and
   "Stage C's build" (D133, D135, D136), with zoning's outcome (stages I and T not built, for now);
   ADR-035's sections J, recovery, and K, Claude Code beside the browser and other writers, with
@@ -286,6 +288,21 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   copy threads, its share of the time higher where the extra collection falls (3.10 to 3.13 %
   against 1.94 to 1.96 % at 1 GiB and 8 threads, 2.32 to 2.44 % against 2.15 % at 512 MiB and 15).
   `--gc-frozen-code off` is the way back for such a workload.
+- **The region on the x86-64 machines** (slice WS-P12.2; ADR-033's notes): on the administrator's
+  Linux machine (127 workers) and Windows machine (63), as on the release machine, every program
+  of rung 11 copies about 5 to 19 % of the MiB it copies at `off` and spends a smaller share of its
+  time in pauses; a re-form takes about as long as a requested compaction of the whole heap. Three
+  effects there:
+  - D138's extra collection at x86-64's thread counts: on the Windows machine rung 10's churn over
+    512 MiB at 16 copy threads collects once or twice more in its loop at `on` (about 1 GiB more
+    copied, each pause shorter, its share 1.57 % against 1.19).
+  - On the Linux machine the same churn's longest pause passes 50 ms at `on` where `off` stays
+    below, in runs whose count-up chose 8 copy threads: 51.23 against 49.18 ms under the
+    reference executor, both at 8 threads, and 53.15 against 47.17 at 127 workers, `off` at 16 and
+    32 threads; at 16 threads both stay below, `on` lower (39.61 against 47.67 ms).
+  - On the Windows machine under the reference executor at `on` the churn over 512 MiB and 1 GiB
+    commits 0.9 to 2.1 GiB more than at `off` that it never touches, the working set unchanged;
+    the charge stays within the ceiling (D124).
 - **What the region keeps or leaves to a re-form** (ADR-033 G.6, H.5; D138 (2)): new code is
   folded in only at a re-form — `collectCodeGarbage`, a ceiling's pressure, or the next build —, so
   a session that installs code and never meets one copies that code at every collection, as
