@@ -6955,6 +6955,11 @@ listed (39 ms a call, then 120).
   `%016.3f` under `LC_ALL=C`, since a locale whose decimal separator is a comma printed "invalid
   number" there on Windows.
 
+Checks (the Mac): Mcp-Server, Web-Tools, Web-Server, Kernel-Tests and Kernel-Compiler-Tests under
+both executors (1606 tests: 1589 passed, 17 skipped, each); the image suite under both executors
+(2111 tests: 1981 passed, 130 skipped); `tools/tests/test_release_gate.py` (22) and
+`test_quickstart_check.py` (19, one skipped); `docs_check.py`.
+
 ## Implementation notes of slice WS-MV6 (2026-11-25)
 
 The audit of WS-MV3b's second review (its eleven groups), D143's follow-up list, WS-MV7's point 5
