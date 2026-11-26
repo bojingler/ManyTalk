@@ -44935,11 +44935,11 @@ its floor read and recorded but never refusing, each command's settle guard wait
 reading below 5 % and then going on, the driver running each command once (the benches still
 repeating their own marked runs, as 0.5.0's commands do). The load, sampled every 10 s: the whole
 machine's CPU, the slice's own benches included, at the holds' medians 8.68 to 14.73 % (user + sys,
-a reading every 10 s, 1636 readings, 1.8 to 93.2 %; 1556 of them, 95 %, at 5 % or more), of it the
+a reading every 10 s, 1661 readings, 1.8 to 93.2 %; 1580 of them, 95 %, at 5 % or more), of it the
 other processes' — every process not the slice's, by `ps` — at the holds' medians 2.17 to 8.64 % of
 the machine (0.1 to 38.2 %); the other processes most often among the six busiest: WindowServer
-(1450), com.apple.WebKit.WebContent (1079), Safari (1035), com.apple.WebKit.Networking (795), Little
-Snitch Agent (695), iStat Menus Menubar (292), powermetrics (274) — the administrator's session's,
+(1497), com.apple.WebKit.WebContent (1091), Safari (1046), com.apple.WebKit.Networking (807), Little
+Snitch Agent (710), iStat Menus Menubar (311), powermetrics (289) — the administrator's session's,
 macOS's own and other sessions', none of them touched. **Every row below was measured under that
 load**, 0.5.0's beside it at quiet holds; a row beyond 0.5.0's spread is named "measured under load"
 and not explained away (D75).
@@ -45073,6 +45073,7 @@ most often among the six busiest (the count of readings that named them):
 | H4 | 316 | 11.17 (3.9–57.6) | 312 (99 %) | 7.60 (0.5–24.8) | WindowServer (304), com.apple.WebKit.WebContent (274), Safari (264), com.apple.WebKit.Networking (213), Little Snitch Agent (116) |
 | H5 | 352 | 14.73 (3.8–55.0) | 347 (99 %) | 8.64 (0.1–38.2) | WindowServer (332), com.apple.WebKit.WebContent (268), Safari (256), com.apple.WebKit.Networking (157), Little Snitch Agent (134) |
 | G1 | 217 | 8.68 (2.7–38.6) | 191 (88 %) | 2.17 (0.5–31.8) | WindowServer (214), Little Snitch Agent (143), iStat Menus Menubar (74), manytalk (68), powermetrics (63) |
+| the gate's rerun (WB) | 25 | 12.17 (3.8–20.5) | 24 (96 %) | 2.85 (0.8–29.5) | WindowServer (47), iStat Menus Menubar (19), spotlightknowledged.updater (17), Little Snitch Agent (15), powermetrics (15) |
 
 6 holds, 274.7 minutes of the lock, the longest 59.1. Every command of every hold exited 0. The
 driver ran each of the 64 commands once (D150); 48 of them were marked, a section or the run read at
@@ -45173,11 +45174,11 @@ criterion binding L0's `measured` cell (the doits' medians of 5 at an environmen
 | the same doits at 1 280; 2 560 bytes | 5.62× (5.01×); 5.60× (5.51×) | 6.08× (6.17×); 6.03× (5.94×) | 5.03× (4.96×); 4.92× (4.87×) |
 | `family_costs --runs 3 --only scaling --warm`, the scaling table's cold row, medians of 3; inline / operation | 5.53× (5.43×): 891 / 161 ms (864 / 159) | 5.89× (6.03×): 878 / 149 ms (880 / 146) | 5.01× (5.61×): 901 / 180 ms (852 / 152) |
 | warm: `scaling --warm`'s operations 2 and 3; the warm doits, medians of 5 | 6.01× (5.79×); the doits' 5.94× (5.82×) | 6.15× (6.20×); the doits' 6.15× (6.31×) | 5.95× (5.86×); the doits' 5.85× (5.81×) |
-| `tools/baseline_check.py --with-benches`: the gate's command, `family_costs --runs 3 --only scaling --brackets off` in the worktree's own release build (L0), medians of 3 | 5.54× (the other two 9.85×, 8.71×; CPU 1.6 % at the bench's start; the lock 07:29 to 07:33) | 5.90× (the other two 9.49×, 9.16×; CPU 1.8 % at the bench's start; the lock 23:13 to 23:17) | first, before this section was inserted: 4.90× (the other two 10.45×, 8.95×; CPU 3.1 % at the bench's start; the lock 15:24 to 15:28); then the rerun not run yet |
+| `tools/baseline_check.py --with-benches`: the gate's command, `family_costs --runs 3 --only scaling --brackets off` in the worktree's own release build (L0), medians of 3 | 5.54× (the other two 9.85×, 8.71×; CPU 1.6 % at the bench's start; the lock 07:29 to 07:33) | 5.90× (the other two 9.49×, 9.16×; CPU 1.8 % at the bench's start; the lock 23:13 to 23:17) | first, before this section was inserted: 4.90× (the other two 10.45×, 8.95×; CPU 3.1 % at the bench's start; the lock 15:24 to 15:28); then 5.87× (the other two 10.58×, 8.72×; CPU 4.5 % at the bench's start; the lock 15:34 to 15:39) |
 | when | 2026-11-16: the doits 04:20, the scaling 05:27 (L0) and 05:14 (L1) | 2026-11-20: the doits 18:19, the scaling 19:23 (L0) and 19:11 (L1) | 2026-11-26: the doits 10:45, the scaling 11:45 (L0) and 11:31 (L1) |
 
 **The spread**: this run's cold readings at L0 and its rerun of the gate's command read D38's row at
-4.90× to 5.81× (5 readings), at L1 4.87× to 5.73×; 0.5.0's run read it at 5.89× to 6.12× at L0 (5
+4.90× to 5.87× (6 readings), at L1 4.87× to 5.73×; 0.5.0's run read it at 5.89× to 6.12× at L0 (5
 readings) and 0.4.0's two runs (d8c09b63 and 2db0c934) at 5.24× to 5.62× (10). The `measured` cell,
 which `tools/baseline_check.py` checks, reads 5.81× in this run, 6.12× on 0.5.0's candidate and
 5.27× on 0.4.0's.
@@ -46033,12 +46034,12 @@ by the same code, and against "Rows beyond 0.5.0's range" above:
 
 1. **The load (D150)**: every row of this section was measured under the release machine's working
    load, the whole machine's CPU, the slice's own benches included, at the holds' medians 8.68 to
-   14.73 % (user + sys, a reading every 10 s, 1636 readings, 1.8 to 93.2 %; 1556 of them, 95 %, at
+   14.73 % (user + sys, a reading every 10 s, 1661 readings, 1.8 to 93.2 %; 1580 of them, 95 %, at
    5 % or more), of it the other processes' — every process not the slice's, by `ps` — at the holds'
    medians 2.17 to 8.64 % of the machine (0.1 to 38.2 %), where 0.5.0's holds started from 60 s
    below 5 % and read floors of 2.71 to 3.86 %; the processes most often among the busiest:
-   WindowServer (1450), com.apple.WebKit.WebContent (1079), Safari (1035),
-   com.apple.WebKit.Networking (795), Little Snitch Agent (695). A row that moved may have moved
+   WindowServer (1497), com.apple.WebKit.WebContent (1091), Safari (1046),
+   com.apple.WebKit.Networking (807), Little Snitch Agent (710). A row that moved may have moved
    with the load; none is explained away by it (D75).
 2. **The code: 0.6.0's**, at two layouts ("The builds"); the version's bump re-lays out the one-unit
    build (ADR-027's finding P5.5-1), so no row here is compared on identical code, and L1's seed
@@ -46093,7 +46094,13 @@ Without `--with-benches`: "the §34.4 baseline is present, measured on this tree
 — d3c22e8e an ancestor of `HEAD` with nothing measured changed since, the release machine, the nine
 categories, the recorded checks 10.35×, 8.73× and 5.81× with the warm 10.60×, 8.65× and 5.95× and
 the reshuffle 10.08×, 8.67× and 5.73× beside them, reported and never checked. With
-`--with-benches`: PENDING.
+`--with-benches`, on the release machine after the holds, under the lock: the same verdict, the
+gate's rerun of `family_costs --runs 3 --only scaling` reading 10.58×, 8.72×, 5.87×, each passing.
+Both under D150's load, one reading below 5 % before each bench as the tool requires: that run (the
+lock 15:34 to 15:39, 4.5 % before the bench) was the second; the first (15:24 to 15:28) ran before
+this section had been inserted, so that its section check read 0.5.0's section and said
+"re-measure", while its bench, this tree's, read 10.45×, 8.95× and **4.90×**, the third under its 5×
+(3.1 % before the bench): every reading published, none retried until it passed (D75).
 
 ## ManyTalk 0.6: restricted's and broad's idle rows on the release candidate (d3c22e8e)
 
@@ -46110,7 +46117,10 @@ of 5, the flag off, `restricted` and `broad` alternating run by run. **As for 0.
 over five placements**, L0, L1 and `-C metadata=placement-2`, `-3` and `-4` (L1's flags otherwise),
 WS-P9.3's departure from "both layouts" that the integrator approved for 0.4.0 and WS-P11 kept for
 0.5.0, so that it compares with D76's reading and 0.5.0's, the median of five placements; L0 and L1
-are rows of the same table.
+are rows of the same table. **Measured under the release machine's working load** by the
+administrator's decision D150, as the section above states (Hold G1's load in its table "The load in
+each hold"), 0.5.0's rows at quiet holds: a row that moved is named as measured under load, not
+explained away (D75).
 
 | row | the candidate (d3c22e8e) | 0.5.0's candidate (d8f129a0) |
 |---|---|---|
