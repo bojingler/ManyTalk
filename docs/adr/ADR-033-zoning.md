@@ -4892,3 +4892,124 @@ them machine-specific.
 | The aligned comparison of the suite (`tools/gc_checks.py aligned --program suite`, the gate's exclusions with `McpHttpTest`), counts 1, 4, 8, 15, at `on` and `off` | passed both: the oracle repeats all 1 176 collections, every count equal to it over all 1 176; 1 688 passed, 0 failed, 130 skipped in each run |
 | `tests/heap_limit.rs` | 12 passed, the new test among them (at `on` it read 1 048 576 before the fix) |
 | `mt-heap`'s unit tests; clippy `-D warnings` for `mt-heap` and `manytalk` on macOS and both Windows targets; the tools' tests (`test_release_gate.py` reads the dry run's 20M, `test_gc_checks.py` the eight exclusions); `bash -n` and the gate's dry run; `tools/docs_check.py`, `tools/cli_doc_check.py` | pass |
+
+## Implementation notes of slice WS-FCH (ADR-033 H.3; D136, D148; 2026-11-25 and 26)
+
+The release that carries stage C, ManyTalk 0.6.0, a minor version, with main's MCP commands as a
+preview (D136, question 4). The administrator, 2026-11-25 21:22: "please pack everything then
+ready into 0.6.0" (D148): stage C with Windows' arm and the default on (WS-FC2), the slices of
+batch L, WS-MC4 and WS-MV9 reviewed by the cut, the x86 readings taken (WS-P12.2, read before
+WS-P12.1 since the window ended first); the branch TESSERA not in it.
+
+**The cut** (branch `ws-fch` from main 36b353d3, then batch L merged, pushed as main e4f05b34 once
+`scripts/check.sh` passed on it, 00:14 to 00:58):
+
+- *The version 0.6.0* wherever 0.5.0's cut set it: the workspace version and the lock file's 18
+  members; `StagedConformance`'s record and its tests, the statement of ManyTalk 0.6
+  (`docs/conformance.md`, `tools/spec_matrix.py`'s heading, the README's and getting-started's
+  anchors); the tests that pin the version line and the archive names; the release gate's step 8
+  and its test; `docs/cli.md`'s help line; and, new since 0.5.0, the plugin's manifests at the
+  workspace's version (`tools/plugin_check.py`'s rule) with the evals' mocks. The image format,
+  the bytecode and the runtime layout stay 0.5.0's (1, 2 and 10; H.8's ADR-005 line).
+- *`CHANGELOG.md`'s `[0.6.0]`*, in `[0.5.0]`'s structure with a Security section, under an empty
+  `[Unreleased]`, its date the placeholder `2026-11-XX` until the tag: stage C's story (the region
+  on by default, the re-form, Windows' arm, the checks as gates), the MCP commands as a preview,
+  the browser beside several writers, H.5's known effects and the preview's limits (D143's
+  mistake guard, D149's residue), 0.5.0's limits re-read (the slide's chain bounded by D132, the
+  scripted checkpoint's bypass fixed by WS-K28); the fixes of code 0.5.0 never shipped left out.
+- *The documents*: README (a status row for stage C, the paragraph under the table, What is
+  different, the quickstart's sentence, the archives; the 0.4 row's archive names, which 0.5.0's
+  cut had renamed, put back), SECURITY (0.6.x alone, D45), CONTRIBUTING (the eighth release), the
+  roadmap (0.6.0 current, row 1 released), getting-started (a paragraph on the region in section
+  13), architecture, the engine plan, the guide (a preview); `docs/decisions.md` D146 to D149.
+
+**The release gate on e4f05b34 on the administrator's Windows machine** (`scripts/release-gate.sh
+--seeds 1000` without `--with-benches`, step 5 being data there; from the clone kept since
+WS-P10.2, the candidate fetched from an incremental bundle sent by scp, never the share's mount,
+the gate started detached through WMI under a limit that ended it before the window's 05:45;
+2026-11-26 01:30:23 to 04:29:42, 2 h 59 min, exit 1, at 63 workers and 47 test threads, rustc
+1.99.1 (58cf8f9c3 2026-10-13); the machine was ours alone, but the gate's own phases ran side by
+side, so its times are data, not measurements):
+
+- *Passed*: step 0 (five builds, 41 s each side by side; the image), the fixpoint (2), the
+  statement in its six legs and the matrix (3), the browser legs (4, 192 s), the version (8), the
+  archive (9); and 39 of step 1d's 47 parts — the heap's tests at 1, 4, 8, 63 and 127 copy
+  threads (276 passed), the suite under both executors at each count (2 139 tests, 2 009 passed,
+  130 skipped), GC stress copying and compacting, every comparison of the fixpoint with the
+  oracle (3 974 collections, the oracle repeating itself), every determinism run under the heap
+  rule, copying and compacting and under both Level 0 forms, the four runs of the verifying binary
+  (the region verifier after every collection under `MANYTALK_GC_STRESS=10000`) and the
+  oversubscription soak (1 053 tests over seeds 1..100, 1 524 s). The stage-7 and stage-8
+  differential checks over the 400 workload runs found no disagreement.
+- *Failed, each with its cause, none fixed on the candidate*:
+  - step 5: no baseline of 0.6.0 (`baseline_check`: 233 files changed since 0.5.0's d8f129a0);
+    known, WS-P12.1 measures it on the tag's tree;
+  - step 6: the quickstart's `manytalk test` lines passed their 60 s limit (the suite of 2 139
+    tests, 45 and 47 s for 1 904 in 0.5.0's gate); slice WS-K44b made the override table's tests
+    cheaper and gave the two lines 300 s;
+  - step 1d's four aligned comparisons of the suite (copying, at `off`, compacting, compacting at
+    `off`): one count parted from the oracle at collection 1159 of 1180 by tens of words (127 copy
+    threads copying, 63 compacting), the oracle repeating itself — `Mcp-Server.McpHttpTest`'s
+    allocations follow wall time; WS-FC2b leaves the class out, as `McpEndpointTest` is;
+  - step 1d's four fixed-heap determinism legs: every run refused at its load, the kernel image of
+    17 MiB above `--heap-fixed 16M`; WS-FC2b sizes the fixed heap from the image (20M);
+  - steps 1, 1b and 1c, and their judges: each soak's one error,
+    `Kernel-Tests.SystemChangeNotifierTest>>testRecordsNameTheirPackageAndTheirWriter`, its budget
+    of 1 000 s spent at seed 426, 441 and 511: `testOnlyARecordOfTheNotifiersOwnIsTaken` notified
+    a forged `#packageDefined` under a fresh name every seed and `CodeRegistry` kept each name, so
+    that the package lookup walked a list growing by one a seed (2c287938, which notifies the
+    name's removal; the class's soak over 200 seeds 60.8 s before, 9.9 s after, on the release
+    machine). Alone over five seeds on the idle machine the test took 1.39 s under either
+    executor, too few seeds to show the growth;
+  - step 7: `tools/plugin_check.py`'s scratch check, the evals' scratch files ordered
+    case-insensitively by Windows; fixed on ws-fxd (d3c22e8e). Step 1d's summary file names had
+    logged `printf: … invalid number` under the machine's locale, as in 0.5.0's gate (WS-K44b: the
+    printf under `LC_ALL=C`).
+- *The archive*: `manytalk-0.6.0-windows-x86_64.zip` of e4f05b34, 13 818 986 bytes, SHA-256
+  `95e101a09cf24e01e3557f058c2627fe8acbf10baa0d7724ffc51d2cbcd4b0c2` (local, not published).
+
+**The rerun on ws-fx 2da7fc54 on the Windows machine** (04:36:54 to 04:56:59, rc 0; e4f05b34 with
+WS-K44b, WS-FC2b and WS-P12.2's documents; each step's command and limit as ws-fx's own `--dry-run`
+printed them there): step 0, step 8, step 6 (the test lines 114.1 and 120.9 s of 300; 2 111 tests),
+step 1d's four fixed-heap determinism legs at 20M (300 seeds each, alike at one thread, 63 threads
+and the count-up, and to the copy where compacting), its three aligned comparisons of the suite (the
+oracle repeating all 1 176 collections, every count equal to it) and step 9 with its smoke test all
+passed; the archive 13 828 157 bytes, SHA-256
+`f61972d1dffdc4f5a5db6bdfbccac5b000d7663c1a0565866ddef69f30fa6991`.
+
+**ws-fxd d3c22e8e on the Windows machine** (05:00 to 05:03, in a worktree beside the kept clone):
+`tools/plugin_check.py` with that tree's release binary, all ten checks passed (the scratch check
+included), `tools/tests/test_plugin_check.py` (33 tests, one skipped), the notifier test's probe
+(five seeds, 1.393 s under the reference executor, 1.396 s at 63 workers), step 8 and step 9 with
+its smoke test passed; the archive 13 828 964 bytes, SHA-256
+`6d7bc6293d98430d87783100792052cc40801e01f75e9261d67693ec00f42f18`. The stage soaks were not run
+again on ws-fx or ws-fxd (over two hours there).
+
+**The release gate on ws-fxd d3c22e8e on the release machine** (the tree proposed for the tag:
+ws-fx with the review's document fixes, 2c287938 and d3c22e8e; `scripts/release-gate.sh --seeds
+1000` without `--with-benches`, in a fresh worktree, `tmp/locks/QUIET-WANTED` held for its whole
+run and no other slice on the machine; Spotlight's indexing, the administrator's, left running;
+2026-11-26 05:04:34 to 07:31:50, 2 h 27 min, exit 1, at 15 workers and cargo's default test
+threads, rustc 1.99.1 (58cf8f9c3 2026-10-13)):
+
+- *Passed*: step 0; the stage-6 gate (runs 6 095 s; the soak's 1 053 tests over 1000 parallel
+  seeds on 15 workers, 923 passed and 130 skipped; 300 of the 311 rows passing, none failing),
+  the stage-7 gate (6 090 s; the differential check of 3 760 test outcomes, 65 traces and 400
+  workload runs, none disagreeing with the oracle; the soak under `--level0`, 971 passed and 82
+  skipped) and the stage-8 gate (6 188 s; 3 768 test outcomes, the trace check over 381 690
+  events; the soak under `--level0=broad`, 1 006 passed and 47 skipped), side by side; all 47 of
+  step 1d's parts at 1, 4, 8 and 15 copy threads, the fixed-heap legs at 20M and the four
+  aligned comparisons of the suite without McpHttpTest among them; the fixpoint (9 107 methods,
+  10 255 blocks, 0 differences); the statement in six legs and the matrix; the browser checks,
+  16 of 16 legs; the quickstart on a fresh clone (227 s; the test lines 96.5 and 103.3 s of 300
+  for 2 111 tests); `scripts/check.sh` (2 207 s, all gates); the version; the archive.
+- *Failed*: step 5 alone, `baseline_check`'s "re-measure" (known: WS-P12.1 measures 0.6.0's
+  baseline on this commit after the gate).
+- *The archive*: `manytalk-0.6.0-macos-arm64.tar.gz` of d3c22e8e, 13 236 016 bytes, SHA-256
+  `77846d6fbe0cb476d3d90e3131cbfdfb617e8df67d2577b3474e02f732156446`, its smoke test passed
+  (`--version`, `run --eval '3 + 4'` beside the executable and from an unrelated directory,
+  `verify`); with ws-fxd's Windows archive above, local, not published.
+
+No log that left a machine held a session token. Left on the Windows machine: the kept clone,
+clean at 2da7fc54, with the gate's output (1.9 GB) and the rerun's (563 MB); nothing running.
+This record's status at the acceptance is the administrator's (H.3).

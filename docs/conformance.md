@@ -4070,6 +4070,34 @@ endpoint records left `Abandoned` for good at 63 workers (slice WS-K11). No log 
 token. The tables are in ADR-022's "Verification at M8's close" and ADR-024's "Verification on the
 administrator's machine".
 
+**At 0.6.0's cut** (slice WS-FCH, 2026-11-26; the tree proposed for the tag, ws-fxd d3c22e8e).
+`scripts/release-gate.sh --seeds 1000`, without `--with-benches` since 0.6.0's §34.4 baseline is
+measured after the gate (slice WS-P12.1), passed every step on the release machine but step 5's
+"re-measure" in 2 h 27 min: the stage-6 gate (runs 6 095 s; the soak's 1 053 tests over 1000
+parallel seeds on 15 workers; 300 of the 311 rows passing, none failing), the stage-7 gate (6 090 s;
+the differential check of 3 760 test outcomes, 65 traces and 400 workload runs, none disagreeing
+with the oracle) and the stage-8 gate (6 188 s; 3 768 test outcomes, the trace check over 381 690
+events), side by side; all 47 parts of step 1d, the frozen code region's among them (ADR-033 G.8:
+every comparison with the oracle and every determinism test with the region formed and at `off`,
+the verifying binary's four runs); the fixpoint (9 107 methods, 10 255 blocks, 0 differences), the
+statement in its six legs and the matrix, the 16 browser legs, the quickstart on a fresh clone
+(227 s), `scripts/check.sh` (2 207 s), the version and the archive (13 236 016 bytes). The first
+gate, on e4f05b34 on the administrator's Windows machine (at 63 workers and 47 test threads, 2 h 59
+min, its times data), had failed beside step 5 on five findings, each fixed since on the release
+machine and none machine-specific but the last: the quickstart's test lines over 60 s (slice
+WS-K44b: cheaper table tests, 300 s), the aligned comparisons of the suite parting at one count
+(`Mcp-Server.McpHttpTest`'s wall-time allocations, left out by slice WS-FC2b), the fixed-heap
+determinism legs refused at the load (the 17 MiB image above 16M; WS-FC2b sizes the heap from the
+image, 20M), one test of the three stage soaks spending its budget
+(`SystemChangeNotifierTest>>testRecordsNameTheirPackageAndTheirWriter`, a registry another test
+grew by one name a seed; 2c287938) and on Windows alone `tools/plugin_check.py`'s scratch check
+(the files' order; d3c22e8e). On that machine the fix tree ws-fx (2da7fc54) passed steps 0, 8, 6,
+the four fixed-heap legs, the three aligned comparisons and 9, and ws-fxd passed the plugin's check
+and its tests, 8 and 9; the stage soaks were not run again there. The archives of d3c22e8e:
+`manytalk-0.6.0-macos-arm64.tar.gz` (SHA-256 `77846d6f…2156446`) and
+`manytalk-0.6.0-windows-x86_64.zip` (13 828 964 bytes, SHA-256 `6d7bc629…f42f18`). No log held a
+session token. The details are in ADR-033's "Implementation notes of slice WS-FCH".
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).
