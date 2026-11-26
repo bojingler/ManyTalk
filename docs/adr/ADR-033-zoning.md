@@ -4509,3 +4509,138 @@ machine (builds and tests only); from 12:09. ADR-032's note of the slice has its
   MiB) and the trade, a live set that grows after the request paying its first touch in its next
   full pause (about 5 ms per 100 MiB on the release machine, 18 to 21 on x86-64). H.5's second
   effect says that WS-P12.2 reads one such cell on x86-64.
+
+## Implementation notes of slice WS-P12.2 (ADR-033 H.3, H.5, H.9; D136, D138; 2026-11-25 and 26)
+
+H.3's WS-P12.2 row, the readings of stage C on the administrator's two x86-64 machines (D136,
+question 5), in the order of priority the slice's brief gave them: D.5's counted samples at the
+machine's default workers and under the reference executor at both settings; on Windows the commit
+charge with the region (D124 to D126); the re-form's rows with and without new code (H.9); rung
+10's budgets at the machine's count (WS-FC5's question; D138 (1)); G.3's guard rows at two
+layouts. The administrator, 2026-11-25 21:22: "Windows and Linux are now available for you
+exclusively until Thursday 6 am." RESULTS.md's section "The frozen code region on x86-64" holds
+every row; these notes state what was read and what it says, D.5's form, no pass mark (D100).
+
+**A departure from H.4's order.** H.4 has WS-P12.1 (the release machine's readings of the
+candidate) before this slice. The release machine stayed busy that night with other slices' builds,
+and the x86-64 machines were the slice's only until 06:00, so WS-P12.2 read first and WS-P12.1
+follows on the release machine. Where these notes compare with the release machine they compare
+with WS-Z5r's and WS-FC5's readings, not with WS-P12.1's, which do not exist yet.
+
+**What ran.** Binaries from `git archive`s on each machine, L0, SHA-256 in RESULTS.md: on the Linux
+machine main 36b353d3 (the region in the shipped build, its default `off` there), on the Windows
+machine WS-FC2's branch at 3edb561e (Windows' arm b00ba24a, then WS-FC4's default switched on); the
+shipped binary, `gc-log` and `gc-log,frozen-knobs`, one image (a84d89c2…, the same on both
+machines), the bench `gc_costs` of this slice's commit c9c5015a, whose one change is measuring code:
+a condition key of grids G10 and G11 takes `:on` or `:off`, run under `--gc-frozen-code`, so that
+every row compares the two settings of one binary and names its setting whatever the default. The
+two trees differ outside `cfg(windows)` code in the default and in WS-FC2's shared lines (the
+region compiled on every target, `Space::view`, the region's committed words in the commit checks,
+zero off the arm), which WS-FC2's notes state change nothing off the arm. 0.5.0 was built on both
+machines and no row uses it: no row read here compares with a release. The holds ran under WS-P10.2's
+driver and D55's 1 %: the work directory's lock, 60 s of quiet readings, a floor of ten, a settle
+guard and a reading after each run, at most 60 minutes, a run read at 1 % or more marked and repeated
+once (none was), and on the Windows machine the Mac's `tmp/locks/WINDOWS-HOLD` while each hold ran.
+
+*The holds.* The Linux machine: k10 (rung 10) 21:40 to 22:01, k11 (rung 11 but F, its five timed
+rounds) 22:02 to 22:58, k11log (k11's `gc-log` runs) 22:59 to 23:30, k11f (F) 23:31 to 23:54,
+reform 23:55 to 00:15, countup 00:16 to 00:24, then G.3's guard rows (guards1 to guards3) and the
+`serve` soak (GUARD_SOAK_TIMES); every floor's median 0.00 %, every reading below 0.2 %. The Windows
+machine, the slice's for quiet holds from 23:20 to 01:45 (the integrator's word; the release gate
+follows): arm 23:21 to 23:24, k10 23:27 to 23:38, k11s (S) 23:39 to 00:05, k11t (T1 to T5, F1) 00:08
+to 00:25, k11f 00:27 to 00:50, reform 00:53 to 01:11, k10e (rung 10 at 16 threads) 01:14 to 01:18,
+countup 01:20 to 01:28; floors 0.30 to 0.37 %, readings 0.24 to 0.69 %. No hold was voided.
+
+**D.5's counted samples at both settings.**
+
+- *Rung 11 gains on both machines as on the release machine.* Every program copies 4.6 to 19.4 % of
+  `off`'s MiB at both executors (S 347.9 against 3 773.8 MiB under the reference executor on the
+  Linux machine, 348.4 against 3 729.6 on the Windows machine); the share falls beyond its runs'
+  range in every cell but F at 127 workers (0.30 against 0.34 %, the ranges overlapping); the pause
+  number falls in every cell but one a machine: **F at 127 workers on the Linux machine, 13.40 ms
+  against 11.02, and F under the reference executor on the Windows machine, 6.06 against 5.69**,
+  worse numbers within D92. S collects a little more often under the reference executor (236
+  against 222 on the Linux machine, 236 against 220 on the Windows machine), the semispace's own pauses giving B* smaller budgets, as on the release
+  machine.
+- *Rung 10 under the reference executor* copies less at 128 MiB (two loop collections against
+  three) and 1 GiB (none against one) on both machines, the same at 512 MiB. H.5's touch-ahead cell
+  (1 GiB, WS-K41's): the Linux machine's peak resident set reads 4 459 MiB at `on` against 4 476 and
+  the Windows machine's working set 4 455 to 4 468 against 4 471 to 4 477, so WS-FC6's fix holds on
+  x86-64; the request after the loop pays no first touch beyond what the settings differ by at
+  equal threads (2 to 6 ms). **But the Windows commit charge reads 6 772 to 6 784 MiB at `on`
+  against 4 600 to 4 608** (at 512 MiB 4 575 to 4 582 against 3 647 to 3 656; at 1 GiB and 16 copy
+  threads 5 386 to 6 529 against 4 563 to 5 042): 0.9 to 2.1 GiB committed that no page touches.
+  It stays within the default ceiling, which bounds the commit charge (D124); its source was not
+  looked into (D75).
+- *Rung 10 at the machine's workers* follows the copy threads the count-up draws, at both settings
+  (the Linux machine: 8, 16 or 32 from run to run; the Windows machine: 8 in most runs). In 2 of 15
+  timed `par:on` runs on the Linux machine the count-up ended without a break-even and copied on
+  one thread (pause numbers 151.40 and 676.91 ms); hold countup read that end in 2 of 30 starts at
+  `off` and none at `on`, so it is the machine's, not the region's. At equal threads the Linux
+  machine's `on` copies 1.4 to 2.8 % less at 512 MiB and 1 GiB with a lower pause number and share.
+
+**Rung 10's budgets at the machine's count (WS-FC5's question; D138 (1)).**
+
+On the Linux machine at 127 workers, **no loop collection more at `on`**: three at 512 MiB and two
+at 1 GiB in 9 of 10 `gc-log` runs at each setting, every run alike at 16 threads. On the Windows
+machine at 63 workers, at the count-up's choice (8 threads) both make three at 512 MiB, and 1 GiB
+sits at the floor's edge at both settings (one or two from run to run, `on`'s `gc-log` runs drawing
+two in two of three); **at 16 copy threads `on` makes one or two loop collections more at 512 MiB**
+(three or four against one or two, 2 165.6 against 1 113.9 MiB copied), each pause shorter (the
+timed runs' longest 35 to 42 ms against 65 to 77) and the share higher (1.57 % against 1.19):
+D138 (1)'s known limit at x86-64's count, at 512 MiB and equal threads, with the setup's request
+leaving `off` a threshold of 232 to 237 M words against `on`'s 144 to 152. At 1 GiB at 16 threads
+both make one.
+
+**The re-form's rows (H.9).**
+
+Rung 10's retained heaps with no new code (the request a `collectCodeGarbage`): each re-form
+reclaims 4 words and folds none, and the collections after it copy what those before it copied. On
+the Linux machine it takes 32, 72 and 104 ms under the reference executor at 128 MiB, 512 MiB and
+1 GiB and 49, 110 and 179 at 127 workers, **at or above G.7's upper bound**, the requested
+compaction at `off` (20, 60 and 106; 25, 84 and 168); on the Windows machine 25, 61 and 108 and 29,
+67 and 130, at or below it (26, 80 and 156; 27, 98 and 132). The mark and the copy take most of it,
+each about the semispace's copy alone. With new code (G.6's workloads, a re-form after each pass)
+it folds 26 549 and 102 103 words and reclaims as many, the region staying at its load's 2 038 553
+words, in 8 to 23 ms; with one re-form after five or three passes the requested collections after
+it copy 1.93 MiB against 2.13 (−9 %) and 2.43 against 3.21 (−24 %) on both machines, against
+WS-FC3's −21 % and −49 % on the release machine.
+
+**The commit charge with the region on Windows (D124 to D126).**
+
+The region's 2 038 557 words (15.55 MiB) add about 19.5 MiB to the peak commit charge under the
+default ceiling where the heap is the image's, and 34 MiB on rung 10's 128 MiB retained heap (the
+heap rule's floor counts the region, so the semispace grows more); under `--zeroed-semispaces` the
+commit is the ceiling's 2 GiB from the start and the region adds the same 19.5 MiB above it, as H.5
+and WS-FC2's `docs/cli.md` state. On rung 11 the peak commit is 12 to 31 MiB higher at `on`. The
+overshoot on rung 10 under the reference executor is above.
+
+**G.3's guard rows at two layouts.**
+
+GUARDS_SUMMARY
+
+**What was not read**, by the brief's order of priority:
+
+- On the Windows machine: G.3's guard rows (priority 5) and the `serve` soak, past its time (the
+  release gate follows from 01:45).
+- On both: no row against 0.5.0 (none of the brief's rows compares with a release); rung 11's S with
+  a request inside its loop (H.9 leaves it to WS-P12.1's `g11` grid); WS-FC3's checks on the Windows
+  machine (H.3's row, where WS-FC3 merged after WS-FC2's run), not in this slice's brief.
+
+**Departures.**
+
+1. *The order*: this slice read before WS-P12.1 (above).
+2. *Rung 11 in more holds than one*: S's 85 to 118 s a run on x86-64 put the four conditions' five
+   timed rounds alone at 55 minutes; on the Linux machine hold k11 was stopped by its driver's exact
+   pid after them and its `gc-log` runs read in a hold of their own; on the Windows machine S, T1 to
+   T5 with F1, and F ran as three holds, with fewer runs (S two timed and two `gc-log`, T three and
+   two, F three and two).
+3. *A count-up look* (hold countup), not in the brief: 30 starts a setting and executor, after two
+   `par:on` runs of rung 10 copied on one thread (`noBreakEven`), to tell whether that end is the
+   region's.
+4. *One layout* but for the guard rows (D75); the base 0.5.0 built and not used.
+5. *Rung 10's equal-thread rows* at 16 copy threads (`par-16`), the count-up's most frequent choice
+   on the Linux machine, beside the count-up's cells, so that WS-FC5's question reads at equal
+   threads on both machines; on the Windows machine a hold of their own (k10e).
+6. *Footprints* are the Linux machine's peak resident set (GNU time) and the Windows machine's peak
+   commit charge, its peak working set beside (WS-P10.2's reader), as WS-P10.2 read them.

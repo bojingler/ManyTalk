@@ -44640,7 +44640,21 @@ setting). No row of this subsection uses them, nor 0.5.0.
 ProBalance off before each; the Mac's `tmp/locks/WINDOWS-HOLD` written at each hold's launch and
 removed at its end):
 
-TABLE_WIN_HOLDS
+| hold | what | lock held | floor, median % |
+|---|---|---|---:|
+| arm | the commit charge with the region (below), three rounds | 23:21:21–23:24:14 | 0.32 |
+| k10 | rung 10 (G10): 128, 512, 1 024 MiB at `default:on`, `default:off`, `par:on`, `par:off`, five timed rounds, three `gc-log` runs | 23:27:06–23:38:06 | 0.36 |
+| k11s | rung 11's S at the four conditions: two timed rounds, two `gc-log` runs | 23:39:20–00:05:33 | 0.34 |
+| k11t | T1 to T5 and F1: three timed rounds, two `gc-log` runs | 00:08:26–00:25:52 | 0.37 |
+| k11f | F: three timed rounds, two `gc-log` runs | 00:27:02–00:50:11 | 0.33 |
+| reform | the re-form's rows (H.9), five runs a cell; the requested compaction beside, three | 00:53:01–01:11:22 | 0.35 |
+| k10e | rung 10 at 512 MiB and 1 GiB at `par-16:on`, `par-16:off`, five timed rounds, three `gc-log` runs | 01:14:20–01:18:57 | 0.35 |
+| countup | the count-up's ends, 30 starts a setting and executor | 01:20:07–01:28:37 | 0.30 |
+
+The quiet starts waited 64 to 164 s: a reading of 1.01 to 1.19 % broke four spans, each within
+20 s of the previous hold's end while the slice fetched its records, and each was followed by the
+driver's 90 s pause. S takes 91 s a run under the reference executor and 98 s at
+63 workers here, so rung 11 ran as three holds with fewer runs than on the Linux machine.
 
 **The commit charge with the region** (hold arm; D124 to D126): the shipped binary under the
 slice's reader (`peakmem.py`: the process's peak private commit, `PeakPagefileUsage`, and its peak
@@ -44679,6 +44693,8 @@ this small heap.
 | rung 10, 1024 MiB | reference | default:on | 0 | 1 081.9 | 89.72 | 97.05 | 0.00 (0.00–0.00) | 6 784 |
 | rung 10, 1024 MiB | 63 workers | par:off | 1 | 2 194.9 | 61.41 | 122.78 | 3.28 (1.80–3.47) | 5 841 |
 | rung 10, 1024 MiB | 63 workers | par:on | 2 | 3 245.7 | 116.88 | 109.49 | 1.54 (1.53–2.99) | 4 943 |
+| rung 10, 1024 MiB | 63 workers, 16 threads | par-16:off | 1 | 2 194.9 | 36.73 | 87.18 | 0.98 (0.95–1.00) | 5 042 |
+| rung 10, 1024 MiB | 63 workers, 16 threads | par-16:on | 1 | 2 163.8 | 37.41 | 121.43 | 0.89 (0.88–0.97) | 6 529 |
 | rung 10, 128 MiB | reference | default:off | 3 | 606.4 | 11.48 | 15.42 | 0.85 (0.62–0.93) | 2 471 |
 | rung 10, 128 MiB | reference | default:on | 2 | 408.1 | 11.04 | 9.94 | 0.50 (0.49–0.51) | 2 082 |
 | rung 10, 128 MiB | 63 workers | par:off | 9 | 1 516.0 | 11.17 | 17.91 | 2.59 (1.14–2.69) | 1 010 |
@@ -44687,6 +44703,8 @@ this small heap.
 | rung 10, 512 MiB | reference | default:on | 1 | 1 082.8 | 31.03 | 75.97 | 0.74 (0.49–0.75) | 4 582 |
 | rung 10, 512 MiB | 63 workers | par:off | 3 | 2 227.9 | 33.89 | 48.09 | 2.73 (2.57–2.84) | 2 528 |
 | rung 10, 512 MiB | 63 workers | par:on | 3 | 2 165.6 | 29.61 | 44.46 | 2.38 (2.30–2.44) | 2 603 |
+| rung 10, 512 MiB | 63 workers, 16 threads | par-16:off | 1 | 1 113.9 | 21.97 | 76.62 | 1.19 (1.15–1.22) | 3 526 |
+| rung 10, 512 MiB | 63 workers, 16 threads | par-16:on | 3 | 2 165.6 | 19.73 | 42.05 | 1.57 (1.53–2.14) | 2 391 |
 | F | reference | default:off | 127 | 2 450.7 | 5.69 | - | 0.19 (0.19–0.20) | 246 |
 | F | reference | default:on | 127 | 476.6 | 6.06 | - | 0.13 (0.12–0.15) | 267 |
 | F | 63 workers | par:off | 30 | 549.1 | 9.45 | - | 0.48 (0.42–0.54) | 768 |
@@ -44720,27 +44738,43 @@ this small heap.
 | T5 | 63 workers | par:off | 2 | 32.6 | 4.58 | - | 0.22 (0.18–0.25) | 181 |
 | T5 | 63 workers | par:on | 2 | 1.5 | 0.91 | - | 0.06 (0.05–0.07) | 211 |
 
-*The copy threads drawn* were 8 in most of rung 10's runs at every condition, so that the cells
-compare at equal threads more often than on the Linux machine; no count-up ended without a
-break-even. *WS-FC5's question at 63 workers* (D138 (1)): at 512 MiB both settings make three loop
-collections in every run, timed or logged, all at 8 threads; `on` copies 2.8 % less (2 165.6
-against 2 227.9 MiB) and its pause number and share are lower (29.61 against 33.89 ms; 2.38 against
-2.73 %). **At 1 GiB both sit at the floor's edge**, the loop making one collection or two from run
-to run at either setting: the three `gc-log` runs made two, two and one at `on` and one each at
-`off`, so that the cell's MiB (the `gc-log` runs' median) reads 3 245.7 against 2 194.9; the five
-timed runs made one in each at `on` and two, one, two, one, two at `off`. The pause number reads
-116.88 ms at `on` (one timed run at 4 threads; 50.3 to 57.5 at 8) against 61.41 at `off` (55.4 to
-64.0 at 8), past D92's 50 ms at both settings at 8 threads. *Under the reference executor* `on`
-copies less at 128 MiB and 1 GiB as on the Linux machine (408.1 against 606.4 MiB; 1 081.9 against
-2 194.9) and the same at 512 MiB.
+*The copy threads drawn* were 8 in most of rung 10's runs at every condition (the count-up's
+choice), so that the count-up's cells compare at equal threads more often than on the Linux
+machine; no count-up ended without a break-even, here or in hold countup (30 starts a setting and
+executor: a knee of 8 or 16 in every start, one of 4 and one of 2 at `off`). At 128 MiB at 63
+workers `on` makes 12 loop collections against 9 and copies 1 768.6 MiB against 1 516.0, its
+pause number and share lower (9.51 against 11.17 ms; 2.34 against 2.59 %).
+
+*WS-FC5's question at 63 workers* (D138 (1)). **At the count-up's choice** (8 threads in every run
+at 512 MiB) both settings make three loop collections in every run, timed or logged; `on` copies
+2.8 % less (2 165.6 against 2 227.9 MiB), its pause number and share lower (29.61 against 33.89
+ms; 2.38 against 2.73 %). At 1 GiB both sit at the floor's edge, the loop making one collection or
+two from run to run at either setting: the three `gc-log` runs made two, two and one at `on` and
+one each at `off`, so that the cell's MiB (the `gc-log` runs' median) reads 3 245.7 against
+2 194.9; the five timed runs made one each at `on` and two, one, two, one, two at `off`. The pause
+number reads 116.88 ms at `on` (one timed run at 4 threads; 50.3 to 57.5 at 8) against 61.41 at
+`off` (55.4 to 64.0 at 8), past D92's 50 ms at 8 threads at both settings. **At 16 copy threads**
+(hold k10e) **`on` makes one or two loop collections more at 512 MiB**: three or four (`gc-log`
+runs 3, 3, 4; timed 3, 3, 3, 4, 4) against one (`gc-log`) or two (timed) at `off`, so that it
+copies 2 165.6 MiB against 1 113.9; its pauses are shorter (the timed runs' longest 35 to 42 ms
+against 65 to 77; the pause number 19.73 against 21.97) and its share higher (1.57 %, 1.53 to 2.14,
+against 1.19, 1.15 to 1.22). The setup's request leaves `off` a threshold of 232 to 237 M words
+against `on`'s 144 to 152, where at the count-up's 8 threads both leave 144 to 147: it is H.5's
+first effect, B* on the semispace's own pauses at the floor's edge (WS-FC5's mechanism), at this
+machine's count and 16 threads. At 1 GiB at 16 threads both make one loop collection in every run
+(2 163.8 against 2 194.9 MiB, pause number 37.41 against 36.73 ms, share 0.89 against 0.98 %).
+*Under the reference executor* `on` copies less at 128 MiB and 1 GiB as on the Linux machine
+(408.1 against 606.4 MiB; 1 081.9 against 2 194.9) and the same at 512 MiB.
 
 **The commit charge reads higher at `on` in H.5's touch-ahead cell while the working set does
 not.** Rung 10 at 1 GiB under the reference executor: 6 772 to 6 784 MiB of peak commit at `on`
 against 4 600 to 4 608, the peak working set 4 455 to 4 468 MiB against 4 471 to 4 477; at 512 MiB
 4 575 to 4 582 against 3 647 to 3 656, the working set 3 373 to 3 379 against 3 387 to 3 395. So
-about 2.1 GiB and 0.9 GiB are committed at `on` that the process never touches. At 63 workers the
-two settings read alike (512 MiB: 2 350 to 2 603 against 2 367 to 2 528 MiB; 1 GiB: 4 599 to 4 943
-against 4 470 to 5 841, one run each above the rest). Where the Linux machine's resident set and
+about 2.1 GiB and 0.9 GiB are committed at `on` that the process never touches. At 63 workers at the
+count-up's choice the two settings read alike (512 MiB: 2 350 to 2 603 against 2 367 to 2 528 MiB;
+1 GiB: 4 599 to 4 943 against 4 470 to 5 841, one run each above the rest); at 16 threads 1 GiB
+reads 5 386 to 6 529 MiB at `on` against 4 563 to 5 042, the working set 4 469 to 4 476 against
+4 486 to 4 493. Where the Linux machine's resident set and
 this machine's working set read WS-FC6's saving (no overshoot at `on`), the commit charge does not.
 Its source was not looked into (D75); it stays within the default ceiling, which bounds the commit
 charge (D124).
@@ -44753,6 +44787,92 @@ executor: 6.06 ms against 5.69**, a worse number within D92. The peak commit is 
 at `on` in every rung 11 cell but F at 63 workers (the region's commit; S 200 against 181 MiB),
 11 MiB lower there (757 against 768). The elapsed times read alike (S 90.9 against 91.8 s and
 98.1 against 98.2; F 108.4 against 109.1 and 22.6 against 22.6).
+
+**The re-form's rows** (H.9; hold reform, as on the Linux machine):
+
+| cell | executor | re-form's pause, ms | mark | selection | slide | fold | copy | words folded (reclaimed) | requested collection before → after: MiB, ms |
+|---|---|---|---|---|---|---|---|---|---|
+| rung 10, 128 MiB | reference | 25.24 (22.65–35.72) | 9.03 | 0.42 | 7.12 | 1.55 | 6.26 | 0 (4) | 136.04, 4.62 (4.43–6.37) → 136.04, 4.84 (4.29–6.28) |
+| rung 10, 128 MiB, the requested compaction at `off` | reference | 25.85 (23.37–27.18) | 4.69 | - | 7.86 | - | - | - | 151.6, 7.30 (5.31–23.48) → 151.6, 7.19 (5.52–33.08) |
+| rung 10, 128 MiB | 63 workers | 29.02 (27.00–30.49) | 7.64 | 0.47 | 9.39 | 1.72 | 8.93 | 0 (4) | 136.04, 6.70 (5.20–6.89) → 136.04, 6.79 (6.28–8.34) |
+| rung 10, 128 MiB, the requested compaction at `off` | 63 workers | 26.53 (22.17–26.82) | 7.43 | - | 9.57 | - | - | - | 151.6, 7.80 (6.08–8.47) → 151.6, 8.63 (6.29–36.65) |
+| rung 10, 512 MiB | reference | 61.15 (53.22–183.43) | 22.05 | 1.28 | 6.60 | 1.54 | 29.27 | 0 (4) | 541.40, 24.62 (17.04–74.41) → 541.40, 24.46 (15.86–80.36) |
+| rung 10, 512 MiB, the requested compaction at `off` | reference | 80.39 (65.58–130.41) | 22.63 | - | 27.75 | - | - | - | 557.0, 38.12 (18.45–54.57) → 557.0, 45.41 (17.79–120.26) |
+| rung 10, 512 MiB | 63 workers | 67.30 (62.96–111.54) | 24.08 | 1.41 | 7.52 | 1.55 | 33.29 | 0 (4) | 541.40, 25.54 (19.00–43.42) → 541.40, 26.57 (18.87–45.94) |
+| rung 10, 512 MiB, the requested compaction at `off` | 63 workers | 97.65 (96.16–101.88) | 25.45 | - | 38.70 | - | - | - | 557.0, 28.89 (28.26–44.83) → 557.0, 30.12 (28.85–119.63) |
+| rung 10, 1 GiB | reference | 107.79 (89.37–111.56) | 41.29 | 2.54 | 6.88 | 1.51 | 57.24 | 0 (4) | 1 081.89, 47.86 (27.78–48.26) → 1 081.89, 47.90 (27.72–48.19) |
+| rung 10, 1 GiB, the requested compaction at `off` | reference | 156.44 (155.87–157.57) | 45.71 | - | 53.55 | - | - | - | 1 097.4, 51.58 (51.10–100.65) → 1 097.4, 51.77 (51.35–126.13) |
+| rung 10, 1 GiB | 63 workers | 130.02 (94.06–139.13) | 48.73 | 2.68 | 7.59 | 1.58 | 70.19 | 0 (4) | 1 081.89, 51.58 (28.96–55.10) → 1 081.89, 53.40 (30.62–54.25) |
+| rung 10, 1 GiB, the requested compaction at `off` | 63 workers | 131.90 (131.33–179.67) | 28.00 | - | 37.96 | - | - | - | 1 097.4, 54.68 (33.14–96.15) → 1 097.4, 56.01 (32.81–249.00) |
+| `Kernel-Collections` ×5, a re-form after each pass | reference | 8.44 (7.10–10.31) | 1.75 | 0.16 | 4.17 | 1.41 | 0.49 | 26549 (26549) | 1.93, 0.23 (0.22–5.16) → 1.93, 0.24 (0.23–0.91) |
+| `Kernel-Collections` ×5, a re-form after each pass | 63 workers | 9.79 (8.69–12.47) | 2.12 | 0.18 | 4.86 | 1.59 | 0.91 | 26549 (26549) | 1.93, 0.45 (0.39–0.61) → 1.93, 0.64 (0.58–0.76) |
+| `Kernel-Collections` ×5, `collectGarbage` after each, one re-form | reference | 10.11 (9.76–12.27) | 1.55 | 0.15 | 6.16 | 1.40 | 0.50 | 26549 (26553) | 2.13, 0.25 (0.23–0.44) → 1.93, 0.23 (0.21–0.50) |
+| `Kernel-Collections` ×5, `collectGarbage` after each, one re-form | 63 workers | 11.69 (11.41–12.90) | 1.85 | 0.17 | 7.02 | 1.61 | 0.92 | 26549 (26553) | 2.13, 0.53 (0.38–0.59) → 1.93, 0.62 (0.44–0.78) |
+| `Kernel-Compiler` ×3, a re-form after each pass | reference | 9.26 (7.39–18.00) | 1.91 | 0.41 | 4.64 | 1.60 | 0.70 | 102103 (102103) | 2.43, 0.25 (0.23–0.49) → 2.43, 0.30 (0.24–0.50) |
+| `Kernel-Compiler` ×3, a re-form after each pass | 63 workers | 10.60 (8.79–14.23) | 2.16 | 0.45 | 4.86 | 1.82 | 0.90 | 102103 (102103) | 2.43, 0.57 (0.40–0.67) → 2.43, 0.65 (0.55–0.71) |
+| `Kernel-Compiler` ×3, `collectGarbage` after each, one re-form | reference | 11.38 (10.28–13.08) | 1.72 | 0.43 | 6.28 | 1.69 | 0.85 | 102103 (102107) | 3.21, 0.48 (0.28–0.53) → 2.43, 0.49 (0.25–0.68) |
+| `Kernel-Compiler` ×3, `collectGarbage` after each, one re-form | 63 workers | 12.58 (12.21–13.08) | 1.96 | 0.43 | 6.99 | 1.88 | 0.97 | 102103 (102107) | 3.21, 0.59 (0.47–0.66) → 2.43, 0.77 (0.40–1.25) |
+
+*No new code*: each re-form reclaims 4 words and folds none; the requested collections after it
+copy and pause as those before it. The re-form takes 25.24, 61.15 and 107.79 ms under the
+reference executor at 128 MiB, 512 MiB and 1 GiB against the requested compaction's 25.85, 80.39
+and 156.44 at `off`, and 29.02, 67.30 and 130.02 at 63 workers against 26.53, 97.65 and 131.90: at
+or below G.7's upper bound here, where the Linux machine read it at or above. Its mark and its
+copy again take most of it (1 GiB under the reference executor: mark 41.29, slide 6.88, selection
+2.54, fold 1.51 ms). *With new code* it folds 26 549 and 102 103 words in 8 to 13 ms, and the
+requested collections after a pass's single re-form copy 1.93 MiB against 2.13 and 2.43 against
+3.21, as on the Linux machine.
+
+**Not read on this machine** (the brief's order of priority; the machine's time ended at 01:45):
+ADR-032 G.3's guard rows (priority 5), read on the Linux machine only, and the `serve` soak.
+
+### What these readings say, in D.5's form, and what they do not
+
+On both x86-64 machines, `on` against `off` of one binary in the same hold (D100: statements):
+
+- (i) *gain*: every program of rung 11 copies 4.6 to 19.4 % of `off`'s MiB at both executors, its
+  share lower beyond its runs' range in every cell but F at 127 workers on the Linux machine (S
+  0.21 against 0.50 % and 0.34 against 0.59 there; 0.12 against 0.30 and 0.15 against 0.35 on the
+  Windows machine), its pause number lower in every cell but one a machine. Rung 10 copies less
+  under the reference executor at 128 MiB and 1 GiB on both machines (a loop collection fewer)
+  and the same at 512 MiB; at equal copy threads on the Linux machine it copies 1.4 to 2.8 % less
+  at 512 MiB and 1 GiB with a lower pause number and share.
+- (ii) *harm*:
+  - *More MiB copied at `on`*, all on the Windows machine: rung 10 at 512 MiB at 16 copy threads
+    (one or two loop collections more, 2 165.6 against 1 113.9 MiB: D138 (1)'s known limit, at
+    x86-64's count, the share 1.57 against 1.19 %); at 128 MiB at 63 workers (twelve loop
+    collections against nine, 1 768.6 against 1 516.0); at 1 GiB at 63 workers by the `gc-log`
+    runs' median (3 245.7 against 2 194.9, the cell at the floor's edge at both settings, its timed
+    runs the other way round). On the Linux machine no counted sample copies more at `on`.
+  - *A D92 number that fails at `on` where `off` passes*: rung 10's pause number at 512 MiB on the
+    Linux machine, 53.15 ms against 47.17 at 127 workers and 51.23 against 49.18 under the
+    reference executor, each set by a run whose count-up drew 8 copy threads; at 16 threads both
+    pass, `on` lower (39.61 against 47.67). Rung 10 at 1 GiB passes 50 ms at neither setting on
+    either machine but at 16 threads on the Windows machine (37.41 against 36.73).
+  - *Worse numbers within D92*: F at 127 workers on the Linux machine (13.40 ms against 11.02) and
+    F under the reference executor on the Windows machine (6.06 against 5.69).
+  - Rung 10's columns at the machine's workers follow the copy threads the count-up draws from run
+    to run, at both settings; its two `noBreakEven` runs on the Linux machine (one copy thread)
+    are the machine's, the count-up look reading that end at `off` too.
+- (v) *memory*: the Linux machine's peak resident set and the Windows machine's working set read
+  as at `off` or lower on rung 11 (S 98 against 146 MiB and 103 against 141; T1 to T5 and F1 up to
+  7 MiB higher on the Windows machine, the region's pages) and on rung 10 under the reference
+  executor; at the machines' workers they follow the threads drawn (higher at `on` where it drew
+  fewer: the Linux machine's 512 MiB, 2 798 against 2 408 MiB, and its one-thread run at 128 MiB). The Windows commit charge
+  is higher at `on` by the region's commit, 12 to 31 MiB on rung 11 and about 19.5 MiB above the
+  ceiling's 2 GiB under `--zeroed-semispaces` (as D126's side tables are), and on rung 10 by 0.9
+  and 2.1 GiB at 512 MiB and 1 GiB under the reference executor and up to 1.5 GiB at 1 GiB at 16
+  threads, committed and never touched; within the default ceiling (D124), not looked into (D75).
+- *The re-form* (H.9) takes about as long as G.7's upper bound, a requested whole-heap compaction
+  at `off`: on the Linux machine at or above it (32 to 104 ms under the reference executor, 49 to
+  179 at 127 workers, against 20 to 106 and 25 to 168), on the Windows machine at or below it (25
+  to 108 and 29 to 130, against 26 to 156 and 27 to 132); its mark and its copy each about a copy of
+  the semispace. With new code it folds what the recompiles left (26 549 and 102 103 words) in 8 to
+  23 ms, and the collections after it copy 9 and 24 % less than before it.
+
+(iii) and (iv) are not this slice's: §34.4's baseline is the release gate's step 5, D.4's checks and
+the release gate run on the candidate (WS-FCH); G.3's guard rows, (iii)'s other half, are read on
+the Linux machine above.
 
 ## Commands
 
