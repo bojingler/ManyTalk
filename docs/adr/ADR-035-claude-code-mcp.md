@@ -6906,6 +6906,55 @@ twins), none warned of; "what remains" says what of the object protocol is left.
 Kernel-Compiler-Tests under both executors (1622 tests: 1605 passed, 17 skipped, each); the image
 suite on a fresh image (2127 tests: 1997 passed, 130 skipped); `docs_check.py`.
 
+### After the release gate (2026-11-26 02:56; slice WS-K44b)
+
+0.6.0's Windows release gate failed its step 6: the quickstart's `manytalk test` and `test
+--parallel` lines each passed their 60 s. WS-SL1's bounded look found the suite twice as long as
+before the slice (79.5 s to 156.7 s on the quiet Mac), 71 s of it the table's 40 tests: 80 whole
+lives of a class of about 0.6 s each, and the 20 under a project growing in run order from 1.45 s
+to 3.25 s, since each case defined its class in the real package Web-Tools and left two retired
+versions linked there (C.5: retired classes stay linked), which `code.classes` of Web-Tools then
+listed (39 ms a call, then 120).
+
+- **Every case in a package of its own.** A case, with a project or without, defines a scratch
+  package and removes it with its class; nothing piles up in Web-Tools.
+- **Six rows in full, the rest briefly.** `fullOverrides` — `name`, `superclass`, `isValueClass`,
+  `addSelector:withMethod:`, `=` and `isNil`, one of each kind of what misled the tools — go
+  through a class's whole life as before, two rows a test, without a project and under one
+  (`testAClassSideOverrideOfTheTableMisleadsNoTool1` to `3` and `…UnderAProject1` to `3`). The
+  other 35 rows take the short check under a project, which runs every path a session without
+  one runs and the kernel's refusals besides
+  (`testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject1` to `6`,
+  `assertNoToolFollowsBriefly:in:package:files:`): defined with a method, its file's
+  header its own (no `fake`, `#type` or `#kind`), warned of as `ownStateSelectors` says, described,
+  taken through the step where its row misled the tools before the slice (`briefStepsOf:`: the
+  protocols, an inspection, a method's removal, a header defined again), a method saved and
+  written, the class removed through the manager. 12 tests where there were 40: 11.9 s under the
+  reference executor and 11.9 s under the parallel one.
+- **The rows still fail where they did.** Run against the corpus before the sweep (1c68bdf7, with
+  the tests and the warning's text), every row fails that failed before — `superclass`,
+  `isValueClass`, `addSelector:withMethod:`, `isNil` in full; `withAllSuperclasses`,
+  `allInstanceVariableNames`, `subclasses`, `methodDictionary`, `selectors`, `includesSelector:`
+  (through the removal step, which asks it), `compiledMethodAt:` with and without `ifAbsent:`,
+  the protocols' three, the variables' three, `instanceShape`, the two other installs and
+  removals, `privateSealDefined`, `privateBind`, `privateUpdate:`, `notNil` and `isKindOf:` in
+  brief —, and those that passed before pass (`name`, which slice WS-K43 had fixed, `=`, which
+  only the slice's own sweep broke, `allSubclasses`, `withAllSubclasses`, `lookupSelector:`,
+  `classVariableBindingAt:`, `valueDescriptor`, `privateRemoveSelector:`, `privateSealClassSide`,
+  `hash`, `ifNil:`, `ifNotNil:`, `isMemberOf:`).
+- **The suite** on the Mac (this run's load: about 1.1 times WS-SL1's quiet figures): 174.9 s
+  under the reference executor and 175.7 s under the parallel one on main e4f05b34, 103.4 s and
+  112.9 s with the change (2 139 tests then, 2 111 now).
+- **The quickstart's limit.** `tools/quickstart_check.py` gives a test line (`manytalk test`, any
+  options) 300 s (`TEST_LIMIT`), the build 600 s and every other line 60 s as before: the suite's
+  about 105 to 115 s on the release machine are some 130 to 140 s on Windows at 0.5.0's ratio of
+  about 1.24, and twice that is the margin, for a slower clone's first runs and the suite's growth.
+  Step 6's own limit of 1 800 s still holds the build's 600 s, the two test lines' 600 s and the
+  other lines'. The README's quickstart says the suite takes about two minutes, not seconds.
+- **The gate's printf.** `scripts/release-gate.sh`'s summary name formats the step's start with
+  `%016.3f` under `LC_ALL=C`, since a locale whose decimal separator is a comma printed "invalid
+  number" there on Windows.
+
 ## Implementation notes of slice WS-MV6 (2026-11-25)
 
 The audit of WS-MV3b's second review (its eleven groups), D143's follow-up list, WS-MV7's point 5
