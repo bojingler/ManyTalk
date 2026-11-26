@@ -332,8 +332,9 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    from 0 (R7), one that fails as reason 1; what they write or enqueue is the turn's. A query
    keeps the send form: a send from outside a turn is a query by itself (§1.1.4). The identity
    costs one SHA-384 of the method's disassembly at the caller and one at the home (about 3 KB
-   a method, up to 13 KB in the project), slow until H6, which hashes 13 KB in about 23 µs
-   (`Sha384 digest:`; slice tessera-hood-sha384).
+   a method, up to 13 KB in the project), about 23 µs for 13 KB since H6: `TesseraSha384
+   digestOf:` answers the kernel's `Sha384 digest:` (slice tessera-hood-sha384), and its
+   computation in Smalltalk stays as `computedDigestOf:`, the tests' second opinion.
 
 ### E. The encoding
 
@@ -857,4 +858,10 @@ D.10) every block request hashes a method's disassembly twice (3–13 KB, 45–2
   `--level0` and `--level0=broad` — all green. The image's build: 0 errors, 0 warnings.
 - **How the project calls it**: `Sha384 digest: aByteArray` answers what `TesseraSha384 digestOf:
   aByteArray` answers, byte for byte; `TesseraSha384 class >> digestOf:` can answer it at once and
-  keep its Smalltalk computation under another selector as the tests' second opinion.
+  keep its Smalltalk computation under another selector as the tests' second opinion. Done on
+  `TESSERA` after the merge (66a42709): `digestOf:` answers `Sha384 digest:`, `computedDigestOf:`
+  the computation, which `TesseraSha384Test` compares with the primitive around every padding
+  boundary up to three blocks. A transition charged exactly the transition bound (960 KiB, R5.5)
+  commits in the image, but its test waits on H11: the canonical encoding still copies a byte
+  string through image loops, and the reference executor's test runner ends it at its step
+  budget.

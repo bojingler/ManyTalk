@@ -23,9 +23,9 @@ TesseraShopFixture >> countOf: aLabel [
 	^ (items at: aLabel) count
 ]
 
-{ #category : #refused }
+{ #category : #growing }
 TesseraShopFixture >> grow: aSize [
-	"A transition past the transition bound."
+	"A transition that writes aSize bytes into one field, for the transition bound's cases: past the bound it is not admitted, at the bound it commits."
 	sold := ByteArray new: aSize.
 	^ 0
 ]

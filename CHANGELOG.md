@@ -797,13 +797,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 ### TESSERA (branch)
 
 - The TESSERA extension's application project `tessera/` (ADR-T01): edition 16's canonical encoding
-  with a float type of the port's own, SHA-384, the values and records of R2 and R6 to R8, the trust
-  seam with its open stub suite, the Phase 0 identity authority as an actor, a one-replica log, the
-  object codec of R3 with a home's object table, and a home as an actor whose keyed requests run
-  once as turns that evaluate in a transaction they abandon and apply the committed transition, its
-  effects kept as self-contained outbox items, and the caller's side — stand-ins of remote objects
-  whose messages go to their home as strict queries, and keyed requests through the façade `Tessera`
-  —, and TESSERA §1.2's example with §7.2's one-home cases, each package with its tests, against
+  with a float type of the port's own, SHA-384 (the kernel's `Sha384`), the values and records of R2
+  and R6 to R8, the trust seam with its open stub suite, the Phase 0 identity authority as an actor,
+  a one-replica log, the object codec of R3 with a home's object table, and a home as an actor
+  whose keyed requests run once as turns that evaluate in a transaction they abandon and apply the
+  committed transition, its effects kept as self-contained outbox items, and the caller's side —
+  stand-ins of remote objects whose messages go to their home as strict queries, and keyed requests
+  through the façade `Tessera` —, and TESSERA §1.2's example with §7.2's one-home cases, each
+  package with its tests, against
   edition 16's vectors where it has them (milestone TM1, in progress). A request is §1.2's block
   form, `Tessera atomicOn: stock requestId: id do: [ … ]`, or edition 16's send form; its block,
   and each precondition, is a clean block (H10) shipped by its code identity, the port's record 67
