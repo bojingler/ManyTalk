@@ -613,11 +613,20 @@ def render_tools_json(listing: list[dict]) -> str:
     return json.dumps({"tools": listing}, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
 
 
+def posix_order(paths, base):
+    """``paths`` under ``base`` in the order POSIX sorts them, whatever the platform: by their parts
+    relative to ``base``, compared case-sensitively. Windows' paths compare case-insensitively, so
+    a plain ``sorted`` put ``package.st`` before ``Rect.class.st`` there, and every rendering of the
+    scratch project differed from the committed one (0.6.0's Windows release gate)."""
+    return sorted(paths, key=lambda path: path.relative_to(base).parts)
+
+
 def scratch_files(root: Path) -> list[tuple[str, str]]:
-    """The scratch project's files, ``examples/shapes`` relative to it, ``build/`` left out."""
+    """The scratch project's files, ``examples/shapes`` relative to it, ``build/`` left out, in
+    POSIX's order on every platform (``posix_order``)."""
     base = root / SCRATCH_SOURCE
     files = []
-    for path in sorted(base.rglob("*")):
+    for path in posix_order(base.rglob("*"), base):
         rel = path.relative_to(base)
         if path.is_file() and "build" not in rel.parts and path.name != ".DS_Store":
             files.append((rel.as_posix(), path.read_text(encoding="utf-8")))
@@ -640,7 +649,7 @@ def render_scaffold(root: Path) -> str:
     ]
     for rel, text in scratch_files(root):
         if "MANYTALK_EOF" in text:
-            raise ValueError(f"{SCRATCH_SOURCE / rel} holds the heredoc's delimiter")
+            raise ValueError(f"{(SCRATCH_SOURCE / rel).as_posix()} holds the heredoc's delimiter")
         parent = posixpath.dirname(rel)
         if parent:
             lines.append(f"mkdir -p '{parent}'")
@@ -1061,7 +1070,7 @@ def check_generated(root: Path, listing: list[dict], facts: ServerFacts, toolset
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8", newline="\n")
         elif not path.is_file() or path.read_text(encoding="utf-8") != text:
-            problems.append(f"{rel}: not the rendering of the image's table: run "
+            problems.append(f"{Path(rel).as_posix()}: not the rendering of the image's table: run "
                             "python3 tools/plugin_check.py --write")
     guide = root / GUIDE
     if not guide.is_file():
@@ -1103,8 +1112,8 @@ def check_scratch(root: Path, write: bool) -> tuple[list[str], str]:
             if path.suffix == ".sh":
                 path.chmod(0o755)
         elif not path.is_file() or path.read_text(encoding="utf-8") != text:
-            problems.append(f"{rel}: not the rendering of {SCRATCH_SOURCE}: run "
-                            "python3 tools/plugin_check.py --write")
+            problems.append(f"{Path(rel).as_posix()}: not the rendering of "
+                            f"{SCRATCH_SOURCE.as_posix()}: run python3 tools/plugin_check.py --write")
     verb = "written" if write else "ok"
     return problems, (f"{verb} (the scratch project's script, {len(targets) - 2} case copies and "
                       "the agent mock's sources)")

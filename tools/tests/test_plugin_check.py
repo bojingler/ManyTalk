@@ -547,6 +547,24 @@ class PluginCheckTest(unittest.TestCase):
         self.fixture.generate()
         self.assertIn("Extra.class.st", copy.read_text(encoding="utf-8"))
 
+    def test_the_scratch_files_are_in_posixs_order_on_windows_too(self):
+        # 0.6.0's Windows release gate: Windows' paths compare case-insensitively, and a plain
+        # sorted() put package.st before Rect.class.st there, so every rendering of the scratch
+        # project differed from the committed one. The order is POSIX's on every platform.
+        from pathlib import PurePosixPath, PureWindowsPath
+        names = ["src/Shapes/package.st", "src/Shapes/Rect.class.st", "src/Shapes-Tests/x.st",
+                 "src/Shapes/Square.class.st", "project.st", "README.md"]
+        expected = [str(p) for p in sorted(PurePosixPath(n) for n in names)]
+        base = PureWindowsPath("C:/repo/examples/shapes")
+        ordered = plugin_check.posix_order([base / PureWindowsPath(n) for n in names], base)
+        self.assertEqual([path.relative_to(base).as_posix() for path in ordered], expected)
+        windows = sorted(base / PureWindowsPath(n) for n in names)
+        self.assertNotEqual([path.relative_to(base).as_posix() for path in windows], expected,
+                            "Windows' own order differs, which the test needs to mean anything")
+        self.assertEqual(plugin_check.posix_order(
+            [PurePosixPath("/r") / n for n in names], PurePosixPath("/r")),
+            [PurePosixPath("/r") / n for n in expected])
+
     def test_a_mock_or_grader_naming_what_the_image_lacks_fails(self):
         self.fixture.generate()
         evals = plugin_check.EVALS_DIR.as_posix()
