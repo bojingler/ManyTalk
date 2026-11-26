@@ -134,7 +134,8 @@
 #      machine under the measuring lock;
 #   6. the clean-machine quickstart (G.5 as amended): scripts/quickstart-check.sh — README.md's
 #      Quickstart block in a fresh clone at HEAD, the developer's CARGO_HOME read-only and
-#      offline, a fresh target/, 600 s for the build and 60 s for every other line, the serve
+#      offline, a fresh target/, 600 s for the build, 300 s for each of the two test lines (since
+#      WS-K44b: the suite is some 140 s on Windows) and 60 s for every other line, the serve
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, cli_doc_check.py, web/embed.py --check, the tools' tests);
@@ -384,7 +385,9 @@ record() {
             rank=$((rank + 1))
         done
         local at=${step_started_at:-$(( $(date +%s) - $4 ))}
-        printf '%s\n' "$line" > "$summary_dir/$(printf '%02d-%016.3f' "$rank" "$at")-$2"
+        # LC_ALL=C: %f reads "$at" (a dot decimal) as a number under any locale; a locale whose
+        # decimal separator is a comma, as Windows' German one, printed "invalid number" here.
+        printf '%s\n' "$line" > "$summary_dir/$(LC_ALL=C printf '%02d-%016.3f' "$rank" "$at")-$2"
         if [[ $3 == FAILED* ]]; then
             : > "$summary_dir/FAILED"
         fi
