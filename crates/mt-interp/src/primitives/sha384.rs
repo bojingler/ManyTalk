@@ -9,12 +9,12 @@
 //! result, most significant byte first (§6.5). [`sha384_digest`] is the row `sha384Digest`
 //! behind `Sha384 class >> digest:`.
 //!
-//! **One primitive, the whole message.** The digest is computed in one call, unpolled, as the
-//! large copies are (ADR-011's "Left for M2's exit": long primitives stretch a round, and a
-//! worker in one delays only its own part of a collection's handshakes, ADR-030A D.3). The
-//! largest message a turn hands it is an entry of at most 1 MiB, which takes about 2.3 ms in a
-//! release build on the development machine (ADR-T01's implementation notes of the slice), so
-//! nothing is chunked.
+//! **One primitive, the whole message.** The digest is computed in one call, within the one step
+//! of its send and unpolled, as a large copy is (ADR-011's notes of slice 2, "Left for M2's exit
+//! and after": long primitives stretch a round; a worker in one delays only its own part of a
+//! collection's handshakes, ADR-030A D.3). The largest message a turn hands it is an entry of at
+//! most 1 MiB, which takes about 1.7 ms in a release build on the release machine (a binding of
+//! 8 KiB about 14 µs; ADR-T01's implementation notes of the slice), so nothing is chunked.
 
 use mt_core::Format;
 use mt_core::layout::well_known_classes;
@@ -140,11 +140,10 @@ const K: [u64; 80] = [
 /// 2^67, so the 128-bit field always holds it).
 pub fn sha384(message: &[u8]) -> [u8; SHA384_LEN] {
     let mut state = H0;
-    let mut blocks = message.chunks_exact(BLOCK);
-    for block in blocks.by_ref() {
+    let (blocks, rest) = message.as_chunks::<BLOCK>();
+    for block in blocks {
         compress(&mut state, block);
     }
-    let rest = blocks.remainder();
     // The last 0x80 byte and the 16-byte length fit after `rest` in one block when `rest` is at
     // most 111 bytes long (§5.1.2: 111 + 1 + 16 = 128), and need a second block otherwise.
     let mut tail = [0u8; 2 * BLOCK];
@@ -157,12 +156,12 @@ pub fn sha384(message: &[u8]) -> [u8; SHA384_LEN] {
     };
     let bits = (message.len() as u128) * 8;
     tail[end - 16..end].copy_from_slice(&bits.to_be_bytes());
-    for block in tail[..end].chunks_exact(BLOCK) {
+    for block in tail[..end].as_chunks::<BLOCK>().0 {
         compress(&mut state, block);
     }
     let mut digest = [0u8; SHA384_LEN];
-    for (bytes, word) in digest.chunks_exact_mut(8).zip(state) {
-        bytes.copy_from_slice(&word.to_be_bytes());
+    for (bytes, word) in digest.as_chunks_mut::<8>().0.iter_mut().zip(state) {
+        *bytes = word.to_be_bytes();
     }
     digest
 }
@@ -170,10 +169,10 @@ pub fn sha384(message: &[u8]) -> [u8; SHA384_LEN] {
 /// SHA-512's hash computation over one 128-byte `block` (FIPS 180-4 §6.4.2): the message
 /// schedule of eighty words (§4.1.3's σ0 and σ1), eighty rounds over the working variables
 /// (Σ0, Σ1, Ch and Maj), and the hash value advanced by them, every addition modulo 2^64.
-fn compress(state: &mut [u64; 8], block: &[u8]) {
+fn compress(state: &mut [u64; 8], block: &[u8; BLOCK]) {
     let mut w = [0u64; 80];
-    for (word, bytes) in w.iter_mut().zip(block.chunks_exact(8)) {
-        *word = u64::from_be_bytes(bytes.try_into().expect("eight bytes of a 128-byte block"));
+    for (word, bytes) in w.iter_mut().zip(block.as_chunks::<8>().0) {
+        *word = u64::from_be_bytes(*bytes);
     }
     for t in 16..80 {
         let s0 = w[t - 15].rotate_right(1) ^ w[t - 15].rotate_right(8) ^ (w[t - 15] >> 7);

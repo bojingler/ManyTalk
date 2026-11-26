@@ -138,7 +138,8 @@ Conventions:
   function. Slice WS-L1.1 classified those rows one by one: 70 rows of the kernel table have the
   third function, 72 since TESSERA's slice tessera-hood-tx-float (`floatIeeeBytes`,
   `floatFromIeeeBytes`), 73 since its slice tessera-hood-sha384 (`sha384Digest`), listed with its
-  form under "Restricted Level 0" below; every other row of every table is a guard. Ordinary execution and a transaction's attempt read no such class.
+  form under "Restricted Level 0" below; every other row of every table is a guard. Ordinary
+  execution and a transaction's attempt read no such class.
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
   attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`

@@ -854,7 +854,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   ByteArray of 48 bytes or as 96 lowercase hexadecimal digits; anything but a ByteArray signals
   `InvalidArgument`. Primitive `sha384Digest`, written std only (ADR-007), pure: transactional and
   admitted in Level 0's speculative attempts; one call hashes a whole message, a 1 MiB entry in
-  about @@MIB@@ in a release build. A digest, not a cryptographic facility: no HMAC, no streaming.
+  about 1.7 ms in a release build. A digest, not a cryptographic facility: no HMAC, no streaming.
 
 ## [0.5.0] - 2026-11-21
 

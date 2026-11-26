@@ -296,7 +296,7 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    from 0 (R7), one that fails as reason 1; what they write or enqueue is the turn's. A query
    keeps the send form: a send from outside a turn is a query by itself (§1.1.4). The identity
    costs one SHA-384 of the method's disassembly at the caller and one at the home (about 3 KB
-   a method, up to 13 KB in the project), slow until H6, which hashes 13 KB in about @@13KB@@
+   a method, up to 13 KB in the project), slow until H6, which hashes 13 KB in about 23 µs
    (`Sha384 digest:`; slice tessera-hood-sha384).
 
 ### E. The encoding
@@ -758,7 +758,7 @@ Three kernel rows in `mt_interp::primitives::clean_blocks`, rows in `corpus/PRIM
   `--gc-frozen-code on`; `CleanBlockTest` on a `frozen-verify` build under `--gc-frozen-code on`
   and `MANYTALK_GC_STRESS=200` on both executors (no store into the region) — all green.
 
-## Implementation notes of slice tessera-hood-sha384 (H6, SHA-384 as a primitive; 2026-11-26 00:12 to @@END@@)
+## Implementation notes of slice tessera-hood-sha384 (H6, SHA-384 as a primitive; 2026-11-26 00:12 to 01:20)
 
 Built on the slice's branch from `TESSERA` 18ab0d1c, ahead of the row's TM2–TM3, after the
 administrator's go-ahead of 2026-11-26 00:10 ("Yes, please go on"): `H` is SHA-384 (edition 16
@@ -788,7 +788,20 @@ D.10) every block request hashes a method's disassembly twice (3–13 KB, 45–2
   is not the kernel's). Its name cannot clash with the project's `TesseraSha384`; its comment says
   it is a digest and not a general cryptographic facility — no keyed hash, no streaming form, no
   other member of SHA-2. Web-Server's `Sha1` stays as it is.
-- **1 MiB in one primitive** (brief item 1): @@TIMING@@
+- **1 MiB in one primitive** (brief item 1). Measured on the release machine, quiet, with the
+  release binary over the kernel image: `Sha384 digest:` of a 1 MiB ByteArray 1,000 times in
+  1.65 to 1.76 s over six runs against 0.03 to 0.04 s for the same run without the digests, so
+  **about 1.7 ms a mebibyte** (some 600 MiB/s), a binding's 8 KiB about 14 µs, a disassembly's
+  13 KB about 23 µs —
+  `TesseraSha384` takes about 15 s for 1 MiB. The digest runs within the one step of its send,
+  unpolled, as a large copy or big-integer arithmetic does (ADR-011's notes of slice 2, "Left for
+  M2's exit and after"): its worker meets the quantum's preemption (one quantum is about 24 µs,
+  ADR-030A D.5's table) and a collection's handshakes only when it returns (D.3), which delays
+  that worker's part alone, never the program or another worker; an entry is at most 1 MiB.
+  Nothing else limits it: a step budget (`run --eval`'s 200 million) counts it as the one step
+  of its send whatever its length, and the test runner's limit is a test's wall time. So nothing
+  is chunked. One note for H3: a work budget that counts steps counts a digest as one; should a
+  turn's budget have to bound its time, H3 charges the digest by its length.
 - **Tests**: `mt-interp`'s unit tests of the function — FIPS 180-4's four examples (the empty
   message, "abc", the 896-bit message, one million "a"), the padding's boundaries at 111, 112,
   127, 128, 239 and 240 bytes and a mebibyte against Python's `hashlib.sha384`, every prefix of a
@@ -797,7 +810,12 @@ D.10) every block request hashes a method's disassembly twice (3–13 KB, 45–2
   ByteArray at every call, the hex form, a mebibyte, a String refused with `InvalidArgument`);
   `Kernel-Tests`' `Sha384Test` (the examples, the boundaries, a mebibyte, the digest's shape and
   hex form, a fresh digest each call, the refusals, inside `Transaction atomic:`).
-- **Checks** (targeted, D137): @@CHECKS@@
+- **Checks** (targeted, D137; 00:58 to 01:20, the main session's `MEASURING` awaited from 00:22
+  to 00:58): `cargo test -p mt-interp` (every test binary, 215 tests), `-p mt-tx` (9),
+  `-p mt-syntax --test corpus_syntax`; clippy (`--all-targets`) and rustdoc with `-D warnings` for
+  `mt-interp` and `mt-tx`; rustfmt; `docs_check`; Kernel-Tests (1,080, 17 skipped for
+  `fault-injection`; `Sha384Test`'s 7 among them) under the reference executor, `--parallel`,
+  `--level0` and `--level0=broad` — all green. The image's build: 0 errors, 0 warnings.
 - **How the project calls it**: `Sha384 digest: aByteArray` answers what `TesseraSha384 digestOf:
   aByteArray` answers, byte for byte; `TesseraSha384 class >> digestOf:` can answer it at once and
   keep its Smalltalk computation under another selector as the tests' second opinion.
