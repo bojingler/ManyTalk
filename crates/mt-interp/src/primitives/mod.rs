@@ -36,6 +36,7 @@ mod objects;
 mod ownership;
 mod processes;
 mod remote;
+mod sha384;
 mod speculative;
 mod system;
 mod text;
@@ -342,7 +343,8 @@ impl L0Class {
     /// WS-L1.1 gave the column to 70 rows of the kernel table (`corpus/PRIMITIVES.md` lists
     /// them; the module `speculative` says which function each runs) and to no row of the
     /// facilities' or the transactions' tables; TESSERA's slice tessera-hood-tx-float gave it to
-    /// two more, `floatIeeeBytes` and `floatFromIeeeBytes` (72).
+    /// two more, `floatIeeeBytes` and `floatFromIeeeBytes` (72), and slice tessera-hood-sha384 to
+    /// `sha384Digest` (73).
     pub fn of_entry(entry: &PrimitiveEntry) -> L0Class {
         if entry.name == "objectId" || entry.fun_speculative.is_none() {
             L0Class::Guard
@@ -709,6 +711,10 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         text::byte_buffer_as_byte_array,
     )
     .speculative(text::byte_buffer_as_byte_array),
+    // ADR-T01 F row H6 (slice tessera-hood-sha384, branch TESSERA): SHA-384 of a completed
+    // ByteArray, TESSERA's digest `H`; pure and storage-free (a completed ByteArray's bytes are
+    // immutable), so admitted in a speculative attempt as it is.
+    entry("sha384Digest", E::Pure, sha384::sha384_digest).speculative(sha384::sha384_digest),
     entry(
         "stringBuilderNextPut",
         E::ManagedReadWrite,
@@ -1639,10 +1645,11 @@ mod tests {
         // ADR-022 C.4, N.1 (slices M8.0, WS-L1.1): `L0Class::of_entry` admits a row with a
         // `fun_speculative` and makes every other row a guard; only rows of the three categories
         // of §30.1 and the block rows of `Unclassified` (blocks run in the attempt's own mode,
-        // B.2) have the column — 72 of the kernel table, as `corpus/PRIMITIVES.md` lists them,
-        // TESSERA's `floatIeeeBytes` and `floatFromIeeeBytes` (slice tessera-hood-tx-float) among
-        // them —; by category the three are admitted and the eight others are guards, and
-        // `objectId` is denied whatever its column (§2.5).
+        // B.2) have the column — 73 of the kernel table, as `corpus/PRIMITIVES.md` lists them,
+        // TESSERA's `floatIeeeBytes` and `floatFromIeeeBytes` (slice tessera-hood-tx-float) and
+        // `sha384Digest` (slice tessera-hood-sha384) among them —; by category the three are
+        // admitted and the eight others are guards, and `objectId` is denied whatever its column
+        // (§2.5).
         let blocks = [
             "blockValue",
             "blockValueWithArguments",
@@ -1667,7 +1674,7 @@ mod tests {
             };
             assert_eq!(L0Class::of_entry(entry), expected, "{}", entry.name);
         }
-        assert_eq!(with_column, 72, "the third column of the kernel table");
+        assert_eq!(with_column, 73, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -1785,15 +1792,17 @@ mod tests {
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
         // `standInOid` and `standInTimeline`; slice tessera-hood-blocks' three of a clean block
         // (ADR-T01 F row H10), `blockCleanRefusal`, `blockCleanParts` and
-        // `methodCleanBlockAtCopying`.
+        // `methodCleanBlockAtCopying`; slice tessera-hood-sha384's one of the digest (ADR-T01 F
+        // row H6), `sha384Digest`.
         const MAIN_ROWS: usize =
             137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const CLEAN_BLOCK_ROWS: usize = 3;
+        const SHA384_ROWS: usize = 1;
         assert_eq!(
             PRIMITIVES.len(),
-            MAIN_ROWS + FLOAT_BYTES_ROWS + STAND_IN_ROWS + CLEAN_BLOCK_ROWS
+            MAIN_ROWS + FLOAT_BYTES_ROWS + STAND_IN_ROWS + CLEAN_BLOCK_ROWS + SHA384_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

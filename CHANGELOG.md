@@ -851,6 +851,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `CleanBlockError` naming its reason. Primitives `blockCleanRefusal`, `blockCleanParts`
   (immutable reads) and `methodCleanBlockAtCopying` (managed write), transactional, guards in
   Level 0's speculative attempts; no compiler, bytecode or layout change.
+- `Sha384 class >> digest:` and `hexDigest:` (ADR-T01 F row H6; slice tessera-hood-sha384), in
+  Kernel-Text: the SHA-384 digest of FIPS 180-4 over a ByteArray, TESSERA's digest `H`, as a fresh
+  ByteArray of 48 bytes or as 96 lowercase hexadecimal digits; anything but a ByteArray signals
+  `InvalidArgument`. Primitive `sha384Digest`, written std only (ADR-007), pure: transactional and
+  admitted in Level 0's speculative attempts; one call hashes a whole message, a 1 MiB entry in
+  about 1.7 ms in a release build. A digest, not a cryptographic facility: no HMAC, no streaming.
 
 ## [0.5.0] - 2026-11-21
 

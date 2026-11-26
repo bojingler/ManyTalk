@@ -224,6 +224,21 @@ impl Session {
         s
     }
 
+    /// A completed ByteArray of `bytes`, pinned.
+    fn byte_array(&mut self, bytes: &[u8]) -> Oop {
+        let b = self
+            .interp
+            .new_byte_value(
+                &mut self.heap,
+                &mut self.process,
+                mt_core::layout::well_known_classes::BYTE_ARRAY,
+                bytes,
+            )
+            .unwrap();
+        self.interp.pinned().push(b);
+        b
+    }
+
     fn float(&mut self, value: f64) -> Oop {
         let values = Values::new(&self.heap, self.known);
         let f = values
@@ -466,6 +481,57 @@ fn a_floats_ieee_bytes_round_trip_through_the_kernel_image() {
         Some(0x7FF8_0000_0000_0000),
         "the canonical NaN"
     );
+}
+
+#[test]
+fn sha384_digests_a_byte_array_through_the_kernel_image() {
+    // ADR-T01 F row H6 (slice tessera-hood-sha384): `Sha384 class >> digest:` answers FIPS
+    // 180-4's SHA-384 digest of a completed ByteArray as a fresh completed ByteArray of 48 bytes
+    // (`sha384Digest`), a new object at every call; `hexDigest:` spells it in lowercase hex; a
+    // mebibyte, the largest entry a turn hands it, hashes in one call; anything but a ByteArray
+    // fails into the body, which signals `InvalidArgument`.
+    let mut s = Session::open();
+    let sha384 = s.global("Sha384");
+    let abc = s.byte_array(b"abc");
+    let abc_digest = "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded163\
+                      1a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7";
+    let first = s.eval(sha384, "digest:", &[abc]);
+    let second = s.eval(sha384, "digest:", &[abc]);
+    for digest in [first, second] {
+        assert_eq!(s.interp.class_name_of(&s.heap, digest), "ByteArray");
+        assert!(s.heap.is_completed(digest), "a completed ByteArray");
+        assert_eq!(hex(s.heap.bytes(digest)), abc_digest);
+    }
+    assert_ne!(first, second, "every call answers a fresh ByteArray");
+    let spelled = s.eval(sha384, "hexDigest:", &[abc]);
+    assert_eq!(s.text(spelled), abc_digest);
+    let empty = s.byte_array(b"");
+    let digest = s.eval(sha384, "digest:", &[empty]);
+    assert_eq!(
+        hex(s.heap.bytes(digest)),
+        "38b060a751ac96384cd9327eb1b1e36a21fdb71114be0743\
+         4c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+    );
+    let mebibyte = s.byte_array(&vec![0; 1 << 20]);
+    let digest = s.eval(sha384, "digest:", &[mebibyte]);
+    assert_eq!(
+        hex(s.heap.bytes(digest)),
+        "3164673a8ac27576ab5fc06b9adc4ce0aca5bd3025384b1c\
+         f2128a8795e747c431e882785a0bf8dc70b42995db388575",
+        "2^20 zero bytes, against Python's hashlib.sha384"
+    );
+    let text = s.string("abc");
+    match s.send(sha384, "digest:", &[text]) {
+        Step::Terminated(mt_process::Termination::Unhandled(e)) => {
+            assert_eq!(s.interp.class_name_of(&s.heap, e), "InvalidArgument");
+        }
+        other => panic!("a String is refused with InvalidArgument: {other:?}"),
+    }
+}
+
+/// Lowercase hexadecimal digits, two per byte.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[test]
