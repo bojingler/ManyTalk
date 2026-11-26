@@ -2413,242 +2413,74 @@ ToolSessionTest >> assertNoToolIsMisledBy: aSource underAProject: aBoolean [
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool1 [
-	"Slice WS-K44 (ADR-021 C.5, C.6; ADR-035's notes of the slice; decision D6): a class whose class side overrides one of the reflective protocol's messages — a row of reflectiveOverrides, each a lie or a swallowed change — is defined, described, listed, browsed, inspected, edited on both sides, its method removed as a journal's replay removes it, defined again, given a new version and removed as any other, its file written with its own header, and the journal's prior states read from its own state: the tools read the class and change its code without a message to it (Behavior's readers and writers, the behaviorReadOf and behaviorModifyOf primitives). The table's 40 rows two at a time — rows 1 and 2 here —, without a project and under one (UnderAProject1 to 20): each case takes some 0.4 s, and every test's own steps fit the runner's budget whatever the suite defined before it."
-	(self reflectiveOverridesPart: 1) do: [ :source | self assertNoToolFollows: source underAProject: false ]
+	"Slice WS-K44 (ADR-021 C.5, C.6; ADR-035's notes of the slice; decision D6): a class whose class side overrides one of the reflective protocol's messages or the object protocol's — a row of reflectiveOverrides, each a lie or a swallowed change — is described, browsed and edited as any other: the tools read the class and change its code without a message to it (Behavior's readers and writers, the behaviorReadOf and behaviorModifyOf primitives). Six representative rows (fullOverrides) go through the whole life of a class — defined, described, listed, browsed, inspected, saved on both sides, a method removed as a journal's replay removes it, defined again, a new version, removed, its file and the journal's prior states read from its own state —, two a test, here name and superclass, each without a project and under one (UnderAProject1 to 3); every other row the short check under a project (testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject1 to 6). Every case runs in a scratch package of its own, defined and removed with it, so that no retired version piles up in a real package (WS-K44b, after 0.6.0's release gate: the 40 tests of two rows each took 71 s of the suite)."
+	(self fullOverridesPart: 1) do: [ :source | self assertNoToolFollows: source underAProject: false ]
 ]
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject1 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 1) do: [ :source | self assertNoToolFollows: source underAProject: true ]
+	"testAClassSideOverrideOfTheTableMisleadsNoTool1 under a project (ADR-035 B.4, B.5), in a scratch application package of its own, where the kernel's refusals read the class's package and the methods' owners too."
+	(self fullOverridesPart: 1) do: [ :source | self assertNoToolFollows: source underAProject: true ]
 ]
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool2 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 3 and 4, without a project."
-	(self reflectiveOverridesPart: 2) do: [ :source | self assertNoToolFollows: source underAProject: false ]
+	"testAClassSideOverrideOfTheTableMisleadsNoTool1's full rows isValueClass and addSelector:withMethod:, without a project."
+	(self fullOverridesPart: 2) do: [ :source | self assertNoToolFollows: source underAProject: false ]
 ]
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject2 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool2 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 2) do: [ :source | self assertNoToolFollows: source underAProject: true ]
+	"testAClassSideOverrideOfTheTableMisleadsNoTool2 under a project (ADR-035 B.4, B.5), in a scratch application package of its own, where the kernel's refusals read the class's package and the methods' owners too."
+	(self fullOverridesPart: 2) do: [ :source | self assertNoToolFollows: source underAProject: true ]
 ]
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool3 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 5 and 6, without a project."
-	(self reflectiveOverridesPart: 3) do: [ :source | self assertNoToolFollows: source underAProject: false ]
+	"testAClassSideOverrideOfTheTableMisleadsNoTool1's full rows = and isNil, without a project."
+	(self fullOverridesPart: 3) do: [ :source | self assertNoToolFollows: source underAProject: false ]
 ]
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject3 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool3 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 3) do: [ :source | self assertNoToolFollows: source underAProject: true ]
+	"testAClassSideOverrideOfTheTableMisleadsNoTool3 under a project (ADR-035 B.4, B.5), in a scratch application package of its own, where the kernel's refusals read the class's package and the methods' owners too."
+	(self fullOverridesPart: 3) do: [ :source | self assertNoToolFollows: source underAProject: true ]
 ]
 
 { #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool4 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 7 and 8, without a project."
-	(self reflectiveOverridesPart: 4) do: [ :source | self assertNoToolFollows: source underAProject: false ]
+ToolSessionTest >> testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject1 [
+	"testAClassSideOverrideOfTheTableMisleadsNoTool1's short check (WS-K44b) of the rows of reflectiveOverrides that are not fullOverrides, briefOverridesPart: 1 here, in one scratch application package under a project — which runs every path a session without one runs, and the kernel's refusals besides —: each class defined with its override and a method, its file's header its own, described, taken through the steps where its row misled the tools before slice WS-K44 (briefStepsOf:), a method saved into it and its file, the class removed."
+	self assertNoToolFollowsBriefly: (self briefOverridesPart: 1) underAProject: true
 ]
 
 { #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject4 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool4 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 4) do: [ :source | self assertNoToolFollows: source underAProject: true ]
+ToolSessionTest >> testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject2 [
+	"testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject1's rows of briefOverridesPart: 2."
+	self assertNoToolFollowsBriefly: (self briefOverridesPart: 2) underAProject: true
 ]
 
 { #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool5 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 9 and 10, without a project."
-	(self reflectiveOverridesPart: 5) do: [ :source | self assertNoToolFollows: source underAProject: false ]
+ToolSessionTest >> testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject3 [
+	"testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject1's rows of briefOverridesPart: 3."
+	self assertNoToolFollowsBriefly: (self briefOverridesPart: 3) underAProject: true
 ]
 
 { #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject5 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool5 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 5) do: [ :source | self assertNoToolFollows: source underAProject: true ]
+ToolSessionTest >> testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject4 [
+	"testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject1's rows of briefOverridesPart: 4."
+	self assertNoToolFollowsBriefly: (self briefOverridesPart: 4) underAProject: true
 ]
 
 { #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool6 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 11 and 12, without a project."
-	(self reflectiveOverridesPart: 6) do: [ :source | self assertNoToolFollows: source underAProject: false ]
+ToolSessionTest >> testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject5 [
+	"testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject1's rows of briefOverridesPart: 5."
+	self assertNoToolFollowsBriefly: (self briefOverridesPart: 5) underAProject: true
 ]
 
 { #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject6 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool6 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 6) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool7 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 13 and 14, without a project."
-	(self reflectiveOverridesPart: 7) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject7 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool7 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 7) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool8 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 15 and 16, without a project."
-	(self reflectiveOverridesPart: 8) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject8 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool8 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 8) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool9 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 17 and 18, without a project."
-	(self reflectiveOverridesPart: 9) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject9 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool9 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 9) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool10 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 19 and 20, without a project."
-	(self reflectiveOverridesPart: 10) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject10 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool10 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 10) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool11 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 21 and 22, without a project."
-	(self reflectiveOverridesPart: 11) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject11 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool11 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 11) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool12 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 23 and 24, without a project."
-	(self reflectiveOverridesPart: 12) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject12 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool12 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 12) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool13 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 25 and 26, without a project."
-	(self reflectiveOverridesPart: 13) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject13 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool13 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 13) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool14 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 27 and 28, without a project."
-	(self reflectiveOverridesPart: 14) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject14 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool14 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 14) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool15 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 29 and 30, without a project."
-	(self reflectiveOverridesPart: 15) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject15 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool15 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 15) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool16 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 31 and 32, without a project."
-	(self reflectiveOverridesPart: 16) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject16 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool16 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 16) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool17 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 33 and 34, = and hash (the review of slice WS-K44, M1: a class-side = anObject ^ true made the class a value class to Behavior isValueClass:, its kind abstract and its file's header lose its instance variables), without a project."
-	(self reflectiveOverridesPart: 17) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject17 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool17 under a project confined to Web-Tools (ADR-035 B.4, B.5), where the kernel's refusals read the class's package and the methods' owners too."
-	(self reflectiveOverridesPart: 17) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool18 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 35 and 36, isNil and notNil (the re-check of slice WS-K44, m2: a class-side isNil ^ true wrote no file, notNil ^ false made a save notFound, isKindOf: aClass ^ false made it fail to compile), without a project."
-	(self reflectiveOverridesPart: 18) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject18 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool18 under a project confined to Web-Tools (ADR-035 B.4, B.5)."
-	(self reflectiveOverridesPart: 18) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool19 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 37 and 38, ifNil: and ifNotNil: (the re-check of slice WS-K44, m2: a class-side isNil ^ true wrote no file, notNil ^ false made a save notFound, isKindOf: aClass ^ false made it fail to compile), without a project."
-	(self reflectiveOverridesPart: 19) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject19 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool19 under a project confined to Web-Tools (ADR-035 B.4, B.5)."
-	(self reflectiveOverridesPart: 19) do: [ :source | self assertNoToolFollows: source underAProject: true ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoTool20 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's rows 39 and 40, isKindOf: and isMemberOf: (the re-check of slice WS-K44, m2: a class-side isNil ^ true wrote no file, notNil ^ false made a save notFound, isKindOf: aClass ^ false made it fail to compile), without a project."
-	(self reflectiveOverridesPart: 20) do: [ :source | self assertNoToolFollows: source underAProject: false ]
-]
-
-{ #category : #'tests - class editing' }
-ToolSessionTest >> testAClassSideOverrideOfTheTableMisleadsNoToolUnderAProject20 [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool20 under a project confined to Web-Tools (ADR-035 B.4, B.5)."
-	(self reflectiveOverridesPart: 20) do: [ :source | self assertNoToolFollows: source underAProject: true ]
+ToolSessionTest >> testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject6 [
+	"testAClassSideOverrideOfTheTableIsCheckedBrieflyUnderAProject1's rows of briefOverridesPart: 6."
+	self assertNoToolFollowsBriefly: (self briefOverridesPart: 6) underAProject: true
 ]
 
 { #category : #'tests - class editing' }
@@ -2703,9 +2535,36 @@ ToolSessionTest >> testTheMetaclassOfAClassWithOverridesIsReadAndChangedAsItsOwn
 ]
 
 { #category : #'support - class editing' }
-ToolSessionTest >> reflectiveOverridesPart: anInteger [
-	"The rows 2 * anInteger - 1 and 2 * anInteger of reflectiveOverrides, a test's share."
-	^ self reflectiveOverrides copyFrom: 2 * anInteger - 1 to: 2 * anInteger
+ToolSessionTest >> fullOverrides [
+	"The rows of reflectiveOverrides, and name, that go through a class's whole life (assertNoToolFollows:underAProject:; WS-K44b): the defined name, the superclass chain, the value kind, an install, the comparison and the nil test of a class — one of each kind of what misled the tools before slice WS-K44."
+	^ #(
+		'name ^ ''Elsewhere'''
+		'superclass ^ ToolSessionEditFixture'
+		'isValueClass ^ true'
+		'addSelector: aSymbol withMethod: aMethod ^ self'
+		'= anObject ^ true'
+		'isNil ^ true' )
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> fullOverridesPart: anInteger [
+	"The full rows 2 * anInteger - 1 and 2 * anInteger, a test's share."
+	^ self fullOverrides copyFrom: 2 * anInteger - 1 to: 2 * anInteger
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> briefOverrides [
+	"The rows of reflectiveOverrides the short check takes (assertNoToolFollowsBriefly:in:package:files:): all but fullOverrides."
+	^ self reflectiveOverrides reject: [ :each | self fullOverrides includes: each ]
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> briefOverridesPart: anInteger [
+	"The anInteger-th of six shares of briefOverrides, a test's: six rows, five in the last."
+	| rows size |
+	rows := self briefOverrides.
+	size := rows size + 5 // 6.
+	^ rows copyFrom: anInteger - 1 * size + 1 to: (anInteger * size min: rows size)
 ]
 
 { #category : #'support - class editing' }
@@ -2756,6 +2615,85 @@ ToolSessionTest >> reflectiveOverrides [
 
 
 { #category : #'support - class editing' }
+ToolSessionTest >> assertNoToolFollowsBriefly: someSources underAProject: aBoolean [
+	"The short check of someSources, rows of briefOverrides (WS-K44b): one session with a sources writer — under a project when aBoolean —, one scratch package defined for them and removed after them, each row's class defined, checked and removed in it (assertNoToolFollowsBriefly:in:package:files:)."
+	| files session package |
+	files := RecordingFiles new.
+	session := aBoolean
+		ifTrue: [ self projectSessionOver: files ]
+		ifFalse: [ (ToolSession on: connection) sourcesWriter: (SourcesWriter on: '/sources' files: files); yourself ].
+	package := self scratchPackageIn: session.
+	[ someSources do: [ :each | self assertNoToolFollowsBriefly: each in: session package: package files: files ] ]
+		ensure: [ self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> assertNoToolFollowsBriefly: aSource in: aSession package: aPackage files: someFiles [
+	"One row of the short check (WS-K44b): a class whose class side defines aSource is defined with an instance method and written with its own header (superclass, instance and class variables, no #type or #kind), warned of as ownStateSelectors says, described, taken through the row's own steps (briefStepsOf:, where the row misled the tools before slice WS-K44), given a method saved into it and its file, and removed."
+	| name selector path var reply var class var text header |
+	name := (self freshName: 'K44Brief') asString.
+	selector := (Parser parseMethod: aSource) selector.
+	path := '/sources/' , aPackage , '/' , name , '.class.st'.
+	header := self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''k44Slot'' ], #classVars : [ ''var K44Shared'' ], #category : ''' , aPackage , ''''.
+	[ reply := self ask: aSession op: 'code.defineClass' args: (self args: {
+		'package'. aPackage. 'definition'. header. 'comment'. 'Real comment.'.
+		'methods'. {
+			self args: { 'side'. 'class'. 'source'. aSource. 'category'. 'probing' }.
+			self args: { 'side'. 'instance'. 'source'. 'k44Slot ^ k44Slot'. 'category'. 'accessing' } } }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self assert: { 'classDefined'. 'identity'. { aPackage , '/' , name , '.class.st' } } equals: { (reply at: 'result') at: 'change'. (reply at: 'result') at: 'kind'. (reply at: 'result') at: 'written' } for: aSource.
+	self assert: (((reply at: 'result') at: 'warnings') anySatisfy: [ :each | each beginsWith: name , ' class >> ' , selector , ' overrides ' , selector , ': only the application''s own code sees the override' ]) = (ToolSession ownStateSelectors includes: selector) description: aSource.
+	class := Smalltalk at: name asSymbol.
+	self assert: ((Behavior includesSelector: selector in: (Behavior classOf: class)) and: [ Behavior includesSelector: #k44Slot in: class ]) description: aSource.
+	text := self text: (someFiles textAt: path) upTo: $}.
+	self assert: ((text includesSubstring: '#superclass : #IdentityObject') and: [ (text includesSubstring: '''k44Slot''') and: [ text includesSubstring: '''var K44Shared''' ] ]) description: aSource , ': ' , text.
+	self deny: ((text includesSubstring: 'fake') or: [ (text includesSubstring: 'Fake') or: [ (text includesSubstring: '#type') or: [ text includesSubstring: '#kind' ] ] ]) description: aSource , ': ' , text.
+	reply := (self ask: aSession op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
+	self assert: { name. 'IdentityObject'. 'identity'. #('k44Slot'). #('K44Shared') } equals: { reply at: 'name'. reply at: 'superclass'. reply at: 'kind'. (reply at: 'instanceVariableNames') asArray. (reply at: 'classVariableNames') asArray } for: aSource.
+	(self briefStepsOf: selector) do: [ :step | self briefStep: step of: aSource class: class name: name in: aSession package: aPackage header: header files: someFiles ].
+	reply := self ask: aSession op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'k44Double ^ k44Slot ifNil: [ 2 ]'. 'category'. 'accessing' }).
+	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+	self assert: ((Behavior includesSelector: #k44Double in: class) and: [ (someFiles textAt: path) includesSubstring: name , ' >> k44Double [' ]) description: aSource.
+	"Removed through the manager, which refuses a class with subclasses — the tools' removal, its file's warning aside, is the full rows'."
+	reply := PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | refusal ].
+	self deny: (reply isKindOf: CodeChangeRefusal) description: aSource , ': ' , reply printString.
+	self deny: (Smalltalk includesKey: name asSymbol) description: aSource ]
+		ensure: [ (Smalltalk includesKey: name asSymbol) ifTrue: [ PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> briefStepsOf: aSelector [
+	"The steps of the short check beyond its definition, description, save and removal that the row of aSelector needs, the step where it misled the tools before slice WS-K44 (WS-K44b): the protocols for the method dictionary's and the protocols' selectors, an inspection for the slots, a method's removal for the removals and includesSelector: (which a removal asks), a header defined again for the update and the shape."
+	(#(#methodDictionary #protocols #protocolOf: #selectorsInProtocol:) includes: aSelector) ifTrue: [ ^ #(#protocols) ].
+	aSelector == #allInstanceVariableNames ifTrue: [ ^ #(#inspect) ].
+	(#(#includesSelector: #removeSelector: #primRemoveSelector: #privateRemoveSelector:) includes: aSelector) ifTrue: [ ^ #(#removal) ].
+	(#(#privateUpdate: #instanceShape) includes: aSelector) ifTrue: [ ^ #(#again) ].
+	^ #()
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> briefStep: aStep of: aSource class: aClass name: aName in: aSession package: aPackage header: aHeader files: someFiles [
+	"One of briefStepsOf:'s steps for the class aClass named aName (WS-K44b)."
+	| var reply |
+	aStep == #protocols ifTrue: [
+		reply := (self ask: aSession op: 'code.protocols' args: (self args: { 'class'. aName. 'side'. 'instance' })) at: 'result'.
+		^ self assert: (reply anySatisfy: [ :each | (each at: 'name') = 'accessing' and: [ ((each at: 'selectors') collect: [ :one | one asString ]) asArray = #('k44Slot') ] ]) description: aSource ].
+	aStep == #inspect ifTrue: [
+		reply := (self ask: aSession op: 'inspect.fields' ref: ((self evaluate: aName , ' new' in: aSession) at: 'object')) at: 'result'.
+		^ self assert: #('k44Slot') equals: (reply collect: [ :each | each at: 'name' ]) asArray for: aSource ].
+	aStep == #removal ifTrue: [
+		reply := self ask: aSession op: 'code.save' args: (self args: { 'class'. aName. 'side'. 'instance'. 'source'. 'k44Triple ^ 3'. 'category'. 'accessing' }).
+		self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+		reply := self ask: aSession op: 'code.removeMethod' args: (self args: { 'class'. aName. 'side'. 'instance'. 'selector'. 'k44Triple' }).
+		self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
+		^ self deny: (Behavior includesSelector: #k44Triple in: aClass) description: aSource ].
+	aStep == #again ifTrue: [
+		reply := self ask: aSession op: 'code.defineClass' args: (self args: { 'package'. aPackage. 'definition'. aHeader. 'comment'. 'Another comment.' }).
+		^ self assert: ((reply includesKey: 'result') and: [ ((reply at: 'result') at: 'change') = 'classChanged' and: [ (Behavior commentOf: aClass) = 'Another comment.' ] ]) description: aSource , ': ' , (Json render: reply) ].
+	^ self error: 'no brief step ', aStep printString
+]
+
+{ #category : #'support - class editing' }
 ToolSessionTest >> text: aString upTo: aCharacter [
 	"aString's characters before the first aCharacter, all of them when there is none."
 	| at |
@@ -2771,17 +2709,15 @@ ToolSessionTest >> assert: expected equals: actual for: aSource [
 
 { #category : #'support - class editing' }
 ToolSessionTest >> assertNoToolFollows: aSource underAProject: aBoolean [
-	"testAClassSideOverrideOfTheTableMisleadsNoTool1's and its siblings' one case (slice WS-K44): a class whose class side defines aSource, through a session with a sources writer — under a project confined to Web-Tools when aBoolean, in a scratch package otherwise."
+	"testAClassSideOverrideOfTheTableMisleadsNoTool1's and its siblings' one case (slice WS-K44): a class whose class side defines aSource, through a session with a sources writer — under a project when aBoolean —, in a scratch package of its own, defined and removed with the case (WS-K44b: a real package kept every case's retired versions)."
 	| files var session var package name selector path header var reply var class var version var text var prior |
 	files := RecordingFiles new.
 	aBoolean
-		ifTrue: [
-			session := self projectSessionOver: files.
-			package := 'Web-Tools' ]
+		ifTrue: [ session := self projectSessionOver: files ]
 		ifFalse: [
 			session := ToolSession on: connection.
-			session sourcesWriter: (SourcesWriter on: '/sources' files: files).
-			package := self scratchPackageIn: session ].
+			session sourcesWriter: (SourcesWriter on: '/sources' files: files) ].
+	package := self scratchPackageIn: session.
 	name := (self freshName: 'K44Own') asString.
 	selector := (Parser parseMethod: aSource) selector.
 	path := '/sources/' , package , '/' , name , '.class.st'.
@@ -2861,7 +2797,7 @@ ToolSessionTest >> assertNoToolFollows: aSource underAProject: aBoolean [
 	self deny: (Smalltalk includesKey: name asSymbol) description: aSource ]
 		ensure: [
 			(Smalltalk includesKey: name asSymbol) ifTrue: [ self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }) ].
-			aBoolean ifFalse: [ self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ] ]
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
 ]
 
 { #category : #'support - project' }

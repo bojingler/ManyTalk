@@ -7,11 +7,14 @@ next ``## `` heading. Every line that is not blank is one command with its expec
 trailing ``#`` comment (a comment-only line runs nothing; a line continued with ``\\`` is
 refused). The **build** is a line whose program is ``cargo``; the **serve line** is the last line
 and the only one whose program is ``manytalk`` (any path) with the command word ``serve`` (the
-word after the program).
+word after the program); a **test line** is one whose program is ``manytalk`` with the command
+word ``test``.
 
 ``run`` runs the block line by line in a directory (the clone; ``--warm``: the checkout), each line
-through ``bash -c`` in a process group of its own under its time limit — 600 s for the build, 60 s
-for every other line (G.5) —, stopped whole (TERM, then KILL) when the limit passes, and expects
+through ``bash -c`` in a process group of its own under its time limit — 600 s for the build,
+300 s for a test line (the image's whole suite: about 105 to 115 s on the release machine at
+0.6.0, so some 140 s on Windows at 0.5.0's ratio of about 1.24, with twice that as margin; WS-K44b,
+after 0.6.0's Windows gate passed 60 s), 60 s for every other line (G.5) —, stopped whole (TERM, then KILL) when the limit passes, and expects
 every exit status to be 0. On Windows (ADR-024 C.2, item 4; slice WS-N1.2) a line runs through
 PowerShell — ``powershell.exe -NoProfile -NonInteractive``, the line an encoded command, so no
 quoting stands between the README and the shell —, since the README says the block runs there as
@@ -55,6 +58,7 @@ from pathlib import Path
 import proctree
 
 BUILD_LIMIT = 600.0
+TEST_LIMIT = 300.0
 LINE_LIMIT = 60.0
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SERVING = re.compile(r"^serving http://127\.0\.0\.1:(\d+)/\?token=([0-9a-fA-F]+)\s*$")
@@ -81,11 +85,11 @@ class Line:
     command: str       # the command, its comment dropped
     comment: str       # the trailing comment: the expected effect
     argv: tuple[str, ...]
-    kind: str          # "build", "serve" or "run"
+    kind: str          # "build", "serve", "test" or "run"
 
     @property
     def limit(self) -> float:
-        return BUILD_LIMIT if self.kind == "build" else LINE_LIMIT
+        return {"build": BUILD_LIMIT, "test": TEST_LIMIT}.get(self.kind, LINE_LIMIT)
 
 
 def comment_start(line: str) -> int | None:
@@ -116,6 +120,11 @@ def comment_start(line: str) -> int | None:
 def is_serve(argv: tuple[str, ...]) -> bool:
     """A ``manytalk serve`` line: the program is ``manytalk`` (any path), the command word ``serve``."""
     return len(argv) >= 2 and Path(argv[0]).name == "manytalk" and argv[1] == "serve"
+
+
+def is_test(argv: tuple[str, ...]) -> bool:
+    """A ``manytalk test`` line: the program is ``manytalk`` (any path), the command word ``test``."""
+    return len(argv) >= 2 and Path(argv[0]).name == "manytalk" and argv[1] == "test"
 
 
 def block_lines(readme: str) -> list[Line]:
@@ -162,7 +171,8 @@ def block_lines(readme: str) -> list[Line]:
             argv = tuple(shlex.split(command))
         except ValueError as error:
             raise BlockError(f"README.md line {number} does not parse as one command: {error}") from None
-        kind = "serve" if is_serve(argv) else "build" if argv and argv[0] == "cargo" else "run"
+        kind = ("serve" if is_serve(argv) else "build" if argv and argv[0] == "cargo"
+                else "test" if is_test(argv) else "run")
         commands.append(Line(number, text, command, comment, argv, kind))
     if not commands:
         raise BlockError("the quickstart's sh block holds no command")

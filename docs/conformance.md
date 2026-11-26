@@ -3929,8 +3929,9 @@ quickstart on a clean machine, the README being the test's input:
    `bash -c` in the clone — on Windows through PowerShell,
    `powershell.exe -NoProfile -NonInteractive` with the line as an encoded command, its status the
    native command's (ADR-024 C.2 item 4; slice WS-N1.2) —, in a process group of its own under its
-   limit — 600 s for the build, 60 s for every other line —, stopped whole when the limit passes,
-   and its exit status must be 0. 5. Only the serve line's interaction is replaced: it starts with
+   limit — 600 s for the build, 300 s for each `manytalk test` line (since WS-K44b, after 0.6.0's
+   Windows gate: the suite takes some 140 s there), 60 s for every other line —, stopped whole when
+   the limit passes, and its exit status must be 0. 5. Only the serve line's interaction is replaced: it starts with
    `--port 0` (replacing a port the line names) and a pipe as standard input; its `serving` line
    gives the port and the token; one `code.source` round trip (`Integer >> +` answers its source)
    and one `eval.evaluate` (`3 + 4` answers `7`) go over a WebSocket on `/ws` with the token — a
