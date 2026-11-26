@@ -1,7 +1,9 @@
 "I am an immutable sequence of bytes (Integers 0 to 255), a value of the privileged #bytes
 domain (spec §1.8, ADR-004): two byte arrays are equal exactly when their bytes are equal. The
 literal #[1 2 3] denotes a ByteArray. Mutable bytes live in a ByteBuffer, whose asByteArray
-completes a fresh ByteArray; asString decodes the receiver as UTF-8."
+completes a fresh ByteArray; asString decodes the receiver as UTF-8. copyFrom:to: answers a
+fresh ByteArray of a range of my bytes in one primitive (ADR-T01 F row H11), and a ByteBuffer
+copies mine with replaceFrom:to:with:startingAt:, in one primitive too."
 Class {
 	#name : #ByteArray,
 	#superclass : #ValueSequence,
@@ -71,6 +73,15 @@ ByteArray >> utf8Decoded [
 ByteArray >> decodeUtf8From: start to: stop [
 	<primitive: #bytesDecodeUtf8>
 	^ SubscriptOutOfBounds signalFor: stop
+]
+
+{ #category : #copying }
+ByteArray >> copyFrom: start to: stop [
+	"A fresh ByteArray of my bytes start to stop, empty for stop = start - 1, in one primitive.
+	Anything else runs the inherited method: a stop further below start answers an empty
+	ByteArray, a bound outside my bytes signals SubscriptOutOfBounds."
+	<primitive: #byteArrayCopyFrom>
+	^ super copyFrom: start to: stop
 ]
 
 { #category : #converting }

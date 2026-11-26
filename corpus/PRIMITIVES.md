@@ -137,18 +137,20 @@ Conventions:
   (§2.5: an attempt reserves no ID), and a row of the three categories without the third
   function. Slice WS-L1.1 classified those rows one by one: 70 rows of the kernel table have the
   third function, 72 since TESSERA's slice tessera-hood-tx-float (`floatIeeeBytes`,
-  `floatFromIeeeBytes`), 73 since its slice tessera-hood-sha384 (`sha384Digest`), listed with its
-  form under "Restricted Level 0" below; every other row of every table is a guard. Ordinary
-  execution and a transaction's attempt read no such class.
+  `floatFromIeeeBytes`), 73 since its slice tessera-hood-sha384 (`sha384Digest`), 75 since its
+  slice tessera-hood-bytes (`byteBufferReplaceFrom`, `byteArrayCopyFrom`), listed with its form
+  under "Restricted Level 0" below; every other row of every table is a guard. Ordinary execution
+  and a transaction's attempt read no such class.
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
-  attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`
-  and the builder's `stringBuilderNextPut` and `stringBuilderNextPutAll` store through the
-  attempt's undo log (an owned object older than the attempt is logged before the store, the
-  attempt's own allocations are written in place; a region-0 object, shared storage, is read and
-  written through the attempt's TL2 since WS-T2.2, the builder's in-place append into a region-0
-  buffer refused with `TransactionEffectError`), `sharedAt` and `sharedAtPut` go through TL2
-  (WS-T1.2),
+  attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`,
+  the builder's `stringBuilderNextPut` and `stringBuilderNextPutAll` and, on TESSERA's branch,
+  `byteBufferReplaceFrom` (each 64-bit unit of its range once, all before its first store) store
+  through the attempt's undo log (an owned object older than the attempt is logged before the
+  store, the attempt's own allocations are written in place; a region-0 object, shared storage,
+  is read and written through the attempt's TL2 since WS-T2.2, the builder's in-place append into
+  a region-0 buffer refused with `TransactionEffectError`; the replace leaves a shared buffer to
+  its method's loop), `sharedAt` and `sharedAtPut` go through TL2 (WS-T1.2),
   and since WS-T1.3 `processName`, `processPriority` and `processIsTerminated` refuse another
   process's receiver (H.1), `exceptionOuter` refuses an exception whose handler lies below the
   attempt's boundary (L.1), and `afterCommit` registers its block (H.4). Since WS-T1.4 (C.11)
@@ -274,6 +276,8 @@ above every other number; `==` compares representations (`1 == 1.0` false).
 | `bytesDecodeUtf8` | `ByteArray >> decodeUtf8From: start to: stop`, `ByteBuffer >> decodeUtf8From: start to: stop` | The String decoded from bytes `start..stop` (UTF-8; invalid sequences become U+FFFD); `start = stop + 1` gives ''. | bounds not in 1..size (with the empty case allowed) | immutable read (ByteArray), managed read (ByteBuffer) |
 | `byteBufferAsByteArray` | `ByteBuffer >> byteArrayFrom: start to: stop` | A completed ByteArray copy of bytes `start..stop`. | bounds | managed read |
 | `sha384Digest` | `Sha384 class >> digest: aByteArray` (a corpus choice; TESSERA's branch) | ADR-T01 F row H6 (slice tessera-hood-sha384): the SHA-384 digest of FIPS 180-4 (§6.5: SHA-512's computation from SHA-384's own initial hash value, the first 384 bits of the result) of the argument's bytes, as a fresh completed `ByteArray` of 48 bytes, most significant first (`mt_interp`'s `primitives::sha384`, std only, ADR-007) — TESSERA's digest `H` (edition 16 R0). The argument, of any length, is read as immutable storage (a completed value, plain loads; ADR-019 C.9); the receiver is not read. One call hashes the whole message, unpolled, as a large copy runs: 1 MiB, the largest entry a turn hands it, takes about 1.7 ms in a release build. Transactional, so a turn hashes inside its transaction; admitted in a speculative attempt as it is (Restricted Level 0, *shared*). | anything but a completed `ByteArray`, before any effect: the body signals `InvalidArgument` | pure |
+| `byteBufferReplaceFrom` | `ByteBuffer >> replaceFrom: start to: stop with: replacement startingAt: replacementStart` (TESSERA's branch) | ADR-T01 F row H11 (slice tessera-hood-bytes): replaces the receiver's bytes `start..stop` by `replacement`'s from `replacementStart` — a completed `ByteArray` (immutable storage, plain loads; ADR-019 C.9), another `ByteBuffer` or the receiver itself — in one call and answers the receiver (`mt_interp`'s `primitives::bytes`). The result is the inherited loop's (`SequenceableCollection >> replaceFrom:to:with:startingAt:`: forward, index by index, each read seeing the stores before it) for every input, so the receiver as its own source moves its bytes toward the front from a later start and repeats the bytes just stored from an earlier, overlapping one. An empty range (`stop < start`) answers the receiver before anything is checked, as the loop runs no iteration. A `ByteBuffer` source is read with Read authority, as the loop's first `at:` reads it, then the receiver is authorized whole for Write (`resolve_object`); bytes store no reference. The store tells the access mode of every 64-bit unit of the range before its first store (`mt_authority::write_owned_bytes_trusted`): inside a transaction's attempt each unit older than the attempt is undo-logged once, the record a byte store makes (ADR-019 C.2), so an abort restores the range as it restores the loop's stores, and the attempt's own buffer is written in place. One call copies the whole range, unpolled, as `sha384Digest` hashes a whole message. Transactional; in a speculative attempt its `Speculative` instantiation, which writes the attempt's own buffers alone (Restricted Level 0, *built*). The inherited `copyFrom:to:` and `,` of a ByteBuffer, `ByteArray >> asByteBuffer` and a `WriteStream`'s growth copy through it. | before any effect, so that the body runs the loop and signals what it signals after the stores it makes: an argument that is not a SmallInteger; an index of the range outside the receiver or the source; a source of another kind (an `Array`, an `Interval`, a `String`); a receiver or `ByteBuffer` source of a subclass, which may redefine `at:put:` or `at:`; a read-only receiver; a receiver that is a shared location (region 0, a shared region), whose units the loop writes through the mode; a read or write the barrier refuses (`OwnershipError`, `AccessSuspended`), which the loop meets at its first access of that object — a wait for a grant, a retry, a guard is the primitive's own, before any store | managed write |
+| `byteArrayCopyFrom` | `ByteArray >> copyFrom: start to: stop` (TESSERA's branch) | ADR-T01 F row H11 (slice tessera-hood-bytes): a fresh completed `ByteArray` of the receiver's bytes `start..stop`, empty for `stop = start - 1` from 1 to `size + 1` — what the inherited `ValueSequence >> copyFrom:to:` answers — in one call (`mt_interp`'s `primitives::bytes`). The receiver, a completed `ByteArray`, is read as immutable storage (plain loads; ADR-019 C.9), as `sha384Digest` reads its argument. Transactional; admitted in a speculative attempt as it is (Restricted Level 0, *shared*). | anything else, before any effect, the body running the inherited method: a stop further below `start` (an empty ByteArray there), an end outside the receiver (`SubscriptOutOfBounds`), an argument that is not a SmallInteger | pure |
 | `stringBuilderNextPut` | `StringBuilder >> nextPut: aCharacter` | Appends the UTF-8 bytes of `aCharacter` to the `buffer` slot (slot 1, a ByteBuffer, replaced by a larger one in the same allocation domain when full), increments `byteCount` (slot 2) and `characterCount` (slot 3); answers `aCharacter`. The slot order is the `#instVars` order of the class header. The builder needs Write authority. The buffer is authorized on its own (§4.4): Write for an append in place, Read when it is full and copied. A refusal signals `OwnershipError` before any effect. A builder in region 0 refuses a process-owned buffer with `BoundaryViolation`. | not a Character; a byte count beyond the buffer; a closure receiver, which a method naming the primitive may give it (slice WS-K40) | managed write |
 | `stringBuilderNextPutAll` | `StringBuilder >> nextPutAll: aString` | Appends every character of a String or Symbol as `stringBuilderNextPut` does; answers `aString`. | not a String/Symbol (body falls back to `do:`); a closure receiver, which a method naming the primitive may give it (slice WS-K40) | managed write |
 
@@ -762,8 +766,10 @@ other), and the send re-executes inline. Every row's third column is one of thre
   string rows read their bytes through the guarded barrier. The 33 rows (35 since TESSERA's slice
   tessera-hood-tx-float, which adds `floatFromIeeeBytes` and `floatIeeeBytes`, reading a completed
   ByteArray's bytes and a Float's word; 36 since its slice tessera-hood-sha384, which adds
-  `sha384Digest`, reading a completed ByteArray's bytes): `basicSize`,
-  `blockValue`, `blockValueWithArguments`, `byteBufferAsByteArray`, `bytesDecodeUtf8`,
+  `sha384Digest`, reading a completed ByteArray's bytes; 37 since its slice tessera-hood-bytes,
+  which adds `byteArrayCopyFrom`, reading a completed ByteArray's bytes too): `basicSize`,
+  `blockValue`, `blockValueWithArguments`, `byteArrayCopyFrom`, `byteBufferAsByteArray`,
+  `bytesDecodeUtf8`,
   `characterCodePoint`, `characterFromCodePoint`, `classSideDeclarations`, `floatArithmetic`,
   `floatCompare`, `floatFromIeeeBytes`, `floatFunction`, `floatIeeeBytes`, `floatPrintString`,
   `floatTruncated`, `globalIncludesKey`,
@@ -778,10 +784,13 @@ other), and the send re-executes inline. Every row's third column is one of thre
   access mode, whose accesses go through the guarded barrier (tag-1 objects and the attempt's own
   chunks admitted, every other target a guard), or a function of
   `mt_interp::primitives::speculative` that checks its receiver first (`Tag::RUNTIME` and its kind:
-  a class or metaclass, a compiled method or block). The 37 rows: `basicAt`, `basicAtPut`,
+  a class or metaclass, a compiled method or block). The 37 rows (38 since TESSERA's slice
+  tessera-hood-bytes, which adds `byteBufferReplaceFrom`, storing into the attempt's own buffers
+  alone): `basicAt`, `basicAtPut`,
   `basicNew`, `basicNewSize`, `behaviorCategory`, `behaviorComment`, `behaviorInstVarNames`,
   `behaviorInstanceShape`, `behaviorIsAbstract`, `behaviorMethodAt`, `behaviorName`,
-  `behaviorPackage`, `behaviorSubclasses`, `behaviorSuperclass`, `classVariableNames`,
+  `behaviorPackage`, `behaviorSubclasses`, `behaviorSuperclass`, `byteBufferReplaceFrom`,
+  `classVariableNames`,
   `compiledBlockManifest`, `compiledBlockMethod`, `compiledBlockNumArgs`, `globalAt`,
   `instVarAt`, `instVarAtPut`, `metaclassSoleInstance`, `methodBytecodes`, `methodCategory`,
   `methodClass`, `methodHeader`, `methodLiterals`, `methodNumArgs`, `methodPrimitiveName`,

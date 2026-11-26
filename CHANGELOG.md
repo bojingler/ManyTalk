@@ -857,6 +857,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `InvalidArgument`. Primitive `sha384Digest`, written std only (ADR-007), pure: transactional and
   admitted in Level 0's speculative attempts; one call hashes a whole message, a 1 MiB entry in
   about 1.7 ms in a release build. A digest, not a cryptographic facility: no HMAC, no streaming.
+- Bulk byte copies (ADR-T01 F row H11; slice tessera-hood-bytes): `ByteBuffer >>
+  replaceFrom:to:with:startingAt:` copies from a ByteArray, another ByteBuffer or the buffer itself
+  in one primitive, and `ByteArray >> copyFrom:to:` answers a fresh ByteArray of a range in one;
+  each result is the inherited loop's for every input — an overlapping range of one buffer is
+  copied forward, index by index, as the loop copies it —, and whatever the primitive refuses runs
+  the loop, whose errors stay. Through them a ByteBuffer's `copyFrom:to:` and `,`, `ByteArray >>
+  asByteBuffer` and a WriteStream's growth copy in one primitive too. Primitives
+  `byteBufferReplaceFrom` (managed write: inside a transaction each 64-bit unit of the range is
+  undo-logged once before the first store, `mt_authority::write_owned_bytes_trusted`) and
+  `byteArrayCopyFrom` (pure), transactional and admitted in Level 0's speculative attempts.
 
 ## [0.5.0] - 2026-11-21
 

@@ -20,7 +20,9 @@
 //! WS-T1.2 the facilities' `sharedAt` and `sharedAtPut` (TL2); since WS-T1.3 the observations
 //! `processName`, `processPriority` and `processIsTerminated`, which refuse another process
 //! (H.1), `exceptionOuter`, which refuses an exception handled below the boundary (L.1), and
-//! `mt-tx`'s `afterCommit`, which registers inside an attempt (H.4).
+//! `mt-tx`'s `afterCommit`, which registers inside an attempt (H.4); on the branch TESSERA the
+//! bulk replace of a `ByteBuffer`'s bytes, `byteBufferReplaceFrom` (ADR-T01 F row H11), a store
+//! as the builder's appends are.
 //!
 //! **The effect gate** (H.1; slice WS-T1.3): `Interpreter::send_in::<InAttempt>` refuses a
 //! `Forbidden` or `Staged` row with `TransactionEffectError` before its function runs, whatever
@@ -28,6 +30,7 @@
 //! nothing for the classification.
 
 mod blocks;
+mod bytes;
 mod clean_blocks;
 pub mod concurrency;
 mod exceptions;
@@ -343,8 +346,9 @@ impl L0Class {
     /// WS-L1.1 gave the column to 70 rows of the kernel table (`corpus/PRIMITIVES.md` lists
     /// them; the module `speculative` says which function each runs) and to no row of the
     /// facilities' or the transactions' tables; TESSERA's slice tessera-hood-tx-float gave it to
-    /// two more, `floatIeeeBytes` and `floatFromIeeeBytes` (72), and slice tessera-hood-sha384 to
-    /// `sha384Digest` (73).
+    /// two more, `floatIeeeBytes` and `floatFromIeeeBytes` (72), slice tessera-hood-sha384 to
+    /// `sha384Digest` (73) and slice tessera-hood-bytes to `byteBufferReplaceFrom` and
+    /// `byteArrayCopyFrom` (75).
     pub fn of_entry(entry: &PrimitiveEntry) -> L0Class {
         if entry.name == "objectId" || entry.fun_speculative.is_none() {
             L0Class::Guard
@@ -715,6 +719,20 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // ByteArray, TESSERA's digest `H`; pure and storage-free (a completed ByteArray's bytes are
     // immutable), so admitted in a speculative attempt as it is.
     entry("sha384Digest", E::Pure, sha384::sha384_digest).speculative(sha384::sha384_digest),
+    // ADR-T01 F row H11 (slice tessera-hood-bytes, branch TESSERA): the bulk byte copies. The
+    // replace stores through the mode as the reflective and builder stores do (ADR-019 C.5):
+    // inside an attempt each 64-bit unit older than it is undo-logged once, before the first
+    // store; inside a speculative attempt it writes the attempt's own buffers alone, through the
+    // guarded barrier. The copy reads a completed ByteArray, so it is admitted as it is.
+    entry(
+        "byteBufferReplaceFrom",
+        E::ManagedReadWrite,
+        bytes::byte_buffer_replace_from::<Plain>,
+    )
+    .in_attempt(bytes::byte_buffer_replace_from::<InAttempt>)
+    .speculative(bytes::byte_buffer_replace_from::<Speculative>),
+    entry("byteArrayCopyFrom", E::Pure, bytes::byte_array_copy_from)
+        .speculative(bytes::byte_array_copy_from),
     entry(
         "stringBuilderNextPut",
         E::ManagedReadWrite,
@@ -1645,9 +1663,10 @@ mod tests {
         // ADR-022 C.4, N.1 (slices M8.0, WS-L1.1): `L0Class::of_entry` admits a row with a
         // `fun_speculative` and makes every other row a guard; only rows of the three categories
         // of §30.1 and the block rows of `Unclassified` (blocks run in the attempt's own mode,
-        // B.2) have the column — 73 of the kernel table, as `corpus/PRIMITIVES.md` lists them,
-        // TESSERA's `floatIeeeBytes` and `floatFromIeeeBytes` (slice tessera-hood-tx-float) and
-        // `sha384Digest` (slice tessera-hood-sha384) among them —; by category the three are
+        // B.2) have the column — 75 of the kernel table, as `corpus/PRIMITIVES.md` lists them,
+        // TESSERA's `floatIeeeBytes` and `floatFromIeeeBytes` (slice tessera-hood-tx-float),
+        // `sha384Digest` (slice tessera-hood-sha384), `byteBufferReplaceFrom` and
+        // `byteArrayCopyFrom` (slice tessera-hood-bytes) among them —; by category the three are
         // admitted and the eight others are guards, and `objectId` is denied whatever its column
         // (§2.5).
         let blocks = [
@@ -1674,7 +1693,7 @@ mod tests {
             };
             assert_eq!(L0Class::of_entry(entry), expected, "{}", entry.name);
         }
-        assert_eq!(with_column, 73, "the third column of the kernel table");
+        assert_eq!(with_column, 75, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -1793,16 +1812,23 @@ mod tests {
         // `standInOid` and `standInTimeline`; slice tessera-hood-blocks' three of a clean block
         // (ADR-T01 F row H10), `blockCleanRefusal`, `blockCleanParts` and
         // `methodCleanBlockAtCopying`; slice tessera-hood-sha384's one of the digest (ADR-T01 F
-        // row H6), `sha384Digest`.
+        // row H6), `sha384Digest`; slice tessera-hood-bytes' two of the bulk byte copies (ADR-T01
+        // F row H11), `byteBufferReplaceFrom` and `byteArrayCopyFrom`.
         const MAIN_ROWS: usize =
             137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const CLEAN_BLOCK_ROWS: usize = 3;
         const SHA384_ROWS: usize = 1;
+        const BYTES_ROWS: usize = 2;
         assert_eq!(
             PRIMITIVES.len(),
-            MAIN_ROWS + FLOAT_BYTES_ROWS + STAND_IN_ROWS + CLEAN_BLOCK_ROWS + SHA384_ROWS
+            MAIN_ROWS
+                + FLOAT_BYTES_ROWS
+                + STAND_IN_ROWS
+                + CLEAN_BLOCK_ROWS
+                + SHA384_ROWS
+                + BYTES_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
@@ -1886,7 +1912,9 @@ mod tests {
         // second function, their `InAttempt` instantiation, which the attempt's send calls; H.1
         // and L.1 (slice WS-T1.3): so do the observations of another process and `outer`; C.5,
         // C.11 (slice WS-T1.4): the reflective reads, the completion of construction storage,
-        // the signal's store of its context and `Smalltalk at:`'s read of a binding.
+        // the signal's store of its context and `Smalltalk at:`'s read of a binding; on the
+        // branch TESSERA (ADR-T01 F row H11, slice tessera-hood-bytes) the bulk replace of a
+        // ByteBuffer's bytes.
         let exceptions: Vec<(&str, TxClass)> = PRIMITIVES
             .iter()
             .filter(|e| e.tx != TxClass::of(e.effect))
@@ -1917,6 +1945,7 @@ mod tests {
                 "basicAt",
                 "basicAtPut",
                 "valueComplete",
+                "byteBufferReplaceFrom",
                 "stringBuilderNextPut",
                 "stringBuilderNextPutAll",
                 "processName",

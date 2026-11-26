@@ -1749,6 +1749,68 @@ pub fn write_owned_byte_trusted<M: AccessMode>(
     Ok(())
 }
 
+/// [`write_owned_byte_trusted`] for the bytes `index .. index + bytes.len()` of a byte object at
+/// once (ADR-019 C.2, C.11; branch TESSERA, ADR-T01 F row H11, slice tessera-hood-bytes): `mode`
+/// is told of every 64-bit unit the range touches — inside an attempt each unit's old contents
+/// join the undo log, once, unless the attempt allocated the object, the entry a byte store makes
+/// ([`Location::byte_unit`]), so the log's record is unchanged and a range of `n` bytes logs at
+/// most `n / 8 + 2` units — and of all of them **before the first store**, so that a unit the
+/// mode refuses (broader Level 0's full logs, a speculative attempt's guard) leaves the object as
+/// it was. Then each unit is written by one read-modify-write of its word
+/// (`Heap::update_unit_seqcst`), the bytes of an edge unit outside the range kept, as
+/// `Heap::set_byte` keeps a neighbour's. `ByteBuffer >> replaceFrom:to:with:startingAt:`'s
+/// primitive (`byteBufferReplaceFrom`).
+///
+/// The caller authorized the write through the barrier ([`resolve_object`] for `Write`) and found
+/// that [`shares`] answers `false` for the object: a region-0 or shared region's byte object is
+/// written unit by unit through the mode's shared write ([`write_shared_byte_trusted`]), never in
+/// place. A completed value refuses (`Immutable`), a range past the object's end or another format
+/// answers `NoSuchSlot`, both before the mode is told anything; an empty range writes nothing.
+pub fn write_owned_bytes_trusted<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    bytes: &[u8],
+    _: Trusted,
+) -> Result<(), AccessFault> {
+    let end = index.checked_add(bytes.len()).ok_or(AccessFault::NoSuchSlot)?;
+    if !(oop.is_reference() && heap.format(oop) == Format::Bytes && end <= heap.len(oop)) {
+        return Err(AccessFault::NoSuchSlot);
+    }
+    if heap.tag(oop) == Tag::VALUE {
+        return Err(AccessFault::Immutable);
+    }
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    let units = index / 8..end.div_ceil(8);
+    for unit in units.clone() {
+        let location = Location::Slot {
+            object: oop,
+            slot: unit,
+        };
+        mode.write_owned(tables, heap, location).map_err(fault_of)?;
+    }
+    for unit in units {
+        // The unit's bytes `first .. last` are the range's: the whole unit inside it, a part of
+        // it at either end.
+        let first = (unit * 8).max(index);
+        let last = (unit * 8 + 8).min(end);
+        let at = first % 8;
+        let mut word = [0u8; 8];
+        word[at..at + (last - first)].copy_from_slice(&bytes[first - index..last - index]);
+        let mask = if last - first == 8 {
+            u64::MAX
+        } else {
+            ((1u64 << (8 * (last - first))) - 1) << byte_shift(first)
+        };
+        heap.update_unit_seqcst(oop, unit, mask, u64::from_le_bytes(word));
+    }
+    Ok(())
+}
+
 /// [`write_slot_trusted`] for a store into **runtime bookkeeping** (ADR-019 C.11; §16.7.2:
 /// "runtime authority, cancellation requests, and lifecycle bookkeeping are not ordinary snapshot
 /// data"), which inside a transaction's attempt is neither undo-logged nor buffered and survives a
@@ -3002,6 +3064,179 @@ mod tests {
             read_shared_slot_trusted(&mut Plain, &tables, &heap, shared, 1, t),
             Ok(one)
         );
+    }
+
+    /// An access mode that records the units of the owned writes it is told of, with the bytes
+    /// of the object at each, and refuses the write whose position is `refuse`: a test sees
+    /// which units a range store logs and that it logs them all before it stores (ADR-019 C.2).
+    struct UnitLog {
+        units: Vec<usize>,
+        seen: Vec<Vec<u8>>,
+        refuse: Option<usize>,
+    }
+
+    impl UnitLog {
+        fn refusing(refuse: Option<usize>) -> UnitLog {
+            UnitLog {
+                units: Vec::new(),
+                seen: Vec::new(),
+                refuse,
+            }
+        }
+    }
+
+    impl AccessMode for UnitLog {
+        const GUARDED: bool = false;
+
+        fn write_owned(
+            &mut self,
+            _: &SharedTables,
+            heap: &Heap,
+            location: Location,
+        ) -> Result<(), ModeFault> {
+            if self.refuse == Some(self.units.len()) {
+                return Err(ModeFault::Access(AccessFault::TransactionEffect("refused")));
+            }
+            let Location::Slot { object, slot } = location else {
+                panic!("a byte store logs a slot's unit: {location:?}");
+            };
+            self.units.push(slot);
+            self.seen.push(heap.bytes(object).to_vec());
+            Ok(())
+        }
+
+        fn read_shared(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+        ) -> Result<Oop, ModeFault> {
+            unreachable!("an owned range store reads nothing through the mode")
+        }
+
+        fn write_shared(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+            _: Oop,
+        ) -> Result<(), ModeFault> {
+            unreachable!("an owned range store writes no shared slot")
+        }
+
+        fn read_shared_unit(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+        ) -> Result<u64, ModeFault> {
+            unreachable!("an owned range store reads nothing through the mode")
+        }
+
+        fn write_shared_unit(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+            _: u64,
+            _: u64,
+        ) -> Result<(), ModeFault> {
+            unreachable!("an owned range store writes no shared unit")
+        }
+    }
+
+    #[test]
+    fn a_range_store_tells_the_mode_of_every_unit_before_it_stores() {
+        // ADR-019 C.2, C.11; ADR-T01 F row H11 (slice tessera-hood-bytes): `ByteBuffer >>
+        // replaceFrom:to:with:startingAt:`'s store tells the mode of each 64-bit unit the range
+        // touches once, in order, every one before the first store, then writes the range's
+        // bytes and keeps the edge units' others; a refused unit leaves the object as it was.
+        let tables = SharedTables::new();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let t = Trusted::primitive();
+        let bytes = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Bytes, 37);
+        for i in 0..37 {
+            heap.set_byte(bytes, i, i as u8 + 1);
+        }
+        let original = heap.bytes(bytes).to_vec();
+        // Bytes 5 to 28 (0-based): units 0 to 3, the first and the last in part.
+        let new: Vec<u8> = (100..124).collect();
+        let mut log = UnitLog::refusing(None);
+        assert_eq!(
+            write_owned_bytes_trusted(&mut log, &tables, &mut heap, bytes, 5, &new, t),
+            Ok(())
+        );
+        assert_eq!(log.units, [0, 1, 2, 3]);
+        assert!(
+            log.seen.iter().all(|seen| *seen == original),
+            "every unit is told before the first store"
+        );
+        let mut expected = original.clone();
+        expected[5..29].copy_from_slice(&new);
+        assert_eq!(heap.bytes(bytes), &expected[..]);
+        // The last unit alone, five bytes of the object's 37 (32 to 36), and one byte inside a
+        // unit.
+        let mut log = UnitLog::refusing(None);
+        assert_eq!(
+            write_owned_bytes_trusted(&mut log, &tables, &mut heap, bytes, 32, &[9; 5], t),
+            Ok(())
+        );
+        assert_eq!(log.units, [4]);
+        expected[32..37].copy_from_slice(&[9; 5]);
+        assert_eq!(heap.bytes(bytes), &expected[..]);
+        let mut log = UnitLog::refusing(None);
+        assert_eq!(
+            write_owned_bytes_trusted(&mut log, &tables, &mut heap, bytes, 13, &[7], t),
+            Ok(())
+        );
+        assert_eq!(log.units, [1]);
+        expected[13] = 7;
+        assert_eq!(heap.bytes(bytes), &expected[..]);
+        // A refusal at the third unit: nothing was stored, the first two were told.
+        let mut log = UnitLog::refusing(Some(2));
+        assert_eq!(
+            write_owned_bytes_trusted(&mut log, &tables, &mut heap, bytes, 0, &[0; 37], t),
+            Err(AccessFault::TransactionEffect("refused"))
+        );
+        assert_eq!(log.units, [0, 1]);
+        assert_eq!(heap.bytes(bytes), &expected[..], "a refusal before any store");
+        // An empty range at either end writes nothing and tells the mode nothing; a range past
+        // the end, another format and a completed value are refused before the mode is told.
+        let mut log = UnitLog::refusing(None);
+        for index in [0, 37] {
+            assert_eq!(
+                write_owned_bytes_trusted(&mut log, &tables, &mut heap, bytes, index, &[], t),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            write_owned_bytes_trusted(&mut log, &tables, &mut heap, bytes, 38, &[], t),
+            Err(AccessFault::NoSuchSlot)
+        );
+        assert_eq!(
+            write_owned_bytes_trusted(&mut log, &tables, &mut heap, bytes, 30, &[0; 8], t),
+            Err(AccessFault::NoSuchSlot)
+        );
+        let pointers = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Pointers, 4);
+        assert_eq!(
+            write_owned_bytes_trusted(&mut log, &tables, &mut heap, pointers, 0, &[1], t),
+            Err(AccessFault::NoSuchSlot)
+        );
+        let value = object(&mut heap, &mut roots, Tag::VALUE, Format::Bytes, 4);
+        assert_eq!(
+            write_owned_bytes_trusted(&mut log, &tables, &mut heap, value, 0, &[1], t),
+            Err(AccessFault::Immutable)
+        );
+        assert!(log.units.is_empty(), "no refusal reached the mode");
+        assert_eq!(heap.bytes(bytes), &expected[..]);
+        // `Plain` tells nothing and stores: a whole object, every unit.
+        let all: Vec<u8> = (0..37).map(|i| 200 - i).collect();
+        assert_eq!(
+            write_owned_bytes_trusted(&mut Plain, &tables, &mut heap, bytes, 0, &all, t),
+            Ok(())
+        );
+        assert_eq!(heap.bytes(bytes), &all[..]);
     }
 
     #[test]

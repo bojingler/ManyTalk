@@ -193,7 +193,11 @@ a read and its registration, the bounds, a full queue's gap mark, the registrati
 On the branch TESSERA, slice tessera-hood-standin (ADR-T01 D.1-D.4, the decision T10) adds
 RemoteStandInTest with the fixtures RemoteStandInFixture and RemoteStandInUnroutedFixture: a
 stand-in's own protocol, its forwards to remoteForward:arguments:to:, its identity by OID and
-timeline, its crossings, the maker's refusals and basicNew's ordinary resident.
+timeline, its crossings, the maker's refusals and basicNew's ordinary resident. Slice
+tessera-hood-bytes (ADR-T01 F row H11) adds ByteCopyTest: ByteBuffer >>
+replaceFrom:to:with:startingAt: and ByteArray >> copyFrom:to: as primitives, each against the
+inherited loop — every range, overlaps both ways, the refusals, a mebibyte, inside transactions
+and a buffer another principal owns (PrimitiveBarrierTestKeeper's).
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

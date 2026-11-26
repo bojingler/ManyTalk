@@ -529,6 +529,123 @@ fn sha384_digests_a_byte_array_through_the_kernel_image() {
     }
 }
 
+/// A fresh ByteBuffer of the session's process holding `bytes` (`ByteBuffer new:`, then filled
+/// by the test's own heap store, not by the primitive under test), pinned: answers its index
+/// among the pinned oops, which every collection updates in place.
+fn pinned_buffer(s: &mut Session, bytes: &[u8]) -> usize {
+    let class = s.global("ByteBuffer");
+    let size = Oop::small_integer(bytes.len() as i64).unwrap();
+    let buffer = s.eval(class, "new:", &[size]);
+    s.heap.set_bytes(buffer, bytes);
+    s.interp.pinned().len() - 1
+}
+
+#[test]
+fn byte_copies_store_what_the_loop_stores_through_the_kernel_image() {
+    // ADR-T01 F row H11 (slice tessera-hood-bytes): `ByteBuffer >>
+    // replaceFrom:to:with:startingAt:` (`byteBufferReplaceFrom`) stores what the inherited loop
+    // stores — forward, index by index — from a ByteArray, another ByteBuffer or the receiver
+    // itself, overlapping either way, for every range of a 13-byte buffer (two 64-bit units, the
+    // second in part) and every start of the source, and answers the receiver; an empty range
+    // changes nothing; an Array of bytes, a kind the primitive refuses, is copied by the
+    // method's loop. `ByteArray >> copyFrom:to:` (`byteArrayCopyFrom`) answers a fresh
+    // completed ByteArray of every range, the empty one at each end. A range past the receiver's
+    // end runs the loop, which stores up to it and signals `SubscriptOutOfBounds`.
+    let mut s = Session::open();
+    let small = |v: usize| Oop::small_integer(v as i64).unwrap();
+    let original: Vec<u8> = (0..13u8).map(|i| i * 17 + 3).collect();
+    let other: Vec<u8> = (0..13u8).map(|i| 200 + i).collect();
+    let receiver_slot = pinned_buffer(&mut s, &original);
+    let buffer_slot = pinned_buffer(&mut s, &other);
+    s.byte_array(&other);
+    let array_slot = s.interp.pinned().len() - 1;
+    for count in 0..=13usize {
+        for to in 0..=13 - count {
+            for from in 0..=13 - count {
+                for kind in ["a ByteArray", "a ByteBuffer", "the receiver"] {
+                    let receiver = s.interp.pinned()[receiver_slot];
+                    s.heap.set_bytes(receiver, &original);
+                    let source = match kind {
+                        "a ByteArray" => s.interp.pinned()[array_slot],
+                        "a ByteBuffer" => s.interp.pinned()[buffer_slot],
+                        _ => receiver,
+                    };
+                    let mut expected = original.clone();
+                    for i in 0..count {
+                        expected[to + i] = if source == receiver {
+                            expected[from + i]
+                        } else {
+                            other[from + i]
+                        };
+                    }
+                    let answer = s.eval(
+                        receiver,
+                        "replaceFrom:to:with:startingAt:",
+                        &[small(to + 1), small(to + count), source, small(from + 1)],
+                    );
+                    let receiver = s.interp.pinned()[receiver_slot];
+                    assert_eq!(answer, receiver, "the receiver is answered");
+                    assert_eq!(
+                        s.heap.bytes(receiver),
+                        &expected[..],
+                        "{count} bytes from {kind} at {} to {}",
+                        from + 1,
+                        to + 1
+                    );
+                }
+            }
+        }
+    }
+    let buffer = s.interp.pinned()[buffer_slot];
+    assert_eq!(s.heap.bytes(buffer), &other[..], "a source is only read");
+    // A source of another kind, an Array of bytes: the primitive fails, and the loop copies it.
+    let array_class = s.global("Array");
+    s.eval(array_class, "new:", &[small(3)]);
+    let elements_slot = s.interp.pinned().len() - 1;
+    for (i, byte) in [7, 8, 9].into_iter().enumerate() {
+        let elements = s.interp.pinned()[elements_slot];
+        s.eval(elements, "at:put:", &[small(i + 1), small(byte)]);
+    }
+    let receiver = s.interp.pinned()[receiver_slot];
+    s.heap.set_bytes(receiver, &original);
+    let elements = s.interp.pinned()[elements_slot];
+    s.eval(
+        receiver,
+        "replaceFrom:to:with:startingAt:",
+        &[small(11), small(13), elements, small(1)],
+    );
+    let mut expected = original.clone();
+    expected[10..13].copy_from_slice(&[7, 8, 9]);
+    let receiver = s.interp.pinned()[receiver_slot];
+    assert_eq!(s.heap.bytes(receiver), &expected[..], "an Array's bytes, by the loop");
+    for start in 1..=14usize {
+        for stop in start - 1..=13 {
+            let array = s.interp.pinned()[array_slot];
+            let copy = s.eval(array, "copyFrom:to:", &[small(start), small(stop)]);
+            assert_eq!(s.interp.class_name_of(&s.heap, copy), "ByteArray");
+            assert!(s.heap.is_completed(copy), "a completed ByteArray");
+            assert_eq!(s.heap.bytes(copy), &other[start - 1..stop], "{start} to {stop}");
+        }
+    }
+    let receiver = s.interp.pinned()[receiver_slot];
+    s.heap.set_bytes(receiver, &original);
+    let array = s.interp.pinned()[array_slot];
+    match s.send(
+        receiver,
+        "replaceFrom:to:with:startingAt:",
+        &[small(12), small(14), array, small(1)],
+    ) {
+        Step::Terminated(mt_process::Termination::Unhandled(e)) => {
+            assert_eq!(s.interp.class_name_of(&s.heap, e), "SubscriptOutOfBounds");
+        }
+        step => panic!("a range past the end is the loop's: {step:?}"),
+    }
+    let mut expected = original.clone();
+    expected[11..13].copy_from_slice(&other[..2]);
+    let receiver = s.interp.pinned()[receiver_slot];
+    assert_eq!(s.heap.bytes(receiver), &expected[..], "the loop's stores before its error");
+}
+
 /// Lowercase hexadecimal digits, two per byte.
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()

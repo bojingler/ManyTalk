@@ -1018,6 +1018,7 @@ fn the_contract_states_every_rows_third_column() {
     );
     // 72 since TESSERA's slice tessera-hood-tx-float (ADR-T01 F row H9): `floatIeeeBytes` and
     // `floatFromIeeeBytes` are shared; 73 since slice tessera-hood-sha384 (F row H6):
-    // `sha384Digest` is shared.
-    assert_eq!(shared.len() + built.len(), 73);
+    // `sha384Digest` is shared; 75 since slice tessera-hood-bytes (F row H11):
+    // `byteArrayCopyFrom` is shared and `byteBufferReplaceFrom` built.
+    assert_eq!(shared.len() + built.len(), 75);
 }

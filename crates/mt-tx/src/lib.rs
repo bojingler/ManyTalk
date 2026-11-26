@@ -298,12 +298,14 @@ mod tests {
         // `standInOid` and `standInTimeline`, transactional; slice tessera-hood-blocks (ADR-T01
         // F row H10): `blockCleanRefusal`, `blockCleanParts` and `methodCleanBlockAtCopying`,
         // transactional; slice tessera-hood-sha384 (ADR-T01 F row H6): `sha384Digest`, pure
-        // (transactional), in the kernel table's third column.
+        // (transactional), in the kernel table's third column; slice tessera-hood-bytes (ADR-T01
+        // F row H11): `byteBufferReplaceFrom`, a managed write with its attempt's function, and
+        // `byteArrayCopyFrom`, pure — both transactional, both in the third column.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 295);
+        assert_eq!(entries.len(), 297);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -313,7 +315,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 87),
-                ("transactional", 166),
+                ("transactional", 168),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -394,8 +396,8 @@ mod tests {
             .collect();
         assert_eq!(
             admitted.len(),
-            73,
-            "the kernel table's third column (WS-L1.1; TESSERA's H9 adds two, H6 one)"
+            75,
+            "the kernel table's third column (WS-L1.1; TESSERA's H9 adds two, H6 one, H11 two)"
         );
         assert!(
             PRIMITIVES.iter().all(|e| e.fun_speculative.is_none()),
@@ -417,6 +419,7 @@ mod tests {
                 "basicAt",
                 "basicAtPut",
                 "valueComplete",
+                "byteBufferReplaceFrom",
                 "stringBuilderNextPut",
                 "stringBuilderNextPutAll",
                 "processName",
