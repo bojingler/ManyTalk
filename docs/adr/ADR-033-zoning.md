@@ -5013,3 +5013,91 @@ threads, rustc 1.99.1 (58cf8f9c3 2026-10-13)):
 No log that left a machine held a session token. Left on the Windows machine: the kept clone,
 clean at 2da7fc54, with the gate's output (1.9 GB) and the rerun's (563 MB); nothing running.
 This record's status at the acceptance is the administrator's (H.3).
+
+## Implementation notes of slice WS-P12.1 (ADR-033 H.3, H.5, H.9; D136, D138; 2026-11-26)
+
+H.3's WS-P12.1 row on the release machine: (B) 0.6.0's §34.4 baseline on its release candidate
+d3c22e8e (branch `ws-fxd`: main e4f05b34, the cut of 0.6.0, with the fixes after the Windows gate),
+the release gate's step 5 (WS-P11's form), and (A) stage C's readings of the candidate at both
+settings of `--gc-frozen-code`, in the order of the slice's brief. Measuring and documents only;
+no shipped code changed. RESULTS.md's sections "ManyTalk 0.6: the §34.4 baseline (release
+candidate d3c22e8e)", "ManyTalk 0.6: restricted's and broad's idle rows on the release candidate
+(d3c22e8e)" and "The frozen code region on the release machine (ADR-033 stage C, H.3; D136, D138;
+WS-P12.1)" hold every row; these notes state what was read and what it says, D.5's form, no pass
+mark (D100).
+
+**A departure from H.4's order** (as WS-P12.2's notes state it): H.4 puts this slice before
+WS-P12.2. The x86-64 machines were free only until 06:00 on 2026-11-26, so WS-P12.2 read first,
+the night before, and this slice followed on the release machine after 0.6.0's Mac gate had ended
+(07:31). Where WS-P12.2's notes compared with the release machine they compared with WS-Z5r's and
+WS-FC5's readings; the comparisons with this slice's cells are below.
+
+**The builds** (2026-11-26, 07:33 to 07:39, without the measuring lock; rustc and cargo 1.99.1,
+0.5.0's): every binary a release build of a `git archive` of d3c22e8e in a tree of its own.
+L0 `3d9e226b…` (6 579 664 bytes, code sections `bf7b83a2…`, `step::<Plain>` at page offset 6 580);
+L1 `9ed19d06…`, `-C metadata=placement-1` moving `step::<Plain>` to 1 232, so L1 is the reseeded
+build and `fn-32` is not needed; the fault-injection builds `cbf461e1…` and `f6dd30a9…`, the
+measuring build `barrier-stats` `7f6c6048…`; every tree's image `ef53c881…`, 17 509 672 bytes
+against 0.5.0's 14 164 576; e4b4bfb and its image byte for byte 0.5.0's (and 0.4.0's), the
+toolchain 0.5.0's; the placements `-C metadata=placement-2` to `-4` for G1; and for (A) the
+measuring builds `gc-log` `ce92e5c1…` and `gc-log,frozen-knobs` `771e3e32…` in L0's tree. Every
+command of the plan passed a smoke before the first hold but (A)'s rung 11 forms, whose smoke ran
+every program instead of two (the smoke form's own bug, fixed; the measured commands unchanged).
+
+**(B): measured under load, by the administrator's decision D150** (2026-11-26 10:41: "Measure
+now, note the load"). H1's quiet start waited from 09:45:52 to 10:44:30, 58.6 minutes, without
+60 s of readings below 5 % in a row: the administrator's session (WindowServer, Little Snitch
+Agent, Finder, Mail, Outlook), macOS's services (spotlightknowledged.updater, mediaanalysisd,
+corespotlightd) and another session's `manytalk`, all left alone. D150 waived the quiet rule's
+figure for (B) alone — total CPU below 5 % for 60 s before a hold; D55's 1 % holds on the x86-64
+machines —: each hold took the measuring lock as soon as it was free, read its floor without
+refusing, gave each command a settle guard of up to 60 s that never voids, ran each command once
+(the benches repeating their own marked runs, as 0.5.0's commands do), and sampled the load every
+10 s: the machine's CPU, the slice's own benches included, at the holds' medians 8.68 to 14.73 %,
+and the other processes' (every process not descending from the slice's chain, by `ps`) at 2.17
+to 8.64 % of the machine, 0.1 to 38.2 % — WindowServer, Safari and its WebKit processes and
+Little Snitch Agent most often among the busiest. (A)'s holds keep the quiet rule.
+
+*The holds* (WS-P11's six, its commands unchanged; the chain's quiet-wanted file from H1 to the
+gate's rerun): H1 10:44–11:31 (46.2 min, floor 3.72 %), H2 11:31–12:03 (32.5, 3.18 %), H3
+12:03–12:51 (47.5, 3.16 %), H4 12:51–13:44 (53.0, 10.14 %), H5 13:44–14:43 (59.1, 13.73 %), G1
+14:43–15:19 (36.6, 12.75 %); 274.7 minutes of the lock, hold by hold 0.9 to 2.4 times WS-P11's at
+quiet holds (the benches repeating their marked runs: the checks' doits repeated 92 of their 120
+runs), every command exit 0, nothing deferred, so no remainder hold.
+
+*The checks* (D39, D46), the recorded `measured` numbers cold at L0: **10.35×, 8.73×, 5.81×**
+against 8×, 7× and 5×; at L1, the reshuffle, 10.08×, 8.67×, 5.73×; warm 10.60×, 8.65×, 5.95×.
+0.5.0's candidate read 9.90×, 8.87× and 6.12× at quiet holds. D38's row read 4.90× to 5.81× at L0
+over its five forms (the doits at 1 280 and 2 560 bytes 5.03× and 4.92×, the scaling bench's cold
+row 5.01×, the gate's first rerun 4.90×), where 0.5.0's run read 5.89× to 6.12×: every reading
+published (D75; the integrator's word: no retry series).
+
+*Part 2* (Hold G1): G.5 (ii), `restricted`'s idle cost on the `Plain` loop, **+2.85 %**, the
+median of five placements (+1.94 to +3.00 % per placement; L0 +1.94 %, L1 +3.00 %), against
+0.5.0's +2.98 %; by D82 reported, not a condition of the release. `idle-broad` on the `Plain` loop,
+`broad` against `restricted`, −0.85 to +0.59 % over three sizes and two layouts (0.5.0's −0.61 to
++0.28 %), within L.5 (ii)'s 2 %.
+
+*Rows beyond 0.5.0's range*: of the 537 values put beside 0.5.0's, **267 lie beyond their range,
+153 of them by 3 % or more** — 104 up and 49 down —, each named in the section's list and marked
+as measured under load (D150), against the 94 and 14 that 0.4.0's two runs on the same binaries put
+beyond each other's at quiet holds. Named beside them, none explained away (D75): C.1's `Plain`
+loop 3.0 to 4.1 % below e4b4bfb against 0.5.0's 14.5 to 14.8 % (the candidate 1.12 to 1.14 of
+0.5.0's time where e4b4bfb itself took 1.03 of its own; WS-Z5r read stage C's `Plain` path at
+quiet holds within 0.9 % of its base's); the collector's rows over the booted image, the soak's
+selection at 0.51 ms a collection against 1.58 and 0.56 % of the tests' time against 2.14 %, the
+region in place; the stack band's rows 0.940 to 1.208 of 0.5.0's, far from the band's 1.90.
+
+*An order slip and its correction*: the chain ran the gate's rerun (WB, 15:24 to 15:28) before the
+section was rendered and inserted, so that its section check read 0.5.0's section and said
+"re-measure"; its bench, valid for this tree, read 10.45×, 8.95× and 4.90×. The section was then
+inserted and committed (`baseline_check.py` without `--with-benches`: every check holds), and the
+gate's command ran once more under D150:
+15:35 to 15:39, one reading of 4.5 % before its bench, it read **10.58×, 8.72× and 5.87×**, each
+passing, and "the §34.4 baseline is present, measured on this tree, every check holds".
+`python3 -I tools/docs_check.py` green. The section names the first run's readings beside the
+second's; none was retried until it passed (the integrator's word, D75).
+
+*Not this slice's to change*: the README's paragraph naming the baseline's section still names
+0.5.0's ("ManyTalk 0.5: the §34.4 baseline (release candidate d8f129a0)"); the release's documents
+are WS-FCH's.
