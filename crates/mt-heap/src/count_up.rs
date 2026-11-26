@@ -1165,12 +1165,9 @@ impl Probe for Scratch {
 /// only when the count-up asks), a base of its own past the default heap's two semispaces, and no
 /// copy thread but those the count-up creates.
 /// The strides above the default base where the scratch heap lies: past the default heap's two
-/// semispaces and, on macOS and Linux, past its frozen region and fourth space too (ADR-033 stage
-/// C, G.2; A.2's move, as WS-Z3a's; ADR-032 D.4 as amended by slice WS-FC1), whether the session
-/// forms the region or not.
-#[cfg(windows)]
-const SCRATCH_STRIDES: u64 = 2;
-#[cfg(not(windows))]
+/// semispaces, its frozen region and its fourth space (ADR-033 stage C, G.2; A.2's move, as
+/// WS-Z3a's; ADR-032 D.4 as amended by slice WS-FC1), whether the session forms the region or not
+/// — on Windows too since slice WS-FC2, two strides before it.
 const SCRATCH_STRIDES: u64 = 4;
 
 fn scratch_config(plan: &CountUpPlan) -> HeapConfig {

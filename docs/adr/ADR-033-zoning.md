@@ -3330,7 +3330,7 @@ both x86-64 machines. The plan follows the decisions; the fold-in is designed in
 |---|---|---|---|
 | The region's code | behind the measuring feature `frozen`, never on Windows | in the shipped build, formed at the load where the option asks | WS-FC1 |
 | The default and its option | `MANYTALK_FROZEN=0` keeps one space in the `frozen` build | `--gc-frozen-code on` or `off`, `MANYTALK_GC_FROZEN_CODE`, on every command that loads an image; on by default (D136) | WS-FC1; the default switched on by WS-FC4 |
-| Windows | compiled off | the region on the reservation arm and under `--zeroed-semispaces` | WS-FC2 |
+| Windows | compiled off | the region on the reservation arm and under `--zeroed-semispaces` | WS-FC2 (done 2026-11-25; its notes) |
 | The re-form | priced (G.7), its upper bound read by WS-Z5r | built with its triggers, reclaiming dead objects and folding surviving new code in (D136; H.9) | WS-FC3 |
 | The verifiers | the test build `frozen-verify`, run by hand; the serial oracles assert that the heap has no region (WS-Z5's departure 1) | gates in `scripts/check.sh` and the release gate; the copy's oracle and the layout oracle taught the region | WS-FC4 |
 | `RuntimeDiagnostics` | the semispace alone (G.2); the region in `MANYTALK_FROZEN_REPORT` | a read-only record of the region; the re-form's counts in it | WS-FC1; WS-FC3 |
@@ -3368,7 +3368,7 @@ both x86-64 machines. The plan follows the decisions; the fold-in is designed in
 | Slice | What | Size | After | Machines |
 |---|---|---|---|---|
 | WS-FC1 | The region in the shipped build: the feature `frozen` retired, its paths compiled on macOS and Linux and chosen at the load by `HeapConfig::frozen`; `--gc-frozen-code on` or `off` and `MANYTALK_GC_FROZEN_CODE` on `run`, `test`, `serve`, `verify` and `mcp` (`build` forms no region, G.1), off until WS-FC4 switches the default on (D136); `MANYTALK_FROZEN=0` retired; `RuntimeDiagnostics`' record of the region (its setting, objects, words and outward slots) with its row in `corpus/PRIMITIVES.md` and the class comment; the save's assertion a refusal returned; H.2's knobs behind a measuring feature; G.4's rule for future writers (a trusted writer refuses tags 0 and 1 outside the lowering) in `docs/architecture.md` and `docs/development.md`; `docs/cli.md`, the CHANGELOG, rustdoc; the suite under both settings and `scripts/check.sh` | M | D136 | Release machine |
-| WS-FC2 | Windows' arm (ADR-024 B.6, WS-RC3's arm): the region from a reservation beyond its load's words (H.9), committed as the load fills it and as each re-form adds to it, counted once in the commit charge under the ceiling (D124, D125); under `--zeroed-semispaces` the semispaces stay half the ceiling and the region's words lie above it, stated in `docs/cli.md` as D126 states the side tables'; the count-up's scratch heap's stride; `not(windows)` removed; clippy on both Windows targets; run there: the suite under both executors at both settings, the heap and region verifiers under GC stress at 63 workers and under `--gc-compact always`, the seeded defects, C.4's determinism at the machine's counts | S to M | WS-FC1 | Written on the release machine; run on the administrator's Windows machine, about two hours, told a day ahead |
+| WS-FC2 | **Done 2026-11-25** (its notes below). Windows' arm (ADR-024 B.6, WS-RC3's arm): the region from a reservation beyond its load's words (H.9), committed as the load fills it and as each re-form adds to it, counted once in the commit charge under the ceiling (D124, D125); under `--zeroed-semispaces` the semispaces stay half the ceiling and the region's words lie above it, stated in `docs/cli.md` as D126 states the side tables'; the count-up's scratch heap's stride; `not(windows)` removed; clippy on both Windows targets; run there: the suite under both executors at both settings, the heap and region verifiers under GC stress at 63 workers and under `--gc-compact always`, the seeded defects, C.4's determinism at the machine's counts | S to M | WS-FC1 | Written on the release machine; run on the administrator's Windows machine, about two hours, told a day ahead |
 | WS-FC3 | The re-form (G.7; D136), reclaiming the region's dead objects and folding surviving new code in (H.9): in one stop a full mark from the roots, the region traced as any object and the outward list no root; the fold-in's selection, G.1's rule run from the installed methods over the marked semispace; the region's marked objects slid down by ADR-034's summary and slide over its range, every reference into it mapped (the semispace's slots, the roots, the region's own); the selection copied above the slid top behind forwarding headers; then the semispace's copy, its `fwd` mapping region references through the slide and following the folded objects' headers; the outward list, the region's `IdTable` entries and the heap rule's floor remade, the pages above the new top given back. Its triggers, one set for both halves: the build and a save (free), `RuntimeDiagnostics collectCodeGarbage`, and under a ceiling where the region's garbage would make the heap compact or report out of memory (ADR-034 B.2's test, the garbage counted). The region's reservation to its bound (H.9); the region verifier's snapshot taken again after each re-form; seeded defects for both halves (H.9); GC stress with re-forms under the suite, which installs methods as it runs, and C.4's determinism with them; its rows in one hold (H.9's cost); the review before it merges | M to L | WS-FC1 | Release machine, one hold |
 | WS-FC4 | The verifiers as gates (G.8; D.4): `frozen-verify` in `scripts/check.sh`'s verifying binary beside `barrier-verify` and `heap-verify`, its three runs under GC stress (the reference executor, 15 workers, `--gc-compact always`) with the region formed and one leg at `off`, `cargo test --features frozen-verify` (the seeded defects) in the quiet tail; the copy's oracle (`Copier`, `copier-oracle`; ADR-032 A.2) and the layout oracle (`MANYTALK_SLIDE_ORACLE`) taught the region — the address test, the outward list as roots — so that the release gate's step 1d (the aligned comparisons and C.4's determinism, copying and compacting) runs the default that ships, its runs at `off` beside; `tools/gc_checks.py`; then the default switched on (D136), once WS-FC2 has merged | S to M | WS-FC1; WS-FC2 for the switch | Release machine |
 | WS-FC5 | The heap rule's budgets at 15 workers, a bounded look (D75, in D131's form, about two hours): where rung 10's extra MiB come from at 512 MiB and 1 GiB at 15 workers (its setup or its loop), and the 1 GiB setup's 550 MiB and +10.5 % footprint under the reference executor, all read as B* on the semispace's own pauses (G.2); whether one change — the region's words in B*'s pause term, as they are in the floor — gives back the base's budgets and keeps rung 11's gain; a fix it proposes decided separately (D136) | S | WS-FC1 | Release machine, one hold of at most 60 minutes and untimed counts |
@@ -4240,6 +4240,25 @@ the machine at 75 to 97 % CPU, its readings no measurement).
   limit once under `--gc-compact always` at 15 workers; alone at either setting it took 4 to 11.7 s
   in six runs under the same load, at `off` as at `on`: the load's, not the region's.
 
+**The default switched on** (the branch's last commit, held: H.4 places it after WS-FC2, Windows'
+arm, has merged, and the brief has it merged no sooner). `session::DEFAULT_GC_FROZEN_CODE` is
+true: a session's load forms the region unless `--gc-frozen-code off` (or
+`MANYTALK_GC_FROZEN_CODE=off`) opts out, and `RuntimeDiagnostics frozenCode` answers `#on` by
+default; the help, `cli.rs`' and `tests/frozen.rs`' assertions of the default, `docs/cli.md`,
+`docs/architecture.md`, `docs/development.md`, the primitive's rustdoc and the CHANGELOG say so.
+No session saves an image (only `build` does, which forms no region), so `ImageError::FrozenRegion`
+meets no command at the default. Two tests assumed the default `off` and say the default now:
+`cli.rs`' `without_an_option_the_heap_has_the_default_ceiling_and_the_rule` (the session's
+`HeapConfig` with `frozen` the default's) and `tests/frozen.rs`' variable test (an unusable value
+ignored, the default deciding); and `heap_limit.rs`' `out_of_memory_falls_at_c_prime` read C′ and
+`never`'s half at the default's region, so it reads both settings now, at `on` over the ceiling
+less the region's words that `frozenCode` reports (1 727 665 in this branch's image: C′ 6 460 698
+words on the release machine, 8 152 026 at `off`). Checked on the commit: `cargo test -p manytalk`
+whole (every test binary passing), clippy `-D warnings` for `manytalk` on macOS and both Windows
+targets, rustdoc, `tools/docs_check.py` and `tools/cli_doc_check.py`. **Left for when WS-FC2 is
+in** (H.4; the brief): the image suite, the fixpoint, C.4's determinism and the release gate's dry
+run with the default on, on the merged tree, and check.sh's run of the batch.
+
 ## Implementation notes of slice WS-FC5 (ADR-033 H.3, H.5; D136, question 3; 2026-11-24)
 
 The bounded look of H.3's row (D75, in D131's form, about two hours) at H.5's first two effects:
@@ -4509,3 +4528,583 @@ machine (builds and tests only); from 12:09. ADR-032's note of the slice has its
   MiB) and the trade, a live set that grows after the request paying its first touch in its next
   full pause (about 5 ms per 100 MiB on the release machine, 18 to 21 on x86-64). H.5's second
   effect says that WS-P12.2 reads one such cell on x86-64.
+
+## Implementation notes of slice WS-FC2 (ADR-033 H.3; ADR-024 B.6; D124 to D126, D136; 2026-11-25)
+
+On branch `ws-fc2` from main 36b353d3, written on the release machine and run on the
+administrator's Windows machine (x86-64, 64 cores, 128 logical processors; untimed, beside other
+slices' builds) from 21:38 to 22:34 on 2026-11-25, its work directory removed after: H.3's
+WS-FC2 row, Windows' arm of the frozen code region, then WS-FC4's last commit, the default
+switched on (H.4), cherry-picked as this branch's last.
+
+**What was built.**
+
+- *The region compiled on Windows.* Every `not(windows)` that compiled the region out is gone —
+  `mt-heap` (the region's module and its re-form, the four spaces `locate` masks, the address test
+  in the copy, the compaction, the key states, the weak and symbol passes and the oracles, the
+  outward list's visit, the floor's and the bounds' region words, the record, the verifier and its
+  seeded defects, the tests `frozen_tests` and `reform_tests`), `manytalk`'s report lines and
+  `tests/frozen.rs` —, each with its Windows alternative (`SPACES` 2, `FrozenCode::default`, a
+  region-less load and copy). `mt_heap::FROZEN` is true in every build. The count-up's scratch
+  heap lies four strides up on Windows too.
+- *The region on the reservation arm* (ADR-024 B.6's amendment). `Space::region` makes the
+  region's space: off the arm the fresh mapping it was (D130); on it a reservation of
+  `frozen::region::reservation_words` — four times the load's selected words, at least 64 MiB —
+  of which the load's words alone are committed (the carve's step stopped at the region's top) and
+  then written. A re-form commits the words its fold adds before it writes them
+  (`Space::commit_region`); a commit the system refuses folds nothing, the selection counted as cut
+  and left in the semispace behind outward slots, so that a fold never fails a re-form (H.9); the
+  re-form's carve of the new top stops there too, and the pages above a re-form's new top are given
+  back by the decommit, as before off the arm by `madvise`.
+- *The commit charge counts the region once* (D124, D125; ADR-034 C.6's amendment):
+  `SharedHeap::region_committed_words` joins the side tables' words in both checks' `side`, which
+  neither cuts, and in the pause's peak and its charge after the cuts (`GcStats`'
+  `peak_charge_words`, `last_charge_words`).
+- *Under `--zeroed-semispaces`* the semispaces stay half the ceiling each, and the region, a
+  reservation committed as it fills whatever that option says, lies above the ceiling's commit,
+  about 13 MiB, as D126's side tables do: `docs/cli.md` says so beside D126's statement.
+- *The region's own code on the arm.* `Space::load`, `store`, `index` and `shape_at` compile on
+  the reservation's arm (they were the tests' there): the region's rule, its re-form, the outward
+  list's visit and the verifiers read the region and the semispace inside a stop or at the load
+  through the committed prefix, an acquire load an access; the mutator's operations index a
+  view's borrow as before (ADR-027 B.1 (ii)). `Space::view` answers the space itself off the arm,
+  so that a caller borrows a view on every arm alike.
+- *Clippy on both Windows targets*: at the default features and with `--all-features` (check.sh's
+  pair, the latter taking the measuring arm `zeroed-semispaces`), and by hand with the region's
+  measuring and test builds on the reservation arm (`frozen-knobs`, `frozen-verify`,
+  `frozen-census` with `frozen-verify`, the verifying binary's three, `copier-oracle` with `gc-log`
+  and `frozen-knobs`, `placement`); rustdoc `-D warnings` for Windows.
+- *FC4's n3*: the compaction's address tests, `cfg(not(windows))` in `compact.rs`, compile and run
+  on Windows; `frozen_tests` (the oracles against the parallel copy and the compaction with the
+  region) and `reform_tests` run there, with one test of the arm's own (below).
+
+**Departures.**
+
+1. *`Space::load`, `store`, `index` and `shape_at` on the arm in every build* (above), where the
+   brief left the means open: the region's code is the collector's, inside a stop or at the load,
+   and threading views through G.1's rule and the re-form would have changed every function of
+   them on macOS and Linux too.
+2. *A fold whose commit is refused folds nothing*, rather than the part that fits the commit:
+   the system's refusal is its commit limit, and H.9's cut is counted either way.
+3. *The fold's commit falls after the copy's commit ahead was capped* (`fit_copy_commit` runs
+   before the re-form): inside a re-form's stop the charge may pass the ceiling's room by the
+   words folded — the region's growth, which the semispace's copy no longer carries —, and the
+   rule step after it holds it within the ceiling again.
+4. *ADR-032 A.1's assertion lets one build off*: the measuring build `placement` on the
+   reservation's arm, four spaces of 64 bytes, puts `active` at 256; it runs on x86-64 alone,
+   where no immediate offset bounds a load, and Windows' ARM64 build is compiled, never run. The
+   shipped arm's four spaces of 56 bytes put it at 224.
+
+**The checks** (untimed: outcomes and counts; D137, targeted). The kernel image of the branch's
+corpus (8 972 methods, 10 115 blocks), its region 2 038 557 words (15.55 MiB), 193 328 objects
+and 22 384 outward slots on both machines.
+
+*On the administrator's Windows machine* (the work directory a fresh clone of a bundle of the
+branch, everything built there; first on the arm's commits, then again with the switch):
+
+| Check | Result |
+|---|---|
+| The image suite, the default build, the reference executor and the parallel one (63 workers), `--gc-frozen-code on` and `off` | 2 084 tests, 1 954 passed, 0 failed, 130 skipped in each of the four; the first run at `off` under the reference executor had one error, `HttpServerTest>>testListenerActorServesUntilStopped` ("cannot listen on 127.0.0.1 port 8799": the two reference suites ran side by side, and the test listens on a fixed port), and passed alone |
+| `mt-heap`'s and `mt-platform`'s tests | the unit tests 240 passed (the arm's new test among them, `frozen_tests` and `reform_tests` running on Windows for the first time) after the fix of `the_switch_makes_both_semispaces_zeroed_allocations` (Findings); every integration test binary and `mt-platform`'s passed |
+| `manytalk`'s `--test frozen` and `--test heap_limit` | 8 and 11 passed, at the default `off` and again at `on` (the switch) |
+| The seeded defects and the region verifier, `cargo test -p manytalk --test frozen --features manytalk/frozen-verify` | 15 passed (397 s): G.8's seeded defects and the re-form's, each caught by its verifier, the region verifier and GC stress with re-forms under both executors and `always` among them |
+| `RuntimeDiagnostics frozenCode` after a requested collection: at `on` and `off`, under `--zeroed-semispaces --heap-limit 512M` at both, and under `--heap-limit 64M` at `on` | `#on` with the counts above in each `on` run, `#off 0 0 0 0.0` at `off`; the region's own cost 12.9 to 15.5 ms of a 22.8 to 27.5 ms load (data, not a measurement) |
+| The verifying binary (`barrier-verify`, `heap-verify`, `frozen-verify`) under `MANYTALK_GC_STRESS=10000`, `--gc-frozen-code on`: 63 workers; 63 workers under `--gc-compact always` | 1 954 passed, 0 failed, 130 skipped each (140 and 143 s); barrier-verify 2 180 and 2 168 intervals, no store bypassing the site; the region checked after 2 167 and 2 161 collections, no store into it, every outward slot listed |
+| The same, the reference executor | first run: the process aborted (Git Bash's exit 127, the abort's status) at barrier-verify's report "the interval after collection 1588 overflowed and is not verified: worker 0's log lost 167 743 records past its 1 048 576", in `McpEndpointTest`, the verifiers silent before it (Findings); run again: 1 954 passed, 0 failed, 130 skipped (145 s), 2 349 intervals, the largest log 940 917 records, the region checked after 2 336 collections |
+| The leg at `off`: 63 workers under `--gc-compact always`; and the reference executor at `off` | 63 workers: 1 953 passed, 1 failed (`McpEndpointTest>>testABrowserTabsCancelReachesTheWorkspacesSession`, "schedule #mcpTabCancelHeld incomplete", without the region; Findings), 130 skipped, barrier-verify 2 169 intervals clean, the region verifier "nothing checked"; run again 1 954 passed, 0 failed, and `McpEndpointTest` alone three times 91 of 91 each; the reference executor at `off` 1 954 passed, the largest log 1 014 334 records |
+| WS-FC3's re-forms under the verifying binary (`MANYTALK_FROZEN_REFORM=5`, GC stress, `on`): the reference executor, 63 workers, 63 workers under `--gc-compact always` | 1 954 passed, 0 failed, 130 skipped each (157, 169 and 168 s); verifiers clean (the reference leg: 2 321 intervals, the region checked after 2 314 collections, 12 505 region Symbols at the last check, the folded tests' code among them) |
+| The fixpoint with re-forms (`verify corpus <image> --fixpoint --gc-frozen-code on`, `MANYTALK_FROZEN_REFORM=5`), the oracle build with `frozen-knobs` | 8 972 methods, 10 115 blocks, 0 differences (129 s); under the verifying binary the load's interval overflowed barrier-verify's log at once (the fixpoint is no check of that binary's) |
+| C.4's determinism at the machine's count (`tools/gc_checks.py determinism`, the gate's interleaving rows, seeds 1..300, the oracle build with `gc-log` and `frozen-knobs`, `--threads 63`): under the rule at `on` and at `off`, under `--gc-compact always` at `on`, and at `on` with a re-form every fifth collection (`MANYTALK_FROZEN_REFORM=5`) | passed each: 300 ran, repeated at one copy thread, alike at 63 threads and under the count-up (and to the copy under `always`); 13 973 collections and 18 900 checkpoint traces at one thread each time; the re-form leg's records 10 800 re-forms of 55 892; at `on` the copies at 63 threads took 29 to 34 threads (the heap's live words smaller by the region's), at `off` 61 to 63 |
+| The image suite once more at the default (the switch: nothing stated), the reference executor, then the parallel one | 1 954 passed, 0 failed, 130 skipped each (91 and 98 s, 63 workers) |
+
+*On the release machine* (the switch's checks with the default on, nothing stated):
+
+| Check | Result |
+|---|---|
+| The image suite, reference executor and parallel (15 workers) | 2 084 tests, 1 954 passed, 0 failed, 130 skipped each |
+| The fixpoint (`verify corpus <image> --fixpoint`) | 8 972 methods, 10 115 blocks, 0 differences |
+| C.4's determinism (`tools/gc_checks.py determinism`, the gate's interleaving rows, seeds 1..300, `MANYTALK_GC_STRESS=1000`, 15 threads, the oracle build) | passed: 300 ran, repeated at one copy thread, alike at 15 threads and under the count-up; 13 973 collections and 18 900 checkpoint traces at one thread each time |
+| The release gate's dry run (`scripts/release-gate.sh --dry-run`) | exit 0: 64 steps listed over 1 000 seeds, nothing run; every aligned comparison and determinism part at `on` and at `off` as WS-FC4 wrote them |
+| `mt-heap`'s and `mt-platform`'s tests; `manytalk`'s binary tests, `--test frozen`, `--test heap_limit` | pass (220 unit tests, every integration binary; 133; 8; 11) |
+| Lints and documents | clippy `-D warnings`: macOS over `mt-heap`, `manytalk` and `mt-interp` at the default and the region's builds (`frozen-knobs`, `frozen-verify`, `frozen-census` with `frozen-verify`, the verifying binary's three, `gc-log` with `frozen-verify`, `placement`); both Windows targets over the workspace at the default and `--all-features` and over the region's builds on the reservation arm; rustdoc `-D warnings` on macOS and Windows; `tools/docs_check.py`, `tools/cli_doc_check.py` (70 options, 40 variables, 0 missing, 0 stale), the tools' tests (588, 3 skipped) |
+
+**Findings.**
+
+- *A Windows test read every space as a semispace*: ADR-027 B.2's test
+  `the_switch_makes_both_semispaces_zeroed_allocations` iterated `SharedHeap`'s spaces, twice,
+  which hold the region's and the fourth since the region compiles there; it reads the two
+  semispaces now. No other code iterates them on the arm
+  (the count-up's huge-page advice over its scratch heap's four spaces gives nothing there).
+- *barrier-verify's log at its cap under the reference executor* (the verifying binary's
+  reference leg, GC stress 10 000): the largest interval's records read 940 917, 943 245 (the
+  release machine) and 1 014 334 (`off`) of the per-worker log's 1 048 576, so the cap is within 3
+  to 10 % on this tree's suite; on the administrator's Windows machine one interval at `on`, after
+  collection 1588 in `McpEndpointTest`, held 1 216 319, and the binary's abort form ended the run
+  at barrier-verify's own report — an overflowed interval is a failure there —, Git Bash reading
+  the abort's status as 127. The same binary at `on` again passed. The interval's stores follow a
+  test's progress against the clock (the MCP tests poll), which differ from run to run and from
+  machine to machine; the region adds no store and is outside barrier-verify's snapshot. A
+  verifier's capacity, not the region's, handed on: the release gate's step 7 and check.sh's quiet
+  tail run that leg (`--workers 15` and the reference executor) and may meet it.
+- *A schedule test at `off`*: `McpEndpointTest>>testABrowserTabsCancelReachesTheWorkspacesSession`
+  failed once under the verifying binary at 63 workers, `--gc-compact always` and `off` ("schedule
+  #mcpTabCancelHeld incomplete": a schedule the test expects to run whole under GC stress); every
+  other run of it passed — the whole leg again, and the class alone three times under the same
+  settings —: a schedule's race under GC stress, without the region.
+- *The suite's web test listens on a fixed port*: two reference-executor suites side by side on
+  one machine collide on 8799 (above); a test's port, not the region's.
+- *The region's size on this tree's image* is 15.55 MiB, where H.5 and WS-FC1 read 13.15 to 13.18
+  MiB on the images of their day (about 1 000 methods fewer): the documents give "about 16 MiB".
+- *The commit charge with the region* is WS-P12.2's reading (H.3), under the default ceiling and
+  `--zeroed-semispaces`; this slice read the record and the arm's unit test, not the process's
+  private bytes.
+
+**The review and its fixes** (an independent review of 3edb561e; the integrator's message of
+2026-11-25, evening: merge as is, with small fixes after it, no change to the shipped code —
+WS-P12.2 reads the Windows binaries of 3edb561e —, the release machine alone, the Windows machine
+in quiet holds).
+
+- *m1, barrier-verify's log near its cap* (the Findings' item): `barrier_verify::LOG_RECORDS` is
+  2²² now, in the test build alone. Its cost: 32 MiB a log, allocated zeroed at a worker's attach
+  and the heap's own at its creation; on macOS and Linux the pages are backed as records touch
+  them — the verifying binary's reference leg peaked at 764 MB resident against 739 MB at 2²⁰ on
+  the release machine —, on Windows the process heap commits each log whole, about 2 GiB at 63
+  workers where 2²⁰ committed 512 MiB, beside the machine's 255 GB. The leg at `on` (reference
+  executor, `MANYTALK_GC_STRESS=10000`) passed with it: 1 954 passed, 0 failed, 130 skipped, 2 376
+  intervals, no store bypassing the site, the largest log 944 947 of 4 194 304 records (22.5 %;
+  944 039 of 2²⁰ on the old binary in the same session); B.8's seven unit tests pass, the
+  overflowed interval's at 2²² + 1 records.
+- *n1, the fold's commit after the copy's cap* (departure 3): **a known limit**, not changed —
+  inside a re-form's stop on Windows' reservation arm the commit charge may pass the ceiling by the
+  words the fold adds, the rule step at the stop's end holding it within again; `docs/cli.md`
+  says so beside the region's commit, and 0.6.0's CHANGELOG states it (the integrator's).
+- *n2, the refused commit's path is untested*: a fold whose commit the system refuses folds
+  nothing (departure 2), but no test refuses the region's commit — the commit-limit hook of the
+  arm's tests (`limit_commits_here`) names a semispace's base, and the region's reservation is not
+  made through `Space::try_new` —; stated, not built tonight.
+- *n3, the measuring build `zeroed-semispaces` on Windows*: there `Space::region` takes the
+  mapping arm, whose fallback is the zeroed allocation, so the region's whole reservation, at
+  least 64 MiB, is committed at once; `docs/cli.md`'s feature table and `docs/development.md`'s row
+  of the measuring binaries say so.
+- *n4*: ADR-032's amendment of this date states A.1's exemption of `placement` on the arm and D.4's
+  scratch heap at four strides on Windows, its stale sentence corrected.
+- *n5, a compile-time guard dropped*: `Space::load`, `store`, `index` and `shape_at` were the
+  tests' alone on the reservation arm, so that no operation could read a semispace through the
+  committed prefix (ADR-027 B.1 (ii)); since departure 1 they compile there in every build, and
+  only review keeps the mutator's operations on a view's borrow.
+- *For 0.6.0's CHANGELOG*: the region on this tree's kernel image is 2 038 557 words (15.55 MiB),
+  193 328 objects and 22 384 outward slots, the same on both machines, in a reservation of 64 MiB.
+
+
+## Implementation notes of slice WS-P12.2 (ADR-033 H.3, H.5, H.9; D136, D138; 2026-11-25 and 26)
+
+H.3's WS-P12.2 row, the readings of stage C on the administrator's two x86-64 machines (D136,
+question 5), in the order of priority the slice's brief gave them: D.5's counted samples at the
+machine's default workers and under the reference executor at both settings; on Windows the commit
+charge with the region (D124 to D126); the re-form's rows with and without new code (H.9); rung 10's
+budgets at the machine's count (WS-FC5's question; D138 (1)); G.3's guard rows at two layouts. The
+administrator, 2026-11-25 21:22: "Windows and Linux are now available for you exclusively until
+Thursday 6 am." RESULTS.md's section "The frozen code region on x86-64" holds every row; these notes
+state what was read and what it says, D.5's form, no pass mark (D100).
+
+**A departure from H.4's order.** H.4 has WS-P12.1 (the release machine's readings of the candidate)
+before this slice. The release machine stayed busy that night with other slices' builds, and the
+x86-64 machines were the slice's only until 06:00, so WS-P12.2 read first and WS-P12.1 follows on
+the release machine. Where these notes compare with the release machine they compare with WS-Z5r's
+and WS-FC5's readings, not with WS-P12.1's, which do not exist yet.
+
+**What ran.** Binaries from `git archive`s on each machine, L0, SHA-256 in RESULTS.md: on the Linux
+machine main 36b353d3 (the region in the shipped build, its default `off` there), on the Windows
+machine WS-FC2's branch at 3edb561e (Windows' arm b00ba24a, then WS-FC4's default switched on); the
+shipped binary, `gc-log` and `gc-log,frozen-knobs`, one image (a84d89c2…, the same on both
+machines), the bench `gc_costs` of this slice's commit c9c5015a, whose one change is measuring code:
+a condition key of grids G10 and G11 takes `:on` or `:off`, run under `--gc-frozen-code`, so that
+every row compares the two settings of one binary and names its setting whatever the default. The
+two trees differ outside `cfg(windows)` code in the default and in WS-FC2's shared lines (the region
+compiled on every target, `Space::view`, the region's committed words in the commit checks, zero off
+the arm), which WS-FC2's notes state change nothing off the arm. 0.5.0 was built on both machines
+and no row uses it: no row read here compares with a release. The holds ran under WS-P10.2's driver
+and D55's 1 %: the work directory's lock, 60 s of quiet readings, a floor of ten, a settle guard and
+a reading after each run, at most 60 minutes, a run read at 1 % or more marked and repeated once
+(none was), and on the Windows machine a lock file on the release machine, kept while each hold ran,
+that held the other slices off it.
+
+*The holds.* The Linux machine: k10 (rung 10) 21:40 to 22:01, k11 (rung 11 but F, its five timed
+rounds) 22:02 to 22:58, k11log (k11's `gc-log` runs) 22:59 to 23:30, k11f (F) 23:31 to 23:54, reform
+23:55 to 00:15, countup 00:16 to 00:24, then G.3's guard rows (guards1 to guards3) and the `serve`
+soak (guards1 00:36 to 01:07, guards2 01:08 to 01:53, guards3 01:54 to 02:44, soak 02:46 to 03:06);
+every floor's median 0.00 %, every reading below 0.2 %. The Windows machine, the slice's for quiet
+holds from 23:20 to 01:45 (the integrator's word; the release gate follows): arm 23:21 to 23:24, k10
+23:27 to 23:38, k11s (S) 23:39 to 00:05, k11t (T1 to T5, F1) 00:08 to 00:25, k11f 00:27 to 00:50,
+reform 00:53 to 01:11, k10e (rung 10 at 16 threads) 01:14 to 01:18, countup 01:20 to 01:28; floors
+0.30 to 0.37 %, readings 0.24 to 0.69 %. No hold was voided.
+
+**D.5's counted samples at both settings.**
+
+- *Rung 11 gains on both machines as on the release machine.* Every program copies 4.6 to 19.4 % of
+  `off`'s MiB at both executors (S 347.9 against 3 773.8 MiB under the reference executor on the
+  Linux machine, 348.4 against 3 729.6 on the Windows machine); the share falls beyond its runs'
+  range in every cell but F at 127 workers (0.30 against 0.34 %, the ranges overlapping); the pause
+  number falls in every cell but one a machine: **F at 127 workers on the Linux machine, 13.40 ms
+  against 11.02, and F under the reference executor on the Windows machine, 6.06 against 5.69**,
+  worse numbers within D92. S collects a little more often under the reference executor (236 against
+  222 on the Linux machine, 236 against 220 on the Windows machine), the semispace's own pauses
+  giving B* smaller budgets, as on the release machine.
+- *Rung 10 under the reference executor* copies less at 128 MiB (two loop collections against three)
+  and 1 GiB (none against one) on both machines, the same at 512 MiB. H.5's touch-ahead cell (1 GiB,
+  WS-K41's): the Linux machine's peak resident set reads 4 459 MiB at `on` against 4 476 and the
+  Windows machine's working set 4 455 to 4 468 against 4 471 to 4 477, so WS-FC6's fix holds on
+  x86-64; the request after the loop pays no first touch beyond what the settings differ by at equal
+  threads (2 to 6 ms). **But the Windows commit charge reads 6 772 to 6 784 MiB at `on` against
+  4 600 to 4 608** (at 512 MiB 4 575 to 4 582 against 3 647 to 3 656; at 1 GiB and 16 copy threads
+  5 386 to 6 529 against 4 563 to 5 042): 0.9 to 2.1 GiB committed that no page touches. It stays
+  within the default ceiling, which bounds the commit charge (D124); its source was not looked into
+  (D75).
+- *Rung 10 at the machine's workers* follows the copy threads the count-up draws, at both settings
+  (the Linux machine: 8, 16 or 32 from run to run; the Windows machine: 8 in most runs). In 2 of 15
+  timed `par:on` runs on the Linux machine the count-up ended without a break-even and copied on one
+  thread (pause numbers 151.40 and 676.91 ms); hold countup read that end in 2 of 30 starts at `off`
+  and none at `on`, so it is the machine's, not the region's. At equal threads the Linux machine's
+  `on` copies 1.4 to 2.8 % less at 512 MiB and 1 GiB with a lower pause number and share.
+- **One D92 crossing, on the Linux machine at 512 MiB**: the churn's longest pause passes 50 ms at
+  `on` where `off` stays below, 51.23 against 49.18 ms under the reference executor (both at 8
+  copy threads) and 53.15 against 47.17 ms at 127 workers (`on` at 8 threads, `off` at 16 and
+  32), set by `on`'s runs at 8 copy threads; at 16 threads both stay below, `on` lower (39.61
+  against 47.67 ms). The 128 MiB cell at 127 workers, 151.40 against 20.74 ms, is not counted
+  beside it: one count-up `noBreakEven` run on one copy thread sets it, which RESULTS.md sets
+  aside (above).
+
+**Rung 10's budgets at the machine's count (WS-FC5's question; D138 (1)).**
+
+On the Linux machine at 127 workers, **no loop collection more at `on`**: three at 512 MiB and two
+at 1 GiB in 9 of 10 `gc-log` runs at each setting, every run alike at 16 threads. On the Windows
+machine at 63 workers, at the count-up's choice (8 threads) both make three at 512 MiB, and 1 GiB
+sits at the floor's edge at both settings (one or two from run to run, `on`'s `gc-log` runs drawing
+two in two of three); **at 16 copy threads `on` makes one or two loop collections more at 512 MiB**
+(three or four against one or two, 2 165.6 against 1 113.9 MiB copied), each pause shorter (the
+timed runs' longest 35 to 42 ms against 65 to 77) and the share higher (1.57 % against 1.19): D138
+(1)'s known limit at x86-64's count, at 512 MiB and equal threads, with the setup's request leaving
+`off` a threshold of 232 to 237 M words against `on`'s 144 to 152. At 1 GiB at 16 threads both make
+one.
+
+**The re-form's rows (H.9).**
+
+Rung 10's retained heaps with no new code (the request a `collectCodeGarbage`): each re-form
+reclaims 4 words and folds none, and the collections after it copy what those before it copied. On
+the Linux machine it takes 32, 72 and 104 ms under the reference executor at 128 MiB, 512 MiB and
+1 GiB and 49, 110 and 179 at 127 workers, **at or above G.7's upper bound**, the requested
+compaction at `off` (20, 60 and 106; 25, 84 and 168); on the Windows machine 25, 61 and 108 and 29,
+67 and 130, at or below it (26, 80 and 156; 27, 98 and 132). The mark and the copy take most of it,
+each about the semispace's copy alone. With new code (G.6's workloads, a re-form after each pass) it
+folds 26 549 and 102 103 words and reclaims as many, the region staying at its load's 2 038 553
+words, in 8 to 23 ms; with one re-form after five or three passes the requested collections after it
+copy 1.93 MiB against 2.13 (−9 %) and 2.43 against 3.21 (−24 %) on both machines, against WS-FC3's
+−21 % and −49 % on the release machine.
+
+**The commit charge with the region on Windows (D124 to D126).**
+
+The region's 2 038 557 words (15.55 MiB) add about 19.5 MiB to the peak commit charge under the
+default ceiling where the heap is the image's, and 34 MiB on rung 10's 128 MiB retained heap (the
+heap rule's floor counts the region, so the semispace grows more); under `--zeroed-semispaces` the
+commit is the ceiling's 2 GiB from the start and the region adds the same 19.5 MiB above it, as H.5
+and WS-FC2's `docs/cli.md` state. On rung 11 the peak commit is 12 to 31 MiB higher at `on`. The
+overshoot on rung 10 under the reference executor is above.
+
+**G.3's guard rows at two layouts.**
+
+On the Linux machine (`lever-frozen` at L0 and L1, three rounds): 2 of 45 rows above 1 + σ — the
+interpreter's garbage loop's pauses under the reference executor, 1.5 times `off`'s (four
+collections against one; the loop's time per allocation 0.73 and 0.71 of `off`'s), the row WS-Z5r
+read above on the release machine, and the `Plain` loop on one worker, 1.014 and 1.038 against σ
+0.037, a layout difference at the range's edge (D75) —; every other row's ρ₀ and ρ₁ between 0.708
+and 1.042 within 1 + σ, the suites 0.973 to 0.992. Not read on the Windows machine.
+
+**What was not read**, by the brief's order of priority:
+
+- On the Windows machine: G.3's guard rows (priority 5) and the `serve` soak, past its time (the
+  release gate follows from 01:45).
+- On both: no row against 0.5.0 (none of the brief's rows compares with a release); rung 11's S with
+  a request inside its loop (H.9 leaves it to WS-P12.1's `g11` grid); WS-FC3's checks on the Windows
+  machine (H.3's row, where WS-FC3 merged after WS-FC2's run), not in this slice's brief.
+
+**Departures.**
+
+1. *The order*: this slice read before WS-P12.1 (above).
+2. *Rung 11 in more holds than one*: S's 85 to 118 s a run on x86-64 put the four conditions' five
+   timed rounds alone at 55 minutes; on the Linux machine hold k11 was stopped by its driver's exact
+   pid after them and its `gc-log` runs read in a hold of their own; on the Windows machine S, T1 to
+   T5 with F1, and F ran as three holds, with fewer runs (S two timed and two `gc-log`, T three and
+   two, F three and two).
+3. *A count-up look* (hold countup), not in the brief: 30 starts a setting and executor, after two
+   `par:on` runs of rung 10 copied on one thread (`noBreakEven`), to tell whether that end is the
+   region's.
+4. *One layout* but for the guard rows (D75); the base 0.5.0 built and not used.
+5. *Rung 10's equal-thread rows* at 16 copy threads (`par-16`), the count-up's most frequent choice
+   on the Linux machine, beside the count-up's cells, so that WS-FC5's question reads at equal
+   threads on both machines; on the Windows machine a hold of their own (k10e).
+6. *Footprints* are the Linux machine's peak resident set (GNU time) and the Windows machine's peak
+   commit charge, its peak working set beside (WS-P10.2's reader), as WS-P10.2 read them.
+
+## Implementation notes of slice WS-FC2b (after the release gate; ADR-033 G.2, H.3; 2026-11-26)
+
+On branch `ws-fc2b` from main e4f05b34, on the release machine alone (the administrator's
+Windows machine in WS-P12.2's holds): three findings of 0.6.0's release gate on Windows, none of
+them machine-specific.
+
+- *Step 1d's fixed-heap determinism.* `gc-determinism-fixed` and `-fixed-off` failed with 1 201
+  problems each: every run of the 300 seeds ended at its load with exit 2, "the fixed heap of
+  16777216 bytes is below what the image needs" — the kernel image's heap is 2 228 224 words
+  (17 MiB) where 0.5.0's was 1 835 008 (14 MiB). A larger constant does not keep the comparison's
+  meaning: under a fixed heap the runs collect only where their allocation passes the room above
+  the image, and the interleaving rows allocate less than about 6 MiB a seed — read on seeds
+  1..10, 20M forces 2 collections a seed at both settings, 21M and 22M one, 24M and 32M none,
+  which `tools/gc_checks.py` refuses as an empty comparison (the gates at 16M of slices WS-H6.2,
+  WS-K22 and WS-RC1: 600 collections over 300 seeds, 2 a seed; WS-FC4's at `on`, 900). So
+  `scripts/release-gate.sh` sizes the fixed heap from the image when step 1d runs
+  (`gc_fixed_heap`): its bytes rounded up to a MiB and 3 MiB above — 20M for 0.6.0's kernel image
+  of 17 509 344 bytes on the merged tree (17 514 224 on this branch's) —, so that the heap lies 3
+  to 4 MiB above the image's bytes and every run collects once or twice a seed as the corpus
+  grows (twice at 20M on 0.6.0's image, read again on the merged tree over seeds 1..20 at both
+  settings: 40 collections each; not "two a seed" whatever the image, as this note first said,
+  the review's n3). Where the image cannot be read the size falls back, silently, to a 17 MiB
+  image's, 20M, which a dry run, building nothing, always lists. `docs/conformance.md`,
+  `docs/development.md`, the script's comments and `tools/tests/test_release_gate.py` say so.
+- *The refusal's figure at `on`* (shipped code, the message alone): with the region formed, the
+  load's bound counts the region's words once, but the figure named the semispace's words alone —
+  "below what the image needs: 1048576 bytes" for a fixed heap of 16 MiB. `image::below` adds the
+  region's words once beside the semispace's (`--heap-fixed 16M`: 17 686 520 bytes at `on`,
+  17 463 416 at `off`, the region's chunk tails the difference); which sizes are refused is
+  unchanged. `tests/heap_limit.rs`' test
+  `a_fixed_heap_below_the_image_names_what_it_needs_at_both_settings` reads both settings' figures
+  above the fixed heap and within a MiB of each other.
+- *Step 1d's `gc-aligned-suite` on Windows at 127 copy threads*, parted from collection 1159: the
+  class `Mcp-Server.McpHttpTest`, whose allocations depend on wall time (a look's finding: its
+  `testALegacyCancelEndsItsExchangeWithoutAWord` polls `serveSlice` with a 10 ms sleep, proved;
+  `testALegacySessionAnswersTheEndpointsElicitationByAPost` placed by the collection counts, not
+  proved), is left out of the aligned comparison as `McpEndpointTest` is (`gc_aligned_excluded`,
+  `docs/conformance.md`, `tools/tests/test_gc_checks.py`' count of the exclusions).
+
+**The checks** (the release machine, untimed).
+
+| Check | Result |
+|---|---|
+| Step 1d's four fixed-heap determinism legs as the gate runs them (`tools/gc_checks.py determinism`, the interleaving rows, seeds 1..300, `--threads 15`, the oracle build, `--heap-fixed 20M`): `--gc-frozen-code on` and `off`, copying and under `--gc-compact always` | passed each: 300 ran, repeated at one copy thread, alike at 15 threads and under the count-up (and to the copy under `always`); 600 collections and 18 900 checkpoint traces at one thread each time, 2 a seed, as the gates at 16M read (173 to 212 s a leg) |
+| The aligned comparison of the suite (`tools/gc_checks.py aligned --program suite`, the gate's exclusions with `McpHttpTest`), counts 1, 4, 8, 15, at `on` and `off` | passed both: the oracle repeats all 1 176 collections, every count equal to it over all 1 176; 1 688 passed, 0 failed, 130 skipped in each run |
+| `tests/heap_limit.rs` | 12 passed, the new test among them (at `on` it read 1 048 576 before the fix) |
+| `mt-heap`'s unit tests; clippy `-D warnings` for `mt-heap` and `manytalk` on macOS and both Windows targets; the tools' tests (`test_release_gate.py` reads the dry run's 20M, `test_gc_checks.py` the eight exclusions); `bash -n` and the gate's dry run; `tools/docs_check.py`, `tools/cli_doc_check.py` | pass |
+
+## Implementation notes of slice WS-FCH (ADR-033 H.3; D136, D148; 2026-11-25 and 26)
+
+The release that carries stage C, ManyTalk 0.6.0, a minor version, with main's MCP commands as a
+preview (D136, question 4). The administrator, 2026-11-25 21:22: "please pack everything then
+ready into 0.6.0" (D148): stage C with Windows' arm and the default on (WS-FC2), the slices of
+batch L, WS-MC4 and WS-MV9 reviewed by the cut, the x86 readings taken (WS-P12.2, read before
+WS-P12.1 since the window ended first); the branch TESSERA not in it.
+
+**The cut** (branch `ws-fch` from main 36b353d3, then batch L merged, pushed as main e4f05b34 once
+`scripts/check.sh` passed on it, 00:14 to 00:58):
+
+- *The version 0.6.0* wherever 0.5.0's cut set it: the workspace version and the lock file's 18
+  members; `StagedConformance`'s record and its tests, the statement of ManyTalk 0.6
+  (`docs/conformance.md`, `tools/spec_matrix.py`'s heading, the README's and getting-started's
+  anchors); the tests that pin the version line and the archive names; the release gate's step 8
+  and its test; `docs/cli.md`'s help line; and, new since 0.5.0, the plugin's manifests at the
+  workspace's version (`tools/plugin_check.py`'s rule) with the evals' mocks. The image format,
+  the bytecode and the runtime layout stay 0.5.0's (1, 2 and 10; H.8's ADR-005 line).
+- *`CHANGELOG.md`'s `[0.6.0]`*, in `[0.5.0]`'s structure with a Security section, under an empty
+  `[Unreleased]`, its date the placeholder `2026-11-XX` until the tag: stage C's story (the region
+  on by default, the re-form, Windows' arm, the checks as gates), the MCP commands as a preview,
+  the browser beside several writers, H.5's known effects and the preview's limits (D143's
+  mistake guard, D149's residue), 0.5.0's limits re-read (the slide's chain bounded by D132, the
+  scripted checkpoint's bypass fixed by WS-K28); the fixes of code 0.5.0 never shipped left out.
+- *The documents*: README (a status row for stage C, the paragraph under the table, What is
+  different, the quickstart's sentence, the archives; the 0.4 row's archive names, which 0.5.0's
+  cut had renamed, put back), SECURITY (0.6.x alone, D45), CONTRIBUTING (the eighth release), the
+  roadmap (0.6.0 current, row 1 released), getting-started (a paragraph on the region in section
+  13), architecture, the engine plan, the guide (a preview); `docs/decisions.md` D146 to D149.
+
+**The release gate on e4f05b34 on the administrator's Windows machine** (`scripts/release-gate.sh
+--seeds 1000` without `--with-benches`, step 5 being data there; from the clone kept since
+WS-P10.2, the candidate fetched from an incremental bundle sent by scp, never the share's mount,
+the gate started detached through WMI under a limit that ended it before the window's 05:45;
+2026-11-26 01:30:23 to 04:29:42, 2 h 59 min, exit 1, at 63 workers and 47 test threads, rustc
+1.99.1 (58cf8f9c3 2026-10-13); the machine was ours alone, but the gate's own phases ran side by
+side, so its times are data, not measurements):
+
+- *Passed*: step 0 (five builds, 41 s each side by side; the image), the fixpoint (2), the
+  statement in its six legs and the matrix (3), the browser legs (4, 192 s), the version (8), the
+  archive (9); and 39 of step 1d's 47 parts — the heap's tests at 1, 4, 8, 63 and 127 copy
+  threads (276 passed), the suite under both executors at each count (2 139 tests, 2 009 passed,
+  130 skipped), GC stress copying and compacting, every comparison of the fixpoint with the
+  oracle (3 974 collections, the oracle repeating itself), every determinism run under the heap
+  rule, copying and compacting and under both Level 0 forms, the four runs of the verifying binary
+  (the region verifier after every collection under `MANYTALK_GC_STRESS=10000`) and the
+  oversubscription soak (1 053 tests over seeds 1..100, 1 524 s). The stage-7 and stage-8
+  differential checks over the 400 workload runs found no disagreement.
+- *Failed, each with its cause, none fixed on the candidate*:
+  - step 5: no baseline of 0.6.0 (`baseline_check`: 233 files changed since 0.5.0's d8f129a0);
+    known, WS-P12.1 measures it on the tag's tree;
+  - step 6: the quickstart's `manytalk test` lines passed their 60 s limit (the suite of 2 139
+    tests, 45 and 47 s for 1 904 in 0.5.0's gate); slice WS-K44b made the override table's tests
+    cheaper and gave the two lines 300 s;
+  - step 1d's four aligned comparisons of the suite (copying, at `off`, compacting, compacting at
+    `off`): one count parted from the oracle at collection 1159 of 1180 by tens of words (127 copy
+    threads copying, 63 compacting), the oracle repeating itself — `Mcp-Server.McpHttpTest`'s
+    allocations follow wall time; WS-FC2b leaves the class out, as `McpEndpointTest` is;
+  - step 1d's four fixed-heap determinism legs: every run refused at its load, the kernel image of
+    17 MiB above `--heap-fixed 16M`; WS-FC2b sizes the fixed heap from the image (20M);
+  - steps 1, 1b and 1c, and their judges: each soak's one error,
+    `Kernel-Tests.SystemChangeNotifierTest>>testRecordsNameTheirPackageAndTheirWriter`, its budget
+    of 1 000 s spent at seed 426, 441 and 511: `testOnlyARecordOfTheNotifiersOwnIsTaken` notified
+    a forged `#packageDefined` under a fresh name every seed and `CodeRegistry` kept each name, so
+    that the package lookup walked a list growing by one a seed (2c287938, which notifies the
+    name's removal; the class's soak over 200 seeds 60.8 s before, 9.9 s after, on the release
+    machine). Alone over five seeds on the idle machine the test took 1.39 s under either
+    executor, too few seeds to show the growth;
+  - step 7: `tools/plugin_check.py`'s scratch check, the evals' scratch files ordered
+    case-insensitively by Windows; fixed on ws-fxd (d3c22e8e). Step 1d's summary file names had
+    logged `printf: … invalid number` under the machine's locale, as in 0.5.0's gate (WS-K44b: the
+    printf under `LC_ALL=C`).
+- *The archive*: `manytalk-0.6.0-windows-x86_64.zip` of e4f05b34, 13 818 986 bytes, SHA-256
+  `95e101a09cf24e01e3557f058c2627fe8acbf10baa0d7724ffc51d2cbcd4b0c2` (local, not published).
+
+**The rerun on ws-fx 2da7fc54 on the Windows machine** (04:36:54 to 04:56:59, rc 0; e4f05b34 with
+WS-K44b, WS-FC2b and WS-P12.2's documents; each step's command and limit as ws-fx's own `--dry-run`
+printed them there): step 0, step 8, step 6 (the test lines 114.1 and 120.9 s of 300; 2 111 tests),
+step 1d's four fixed-heap determinism legs at 20M (300 seeds each, alike at one thread, 63 threads
+and the count-up, and to the copy where compacting), its three aligned comparisons of the suite (the
+oracle repeating all 1 176 collections, every count equal to it) and step 9 with its smoke test all
+passed; the archive 13 828 157 bytes, SHA-256
+`f61972d1dffdc4f5a5db6bdfbccac5b000d7663c1a0565866ddef69f30fa6991`.
+
+**ws-fxd d3c22e8e on the Windows machine** (05:00 to 05:03, in a worktree beside the kept clone):
+`tools/plugin_check.py` with that tree's release binary, all ten checks passed (the scratch check
+included), `tools/tests/test_plugin_check.py` (33 tests, one skipped), the notifier test's probe
+(five seeds, 1.393 s under the reference executor, 1.396 s at 63 workers), step 8 and step 9 with
+its smoke test passed; the archive 13 828 964 bytes, SHA-256
+`6d7bc6293d98430d87783100792052cc40801e01f75e9261d67693ec00f42f18`. The stage soaks were not run
+again on ws-fx or ws-fxd (over two hours there).
+
+**The release gate on ws-fxd d3c22e8e on the release machine** (the tree proposed for the tag:
+ws-fx with the review's document fixes, 2c287938 and d3c22e8e; `scripts/release-gate.sh --seeds
+1000` without `--with-benches`, in a fresh worktree, `tmp/locks/QUIET-WANTED` held for its whole
+run and no other slice on the machine; Spotlight's indexing, the administrator's, left running;
+2026-11-26 05:04:34 to 07:31:50, 2 h 27 min, exit 1, at 15 workers and cargo's default test
+threads, rustc 1.99.1 (58cf8f9c3 2026-10-13)):
+
+- *Passed*: step 0; the stage-6 gate (runs 6 095 s; the soak's 1 053 tests over 1000 parallel
+  seeds on 15 workers, 923 passed and 130 skipped; 300 of the 311 rows passing, none failing),
+  the stage-7 gate (6 090 s; the differential check of 3 760 test outcomes, 65 traces and 400
+  workload runs, none disagreeing with the oracle; the soak under `--level0`, 971 passed and 82
+  skipped) and the stage-8 gate (6 188 s; 3 768 test outcomes, the trace check over 381 690
+  events; the soak under `--level0=broad`, 1 006 passed and 47 skipped), side by side; all 47 of
+  step 1d's parts at 1, 4, 8 and 15 copy threads, the fixed-heap legs at 20M and the four
+  aligned comparisons of the suite without McpHttpTest among them; the fixpoint (9 107 methods,
+  10 255 blocks, 0 differences); the statement in six legs and the matrix; the browser checks,
+  16 of 16 legs; the quickstart on a fresh clone (227 s; the test lines 96.5 and 103.3 s of 300
+  for 2 111 tests); `scripts/check.sh` (2 207 s, all gates); the version; the archive.
+- *Failed*: step 5 alone, `baseline_check`'s "re-measure" (known: WS-P12.1 measures 0.6.0's
+  baseline on this commit after the gate).
+- *The archive*: `manytalk-0.6.0-macos-arm64.tar.gz` of d3c22e8e, 13 236 016 bytes, SHA-256
+  `77846d6fbe0cb476d3d90e3131cbfdfb617e8df67d2577b3474e02f732156446`, its smoke test passed
+  (`--version`, `run --eval '3 + 4'` beside the executable and from an unrelated directory,
+  `verify`); with ws-fxd's Windows archive above, local, not published.
+
+No log that left a machine held a session token. Left on the Windows machine: the kept clone,
+clean at 2da7fc54, with the gate's output (1.9 GB) and the rerun's (563 MB); nothing running.
+This record's status at the acceptance is the administrator's (H.3).
+
+**At the acceptance** (2026-11-26): the administrator accepted 0.6.0 as gated, "Accept, publish
+all (Recommended)" (D151), on the tree of the release candidate d3c22e8e with this slice's
+records, WS-P12.1's baseline (D150) and the acceptance; the tag `v0.6.0` on that tree, both
+archives above, built from d3c22e8e, published beside it. This record's status stays Proposed:
+stage C is built and released, stages I and T are not built (D135); stage C's release-machine
+readings (WS-P12.1's part (A)) follow the release.
+
+## Implementation notes of slice WS-P12.1 (ADR-033 H.3, H.5, H.9; D136, D138; 2026-11-26)
+
+H.3's WS-P12.1 row on the release machine: (B) 0.6.0's §34.4 baseline on its release candidate
+d3c22e8e (branch `ws-fxd`: main e4f05b34, the cut of 0.6.0, with the fixes after the Windows gate),
+the release gate's step 5 (WS-P11's form), and (A) stage C's readings of the candidate at both
+settings of `--gc-frozen-code`, in the order of the slice's brief. Measuring and documents only;
+no shipped code changed. RESULTS.md's sections "ManyTalk 0.6: the §34.4 baseline (release
+candidate d3c22e8e)", "ManyTalk 0.6: restricted's and broad's idle rows on the release candidate
+(d3c22e8e)" and "The frozen code region on the release machine (ADR-033 stage C, H.3; D136, D138;
+WS-P12.1)" hold every row; these notes state what was read and what it says, D.5's form, no pass
+mark (D100).
+
+**A departure from H.4's order** (as WS-P12.2's notes state it): H.4 puts this slice before
+WS-P12.2. The x86-64 machines were free only until 06:00 on 2026-11-26, so WS-P12.2 read first,
+the night before, and this slice followed on the release machine after 0.6.0's Mac gate had ended
+(07:31). Where WS-P12.2's notes compared with the release machine they compared with WS-Z5r's and
+WS-FC5's readings; the comparisons with this slice's cells are below.
+
+**The builds** (2026-11-26, 07:33 to 07:39, without the measuring lock; rustc and cargo 1.99.1,
+0.5.0's): every binary a release build of a `git archive` of d3c22e8e in a tree of its own.
+L0 `3d9e226b…` (6 579 664 bytes, code sections `bf7b83a2…`, `step::<Plain>` at page offset 6 580);
+L1 `9ed19d06…`, `-C metadata=placement-1` moving `step::<Plain>` to 1 232, so L1 is the reseeded
+build and `fn-32` is not needed; the fault-injection builds `cbf461e1…` and `f6dd30a9…`, the
+measuring build `barrier-stats` `7f6c6048…`; every tree's image `ef53c881…`, 17 509 672 bytes
+against 0.5.0's 14 164 576; e4b4bfb and its image byte for byte 0.5.0's (and 0.4.0's), the
+toolchain 0.5.0's; the placements `-C metadata=placement-2` to `-4` for G1; and for (A) the
+measuring builds `gc-log` `ce92e5c1…` and `gc-log,frozen-knobs` `771e3e32…` in L0's tree. Every
+command of the plan passed a smoke before the first hold but (A)'s rung 11 forms, whose smoke ran
+every program instead of two (the smoke form's own bug, fixed; the measured commands unchanged).
+
+**(B): measured under load, by the administrator's decision D150** (2026-11-26 10:41: "Measure
+now, note the load"). H1's quiet start waited from 09:45:52 to 10:44:30, 58.6 minutes, without
+60 s of readings below 5 % in a row: the administrator's session (WindowServer, Little Snitch
+Agent, Finder, Mail, Outlook), macOS's services (spotlightknowledged.updater, mediaanalysisd,
+corespotlightd) and another session's `manytalk`, all left alone. D150 waived the quiet rule's
+figure for (B) alone — total CPU below 5 % for 60 s before a hold; D55's 1 % holds on the x86-64
+machines —: each hold took the measuring lock as soon as it was free, read its floor without
+refusing, gave each command a settle guard of up to 60 s that never voids, ran each command once
+(the benches repeating their own marked runs, as 0.5.0's commands do), and sampled the load every
+10 s: the machine's CPU, the slice's own benches included, at the holds' medians 8.68 to 14.73 %,
+and the other processes' (every process not descending from the slice's chain, by `ps`) at 2.17
+to 8.64 % of the machine, 0.1 to 38.2 % — WindowServer, Safari and its WebKit processes and
+Little Snitch Agent most often among the busiest. (A)'s holds keep the quiet rule.
+
+*The holds* (WS-P11's six, its commands unchanged; the chain's quiet-wanted file from H1 to the
+gate's rerun): H1 10:44–11:31 (46.2 min, floor 3.72 %), H2 11:31–12:03 (32.5, 3.18 %), H3
+12:03–12:51 (47.5, 3.16 %), H4 12:51–13:44 (53.0, 10.14 %), H5 13:44–14:43 (59.1, 13.73 %), G1
+14:43–15:19 (36.6, 12.75 %); 274.7 minutes of the lock, hold by hold 0.9 to 2.4 times WS-P11's at
+quiet holds (the benches repeating their marked runs: the checks' doits repeated 92 of their 120
+runs), every command exit 0, nothing deferred, so no remainder hold.
+
+*The checks* (D39, D46), the recorded `measured` numbers cold at L0: **10.35×, 8.73×, 5.81×**
+against 8×, 7× and 5×; at L1, the reshuffle, 10.08×, 8.67×, 5.73×; warm 10.60×, 8.65×, 5.95×.
+0.5.0's candidate read 9.90×, 8.87× and 6.12× at quiet holds. D38's row read 4.90× to 5.81× at L0
+over its five forms (the doits at 1 280 and 2 560 bytes 5.03× and 4.92×, the scaling bench's cold
+row 5.01×, the gate's first rerun 4.90×), where 0.5.0's run read 5.89× to 6.12×: every reading
+published (D75; the integrator's word: no retry series).
+
+*Part 2* (Hold G1): G.5 (ii), `restricted`'s idle cost on the `Plain` loop, **+2.85 %**, the
+median of five placements (+1.94 to +3.00 % per placement; L0 +1.94 %, L1 +3.00 %), against
+0.5.0's +2.98 %; by D82 reported, not a condition of the release. `idle-broad` on the `Plain` loop,
+`broad` against `restricted`, −0.85 to +0.59 % over three sizes and two layouts (0.5.0's −0.61 to
++0.28 %), within L.5 (ii)'s 2 %.
+
+*Rows beyond 0.5.0's range*: of the 537 values put beside 0.5.0's, **267 lie beyond their range,
+153 of them by 3 % or more** — 104 up and 49 down —, each named in the section's list and marked
+as measured under load (D150), against the 94 and 14 that 0.4.0's two runs on the same binaries put
+beyond each other's at quiet holds. Named beside them, none explained away (D75): C.1's `Plain`
+loop 3.0 to 4.1 % below e4b4bfb against 0.5.0's 14.5 to 14.8 % (the candidate 1.12 to 1.14 of
+0.5.0's time where e4b4bfb itself took 1.03 of its own; WS-Z5r read stage C's `Plain` path at
+quiet holds within 0.9 % of its base's); the collector's rows over the booted image, the soak's
+selection at 0.51 ms a collection against 1.58 and 0.56 % of the tests' time against 2.14 %, the
+region in place; the stack band's rows 0.940 to 1.208 of 0.5.0's, far from the band's 1.90.
+
+*An order slip and its correction*: the chain ran the gate's rerun (WB, 15:24 to 15:28) before the
+section was rendered and inserted, so that its section check read 0.5.0's section and said
+"re-measure"; its bench, valid for this tree, read 10.45×, 8.95× and 4.90×. The section was then
+inserted and committed (`baseline_check.py` without `--with-benches`: every check holds), and the
+gate's command ran once more under D150:
+15:35 to 15:39, one reading of 4.5 % before its bench, it read **10.58×, 8.72× and 5.87×**, each
+passing, and "the §34.4 baseline is present, measured on this tree, every check holds".
+`python3 -I tools/docs_check.py` green. The section names the first run's readings beside the
+second's; none was retried until it passed (the integrator's word, D75).
+
+*Not this slice's to change*: the README's paragraph naming the baseline's section still names
+0.5.0's ("ManyTalk 0.5: the §34.4 baseline (release candidate d8f129a0)"); the release's documents
+are WS-FCH's.

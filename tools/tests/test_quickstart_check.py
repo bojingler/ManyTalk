@@ -59,7 +59,10 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual([line.kind for line in lines].count("serve"), 1)
         self.assertTrue(all(line.comment for line in lines))
         self.assertEqual(lines[0].limit, 600)
-        self.assertTrue(all(line.limit == 60 for line in lines[1:]))
+        tests = [line for line in lines if line.kind == "test"]
+        self.assertEqual(len(tests), 2)
+        self.assertTrue(all(line.limit == 300 for line in tests))
+        self.assertTrue(all(line.limit == 60 for line in lines[1:] if line.kind != "test"))
 
     def test_the_block_is_the_one_sh_block_under_the_quickstart_heading(self):
         lines = qc.block_lines(readme(f"""

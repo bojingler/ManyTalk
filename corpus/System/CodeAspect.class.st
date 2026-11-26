@@ -146,8 +146,9 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 		aSystemChange package isNil ifFalse: [ add value: (self wholePackage: aSystemChange package) ].
 		{ self categoryOf: aSystemChange method. aSystemChange previousCategory } do: [ :each |
 			(aBlock value: each) ifNotNil: [ :package | add value: (self wholePackage: package) ] ].
-		(Smalltalk at: class ifAbsent: [ nil ]) ifNotNil: [ :bound |
-			((Behavior isClass: bound) and: [ (Behavior packageOf: bound) notNil ]) ifTrue: [ add value: (self wholePackage: (Behavior packageOf: bound)) ] ].
+		[ :bound |
+			(bound ~~ nil and: [ (Behavior isClass: bound) and: [ (Behavior packageOf: bound) notNil ] ]) ifTrue: [ add value: (self wholePackage: (Behavior packageOf: bound)) ] ]
+				value: (Smalltalk at: class ifAbsent: [ nil ]).
 		^ aspects asArray ].
 	aSystemChange isClassChange ifTrue: [
 		add value: (self definitionOf: class).
@@ -174,7 +175,7 @@ CodeAspect class >> listsOfMethodsOf: someClasses do: aBlock [
 	"Evaluate aBlock with the query lists the methods of someClasses, either side, are in — the implementors of their selectors, the senders of what their literal frames name, the references to the classes they name —: what a class's definition, new version or removal changes in those lists (the review of slice WS-MV1, m2)."
 	someClasses do: [ :each |
 		{ each. (Behavior classOf: each) } do: [ :behavior |
-			behavior methodDictionary keysAndValuesDo: [ :selector :method |
+			(Behavior methodDictionaryOf: behavior) keysAndValuesDo: [ :selector :method |
 				aBlock value: (self implementorsOf: selector).
 				(self selectorsNamedBy: method) do: [ :sent | aBlock value: (self sendersOf: sent) ].
 				(self classesReferredToBy: method) do: [ :name | aBlock value: (self referencesTo: name) ] ] ] ]

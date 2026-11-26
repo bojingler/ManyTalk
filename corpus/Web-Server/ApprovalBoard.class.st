@@ -2,7 +2,7 @@
 
 A record (McpApproval >> boardRecord) is a read-only Array of values: number, kind (#write or #accept), the asking workspace's handle and session number, the tool, the dialog's text, the page's choices { yes word. no word. what yes does. what no does } — since slice WS-MV7 followed, for an overwrite asked for a Claude Code session, by the grant's word and what it does (D145) —, when it was asked and when it expires (wall-clock milliseconds), and how it stands — #pending, or #answered with the decision and the answering session. Nothing in it is a credential: the number names the approval, the request state that answers it on the protocol stays the endpoint's.
 
-The grants (the administrator's decision D145; slice WS-MV7). A user's yes with the grant's choice lets that Claude Code session replace other writers' versions without asking; the endpoint publishes each grant it records (granted:, McpEndpoint >> boardRecordOfGrant: — number, the session's id, the granting workspace's session number, who gave it, when, the approval it came with) and withdraws it when it ends (grantEnded:how:: #revoked, #ended with the session's last workspace, #closed at the endpoint's stop); every change is put on the subscribers' queues — { #granted. record }, { #grantEnded. number. how } —, grants lists them, and a live tab's revoke: puts { number. #revoke. session number } on the endpoint's queue, the one way the page's word reaches it."
+The grants (the administrator's decision D145; slice WS-MV7). A user's yes with the grant's choice lets that Claude Code session replace other writers' versions without asking; the endpoint publishes each grant it records (granted:, McpEndpoint >> boardRecordOfGrant: — number, the session's id, the granting workspace's session number, who gave it, when, the approval it came with, since slice WS-MV8 the writer it is, a Claude Code session or the one writer name of all of one's sessions, D146) and withdraws it when it ends (grantEnded:how:: #revoked, #ended with the session's last workspace, #closed at the endpoint's stop); every change is put on the subscribers' queues — { #granted. record }, { #grantEnded. number. how } —, grants lists them, and a live tab's revoke: puts { number. #revoke. session number } on the endpoint's queue, the one way the page's word reaches it."
 Class {
 	#name : #ApprovalBoard,
 	#superclass : #IdentityObject,
@@ -54,8 +54,8 @@ ApprovalBoard >> adoptAnswers: aQueueReferenceOrNil [
 
 { #category : #publishing }
 ApprovalBoard >> asked: aRecord [
-	"An approval the endpoint asks: kept, its number the key, and told to every subscriber. Something that is no record is ignored; past recordLimit the oldest goes."
-	((aRecord isKindOf: Array) and: [ aRecord size >= 11 and: [ (aRecord at: 1) isInteger ] ]) ifFalse: [ ^ self ].
+	"An approval the endpoint asks: kept, its number the key, and told to every subscriber. Something that is no record is ignored; past recordLimit the oldest goes. Since slice WS-MV6 a record is a read-only Array of plain values, told by class without a message to it (isPlainRecord:): every tab's session reads it."
+	(self isPlainRecord: aRecord size: 11) ifFalse: [ ^ self ].
 	records size >= self class recordLimit ifTrue: [ | oldest |
 		oldest := records keys asArray sorted first.
 		self settled: oldest how: #dropped ].
@@ -89,6 +89,17 @@ ApprovalBoard >> answer: aNumber decision: aDecision by: aSessionNumber [
 	^ #taken
 ]
 
+{ #category : #'plain data' }
+ApprovalBoard >> isPlainRecord: anObject size: anInteger [
+	"Whether anObject is an Array of at least anInteger plain values — nil, Booleans, Integers, Symbols, Strings, Arrays of such —, its first an Integer, each told by its class without a message to it (SystemChange class >> isPlainData:; slice WS-MV6)."
+	| first |
+	(SystemChange classOf: anObject) == Array ifFalse: [ ^ false ].
+	(SystemChange isPlainData: anObject) ifFalse: [ ^ false ].
+	anObject size >= anInteger ifFalse: [ ^ false ].
+	first := SystemChange classOf: (anObject at: 1).
+	^ first == SmallInteger or: [ first == LargeInteger ]
+]
+
 { #category : #grants }
 ApprovalBoard >> grants [
 	"The grants in force, by number: read-only records (the class comment; slice WS-MV7)."
@@ -97,8 +108,8 @@ ApprovalBoard >> grants [
 
 { #category : #grants }
 ApprovalBoard >> granted: aRecord [
-	"A grant the endpoint recorded (D145): kept, its number the key, and told to every subscriber; something that is no record is ignored."
-	((aRecord isKindOf: Array) and: [ aRecord size >= 6 and: [ (aRecord at: 1) isInteger ] ]) ifFalse: [ ^ self ].
+	"A grant the endpoint recorded (D145): kept, its number the key, and told to every subscriber; something that is no record is ignored (isPlainRecord:, since slice WS-MV6)."
+	(self isPlainRecord: aRecord size: 6) ifFalse: [ ^ self ].
 	grants size >= self class recordLimit ifTrue: [ ^ self ].
 	grants at: (aRecord at: 1) put: aRecord.
 	self publish: { #granted. aRecord }
@@ -128,7 +139,7 @@ ApprovalBoard >> revoke: aNumber by: aSessionNumber [
 ApprovalBoard >> subscribe: aQueueReference [
 	"A tab's counting queue for the board's changes; something that is no queue's reference is ignored."
 	(ServiceSubscribers isSubscriber: aQueueReference) ifFalse: [ ^ self ].
-	(aQueueReference isKindOf: ActorReference) ifTrue: [ ^ self ].
+	(SystemChange classOf: aQueueReference) == ActorReference ifTrue: [ ^ self ].
 	subscribers addCounting: aQueueReference
 ]
 

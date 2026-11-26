@@ -66,7 +66,6 @@ pub(crate) const SPACE_SHIFT: u32 = SPACE_STRIDE.trailing_zeros();
 /// Sound only for a heap whose base makes it so (the review of slice WS-FC1, m1):
 /// [`region_test_sound`], which `SharedHeap`'s constructor asserts, and for a heap that forms the
 /// region a base aligned to `2·SPACE_STRIDE`, which the load asserts.
-#[cfg(not(windows))]
 #[inline(always)]
 pub(crate) fn in_region_range(space_base: u64, addr: u64) -> bool {
     let heap_base = space_base & !(2 * SPACE_STRIDE - 1);
@@ -80,7 +79,6 @@ pub(crate) fn in_region_range(space_base: u64, addr: u64) -> bool {
 /// base aligned to `2·SPACE_STRIDE` — the default base and the count-up's scratch heap's —, and
 /// for any base whose semispaces are short enough (the tests' second base, `0x7F00_0000_0000`,
 /// below a TiB each).
-#[cfg(not(windows))]
 pub(crate) fn region_test_sound(base: u64, max_words: usize) -> bool {
     let bytes = (max_words as u64).saturating_mul(8);
     let pair = 2 * SPACE_STRIDE;
@@ -889,6 +887,57 @@ impl Space {
         }
     }
 
+    /// The frozen code region's space (ADR-033 stage C, G.2, H.9; slices WS-FC1, WS-FC3, WS-FC2):
+    /// `reserve` words of address space at `base`, the first `used` carved for the load's
+    /// selection, which the load then writes. Off Windows' reservation arm a fresh mapping
+    /// ([`loader_words`]; D130), whose pages the system backs as the load and the re-forms touch
+    /// them. On the arm (ADR-024 B.6 as amended by slice WS-FC2) a reservation committed up to
+    /// `used` alone — the carve's step stops at its limit, `used` —, so that the region's part of
+    /// the commit charge is its words, rounded up to a page; a re-form commits what its fold adds
+    /// ([`Space::commit_region`]) and gives back what its reclaim frees. A refusal — of the
+    /// address space or of the commit — is the process's out-of-memory report, as the loader's
+    /// words' is: the words are the image's own code.
+    pub(crate) fn region(base: u64, reserve: usize, used: usize) -> Space {
+        let reserve = reserve.max(used);
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        {
+            Space::loaded(base, loader_words(reserve), used)
+        }
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        {
+            assert!(base != 0 && base & 7 == 0);
+            let words = words::reserve(reserve)
+                .unwrap_or_else(|| std::alloc::handle_alloc_error(words::layout(reserve)));
+            let space = Space {
+                words,
+                base,
+                bump: AtomicUsize::new(0),
+            };
+            if used > 0 && space.acquire(used, used).is_none() {
+                std::alloc::handle_alloc_error(words::layout(used));
+            }
+            space
+        }
+    }
+
+    /// Commits the frozen region's words below `end` before a re-form's fold writes them
+    /// (ADR-033 H.9; ADR-024 B.6 as amended by slice WS-FC2), and answers whether the system
+    /// granted them: on Windows' reservation arm the reservation's commit up to `end` exactly
+    /// (at most the reservation), which stays within the room the ceiling counts because the
+    /// words folded leave the semispace's copy; off the arm nothing to commit, the pages backed as
+    /// they are touched. A refusal leaves the region as it was.
+    pub(crate) fn commit_region(&self, end: usize) -> bool {
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        {
+            let _ = end;
+            true
+        }
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        {
+            words::commit(&self.words, end.min(self.max_words())).is_ok()
+        }
+    }
+
     /// A space over words that already hold objects: a copy of `words` in [`loader_words`]' words
     /// (the tests' spaces, and the empty ones a heap's teardown puts in place).
     pub(crate) fn over(base: u64, words: Vec<u64>) -> Space {
@@ -900,6 +949,15 @@ impl Space {
     /// Words reserved (the bound of allocation).
     pub(crate) fn max_words(&self) -> usize {
         words::reserved(&self.words)
+    }
+
+    /// The space itself off the reservation's arm, where a [`View`] is `&Space` (ADR-027 B.1
+    /// (ii)): so that a caller borrows a view on every arm alike (the frozen region's code, slice
+    /// WS-FC2).
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+    #[inline(always)]
+    pub(crate) fn view(&self) -> View<'_> {
+        self
     }
 
     /// The words below the bump pointer and the base, borrowed once by an operation that indexes
@@ -1076,9 +1134,9 @@ impl Space {
         addr >= self.base && addr - self.base < SPACE_STRIDE
     }
 
-    /// Word index of a reference into this space (on the reservation's arm the tests'; the
-    /// operations index a [`View`]).
-    #[cfg(any(test, not(windows), feature = "zeroed-semispaces"))]
+    /// Word index of a reference into this space. On the reservation's arm the collector's walks
+    /// inside a stop and the load's call it — the frozen region's rule, its re-form, the verifiers
+    /// (ADR-033 stage C; slice WS-FC2) — and the tests; the operations index a [`View`].
     #[inline]
     pub(crate) fn index(&self, oop: Oop) -> usize {
         let addr = oop.raw();
@@ -1100,13 +1158,16 @@ impl Space {
         Oop::from_address(self.base + (index as u64) * 8)
     }
 
-    #[cfg(any(test, not(windows), feature = "zeroed-semispaces"))]
+    /// Word `i`. On the reservation's arm through the committed prefix, an acquire load an access
+    /// (`Reservation::committed_words`, inlined): the collector's walks inside a stop and the
+    /// load's — the frozen region's rule, its re-form, its outward list, the verifiers (ADR-033
+    /// stage C; slice WS-FC2) — and the tests; the operations read a [`View`] (ADR-027 B.1 (ii)).
     #[inline]
     pub(crate) fn load(&self, i: usize) -> u64 {
         self.words[i].load(Ordering::Relaxed)
     }
 
-    #[cfg(any(test, not(windows), feature = "zeroed-semispaces"))]
+    /// Stores `w` at word `i`; on the reservation's arm as [`Space::load`] reads.
     #[inline]
     pub(crate) fn store(&self, i: usize, w: u64) {
         self.words[i].store(w, Ordering::Relaxed);
@@ -1175,8 +1236,7 @@ impl Space {
     /// is the runtime's decode of a header the heap holds, `Header0::live_format` — the ASCII
     /// kind of ADR-021 E.4 b at no cost to the decode of the others —; the image loader
     /// validates every header with the exact `Header0::format` ([`shape_at`]). On the
-    /// reservation's arm the tests'; the operations read a [`View`]'s.
-    #[cfg(any(test, not(windows), feature = "zeroed-semispaces"))]
+    /// reservation's arm as [`Space::load`] reads; the operations read a [`View`]'s.
     #[inline]
     pub(crate) fn shape_at(&self, index: usize) -> Option<Shape> {
         let header = Header0::from_raw(self.words.get(index)?.load(Ordering::Relaxed));

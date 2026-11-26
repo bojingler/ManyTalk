@@ -7,792 +7,408 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-### Security
+## [0.6.0] - 2026-11-26
 
-- An evaluation can no longer use the web server's sockets (slice WS-MV3b, its review's M1).
-  Socket handles were small numbers any process could use: an MCP workspace's evaluation took
-  page requests from the listener, served its own script on the page's origin and wrote frames
-  into a tab, and so could answer the user's approval in the page. The host now binds every handle
-  to the process that opened or accepted it — an actor's turns as the actor — and refuses every
-  other process's use before effect; a handle passes on only by a key its holder hands out (the
-  new primitives `netHandOver` and `netClaim`), which the listener, its connection tasks and the
-  durable sessions use.
-- The change notifier takes only records of its own (slice WS-MV3b, its second review). An
-  evaluation published a record of its own subclass of `SystemChange`, whose methods then ran in a
-  browser tab's process when the tab read it, and from there answered the user's approval.
-  `SystemChangeNotifier notify:` now copies a record into a `SystemChange` of plain data — told by
-  its class, read without a message to it (the new primitive `objectClassOf`) — named after the
-  notifying process's writer, and refuses anything else with `InvalidArgument`; a record a
-  workspace's evaluation sends never makes it the latest writer of another writer's version. An
-  actor's init turn declares only bindings its spawner had, with their values, so that an actor an
-  evaluation starts by any spawn names no other writer.
-- The image's own code is another writer's to an evaluation (the administrator's decision D143).
-  An evaluation replaced a method of the MCP endpoint itself, and the model's next save went
-  through unasked. What the build loaded and nobody changed since — every package that is not the
-  application's — now counts as the writer `image`: a workspace's evaluation is refused replacing
-  or removing its methods, classes and globals (`CodeChangeConflict`), and `save_method`,
-  `define_class` and `remove_class` ask the user. SECURITY.md, the guide and the workflow skill now
-  say what the notices, the gate and the approvals guard against: the model acting on stale
-  knowledge or overwriting the user's work by mistake — no sandbox against a model that sets out to
-  circumvent them, where Claude Code's permissions and the user's settings are the limit. The
-  remaining paths by which a privileged process meets an evaluation's objects are slice WS-MV6.
+ManyTalk 0.6 (ADR-033's stage C, the engine plan's step RZB): the frozen code region — the image's
+code laid out at the load in a region no collection copies or traces, on by default, so that small
+programs copy a fraction of what 0.5 copied at every collection — with its re-form, which reclaims
+replaced code and folds new code in; and, as a preview, the MCP commands with which Claude Code
+develops an application in a live image: `manytalk mcp` and `serve --mcp`, the Claude Code plugin
+`manytalk` and its guide, recovery, supervision, and Claude Code beside the browser and other
+writers on one image. The language and Level 0's two forms are 0.5's. For macOS on Apple Silicon
+and Windows 11 on x86_64, with image format 1, bytecode 2 and runtime layout 10 as in 0.5. Built
+with rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
+`manytalk-0.6.0-macos-arm64.tar.gz` and `manytalk-0.6.0-windows-x86_64.zip`, which replace 0.5.0's
+as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
+`corpus/`, `spec/`, `claude-code/` and the documents, each with its SHA-256 beside it. The release
+gate over 1000 seeds on the release candidate d3c22e8e passed every step on the release machine,
+step 5 once slice WS-P12.1 had measured 0.6.0's §34.4 baseline under the machine's working load
+(the administrator's decision D150); on the administrator's Windows machine the first candidate's
+gate found five failures, each fixed and the fixes passed in a partial rerun, the stage soaks not
+run again. Both archives are built from d3c22e8e, the tagged commit adding records only; accepted
+by the administrator (D151).
 
 ### Added
 
-- A package's comment and requirements change through the tools (ADR-035 K.4 item 3; slice
-  WS-K42). `define_package` on the base `list_packages` answered for an existing package redefines
-  it — its comment and its `#requires`, an argument left out keeping the package's own, `null`
-  removing the comment — and writes its `package.st`, where it took `absent` alone and a hand edit
-  of `package.st` was reported as `filesChanged`. It is a code change like the others: the base is
-  checked and compared again in the package manager's turn, the notices' gate holds it, another
-  writer's record is replaced only on the user's word, and without a project a package the image
-  was built with is the image's own code (D143). A requirement no package meets, a requirement
-  cycle and, under a project, a kernel package are refused before effect; the reply carries the
-  package's new base, a definition's too. A workspace's evaluation or test run is refused any
-  redefinition of a package through its own `PackageManager apply:` (`CodeChangeConflict`, pointing
-  to `define_package`), as before the change it could alter no existing package's record; a
-  replay of a redefinition is refused where the package's requirements or comment changed since
-  (a package's prior state in the change journal now carries its comment, so that a line written
-  before the change is refused as stale, never replayed wrongly). The record of a redefinition is
-  the new change kind `packageChanged` (`SystemChange`, the notices — with the record and its base —, the change
-  journal's lines, which say `redefines`, the browser's `code.changed`); the browser's
-  `code.definePackage` takes `redefine: true` for it, which the page does not send.
-- The browser tools beside Claude from the plugin's own server (slice WS-CC3). `manytalk mcp
-  --open` launches the default browser on the browser tools once they serve, as `serve --open`
-  does, for the first image alone — never again after a restart of the image or a
-  `rewind_image` —, and makes `--token-file` optional; `--browser on|off` is `--web-port 0 --open`
-  in one word, a placeholder left unexpanded `off`. The plugin's new option `browser` (`off` by
-  default) passes it, so that the plugin's own entry serves what needed an entry of one's own, and
-  its hooks fire. A URL of another shape than the page's is never launched. A checkout's binary,
-  `<checkout>/target/<profile>/manytalk`, finds the checkout's `corpus/` for a project when none
-  is in the working directory or beside it, so the plugin's `manytalk` option may name it with no
-  `--kernel` (ADR-035 B.2's note; the rule is narrow: the workspace's `Cargo.toml` and
-  `crates/manytalk/` beside the corpus; outside a project it still finds no image). The guide's
-  new section 5.1 gives the plugin's hooks to copy for an entry of one's own, says when such an
-  entry is needed at all and which server to switch off when both would serve one project, with
-  what Claude Code's hooks page says of a server that is not connected and of both sets firing. A
-  debug build's `MANYTALK_OPEN_STUB=FILE` records the opens instead of launching a browser, for
-  the tests.
-- "Replace, and don't ask again for this session" (ADR-035 K.4 as amended; the administrator's
-  decision D145; slice WS-MV7). The approval of an overwrite asked for a Claude Code session offers
-  a third choice, in the dialog and in the browser page (in the page alone under `--approve-in
-  browser`): the write is applied, and the session then replaces other writers' versions without
-  asking while it has a workspace open in this image — never the image's own code, which still
-  asks, and never past the notices' gate. The grant is the user's answer by the one answer path,
-  kept in memory only (a restart ends it), listed in the page's Approvals view under Standing
-  grants and ended there by Revoke (`approvals.revoke`; the `approval` events `granted` and
-  `grantEnded`; `approvals.list` and `approvals.subscribe` answer `grants`).
-- The user's approval in the browser page, beside Claude Code's dialog (ADR-035 K.4 item 6 as
-  amended; the administrator's decision D142; slice WS-MV3b). Where the browser tools serve the
-  same image (`manytalk serve --mcp`, `manytalk mcp --web-port`), every approval the MCP endpoint
-  asks is listed in every tab: a banner over the tools while one waits and the new **Approvals**
-  view (`web/mt-approvals.js`) with the dialog's text, the difference, the time left and Replace or
-  Keep (Accept the files or Keep). The page's answer (`approvals.subscribe`, `approvals.list`,
-  `approvals.answer`, the `approval` events) goes from the tab's session to the listener, which
-  takes it only from a live tab presenting its session id (`ApprovalBoard`, `HttpServer >>
-  answerApproval:decision:presenting:`), and on to the endpoint, which settles it by the dialog's
-  one path; the first answer decides. A 2026-07-28 retry finds the page's answer by its
-  `requestState`, and the model's repeated call by its tool, arguments and workspace; a client that
-  shows no dialog is refused `approvalPending`, the approval waiting in the page, where no page
-  meant `approvalUnavailable`. `--approve-in any|browser` (both `mcp`, which then needs
-  `--web-port`, and `serve --mcp`; `image_info`'s `approveIn`) makes the page's answer the only
-  yes: the dialog offers `continue`, which holds the call up to a minute for the page, and `keep`,
-  so that a hook answering the dialog can decline, never approve. An approval's number carries a
-  prefix of its endpoint's own. Keeping the page's token from Claude is the user's settings' part
-  (a plugin has no permissions): SECURITY.md, the guide's section 12, the workflow skill,
-  `docs/web-tools.md` and `docs/cli.md` describe it, with the deny rules to add.
-- Files changed on disk under a running image, and a second process on a project read-only
-  (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). Under
-  every sources root (`--project`, `--sources-dir`) the host keeps each Tonel file as the image last
-  read, wrote or took it in, and **refuses a write over a file changed since** — a hand edit, a
-  checkout, Claude Code's own `Edit`, another process —, never overwriting it: the host writes such
-  a file itself, compared before the write and again right before the rename. The image **polls**
-  the files (std alone, no file watcher: a listing and a stamp per file — size, time and on POSIX
-  inode and change time —, a file that differs read and hashed; the texts of a few files a poll,
-  each file compared once at its hashes, in time linear in its methods; two host primitives,
-  `sourcesDiverged` and `sourcesRebase`) before every MCP call and every two seconds while a browser tab is connected, and
-  publishes what differs, method by method and header by header, as changes of the writer `disk`
-  (`methodOnDisk`, `classOnDisk`, `packageOnDisk`), which the dependency registry turns into
-  notices and views' events; `image_info` lists `diverged`. A code change of a class whose file
-  changed on disk is refused before any effect (`conflict`; under the change journal J.7's
-  `filesChanged`, whose text now names the new tool). **`adopt_changes`** takes the files' changes
-  into the image after the user's approval by elicitation — the dialog showing each change's
-  difference —, a target changed in both kept as the image's where `keep` names it; the browser's
-  bar names the files and **Load from disk…** does the same on a click (`code.diskChanges`,
-  `code.loadFromDisk`). The writer of what is taken in is `disk`, so a later write over it asks the
-  user. A package's record and a file past a poll's limit are not taken in (restart from the
-  files). The browser check gains the leg `--disk`.
-- `manytalk mcp` as a supervisor, and `manytalk serve --project --mcp` supervised with its port and
-  both tokens held (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b); slice WS-RJ2).
-  The command runs its image in a child process of the same binary and watches it: a health line
-  five times a second from the child's host loop, a deadline for every request (30 s for a
-  browsing call, `evaluate`'s `timeoutSeconds` and 30 s, `run_tests`' cap and 30 s, held while the
-  image builds or an approval waits). A child that crashes or hangs is killed and a new one
-  started, which recovers the session from the change journal (WS-RJ1); the calls in flight are
-  answered with a tool error, tag `restarted`, naming what happened and the unit recovered to — a
-  cancelled one not at all —, a legacy client's session goes on, and the old workspaces' handles answer `closed`; `image_info`
-  names the restart (`restarted`). Three restarts within ten minutes stop the restarting (exit 1).
-  Under `serve --project --mcp` the parent binds the port once and forwards every connection to
-  the child's private listener after a handshake of two secrets per child — the parent's sent
-  first, which the child's listener (`mt-net`'s `ServicePool::adopt_listener` with a `Handshake`)
-  reads before it answers with the child's greeting —, so that no process that connects to the
-  private port learns the greeting and none that takes a dead child's port receives a request or a
-  token; the tabs and Claude Code reconnect on the same URL with the same tokens; a `POST /mcp` a
-  dead child left is answered by the parent, as a JSON response or the last event of its stream. A
-  deadline passed asks the endpoint (a ping) before anything is killed, so that a call waiting for
-  its workspace or for an approval — Claude Code's dialog or the browser page — is no hang; the
-  limits are `MANYTALK_SUPERVISOR_LIMITS`'. No foreign function is added;
-  the Windows half (the child's process group, `TerminateProcess`, the forwarding) compiles and is
-  tested in slice WS-MC4's visit.
-
-- Claude Code told of other writers' changes, and the user asked before their work is replaced
-  (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). A read that names a workspace
-  registers what it read with the dependency registry (`method_source` the method, `describe_class`
-  the class, `list_classes`, `list_packages`, `implementors`, `senders`, `class_references` their
-  lists, `export_tonel` the whole class or package), a write its target, and the new tools `watch`
-  and `unwatch` register and drop what Claude used without reading it. Another writer's change of
-  a registered target — a browser tab's save, another workspace's, an evaluation's — is a
-  **notice** heading the workspace's next reply (who, when, the source and base now), delivered
-  once; the **gate** refuses the workspace's code changes, `evaluate` and `run_tests` with
-  `dependenciesChanged` while it has notices not yet delivered, the refusal delivering them. A write
-  that would replace a version another writer made, and `checkpoint { accept: true }` over files
-  that differ from the image, **ask the user** by MCP elicitation in form mode — the difference
-  and a choice, replace or keep (accept or keep) —, the answer reaching the image, never the
-  model: 2026-07-28's `input_required` with a single-use `requestState`, the legacy era's
-  `elicitation/create` request, or with `--approval task` an MCP task waiting in `input_required`
-  (`tasks/get`, `tasks/update`, `tasks/cancel`), the workspace's other writes refused
-  `awaitingApproval` meanwhile; a client that shows no dialog writes nothing
-  (`approvalUnavailable`), and `keep` answers `declined` with the other version. `watch_changes`,
-  under `manytalk mcp --watch on` (the plugin's new option `watch`, off by default) and for a
-  request with the tasks extension, is an MCP task that completes once another writer changed what
-  the workspace depends on, delivering nothing; `notices { client }` gives the plugin's new
-  `UserPromptSubmit` hook the counts of a Claude Code session's workspaces as its
-  `additionalContext`, and `open_workspace` takes that session as `client`. `image_info` names the
-  write grant's holder (the browser tabs alone under `--mcp-tools read`), the watch and the way of
-  approval; `evaluate`'s description says that an earlier evaluation's owner-bound object is
-  refused with `OwnershipError` and a request to `Actor current` waits until the limit. A legacy
-  session's POST of a JSON-RPC response reaches the endpoint (202). The workflow skill's section 10
-  and the guide's section 12 ([Claude Code](docs/claude-code.md)) say how Claude and the user work
-  with it. After its review: a workspace's evaluation or test run that would install or remove a
-  method another writer changed last is refused with `CodeChangeConflict` at the one install
-  point; notices come in batches that fit Claude Code's limits (an error reply within 9 500
-  characters), only those shown counted delivered; a resumed write passes the files check and the
-  gate again, a cancelled call's approval is dropped, an accept is bound to the files' contents,
-  the dialog shows every target, re-creating what another writer removed asks, replays keep their
-  writer, the record of latest writers survives a restart, tasks answer only their client, and
-  every write's base is compared again in the package manager's turn — in one form with the
-  browser's class pane's base, an expectation list. An evaluation cannot rebind the change
-  journal's writer or origin to pose as another writer. The approval dialog holds only where no
-  Claude Code `Elicitation` hook or SDK callback answers it, and auto mode's classifier may approve
-  a write that installs one (SECURITY.md); the approval in the browser page (D142) is slice
-  WS-MV3b's, above. Since slice WS-MV3b (WS-MV3's follow-ups) an evaluation's class-level and
-  global changes over another writer's version — `primDefine:`, `primBind`, `primUpdate:`,
-  `Smalltalk at:put:` and `removeKey:`, `ValueClass named:…`, its own `PackageManager apply:` of a
-  class change or a package's removal —, and a class one of whose methods another writer changed
-  last, are refused with `CodeChangeConflict` too, and so are the tools' forms of `PackageManager
-  apply:`; an actor an evaluation spawns carries its writer and workspace into every turn and its
-  turns' children (`ChangeJournalCarrier` declares them as the actor's initialization environment,
-  spec §13.3, the new primitive `actorDeclareEnvironment`, an init turn's alone, once), a future or
-  a task inheriting them; the binding's `privateBind:` and `privateUnbind` refuse a workspace's
-  evaluation; and an MCP task's id is 128 bits of entropy, its bearer handle. The browser's marks name a coarse registration's
-  own owners (WS-MV2's review).
-
-- The image's stream of code changes and its dependency registry (ADR-035 K.2, K.3; the
-  administrator's decision D140; slice WS-MV1). `SystemChangeNotifier` numbers every change it
-  publishes (`seq`, in acceptance order), names its package and who made it (the change journal's
-  writer: `workspace w…`, `browser session 3`, `evaluation in …`), and keeps the latest 1 024 for
-  replay. A browser tab's `changes.subscribe { since? }` answers the latest `seq`, replays from
-  `since` and pushes `changes.changed` and `changes.gap`; `code.subscribe` stays. Every code change
-  announces itself: the code-modification primitives' own selectors (`primAddSelector:withMethod:`,
-  `primRemoveSelector:`, `Behavior primDefine:`, `primBind`, `primUpdate:`,
-  `ValueClass primNamed:…`, `Smalltalk primAt:put:`, `primRemoveKey:`) now announce as the public
-  selectors do, over private primitive methods (`privateAddSelector:withMethod:` and kin) which the
-  build's load step and `PackageManager`'s sequences use — sent from anywhere else, a private method
-  announces as its `prim…` selector does —; what an evaluation changes through them becomes an
-  `#installed` journal entry, and a change through a primitive method a program compiled under its
-  own name shows as a gap at the next flush (the notifier counts the epoch's advances against its
-  records). Records carry their time, the stream a life that a page's `since` comes with, and a
-  recovery's text lists the class and global changes it does not make again. The registry, classic
-  dependents (D6): `CodeAspect` values (a method, a class's definition, comment or protocols, a
-  package's classes or record, the packages, the implementors, senders and references lists, a whole
-  class or package) with `addDependent:` and `removeDependent:`, and `CodeDependent`s — a workspace,
-  or a tab's view — told `update:with:from:` (an actor) or the triple on a queue — once per change,
-  never their own change, at once for a change between a read and the registration — within 2 000
-  registrations a workspace and 500 a tab (coarsened to the class, then the oldest implicit dropped
-  and told), at most a queue's notices before one gap mark, ending with their target, workspace or
-  tab. The browser's views and Claude Code's registrations, watch and notices build on it (WS-MV2,
-  WS-MV3).
-
-- The browser follows the image's code as several writers change it (ADR-035 K.3; the
-  administrator's decision D140; slice WS-MV2). The browser registers what it shows with the
-  dependency registry (`changes.watch`, a view of its own) and updates when it changes, by any
-  writer, naming who and when ("changed by Claude, workspace w2, 10:42"); a gap — a full queue, a
-  reconnection — reloads what it shows and checks the open editor against the image. An editor with
-  unsaved text over a method or class changed underneath, a save refused `stale` and a New pane
-  whose target appeared meanwhile (saved with the base `absent`) open a compare view — base, theirs
-  and yours side by side — with Keep mine, Take theirs (Put mine back undoes it) and Merge: nothing
-  is overwritten unseen, and the second save that overwrote is gone. The Protocol field counts as
-  unsaved text, and unsaved text survives a reload. A new **Changes** view lists the image's changes
-  newest first by who made them, each with its difference to the version before (`changes.list`,
-  `changes.versions`), and **Follow** opens each method a workspace saves as it saves it; the lists
-  mark what Claude's workspaces depend on (`changes.marks`); the Processes view hears the sessions'
-  activity as it happens (`activity` events from the listener: sessions and workspaces opened and
-  closed, evaluations started, ended and cancelled). A new version of a class, its removal and its
-  definition under the name count as a change of each of its methods, so a save on an epoch read
-  before is stale; a class pane's base — its header, its comment and its deciding parts — is
-  compared in `PackageManager`'s turn, and a class removed under it is a conflict. The browser
-  check's `--edit` leg covers the compare view, the bases, a gap, the Changes view, Follow, the
-  marks and the activity.
-
-- Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
-  WS-RJ1). Under `manytalk mcp --project` and `serve --project --mcp` the project's
-  `build/journal/` keeps every code change, evaluation, test run and method an evaluation
-  installed, one JSON line each appended before its reply through a recorder actor (`McpJournal`)
-  and a confined `fileAppend`, and a snapshot of the sources root at each unit's close: the new
-  MCP tool `checkpoint` (no content in its answer) arms an end intent, and the unit closes at the
-  next moment no call is in flight. A start that finds the last session without its clean stop
-  recovers it before the build: the image's own writes since the last unit taken back from the
-  store, hand edits kept, the methods evaluations installed installed again (unwritten, reported),
-  and what followed offered to `replay_entry` and `replay_unit`, each change made again only if its
-  target is as the entry found it. Before every call the endpoint compares the sources root with
-  its last snapshot and its writes: a file that no longer matches — Claude Code's rewind, a
-  checkout, a hand edit — refuses the code tools that write its class or package (per target,
-  ADR-035 K.6; a file a removal asked to delete is expected), naming the unit the files match, and
-  `rewind_image` rebuilds the image from that unit in the same process, the channel kept (under
-  `serve --mcp` it asks for a restart); no unit closes over files the image does not hold, and
-  the refusal asks the model to tell the user (accepting them waits for WS-MV3's approval).
-  `checkpoint` is in the read-only profile too: it writes the journal, not code. The journal is read as untrusted data (every line validated, a line that fails set
-  aside), owner-only (0700 and 0600 on POSIX), capped at 256 MiB, five sessions kept; every line
-  names its session and its writer. Six host primitives (`SystemJournal`: `fileAppend`,
-  `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry`), four
-  tools added to toolset 1 (`checkpoint`, `replay_entry`, `replay_unit`, `rewind_image`); the
-  plugin gains `hooks/hooks.json` (`Stop` and `UserPromptSubmit` call `checkpoint`, 5 seconds,
-  no content), the user's command `/manytalk:rewind-image [unit]` and the workflow skill's
-  recovery section, and `tools/plugin_check.py` checks the hooks' and the commands' tools.
-
-- `manytalk mcp`, the stdio host of the MCP endpoint (ADR-035 C.3, J.9; the administrator's
-  decisions D119, D122 and D127; slice WS-MC1b): Claude Code — or any MCP client — starts the
-  command and talks to the image over standard input and output, one JSON-RPC message a line,
-  standard output carrying nothing else; the build's messages, the Transcript and the command's
-  notes go to standard error. With `--project <dir>` it takes the project's lock
-  (`build/mcp.lock`: a second start refused naming the holder, a gone holder's lock taken over),
-  removes the temporary files an interrupted write left in the sources root, builds the image
-  afresh and grants the endpoint's code tools the sources root; without a `project.st` it serves
-  the kernel image with no grant and no lock. The end of standard input, `SIGINT` and `SIGTERM`
-  stop it cleanly — every workspace's evaluation cancelled and every workspace closed, the
-  Transcript drained, the lock released, exit 0 — within Claude Code's window; the signals are
-  caught with `signal` from the C library behind `mt-platform`'s `on_termination` (D127, ADR-007's
-  note). `--list-tools` prints the tool table, one definition a line; `--web-port <n> --token-file
-  <file>` shares the image with the browser tools, the URL with its token in the file alone (mode
-  0600, removed at the stop), and a tab's **Cancel…** of a workspace's evaluation reaches the
-  endpoint; `--trace-file <file>` copies every line in and out to a private file. The image
-  reaches the channel through two host primitives, `stdioReadLine` and `stdioWriteLine`
-  (`SystemStdio`), which only the process serving the endpoint may use; a line over 1 MiB is
-  answered as a parse error, and standard error passes a bounded writer thread, so that a client
-  that does not read it never holds the image up. The command keeps its image's body apart from
-  the channel and reports its host loop's progress, so that WS-RJ2's supervisor can run it as a
-  child.
-- Tests in the running image (ADR-035 E.3, E.4, E.6, J.9; slice WS-MC2): `ToolSession`'s
-  `test.run` runs SUnit tests in a turn of the session's evaluator — cancelled as an evaluation
-  is —, by default the application's packages' (a package, a class or a selector narrows it,
-  `kernel` true adds the kernel's), each test isolated under a time limit (10 s by default) with
-  `manytalk test`'s hygiene between tests (Level 0's predictor reset, a script the test installed
-  uninstalled — known by identity —, the fault-injection scope cleared, the change journal's
-  recorder put back, the `Transcript` drained), also when a run is cancelled; it answers the
-  counts and each test's outcome, message, stack and time, at most a thousand listed. The MCP tool
-  `run_tests` (toolset 1, now 28 tools) maps onto it, reports the tests done as progress, extends
-  its deadline at each test's end up to a cap for the whole run, answers a run its cap or a cancel
-  ends with its partial counts, and keeps its reply within Claude Code's 50 000 characters; every
-  run passes the change journal's seam as a `#testRun` entry. It is the application's quick
-  check: kernel tests need `manytalk test`'s fresh process, and their failures in a live image are
-  expected. `TestRunner` gains the selection, the limit (a watchdog over the test task's
-  cancellation capability), the hygiene and hooks before and after each test, and records an
-  isolated test's failure as data without the report of an unhandled exception. In an image served
-  by `serve` or `mcp`, `runSchedule:during:` skips: a schedule script would steer every process of
-  the image. Two primitives: `scheduleInstalled` and `faultClear`.
-- Streamable HTTP for the MCP endpoint, `manytalk serve --mcp` (ADR-035 C.5, D.3, D.5, E.4; the
-  administrator's decisions D119 and D122; slice WS-MC3): `POST /mcp` beside the browser tools on
-  the same image, so that Claude Code attaches to a running image a browser tab may share. Both
-  eras are served — 2026-07-28 statelessly, its `MCP-Protocol-Version`, `Mcp-Method` and
-  `Mcp-Name` checked against the body (`400` with `HeaderMismatch`), and the legacy revisions in a
-  session named by `Mcp-Session-Id` (`DELETE` ends it) —; a request with a `progressToken` is
-  answered as an event stream of its progress and then the response, and a modern client's closing
-  of the stream cancels the request. The endpoint has **a token of its own**, the MCP token,
-  presented only as `Authorization: Bearer` on `/mcp` and written alone to `--mcp-token-file` (by
-  default `~/.manytalk/tokens/<port>.mcp.token`, mode 0600, removed at a clean stop); each token is
-  refused on the other's routes (`401` with `WWW-Authenticate: Bearer` on `/mcp`, `403` on the page
-  and `/ws`). `manytalk mcp header (--token-file <file> | --port <n>)` prints the header for
-  Claude Code's `headersHelper`; `--mcp-tools read` serves the read-only profile, over HTTP a
-  boundary, and `manytalk mcp --mcp-tools read` the same profile over stdio; `serve --token-file`
-  writes the page's URL with its token to a private file. An evaluation's limit and a test run's
-  cap are at most 240 s over HTTP. Both tokens are now made by the command, apart from the image's
-  body, so that a supervisor can hold them (J.9).
-- The Claude Code plugin `manytalk` (ADR-035 H; the administrator's decision D119; slice WS-CC1),
-  in `claude-code/`, a marketplace of one plugin: its MCP server `image` starts
-  `manytalk mcp --project` for the session's project (a call's wall clock 1 560 s, above the
-  image's own bound), its one option `manytalk` names the binary, and six skills —
-  `manytalk:workflow`, `language`, `concurrency`, `testing`, `diagnostics` and `converting` —
-  teach the loop of orienting, changing code through the code tools, trying, testing and proving
-  the files with `manytalk test --project`, and the language beside standard Smalltalk; the
-  workflow skill grants the read-only tools for its turn. Installed from a release's
-  `claude-code/` with `claude plugin marketplace add` and `claude plugin install manytalk@manytalk
-  --scope project` ([docs/claude-code.md](docs/claude-code.md)). `tools/plugin_check.py`, in
-  `scripts/check.sh`, holds it to the release: the manifests at the workspace's version, every tool
-  a skill or the page names in the image's table (`manytalk mcp --list-tools`), the generated
-  table of the tools, every example a skill marks evaluated to what it shows, the server's
-  instructions within their bound; `claude plugin validate --strict` only under
-  `MT_PLUGIN_VALIDATE=1`. The evals — a case per skill and per rule, mocks of the server, three
-  cases against a real server on a scratch project — are the administrator's to run on their own
-  account, their scores advisory. `scripts/package.sh` carries `claude-code/` in the archive.
-- The guide **Developing applications with Claude Code**, `docs/claude-code.md` (ADR-035 G; the
-  administrator's decision D119; slice WS-CC2), grown from the plugin's page: what it is and is
-  not; setup on macOS from the release archive — `~/manytalk/current` linked to the release,
-  `manytalk` linked into `PATH`, a first project, the marketplace and the plugin, the read-only
-  tools allowed, the first session —, and on Windows in PowerShell (to be walked through in slice
-  WS-MC4's visit); attaching to a running image with `manytalk serve --project . --mcp` and a
-  project's `.mcp.json` whose `headersHelper` is `manytalk mcp header --port`; the workflow; the
-  tools and resources in a table generated from the image, which `tools/plugin_check.py --write`
-  renders and the check holds to the image; security and permissions — the two tokens and their
-  paths, the allow rules by name, the read-only profile and the deny rules for an attached agent
-  the profile should hold (the shells, writes, the token files, the plugin's own server) —;
-  troubleshooting; testing ManyTalk this way, with a wrapper that traces a session; and recovery
-  (WS-RJ1's journal, units and `checkpoint`, a crash's offered entries, `filesChanged` and the
-  rewind, the journal's privacy). The project's lock is stated as today's behaviour, to be
-  replaced by ADR-035 K (D139, D140). The README, `getting-started.md`, `docs/cli.md`,
-  `docs/web-tools.md`, `SECURITY.md` and the glossary (MCP endpoint, MCP token, toolset, MCP
-  workspace) point to it, and the workflow skill names the attached server beside the plugin's.
-- Zoning's readings and outcome, documents only (ADR-033 D.4, D.5; slices WS-Z3r and WS-Z4; nothing
-  of zoning ships, the store site stays a no-op): in `crates/mt-conformance/benches/RESULTS.md` the
-  release machine's readings of the prototype's two stages, an image zone and then tenuring, each
-  against its base — per counted sample the MiB copied, the pause number and the share under both
-  executors, rung 3 and the `serve` soak beside, §34.4's baseline at two layouts, ADR-032 G.3's
-  guard rows and G.2's shapes —; in ADR-033 the notes of slices WS-Z3a, WS-Z3b and WS-Z3r and the
-  outcome by D.5's table, both stages in its row "None: the trade stated per sample", with the
-  integrator's recommendation; the administrator's decision whether zoning is built waits for a
-  frozen code region's prototype and readings (D133).
-- The frozen code region's prototype, the measuring build `frozen` and its verifiers (ADR-033's
-  stage C; slices WS-Z5 and WS-Z5r; D133): the image's immutable objects in a region formed at every
-  load that no collection copies or traces, its outward slots listed at the load, no store barrier;
-  read in holds on the release machine beside stages I and T (RESULTS.md). Small programs copy 5 to
-  22 % of the base's MiB and the `serve` soak 5.7 %, with no D92 number failing where the base
-  passes. The default build is unchanged; the administrator decided to build stage C (D135).
-- Stage C's build planned, documents only (ADR-033's amendment "Stage C's build", slice WS-FC0;
-  D135, D136): the region in the shipped build, on by default with `--gc-frozen-code off` its
-  opt-out, and its diagnostics; Windows' arm; the re-form, which reclaims the region's dead code
-  and folds surviving new code in; the verifiers as gates; a bounded look at the heap rule's
-  budgets at 15 workers; the readings on the release machine and both x86-64 machines; release
-  0.6.0, main's MCP commands in it as a preview; about L, before J0. Nothing changes in the shipped
-  build yet.
-- The frozen code region in the shipped build (ADR-033 stage C, H.3; D135, D136; slice WS-FC1):
-  `--gc-frozen-code on|off` (or `MANYTALK_GC_FROZEN_CODE`) on `run`, `test`, `serve`, `verify
-  --fixpoint` and `mcp` has the session's load lay the image's code — its methods and blocks,
-  their literals, the Symbols and the completed values, about 13 MiB of the kernel image's 13.9 —
-  out in a region no collection copies or traces. **Off by default for now**: slice WS-FC4
-  switches it on once Windows' arm is built (D136, H.4); on Windows the option is accepted and
-  has no effect until slice WS-FC2. `RuntimeDiagnostics frozenCode` answers `{ setting. words.
-  objects. outwardSlots. formMillis. loadMillis }`, what the region cost the load and what the
-  whole load took (primitive `frozenCodeStats`). A heap with the region does
-  not save: `ImageError::FrozenRegion` names G.5 where the prototype asserted. The prototype's
-  feature `frozen` and its `MANYTALK_FROZEN=0` are retired; the report and the floor's
-  alternative read move to the measuring build `frozen-knobs`, and `frozen-verify` keeps the
-  region verifier. At `off` the collector behaves as before: the image suite's counts, the
-  fixpoint and C.4's determinism are main's.
-- The frozen code region's re-form (ADR-033 G.7, H.9; the administrator's decision D136; slice
-  WS-FC3): `RuntimeDiagnostics collectCodeGarbage` (primitive `collectCodeGarbage`) re-forms the
-  region in one stop — a full mark from the roots with the region traced and its outward list no
-  root, the methods replaced since the load or the last re-form and what only they reached reclaimed
-  by a slide over the region, the code installed since folded in above it, then the collection's
-  copy, which no longer copies what was folded; under a ceiling and `auto` a collection whose copy
-  B.2's test refuses tries one where the estimate of the region's garbage — the words of the
-  region's methods replaced or removed at an install since — covers the shortfall, and a re-form
-  whose copy the test still refuses is declined. Re-saving `Kernel-Compiler` whole, then a re-form:
-  102 057 words reclaimed and 102 053 folded, the region at its load's words, each later collection
-  copying 106 568 words where it copied 208 621. `RuntimeDiagnostics frozenCode` adds `reforms.
-  declined. reclaimedWords. foldedWords. lastReform` (the last one's pause by phase); `gc-log`
-  records a re-form's phases (`cause=code-garbage`, `reform=1`); the measuring build `frozen-knobs`
-  re-forms every n-th collection under `MANYTALK_FROZEN_REFORM=<n>`, and `frozen-verify` seeds seven
-  defects of the re-form (`MANYTALK_FROZEN_DEFECT=fold-tag`, `fold-forward`, `fold-outward`,
-  `fold-symbols`, `reform-map`, `reform-ids`, `reform-slide`), each caught by its verifier, checks
-  the mark at several threads against one and the region's slide against a layout oracle, and writes
-  the region verifier's exit line; `MANYTALK_FROZEN_ROOM` (`frozen-knobs`) caps a fold for the tests
-  of H.9's cut. The serial oracle `Copier` maps the region's references after a re-form as the
-  parallel copy does. The region is reserved beyond its load's words, four times them and at least
-  64 MiB of address space.
-- The frozen code region's verifiers as gates (ADR-033 G.8, D.4, H.3; slice WS-FC4):
-  `scripts/check.sh`'s verifying binary (`target/barrier-verify`) adds `frozen-verify` to
-  `barrier-verify` and `heap-verify`, and its quiet-tail runs under `MANYTALK_GC_STRESS=10000` form
-  the region (`--gc-frozen-code on`, stated) — the reference executor, 15 workers and
-  `--gc-compact always` at 15 workers —, the region verifier after every collection, with one run
-  more under `--gc-compact always` at `off`; the quiet tail runs `cargo test --features
-  frozen-verify` (the region's four seeded defects), and lane L lints `frozen-knobs`,
-  `frozen-verify` and `frozen-census`. The release gate's step 0 builds the verifying binary as a
-  fifth build, and step 1d runs its four runs at the machine's counts and every aligned comparison
-  and determinism test, copying and compacting, with the region formed and again at `off` (parts
-  named `-off`); `tools/gc_checks.py aligned` and `determinism` take `--gc-frozen-code on|off`,
-  stated on every run, the oracle's too, and no run inherits the variable from the environment.
-  The serial oracles know the region, where they refused a heap with one: `Copier`
-  (`copier-oracle`, ADR-032 A.2) and the layout oracle (`MANYTALK_SLIDE_ORACLE`, ADR-034 E.4)
-  leave it in place, take its outward list among the roots and keep a key, a weak referent and a
-  Symbol in it as reached, checked against the parallel copy and the compaction by `mt-heap`'s
-  `frozen_tests`. The gate's first run found the compaction's shadow slides (D132) taking a
-  reference into the region in a shadow's buffer for the semispace's, which aborted a compaction
-  at more than one thread whose slide was cut into shadows at `--gc-frozen-code on`: the buffer's
-  rewrite has the region's address test now, with a test. The region verifier of the test build
-  reads bitmaps where it built two hash sets after every collection.
-- The heap rule's budgets with the frozen code region looked into, documents and a measuring probe
-  only (ADR-033 H.3, H.5; the administrator's decision D136, question 3; slice WS-FC5): at 512 MiB
-  and at 1 GiB at 15 workers stage C can make one loop collection more than at `off` where its
-  cheaper copy keeps B* under the floor — on one binary 4 against 3 at 512 MiB in 4 of 5 runs, 22 %
-  more MiB copied, each pause shorter but the share higher at equal copy threads (2.32 to 2.44 %
-  against 2.15 % at 15 threads; at 1 GiB and 8 threads 3.10 to 3.13 % against 1.94 to 1.96 %;
-  WS-Z5r's 512 MiB figure was two runs' mean) —, a known limit of stage C by the administrator's
-  decision D138; the 1 GiB footprint under the reference executor is the touch-ahead after the
-  setup's request, not copying, fixed under Changed. The measuring build `gc-log` writes the heap rule's inputs per collection
-  (`gc-rule:` lines); the look's two options are retired with D138 (slice WS-FC6).
-- Claude Code and the browser on one image designed, documents only (ADR-035 section K, slice
-  WS-MV0; the administrator's decision D139 and their direction of 2026-11-24; revised after an
-  independent review): a dependency registry — the methods, classes and packages an MCP workspace
-  read or named with `watch`, and what each browser view shows, registered as dependents in the
-  classic form (`addDependent:`, `update:with:from:`) —, so that the user sees Claude's changes as
-  they happen and edits in the browser while Claude works; every code change announces itself, the
-  code-modification primitives included; Claude's next call that changes or runs code waits until
-  it has been told of every change to what it took into account, the notices travelling in the
-  replies and, where Claude Code serves MCP tasks (a public beta), pushed by a watch task; a write
-  that would replace another writer's version asks the user through MCP elicitation; a read-only
-  lock for the browser offered as an alternative; two processes on one project as the secondary
-  case. Its eight questions decided as recommended (the administrator's decision D140): slices
-  WS-MV1, WS-MV2, WS-MV3 and WS-MV5 to build, no read-only mode. Nothing changes yet:
-  `manytalk mcp --project` and `serve --project --mcp` keep the project's lock until the slices are
-  built.
+- **The frozen code region** (ADR-033 stage C, G.1 to G.10 and H; the administrator's decisions
+  D133, D135 and D136). At the load `run`, `test`, `serve`, `verify --fixpoint` and `mcp` lay the
+  image's code — its methods and blocks, their literals, the Symbols and the completed values,
+  2 038 557 words (15.55 MiB) for the kernel image, in a reservation of 64 MiB — out in a region of
+  its own that no collection copies or traces; the region's slots that point out of it are listed
+  at the load, so that a collection takes them as roots, and no store barrier is added. Its code is
+  immutable by construction (G.4: the primitives that could write it refuse, WS-K33's and WS-K34's
+  fixes under Security below). On the release
+  machine small programs copy 5 to 22 % of the MiB they copy without it at every collection and
+  the `serve` soak 5.7 %, no number of the administrator's 50 ms and 5 % failing where the copy
+  alone passes (`RESULTS.md`, "Zoning: the frozen code region's timed readings").
+  `--gc-frozen-code on|off` (`MANYTALK_GC_FROZEN_CODE` when the option is absent) chooses; `build`
+  forms no region, and a heap with one does not save (G.5). On Windows the region is formed as on
+  macOS, a reservation of its own on the semispaces' reservation arm, committed up to its words as
+  the load and each re-form's fold fill it and given back above a re-form's new top; the heap's
+  commit charge counts it once, so that `--heap-limit` holds the semispaces, the compaction's side
+  tables and the region together (ADR-024 B.6; D124, D125). `RuntimeDiagnostics frozenCode`
+  answers its record: the setting, its words, objects and outward slots, what forming it and the
+  whole load took, and the re-forms' counts.
+- **The re-form**, `RuntimeDiagnostics collectCodeGarbage` (ADR-033 G.7, H.9; D136). In one stop
+  a full mark with the region traced, the methods replaced since the load or the last re-form and
+  what only they reached reclaimed by a slide over the region, the code installed since folded in
+  above it, then the collection's copy, which no longer copies what was folded: after
+  `Kernel-Compiler` was saved again whole, a re-form left the region at its load's words and each
+  later collection copied 106 568 words where it had copied 208 621. Under a ceiling and `auto` a
+  collection whose copy would not fit re-forms first where the region's garbage covers the
+  shortfall. The region's address space is reserved at four times its load's words, at least
+  64 MiB, the room a re-form folds into.
+- **The frozen code region's checks**, in `scripts/check.sh` and the release gate (ADR-033 G.8,
+  D.4): the test build `frozen-verify` beside `barrier-verify` and `heap-verify`, its region
+  verifier after every collection under GC stress with the region formed — the reference executor,
+  15 workers, `--gc-compact always` — and its seeded defects of the region and the re-form; the
+  release gate's step 1d runs every aligned comparison and determinism test, copying and
+  compacting, with the region formed and again at `off`. The serial oracles, the copy's and the
+  compaction's layout oracle, know the region.
+- **The MCP commands, a preview** (ADR-035; the administrator's decisions D119, D122 and D136,
+  question 4): Claude Code — or any MCP client — develops an application in a live image of it,
+  browsing, evaluating, changing code through the code tools with every change written to the
+  project's Tonel files, and running tests in the image. MCP's own release, 0.7.0, follows this
+  one; until then the tools, their replies and the plugin's options may change.
+  - **`manytalk mcp`** serves the image's MCP endpoint over standard input and output, one
+    JSON-RPC message a line (ADR-035 C.3; D127): with `--project <dir>` it builds the project's
+    image afresh and grants the code tools its sources root; `--list-tools` prints the tool table,
+    `--web-port` shares the image with the browser tools, `--open` (or `--browser on`) opens the
+    browser on them, `--trace-file` copies every line, `--writer` names the writer (below). The
+    end of standard input, `SIGINT`, `SIGTERM` and `SIGHUP` stop it cleanly, and on Windows a
+    console's Ctrl-C, Ctrl-Break and closed window (`SetConsoleCtrlHandler`, D139).
+  - **`manytalk serve --mcp`** serves the same endpoint as Streamable HTTP on `POST /mcp` beside
+    the browser tools (ADR-035 C.5, D.3), both eras of MCP, with a token of its own presented as
+    `Authorization: Bearer` (`--mcp-token-file`; `manytalk mcp header` prints the header for
+    Claude Code's `headersHelper`), so that Claude Code attaches to a running image a browser tab
+    may share; `--mcp-tools read` serves the read-only profile.
+  - **37 tools** (toolset 2): the image's information, workspaces, evaluation and inspection, the
+    transcript, the class and package readers — a class read and changed without a message to it,
+    whatever its class side overrides, and `class_references` listing the code still bound to a
+    removed class —, the code tools, each write against the `base` its reader answered (`stale`
+    otherwise), `define_package` redefining a package's comment and requirements, `run_tests`
+    (the application's SUnit tests in a turn of the session, each under a time limit), the
+    diagnostics, and the tools of recovery and of other writers below.
+  - **The plugin `manytalk`** in `claude-code/`, a marketplace of one plugin, installed from the
+    archive (ADR-035 H; [docs/claude-code.md](docs/claude-code.md)): its server `image` starts
+    `manytalk mcp --project` for the session's project; its options `manytalk` (the binary),
+    `watch`, `browser` and `writer`; six skills — the workflow, the language, concurrency, testing,
+    diagnostics and converting classic Smalltalk —; hooks that close a unit of recovery at every
+    stop and prompt; the command `/manytalk:rewind-image`. `tools/plugin_check.py` holds it to the
+    release; its evals are the administrator's to run. The guide **Developing applications with
+    Claude Code** gives the setup on macOS and Windows, attaching to a running image, the
+    workflow, the tools, security and permissions, troubleshooting and recovery.
+  - **Recovery** (ADR-035 J; D122): under a project `build/journal/` keeps every code change,
+    evaluation and test run, one line each before its reply, and a snapshot of the sources at each
+    unit's close (`checkpoint`). A start after a crash recovers the session — the image's writes
+    taken back to the last unit, hand edits kept — and offers what followed to `replay_entry` and
+    `replay_unit`; a file that no longer matches the image (Claude Code's rewind, a checkout, a
+    hand edit) refuses the tools that would write over it, and `rewind_image` rebuilds the image
+    from the unit the files match.
+  - **Supervision** (ADR-035 J.6; D122): `manytalk mcp` runs its image in a child process and
+    watches it, a health line five times a second and a deadline for every request; a child that
+    crashes or hangs is killed and a new one started, which recovers from the journal, the calls
+    in flight answered `restarted`; three restarts within ten minutes stop it. Under `serve
+    --project --mcp` the parent holds the port and both tokens across a restart, and the tabs and
+    Claude Code reconnect on the same URL.
+  - **On Windows** (slice WS-MC4, on the administrator's Windows machine): the host, the
+    supervisor's child and its forwarding, the console handler and the guide's setup in PowerShell
+    walked through; a Tonel file saved with a byte-order mark is read as without it, and a file
+    rewritten with the same size within moments of its last write is read again whatever its
+    stamp.
+  - **Several writers on one image** (ADR-035 K; the administrator's decisions D139, D140 and D142
+    to D146). Every code change is numbered and named after its writer — a Claude Code session,
+    the browser, the files on disk, the image's own code —, and a dependency registry in the
+    classic form (`addDependent:`, `update:with:from:`) tells each reader of what changed. A
+    workspace hears another writer's change to what it read or watches as a notice at the head of
+    its next reply, and the gate refuses its writes, evaluations and test runs until it has been
+    told (`dependenciesChanged`); `watch_changes` is an MCP task that completes on such a change.
+    A write over another writer's version asks the user by MCP elicitation — replace, keep, or
+    replace and don't ask again for this writer (D145) — or in the browser page
+    (`--approve-in any|browser`, D142); the answer reaches the image, never the model. A question
+    that ends unanswered — expired, answered in the page, its call or workspace ended — is withdrawn
+    from the client (`notifications/cancelled`); question ids are unique per start of the image, so
+    that a late answer to a crashed image's dialog is taken for no other question; a retry is
+    recognised whatever the order of its arguments' keys; and the supervisor's hold for an open
+    question is bounded. A writer replaces its own code unasked: by default every Claude Code
+    session the plugin serves is the one writer `Claude Code ClaudeMCP` (the option `writer`,
+    `manytalk mcp --writer`, `serve --mcp --writer`; D146), so that today's session replaces what
+    yesterday's saved, and with the word `session` each session is a writer of its own across
+    `claude --resume` and a restart (D144). Files changed on disk under a running image are
+    noticed by a poll and never overwritten: `adopt_changes` takes them in on the user's approval.
+    A second process on a project serves it read-only, naming the writer to attach to.
+- **The browser follows the image's code as several writers change it** (ADR-035 K.3; D140; the
+  browser check's legs `--edit` and `--disk`): its views update when anyone changes what they show,
+  naming who and when; an editor whose method or class changed underneath, or a save refused
+  `stale`, opens a compare view — base, theirs and yours side by side — with Keep mine, Take theirs
+  and Merge, so that nothing is overwritten unseen, between browser tabs too (D147); the
+  **Changes** view lists the image's changes by writer with their differences, **Follow** opens
+  each method a Claude Code workspace saves, the lists mark what Claude's workspaces depend on, and the Processes view shows the sessions'
+  activity. The **Approvals** view answers the approvals the MCP endpoint asks, and **Load from
+  disk…** takes in files changed on disk. Class references lists the code still bound to a removed
+  class, marked.
+- The readings, numbers only, in `crates/mt-conformance/benches/RESULTS.md` (nothing of them
+  ships): the frozen code region's prototype read in holds on the release machine beside zoning's
+  stages I and T (ADR-033 D.4, D.5, "Outcome"), the re-form's and the budget look's holds (WS-FC3,
+  WS-FC5), the slide's chains with shadow slides on the x86-64 machines (WS-RC6), and stage C on
+  both x86-64 machines at both settings (WS-P12.2: the counted samples under the reference
+  executor and at the machine's workers, the re-form's rows, rung 10 at equal copy threads, the
+  Windows commit charge with the region, the guard rows and the `serve` soak). The measuring
+  builds `frozen-knobs`, `frozen-verify` and `frozen-census` never ship.
+- The design records since 0.5.0: ADR-033's amendments "Stage C, the frozen code region" and
+  "Stage C's build" (D133, D135, D136), with zoning's outcome (stages I and T not built, for now);
+  ADR-035's sections J, recovery, and K, Claude Code beside the browser and other writers, with
+  their amendments by their slices; ADR-034's shadow slides (D132).
 
 ### Changed
 
-- A writer overwrites its own code without the user's approval; the writer of an MCP change is the
-  Claude Code session that made it (ADR-035 K.4 as amended; the administrator's decision D144;
-  slice WS-MV7). Every workspace that `open_workspace`'s `client` names for one session — and the
-  same session after `claude --resume` or a restart of the image or its supervised child — is one
-  writer: the approval and an evaluation's `CodeChangeConflict` compare writers, no longer
-  workspaces, so Claude Code changing its own code in a later workspace is no longer asked. The
-  change journal's lines name the session (`client`), the record of latest writers restored at a
-  start names it too, and a session a crash continued or a rewind recovered keeps the session
-  before's writers under its own. Every tab of the browser page is one writer, the browser. Another
-  session, the browser, files on disk and the image's own code are other writers as before; the
-  notices and the base stay per workspace; a workspace without a `client` — a UUID, bound over
-  stdio to the session the plugin's prompt hook names, so that a forked session passing its
-  parent's id is told `clientRefused` — is a writer of its own. A new session carries the latest
-  writers into its journal's first line (the new kind `writers`), so that the record outlives
-  sessions that change nothing; `image_info` names no workspace's `client`. A keep stands before
-  the grant: an answered approval is read before it, and leaves the page.
-
-- The project's lock is a marker that refuses no start (ADR-035 C.3, C.5 and K.7 as amended; the
-  administrator's decisions D139 and D140, K6 (b); slice WS-MV5). Every `--project` of `manytalk
-  mcp` and `manytalk serve` takes it, a browser-only server's included; a second process for the
-  project — a second Claude Code session, the plugin's own server beside an attached one — is no
-  longer refused but serves the project read-only: it names the writer and how to attach to it
-  (`build/mcp.writer`) on standard error, in `image_info`'s `readOnly`, in a banner of the page and
-  in the refusal of every write (`readOnly`), keeps no change journal, and builds and loads an image
-  of its own (`build/<name>.readonly-<pid>.mtimage`). When the writer ends, the next start writes.
-
-- **The MCP endpoint's toolset 2** (ADR-035 E.10, K.4 item 3; slice WS-MV3): every write —
-  `save_method`, `remove_method`, `remove_protocol`, `define_class`, `remove_class`,
-  `define_package`, `remove_package` — requires `workspace` and `base`, the token `method_source`,
-  `describe_class` or `list_packages` now answers (`absent` for a new target); `save_method`'s
-  `epoch` and `remove_protocol`'s `selectors` give way to `base` and `bases`, a `define_class`
-  method item carries its `base`, and a write's reply answers the new base. A target changed since
-  its base is refused `stale`. A reply naming a workspace heads its notices where toolset 1 ended
-  with `changesElsewhere`, every change by anyone else: a workspace now hears of changes to what it
-  read or watches, and of the endpoint's lost records as a gap notice.
-
+- **The frozen code region is on by default** (the administrator's decision D136; ADR-033 H.3,
+  H.4): `--gc-frozen-code off` (or `MANYTALK_GC_FROZEN_CODE=off`) opts out, the way back for a
+  workload of rung 10's shape at many workers (known limits). What a program may observe is
+  unchanged but the collector's work and `RuntimeDiagnostics frozenCode`.
+- **The compaction's slide bounds its chains of waits** (ADR-034 A.4 as amended; the
+  administrator's decision D132): a region whose chain of waits would pass 256 regions slides into
+  a buffer of its own and is copied back once its waits are done, so that a heap that slides nearly
+  whole no longer slides near one thread's rate — 0.5.0's known limit; on the administrator's
+  Linux machine the `switch` row's longest slides took 0.06 to 0.19 of 0.5's. The layout is
+  unchanged at any thread count; the buffers, one of 32 KiB per copy thread, are counted with the
+  side tables in C′.
 - **A method is installed only in the class it was compiled for or a subclass of it** (the
-  administrator's decision D141; §28.3, active storage safety; slice WS-K40):
-  `addSelector:withMethod:` and `primAddSelector:withMethod:` — and with them `PackageManager`, the
-  browser, MCP's `save_method` and `manytalk build --project`'s load step, which all compile for the
-  class they install in — refuse any other with `InvalidArgument` naming §28.3, before any effect:
-  the code-modification epoch does not move and nothing is announced. A method of another hierarchy,
-  a subclass's method installed in its superclass and an instance-side method installed in the class
-  side, or back, were installed before, and a receiver-variable store in one wrote whatever slot of
-  the receiver its index named — a closure's outer context among them. Installing a method compiled
-  for an ancestor, the class itself or, for a metaclass, `Object` is unchanged; a program that
-  installed methods across hierarchies compiles them for the class it installs them in.
-- **The `Host` and `Origin` rules** (ADR-035 D.3; slice WS-MC3): every request to `manytalk
-  serve` — the page, the assets, `/ws` and `/mcp` — must name the server in its `Host` header,
-  `127.0.0.1:<port>` or `localhost:<port>`, else `403`, and a `/ws` upgrade or a request to
-  `/mcp` carrying another `Origin` than the server's is `403`, both before any token is read: a
-  page that DNS rebinding points at the loopback fails first. Browsers on the printed URL send
-  both as required; a script that sends `Host: 127.0.0.1` without the port is refused.
-- **`manytalk serve` removes its token files on `SIGINT` and `SIGTERM`** (the administrator's
-  decision D134; ADR-035 D.3; slice WS-MC3b): Ctrl-C and `kill` still end the server at once and
-  with the same status, but first remove the files it wrote and still holds — the page's
-  `--token-file` and, under `--mcp`, the MCP token's —, so that `manytalk mcp header --port` no
-  longer prints a dead token after them. The handler is D127's (`signal`, one atomic store each
-  for the signal and the flag); a watcher thread removes the files and ends the process as the
-  signal would have (`mt-platform`'s `end_by`: the default disposition put back, the signal sent
-  again by `/bin/kill`); a signal the process started ignoring, as a script's background job has
-  `SIGINT`, stays ignored. `SIGKILL`, a crash, `SIGHUP` and a Windows console's Ctrl-C still leave
-  the files (ADR-007's note).
-- `manytalk serve --project --mcp` takes the project's lock, `build/mcp.lock`, as `manytalk mcp
-  --project` does (ADR-035 C.3, C.5; slice WS-MC3b): one MCP endpoint writes a project's sources,
-  a second Claude Code session attaches to the server, and a `manytalk mcp --project` or a second
-  `serve --project --mcp` for the project is refused naming the holder.
-- `SIGHUP`, what a closed terminal sends, is caught as `SIGINT` and `SIGTERM` are (the
-  administrator's decision D139; slice WS-K38; ADR-035 C.3, D.3; ADR-007's note of 2026-11-24, no
-  foreign function added): `manytalk serve` removes its token files and ends as `SIGHUP` ended it
-  before, and `manytalk mcp` stops cleanly, its lock released. `mt-platform`'s `TerminationSignal`
-  gains `Hangup`, and both wrappers install D127's handler for it; both commands leave an ignored
-  `SIGHUP` ignored, so `nohup manytalk serve …` keeps serving after its terminal closed. A Windows
-  console's Ctrl-C still leaves the files: catching it needs `SetConsoleCtrlHandler`, which D139
-  approved, to be built and tested in slice WS-MC4's Windows visit (ADR-035's notes of slice WS-K38
-  hold its design).
-- Every route of `manytalk serve` but `/mcp` refuses a request that declares a body before reading
-  it — a `GET` 400, any other method 405 — and on `/mcp` a malformed `Content-Length` is 400 (it
-  was 413), the 413's message the error's own text, `Parse error: request body larger than
-  1048576 bytes …`, where it read `Parse error: Error …` (slice WS-MC3b, the re-check of WS-MC3).
+  administrator's decision D141; §28.3): `addSelector:withMethod:` — and the browser,
+  `PackageManager` and the build, which compile for the class they install in — refuse any other
+  with `InvalidArgument`, before any effect. Before, a method of another hierarchy could be
+  installed, and its stores to the receiver's variables wrote whatever slot their index named.
+- **`manytalk serve`** checks `Host` and `Origin` on every request before a token is read (a page
+  that DNS rebinding points at the loopback fails first), refuses a request body on every route but
+  `/mcp` before reading it, and removes the token files it wrote on `SIGINT`, `SIGTERM` and `SIGHUP`
+  — on Windows on a console's Ctrl-C, Ctrl-Break and closed window — before it ends as the signal
+  would (the administrator's decisions D134 and D139); `nohup manytalk serve` keeps serving after
+  its terminal closed.
+- **A requested collection's touch-ahead expects no growth** (ADR-032 F item 3 as amended; D138):
+  after `collectGarbage`, `collectCodeGarbage` or a save's collection the idle semispace is touched
+  ahead up to the live words, no longer up to their growth since the last collection, which a
+  request does not predict: rung 10 at 1 GiB under the reference executor peaks at 4 484 MiB with
+  the region and 4 481 without it, where the copy alone peaked at 4 534.
+- The staged-conformance statement is ManyTalk 0.6's, its scope 0.5's: `StagedConformance current`
+  answers the version `'0.6.0'`.
 
-- The compaction's slide bounds its chains of waits (ADR-034 A.4 as amended; the administrator's
-  decision D132; slice WS-RC6): a region whose chain would pass 256 regions becomes a **shadow**,
-  which slides into a buffer of its own, waiting for none, and is copied back once its own waits are
-  done; a shadow whose waits end before a thread takes it slides in place. The buffers are a pool of
-  one 32 KiB buffer for each copy thread the heap may run with — the start's count or the most
-  `RuntimeDiagnostics copyThreads:` takes, the processors less one, whichever is more —, at most a
-  128th of its memory, made and counted with the side tables, whose region record shrank to 32
-  bytes (352 bytes per region): C′ is (the ceiling − the pool) × 16 384 ÷ 16 736, the machine's,
-  the same at every start on one machine — at the release machine's 32 GiB and 15 threads about
-  31.33 GiB (31.31 before); at 64M 8 152 026 words there, where it was 8 208 250.
-  The cap bounds the plan's chains at 257 regions; the buffer a thread bounds the run's, which reads
-  a buffer's reuse as a wait, at about n ÷ T + 256 for n regions slid at T threads (4 160 regions:
-  1 093 at 4 threads, 514 at 15, where one buffer left 2 120). The layout is unchanged at any thread
-  count; the words a shadow buffers are copied twice. 0.5.0's known limit "A heap that slides nearly
-  whole waits in one long chain" is so bounded: on the administrator's Linux machine the `switch`
-  row's longest slides took 0.06 to 0.19 of the base's (265 against 15.8 ms where A.4's chain ran to
-  35 429 regions, at half the base's copy threads) and the `compact` row's at 1 GiB, f 0.999
-  scattered, 0.49 and 0.44 at 63 and 127 threads (16 gain little there: 0.95); what stays of it:
-  regions of objects larger than two regions are never shadowed, so a run of them still waits in one
-  chain, each step one object's move, its slots rewritten in pieces off the chain. The `gc-log`
-  record's `chain=` is the plan's chain with the cut, beside `chain_run=` and the shadows' counts;
-  `MANYTALK_GC_WHATIF=1` adds `chain_uncut=` and WS-RC5's dense-prefix what-ifs, measuring work kept
-  off the measured pause by default.
-- **The measuring build `zeroed-semispaces`' tests on Windows** (WS-RC3's review, n7; slice
-  WS-W1): `docs/development.md` names the run — every package but `manytalk` at 16 test threads,
-  then `manytalk`'s tests one at a time. The build commits a heap's two semispaces whole, twice its
-  ceiling: 4 GiB an image `executor.rs` opens, half the machine's memory a `manytalk` process at the
-  default ceiling; at cargo's default threads on the administrator's Windows machine the tests side
-  by side reached the system's commit limit (`serve`, `test_cmd` and `mcp` failed at their start,
-  `executor.rs` within 160 GiB of commit). Four tests that assert what the build does not do are
-  ignored under it: three of `mt-heap`'s, which assert a give-back its zeroed allocations do not
-  make, and one of `lookup`'s, whose empty standard error the default ceiling's refused commit
-  breaks with its notice (ADR-032 E.9).
-- **A requested collection's touch-ahead expects no growth** (ADR-032 F item 3 as amended; the
-  administrator's decision D138; ADR-033 H.5; slice WS-FC6): after `RuntimeDiagnostics
-  collectGarbage`, `collectCodeGarbage` or a save's collection the idle semispace is touched ahead up to the live words
-  and the copy's tails, no longer up to their growth since the last collection, which a request
-  does not predict; after a full-space collection nothing changes. Rung 10 at 1 GiB under the
-  reference executor peaks at 4 484 MiB with the frozen code region where it peaked at 5 006,
-  below the 4 534 without it (now 4 481); no collection point moves, and the other cells read the
-  same. The measuring builds' `MANYTALK_FROZEN_FLOOR=own` (`frozen-knobs`, with the bench's `:own`
-  key) and the probe's `MANYTALK_FC5_TOUCH` and `MANYTALK_FC5_BSTAR` (`gc-log`) are retired.
+### Removed
+
+- Support for 0.5.x: only the current series, 0.6.x, is supported (the administrator's decision
+  D45).
 
 ### Fixed
 
-- A class whose class side overrides `name` is browsed, edited, written to its file, removed and
-  recovered like any other (slice WS-K43; a finding of the TESSERA session). The tools named a
-  class by what its `name` answers, so one legal method made the class "retired" to
-  `describe_class` and `method_source`, its methods read-only and its file unwritten ("no class
-  named …"). Every place where the code tools, the change records, the journal, the files, the
-  Tonel export and the in-image compiler take a class's name now reads the name it was defined
-  under through `Behavior nameOf:` — the new primitive `behaviorNameOf`, which takes the class as
-  its argument and sends it nothing; the metaclass's is that name and ` class`. The same holds for
-  what else tells a class's identity and place: `isClass`, `isMeta`, `class`, `instanceSide`,
-  `package`, `category` and `comment` are read without a message to the class (`Behavior isClass:`,
-  `classOf:`, `packageOf:` and kin; the primitives `behaviorPackageOf`, `behaviorCategoryOf` and
-  `behaviorCommentOf`). Saving or defining a class-side override of one of them, or of
-  `superclass`, warns; what the application does with its own answers is its business (decision
-  D6: never refused). Every other message the tools send a class they still send to it — a known
-  limit, for a later slice: a class-side `isValueClass ^ true`, say, makes `define_class` answer
-  `refused`, and a class-side `addSelector:withMethod:` makes `save_method` report a save that
-  installed and wrote nothing.
-- `class_references` finds the code still bound to a removed class (slice WS-K43; ADR-021 C.6,
-  §28.6.2, §28.6.6). A method compiled before `remove_class` keeps the removed class's binding,
-  and a class defined again under the name has a binding of its own, so such methods kept
-  referring to the old class while `class_references` of the new one answered none of them. They
-  are now answered apart, under `retired` with `retiredTotal`, paged as the methods are, each with
-  the removed class's `retiredVersion`, and a short text: saving the method again with its source
-  rebinds it — nothing rebinds it by itself; the browser's Class references lists them after the
-  methods, marked. The walk is a primitive's now (`methodsHoldingBindingsNamed`), which copies no
-  method dictionary or literal frame: a few milliseconds where it took most of a second.
-  `remove_class` answers how many methods keep the removed class (`retiredReferences`) and
-  `define_class` of the name again warns with their count. A new version
-  (`newVersion: true`) rebinds the name's binding in place, so the code compiled before it refers
-  to the new version and is never retired.
-- A package defined through `define_package` under a project is the application's at once
-  (ADR-035 B.4; slice WS-K42): `image_info`'s `applicationPackages` names it and `run_tests`
-  without a package runs its tests, in the front process's default selection and in the list it
-  forwards to a workspace's evaluator, and `remove_package` takes it out again. Before, it joined
-  them only at the next start. The sources writer's names, which every session asks, follow the
-  definitions and removals through the tools, and a package of the project's that was removed is
-  the application's again as soon as it is defined again, by the tools or an evaluation; while no
-  package of that name exists, the tools' refusals for it read `kernel`.
-- A start by hand after a crash (`manytalk mcp --project . < /dev/null`) no longer ends the
-  recovered session before a reply carried its offer (slice WS-RJ2; WS-CC2's finding): such a stop
-  keeps the session, and the next start recovers to the same unit and offers the same entries.
-
-- A `manytalk serve` whose standard output's or standard error's reader went away still exits 141
-  quietly (slice WS-K7), but only after the token files it had written are removed and, under
-  `--project --mcp`, the project's lock released (slice WS-K38): at the serving line through the
-  command's own return, and at any write to standard error — the MCP token's note, the `stopped`
-  line — through a hook `output` runs once before such an exit. Before, it ended the process where
-  it stood and left both.
-- A `MessageNotUnderstood` reconstructed beyond a boundary — handled outside `Transaction atomic:`,
-  or signalled by a failed future's `value` or answered by its `exception` — answers its
-  `messageText`, `'Message not understood: foo'`, where it signalled a new `MessageNotUnderstood`
-  (ADR-011's fix notes; slice WS-K39, a finding of WS-CC1). The escape schema omits the message and
-  the receiver, and the description read the message's selector; the selector is now a field of
-  the exception's own, declared in the schema, which `selector` answers in a reconstruction too.
-  The other 71 schemas were checked: none reads an omitted field.
-- The refusal of an owner-bound capability across a boundary names every owner-bound class —
-  `Task`, `TaskScope`, `ScopedResult`, `ChildAuthority`, `ActorControl`, `SharedStorageControl`,
-  `RegionControl`, `OwnedRegion`, `BorrowLease`, `AllocationLease` —, where it named four, not the
-  `ActorControl` a capture was refused for (ADR-011's fix notes; slice WS-K39).
-- Documents that the release no longer bore out (slice WS-K39, WS-CC1's findings): a process-owned
-  result of a future signals a reconstructed `BoundaryViolation`, not `IndependentFailure`
-  (getting started, section 8); a parallel callback's fresh `Array` reaches the invoker under its
-  default allocation lease (example 8); a `once` rule `[ self new ]` with the inherited `new`
-  suits no class, and the standard forms bound by hand in an application's class-side
-  `initialize` fail the build's load step (getting started, section 4); a new version of a class with subclasses is still refused
-  (the glossary); a class-side instance variable added is descriptor-changing (ADR-021 C.4's
-  amendment); a literal's `copy` is the literal itself (compatibility row 2); `inspect` and
-  `convert` take no `--project` (the command line).
-- The MCP endpoint's `image_info` counts, in `changesLost`, a gap of the change records' feed that
-  the same reply's `notWritten` reports — it built its information before the reply's settle and
-  read 0 —, and a transcript text longer than the transcript tool's page of 10 000 characters is
-  kept as several pieces, so that every page takes whole pieces and its tail, which the cursor
-  passed unread, is read too (ADR-035 E.5, E.6; WS-MC1a's re-check; slice WS-MC1b).
-- A settlement held at a scripted checkpoint resumes on the hold's release only (ADR-011 C.3's fix
-  notes; slice WS-K28; 0.5.0's known limit). Any other wake could resume a publication held at
-  `#escrowPublishBeforeAcceptance` or `#escrowPublished` before its release — under the parallel
-  executor a wake left over for the producer's next park (under `--level0` the one a helper sends
-  after its owner went on), under either executor a cancellation request —: from `#escrowPublished`
-  the producer went on to settlement, and from `#escrowPublishBeforeAcceptance`, once the recipient
-  had abandoned the endpoint, it completed without arriving at the hold again. The latter failed
-  `ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` about one seed
-  in 30 000 to 90 000 at 63 workers under `--level0`, in 0.4.0 and 0.5.0 alike. A program
-  without a `ScheduleScript` runs as before.
+- A settlement held at a scripted checkpoint resumes on the hold's release only (ADR-011 C.3; slice
+  WS-K28; 0.5.0's known limit, D128): a wake left over from an earlier park could resume it, and
+  `ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication` failed about one
+  seed in 30 000 to 90 000 at 63 workers under `--level0`. A process cancelled while it holds at a
+  checkpoint, or waits in `Checkpoint await:`, no longer stays listed there (WS-K29). Programs
+  without a `ScheduleScript` run as before.
 - On macOS a heap made after another was dropped in the same process no longer makes its
-  semispaces resident whole (the administrator's decision D130; ADR-032 D.8's amendment, ADR-007's
-  note; slice WS-K30). They were the allocator's zeroed allocations, and macOS's allocator, once a
-  page of a freed block was touched, handed the block to the next heap and cleared it in full; on
-  macOS and Linux they are now fresh anonymous mappings (`mmap`, `munmap` behind `mt-platform`'s
-  `Mapping`), backed as touched and returned when the heap is dropped, as is the loader's
-  from-space; Windows is unchanged. Peak footprints on the release machine, before and after: a
-  `run` that builds its image first and then opens a session with 1.5 to 2 GiB semispaces
-  (`--heap-limit 1536M` to `2G`, or the default ceiling on a machine of 6 to 8 GiB) 4 235 and
-  150 MiB, at the default ceiling 180 and 150 MiB; `test` with an image 65 and 53 MiB; a second
-  default heap in one process 4 138 and 42 MiB resident; the heap's unit tests 44.7 and 2.6 GiB,
-  `mt-conformance`'s `tx_grants` 63.6 and 1.6 GiB. The class table's 40 MiB block stays the
-  allocator's and is cleared in a later heap (a departure: D130 approved the mappings for the
-  semispaces alone). Linux's glibc mapped such blocks afresh already.
-- `run_tests`' progress names the test that runs, never one that already ended (ADR-035 E.4; slice
-  WS-K31). The workspace's evaluator wrote the count of tests done at a test's end and the next
-  test's name only at that test's start, so a notification could pair the new count with the ended
-  test's name and then name nothing else while the next test ran; it now writes the next test's
-  name before the count, which the endpoint reads first. Under the parallel executor this failed
-  `McpEndpointTest>>testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene` in 3 of 6 runs,
-  and later in 2 of 8, of `manytalk test --filter McpEndpointTest --parallel --level0` on the
-  release machine.
-- A process cancelled while it holds at a scripted checkpoint, or while it waits in `Checkpoint
-  await:`, no longer stays listed there (ADR-011's fix notes "WS-K29"; the WS-K28 review's m1): the
-  deadlock report named the wait it had left once its `ensure:` block waited elsewhere, the
-  checkpoint's release woke it for nothing, and under the parallel executor a cancelled awaiter
-  kept every later checkpoint pass on the checkpoint lock until somebody arrived at its name. An
-  arrival at the same name from the `ensure:` block still holds until the release. The same for
-  a scope's or a transactional operation's owner held at `#scopeJoinParked` whose join ends
-  without arriving there again — its cancellation accepted, the scope settled; and a scope's join
-  held there that a wake other than the release reaches stays held until the release, as a held
-  settlement does since WS-K28.
-- Three trusted primitives no longer write through a forged receiver (§28.2, §28.3, §4.13.3;
-  slice WS-K33, found by the frozen code region's store audit, ADR-033 stage C, D133):
-  `behaviorInstallMethod` and `behaviorRemoveSelector` refuse a receiver the class table does not
-  record — an instance of a metaclass made by `basicNew` and filled through the barrier passed
-  their shape check, and its method dictionary's `METHODS` array, a `CompiledMethod`, had a literal
-  slot overwritten —, and every `RegionControl` primitive refuses a control the runtime did not
-  make (a `RegionControl basicNew:` naming the caller's own region had its `FOOTPRINTS`, a
-  `CompiledMethod`, receive the new registration in its arity slot). Each path has a test that
-  failed before the fix (`crates/manytalk/tests/forged_receivers.rs`).
-- A request body or a WebSocket payload is read in time proportional to its length (the re-check
-  of slice WS-MC3, m8; slice WS-MC3b). `NetSocket >> fill:` copied the whole buffer again for every
-  4 KiB chunk, so that a body cost the square of its length — 128 KB took 12 to 16 s, 1 MiB about
-  12 minutes of its connection's task, on any route and without any token, since a body was read
-  before the route answered. The buffer is now a `ByteBuffer` whose unconsumed bytes slide to its
-  front or move into one twice as large, and a count longer than a chunk beyond them is read in
-  chunks kept as they arrive and copied once when the last has, so that a read holds memory in
-  proportion to what arrived, never to what a peer declared: on the release machine 128 KB is read
-  in 0.08 s, 512 KiB in 0.28 s and 1 MiB in 0.55 s (release build, indicative). In every release
-  since 0.1.0.
-- The remaining trusted primitives that took a class, compiled code, a closure, a region or a
-  capability by its class or shape take it by positive identity (§28.2, §28.3, §4.14.5; slice
-  WS-K34, WS-K33's review and its sweep): a behavior only when the class table records it, compiled
-  code, a closure's outer context and every runtime capability only when runtime-protected. Before
-  it, a class forged by `basicNew` made what its `CLASS_VARIABLES` named read-only (`classSeal`),
-  was bound and linked into `Object`'s subclasses (`classBind`), rewrote the real `Object class`'s
-  package and declarations record (`classUpdate`), became a defined class's superclass
-  (`classDefine`), instantiated `Boolean` (`basicNew`) and made `methodDictionary` and
-  `classVariableNames` answer a `RegionControl`'s protected slots; a `SharedRegion basicNew:`
-  naming a region's id allocated into it; a `CompiledMethod basicNew:` was installed unverified and
-  a `BlockClosure basicNew:` over a `CompiledBlock basicNew:` ran unverified bytecodes; a
-  `shallowCopy` of a closure given a forged outer context wrote a method's literal; and look-alike
-  lease, task, cancellation, transfer-receiver, scope, shared-reference and actor handles returned,
-  cancelled or claimed what their slots named. A method may name any primitive, so the behavior
-  rows now refuse any receiver but a recorded class (`behaviorSuperclass` compiled into `Object`
-  answered a real `RegionControl`'s region id). The review added three: a forged closure's
-  `numArgs` and a `Context basicNew:`'s context rows answered what their slots named, and a
-  `FailureDescription basicNew` reconstructed a `Boolean` (`failureReconstruct` now takes the
-  encoder's descriptions and recorded `Exception` classes alone). Each path has a test that failed
-  before the fix (`crates/manytalk/tests/forged_receivers.rs`). A closure is taken when its block
-  and outer context are each the runtime's; that they are the pair it was made over is WS-K40's
-  fix, below. WS-K33's fix commit cited §28.1; §28.2, the protected runtime objects, is the
-  section.
-- A closure is bound to the block, context and receiver the runtime made it over (§6.8.1, §6.8.4,
-  §28.2; slice WS-K40, WS-K34's open m1): nothing stores into a `BlockClosure` on a program's
-  behalf any more — `instVarAt:put:` and `basicAt:put:` signal `OwnershipError`, as for
-  runtime-protected storage, the string builder and `exceptionSignal` fail into their methods, and
-  no receiver-variable store reaches a closure, since a method is installed only in the class it
-  was compiled for or a subclass of it (D141, under Changed) —, so `copy` and `shallowCopy` answer
-  a closure over the same three.
-  Before it a closure's copy given another context of its own process wrote that context's argument
-  slots, which `Context >> tempAt:put:` refuses, returned from a live activation it was never given
-  a block of, and given another method's block ended the run with a fatal error; a method compiled
-  for another class and installed in `BlockClosure` wrote a closure's outer context, and one naming
-  `exceptionSignal` made the signalling context a closure's outer one. A closure without the
-  runtime's three slots (a `BlockClosure basicNew`, the copy of a closure `basicResize:` shrank) is
-  refused instead of ending the run. No layout changes. In every release since 0.1.0.
-- On Windows a heap whose ceiling, fixed size or reservation is under 4 MiB compacts again
-  (ADR-034 A.9, C.4; slice WS-K35, found by slice WS-W1 on the administrator's Windows machine).
-  Such a heap has no shadow pool (fewer than 128 buffers' words), and on the reservation arm the
-  side tables made the pool's table of no elements as a reservation of no bytes, which the system
-  refuses: no tables were made, and every collection that should have compacted copied (C.4's
-  fallback), twelve of `mt-heap`'s tests failing there. A table of no elements now reserves
-  nothing; macOS and Linux, whose empty table was an empty allocation, are unchanged.
-- On Windows the project's lock names its holder again (ADR-035 C.3; slice WS-K35, found by
-  slice WS-W1; WS-MC4's finding settled). `File::try_lock` is `LockFileEx` there, a mandatory lock
-  that kept every other process from reading `build/mcp.lock`, so a second `manytalk mcp
-  --project` or `serve --project --mcp` named "another process" and nobody could read the pid. The
-  system's lock is now held on `build/mcp.held` beside it, and `mcp.lock` holds the pid unlocked,
-  written by the holder alone; macOS and Linux keep the lock and the pid in `mcp.lock`.
-- `serve`'s test of the MCP token's default file gives the server a scratch home on Windows too
-  (`USERPROFILE` beside `HOME`, which `std::env::home_dir` reads there; slice WS-K35): it wrote the
-  token into the real profile and left it.
-- `SharedHeap` keeps its declared order in every build (ADR-032 A.1; slice WS-K37). Windows'
-  measuring build `zeroed-semispaces` was the one build the compiler laid out, and with `placement`
-  it put the allocation path's `active` and `threshold` at 264 and 272 bytes (280 and 288 under
-  `--all-features`), past an acquire load's immediate offset on ARM64, in builds whose tests no
-  gate runs; now at 96 and 104, the shipped builds unchanged. A.1's check is a constant assertion
-  at the crate's level (slice WS-K41; WS-K37 had put it in the tests), so every build evaluates
-  it, `cargo check` for Windows' targets on the Mac among them. The two failures
-  recorded for the macOS build `placement` — that check, and a type error in
-  `SharedHeap::placement_addresses` under `--all-features` — had gone with slice WS-FC1.
-- `manytalk lint --project`'s `missing-class-comment` and `missing-package-comment` no longer cite
-  `CONTRIBUTING.md`, which an application project does not have (slice WS-K41, WS-K39's finding):
-  the message says what to write and nothing more. `lint <corpus-dir>` keeps the citation, the
-  repository's rule for its corpus.
+  semispaces resident whole (the administrator's decision D130): the semispaces are fresh mappings
+  (`mmap`, `munmap`) backed as touched. A `run` that builds its image and then opens a session with
+  1.5 to 2 GiB semispaces peaked at 4 235 MiB, now 150; the heap's unit tests at 44.7 GiB, now
+  2.6.
+- A class whose class side overrides a message of the reflective protocol — `name`, `package`,
+  `superclass`, `isValueClass`, `methodDictionary`, `addSelector:withMethod:` and kin — is
+  described, browsed, edited, saved, written to its file, removed, given a new version and
+  recovered like any other (slices WS-K43 and WS-K44; ADR-021 C.4 to C.6): the tools, the
+  classifier, the in-image compiler, the files and the boot read and change a class through
+  `Behavior`'s class-side readers and writers (`Behavior nameOf:`, `superclassOf:`,
+  `in:addSelector:withMethod:` and kin), which send it nothing, and compare classes by identity;
+  defining or saving such an override warns that only the application's own code sees it.
+- The release gate's quickstart allows each `manytalk test` line 300 s, where 60 s were too few on
+  Windows for the image's suite, and the README says the suite takes about two minutes, not
+  seconds (slice WS-K44b). The suite itself is shorter again: the override tests of WS-K44 work
+  in scratch packages — six rows through a class's whole life, each in a package of its own, and
+  the rest through a short check, the rows of one test sharing its package —, so that the suite
+  runs in about 105 s on the release machine where it took about 175 s. The gate's summary names
+  no longer fail under a locale whose decimal separator is a comma (`LC_ALL=C` for the step's
+  `printf`).
+- A Tonel file saved with a UTF-8 byte-order mark, as editors on Windows may save one, is read as
+  without it, where the build refused it (slice WS-MC4).
+- With the frozen code region formed, a `--heap-fixed` or `--heap-limit` the loaded image does not
+  fit names what the image needs with the region counted once (slice WS-FC2b, found by the release
+  gate): it named the semispace's words alone, "the fixed heap of 16777216 bytes is below what the
+  image needs: 1048576 bytes" for the 17 MiB kernel image, where it now reads 17686520 bytes, as
+  `--gc-frozen-code off`'s 17463416. Which sizes are refused is unchanged.
+- A `MessageNotUnderstood` reconstructed beyond a boundary answers its `messageText`, where it
+  signalled a new `MessageNotUnderstood` (slice WS-K39); the refusal of an owner-bound capability
+  across a boundary names every owner-bound class.
+- `manytalk lint --project` no longer cites `CONTRIBUTING.md`, which an application project does
+  not have; and documents that the release no longer bore out are corrected (getting started's
+  sections 4 and 8, example 8, the glossary, the command line).
+
+### Security
+
+- **An evaluation can no longer reach the web server's sockets or forge the change notifier's
+  records** (ADR-035 K; slice WS-MV3b). Socket handles were small numbers any process could use;
+  the host now binds every handle to the process that opened or accepted it and refuses every other
+  process's use before effect. `SystemChangeNotifier notify:` copies a record into a `SystemChange`
+  of plain data, read without a message to it, so that no evaluation's code runs in a browser tab's
+  process or answers the user's approval there.
+- **Plain data at the privileged processes' boundaries** (ADR-035 K; slice WS-MV6; the
+  administrator's decision D149 for what stays): an actor's turn asks its behaviour whether it
+  takes the selector (`acceptsActorMessage:`), and the services a program can reach — the change
+  notifier, the package manager, the Transcript, the change journal's recorder, the listener, the
+  sources writer — take their own protocol alone, each argument told by its class without a
+  message to it, so that an object of a program's own class no longer runs its methods in a
+  service's turn; what crosses back — a result's print string, an exception's text, the
+  Transcript's — is a String; and an evaluation no longer gets the image's code counted as its own
+  by a change record it notifies or by naming kernel packages the application's.
+- **Connections that send nothing no longer take a server's descriptors or its accept** (slice
+  WS-RJ3): a local process without a token that opened connections to `serve`'s port and kept them
+  silent starved its accept, and took every descriptor of `serve --project --mcp`'s supervisor
+  within seconds. A served port now answers a connection only once it has sent its request's head,
+  or a line presenting a token; the others wait outside the image, a bounded number for ten
+  seconds each, the oldest closed first. Under a flood of 200 silent connections a second, a
+  genuine request is answered within 0.4 s.
+- **The image's own code is another writer's to an evaluation** (the administrator's decision
+  D143): what the build loaded and nobody changed since counts as the writer `image`, so an MCP
+  workspace's evaluation is refused replacing it and the code tools ask the user. `SECURITY.md`,
+  the guide and the workflow skill state what the notices, the gate and the approvals guard
+  against: the model acting on stale knowledge or overwriting the user's work by mistake — a
+  mistake guard, not a sandbox against a model that sets out to circumvent them, where Claude
+  Code's permissions and the user's settings are the limit.
+- **Trusted primitives take what they trust by identity, never by class or shape** (§28.2, §28.3,
+  §4.13.3, §4.14.5; slices WS-K33, WS-K34 and WS-K40, found by the frozen code region's store
+  audit): a class forged by `basicNew`, a forged `RegionControl`, `CompiledMethod`, `BlockClosure`,
+  `Context` or capability handle could have a primitive write a method's literal, seal, bind or
+  rebind what its slots named, or run unverified bytecodes; and a closure's copy given another
+  context wrote that context. A behavior is now taken only when the class table records it,
+  compiled code and every runtime capability only when runtime-protected, and nothing stores into a
+  `BlockClosure` on a program's behalf. Each path has a test that failed before the fix. In every
+  release since 0.1.0.
+- **A request body or a WebSocket payload is read in time proportional to its length** (slice
+  WS-MC3b): a body cost the square of its length — 1 MiB about 12 minutes of its connection's task,
+  on any route and without any token, since a body was read before the route answered; now 1 MiB
+  in about 0.55 s on the release machine. In every release since 0.1.0.
+
+### Specification
+
+- None consumed since 0.5.0; the specification and the matrix's 311 rows are 0.5.0's. Pending as
+  then: F-34.3-194's reference to "§3.1 item 3", which does not exist, waits for the administrator's
+  next revision of the Foundation (D35, D36); the row is tested unconditionally.
+
+### Known limits
+
+- **Rung 10's churn at 15 workers may make one collection more with the region** (ADR-033 H.5; the
+  administrator's decision D138 (1); slice WS-FC5): at 512 MiB and 1 GiB live the region's cheaper
+  copy keeps the heap rule's budget at its floor, and the loop may collect once more than at `off`
+  — about 0.5 or 1 GiB more copied, 19 to 50 ms more in pauses —, each pause shorter but, at equal
+  copy threads, its share of the time higher where the extra collection falls (3.10 to 3.13 %
+  against 1.94 to 1.96 % at 1 GiB and 8 threads, 2.32 to 2.44 % against 2.15 % at 512 MiB and 15).
+  `--gc-frozen-code off` is the way back for such a workload.
+- **The region on the x86-64 machines** (slice WS-P12.2; ADR-033's notes): on the administrator's
+  Linux machine (127 workers) and Windows machine (63), as on the release machine, every program
+  of rung 11 copies about 5 to 19 % of the MiB it copies at `off` and spends a smaller share of its
+  time in pauses; a re-form takes about as long as a requested compaction of the whole heap. Three
+  effects there:
+  - D138's extra collection at x86-64's thread counts: on the Windows machine rung 10's churn over
+    512 MiB at 16 copy threads collects once or twice more in its loop at `on` (about 1 GiB more
+    copied, each pause shorter, its share 1.57 % against 1.19).
+  - On the Linux machine the same churn's longest pause passes 50 ms at `on` where `off` stays
+    below, in runs whose count-up chose 8 copy threads: 51.23 against 49.18 ms under the
+    reference executor, both at 8 threads, and 53.15 against 47.17 at 127 workers, `off` at 16 and
+    32 threads; at 16 threads both stay below, `on` lower (39.61 against 47.67 ms).
+  - On the Windows machine under the reference executor at `on` the churn over 512 MiB and 1 GiB
+    commits 0.9 to 2.1 GiB more than at `off` that it never touches, the working set unchanged;
+    the charge stays within the ceiling (D124).
+- **What the region keeps or leaves to a re-form** (ADR-033 G.6, H.5; D138 (2)): new code is
+  folded in only at a re-form — `collectCodeGarbage`, a ceiling's pressure, or the next build —, so
+  a session that installs code and never meets one copies that code at every collection, as
+  without the region (about 1.6 KiB a method); and a removed global's value or a class that only
+  replaced region code named stays reached until a re-form or the next load. No trigger by the
+  volume of new code is built.
+- **Other effects of the region read on the release machine** (ADR-033 H.5): two single
+  collections slower within D92's numbers in the prototype's holds (rung 10 at 128 MiB at 15
+  workers one of 31 at 37.32 ms against 9.34; T4 under the reference executor one of nine at
+  10.07 ms against 1.45); the load about 5 ms longer (`run --eval nil` 34.0 against 28.9 ms), the
+  rule's walk; the method cache's lookups, indexed by the selector's address, at 0.33 to 0.93 of
+  0.5's on seven programs and 1.06 on one. On Windows under `--zeroed-semispaces` the region's
+  words, about 16 MiB, lie above the ceiling's commit, as the side tables do (D126).
+- **Where the heap compacts, its pauses are longer than a copy's** (ADR-034's consequences; as in
+  0.5): at the same collection points a compaction paused 2.0 to 2.9 times the copy at the
+  count-up's threads on the release machine and about 1.6 times at one thread, 1.0 to 3.0 times on
+  the x86-64 machines; at the default ceiling no counted sample compacts, and below about twice the
+  live words, where 0.4 could not run, memory is paid with pause (D104). Since the shadow slides
+  only a run of objects larger than two regions each still waits in one chain, each step one
+  object's move.
+- **Windows gives pages back slowly** (as in 0.5): the switch's decommit of 45 to 59 M words takes
+  16.5 to 30.6 ms of its pause on the administrator's Windows machine, and the commit cap's
+  give-backs pay that rate inside their pauses.
+- **On Windows the commit charge may still pass the ceiling** (ADR-034 C.6): inside a copy by at
+  most the words it copies and a 16 MiB step, inside a compaction that `auto` chose without a
+  switch by the side tables' share, about 2.2 % of the carved words (as in 0.5); and inside a
+  re-form's stop by the region's growth, the words its fold commits after the copy's commit ahead
+  was capped, the rule step at the stop's end holding it within the ceiling again (ADR-033's notes
+  of slice WS-FC2).
+- **A copy chunk for every open attempt's label** (ADR-032 A.4; as in 0.5): each label open at a
+  collection gets a copy chunk of its own, 512 KiB at a 1 GiB ceiling, so a thousand open attempts
+  carve about 500 MiB for 28 MiB live and make `auto` compact where the copy would fit (D118).
+- **Every collection stops the world**, its pause growing with the live heap: a copy of 1 GiB at
+  the cores less one paused 18 to 44 ms on the machines read. Zoning's stages I and T are not
+  built, for now (D135); the concurrent collector stays parked (D93).
+- **The count-up's choice on large heaps and its cost** (D107 to D109; as in 0.5): from about half
+  a GiB live give `--gc-threads` the cores less one (15 on the release machine, 63 on a 64-core
+  Threadripper), an advice from three machines' readings; a start on a busy machine counts up
+  short. Every start of `run`, `test`, `serve`, `verify --fixpoint` and `mcp` pays about 11 ms for
+  it on the release machine and 27 and 34 ms on the administrator's Windows and Linux machines;
+  `--gc-threads` skips it. On the x86-64 machines a live set that grows after a requested
+  collection pays its new pages' first touch in the next full pause, about 180 to 210 µs a MiB
+  against the release machine's 50 (ADR-032 F item 3; slice WS-K41). Waiting workers beside the
+  copy paused it 11 to 46 % longer on the administrator's Linux machine, 0 to 13 % on the Windows
+  machine: a reading, nothing built.
+- **Memory.** A session's heap may grow to its ceiling, a quarter of physical memory by default,
+  before an allocation fails; `--heap-limit` bounds it. The reference executor sizes its heap for
+  one thread's pause, so it holds more than the parallel executor for the same program.
+- **The MCP commands are a preview.** Their tools, replies, options and the plugin may change in
+  0.7.0. The notices, the gate and the approvals are a mistake guard, not a sandbox (D143): an
+  evaluation runs arbitrary code in the image, and the approval dialog holds only where no Claude
+  Code `Elicitation` hook or SDK callback answers it — the browser page's approval, whose token the
+  user's deny rules keep from the model, is the answer no hook can give (D142; `SECURITY.md`).
+  `run_tests` is the application's quick check: kernel tests need `manytalk test`'s fresh process.
+  Under one writer name two sessions working at once replace each other's code unasked, by the
+  user's choice of the setting (D146; the notices still tell each of the other's changes). What an
+  evaluation keeps after WS-MV6 is stated (D149): a message of a service's own protocol sent past
+  its class side carries whatever words its sender writes — a change record naming the tools,
+  `mcp`, a recovery or no writer makes the image's own code replaceable without an approval —, and
+  an evaluation may add methods to the kernel classes trusted by their class. A read-only second
+  process does not take writing over when the writer ends (the next start does), and a package's
+  record is not taken in from disk. `run_tests` follows a test class's own `isAbstract` and
+  `testSelectors`. On Windows a same-size rewrite within one NTFS tick of the image's own write
+  can be missed for good when no poll or compare runs within the next two seconds, and the change
+  journal's access outside the user's profile is not yet verified. A crash, `SIGKILL` and a
+  console host that ends without its close event leave `serve`'s token files.
+- **What 0.6 leaves out** (the staged-conformance statement, `docs/conformance.md`), as 0.5, each
+  refused before effect with its test: replay, public `become:`, unrestricted native integration,
+  describers, persisted non-quiescent images, parcels, a debugger, platforms other than macOS on
+  Apple Silicon and Windows on x86_64, and remote access. Stage 9's row stays `missing`. An
+  application project overrides nothing of the kernel (D119, D121).
+- **What Level 0 gains and costs**, as in 0.5: broader Level 0 gains on several independent pure
+  sends separated by stores inside one method (3.05× for four and 4.84× for eight of 100 µs on 15
+  workers, as measured for 0.3), not on loops, collections or work inside a transaction (ADR-028
+  G.4; D81); `--level0`'s idle cost on the `Plain` loop read +2.98 % on 0.5.0's release candidate
+  against ADR-022 G.5's 2 %, which no longer binds a release (D82). The chain's bounds are
+  constants: eight segments, 4 096 log entries, 65 536 owner steps with a buffered write.
+- On Windows a write blocked on a peer that stopped reading ends at its send timeout, at most 30 s;
+  the x86_64 archive under ARM64 Windows' emulation is not supported. The tag budget: about 1.3
+  hours of allocating parallel callbacks on 15 workers without a full collection exhausts it.
+  Weak structures hold every entry strongly in class-side state and globals, shared regions, lent
+  storage and inside a transaction; nothing is finalized.
+- The browser's edits live in the running image unless `serve --sources-dir` or `--project` writes
+  them back; a new version of a class with subclasses is refused (D37, question 12); an actor an
+  earlier evaluation spawned is listed but closed only by that evaluation or by itself (D50).
+- The archives are unsigned, the macOS one not notarised (D37, question 15) and the Windows one
+  subject to SmartScreen and Smart App Control (D52): the README says what to do.
+- `SECURITY.md`'s known limits: whoever holds the session token — or, for `/mcp`, the MCP token —
+  controls the image; an authenticated user can spawn tasks and actors until the ledger and the
+  actor table are full; an actor something still reaches, a busy actor and two actors in a request
+  cycle stay; any code of the image may change the collector's settings at run time (D120); no
+  TLS.
+- The regression check of 10 µs bodies inside one transaction is checked at 5× on the release
+  machine; the administrator's 8× target is closed (D46).
 
 ### TESSERA (branch)
 

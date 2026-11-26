@@ -12,10 +12,12 @@ and ``docs/claude-code.md`` in the same change") that a tool can see:
 - **manifests**: the three manifests read; their versions are the workspace's (``Cargo.toml``);
   the marketplace ``manytalk`` lists the one plugin ``manytalk`` at ``./plugins/manytalk``; the
   plugin's ``userConfig`` options ``manytalk`` (the binary), since slice WS-MV3 ``watch`` (``off``
-  by default; ADR-035 K.4 item 5) and since slice WS-CC3 ``browser`` (``off`` by default: the
-  browser tools on a free port and the browser opened on them), and every ``${user_config.…}``
-  the server's configuration names; the server ``image`` starts ``mcp --project
-  ${CLAUDE_PROJECT_DIR} --watch ${user_config.watch} --browser ${user_config.browser}``, and its
+  by default; ADR-035 K.4 item 5), since slice WS-CC3 ``browser`` (``off`` by default: the
+  browser tools on a free port and the browser opened on them) and since slice WS-MV8 ``writer``
+  (``ClaudeMCP`` by default: one writer name for all of one's Claude Code sessions, D146), and
+  every ``${user_config.…}`` the server's configuration names; the server ``image`` starts ``mcp
+  --project ${CLAUDE_PROJECT_DIR} --watch ${user_config.watch} --browser ${user_config.browser}
+  --writer ${user_config.writer}``, and its
   ``timeout`` (a call's wall clock, milliseconds) exceeds the
   image's own stdio bound of a call and stays below Claude Code's stdio idle window (E.4, H.2);
 - **layout**: no file or directory of ``claude-code/`` that a guard entry of ``.gitignore`` names
@@ -123,11 +125,17 @@ SERVER = "image"
 TOOL_PREFIX = f"mcp__plugin_{NAME}_{SERVER}__"
 # The plugin's options and their defaults: the binary (H.2), since slice WS-MV3 the watch task
 # (ADR-035 K.4 item 5: opt-in, off by default) and since slice WS-CC3 the browser tools opened
-# beside Claude (`--browser on`: a free port, the default browser opened; off by default), which the
-# server's arguments hand to the image.
-OPTIONS = {NAME: NAME, "watch": "off", "browser": "off"}
+# beside Claude (`--browser on`: a free port, the default browser opened; off by default) and since
+# slice WS-MV8 one writer name for all of one's Claude Code sessions (`--writer`, the administrator's
+# decision D146: ClaudeMCP by default, empty for a writer per session), which the server's
+# arguments hand to the image.
+OPTIONS = {NAME: NAME, "watch": "off", "browser": "off", "writer": "ClaudeMCP"}
 SERVER_ARGS = ["mcp", "--project", "${CLAUDE_PROJECT_DIR}", "--watch", "${user_config.watch}",
-               "--browser", "${user_config.browser}"]
+               "--browser", "${user_config.browser}", "--writer", "${user_config.writer}"]
+# The writer option's word for a writer per Claude Code session (`--writer session`; the review of
+# slice WS-MV8, m1): Claude Code may resolve a cleared option to its default, so the option's text
+# must tell the user to type it.
+PER_SESSION_WORD = "the word session"
 # H.4's skills.
 SKILLS = ("workflow", "language", "concurrency", "testing", "diagnostics", "converting")
 # Claude Code's limits (its skills and MCP pages, ADR-035's sources): the skill listing cuts a
@@ -605,11 +613,20 @@ def render_tools_json(listing: list[dict]) -> str:
     return json.dumps({"tools": listing}, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
 
 
+def posix_order(paths, base):
+    """``paths`` under ``base`` in the order POSIX sorts them, whatever the platform: by their parts
+    relative to ``base``, compared case-sensitively. Windows' paths compare case-insensitively, so
+    a plain ``sorted`` put ``package.st`` before ``Rect.class.st`` there, and every rendering of the
+    scratch project differed from the committed one (0.6.0's Windows release gate)."""
+    return sorted(paths, key=lambda path: path.relative_to(base).parts)
+
+
 def scratch_files(root: Path) -> list[tuple[str, str]]:
-    """The scratch project's files, ``examples/shapes`` relative to it, ``build/`` left out."""
+    """The scratch project's files, ``examples/shapes`` relative to it, ``build/`` left out, in
+    POSIX's order on every platform (``posix_order``)."""
     base = root / SCRATCH_SOURCE
     files = []
-    for path in sorted(base.rglob("*")):
+    for path in posix_order(base.rglob("*"), base):
         rel = path.relative_to(base)
         if path.is_file() and "build" not in rel.parts and path.name != ".DS_Store":
             files.append((rel.as_posix(), path.read_text(encoding="utf-8")))
@@ -632,7 +649,7 @@ def render_scaffold(root: Path) -> str:
     ]
     for rel, text in scratch_files(root):
         if "MANYTALK_EOF" in text:
-            raise ValueError(f"{SCRATCH_SOURCE / rel} holds the heredoc's delimiter")
+            raise ValueError(f"{(SCRATCH_SOURCE / rel).as_posix()} holds the heredoc's delimiter")
         parent = posixpath.dirname(rel)
         if parent:
             lines.append(f"mkdir -p '{parent}'")
@@ -723,7 +740,7 @@ def check_manifests(root: Path, stdio_limit_seconds: int | None = None) -> tuple
         if set(options) != set(OPTIONS):
             problems.append(f"{PLUGIN_JSON}: userConfig must hold the options {sorted(OPTIONS)} "
                             f"(the binary, H.2; the watch task, K.4 item 5; the browser tools, "
-                            f"slice WS-CC3), not {sorted(options)}")
+                            f"slice WS-CC3; the writer name, D146), not {sorted(options)}")
         for key, option in options.items():
             unknown = set(option) - USER_CONFIG_KEYS
             if unknown:
@@ -735,6 +752,11 @@ def check_manifests(root: Path, stdio_limit_seconds: int | None = None) -> tuple
         for key, default in OPTIONS.items():
             if (options.get(key) or {}).get("default") != default:
                 problems.append(f"{PLUGIN_JSON}: userConfig.{key}.default must be {default!r}")
+        writer_text = str((options.get("writer") or {}).get("description", ""))
+        if "writer" in options and PER_SESSION_WORD not in writer_text:
+            problems.append(f"{PLUGIN_JSON}: userConfig.writer.description must name "
+                            f"{PER_SESSION_WORD!r}, the value for a writer per session "
+                            f"(`--writer session`; D146)")
     if mcp is not None:
         servers = mcp.get("mcpServers") or {}
         if set(servers) != {SERVER}:
@@ -1048,7 +1070,7 @@ def check_generated(root: Path, listing: list[dict], facts: ServerFacts, toolset
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8", newline="\n")
         elif not path.is_file() or path.read_text(encoding="utf-8") != text:
-            problems.append(f"{rel}: not the rendering of the image's table: run "
+            problems.append(f"{Path(rel).as_posix()}: not the rendering of the image's table: run "
                             "python3 tools/plugin_check.py --write")
     guide = root / GUIDE
     if not guide.is_file():
@@ -1090,8 +1112,8 @@ def check_scratch(root: Path, write: bool) -> tuple[list[str], str]:
             if path.suffix == ".sh":
                 path.chmod(0o755)
         elif not path.is_file() or path.read_text(encoding="utf-8") != text:
-            problems.append(f"{rel}: not the rendering of {SCRATCH_SOURCE}: run "
-                            "python3 tools/plugin_check.py --write")
+            problems.append(f"{Path(rel).as_posix()}: not the rendering of "
+                            f"{SCRATCH_SOURCE.as_posix()}: run python3 tools/plugin_check.py --write")
     verb = "written" if write else "ok"
     return problems, (f"{verb} (the scratch project's script, {len(targets) - 2} case copies and "
                       "the agent mock's sources)")

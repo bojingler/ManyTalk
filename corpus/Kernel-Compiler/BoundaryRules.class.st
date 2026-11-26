@@ -87,8 +87,8 @@ BoundaryRules class >> tableFromImage [
 	declaring := OrderedCollection new.
 	self addClassesOf: Object declaringTo: declaring.
 	(declaring sorted: [ :a :b | (Behavior nameOf: a) <= (Behavior nameOf: b) ]) do: [ :class |
-		class methodDictionary do: [ :method | self tableFromPragmas: method into: table ].
-		class class methodDictionary do: [ :method | self tableFromPragmas: method into: table ] ].
+		(Behavior methodDictionaryOf: class) do: [ :method | self tableFromPragmas: method into: table ].
+		(Behavior methodDictionaryOf: (Behavior classOf: class)) do: [ :method | self tableFromPragmas: method into: table ] ].
 	^ table
 ]
 
@@ -98,8 +98,8 @@ BoundaryRules class >> addClassesOf: aClass declaringTo: aCollection [
 	depth first, those of its subclasses: Object withAllSubclasses' order, as
 	addClassesOf:definingAnyOf:to: walks it (slice WS-C9.1)."
 	| subclasses |
-	((self declaresIn: aClass) or: [ self declaresIn: aClass class ]) ifTrue: [ aCollection add: aClass ].
-	subclasses := aClass subclasses.
+	((self declaresIn: aClass) or: [ self declaresIn: (Behavior classOf: aClass) ]) ifTrue: [ aCollection add: aClass ].
+	subclasses := Behavior subclassesOf: aClass.
 	1 to: subclasses size do: [ :index | self addClassesOf: (subclasses at: index) declaringTo: aCollection ]
 ]
 
@@ -107,7 +107,7 @@ BoundaryRules class >> addClassesOf: aClass declaringTo: aCollection [
 BoundaryRules class >> declaresIn: aBehavior [
 	"Whether one of aBehavior's own methods carries a boundaryBlock:kind: pragma, well formed or not
 	(tableFromPragmas:into: judges it; a class without one declares nothing)."
-	^ aBehavior methodDictionary anySatisfy: [ :method | (method pragmaAt: self boundaryPragma) notNil ]
+	^ (Behavior methodDictionaryOf: aBehavior) anySatisfy: [ :method | (method pragmaAt: self boundaryPragma) notNil ]
 ]
 
 { #category : #tables }
@@ -132,7 +132,7 @@ BoundaryRules class >> tableFromImageFor: someSelectors [
 	self addClassesOf: Object definingAnyOf: selectors to: declaring.
 	(declaring sorted: [ :a :b | (Behavior nameOf: a) <= (Behavior nameOf: b) ]) do: [ :class |
 		self declarationsOf: selectors in: class into: table.
-		self declarationsOf: selectors in: class class into: table ].
+		self declarationsOf: selectors in: (Behavior classOf: class) into: table ].
 	^ table
 ]
 
@@ -142,16 +142,16 @@ BoundaryRules class >> addClassesOf: aClass definingAnyOf: someSelectors to: aCo
 	depth first, those of its subclasses: Object withAllSubclasses' order. The loops are inlined, so
 	a class costs its subclasses Array and makes no block."
 	| subclasses |
-	((self defines: someSelectors in: aClass) or: [ self defines: someSelectors in: aClass class ])
+	((self defines: someSelectors in: aClass) or: [ self defines: someSelectors in: (Behavior classOf: aClass) ])
 		ifTrue: [ aCollection add: aClass ].
-	subclasses := aClass subclasses.
+	subclasses := Behavior subclassesOf: aClass.
 	1 to: subclasses size do: [ :index | self addClassesOf: (subclasses at: index) definingAnyOf: someSelectors to: aCollection ]
 ]
 
 { #category : #tables }
 BoundaryRules class >> defines: someSelectors in: aBehavior [
 	"Whether aBehavior itself defines a method of one of someSelectors (an Array)."
-	1 to: someSelectors size do: [ :index | (aBehavior includesSelector: (someSelectors at: index)) ifTrue: [ ^ true ] ].
+	1 to: someSelectors size do: [ :index | (Behavior includesSelector: (someSelectors at: index) in: aBehavior) ifTrue: [ ^ true ] ].
 	^ false
 ]
 
@@ -160,8 +160,8 @@ BoundaryRules class >> declarationsOf: someSelectors in: aBehavior into: aTable 
 	"Declare in aTable the boundary operations among someSelectors (an Array) that aBehavior's own
 	methods declare (<boundaryBlock:kind:>)."
 	1 to: someSelectors size do: [ :index |
-		(aBehavior includesSelector: (someSelectors at: index)) ifTrue: [
-			self tableFromPragmas: (aBehavior compiledMethodAt: (someSelectors at: index)) into: aTable ] ]
+		(Behavior methodOf: aBehavior at: (someSelectors at: index)) ifNotNil: [ :method |
+			self tableFromPragmas: method into: aTable ] ]
 ]
 
 { #category : #tables }

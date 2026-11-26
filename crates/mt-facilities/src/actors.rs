@@ -33,6 +33,9 @@ pub(crate) const CURRENT_CONTROL: PrimFn = actors::prim_current_control;
 pub(crate) const DECLARE_ENVIRONMENT: PrimFn = actors::prim_declare_environment;
 /// `ActorMessage >> privateRunOn:` (the entry send of a turn, ADR-017 C.5).
 pub(crate) const MESSAGE_RUN: PrimFn = actors::prim_message_run;
+/// `ActorMessage >> selector` (slice WS-MV6: the turn's selector, which the behaviour's protocol
+/// is asked about before it runs).
+pub(crate) const MESSAGE_SELECTOR: PrimFn = actors::prim_message_selector;
 /// `RuntimeDiagnostics class >> actors` (ADR-017 F.1).
 pub(crate) const SNAPSHOT: PrimFn = actor_diagnostics::prim_actors_snapshot;
 /// `RuntimeDiagnostics class >> actorCounts` (ADR-017 F.1 as amended in M4 slice 0: the reclaimed

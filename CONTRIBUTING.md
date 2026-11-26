@@ -85,16 +85,20 @@ administrator's decision D69 chose it; the fifth at M9's close, ManyTalk 0.3.0, 
 ADR-028 P.1 as the administrator's decisions D74, item 9, and D76 took it; the sixth at the end of
 the collector's build, ManyTalk 0.4.0, version `0.4.0`, ADR-032 H as the administrator's decision
 D94, question 11, took it; the seventh at the end of the sliding compaction's build, ManyTalk
-0.5.0, version `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 took it):
+0.5.0, version `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 took it; the eighth
+at the end of stage C's build, the frozen code region, ManyTalk 0.6.0, version `0.6.0`, ADR-033
+H.3 as the administrator's decisions D136 and D148 took it, with the MCP commands as a preview):
 
-1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9, WS-H6.2, WS-RC1;
-   ADR-021 J.1, ADR-022 K.4, ADR-028 N.4, ADR-032 G.4, ADR-034 E.4) passes on the release candidate
+1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9, WS-H6.2, WS-RC1,
+   WS-FC4; ADR-021 J.1, ADR-022 K.4, ADR-028 N.4, ADR-032 G.4, ADR-034 E.4, ADR-033 G.8) passes on the release candidate
    with every step green: the stage-6 conformance gate over both executors, since M8 the stage-7
    gate on its results (step 1b), since M9 the stage-8 gate on both (step 1c), since 0.4.0 the
    collector's correctness checks at the machine's copy-thread counts (step 1d: the heap's tests at
    every count, the suite under both executors at every count, GC stress, the aligned comparison
    against the oracle, C.3's determinism test and an oversubscription soak; since 0.5.0 also the
-   sliding compaction's, every collection compacting), the bootstrap fixpoint, the
+   sliding compaction's, every collection compacting; since 0.6.0 the frozen code region's
+   verifiers at the machine's counts, and every aligned comparison and determinism test with the
+   region formed and at `off`), the bootstrap fixpoint, the
    staged-conformance statement under both executors without the flag and under `--level0` and
    `--level0=broad`, the browser checks, the §34.4 baseline measured on that candidate, the README
    quickstart from a fresh clone, `scripts/check.sh`, the version and the archive. The stage-7 gate, `scripts/stage7-gate.sh`
@@ -145,12 +149,13 @@ D94, question 11, took it; the seventh at the end of the sliding compaction's bu
    machine's rows are measured. A measured build contains the measuring kit, since each build's
    benches are its own commit's. A timing taken outside these rules is data, never a measurement.
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
-   Changed, Removed, Fixed, Specification, a *Known limits* subsection, and an empty `[Unreleased]`
-   above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the series, `README.md`'s
-   status table and `docs/roadmap.md` close the milestone, `docs/adr/README.md` records the
-   milestone's or the round's ADR as accepted (ADR-021 for 0.1, ADR-022 for 0.2, ADR-026 for 0.2.1,
-   ADR-027 for 0.2.2, ADR-028 for 0.3.0, ADR-032 for 0.4.0, ADR-034 for 0.5.0), and the toolchain
-   of the release build (`rustc --version`) is recorded in the CHANGELOG section and the baseline
+   Changed, Removed, Fixed, since 0.6.0 Security, Specification, a *Known limits* subsection, and
+   an empty `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
+   series, `README.md`'s status table and `docs/roadmap.md` close the milestone,
+   `docs/adr/README.md` records the milestone's or the round's ADR as accepted (ADR-021 for 0.1,
+   ADR-022 for 0.2, ADR-026 for 0.2.1, ADR-027 for 0.2.2, ADR-028 for 0.3.0, ADR-032 for 0.4.0,
+   ADR-034 for 0.5.0, ADR-033 for 0.6.0 at the administrator's acceptance), and the toolchain of
+   the release build (`rustc --version`) is recorded in the CHANGELOG section and the baseline
    (G.3).
    `[workspace.package] version` is the version `manytalk --version` prints with the image format,
    bytecode and runtime layout versions beside it (G.2).

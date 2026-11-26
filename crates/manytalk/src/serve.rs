@@ -144,6 +144,18 @@
 //! line (slice WS-K38); a process that ends otherwise leaves its pid, and the system's lock goes
 //! with it.
 //!
+//! # Connections that send no request (ADR-035 C.5, D.3; slice WS-RJ3)
+//!
+//! The listener the setup doit binds is held to an admission rule ([`admission_rule`],
+//! `mt_net::ServicePool::admit_listens`, set around the doit and cleared after it): its accept
+//! answers a connection only once it has sent its request's head, or a line presenting the page's
+//! or the MCP token; at most a quarter of what the descriptor limit leaves once 64 are set aside
+//! wait for theirs, ten seconds each, the oldest closed first, outside the image — so a local
+//! process that opens connections and sends nothing takes neither the descriptors nor the accept.
+//! An accept that finds no descriptor free closes a waiting connection for the next one or waits.
+//! Under `--project --mcp` the supervisor admits the same way on its held port
+//! ([`crate::supervisor::serve_http`]), and its child's private listener needs no rule.
+//!
 //! # Signals (D134; slice WS-MC3b)
 //!
 //! The administrator's decision D134: once a token file is to be written, `SIGINT` and `SIGTERM` —
@@ -161,12 +173,12 @@
 //! signal the process started ignoring stays ignored (a background job of a script has `SIGINT`
 //! ignored, and `serve … &` went on serving through it; `nohup manytalk serve …` has `SIGHUP`
 //! ignored and goes on serving after its terminal closed). Without a token file — no `--mcp`, no
-//! `--token-file` — nothing is caught. `SIGKILL`, a crash and, on Windows, a console's Ctrl-C or
-//! its window closed (exit status `0xC000013A`; catching it needs `SetConsoleCtrlHandler`, not yet
-//! built — ADR-035's notes of slice WS-K38 hold the design) still
-//! end the process at once and leave the files: the next start on the port replaces a default MCP
-//! token file. (D139 approved `SetConsoleCtrlHandler` for them, to be built and tested in slice
-//! WS-MC4's Windows visit.)
+//! `--token-file` — nothing is caught. On Windows (D139, built by slice WS-MC4) a console's Ctrl-C
+//! and Ctrl-Break and its window closed do the same through `SetConsoleCtrlHandler`, and the
+//! process ends with `0xC000013A`, the status the console's default handler gave it; a Ctrl-C the
+//! process inherited ignored stays ignored, Ctrl-Break never is. `SIGKILL` and a crash still end
+//! the process at once and leave the files: the next start on the port replaces a default MCP
+//! token file.
 //!
 //! # Output policy (SECURITY.md)
 //!
@@ -232,8 +244,9 @@ pub struct ServeArgs {
     pub mcp_token_file: Option<PathBuf>,
     /// `--mcp-tools all|read` (D.5); `None` when not given (all).
     pub mcp_tools: Option<crate::mcp::ToolProfile>,
-    /// `--watch on|off`, `--approval call|task` (ADR-035 K.4 items 5 and 6; slice WS-MV3) and
-    /// `--approve-in any|browser` (D142; slice WS-MV3b) with `--mcp`; `None` when none is given.
+    /// `--watch on|off`, `--approval call|task` (ADR-035 K.4 items 5 and 6; slice WS-MV3),
+    /// `--approve-in any|browser` (D142; slice WS-MV3b) and `--writer NAME` (D146; slice WS-MV8)
+    /// with `--mcp`; `None` when none is given.
     pub mcp_notices: Option<crate::mcp::NoticeOptions>,
 }
 
@@ -564,6 +577,18 @@ fn mcp_setup_source(
     ))
 }
 
+/// What a served port holds a connection to before it reaches the image (slice WS-RJ3; ADR-035
+/// C.5, D.3; `mt_net::admission`): the connections that have sent no request bounded by this
+/// process's descriptor limit, read now, and a head that presents the page's or the MCP token
+/// admitted at once.
+pub(crate) fn admission_rule(tokens: &Tokens) -> mt_net::AdmissionRule {
+    mt_net::AdmissionRule::for_descriptors(mt_platform::descriptor_limit()).with_tokens(
+        [Some(tokens.page.as_str()), tokens.mcp.as_deref()]
+            .into_iter()
+            .flatten(),
+    )
+}
+
 /// The two tokens of ADR-035 D.3, made by the command — apart from the image's body (J.9) — at
 /// every start: the page's, and under `--mcp` the MCP token, each 16 bytes of operating-system
 /// entropy as 32 hex digits, neither derived from the other. Never printed: [`Tokens`]' `Debug`
@@ -673,10 +698,12 @@ impl TokenFiles {
     /// &` in a script starts with `SIGINT` ignored, `nohup manytalk serve …` with `SIGHUP`, and it
     /// does not end there, as before. The watcher
     /// comes first, so that no signal is caught without one to act on it: a watcher that cannot
-    /// start leaves the signals' default, as on Windows, where nothing is caught (D127's scope:
-    /// Ctrl-C in a console ends the process at once there and leaves the files).
+    /// start leaves the signals' default. On Windows since slice WS-MC4 (D139) a console's Ctrl-C
+    /// and Ctrl-Break and its closed window do the same through `SetConsoleCtrlHandler` — a Ctrl-C
+    /// the process inherited ignored stays ignored, Ctrl-Break never is —, and the process ends
+    /// with `0xC000013A`, the status the console's default handler gave it.
     fn catch_signals(&self) {
-        if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        if !cfg!(any(target_os = "macos", target_os = "linux", windows)) {
             return;
         }
         let files = Arc::clone(&self.files);
@@ -685,7 +712,9 @@ impl TokenFiles {
             .spawn(move || watch_termination(&files));
         if watcher.is_err() || !mt_platform::on_termination_unless_ignored(&TERMINATION) {
             errln!(
-                "manytalk serve: cannot catch SIGHUP, SIGINT and SIGTERM; they end the process at once and leave the token files"
+                "manytalk serve: cannot catch {}; {} the process at once and leave the token files",
+                crate::output::TERMINATIONS,
+                if cfg!(windows) { "it ends" } else { "they end" }
             );
         }
     }
@@ -1001,7 +1030,7 @@ fn announce(
             .and_then(|()| out.flush());
         drop(out);
         match written {
-            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+            Err(error) if crate::output::reader_gone(&error) => {
                 return Ok(Some(ExitCode::from(
                     crate::output::BROKEN_PIPE_STATUS as u8,
                 )));
@@ -1067,14 +1096,23 @@ fn supervised(
     ];
     start.extend(crate::supervisor::floor_fields(read_only));
     let writer = build.clone().filter(|_| read_only.is_none());
-    crate::supervisor::serve_http(listener, start, build, tokens.mcp.clone(), || {
-        Ok(
-            match announce(args, tokens, port, &url, stdin, files, writer.as_deref())? {
-                Some(code) => crate::supervisor::Announced::End(code),
-                None => crate::supervisor::Announced::Serving(stdin.is_watched().then(watch_stdin)),
-            },
-        )
-    })
+    crate::supervisor::serve_http(
+        listener,
+        start,
+        build,
+        tokens.mcp.clone(),
+        admission_rule(tokens),
+        || {
+            Ok(
+                match announce(args, tokens, port, &url, stdin, files, writer.as_deref())? {
+                    Some(code) => crate::supervisor::Announced::End(code),
+                    None => {
+                        crate::supervisor::Announced::Serving(stdin.is_watched().then(watch_stdin))
+                    }
+                },
+            )
+        },
+    )
 }
 
 /// A supervised child's run (ADR-035 J.6; slice WS-RJ2): the body behind its parent's held port —
@@ -1289,7 +1327,7 @@ fn serve_with(
         if let Some(writer) = read_only {
             host.push(("readOnly", writer.to_string()));
         }
-        host.extend(args.mcp_notices.unwrap_or_default().host_pairs());
+        host.extend(args.mcp_notices.clone().unwrap_or_default().host_pairs());
         // A supervised child: the private listener bound here and adopted, its port the parent's
         // (ADR-035 J.6; slice WS-RJ2).
         let adopted = match child {
@@ -1348,7 +1386,17 @@ fn serve_with(
     let pid = session
         .spawn_eval(method)
         .map_err(|error| error.to_string())?;
-    let pair = match session.run_bounded(pid) {
+    // Slice WS-RJ3 (ADR-035 C.5, D.3): the port the doit binds answers a connection only once it
+    // sent its request, and the connections that have not are bounded by the descriptor limit
+    // (`mt_net::admission`); the listeners the image binds later are left as they were. A
+    // supervised child's private listener takes only its parent's connections, which the parent
+    // admitted (`crate::supervisor::serve_http`).
+    if child.is_none() {
+        session.admit_listens(Some(admission_rule(tokens)));
+    }
+    let ran = session.run_bounded(pid);
+    session.admit_listens(None);
+    let pair = match ran {
         Outcome::Step(Step::Done(pair)) => pair,
         other => return Err(format!("the server could not start: {}", describe(&other))),
     };
@@ -1401,8 +1449,11 @@ fn serve_with(
     };
     // The token files (D.3), before the serving line, so that a script that read it finds them;
     // a supervised child's parent writes them and prints the line (ADR-035 J.6, slice WS-RJ2).
-    let stdin = stdin_kind();
-    if child.is_none() {
+    // A supervised child never asks what its standard input is: its demultiplexer reads the
+    // parent's pipe, and on Windows a query of a pipe's handle waits behind the synchronous read
+    // pending on it — the child hung there before it served (slice WS-MC4).
+    let stdin = child.is_none().then(stdin_kind);
+    if let Some(stdin) = stdin {
         let port = port_of(&url)
             .ok_or_else(|| "the server could not start: no port in its URL".to_string())?;
         // The writer says how to reach it, for a second process that serves the project
@@ -1417,7 +1468,7 @@ fn serve_with(
     let stop = match child {
         // The parent's `stop` line, or the end of its pipe.
         Some(child) => Some(Arc::clone(&child.stop)),
-        None => stdin.is_watched().then(watch_stdin),
+        None => stdin.is_some_and(StdinKind::is_watched).then(watch_stdin),
     };
     phase(crate::mcp::Phase::Serving);
     // ADR-021 D.5: from now on an unhandled error's report goes to the Transcript tool.

@@ -948,6 +948,19 @@ design's two questions "Halve its semispaces" for `--zeroed-semispaces` and "Cap
 - *The cost* past the ceiling is the excess's decommit, inside the pause: Windows' 48 to 68 µs per
   touched MiB (WS-P10.2 Part C's switch), the never-touched pages of rung 1 to be read; and the
   first touch of rung 3's pages where they are used again.
+- *The frozen code region* (ADR-033 H.8's "C.6 with the region's commit"; slice WS-FC2,
+  2026-11-25): on this arm the region is a reservation of its own, committed up to its words as
+  the load fills it and as each re-form's fold adds to them, the pages above a re-form's new top
+  given back (ADR-024 B.6 as amended). **The charge counts its committed words once**, beside the
+  side tables' and, like them, never cut — they are the image's code, which the heap rule's floor
+  and the ceiling count already (ADR-033 G.2, H.9) —: both checks take them in their `side`
+  (`SharedHeap::region_committed_words`), the pause's peak and its charge after the cuts with them
+  (`GcStats`' `peak_charge_words`, `last_charge_words`). A fold commits its words inside the
+  re-form's stop after the copy's commit ahead was capped, so that copy may pass the room by the
+  words folded — the region's growth, which the semispace's copy no longer carries —, and the
+  rule step after it holds the charge within the ceiling again. Under `--zeroed-semispaces` the
+  region stays a reservation committed as it fills, its words above the ceiling's commit beside the
+  side tables' (as D126 states theirs).
 
 ### D. Two zones (ADR-033 E.3)
 

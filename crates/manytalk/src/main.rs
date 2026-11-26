@@ -115,7 +115,7 @@ fn main() -> ExitCode {
     #[cfg(feature = "gc-census")]
     mt_heap::gc_census::report_from_env(&args.join(" "));
     // ADR-033 stage C, H.2 (the measuring build `frozen-knobs`): the frozen region's report.
-    #[cfg(all(feature = "frozen-knobs", not(windows)))]
+    #[cfg(feature = "frozen-knobs")]
     mt_heap::frozen_report_from_env(&args.join(" "));
     // ADR-033 B.8 (test build `barrier-verify`): what the bypass test verified, on standard error
     // (a failure aborted the process at the collection that found it).
@@ -123,7 +123,7 @@ fn main() -> ExitCode {
     mt_heap::barrier_verify::report_to_stderr();
     // ADR-033 G.8 (test build `frozen-verify`; WS-FC4's review, m1): what the region verifier
     // checked, or that it checked nothing.
-    #[cfg(all(feature = "frozen-verify", not(windows)))]
+    #[cfg(feature = "frozen-verify")]
     mt_heap::frozen_verify_report_to_stderr();
     code
 }

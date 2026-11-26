@@ -1238,7 +1238,6 @@ mod imp {
             // ADR-033 stage C (G.2): a reference into the frozen region, which no collection
             // copies, is left as it is — the address test —, but in a re-form's copy, which maps
             // it through the region's slide (G.7; slice WS-FC3).
-            #[cfg(not(windows))]
             if crate::space::in_region_range(self.from.base, w.raw()) {
                 return self.region_map.map_or(w, |m| m.map(w));
             }
@@ -1402,7 +1401,6 @@ mod imp {
                 }
                 // ADR-033 stage C: the frozen region's references stay (G.2), mapped through
                 // the slide in a re-form's copy (G.7; slice WS-FC3).
-                #[cfg(not(windows))]
                 if crate::space::in_region_range(self.from.base, w.raw()) {
                     if let Some(m) = self.region_map {
                         self.view(lane).store(s, m.map(w).raw());
@@ -2044,7 +2042,6 @@ mod imp {
                                 }
                                 // ADR-033 stage C: a referent in the frozen region is always
                                 // reached; the weak pass keeps it.
-                                #[cfg(not(windows))]
                                 if crate::space::in_region_range(self.job.from.base, w.raw()) {
                                     continue;
                                 }
@@ -2230,13 +2227,9 @@ mod imp {
                 .min(self.rule.copy_cap()),
             );
             // ADR-033 G.7 (slice WS-FC3): a re-form's map, held for this copy alone.
-            #[cfg(not(windows))]
             let region_map = lock(&self.region_state().map);
             let job = Job {
-                #[cfg(not(windows))]
                 region_map: region_map.as_ref(),
-                #[cfg(windows)]
-                region_map: None,
                 from,
                 to,
                 from_chunks,
@@ -2302,7 +2295,6 @@ mod imp {
                 });
                 // ADR-033 stage C (G.3): the frozen region's outward list, the remembered set's
                 // place, forwarded and stored back into the region.
-                #[cfg(not(windows))]
                 self.trace_outward(Visit::Copy, &mut |o| {
                     visited += 1;
                     *o = leader.fwd(*o);

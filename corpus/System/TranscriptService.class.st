@@ -22,6 +22,18 @@ TranscriptService class >> bufferLimit [
 	^ 16384
 ]
 
+{ #category : #constants }
+TranscriptService class >> serviceProtocol [
+	"The selectors my turns take (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6): TranscriptStream's and the runtime's (actorFailure:, as every reporter), and the counts the tests ask. Every other is refused before it runs, whoever holds the reference (TranscriptStream service, classVarNamed: 'Service')."
+	^ #(#write: #flush #contents #written #subscribe: #unsubscribe: #subscriberCount #droppedCount #actorFailure:)
+]
+
+{ #category : #'actor behaviour' }
+TranscriptService >> acceptsActorMessage: aSelector [
+	"A turn of my protocol alone (serviceProtocol; slice WS-MV6)."
+	^ self class serviceProtocol includes: aSelector
+]
+
 { #category : #initialization }
 TranscriptService >> initialize [
 	recent := OrderedCollection new.
@@ -66,12 +78,14 @@ TranscriptService >> written [
 
 { #category : #subscribing }
 TranscriptService >> subscribe: aSubscriber [
-	"Offer every later piece to aSubscriber, an ActorReference or the SharedReference of a SharedQueue (ServiceSubscribers)."
+	"Offer every later piece to aSubscriber, an ActorReference or the SharedReference of a SharedQueue (ServiceSubscribers, which tells them by class since slice WS-MV6); anything else is ignored."
+	(ServiceSubscribers isSubscriber: aSubscriber) ifFalse: [ ^ self ].
 	subscribers add: aSubscriber
 ]
 
 { #category : #subscribing }
 TranscriptService >> unsubscribe: aSubscriber [
+	(ServiceSubscribers isSubscriber: aSubscriber) ifFalse: [ ^ self ].
 	subscribers remove: aSubscriber
 ]
 
@@ -89,7 +103,8 @@ TranscriptService >> droppedCount [
 
 { #category : #reporting }
 TranscriptService >> actorFailure: anActorFailureReport [
-	"The default reporter's message (§15.4; ADR-017 C.6): one line per failed or discarded one-way message."
+	"The default reporter's message (§15.4; ADR-017 C.6): one line per failed or discarded one-way message — of a report the runtime made, told by its class (slice WS-MV6); anything else is ignored."
+	(Behavior classOf: anActorFailureReport) == ActorFailureReport ifFalse: [ ^ self ].
 	self write: (self lineFor: anActorFailureReport)
 ]
 
@@ -100,24 +115,25 @@ TranscriptService >> lineFor: aReport [
 	out := StringBuilder new.
 	name := aReport actor isNil ifTrue: [ nil ] ifFalse: [ aReport actor name ].
 	out nextPutAll: 'actor '.
-	name isNil
+	(self textOf: name) isNil
 		ifTrue: [ out nextPutAll: '(unnamed)' ]
-		ifFalse: [ out nextPut: $'; nextPutAll: name; nextPut: $' ].
-	out nextPutAll: ': #'; nextPutAll: (aReport selector isNil ifTrue: [ '?' ] ifFalse: [ aReport selector asString ]).
-	out space; nextPutAll: aReport kind asString.
+		ifFalse: [ out nextPut: $'; nextPutAll: (self textOf: name); nextPut: $' ].
+	out nextPutAll: ': #'; nextPutAll: ((self textOf: aReport selector) ifNil: [ '?' ]).
+	out space; nextPutAll: ((self textOf: aReport kind) ifNil: [ '?' ]).
 	description := aReport description.
 	description isNil ifFalse: [
-		out nextPutAll: ': '; nextPutAll: description tag asString.
-		description messageText isNil ifFalse: [ out nextPutAll: ': '; nextPutAll: description messageText ] ].
+		out nextPutAll: ': '; nextPutAll: ((self textOf: description tag) ifNil: [ '?' ]).
+		(self textOf: description messageText) ifNotNil: [ :text | out nextPutAll: ': '; nextPutAll: text ] ].
 	out lf.
 	^ out contents
 ]
 
 { #category : #private }
 TranscriptService >> textOf: anObject [
-	"The text of a write: argument, or nil."
-	(anObject isKindOf: String) ifTrue: [ ^ anObject ].
-	anObject isSymbol ifTrue: [ ^ anObject asString ].
+	"The text of a write: argument, or nil — a String or a Symbol, told by its class without a message to it (slice WS-MV6): an object of a program's own class ran its methods in my turn, and in every subscriber's process its piece reached."
+	| class |
+	class := Behavior classOf: anObject.
+	(class == String or: [ class == Symbol ]) ifTrue: [ ^ SystemChange freshText: anObject ].
 	^ nil
 ]
 

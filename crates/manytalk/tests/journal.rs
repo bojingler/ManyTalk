@@ -95,11 +95,17 @@ struct Mcp {
 
 impl Mcp {
     fn start(project: &Path) -> Mcp {
+        Mcp::start_with(project, &[])
+    }
+
+    /// `manytalk mcp` over `project` with the further arguments `extra` (`--writer`, slice WS-MV8).
+    fn start_with(project: &Path, extra: &[&str]) -> Mcp {
         let mut child = common::manytalk_command()
             .args(["mcp", "--project"])
             .arg(project)
             .arg("--kernel")
             .arg(repo_root().join("corpus"))
+            .args(extra)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -695,6 +701,96 @@ fn the_same_claude_code_session_replaces_its_own_code_after_a_restart_unasked() 
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// The administrator's decision D146 (slice WS-MV8): under one writer name (`--writer`, the
+/// plugin's `writer` option) every Claude Code session is one writer, and the journal's lines name
+/// the name (`client`). After a clean stop and a new start under the name, a workspace of another
+/// session replaces what the first session wrote with no question; after a start under another
+/// name, and after one with a writer per session (an empty `--writer`, D144), a workspace is asked
+/// (this client declares no elicitation: `approvalUnavailable`) — the code stays the name's.
+#[test]
+fn one_writer_name_replaces_another_sessions_code_after_a_restart_unasked() {
+    const SESSION: &str = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+    const NEXT: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    const OTHER: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    let Some(project) = shapes("named-writer") else {
+        return;
+    };
+    let extension = project.join("src/Shapes/Integer.extension.st");
+    let mut mcp = Mcp::start_with(&project, &["--writer", "ClaudeMCP"]);
+    let first = open_for(&mut mcp, Some(SESSION));
+    let saved = save_through(&mut mcp, &first, "isTiny ^ self < 3");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""writer":"ClaudeMCP""#), "{info}");
+    mcp.stop();
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(journal.contains(r#""client":"ClaudeMCP""#), "{journal}");
+    assert!(!journal.contains(SESSION), "{journal}");
+
+    let mut mcp = Mcp::start_with(&project, &["--writer", "ClaudeMCP"]);
+    let next = open_for(&mut mcp, Some(NEXT));
+    let own = save_through(&mut mcp, &next, "isTiny ^ self < 4");
+    assert!(own.contains(r#""isError":false"#), "{own}");
+    mcp.stop();
+
+    let mut mcp = Mcp::start_with(&project, &["--writer", "someone-else"]);
+    let other = open_for(&mut mcp, Some(OTHER));
+    let asked = save_through(&mut mcp, &other, "isTiny ^ self < 5");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    mcp.stop();
+
+    let mut mcp = Mcp::start_with(&project, &["--writer", ""]);
+    let per_session = open_for(&mut mcp, Some(NEXT));
+    let asked = save_through(&mut mcp, &per_session, "isTiny ^ self < 6");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""writer":null"#), "{info}");
+    mcp.stop();
+    assert!(read(&extension).contains("self < 4"));
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+/// The review of slice WS-MV8 (m1, n3): `--writer session` is a writer per Claude Code session,
+/// whose lines name the session; after a clean stop and a start under a name, the code stays that
+/// session's — the same session's workspace under the name is asked once (`approvalUnavailable`)
+/// —, and the name's own code is its own from then on.
+#[test]
+fn a_per_session_change_stays_the_sessions_after_a_start_under_a_name() {
+    const SESSION: &str = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+    let Some(project) = shapes("per-session-then-named") else {
+        return;
+    };
+    let extension = project.join("src/Shapes/Integer.extension.st");
+    let mut mcp = Mcp::start_with(&project, &["--writer", "session"]);
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""writer":null"#), "{info}");
+    let first = open_for(&mut mcp, Some(SESSION));
+    let saved = save_through(&mut mcp, &first, "isTiny ^ self < 3");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    mcp.stop();
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(
+        journal.contains(&format!(r#""client":"{SESSION}""#)),
+        "{journal}"
+    );
+
+    let mut mcp = Mcp::start_with(&project, &["--writer", "ClaudeMCP"]);
+    let named = open_for(&mut mcp, Some(SESSION));
+    let asked = save_through(&mut mcp, &named, "isTiny ^ self < 4");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    let own = save_through(&mut mcp, &named, "isSmall ^ self < 10");
+    assert!(own.contains(r#""isError":false"#), "{own}");
+    let again = save_through(&mut mcp, &named, "isSmall ^ self < 11");
+    assert!(again.contains(r#""isError":false"#), "{again}");
+    mcp.stop();
+    let text = read(&extension);
+    assert!(
+        text.contains("self < 3") && text.contains("self < 11"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 /// The review of slice WS-MV7, n4 and n3: after `rewind_image` the record of latest writers is the
 /// unit's — the same session's code its own, another session and a workspace of its own asked —,
 /// and a replayed change names its writer's Claude Code session (`client`) as the line it replays
@@ -1089,6 +1185,161 @@ fn a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_
     let journal = read(&project.join("build/journal/journal.jsonl"));
     assert!(journal.contains(r#""className":"Tag""#), "{journal}");
     assert!(!journal.contains(r#""className":"Label""#), "{journal}");
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn a_class_whose_class_side_overrides_its_reflective_protocol_is_written_recovered_and_replayed() {
+    // Slice WS-K44 (ADR-021 C.4 to C.6; ADR-035 J.3, J.4; D6): a class side may override any
+    // message of the reflective protocol — here `superclass`, `subclasses`, `methodDictionary`,
+    // `instanceVariableNames`, `isValueClass`, `addSelector:withMethod:`, `removeSelector:` and
+    // `privateBind` at once, each a lie or a swallowed change — and the tools read the class and
+    // change its code without a message to it: `define_class` binds it, writes `Tag.class.st`
+    // with its own header and warns, `describe_class` describes it, a save is installed and
+    // written, a crash is recovered to its files with the class, the offered save replays onto
+    // it, a new version is made, the swallowing override and the class are removed, and the
+    // journal's records name `Tag` — through one Claude Code session's workspaces (D144).
+    const SESSION: &str = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e44";
+    let Some(project) = shapes("reflective") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&project);
+    let workspace = open_for(&mut mcp, Some(SESSION));
+    let header = "Class {\n\t#name : #Tag,\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'label' ],\n\t#category : 'Shapes'\n}";
+    let overrides = [
+        "superclass ^ nil",
+        "subclasses ^ #()",
+        "methodDictionary ^ nil",
+        "instanceVariableNames ^ #()",
+        "isValueClass ^ true",
+        "addSelector: aSymbol withMethod: aMethod ^ self",
+        "removeSelector: aSymbol ^ self",
+        "privateBind ^ self",
+    ];
+    let mut methods: Vec<String> = overrides
+        .iter()
+        .map(|source| {
+            format!(
+                r#"{{"side":"class","source":{},"category":"overriding"}}"#,
+                quoted(source)
+            )
+        })
+        .collect();
+    methods.push(r#"{"side":"instance","source":"size ^ 1","category":"accessing"}"#.to_string());
+    let defined = mcp.call(
+        "define_class",
+        &format!(
+            r#"{{"workspace":"{workspace}","package":"Shapes","definition":{},"base":"absent","methods":[{}]}}"#,
+            quoted(header),
+            methods.join(",")
+        ),
+    );
+    assert!(defined.contains(r#""isError":false"#), "{defined}");
+    assert!(defined.contains(r#""change":"classDefined""#), "{defined}");
+    assert!(
+        defined.contains("Tag class >> addSelector:withMethod: overrides addSelector:withMethod:"),
+        "{defined}"
+    );
+    assert!(
+        defined.contains("only the application's own code sees"),
+        "{defined}"
+    );
+    let file = project.join("src/Shapes/Tag.class.st");
+    let text = read(&file);
+    assert!(text.contains("#superclass : #IdentityObject"), "{text}");
+    assert!(text.contains("'label'"), "{text}");
+    assert!(
+        text.contains("Tag class >> addSelector: aSymbol withMethod: aMethod ["),
+        "{text}"
+    );
+    let described = mcp.call(
+        "describe_class",
+        &format!(r#"{{"workspace":"{workspace}","class":"Tag"}}"#),
+    );
+    assert!(described.contains(r#""isError":false"#), "{described}");
+    assert!(described.contains(r#""kind":"identity""#), "{described}");
+    assert!(described.contains(r#""retired":false"#), "{described}");
+    let saved = save_on(&mut mcp, &workspace, "double ^ 2");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    assert!(read(&file).contains("Tag >> double ["));
+    mcp.checkpoint();
+    let at_unit = read(&file);
+    // Unit 2, never closed: another save, then the crash.
+    let again = save_on(&mut mcp, &workspace, "triple ^ 3");
+    assert!(again.contains(r#""isError":false"#), "{again}");
+    mcp.kill();
+
+    let mut mcp = Mcp::start(&project);
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""reason":"crash""#), "{info}");
+    let workspace = open_for(&mut mcp, Some(SESSION));
+    assert_eq!(read(&file), at_unit);
+    let source = mcp.call(
+        "method_source",
+        r#"{"class":"Tag","side":"instance","selector":"double"}"#,
+    );
+    assert!(source.contains("^ 2"), "{source}");
+    let offered = info
+        .split(r#""offered":["#)
+        .nth(1)
+        .expect("offered entries");
+    let seq = number(offered, "seq").expect("an offered seq");
+    assert!(offered.contains("triple"), "{offered}");
+    let replayed = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
+    assert!(replayed.contains(r#""outcome":"applied""#), "{replayed}");
+    assert!(read(&file).contains("Tag >> triple ["));
+
+    // A new version, then the swallowing override removed through the tools, then the class.
+    let described = mcp.call(
+        "describe_class",
+        &format!(r#"{{"workspace":"{workspace}","class":"Tag"}}"#),
+    );
+    let versioned = mcp.call(
+        "define_class",
+        &format!(
+            r#"{{"workspace":"{workspace}","package":"Shapes","definition":{},"base":"{}","newVersion":true}}"#,
+            quoted(&header.replace("[ 'label' ]", "[ 'label', 'tone' ]")),
+            base_in(&described).expect("the class's base")
+        ),
+    );
+    assert!(versioned.contains(r#""isError":false"#), "{versioned}");
+    assert!(
+        versioned.contains(r#""change":"classVersioned""#),
+        "{versioned}"
+    );
+    assert!(read(&file).contains("'tone'"));
+    assert!(read(&file).contains("Tag >> triple ["));
+    let read_override = mcp.call(
+        "method_source",
+        &format!(
+            r#"{{"workspace":"{workspace}","class":"Tag","side":"class","selector":"removeSelector:"}}"#
+        ),
+    );
+    let removed = mcp.call(
+        "remove_method",
+        &format!(
+            r#"{{"workspace":"{workspace}","class":"Tag","side":"class","selector":"removeSelector:","base":"{}"}}"#,
+            base_in(&read_override).expect("the method's base")
+        ),
+    );
+    assert!(removed.contains(r#""isError":false"#), "{removed}");
+    assert!(!read(&file).contains("Tag class >> removeSelector: aSymbol ["));
+    let described = mcp.call(
+        "describe_class",
+        &format!(r#"{{"workspace":"{workspace}","class":"Tag"}}"#),
+    );
+    let gone = mcp.call(
+        "remove_class",
+        &format!(
+            r#"{{"workspace":"{workspace}","class":"Tag","base":"{}"}}"#,
+            base_in(&described).expect("the class's base")
+        ),
+    );
+    assert!(gone.contains(r#""isError":false"#), "{gone}");
+    mcp.stop();
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(journal.contains(r#""className":"Tag""#), "{journal}");
+    assert!(journal.contains(r#""kind":"classRemoval""#), "{journal}");
     let _ = std::fs::remove_dir_all(&project);
 }
 

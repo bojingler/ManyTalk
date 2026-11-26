@@ -1,4 +1,4 @@
-"The staged-conformance statement of ManyTalk 0.5 as tests (ADR-021 A.2 as ADR-022 A.3 changes
+"The staged-conformance statement of ManyTalk 0.6 as tests (ADR-021 A.2 as ADR-022 A.3 changes
 it; spec §21.1, §21.4, §21.6, §34.1, §34.2; WS-D7.1, WS-D8.1). StagedConformanceTest proves,
 for every facility the statement leaves out, the rejection before effect the statement names,
 and reads the image's own copy of

@@ -5,7 +5,9 @@
 //! `timeBeginPeriod` and `timeEndPeriod`, behind [`TimerPeriod`] (ADR-025 V3).
 //!
 //! Its module `timer` holds six more, of `kernel32`, behind [`HighResolutionTimer`]: the wait of
-//! the scheduler's timer thread (ADR-026 B.4; the owner's decision D62).
+//! the scheduler's timer thread (ADR-026 B.4; the owner's decision D62). Its module `console` one
+//! more, `SetConsoleCtrlHandler` of `kernel32`, behind `on_termination`: a console's Ctrl-C,
+//! Ctrl-Break and closed window (the administrator's decision D139; slice WS-MC4).
 
 use std::ffi::c_void;
 use std::io;
@@ -14,6 +16,7 @@ use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
+pub(crate) mod console;
 mod system;
 mod timer;
 

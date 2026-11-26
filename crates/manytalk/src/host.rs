@@ -439,6 +439,12 @@ impl NetPool {
         Ok((handle.0, port))
     }
 
+    /// Holds every listener `netListen` binds from now on to `rule`, `None` to none (slice
+    /// WS-RJ3; [`mt_net::ServicePool::admit_listens`]).
+    pub fn admit_listens(&self, sched: &Arc<Scheduler>, rule: Option<mt_net::AdmissionRule>) {
+        self.get(sched).pool().admit_listens(rule);
+    }
+
     fn get(&self, sched: &Arc<Scheduler>) -> &SyncNet {
         self.0.get_or_init(|| {
             let sched = Arc::clone(sched);

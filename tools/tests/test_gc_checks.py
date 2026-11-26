@@ -182,11 +182,12 @@ class SuiteSelectionTests(unittest.TestCase):
         # corpus, and the suite keeps the weak objects' and ephemerons' tests. Since slice WS-K26
         # the sixth, the run-time settings' test, whose allocation depends on the run's settings;
         # its class's other tests stay, the compaction's among them. Since 0.5.0's gate the seventh,
-        # Mcp-Server.McpEndpointTest, whose helpers serve the endpoint by the monotonic clock.
+        # Mcp-Server.McpEndpointTest, whose helpers serve the endpoint by the monotonic clock; since
+        # slice WS-FC2b the eighth, Mcp-Server.McpHttpTest, whose allocations depend on wall time.
         text = (REPO / "scripts" / "release-gate.sh").read_text(encoding="utf-8")
         block = re.search(r"^gc_aligned_excluded=\((.*?)\)$", text, re.MULTILINE | re.DOTALL).group(1)
         excluded = [word for word in shlex.split(block, comments=True) if word != "--exclude"]
-        self.assertEqual(len(excluded), 7, excluded)
+        self.assertEqual(len(excluded), 8, excluded)
         filters = gc_checks.suite_filters(REPO / "corpus", excluded)
         inspector = "Kernel-Tests.InspectorPrimitivesTest>>"
         for kept in ("Kernel-Tests.EphemeronTest>>", "Kernel-Tests.WeakIdentitySetTest>>",
@@ -196,7 +197,7 @@ class SuiteSelectionTests(unittest.TestCase):
             self.assertIn(kept, filters)
         self.assertFalse([f for f in filters if "HttpServerTest" in f or "ToolSessionTest" in f
                           or "testTheCollectorSettingsChangeAtRunTime" in f
-                          or "McpEndpointTest" in f])
+                          or "McpEndpointTest" in f or "McpHttpTest" in f])
 
 
 def finished(name: str, tmp: Path, text: str, status: int = 0, results: list | None = None) -> gc_checks.Run:

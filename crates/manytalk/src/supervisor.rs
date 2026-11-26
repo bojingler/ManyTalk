@@ -75,8 +75,13 @@
 //! tracked for its deadline and, when its child died before its answer was whole, answered by the
 //! parent once the next child serves, or the restarting stopped: a JSON response, or the last event
 //! of its event stream. Standard library alone: no foreign function, the same code on every system.
+//!
+//! Since slice WS-RJ3 the held port forwards only a connection that has sent its request
+//! ([`mt_net::Admission`]; ADR-035 C.5, D.3): the others wait in the acceptor, without a thread
+//! or a hop, under the descriptor limit's bounds, and an accept that finds no descriptor free
+//! closes one of them or waits, never spinning.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitCode, ExitStatus, Stdio};
@@ -101,6 +106,11 @@ pub const LIMITS_ENV: &str = "MANYTALK_SUPERVISOR_LIMITS";
 pub const HEALTH_EVERY: Duration = Duration::from_millis(200);
 /// `evaluate`'s limit when the call names none (E.4: 60 seconds).
 const EVALUATE_DEFAULT: Duration = Duration::from_secs(60);
+
+/// How long a request of the image's to the client holds the deadlines at most (slice WS-MV9,
+/// the review's m2): an approval's question lives ten minutes (`McpApproval lifetimeMillis`) and is
+/// withdrawn then, so one still open a minute later is one nobody will answer or withdraw.
+const SERVER_REQUEST_HOLD: Duration = Duration::from_secs(600 + 60);
 
 /// The watchdog's limits (J.6, J.11: judgements, each default with its reason), set by
 /// [`LIMITS_ENV`] as `name=seconds` pairs separated by commas — `silence`, `slice`, `round`,
@@ -403,8 +413,14 @@ pub(crate) struct ChildLink {
 /// a demultiplexer thread — messages to `feeder` when there is one (an `mcp` child), control lines
 /// to [`ChildControl`] — and the start line waited for.
 pub(crate) fn child_start(feeder: Option<Feeder>) -> Result<ChildLink, String> {
-    if cfg!(unix) && !mt_platform::on_termination(&IGNORED) {
-        errln!("manytalk: the supervised child cannot ignore SIGHUP, SIGINT and SIGTERM");
+    // On Windows too (slice WS-MC4): the child is a process group of its own, so a console's
+    // Ctrl-C does not reach it, but its Ctrl-Break and a closed window do, which would end it
+    // before its parent decided — a crash the parent would restart.
+    if !mt_platform::on_termination(&IGNORED) {
+        errln!(
+            "manytalk: the supervised child cannot ignore {}",
+            crate::output::TERMINATIONS
+        );
     }
     let out = FramedOut::stdout();
     let control = ChildControl::default();
@@ -995,8 +1011,11 @@ pub(crate) struct Tracker {
     requests: Vec<Request>,
     /// The requests a dead child left, answered once a new one is ready.
     held: Vec<Request>,
-    /// The ids, as JSON text, of the server's requests to the client not yet answered.
-    server_requests: BTreeSet<String>,
+    /// The ids, as JSON text, of the server's requests to the client not yet answered — nor
+    /// withdrawn by the image's `notifications/cancelled` (an approval's question that expired or
+    /// was answered elsewhere; slice WS-MV9).
+    /// Each with when it was sent: one older than [`SERVER_REQUEST_HOLD`] holds nothing.
+    server_requests: BTreeMap<String, Instant>,
     /// The client's `initialize` line, and its `notifications/initialized`.
     initialize: Option<Vec<u8>>,
     initialized: Option<Vec<u8>>,
@@ -1121,7 +1140,15 @@ impl Tracker {
                 }
             }
             (Some(_), Some(id)) => {
-                self.server_requests.insert(json::render(id));
+                self.server_requests.insert(json::render(id), now);
+            }
+            (Some("notifications/cancelled"), None) => {
+                // The image withdrew a request of its own (an elicitation whose approval expired,
+                // was answered in the browser page, or whose call or workspace ended; slice
+                // WS-MV9): it waits for the client no longer, so it holds no deadline.
+                if let Some(id) = value.get("params").and_then(|p| p.get("requestId")) {
+                    self.server_requests.remove(&json::render(id));
+                }
             }
             _ => {}
         }
@@ -1131,6 +1158,8 @@ impl Tracker {
     /// Holds or releases the deadlines: held while the child does not serve or a request of the
     /// server's waits for the client, the time held added back when they run again.
     fn hold(&mut self, serving: bool, now: Instant) {
+        self.server_requests
+            .retain(|_, sent| now.saturating_duration_since(*sent) < SERVER_REQUEST_HOLD);
         let held = !serving || !self.server_requests.is_empty();
         match (held, self.held_since) {
             (true, None) => self.held_since = Some(now),
@@ -1205,18 +1234,23 @@ impl Tracker {
         }
     }
 
-    /// Child `generation` is gone: its requests are held for the answer.
-    fn child_gone(&mut self, generation: u64) {
+    /// Child `generation` is gone: its requests are held for the answer. Answers the ids, as JSON
+    /// text, of its requests to the client still open — an approval's question —, which the parent
+    /// withdraws toward the client (slice WS-MV9, the review's m1): nobody else will.
+    fn child_gone(&mut self, generation: u64) -> Vec<String> {
         let (gone, kept): (Vec<Request>, Vec<Request>) = self
             .requests
             .drain(..)
             .partition(|r| r.generation <= generation);
         self.held.extend(gone);
         self.requests = kept;
-        self.server_requests.clear();
+        let open = std::mem::take(&mut self.server_requests)
+            .into_keys()
+            .collect();
         self.swallow.clear();
         self.held_since = None;
         self.probe = None;
+        open
     }
 
     /// The lines a new child is sent first, so that a legacy client's session goes on: its
@@ -1246,6 +1280,28 @@ impl Tracker {
     fn take_held(&mut self) -> Vec<Request> {
         std::mem::take(&mut self.held)
     }
+}
+
+/// The parent's `notifications/cancelled` of a request a dead child sent the client and left open
+/// (`id` its JSON text; slice WS-MV9, the review's m1): the client's dialog for it answers no image
+/// now, and its late answer would reach the new child, whose questions are numbered afresh.
+pub(crate) fn withdrawal_line(id: &str, what: &str) -> Vec<u8> {
+    let id = json::parse(id.as_bytes()).unwrap_or(Value::Null);
+    let message = Value::object([
+        ("jsonrpc", Value::str("2.0")),
+        ("method", Value::str("notifications/cancelled")),
+        (
+            "params",
+            Value::object([
+                ("requestId", id),
+                (
+                    "reason",
+                    Value::str(format!("the image {what}: nothing was written")),
+                ),
+            ]),
+        ),
+    ]);
+    json::render(&message).into_bytes()
 }
 
 /// The answer to `request`, which a dead child left in flight: a tool error for a `tools/call`
@@ -1711,7 +1767,9 @@ impl Parent {
             // A first start that failed (a build error, a project that does not load): no restart,
             // but the calls the client made meanwhile are answered and the reason said (the
             // re-check's n).
-            self.tracker.child_gone(running.generation);
+            for id in self.tracker.child_gone(running.generation) {
+                let _ = client.output.write_line(&withdrawal_line(&id, what));
+            }
             errln!(
                 "manytalk {}: the image {what} before it served; a first start is not restarted (its messages above say why)",
                 self.role.name()
@@ -1727,7 +1785,9 @@ impl Parent {
                 code => code,
             }));
         }
-        self.tracker.child_gone(running.generation);
+        for id in self.tracker.child_gone(running.generation) {
+            let _ = client.output.write_line(&withdrawal_line(&id, what));
+        }
         errln!("manytalk {}: the image {what}", self.role.name());
         if !self.restarts.allow(&self.limits, Instant::now()) {
             errln!(
@@ -1893,6 +1953,7 @@ pub(crate) fn serve_http(
     start: Vec<(String, Value)>,
     build: Option<std::path::PathBuf>,
     token: Option<String>,
+    rule: mt_net::AdmissionRule,
     mut announce: impl FnMut() -> Result<Announced, String>,
 ) -> Result<ExitCode, String> {
     let limits = Limits::from_env();
@@ -1925,9 +1986,10 @@ pub(crate) fn serve_http(
         let proxy = Arc::clone(&proxy);
         let gate = gate.clone();
         let project = parent.project;
+        let admission = Arc::new(mt_net::Admission::new(rule));
         std::thread::Builder::new()
             .name("supervisor-accept".to_string())
-            .spawn(move || accept(&listener, &proxy, &gate, project, limits))
+            .spawn(move || accept(&listener, &admission, &proxy, &gate, project, limits))
             .map_err(|error| format!("cannot accept on the held port: {error}"))?;
     }
     let mut stop: Option<Arc<AtomicBool>> = None;
@@ -2143,7 +2205,9 @@ impl Parent {
         let gone = running.generation;
         proxy.update(|state| {
             state.gone.insert(gone, what.to_string());
-            state.tracker.child_gone(gone);
+            // Over HTTP the questions travel on their calls' streams, which the tracker does not
+            // read: it knows none to withdraw.
+            let _ = state.tracker.child_gone(gone);
             let _ = state.tracker.take_held();
             state.last_accept = None;
         });
@@ -2168,30 +2232,98 @@ impl Parent {
     }
 }
 
-/// The held port's acceptor: each connection handed to a thread of its own.
+/// How often the held port's acceptor tells standard error that no descriptor was free for a
+/// connection, at most (slice WS-RJ3).
+const EXHAUSTED_NOTE: Duration = Duration::from_secs(10);
+
+/// The held port's acceptor (slice WS-RJ3; ADR-035 C.5, D.3): a connection is admitted once it
+/// sent its request ([`mt_net::Admission`]: a whole head, or a line that presents a token), and
+/// only then handed to a thread of its own, which connects to the child; the connections that sent
+/// none wait without a thread or a hop, at most the rule's number at once, each at most its wait,
+/// the oldest closed first. The listener blocks while none waits, so an idle server costs nothing,
+/// and is looked at every [`mt_net::ACCEPT_POLL`] while some do. Before each accept it looks for a
+/// free descriptor ([`mt_net::descriptor_free`]: macOS's accept drops a connection it finds none
+/// for); when there is none, or the accept failed for lack of one, it closes the oldest waiting
+/// connection for it and tries again, or with none to close backs off — up to
+/// [`mt_net::EXHAUSTED_BACKOFF`] —, never spinning or ending, with a line on standard error at most
+/// every [`EXHAUSTED_NOTE`].
 fn accept(
     listener: &std::net::TcpListener,
+    admission: &Arc<mt_net::Admission>,
     proxy: &Arc<Proxy>,
     gate: &Gate,
     project: bool,
     limits: Limits,
 ) {
-    for connection in listener.incoming() {
-        let Ok(client) = connection else {
-            continue;
-        };
+    let mut blocking = None;
+    let mut backoff = Duration::ZERO;
+    let mut noted: Option<Instant> = None;
+    let hand_on = |admitted: mt_net::Admitted| {
         let number = proxy.update(|state| {
             state.connections += 1;
             state.connections
         });
-        if proxy_closed(proxy) {
-            return;
-        }
-        let proxy = Arc::clone(proxy);
+        let (proxy, admission) = (Arc::clone(proxy), Arc::clone(admission));
         let gate = gate.clone();
         let _ = std::thread::Builder::new()
             .name("supervisor-connection".to_string())
-            .spawn(move || forward(client, number, &proxy, &gate, project, limits));
+            .spawn(move || {
+                forward(admitted, number, &proxy, &admission, &gate, project, limits);
+            });
+    };
+    loop {
+        if proxy_closed(proxy) {
+            return;
+        }
+        let idle = admission.waiting() == 0;
+        if blocking != Some(idle) && listener.set_nonblocking(!idle).is_ok() {
+            blocking = Some(idle);
+        }
+        let mut wait = None;
+        let mut exhausted = || {
+            let shed = admission.shed_oldest();
+            if noted.is_none_or(|at| at.elapsed() >= EXHAUSTED_NOTE) {
+                noted = Some(Instant::now());
+                errln!(
+                    "manytalk serve: no file descriptor was free for a connection on the held port ({}); the oldest connection that sent no request is closed and the accept waits",
+                    admission.rule().descriptor_limit().map_or_else(
+                        || "the limit unknown".to_string(),
+                        |limit| format!("the limit is {limit}")
+                    )
+                );
+            }
+            // A descriptor freed: the accept tries again at once; else it waits, longer while
+            // descriptors stay short.
+            if shed {
+                return None;
+            }
+            backoff = (backoff * 2).clamp(mt_net::ACCEPT_POLL, mt_net::EXHAUSTED_BACKOFF);
+            Some(backoff)
+        };
+        if !admission.has_room() {
+            wait = Some(mt_net::ACCEPT_POLL);
+        } else if !mt_net::descriptor_free(listener) {
+            // macOS's accept drops a connection it finds no descriptor for: look first.
+            wait = exhausted();
+        } else {
+            match listener.accept() {
+                Ok((client, peer)) => {
+                    backoff = Duration::ZERO;
+                    if let Some(admitted) = admission.admit(client, peer) {
+                        hand_on(admitted);
+                    }
+                }
+                // Another thread took the descriptor since the look.
+                Err(error) if mt_net::descriptors_exhausted(&error) => wait = exhausted(),
+                Err(_) => wait = Some(mt_net::ACCEPT_POLL),
+            }
+        }
+        while let Some(admitted) = admission.ready() {
+            hand_on(admitted);
+        }
+        if let Some(wait) = wait {
+            std::thread::sleep(wait);
+        }
     }
 }
 
@@ -2201,6 +2333,31 @@ fn proxy_closed(proxy: &Proxy) -> bool {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .closed
+}
+
+/// How many times a connection that sent its request tries again for a descriptor it needs — for
+/// the hop, or a clone of a socket for its second thread —, each time a waiting connection closed
+/// for it ([`with_descriptor`]).
+const DESCRIPTOR_TRIES: u32 = 40;
+
+/// `make`'s socket, and when no descriptor is free, the oldest connection that sent no request
+/// closed for it and `make` tried again, [`DESCRIPTOR_TRIES`] times at most, [`mt_net::ACCEPT_POLL`]
+/// apart (slice WS-RJ3): a connection that sent its request goes before one that did not.
+fn with_descriptor<T>(
+    admission: &mt_net::Admission,
+    mut make: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut tries = 1;
+    loop {
+        match make() {
+            Err(error) if mt_net::descriptors_exhausted(&error) && tries < DESCRIPTOR_TRIES => {
+                tries += 1;
+                admission.shed_oldest();
+                std::thread::sleep(mt_net::ACCEPT_POLL);
+            }
+            made => return made,
+        }
+    }
 }
 
 /// Whether two byte strings are equal, compared in time that does not depend on where they differ.
@@ -2213,10 +2370,17 @@ fn same_secret(a: &[u8], b: &[u8]) -> bool {
 /// that fails is made again while the route holds, so that no genuine connection is dropped under
 /// load (the review's m8): the child closes a connection whose secret it did not read within its
 /// limit, and the backlog may refuse one for a moment.
-fn handshake(route: &Route, proxy: &Proxy) -> Option<std::net::TcpStream> {
+fn handshake(
+    route: &Route,
+    proxy: &Proxy,
+    admission: &mt_net::Admission,
+) -> Option<std::net::TcpStream> {
     let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, route.port));
     while proxy.current(route) {
-        let Ok(mut upstream) = std::net::TcpStream::connect_timeout(&address, HOP_STEP) else {
+        let connected = with_descriptor(admission, || {
+            std::net::TcpStream::connect_timeout(&address, HOP_STEP)
+        });
+        let Ok(mut upstream) = connected else {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
@@ -2459,20 +2623,28 @@ impl Response {
     }
 }
 
-/// One connection on the held port: a child that serves waited for, the hop's handshake made —
-/// nothing forwarded before —, then the bytes copied both ways, a half-close passed on; a `POST
+/// One connection on the held port, admitted once it sent its request (slice WS-RJ3): a child that
+/// serves waited for, the hop's handshake made — nothing forwarded before —, then the bytes the
+/// admission read and the rest copied both ways, a half-close passed on, each descriptor it needs
+/// taken before a waiting connection's ([`with_descriptor`]); a `POST
 /// /mcp` the endpoint would take is tracked for its deadline (one call at a time per workspace)
 /// and, should its child die before its answer was complete, answered by the parent: a JSON
 /// response when nothing of the answer was sent, a last event when an event stream was (J.6).
 fn forward(
-    client: std::net::TcpStream,
+    admitted: mt_net::Admitted,
     number: u64,
     proxy: &Arc<Proxy>,
+    admission: &mt_net::Admission,
     gate: &Gate,
     project: bool,
     limits: Limits,
 ) {
     use std::net::Shutdown;
+    let mt_net::Admitted {
+        stream: client,
+        prefix,
+        ..
+    } = admitted;
     let key = format!("connection {number}");
     let opened = Instant::now();
     let (route, mut upstream) = loop {
@@ -2491,7 +2663,7 @@ fn forward(
         proxy.update(|state| {
             state.waiting.entry(number).or_insert(opened);
         });
-        if let Some(upstream) = handshake(&route, proxy) {
+        if let Some(upstream) = handshake(&route, proxy, admission) {
             break (route, upstream);
         }
         if opened.elapsed() > ROUTE_WAIT {
@@ -2506,8 +2678,10 @@ fn forward(
     let _ = client.set_nodelay(true);
     let _ = upstream.set_nodelay(true);
     let capture = Arc::new(Mutex::new(Capture::default()));
-    let (Ok(mut from_client), Ok(mut to_upstream)) = (client.try_clone(), upstream.try_clone())
-    else {
+    let (Ok(mut from_client), Ok(to_upstream)) = (
+        with_descriptor(admission, || client.try_clone()),
+        with_descriptor(admission, || upstream.try_clone()),
+    ) else {
         return;
     };
     let inbound = {
@@ -2517,38 +2691,40 @@ fn forward(
         std::thread::spawn(move || {
             let mut buffer = vec![0u8; 64 << 10];
             let mut tracked = false;
-            loop {
+            // One chunk of the client's: captured, tracked once its request is whole, passed on.
+            let mut pass = |chunk: &[u8]| {
+                let request = {
+                    let mut capture = captured.lock().unwrap_or_else(PoisonError::into_inner);
+                    capture.take(chunk);
+                    if tracked {
+                        None
+                    } else {
+                        capture.request(&gate).and_then(|body| {
+                            Request::of(body, generation, &limits, Duration::from_secs(240))
+                        })
+                    }
+                };
+                if let Some(mut request) = request {
+                    tracked = true;
+                    request.key = key.clone();
+                    proxy.update(|state| state.tracker.add(request, Instant::now()));
+                }
+                (&to_upstream).write_all(chunk).is_ok()
+            };
+            // What the admission read while the connection waited for its request comes first
+            // (slice WS-RJ3).
+            let mut open = prefix.is_empty() || pass(&prefix);
+            while open {
                 match from_client.read(&mut buffer) {
                     Ok(0) => {
                         let _ = to_upstream.shutdown(Shutdown::Write);
-                        break;
+                        open = false;
                     }
-                    Ok(n) => {
-                        let request = {
-                            let mut capture =
-                                captured.lock().unwrap_or_else(PoisonError::into_inner);
-                            capture.take(&buffer[..n]);
-                            if tracked {
-                                None
-                            } else {
-                                capture.request(&gate).and_then(|body| {
-                                    Request::of(body, generation, &limits, Duration::from_secs(240))
-                                })
-                            }
-                        };
-                        if let Some(mut request) = request {
-                            tracked = true;
-                            request.key = key.clone();
-                            proxy.update(|state| state.tracker.add(request, Instant::now()));
-                        }
-                        if to_upstream.write_all(&buffer[..n]).is_err() {
-                            break;
-                        }
-                    }
+                    Ok(n) => open = pass(&buffer[..n]),
                     Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                     Err(_) => {
                         let _ = to_upstream.shutdown(Shutdown::Both);
-                        break;
+                        open = false;
                     }
                 }
             }
@@ -2781,6 +2957,100 @@ mod tests {
             &line(r#"{"jsonrpc":"2.0","id":"manytalk-supervisor-initialize-2","result":{}}"#),
             t1
         ));
+    }
+
+    /// Slice WS-MV9: an elicitation the client never answers holds the deadlines only until the
+    /// image withdraws it — its approval expired and its call answered `approvalTimedOut` —; before,
+    /// its id stayed among the server's requests and every later deadline was held for the
+    /// child's life, so that a hung image was never asked.
+    #[test]
+    fn an_elicitation_the_image_withdraws_holds_the_deadlines_no_longer() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"save_method","arguments":{"workspace":"w1","source":"x"}}}"#), 1, t0);
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-1","method":"elicitation/create","params":{}}"#),
+            t0
+        ));
+        tracker.hold(true, t0);
+        let expiry = t0 + Duration::from_secs(600);
+        assert_eq!(tracker.overdue(expiry), None);
+        // Ten minutes on: the image cancels its request and answers the call.
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"manytalk-approval-1","reason":"the approval expired"}}"#),
+            expiry
+        ));
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":3,"result":{"isError":true}}"#),
+            expiry
+        ));
+        tracker.hold(true, expiry);
+        // A later browsing call is watched again.
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#),
+            1,
+            expiry,
+        );
+        assert!(
+            tracker
+                .overdue(expiry + limits.call + Duration::from_secs(1))
+                .is_some_and(|why| why.contains("tools/list"))
+        );
+    }
+
+    /// Slice WS-MV9, the review's m2: a request of the image's that nobody answers or withdraws
+    /// holds the deadlines no longer than the approval's lifetime and a minute; and m1: the
+    /// questions a dead child left open are answered for the parent to withdraw.
+    #[test]
+    fn an_open_question_holds_the_deadlines_for_a_bounded_time_and_a_dead_childs_are_withdrawn() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#),
+            1,
+            t0,
+        );
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-1","method":"elicitation/create","params":{}}"#),
+            t0
+        ));
+        tracker.hold(true, t0);
+        let late = t0 + SERVER_REQUEST_HOLD - Duration::from_secs(1);
+        tracker.hold(true, late);
+        assert_eq!(tracker.overdue(late), None);
+        let past = t0 + SERVER_REQUEST_HOLD + Duration::from_secs(1);
+        tracker.hold(true, past);
+        assert!(
+            tracker
+                .overdue(past + limits.call + Duration::from_secs(1))
+                .is_some_and(|why| why.contains("tools/list"))
+        );
+        // A dead child's open question: answered once, withdrawn by the parent's line.
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-2","method":"elicitation/create","params":{}}"#),
+            past
+        ));
+        assert_eq!(
+            tracker.child_gone(1),
+            vec![r#""manytalk-approval-ab-2""#.to_string()]
+        );
+        assert!(tracker.child_gone(1).is_empty());
+        let text =
+            String::from_utf8(withdrawal_line(r#""manytalk-approval-ab-2""#, "crashed")).unwrap();
+        let value = json::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            value.get("method").and_then(Value::as_str),
+            Some("notifications/cancelled")
+        );
+        assert_eq!(
+            value
+                .get("params")
+                .and_then(|p| p.get("requestId"))
+                .and_then(Value::as_str),
+            Some("manytalk-approval-ab-2")
+        );
     }
 
     /// The review's M2: a cancelled request leaves the tracker — no deadline, no answer at a crash.

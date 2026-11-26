@@ -173,9 +173,8 @@ pub fn code_change_permitted(
     process: &Process,
     call: &PrimCall,
 ) -> bool {
-    use mt_bytecode::layout::{block, method};
+    use mt_bytecode::layout::method;
     use mt_core::layout::class_object;
-    use mt_process::FrameKind;
     // Read the kernel's classes before anything this primitive could change rebinds a name.
     let kernel = interp.code_modifying_indices(heap);
     if interp.load_step() {
@@ -192,32 +191,45 @@ pub fn code_change_permitted(
     if !private {
         return true;
     }
-    let Some(frame) = process.frames.last() else {
+    let Some(class) = caller_instance_class(interp, heap, process) else {
         return false;
     };
+    crate::runtime::rt_int(heap, class, class_object::CLASS_INDEX)
+        .is_ok_and(|index| kernel.contains(&index))
+}
+
+/// The class whose method sends the running primitive's method — the sender's frame, a block's
+/// home method's class, its instance side for a metaclass — or `None` when the frame names none
+/// (the shared reading of [`code_change_permitted`] and, since slice WS-MV6, of the spawn's
+/// caller check, `actors::prim_spawn`).
+pub fn caller_instance_class(interp: &Interpreter, heap: &Heap, process: &Process) -> Option<Oop> {
+    use mt_bytecode::layout::{block, method};
+    use mt_core::layout::class_object;
+    use mt_process::FrameKind;
+    let frame = process.frames.last()?;
     let code = frame.code;
     if !code.is_reference() || !heap.format(code).holds_oops() {
-        return false;
+        return None;
     }
     let home = if frame.kind == FrameKind::Block {
         if heap.len(code) <= block::HOME_METHOD {
-            return false;
+            return None;
         }
         heap.slot(code, block::HOME_METHOD)
     } else {
         code
     };
     if !home.is_reference() || !heap.format(home).holds_oops() || heap.len(home) <= method::CLASS {
-        return false;
+        return None;
     }
     let mut class = heap.slot(home, method::CLASS);
     if !class.is_reference()
         || !heap.format(class).holds_oops()
         || heap.len(class) < class_object::SLOT_COUNT
     {
-        return false;
+        return None;
     }
-    // A metaclass names no class: its instance side's index is the class's.
+    // A metaclass names no class: its instance side is the class.
     let name = heap.slot(class, class_object::NAME);
     if name.is_null() || name == interp.nil {
         class = heap.slot(class, class_object::THIS_CLASS);
@@ -225,11 +237,10 @@ pub fn code_change_permitted(
             || !heap.format(class).holds_oops()
             || heap.len(class) < class_object::SLOT_COUNT
         {
-            return false;
+            return None;
         }
     }
-    crate::runtime::rt_int(heap, class, class_object::CLASS_INDEX)
-        .is_ok_and(|index| kernel.contains(&index))
+    Some(class)
 }
 
 /// A primitive implementation. `Err` is fatal to the process.
@@ -1342,6 +1353,24 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::methods_holding_bindings_named,
     ),
+    // Slice WS-K44 (ADR-021 C.6; ADR-035's notes of the slice): the rest of a class's state read,
+    // and its code changed, without a message to it — two generic rows shared by Behavior's
+    // class-side readers and private writers, each running the instance-side row the declaring
+    // method's selector names on the class (`objects::READ_OF`, `objects::MODIFY_OF`), so that a
+    // class-side override of `superclass`, `methodDictionary`, `addSelector:withMethod:` and kin
+    // misleads no tool. Last, as the five above.
+    // A managed read, as `behaviorSubclasses`, `behaviorMethodDictionary` and `behaviorMethodAt`,
+    // three of its rows, are (the review's n3): the broadest of its rows' categories.
+    entry(
+        "behaviorReadOf",
+        E::ManagedReadWrite,
+        objects::behavior_read_of,
+    ),
+    entry(
+        "behaviorModifyOf",
+        E::ReflectiveModification,
+        objects::behavior_modify_of,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1786,7 +1815,9 @@ mod tests {
         // `netClaim`, and its `objectClassOf`, an object's class read without a message to it;
         // slice WS-K43's `behaviorNameOf`, `behaviorPackageOf`, `behaviorCategoryOf` and
         // `behaviorCommentOf`, a class's own state read without a message to it, and
-        // `methodsHoldingBindingsNamed`, the code that holds a name's bindings.
+        // `methodsHoldingBindingsNamed`, the code that holds a name's bindings; slice WS-K44's
+        // `behaviorReadOf` and `behaviorModifyOf`, the rest of a class's state read and its code
+        // changed without a message to it.
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
@@ -1795,7 +1826,7 @@ mod tests {
         // `methodCleanBlockAtCopying`; slice tessera-hood-sha384's one of the digest (ADR-T01 F
         // row H6), `sha384Digest`.
         const MAIN_ROWS: usize =
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5;
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const CLEAN_BLOCK_ROWS: usize = 3;

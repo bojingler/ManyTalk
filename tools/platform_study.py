@@ -971,8 +971,8 @@ def frozen_study(facts: machine.Facts, base: list[Build]) -> Study:
     base pair (``--build base=COMMIT``, the commit's default build) at L0 and L1, each at both
     settings of ``MANYTALK_GC_FROZEN_CODE`` — ``off`` the heap's semispaces alone, ``on`` the
     region formed at the load —: four configurations alternating run by run, A.1's guard rows at
-    three rounds, as ``lever-zones`` reads them (WS-Z3r). The release machine alone: the region is
-    compiled off on Windows until slice WS-FC2. Until slice WS-FC1 the second pair was a build of
+    three rounds, as ``lever-zones`` reads them (WS-Z3r). Windows too since slice WS-FC2 (the
+    region compiled off there before it). Until slice WS-FC1 the second pair was a build of
     its own with the prototype's feature ``frozen``."""
     configs = (Config("off-L0", 0, env=FROZEN_OFF), Config("off-L1", 1, env=FROZEN_OFF),
                Config("on-L0", 0, env=FROZEN_ON), Config("on-L1", 1, env=FROZEN_ON))

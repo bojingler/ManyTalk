@@ -4,8 +4,10 @@
 # the gate of the platform levers' release, 0.2.1 (ADR-026 D (a), D62), of the levers' follow-ups'
 # release, 0.2.2 (ADR-027 E (a), D69), extended by slice WS-D9.3, of M9's release, 0.3.0 (ADR-028
 # N.4, P.1, D76), extended by slice WS-H6.2, of the collector's release, 0.4.0 (ADR-032 G.4, H;
-# the administrator's decision D94, question 11), and of the sliding compaction's release, 0.5.0
-# (ADR-034 E.4, F.3; slices WS-RC1 and WS-RCH) —, derived from scripts/stage6-gate.sh:
+# the administrator's decision D94, question 11), of the sliding compaction's release, 0.5.0
+# (ADR-034 E.4, F.3; slices WS-RC1 and WS-RCH), and of stage C's release, 0.6.0 (ADR-033 G.8, H.3;
+# the administrator's decisions D136 and D148; slices WS-FC4 and WS-FCH) —, derived from
+# scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
 #                           [--test-threads N]
@@ -85,7 +87,8 @@
 #      the tests whose allocation depends on time or settings) and the fixpoint; tools/gc_checks.py
 #      determinism, C.3's test over the interleaving rows' reference seeds 1..300 at one thread
 #      twice, at the cores less one and under the count-up, under the heap rule (with
-#      MANYTALK_GC_STRESS=1000) and under --heap-fixed 16M; and an oversubscription soak, the
+#      MANYTALK_GC_STRESS=1000) and under a fixed heap 3 MiB above the image (--heap-fixed, 20M
+#      for 0.6.0's; 16M until slice WS-FC2b); and an oversubscription soak, the
 #      stage-6 soak's selection under the parallel executor and GC stress at twice the logical
 #      processors' copy threads over seeds 1..min(N, 100). Every copy count of 1d has its copy
 #      threads with the heap (MANYTALK_GC_EAGER=1). The model check of the copy (copy_model.rs)
@@ -93,7 +96,7 @@
 #      slice WS-RC1 (ADR-034 E.4) also the sliding compaction's, every collection compacting
 #      (--gc-compact always): GC stress under both executors; tools/gc_checks.py aligned against
 #      the same oracle's copy over the suite and the fixpoint; determinism under the heap rule
-#      and under --heap-fixed 16M, each seed also copied at one thread (the same collection
+#      and under that fixed heap, each seed also copied at one thread (the same collection
 #      points, A.8), and under both Level 0 forms over Conformance-LevelZero, whose compactions
 #      take the cores less one (question 7); compact_model.rs runs in step 7's cargo test. Since
 #      slice WS-FC4 (ADR-033 G.8, H.3) the frozen code region's: every aligned comparison and every
@@ -132,15 +135,16 @@
 #      machine under the measuring lock;
 #   6. the clean-machine quickstart (G.5 as amended): scripts/quickstart-check.sh — README.md's
 #      Quickstart block in a fresh clone at HEAD, the developer's CARGO_HOME read-only and
-#      offline, a fresh target/, 600 s for the build and 60 s for every other line, the serve
+#      offline, a fresh target/, 600 s for the build, 300 s for each of the two test lines (since
+#      WS-K44b: the suite is some 140 s on Windows) and 60 s for every other line, the serve
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, cli_doc_check.py, web/embed.py --check, the tools' tests);
-#   8. the version: the release's version, 0.5.0 — the sliding compaction's release (ADR-034 F.3,
-#      the administrator's word of 2026-11-20) —, is the workspace version of Cargo.toml, manytalk
-#      --version prints it with the three format versions, and CHANGELOG.md has its
-#      "## [0.5.0]" heading — failing until the round sets the version and cuts the section
-#      (ADR-021 G.6; ADR-034 F.3), as J.1 intends;
+#   8. the version: the release's version, 0.6.0 — stage C's release, the frozen code region
+#      (ADR-033 H.3, the administrator's decisions D136 and D148; 0.5.0 before it, ADR-034 F.3) —,
+#      is the workspace version of Cargo.toml, manytalk --version prints it with the three format
+#      versions, and CHANGELOG.md has its "## [0.6.0]" heading — failing until the round sets the
+#      version and cuts the section (ADR-021 G.6; ADR-033 H.3), as J.1 intends;
 #   9. the archive (G.1): scripts/package.sh --out DIR/package --no-build — the archive of step 0's
 #      binary, its SHA-256 beside it, and its smoke test inside the script (unpacked, ./manytalk
 #      --version, ./manytalk run --eval '3 + 4' with the image found next to the executable,
@@ -248,15 +252,29 @@ if [[ -n $windows ]]; then
     if command -v cygpath > /dev/null 2>&1; then out_abs=$(cygpath -m "$out_abs"); fi
 fi
 image=$out_abs/kernel.mtimage
+# C.3's determinism test under a fixed heap (step 1d; slice WS-FC2b): the image's bytes rounded up
+# to a MiB and 3 MiB above, so that every run collects whatever the corpus's size — the heap lands
+# 3 to 4 MiB above the image's bytes, one or two collections a seed of the interleaving rows (two
+# at 20M on 0.6.0's kernel image of 17 509 344 bytes, as 16M gave on 0.5.0's; one at 21M and
+# 22M). A constant falls behind the corpus (16M is below 0.6.0's image, every run refused at its
+# load) or, larger, lets no collection fall (24M and 32M: none in seeds 1..10, which
+# tools/gc_checks.py refuses as an empty comparison). Read when step 1d runs, after step 0 built
+# the image. Where the image cannot be read the size falls back, silently, to a 17 MiB image's,
+# 20M: a dry run, which builds nothing, always lists that fallback.
+gc_fixed_heap() {
+    local bytes
+    if [[ -f $image ]]; then bytes=$(wc -c < "$image"); else bytes=$((17 * 1048576)); fi
+    echo "$(( (bytes + 1048575) / 1048576 + 3 ))M"
+}
 release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
 oracle_release=./target/oracle/release/manytalk
 # The verifying binary (slice WS-FC4): scripts/check.sh's, in its target directory.
 verify_release=./target/barrier-verify/release/manytalk
-# The release this gate admits: the sliding compaction's release, 0.5.0 (ADR-034 F.3; ADR-026 Found
-# 7; the administrator's word of 2026-11-20); step 8 expects it of Cargo.toml, the binary and the
+# The release this gate admits: stage C's release, 0.6.0 (ADR-033 H.3; ADR-026 Found 7; the
+# administrator's decisions D136 and D148); step 8 expects it of Cargo.toml, the binary and the
 # CHANGELOG.
-release_version=0.5.0
+release_version=0.6.0
 
 # Step 1d's selections (ADR-032 G.4). The determinism test's: the stage gates' interleaving rows,
 # scripts/stage6-gate.sh's interleaving_filters verbatim (C.3's test of slices WS-R1P.1, WS-R1P.3
@@ -301,13 +319,19 @@ gc_soak_filters=(
 # oracle at that test's first collection, in both forms. Since 0.5.0's release gate also the class
 # Mcp-Server.McpEndpointTest (slice WS-MC1a), whose helpers serve the endpoint slice by slice,
 # parking a millisecond after an idle slice and looping on the monotonic clock: with it the
-# oracle's two runs parted at collection 991 of 1 172 and agreed again after 1 104.
+# oracle's two runs parted at collection 991 of 1 172 and agreed again after 1 104. Since slice
+# WS-FC2b (0.6.0's gate on Windows, gc-aligned-suite at 127 copy threads, from collection 1159)
+# also the class Mcp-Server.McpHttpTest, whose allocations depend on wall time:
+# testALegacyCancelEndsItsExchangeWithoutAWord polls serveSlice with a 10 ms sleep (proved), and
+# testALegacySessionAnswersTheEndpointsElicitationByAPost, placed there by the collection counts
+# (not proved); without the class every run agreed over every collection on the release machine
+# (the oracle, 1 and 15 threads, the region on and off).
 gc_aligned_excluded=(
     --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
     --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
     --exclude 'Kernel-Tests.BorrowTest>>testTenThousandRangeRegistrationsAreQuick'
     --exclude Web-Server.HttpServerTest --exclude Web-Tools.ToolSessionTest
-    --exclude Mcp-Server.McpEndpointTest
+    --exclude Mcp-Server.McpEndpointTest --exclude Mcp-Server.McpHttpTest
     --exclude 'Kernel-Tests.InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange'
 )
 # The oversubscription soak's seeds: the stage gates' N up to 100 (a rehearsal's N below it).
@@ -382,7 +406,9 @@ record() {
             rank=$((rank + 1))
         done
         local at=${step_started_at:-$(( $(date +%s) - $4 ))}
-        printf '%s\n' "$line" > "$summary_dir/$(printf '%02d-%016.3f' "$rank" "$at")-$2"
+        # LC_ALL=C: %f reads "$at" (a dot decimal) as a number under any locale; a locale whose
+        # decimal separator is a comma, as Windows' German one, printed "invalid number" here.
+        printf '%s\n' "$line" > "$summary_dir/$(LC_ALL=C printf '%02d-%016.3f' "$rank" "$at")-$2"
         if [[ $3 == FAILED* ]]; then
             : > "$summary_dir/FAILED"
         fi
@@ -476,9 +502,9 @@ version_sh='
 release=$1; expected=$2
 workspace=$(awk -F"\"" "/^version = /{ print \$2; exit }" Cargo.toml)
 if [[ $workspace == "$expected" ]]; then
-    echo "workspace version $workspace in Cargo.toml is the release version (ADR-034 F.3)"
+    echo "workspace version $workspace in Cargo.toml is the release version (ADR-033 H.3)"
 else
-    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-034 F.3)" >&2
+    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-033 H.3)" >&2
     exit 1
 fi
 line=$("$release" --version) || exit 1
@@ -493,7 +519,7 @@ fi
 if grep -q "^## \[$expected\]" CHANGELOG.md; then
     echo "CHANGELOG.md has ## [$expected]"
 else
-    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-034 F.3)" >&2
+    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-033 H.3)" >&2
     exit 1
 fi
 '
@@ -600,7 +626,7 @@ if [[ -n $build ]]; then
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
 
-# 8. The release's version: Cargo.toml's, the version line's and the CHANGELOG heading's (F.3).
+# 8. The release's version: Cargo.toml's, the version line's and the CHANGELOG heading's (H.3).
 run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
 
 # 3. The statement under both executors, each without the flag and with either form (ADR-022 A.3,
@@ -715,7 +741,10 @@ lane_gc() {
             --manytalk "$oracle_release" --image "$image" --out "$gc_out/aligned$tail" --counts "$gc_counts" \
             --program fixpoint --gc-frozen-code "$frozen"
     done
-    # C.3's determinism test under the heap rule and under a fixed heap.
+    # C.3's determinism test under the heap rule and under a fixed heap (its size the image's and
+    # 3 MiB, `gc_fixed_heap`).
+    local gc_fixed
+    gc_fixed=$(gc_fixed_heap)
     for frozen in on off; do
         tail=${frozen/#on/}; tail=${tail:+-$tail}
         run_step 1d "gc-determinism-rule$tail" 1800 python3 -B tools/gc_checks.py determinism \
@@ -724,8 +753,8 @@ lane_gc() {
             -- "${gc_interleaving_filters[@]}"
         run_step 1d "gc-determinism-fixed$tail" 1800 python3 -B tools/gc_checks.py determinism \
             --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-fixed$tail" \
-            --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed 16M --gc-frozen-code "$frozen" \
-            -- "${gc_interleaving_filters[@]}"
+            --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed "$gc_fixed" \
+            --gc-frozen-code "$frozen" -- "${gc_interleaving_filters[@]}"
     done
     # ADR-034 E.4 (slice WS-RC1): the sliding compaction's checks, every collection compacting
     # (--gc-compact always): GC stress under both executors, the aligned comparison against the
@@ -752,7 +781,8 @@ lane_gc() {
             --gc-frozen-code "$frozen" -- "${gc_interleaving_filters[@]}"
         run_step 1d "gc-determinism-fixed-compact$tail" 1800 python3 -B tools/gc_checks.py determinism \
             --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-fixed-compact$tail" \
-            --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed 16M --gc-compact always \
+            --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed "$gc_fixed" \
+            --gc-compact always \
             --gc-frozen-code "$frozen" -- "${gc_interleaving_filters[@]}"
         for form in restricted broad; do
             run_step 1d "gc-determinism-$form-compact$tail" 1800 python3 -B tools/gc_checks.py determinism \

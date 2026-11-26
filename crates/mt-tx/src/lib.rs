@@ -290,7 +290,12 @@ mod tests {
         // init turn (forbidden). Slice WS-K43 (ADR-021 C.5, C.6): `behaviorNameOf`,
         // `behaviorPackageOf`, `behaviorCategoryOf` and `behaviorCommentOf`, a class's own state
         // read without a send, and `methodsHoldingBindingsNamed`, the code holding a name's
-        // bindings (transactional).
+        // bindings (transactional). Slice WS-K44: `behaviorReadOf`, the rest of a class's state
+        // read without a send (transactional), and `behaviorModifyOf`, its code changed without
+        // one (forbidden).
+        // Slice WS-MV6 (ADR-017's amendment "an actor's protocol"):
+        // `actorMessageSelector`, the turn's selector read before its method runs (transactional,
+        // as an immutable read; a turn never begins inside an attempt).
         // On the branch TESSERA, slice tessera-hood-tx-float (ADR-T01 F rows H2, H9):
         // `transactionWrittenObjects`, process state, and `floatIeeeBytes` and
         // `floatFromIeeeBytes`, pure — all three transactional —, the two of H9 in the kernel
@@ -303,7 +308,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 295);
+        assert_eq!(entries.len(), 298);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -312,8 +317,8 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 42),
-                ("forbidden", 87),
-                ("transactional", 166),
+                ("forbidden", 88),
+                ("transactional", 168),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

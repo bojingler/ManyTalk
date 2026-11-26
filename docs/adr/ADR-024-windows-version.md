@@ -472,6 +472,30 @@ bump pointer only); a pause within it gives nothing back. A carve's 16 MiB step 
 carve's limit (`Reservation::carve`), so a mutator's never commits past the threshold. Under
 `--zeroed-semispaces` each semispace is half the ceiling, its commit the ceiling's (ADR-027 B.2
 as amended). A fixed heap has no ceiling and is unchanged.
+*Amended 2026-11-25 (ADR-033 stage C, H.3, H.9; the administrator's decisions D124, D125, D126 and
+D136; slice WS-FC2):* **the frozen code region on this arm.** Windows formed no region until this
+slice (`not(windows)` compiled it out); now a load at `--gc-frozen-code on` forms it as on macOS
+and Linux, at `base + 2·SPACE_STRIDE`, `locate` masking four spaces and the count-up's scratch heap
+four strides up. Its words are a reservation of their own (`Space::region`), not the loader's plain
+allocation, which the process heap would commit whole: `frozen::region::reservation_words` of
+address space — four times the load's selected words, at least 64 MiB (WS-FC3's bound, H.9) —
+**committed up to the load's words alone** (about 16 MiB on the kernel image of the slice's tree), the carve's 16 MiB
+step stopped at its limit, the region's top. **A re-form commits what its fold adds** before it
+writes it (`Space::commit_region`, the reservation's commit up to the slid top and the words
+folded); a commit the system refuses folds nothing, every selected object counted as cut and left
+in the semispace behind outward slots, so that a fold never fails a re-form (H.9); the pages above
+a re-form's new top are given back (`Space::give_back`, the decommit). **The heap's commit charge
+counts the region's committed words once** (D124, D125), beside the side tables' and never cut
+(ADR-034 C.6 as amended): a ceiling holds the semispaces, the side tables and the region together,
+as the heap rule's floor and B.2's test count the region's words once (ADR-033 G.2). Under
+`--zeroed-semispaces` the semispaces stay half the ceiling each and the region's words, committed
+as it fills, lie above the ceiling's commit, as D126's side tables do (`docs/cli.md`). The region's
+code reads its own and the semispace's words inside a stop through the committed prefix
+(`Space::load`, `store`, `index` and `shape_at` compile on the arm since this slice, an acquire
+load an access); the mutator's operations index a view's borrow as before (ADR-027 B.1 (ii)), and
+`SharedHeap`'s four spaces of 56 bytes put `active` at 224, within ADR-032 A.1's bound — the
+measuring build `placement` on the arm, four spaces of 64 bytes, is the one build that bound's
+assertion lets off.
 
 **B.7 Line endings** (item 16). A new `.gitattributes`, `* text=auto eol=lf`: every text file is
 checked out with LF on every platform, whatever `core.autocrlf` says. A CRLF checkout breaks more
@@ -2427,7 +2451,7 @@ the integrator): "(a) Keep 63 (Recommended)", and for the workers past one proce
   3b, `docs/cli.md`, `docs/development.md`, `docs/architecture.md`, the CHANGELOG and the roadmap's
   row say so. The Windows tests of this build wait for a window on the administrator's machine.
 
-## Amendment (ADR-033 slice WS-FC3: the frozen region's reservation, 2026-11-24)
+## Amendment (ADR-033 slice WS-FC3: the frozen region's reservation, 2026-11-24; built by WS-FC2)
 
 ADR-033 H.9 reserves the frozen code region beyond its load's words, so that a re-form's fold-in
 can grow it (the administrator's decision D136). On macOS and Linux slice WS-FC3 maps four times
@@ -2435,4 +2459,5 @@ the load's selected words, at least 64 MiB, of address space (`frozen::region::r
 whose pages a re-form touches as it fills them and gives back above the region's new top. B.6's
 arm on Windows — the reservation committed as the load fills it and as each re-form adds to it,
 counted once in the commit charge (D124, D125) — is slice WS-FC2's, which adapts to this bound
-(ADR-033 H.4: whichever merges second).
+(ADR-033 H.4: whichever merges second). *Built by slice WS-FC2 (2026-11-25; B.6's amendment of
+that date, ADR-033's notes of the slice)* on WS-FC3's bound, unchanged.

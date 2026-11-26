@@ -167,7 +167,10 @@
 //!   well. Since slice WS-Z5r (ADR-033 stage C, D133) the base takes `+always` (the
 //!   re-form's upper bound, `base-ref+always`), and G10's sample reads the collection it requests
 //!   after its loop from `RuntimeDiagnostics collections` (`req_collections`, `req_pause_us` on its
-//!   `rawg10:` lines: D.1's pause number from the timed binary, as WS-Z3r's).
+//!   `rawg10:` lines: D.1's pause number from the timed binary, as WS-Z3r's). Since slice WS-P12.2
+//!   (ADR-033 stage C, H.3) a key of the build takes `:on` or `:off` last (`par:off`,
+//!   `par-16+never:on`), run under `--gc-frozen-code` whatever the build's default (the base, 0.5.0,
+//!   has no such option).
 //! - `prelude` (slice WS-P9.1; ADR-032 G.2, D.4, D96, D97, question 5): over `--starts N` starts,
 //!   the session's count-up as `RuntimeDiagnostics copyThreads` reports it (its time, knee, V₀,
 //!   why it ended, its steps and a collection's threads), `run --eval nil` with the count-up and
@@ -5651,6 +5654,10 @@ struct G1Cond {
     /// peak live words (`--peaks`), rounded up to a KiB; `None` the default ceiling. A run under it
     /// may end out of memory or refused, which the lines record instead of failing the bench.
     factor: Option<f64>,
+    /// `--gc-frozen-code on` or `off` (ADR-033 stage C, H.3; slice WS-P12.2): a key's `:on` or
+    /// `:off`, passed explicitly so that a build whose default is either setting reads both; `None`
+    /// the build's default. The base, 0.5.0, has no such option.
+    frozen: Option<&'static str>,
 }
 
 impl G1Cond {
@@ -5679,6 +5686,9 @@ impl G1Cond {
         }
         if let Some(c) = self.compact {
             f.extend(["--gc-compact".to_string(), c.to_string()]);
+        }
+        if let Some(z) = self.frozen {
+            f.extend(["--gc-frozen-code".to_string(), z.to_string()]);
         }
         if let (Some(factor), Some(peak)) = (self.factor, peak_words) {
             f.extend([
@@ -5714,8 +5724,26 @@ impl G1Cond {
 /// `parw<w>-<n>` (the same at w workers: B.3's and B.4's reading, where w = n seats every stopped
 /// worker and leaves none waiting beside the copy); `held` and `held-<n>` (`par` and `par-<n>`
 /// held at WS-P8.5's heap); `base-ref`, `base-par` and `base-held` (the base's binary). A count
-/// may be `cap` ([`g1_count`]), the key naming the number. `None` for a key it does not know.
+/// may be `cap` ([`g1_count`]), the key naming the number. Since slice WS-P12.2 any key of the build
+/// takes `:on` or `:off` last, `--gc-frozen-code`'s setting. `None` for a key it does not know.
 fn g1_condition(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
+    // Slice WS-P12.2 (ADR-033 stage C, H.3): `KEY:on` and `KEY:off` run KEY under
+    // `--gc-frozen-code on` and `off`, on the build alone (the base, 0.5.0, has no such option).
+    if let Some((inner, z)) = key.rsplit_once(':') {
+        let frozen = match z {
+            "on" => "on",
+            "off" => "off",
+            _ => panic!("--conds: {key:?}: `:` takes on or off"),
+        };
+        let mut cond = g1_condition(inner, workers, cap)?;
+        assert!(
+            cond.build == 0,
+            "--conds: {key:?}: the base has no `--gc-frozen-code`"
+        );
+        cond.key = leak(key.to_string());
+        cond.frozen = Some(frozen);
+        return Some(cond);
+    }
     // Slice WS-P10.1 (ADR-034 E.1): `KEY+SETTING` runs under `--gc-compact SETTING`, `KEY@F` under
     // a ceiling of F times the sample's peak live words, and `base-KEY` reads any key of the build
     // on the base (`base-ref-1`, `base-par-1`; the base's `--gc-threads`, 0.4.0's), the three
@@ -5788,6 +5816,7 @@ fn g1_condition_plain(key: &str, workers: u32, cap: u32) -> Option<G1Cond> {
         knobs: None,
         compact: None,
         factor: None,
+        frozen: None,
     };
     // `<head>` or `<head>-<n>`: the head and the copy threads, `None` the count-up.
     let (head, threads) = match key.split_once('-') {

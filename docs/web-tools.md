@@ -451,8 +451,15 @@ session is one writer, which overwrites its own code unasked — offers a third 
 and don't ask again for this session**: the write is applied, and the session replaces other
 writers' versions without asking while it has a workspace open in the image — never the image's
 own code, never past the notices' gate. **Standing grants**, under the approvals, lists every grant
-in force — the session's id, who gave it — with **Revoke**, which ends it; a grant ends too with the
-session's last workspace and with a restart of the image. Every tab of the page is one writer, the
+in force — its writer, who gave it — with **Revoke**, which ends it; a grant ends too with its
+writer's last workspace and with a restart of the image. Since slice WS-MV8 (the administrator's
+decision D146), where the image was given one writer name for all of one's Claude Code sessions
+(`manytalk mcp --writer`, the plugin's `writer` option, `ClaudeMCP` by default), every session's
+workspaces are that one writer, **Claude Code ClaudeMCP**: the third choice reads **Replace, and
+don't ask again for Claude Code ClaudeMCP**, the grant holds for every session under the name, its
+line names that writer (`grants`' `writer`, beside the granting session's `client`), and it ends
+with the name's last open workspace; without a name (`--writer session`) the writer is the session,
+`Claude Code session <id>`, as above. Every tab of the page is one writer, the
 browser: Claude's dialog names it so; between tabs the compare view still opens when another tab's
 change lands under unsaved text, as a workspace's stale base is still refused.
 
@@ -1595,7 +1602,8 @@ a `var` cell without a snapshot or `self` of an identity class —, worded as `e
 its own, `line 1:13: the block of #future captures self; …`; only a source with a block literal is
 analysed, over the boundary declarations of the selectors it sends), and since slice WS-K43 the
 warning of a class-side method that overrides what the class says of itself (`name`, `package` and
-the others `code.defineClass` warns of). Its error tags, each refusing
+the others `code.defineClass` warns of, since slice WS-K44 the whole reflective protocol's: only
+the application's own code sees it). Its error tags, each refusing
 before any effect: `compileFailed { line, column, text }` (the compiler's position and message;
 `line` and `column` `null` when the message carries no position), `stale { epoch }` (the method
 changed since the page loaded it; `epoch` is the epoch of that change, with which a second save
@@ -1692,9 +1700,11 @@ workspace, session, tool, message, choices: { yes, no, yesMeans, noMeans, grant?
 askedAt, expiresAt, state, decision?, answeredBy? }` — `kind` `write` or `accept`, the times the
 wall clock's milliseconds, `state` `pending` or `answered`, `grant` the third choice of an
 overwrite asked for a Claude Code session (since slice WS-MV7, D145) —, and the grants in force,
-each `{ grant, client, session, by, at, approval }` — the grant's number, the Claude Code
+each `{ grant, client, session, by, at, approval, writer }` — the grant's number, the Claude Code
 session's id, the granting workspace's session number, who gave it (`the dialog`, `browser session
-3`), when, and the approval it came with —; every later change is pushed as `approval { kind:
+3`), when, the approval it came with and, since slice WS-MV8, the writer it is (`Claude Code session
+<id>`, or `Claude Code <name>` under one writer name for all of one's sessions, D146) —; every later
+change is pushed as `approval { kind:
 asked, approval }`, `{ kind: answered, approval, decision: yes|no|grant, session }`, `{ kind:
 settled, approval, how }` (`applied`, `declined`, `expired`, `withdrawn`, `closed`, `dropped`),
 `{ kind: granted, grant }`, `{ kind: grantEnded, grant, how }` (`revoked`, `ended`, `closed`) or
@@ -1796,10 +1806,15 @@ methods? }` answers D.1's `{ name, kind, version, epoch }` — the class's name,
 the change — with `change`, what happened (`classDefined`, `classVersioned`, `classChanged`,
 `noChange`), and `package`, the class's package after it. Since slice WS-K43 a definition or a new
 version warns of a class side that overrides `name`, `class`, `isClass`, `isMeta`, `instanceSide`,
-`package`, `category`, `comment` or `superclass` — legal, never refused: the tools read the class's
-own state without a message to it (`Behavior nameOf:`, `classOf:`, `packageOf:` and kin), the
-superclass excepted — and, with their count and the fix, of the methods still bound to a removed
-class of the name:
+`package`, `category` or `comment`, and since slice WS-K44 any other selector of
+`ToolSession class >> ownStateSelectors` — the superclass chain, `subclasses`, `methodDictionary`,
+`selectors`, `compiledMethodAt:`, the protocols, the instance and class variables, the class-side
+declarations, `instanceShape`, `isValueClass`, `valueDescriptor`, `addSelector:withMethod:`,
+`removeSelector:` and a definition's private steps — that only the application's own code sees
+the override: legal, never refused, and the tools read the class's state and change its code
+without a message to it (`Behavior nameOf:`, `superclassOf:`, `methodDictionaryOf:`,
+`in:addSelector:withMethod:` and kin) — and, with their count and the fix, of the methods still
+bound to a removed class of the name:
 
 - a header whose name no class is bound to **defines a class** of any kind — an identity, a value,
   an abstract value or an exception class — into `package` (a package of the registry, never
