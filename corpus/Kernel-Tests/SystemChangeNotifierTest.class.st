@@ -278,6 +278,8 @@ SystemChangeNotifierTest >> testOnlyARecordOfTheNotifiersOwnIsTaken [
 	self assert: (SystemChange classOf: changes first) == SystemChange.
 	self assert: forged className equals: changes first className.
 	self assert: ChangeJournal writer equals: changes first writer.
+	"The forged package is no package: its name leaves the registry's again (CodeRegistry >> notePackagesOf:), so that a soak's seeds do not pile names up for packageOfCategory: to walk."
+	SystemChangeNotifier notify: (SystemChange kind: #packageRemoved package: forged className).
 	[ ChangeJournal writer: 'browser session 7' during: [
 		SystemChangeFixture addSelector: #claimed withMethod: (Compiler compile: 'claimed ^ 1' in: SystemChangeFixture classified: #probes) ].
 	  "Since slice WS-MV6 a workspace's evaluation notifies nothing itself: only the kernel's
