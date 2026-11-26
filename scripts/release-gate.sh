@@ -87,7 +87,8 @@
 #      the tests whose allocation depends on time or settings) and the fixpoint; tools/gc_checks.py
 #      determinism, C.3's test over the interleaving rows' reference seeds 1..300 at one thread
 #      twice, at the cores less one and under the count-up, under the heap rule (with
-#      MANYTALK_GC_STRESS=1000) and under --heap-fixed 16M; and an oversubscription soak, the
+#      MANYTALK_GC_STRESS=1000) and under a fixed heap 3 MiB above the image (--heap-fixed, 20M
+#      for 0.6.0's; 16M until slice WS-FC2b); and an oversubscription soak, the
 #      stage-6 soak's selection under the parallel executor and GC stress at twice the logical
 #      processors' copy threads over seeds 1..min(N, 100). Every copy count of 1d has its copy
 #      threads with the heap (MANYTALK_GC_EAGER=1). The model check of the copy (copy_model.rs)
@@ -95,7 +96,7 @@
 #      slice WS-RC1 (ADR-034 E.4) also the sliding compaction's, every collection compacting
 #      (--gc-compact always): GC stress under both executors; tools/gc_checks.py aligned against
 #      the same oracle's copy over the suite and the fixpoint; determinism under the heap rule
-#      and under --heap-fixed 16M, each seed also copied at one thread (the same collection
+#      and under that fixed heap, each seed also copied at one thread (the same collection
 #      points, A.8), and under both Level 0 forms over Conformance-LevelZero, whose compactions
 #      take the cores less one (question 7); compact_model.rs runs in step 7's cargo test. Since
 #      slice WS-FC4 (ADR-033 G.8, H.3) the frozen code region's: every aligned comparison and every
@@ -250,6 +251,18 @@ if [[ -n $windows ]]; then
     if command -v cygpath > /dev/null 2>&1; then out_abs=$(cygpath -m "$out_abs"); fi
 fi
 image=$out_abs/kernel.mtimage
+# C.3's determinism test under a fixed heap (step 1d; slice WS-FC2b): the image's bytes rounded up
+# to a MiB and 3 MiB above, so that every run collects — twice a seed of the interleaving rows on
+# 0.6.0's kernel image, as 16M did on 0.5.0's — whatever the corpus's size. A constant falls
+# behind the corpus (16M is below 0.6.0's image, every run refused at its load) or, larger, lets
+# no collection fall (24M and 32M: none in seeds 1..10, which tools/gc_checks.py refuses as an
+# empty comparison). Read when step 1d runs, after step 0 built the image; a dry run, which builds
+# nothing, lists 20M, 0.6.0's.
+gc_fixed_heap() {
+    local bytes
+    if [[ -f $image ]]; then bytes=$(wc -c < "$image"); else bytes=$((17 * 1048576)); fi
+    echo "$(( (bytes + 1048575) / 1048576 + 3 ))M"
+}
 release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
 oracle_release=./target/oracle/release/manytalk
@@ -303,13 +316,19 @@ gc_soak_filters=(
 # oracle at that test's first collection, in both forms. Since 0.5.0's release gate also the class
 # Mcp-Server.McpEndpointTest (slice WS-MC1a), whose helpers serve the endpoint slice by slice,
 # parking a millisecond after an idle slice and looping on the monotonic clock: with it the
-# oracle's two runs parted at collection 991 of 1 172 and agreed again after 1 104.
+# oracle's two runs parted at collection 991 of 1 172 and agreed again after 1 104. Since slice
+# WS-FC2b (0.6.0's gate on Windows, gc-aligned-suite at 127 copy threads, from collection 1159)
+# also the class Mcp-Server.McpHttpTest, whose allocations depend on wall time:
+# testALegacyCancelEndsItsExchangeWithoutAWord polls serveSlice with a 10 ms sleep (proved), and
+# testALegacySessionAnswersTheEndpointsElicitationByAPost, placed there by the collection counts
+# (not proved); without the class every run agreed over every collection on the release machine
+# (the oracle, 1 and 15 threads, the region on and off).
 gc_aligned_excluded=(
     --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
     --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
     --exclude 'Kernel-Tests.BorrowTest>>testTenThousandRangeRegistrationsAreQuick'
     --exclude Web-Server.HttpServerTest --exclude Web-Tools.ToolSessionTest
-    --exclude Mcp-Server.McpEndpointTest
+    --exclude Mcp-Server.McpEndpointTest --exclude Mcp-Server.McpHttpTest
     --exclude 'Kernel-Tests.InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange'
 )
 # The oversubscription soak's seeds: the stage gates' N up to 100 (a rehearsal's N below it).
@@ -717,7 +736,10 @@ lane_gc() {
             --manytalk "$oracle_release" --image "$image" --out "$gc_out/aligned$tail" --counts "$gc_counts" \
             --program fixpoint --gc-frozen-code "$frozen"
     done
-    # C.3's determinism test under the heap rule and under a fixed heap.
+    # C.3's determinism test under the heap rule and under a fixed heap (its size the image's and
+    # 3 MiB, `gc_fixed_heap`).
+    local gc_fixed
+    gc_fixed=$(gc_fixed_heap)
     for frozen in on off; do
         tail=${frozen/#on/}; tail=${tail:+-$tail}
         run_step 1d "gc-determinism-rule$tail" 1800 python3 -B tools/gc_checks.py determinism \
@@ -726,8 +748,8 @@ lane_gc() {
             -- "${gc_interleaving_filters[@]}"
         run_step 1d "gc-determinism-fixed$tail" 1800 python3 -B tools/gc_checks.py determinism \
             --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-fixed$tail" \
-            --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed 16M --gc-frozen-code "$frozen" \
-            -- "${gc_interleaving_filters[@]}"
+            --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed "$gc_fixed" \
+            --gc-frozen-code "$frozen" -- "${gc_interleaving_filters[@]}"
     done
     # ADR-034 E.4 (slice WS-RC1): the sliding compaction's checks, every collection compacting
     # (--gc-compact always): GC stress under both executors, the aligned comparison against the
@@ -754,7 +776,8 @@ lane_gc() {
             --gc-frozen-code "$frozen" -- "${gc_interleaving_filters[@]}"
         run_step 1d "gc-determinism-fixed-compact$tail" 1800 python3 -B tools/gc_checks.py determinism \
             --manytalk "$oracle_release" --image "$image" --out "$gc_out/determinism-fixed-compact$tail" \
-            --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed 16M --gc-compact always \
+            --threads "$gc_cores_less_one" --seeds 1..300 --heap-fixed "$gc_fixed" \
+            --gc-compact always \
             --gc-frozen-code "$frozen" -- "${gc_interleaving_filters[@]}"
         for form in restricted broad; do
             run_step 1d "gc-determinism-$form-compact$tail" 1800 python3 -B tools/gc_checks.py determinism \
