@@ -1775,7 +1775,9 @@ pub fn write_owned_bytes_trusted<M: AccessMode>(
     bytes: &[u8],
     _: Trusted,
 ) -> Result<(), AccessFault> {
-    let end = index.checked_add(bytes.len()).ok_or(AccessFault::NoSuchSlot)?;
+    let end = index
+        .checked_add(bytes.len())
+        .ok_or(AccessFault::NoSuchSlot)?;
     if !(oop.is_reference() && heap.format(oop) == Format::Bytes && end <= heap.len(oop)) {
         return Err(AccessFault::NoSuchSlot);
     }
@@ -3200,7 +3202,11 @@ mod tests {
             Err(AccessFault::TransactionEffect("refused"))
         );
         assert_eq!(log.units, [0, 1]);
-        assert_eq!(heap.bytes(bytes), &expected[..], "a refusal before any store");
+        assert_eq!(
+            heap.bytes(bytes),
+            &expected[..],
+            "a refusal before any store"
+        );
         // An empty range at either end writes nothing and tells the mode nothing; a range past
         // the end, another format and a completed value are refused before the mode is told.
         let mut log = UnitLog::refusing(None);

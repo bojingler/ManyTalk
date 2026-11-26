@@ -96,7 +96,12 @@ fn forward_copy_within(bytes: &[u8], to: usize, from: usize, count: usize) -> Ve
     if from >= to || from + count <= to {
         return bytes[from..from + count].to_vec();
     }
-    bytes[from..to].iter().copied().cycle().take(count).collect()
+    bytes[from..to]
+        .iter()
+        .copied()
+        .cycle()
+        .take(count)
+        .collect()
 }
 
 /// Whether `oop` is a byte object of the identity branch whose class is the one the primitive's
@@ -379,9 +384,15 @@ mod tests {
         // The two directions of one buffer's overlap, as `ByteCopyTest` states them.
         let bytes: Vec<u8> = (1..=10).collect();
         // `replaceFrom: 3 to: 10 with: self startingAt: 1`: the first two bytes, repeated.
-        assert_eq!(forward_copy_within(&bytes, 2, 0, 8), [1, 2, 1, 2, 1, 2, 1, 2]);
+        assert_eq!(
+            forward_copy_within(&bytes, 2, 0, 8),
+            [1, 2, 1, 2, 1, 2, 1, 2]
+        );
         // `replaceFrom: 1 to: 8 with: self startingAt: 3`: bytes 3 to 10, moved.
-        assert_eq!(forward_copy_within(&bytes, 0, 2, 8), [3, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(
+            forward_copy_within(&bytes, 0, 2, 8),
+            [3, 4, 5, 6, 7, 8, 9, 10]
+        );
         // A source one before the destination: its first byte, everywhere.
         assert_eq!(forward_copy_within(&bytes, 1, 0, 9), [1; 9]);
         // A source at the destination changes nothing.

@@ -617,14 +617,22 @@ fn byte_copies_store_what_the_loop_stores_through_the_kernel_image() {
     let mut expected = original.clone();
     expected[10..13].copy_from_slice(&[7, 8, 9]);
     let receiver = s.interp.pinned()[receiver_slot];
-    assert_eq!(s.heap.bytes(receiver), &expected[..], "an Array's bytes, by the loop");
+    assert_eq!(
+        s.heap.bytes(receiver),
+        &expected[..],
+        "an Array's bytes, by the loop"
+    );
     for start in 1..=14usize {
         for stop in start - 1..=13 {
             let array = s.interp.pinned()[array_slot];
             let copy = s.eval(array, "copyFrom:to:", &[small(start), small(stop)]);
             assert_eq!(s.interp.class_name_of(&s.heap, copy), "ByteArray");
             assert!(s.heap.is_completed(copy), "a completed ByteArray");
-            assert_eq!(s.heap.bytes(copy), &other[start - 1..stop], "{start} to {stop}");
+            assert_eq!(
+                s.heap.bytes(copy),
+                &other[start - 1..stop],
+                "{start} to {stop}"
+            );
         }
     }
     let receiver = s.interp.pinned()[receiver_slot];
@@ -643,7 +651,11 @@ fn byte_copies_store_what_the_loop_stores_through_the_kernel_image() {
     let mut expected = original.clone();
     expected[11..13].copy_from_slice(&other[..2]);
     let receiver = s.interp.pinned()[receiver_slot];
-    assert_eq!(s.heap.bytes(receiver), &expected[..], "the loop's stores before its error");
+    assert_eq!(
+        s.heap.bytes(receiver),
+        &expected[..],
+        "the loop's stores before its error"
+    );
 }
 
 /// Lowercase hexadecimal digits, two per byte.
