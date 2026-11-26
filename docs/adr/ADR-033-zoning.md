@@ -4980,3 +4980,16 @@ second's; none was retried until it passed (the integrator's word, D75).
 *Not this slice's to change*: the README's paragraph naming the baseline's section still names
 0.5.0's ("ManyTalk 0.5: the §34.4 baseline (release candidate d8f129a0)"); the release's documents
 are WS-FCH's.
+
+**(A): stage C's readings, work in progress (WIP; 2026-11-26 16:31).** Not read yet. After (B), the
+chain of (A)'s holds (A1 to A3 in about three holds of at most 48 projected minutes, A4 to A6 only
+if they fit; every row `--gc-frozen-code on` against `off` on the candidate's own binary, the
+quiet rule kept) waited from 15:40 for a quiet start, through the integrator's `scripts/check.sh`
+under the lock and the release; it was stopped at 16:30 for a restart of the release machine,
+before any lock was taken. The rows left are all of the brief's (A) list: D.5's counted samples at
+both settings and executors, D.5 (ii)'s two single collections over five `gc-log` runs each, the
+re-form's rows with and without new code and the MiB new code adds to each collection, rung 10 at
+8 and 15 copy threads, G.3's guard rows, the load's time, the `serve` soak with rung 3. A planned
+departure: rung 11's T1 to T5 and F1 at three timed and two `gc-log` runs a cell, S and F at two and
+one, so that A1 to A3 fit three holds (the candidate's S takes about 100 s a run, against WS-Z5r's
+41 to 46 s on the prototype).
