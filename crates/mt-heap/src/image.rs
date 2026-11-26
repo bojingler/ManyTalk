@@ -567,7 +567,7 @@ impl Heap {
             ..config
         };
         if used >= config.max_words {
-            return Err(match below(&config, used) {
+            return Err(match below(&config, used, 0) {
                 Some(error) => error,
                 None => ImageError::Corrupt("heap larger than the reservation"),
             });
@@ -741,7 +741,12 @@ impl Heap {
             shared.compacting_bound()
         };
         if shared.config.held() && top >= bound {
-            return Err(below(&shared.config, top).expect("a held heap"));
+            // The region's words counted once in what the image needs, as the bound counts them
+            // (ADR-033 G.2; slice WS-FC2b): `top` is the semispace's alone where the load formed
+            // the region.
+            return Err(
+                below(&shared.config, top, shared.config.region_words).expect("a held heap")
+            );
         }
 
         // ADR-033 stage C (G.2): a fixed heap less the frozen region's words.
@@ -814,13 +819,17 @@ impl Heap {
 /// The usage error of a ceiling or a fixed heap that leaves an image of `words` words no room
 /// (ADR-031 J.2, ADR-032 E.8), in the option's unit: a ceiling counts both semispaces, so the image
 /// needs twice its words there under `never`, and under every other setting its words and their
-/// side tables (ADR-034 C.3: about 1.02 times them); `None` for a heap with neither.
-fn below(config: &HeapConfig, words: usize) -> Option<ImageError> {
+/// side tables (ADR-034 C.3: about 1.02 times them); `None` for a heap with neither. `region` is
+/// the frozen code region's words where the load formed it (ADR-033 G.2), `words` then the
+/// semispace's alone: counted once beside them, as the bounds count it (slice WS-FC2b: the figure
+/// named the semispace's words alone, 1 MiB for an image of 17); 0 before the load forms it.
+fn below(config: &HeapConfig, words: usize, region: usize) -> Option<ImageError> {
     let bytes = |words: usize| (words as u64).saturating_mul(8);
+    let region = bytes(region);
     match (config.fixed_words, config.ceiling_words) {
         (Some(fixed), _) => Some(ImageError::BelowHeapLimit {
             limit_bytes: bytes(fixed),
-            image_bytes: bytes(words),
+            image_bytes: bytes(words).saturating_add(region),
             fixed: true,
         }),
         // Twice the image under `never`, and where a semispace reserves half the ceiling alone —
@@ -835,7 +844,8 @@ fn below(config: &HeapConfig, words: usize) -> Option<ImageError> {
                 bytes(words).saturating_mul(2)
             } else {
                 bytes(words.saturating_add(crate::gc::side_table_words(config, words)))
-            },
+            }
+            .saturating_add(region),
             fixed: false,
         }),
         (None, None) => None,

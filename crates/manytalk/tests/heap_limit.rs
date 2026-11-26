@@ -200,6 +200,46 @@ fn a_size_below_the_image_is_a_usage_error_naming_its_size() {
     }
 }
 
+/// ADR-033 G.2 (slice WS-FC2b, found by 0.6.0's release gate): a fixed heap above the semispace's
+/// words but below what the image needs with the frozen code region is refused naming what the
+/// image needs with the region counted once — at `on` as at `off`, more than the fixed heap and
+/// within a MiB of each other —, where at `on` the figure named the semispace's words alone (1 MiB
+/// of a 17 MiB image, "16 MiB below 1 MiB").
+#[test]
+fn a_fixed_heap_below_the_image_names_what_it_needs_at_both_settings() {
+    let Some(image) = kernel() else { return };
+    let limit: u64 = 16 << 20;
+    let needs = |setting: &str| -> u64 {
+        let output = manytalk(&[
+            "--heap-fixed",
+            "16M",
+            "--gc-frozen-code",
+            setting,
+            "run",
+            "--image",
+            image,
+            "--eval",
+            "3",
+        ]);
+        let text = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{setting}: {text}");
+        let prefix = format!("the fixed heap of {limit} bytes is below what the image needs: ");
+        let at = text
+            .find(&prefix)
+            .unwrap_or_else(|| panic!("{setting}: {text}"));
+        let figure: String = text[at + prefix.len()..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        figure
+            .parse()
+            .unwrap_or_else(|_| panic!("{setting}: {text}"))
+    };
+    let (on, off) = (needs("on"), needs("off"));
+    assert!(on > limit && off > limit, "on {on}, off {off}");
+    assert!(on.abs_diff(off) < 1 << 20, "on {on}, off {off}");
+}
+
 /// ADR-032 E.8, E.9 (the review's minor finding 9; "to be verified by WS-R1P.3"): `--heap-limit`
 /// may go beyond a quarter of physical memory and past today's 32 GiB — a ceiling of 64 GiB opens
 /// and runs, its reservation address space alone —, and a ceiling the system refuses to reserve is

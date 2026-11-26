@@ -221,6 +221,11 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   separator is a comma (`LC_ALL=C` for the step's `printf`).
 - A Tonel file saved with a UTF-8 byte-order mark, as editors on Windows may save one, is read as
   without it, where the build refused it (slice WS-MC4).
+- With the frozen code region formed, a `--heap-fixed` or `--heap-limit` the loaded image does not
+  fit names what the image needs with the region counted once (slice WS-FC2b, found by the release
+  gate): it named the semispace's words alone, "the fixed heap of 16777216 bytes is below what the
+  image needs: 1048576 bytes" for the 17 MiB kernel image, where it now reads 17686520 bytes, as
+  `--gc-frozen-code off`'s 17463416. Which sizes are refused is unchanged.
 - A `MessageNotUnderstood` reconstructed beyond a boundary answers its `messageText`, where it
   signalled a new `MessageNotUnderstood` (slice WS-K39); the refusal of an owner-bound capability
   across a boundary names every owner-bound class.

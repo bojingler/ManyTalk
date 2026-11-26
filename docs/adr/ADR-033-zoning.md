@@ -4837,3 +4837,47 @@ and 1.042 within 1 + σ, the suites 0.973 to 0.992. Not read on the Windows mach
    threads on both machines; on the Windows machine a hold of their own (k10e).
 6. *Footprints* are the Linux machine's peak resident set (GNU time) and the Windows machine's peak
    commit charge, its peak working set beside (WS-P10.2's reader), as WS-P10.2 read them.
+
+## Implementation notes of slice WS-FC2b (after the release gate; ADR-033 G.2, H.3; 2026-11-26)
+
+On branch `ws-fc2b` from main e4f05b34, on the release machine alone (the administrator's
+Windows machine in WS-P12.2's holds): three findings of 0.6.0's release gate on Windows, none of
+them machine-specific.
+
+- *Step 1d's fixed-heap determinism.* `gc-determinism-fixed` and `-fixed-off` failed with 1 201
+  problems each: every run of the 300 seeds ended at its load with exit 2, "the fixed heap of
+  16777216 bytes is below what the image needs" — the kernel image's heap is 2 228 224 words
+  (17 MiB) where 0.5.0's was 1 835 008 (14 MiB). A larger constant does not keep the comparison's
+  meaning: under a fixed heap the runs collect only where their allocation passes the room above
+  the image, and the interleaving rows allocate less than about 6 MiB a seed — read on seeds
+  1..10, 20M forces 2 collections a seed at both settings, 21M and 22M one, 24M and 32M none,
+  which `tools/gc_checks.py` refuses as an empty comparison (the gates at 16M of slices WS-H6.2,
+  WS-K22 and WS-RC1: 600 collections over 300 seeds, 2 a seed; WS-FC4's at `on`, 900). So
+  `scripts/release-gate.sh` sizes the fixed heap from the image when step 1d runs
+  (`gc_fixed_heap`): its bytes rounded up to a MiB and 3 MiB above — 20M for 0.6.0's kernel image
+  of 17 514 224 bytes —, keeping two collections a seed as the corpus grows; a dry run, without
+  the image, lists 20M. `docs/conformance.md`, `docs/development.md`, the script's comments and
+  `tools/tests/test_release_gate.py` say so.
+- *The refusal's figure at `on`* (shipped code, the message alone): with the region formed, the
+  load's bound counts the region's words once, but the figure named the semispace's words alone —
+  "below what the image needs: 1048576 bytes" for a fixed heap of 16 MiB. `image::below` adds the
+  region's words once beside the semispace's (`--heap-fixed 16M`: 17 686 520 bytes at `on`,
+  17 463 416 at `off`, the region's chunk tails the difference); which sizes are refused is
+  unchanged. `tests/heap_limit.rs`' test
+  `a_fixed_heap_below_the_image_names_what_it_needs_at_both_settings` reads both settings' figures
+  above the fixed heap and within a MiB of each other.
+- *Step 1d's `gc-aligned-suite` on Windows at 127 copy threads*, parted from collection 1159: the
+  class `Mcp-Server.McpHttpTest`, whose allocations depend on wall time (a look's finding: its
+  `testALegacyCancelEndsItsExchangeWithoutAWord` polls `serveSlice` with a 10 ms sleep, proved;
+  `testALegacySessionAnswersTheEndpointsElicitationByAPost` placed by the collection counts, not
+  proved), is left out of the aligned comparison as `McpEndpointTest` is (`gc_aligned_excluded`,
+  `docs/conformance.md`, `tools/tests/test_gc_checks.py`' count of the exclusions).
+
+**The checks** (the release machine, untimed).
+
+| Check | Result |
+|---|---|
+| Step 1d's four fixed-heap determinism legs as the gate runs them (`tools/gc_checks.py determinism`, the interleaving rows, seeds 1..300, `--threads 15`, the oracle build, `--heap-fixed 20M`): `--gc-frozen-code on` and `off`, copying and under `--gc-compact always` | passed each: 300 ran, repeated at one copy thread, alike at 15 threads and under the count-up (and to the copy under `always`); 600 collections and 18 900 checkpoint traces at one thread each time, 2 a seed, as the gates at 16M read (173 to 212 s a leg) |
+| The aligned comparison of the suite (`tools/gc_checks.py aligned --program suite`, the gate's exclusions with `McpHttpTest`), counts 1, 4, 8, 15, at `on` and `off` | passed both: the oracle repeats all 1 176 collections, every count equal to it over all 1 176; 1 688 passed, 0 failed, 130 skipped in each run |
+| `tests/heap_limit.rs` | 12 passed, the new test among them (at `on` it read 1 048 576 before the fix) |
+| `mt-heap`'s unit tests; clippy `-D warnings` for `mt-heap` and `manytalk` on macOS and both Windows targets; the tools' tests (`test_release_gate.py` reads the dry run's 20M, `test_gc_checks.py` the eight exclusions); `bash -n` and the gate's dry run; `tools/docs_check.py`, `tools/cli_doc_check.py` | pass |
