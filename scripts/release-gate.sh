@@ -253,12 +253,14 @@ if [[ -n $windows ]]; then
 fi
 image=$out_abs/kernel.mtimage
 # C.3's determinism test under a fixed heap (step 1d; slice WS-FC2b): the image's bytes rounded up
-# to a MiB and 3 MiB above, so that every run collects — twice a seed of the interleaving rows on
-# 0.6.0's kernel image, as 16M did on 0.5.0's — whatever the corpus's size. A constant falls
-# behind the corpus (16M is below 0.6.0's image, every run refused at its load) or, larger, lets
-# no collection fall (24M and 32M: none in seeds 1..10, which tools/gc_checks.py refuses as an
-# empty comparison). Read when step 1d runs, after step 0 built the image; a dry run, which builds
-# nothing, lists 20M, 0.6.0's.
+# to a MiB and 3 MiB above, so that every run collects whatever the corpus's size — the heap lands
+# 3 to 4 MiB above the image's bytes, one or two collections a seed of the interleaving rows (two
+# at 20M on 0.6.0's kernel image of 17 509 344 bytes, as 16M gave on 0.5.0's; one at 21M and
+# 22M). A constant falls behind the corpus (16M is below 0.6.0's image, every run refused at its
+# load) or, larger, lets no collection fall (24M and 32M: none in seeds 1..10, which
+# tools/gc_checks.py refuses as an empty comparison). Read when step 1d runs, after step 0 built
+# the image. Where the image cannot be read the size falls back, silently, to a 17 MiB image's,
+# 20M: a dry run, which builds nothing, always lists that fallback.
 gc_fixed_heap() {
     local bytes
     if [[ -f $image ]]; then bytes=$(wc -c < "$image"); else bytes=$((17 * 1048576)); fi

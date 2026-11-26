@@ -4766,6 +4766,13 @@ reform 00:53 to 01:11, k10e (rung 10 at 16 threads) 01:14 to 01:18, countup 01:2
   thread (pause numbers 151.40 and 676.91 ms); hold countup read that end in 2 of 30 starts at `off`
   and none at `on`, so it is the machine's, not the region's. At equal threads the Linux machine's
   `on` copies 1.4 to 2.8 % less at 512 MiB and 1 GiB with a lower pause number and share.
+- **One D92 crossing, on the Linux machine at 512 MiB**: the churn's longest pause passes 50 ms at
+  `on` where `off` stays below, 51.23 against 49.18 ms under the reference executor (both at 8
+  copy threads) and 53.15 against 47.17 ms at 127 workers (`on` at 8 threads, `off` at 16 and
+  32), set by `on`'s runs at 8 copy threads; at 16 threads both stay below, `on` lower (39.61
+  against 47.67 ms). The 128 MiB cell at 127 workers, 151.40 against 20.74 ms, is not counted
+  beside it: one count-up `noBreakEven` run on one copy thread sets it, which RESULTS.md sets
+  aside (above).
 
 **Rung 10's budgets at the machine's count (WS-FC5's question; D138 (1)).**
 
@@ -4855,9 +4862,13 @@ them machine-specific.
   WS-K22 and WS-RC1: 600 collections over 300 seeds, 2 a seed; WS-FC4's at `on`, 900). So
   `scripts/release-gate.sh` sizes the fixed heap from the image when step 1d runs
   (`gc_fixed_heap`): its bytes rounded up to a MiB and 3 MiB above — 20M for 0.6.0's kernel image
-  of 17 514 224 bytes —, keeping two collections a seed as the corpus grows; a dry run, without
-  the image, lists 20M. `docs/conformance.md`, `docs/development.md`, the script's comments and
-  `tools/tests/test_release_gate.py` say so.
+  of 17 509 344 bytes on the merged tree (17 514 224 on this branch's) —, so that the heap lies 3
+  to 4 MiB above the image's bytes and every run collects once or twice a seed as the corpus
+  grows (twice at 20M on 0.6.0's image, read again on the merged tree over seeds 1..20 at both
+  settings: 40 collections each; not "two a seed" whatever the image, as this note first said,
+  the review's n3). Where the image cannot be read the size falls back, silently, to a 17 MiB
+  image's, 20M, which a dry run, building nothing, always lists. `docs/conformance.md`,
+  `docs/development.md`, the script's comments and `tools/tests/test_release_gate.py` say so.
 - *The refusal's figure at `on`* (shipped code, the message alone): with the region formed, the
   load's bound counts the region's words once, but the figure named the semispace's words alone —
   "below what the image needs: 1048576 bytes" for a fixed heap of 16 MiB. `image::below` adds the

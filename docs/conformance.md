@@ -3775,10 +3775,12 @@ itself at one thread, and give at the cores less one and under the count-up the 
 (cause, carved, copied, weak, ephemerons, Symbols) and the same results, checkpoint traces included.
 It runs under the heap rule with `MANYTALK_GC_STRESS=1000` (at the default ceiling no collection
 falls in those runs, slice WS-R1P.3) and under a fixed heap of the image's bytes rounded up to a
-MiB and 3 MiB above (`--heap-fixed 20M` for 0.6.0's kernel image; slice WS-FC2b): small enough
-that every run collects, twice a seed as 16M did on 0.5.0's image — a constant fell behind the
-corpus (16M is below 0.6.0's image) or, larger, let no collection fall (24M, 32M), which
-`tools/gc_checks.py` refuses as an empty comparison.
+MiB and 3 MiB above (`--heap-fixed 20M` for 0.6.0's kernel image of 17 509 344 bytes; slice
+WS-FC2b): 3 to 4 MiB above the image, small enough that every run collects once or twice a seed —
+twice at 20M on 0.6.0's image, as 16M did on 0.5.0's — where a constant fell behind the corpus
+(16M is below 0.6.0's image) or, larger, let no collection fall (24M, 32M), which
+`tools/gc_checks.py` refuses as an empty comparison. Where the image cannot be read the gate falls
+back, silently, to a 17 MiB image's size, 20M, which a dry run, building nothing, always lists.
 
 **The sliding compaction's checks** (ADR-034 E.4; slice WS-RC1): step 1d runs the parts above once
 more with every collection compacting (`--gc-compact always`) — `gc-stress-reference-compact` and
@@ -3940,9 +3942,10 @@ quickstart on a clean machine, the README being the test's input:
    `powershell.exe -NoProfile -NonInteractive` with the line as an encoded command, its status the
    native command's (ADR-024 C.2 item 4; slice WS-N1.2) —, in a process group of its own under its
    limit — 600 s for the build, 300 s for each `manytalk test` line (since WS-K44b, after 0.6.0's
-   Windows gate: the suite takes some 140 s there), 60 s for every other line —, stopped whole when
-   the limit passes, and its exit status must be 0. 5. Only the serve line's interaction is replaced: it starts with
-   `--port 0` (replacing a port the line names) and a pipe as standard input; its `serving` line
+   Windows gate: the suite takes some 140 s there), 60 s for every other line —, stopped whole
+   when the limit passes, and its exit status must be 0. 5. Only the serve line's interaction is
+   replaced: it starts with `--port 0` (replacing a port the line names) and a pipe as standard
+   input; its `serving` line
    gives the port and the token; one `code.source` round trip (`Integer >> +` answers its source)
    and one `eval.evaluate` (`3 + 4` answers `7`) go over a WebSocket on `/ws` with the token — a
    client of the standard library, as `serve.rs`'s are of Rust's —; then `stop` is written to the

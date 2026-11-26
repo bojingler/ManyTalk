@@ -214,11 +214,12 @@ as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `ke
   defining or saving such an override warns that only the application's own code sees it.
 - The release gate's quickstart allows each `manytalk test` line 300 s, where 60 s were too few on
   Windows for the image's suite, and the README says the suite takes about two minutes, not
-  seconds (slice WS-K44b). The suite itself is shorter again: the override tests of WS-K44 take
-  each row in a scratch package of its own, six rows through a class's whole life and the rest
-  through a short check, so that the suite runs in about 105 s on the release machine where it
-  took about 175 s. The gate's summary names no longer fail under a locale whose decimal
-  separator is a comma (`LC_ALL=C` for the step's `printf`).
+  seconds (slice WS-K44b). The suite itself is shorter again: the override tests of WS-K44 work
+  in scratch packages — six rows through a class's whole life, each in a package of its own, and
+  the rest through a short check, the rows of one test sharing its package —, so that the suite
+  runs in about 105 s on the release machine where it took about 175 s. The gate's summary names
+  no longer fail under a locale whose decimal separator is a comma (`LC_ALL=C` for the step's
+  `printf`).
 - A Tonel file saved with a UTF-8 byte-order mark, as editors on Windows may save one, is read as
   without it, where the build refused it (slice WS-MC4).
 - With the frozen code region formed, a `--heap-fixed` or `--heap-limit` the loaded image does not

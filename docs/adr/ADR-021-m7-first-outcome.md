@@ -1405,7 +1405,9 @@ build help, and refuses a `target/` that already exists), Python 3 —; (3) `CAR
 (the runtime has no dependencies, ADR-007, so a clean build must not need the network; `stateright`
 is a dev-dependency of `mt-conformance` alone and is not built by `cargo build --release`); (4) the
 script **extracts the `sh` block under `## Quickstart` from `README.md`** and runs it line by line
-under a time limit (10 minutes for the build, 60 s per other line), replacing nothing but the
+under a time limit (10 minutes for the build, 60 s per other line; since slice WS-K44b 300 s for
+each of the two `manytalk test` lines, where 60 s were too few on Windows for the image's suite,
+and 60 s for every other line), replacing nothing but the
 `serve` line's interaction: it starts `serve --port 0` with a pipe as standard input, reads the URL,
 performs one `code.source` round trip and one `eval.evaluate` over the WebSocket (as `serve.rs`
 does), writes `stop` to the pipe and expects exit status 0; (5) every other line's exit status must

@@ -6916,8 +6916,9 @@ to 3.25 s, since each case defined its class in the real package Web-Tools and l
 versions linked there (C.5: retired classes stay linked), which `code.classes` of Web-Tools then
 listed (39 ms a call, then 120).
 
-- **Every case in a package of its own.** A case, with a project or without, defines a scratch
-  package and removes it with its class; nothing piles up in Web-Tools.
+- **Every case in a scratch package.** A full row, with a project or without, defines a scratch
+  package of its own and removes it with its class; the short check's rows of one test share one
+  package (below); nothing piles up in Web-Tools.
 - **Six rows in full, the rest briefly.** `fullOverrides` — `name`, `superclass`, `isValueClass`,
   `addSelector:withMethod:`, `=` and `isNil`, one of each kind of what misled the tools — go
   through a class's whole life as before, two rows a test, without a project and under one
