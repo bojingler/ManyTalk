@@ -5014,6 +5014,13 @@ No log that left a machine held a session token. Left on the Windows machine: th
 clean at 2da7fc54, with the gate's output (1.9 GB) and the rerun's (563 MB); nothing running.
 This record's status at the acceptance is the administrator's (H.3).
 
+**At the acceptance** (2026-11-26): the administrator accepted 0.6.0 as gated, "Accept, publish
+all (Recommended)" (D151), on the tree of the release candidate d3c22e8e with this slice's
+records, WS-P12.1's baseline (D150) and the acceptance; the tag `v0.6.0` on that tree, both
+archives above, built from d3c22e8e, published beside it. This record's status stays Proposed:
+stage C is built and released, stages I and T are not built (D135); stage C's release-machine
+readings (WS-P12.1's part (A)) follow the release.
+
 ## Implementation notes of slice WS-P12.1 (ADR-033 H.3, H.5, H.9; D136, D138; 2026-11-26)
 
 H.3's WS-P12.1 row on the release machine: (B) 0.6.0's §34.4 baseline on its release candidate

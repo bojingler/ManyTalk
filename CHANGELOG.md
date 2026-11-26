@@ -7,7 +7,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-11-XX
+## [0.6.0] - 2026-11-26
 
 ManyTalk 0.6 (ADR-033's stage C, the engine plan's step RZB): the frozen code region — the image's
 code laid out at the load in a region no collection copies or traces, on by default, so that small
@@ -20,7 +20,13 @@ and Windows 11 on x86_64, with image format 1, bytecode 2 and runtime layout 10 
 with rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the archives
 `manytalk-0.6.0-macos-arm64.tar.gz` and `manytalk-0.6.0-windows-x86_64.zip`, which replace 0.5.0's
 as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
-`corpus/`, `spec/`, `claude-code/` and the documents, each with its SHA-256 beside it.
+`corpus/`, `spec/`, `claude-code/` and the documents, each with its SHA-256 beside it. The release
+gate over 1000 seeds on the release candidate d3c22e8e passed every step on the release machine,
+step 5 once slice WS-P12.1 had measured 0.6.0's §34.4 baseline under the machine's working load
+(the administrator's decision D150); on the administrator's Windows machine the first candidate's
+gate found five failures, each fixed and the fixes passed in a partial rerun, the stage soaks not
+run again. Both archives are built from d3c22e8e, the tagged commit adding records only; accepted
+by the administrator (D151).
 
 ### Added
 
