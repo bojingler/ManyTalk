@@ -6062,7 +6062,11 @@ mod tests {
                 elapsed < Duration::from_secs(5),
                 "the thread, not the timeout: {elapsed:?}"
             );
-            assert_eq!(sched.pending_timers(), 0);
+            // The timer counts as pending until the wake has queued the process: queued, it stops
+            // counting once the thread has gone on from the wake (WS-K49).
+            until(Duration::from_secs(10), "the timer handed over", || {
+                sched.pending_timers() == 0
+            });
             assert_eq!(sched.pick(WorkerId(0)), Some(pid));
             assert!(
                 matches!(
@@ -6078,10 +6082,12 @@ mod tests {
             let sched = shared_monotonic();
             let late = sleeper(&sched, 2_000);
             let waits = &sched.timer_thread.control.waits;
+            // The registration's signal ends the thread's first wait at once (the event remembers
+            // it): its second is the wait for the late deadline (WS-K49).
             until(
                 Duration::from_secs(10),
                 "the thread armed the late deadline",
-                || waits.load(Ordering::SeqCst) > 0,
+                || waits.load(Ordering::SeqCst) >= 2,
             );
             let started = Instant::now();
             let early = sleeper(&sched, 10);
@@ -6093,9 +6099,10 @@ mod tests {
             );
             assert_eq!(sched.slot(early).unwrap().state(), SlotState::Runnable);
             assert_eq!(sched.slot(late).unwrap().state(), SlotState::Waiting);
-            assert!(
-                waits.load(Ordering::SeqCst) >= 2,
-                "the signal re-armed the timer"
+            until(
+                Duration::from_secs(10),
+                "the signal re-armed the timer",
+                || waits.load(Ordering::SeqCst) >= 3,
             );
         }
 
