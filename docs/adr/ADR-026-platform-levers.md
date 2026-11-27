@@ -2342,3 +2342,68 @@ million under either index.
   the identity index at every placement (2 000 047 at 1 024 × 1, as WS-P4.1 found in 0.2.1, and at
   2 048 × 1) — a direct-mapped cache's hazard that the identity index makes the same everywhere,
   and two ways cure.
+
+**What was built** (commits b604b6dd, 30c0cd6e, b61b203e; the measured candidate is b61b203e).
+
+- `MethodCache` (`send.rs`) as 0.2.1's: `CACHE_SETS` 1 024, `CACHE_WAYS` 2, `CACHE_SLOTS` 2 048
+  (set `s` holds slots `2s` and `2s + 1`); `CacheSet`, `#[repr(C, align(64))]`, two
+  `Option<CacheEntry>` of 32 bytes in one 64-byte line (the M4's lines are 128 bytes: two sets a
+  line); `sets: Box<[CacheSet; 1024]>`; `lru: [u64; 16]`, one bit a set naming its least recently
+  used way. The key is `selector_key(heap, selector)`, `#[inline(always)]`: the selector's identity
+  hash, `heap.ident_hash`, zero-extended, or for a selector that is no reference its bits over 8;
+  `set_of(class, key)` is `(h >> 40) & 1023` of 0.6.0's mix with the key in place of the address,
+  the simulation's bit for bit. `get` compares the first way's tags (class, selector, epoch), then
+  the second's, and answers the method, the resolved primitive and the slot; on a hit `touch`
+  writes the set's bit only when it named the way hit, so a loop's hits write nothing. `put` takes
+  the first empty way — never filled since the last clear, or another epoch's entry — else the way
+  the bit names, and answers the slot. The epoch, `clear` and the emptying at every collection are
+  0.6.0's; a clear leaves the bits, which matter only once both ways hold the epoch's entries again.
+- **The miss path out of line**: `lookup_cached` and `lookup_cached_at` keep the hit inline and
+  call `Interpreter::lookup_fill` (`#[cold]`, `#[inline(never)]`) for the method dictionaries'
+  walk, the primitive's resolution and the fill, `gc-census`'s guard with them. On the release
+  build (aarch64) `lookup_cached` is 812 bytes where 0.6.0's is 620, `lookup_cached_at` 848 where
+  640, `lookup_fill` 580 in the cold section; `send_at::<Plain>` (1 344 bytes) and
+  `send_at::<Level0>` (2 232) are 0.6.0's sizes, and both still call their lookup out of line.
+- **Restricted Level 0's arrays per slot**, as B.5 and ADR-022 B.1 as amended say: `level0`,
+  `level0_record` and `level0-bound`'s `level0_no_record`, `CACHE_SLOTS` each, a slot's reset at
+  its fill, all at every clear and at the predictor's reset (`level0_forget`);
+  `SendKey.cache_set` and `Level0Issue::cache_index` carry the set; `level0_follow(set, class,
+  method, epoch, record, suppressed)` finds the method's way by its class, method and epoch;
+  `level0_consider`'s suppression, `level0_refused` (which gains the class) and `level0_learn`
+  call it with the set.
+- **The measuring build `placement`**: `CountingCache::get` and `put` take the key and answer the
+  slot; an eviction is a fill of a set whose two ways both hold the epoch's entries; the
+  simulations read the identity hash from the real cache's key (`Sims::ident`), so
+  `attach_heap` and `manytalk`'s call of it are gone; `ident-1024x2-lru` counts what the cache
+  counts (the test `the_shipped_geometry_counts_what_the_cache_counts`). `MT_PLACEMENT`'s `shift`
+  no longer moves anything the cache sees (its documentation in `crates/manytalk/src/placement.rs`
+  says so; WS-A13.1's finding 1).
+- **A.2's price**: the entries 64 KiB a worker (`a_set_is_one_line_and_the_cache_64_kib_a_worker`);
+  restricted Level 0's arrays 6 KiB beside them (2 048 bytes and 2 048 `u16`s), allocated only when
+  the flag considers a send; the LRU bits 128 bytes inside the `MethodCache`.
+
+**Tests** (`send.rs`, `send/placement.rs`): two keys forced into one set both hit and never evict
+each other; a third key takes the least recently used way, the bit written only on a change, and
+three keys taking turns; the `Plain` loop's regression — `removeFirst` and `isEmpty` forced into one
+set among the loop's five other sends' keys, a million iterations missing once a key (by
+construction, not by today's addresses or hashes); another epoch's entry an empty way, the clear
+emptying every way and every slot's byte; each slot's own Level 0 byte, a fill resetting its own
+slot alone, the predictor's reset forgetting all; the summary byte following the predictor's
+suppression, another class's entry left alone; a lesson finding the method in the observer's other
+way; the index wherever the selector lies (one hash at two addresses of two heaps keys into one
+set; the mix bit for bit); a set one line and the cache 64 KiB; the measuring build's eviction
+count, the shipped geometry's simulation equal to the cache, the identity simulation's unhashed
+count for a selector that is no reference.
+
+**0.2.1's idle-row loss under the flag, traced** (the outcome's finding 5: on the administrator's
+Windows machine the flag-on rows of `level0_costs --only idle` lost 1.6 to 4.9 % at both layouts,
+the flag-off rows within 1 + σ; not measured on the release machine, P4.2's departure 6). The
+release builds of 0.2.1's base K (1ce847dd) and of `measure/a13.1` (011e0b78), rebuilt here, show
+where the flag-on path differed from the flag-off one: in 0.2.1 `send_at::<Level0>` inlined
+`lookup_cached_at` and `level0_byte`, so the cache's longer lookup — the key's load, two ways, the
+bit — grew the Level 0 send itself, from 3 712 to 3 904 bytes, while the flag-off send called
+`lookup_cached` out of line (620 bytes, 896 with A13.1) and stayed 1 344 bytes. On main today both
+lookups are out of line in both builds, `send_at::<Level0>` 2 232 bytes in the base and the
+candidate alike, so the flag-on send pays what the flag-off send pays. Not proven a cause (no 0.2.1
+binary was timed here), but the structure that set the flag-on rows apart is absent; the readings
+below show the idle rows within 1 + σ at both settings.
