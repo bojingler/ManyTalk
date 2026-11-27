@@ -31,8 +31,8 @@ binary links:
   or is no executable of the target's format;
 - the toolchain's sysroot for the target holds a runtime crate the list lacks, lacks one it names,
   or its rlibs name another version or commit;
-- ``cargo tree -p manytalk -e normal,build --target <target>`` names a crate that is no path crate
-  of the workspace and that the list lacks.
+- ``cargo tree -p manytalk -e normal,build --target <target>`` names a crate that is no member of
+  the workspace (the root Cargo.toml's ``members``) and that the list lacks.
 
 A binary or a toolchain of another rustc commit than the list's is refused with one message that
 names the refresh (the list's header): ``refresh`` takes the new toolchain's ``rustc -vV`` and
@@ -406,20 +406,34 @@ def check_binary(listing: Listing, target: Target, data: bytes, problems: list[s
     return crates
 
 
-def in_workspace(source: str, workspace: Path) -> bool:
-    """Whether cargo tree's source of a package is a directory inside the workspace."""
-    if not os.path.isabs(source):
-        return False
-    inside = os.path.normcase(os.path.realpath(source))
-    root = os.path.normcase(os.path.realpath(workspace))
-    return os.path.commonpath([inside, root]) == root
+def _directory(path: str | Path) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def workspace_members(workspace: Path) -> set[str]:
+    """The workspace's member directories, as the root Cargo.toml's [workspace] members (globs
+    such as ``crates/*``) and exclude name them, each holding a Cargo.toml: ManyTalk's own crates.
+    A path crate elsewhere in the repository — code vendored there one day — is not among them."""
+    manifest = workspace / "Cargo.toml"
+    if not manifest.is_file():
+        raise Failure("the workspace has no Cargo.toml: its members cannot be told from other path crates")
+    with manifest.open("rb") as handle:
+        spec = tomllib.load(handle).get("workspace", {})
+    excluded = {_directory(workspace / pattern) for pattern in spec.get("exclude", [])}
+    members = set()
+    for pattern in spec.get("members", []):
+        for path in sorted(workspace.glob(pattern)):
+            if (path / "Cargo.toml").is_file() and _directory(path) not in excluded:
+                members.add(_directory(path))
+    return members
 
 
 def check_cargo_tree(target: Target, output: str, workspace: Path, problems: list[str]) -> int:
-    """cargo tree's packages that are no path crate of the workspace must be in the list; the
-    number of packages. A line reads ``name vX.Y.Z``, with ``(proc-macro)``, its source — a path
-    for a path crate, none for a registry crate — and ``(*)`` for a repeat in parentheses."""
+    """cargo tree's packages that are no member of the workspace must be in the list; the number
+    of packages. A line reads ``name vX.Y.Z``, with ``(proc-macro)``, its source — a path for a
+    path crate, none for a registry crate — and ``(*)`` for a repeat in parentheses."""
     versions = {name: version for name, version in target.crates}
+    members = workspace_members(workspace)
     seen = set()
     for line in output.splitlines():
         match = re.match(r"^(\S+) v(\S+)(.*)$", line.strip())
@@ -427,11 +441,12 @@ def check_cargo_tree(target: Target, output: str, workspace: Path, problems: lis
             continue
         name, version, rest = match.groups()
         seen.add(name)
-        if any(in_workspace(source, workspace) for source in re.findall(r"\(([^()]*)\)", rest)):
+        if any(os.path.isabs(source) and _directory(source) in members
+               for source in re.findall(r"\(([^()]*)\)", rest)):
             continue
         if versions.get(name) != version:
             problems.append(f"cargo tree -p manytalk -e normal,build --target {target.triple} names {name} "
-                            f"{version}, no crate of the workspace, which the list lacks: give it a list entry "
+                            f"{version}, no member of the workspace, which the list lacks: give it a list entry "
                             "and its licence text")
     if "manytalk" not in seen:
         problems.append("cargo tree's output names no manytalk package")
@@ -619,7 +634,8 @@ def render(listing: Listing, target: Target, records: Records, version: str, pro
             lines += wrapped(f"  Authors: {crate.authors}", "      ")
         named = holder(crate, file, text)
         if named:
-            lines += wrapped(f"  Copyright: {named[0]} ({named[1]})", "      ")
+            line = named[0] if named[0].startswith("Copyright") else f"Copyright: {named[0]}"
+            lines += wrapped(f"  {line} ({named[1]})", "      ")
         lines += wrapped(f"  Text: {file}, from {origin}", "      ") + ["", text]
 
     if builtins:

@@ -52,8 +52,8 @@
 #      python3 -B tools/third_party_notices.py check for the host target, so that a toolchain the
 #      list is not for (rust-toolchain.toml follows stable) fails within seconds and not at step
 #      9's package; then the release binaries — plain, with the cargo feature fault-injection
-#      (target/fi), with the never-shipped recorder level0-trace (target/l0t, ADR-028 K.2), which step 1c's trace
-#      check runs, with the never-shipped oracle and record copier-oracle,gc-log
+#      (target/fi), with the never-shipped recorder level0-trace (target/l0t, ADR-028 K.2), which
+#      step 1c's trace check runs, with the never-shipped oracle and record copier-oracle,gc-log
 #      (target/oracle, ADR-032 A.2), which step 1d's comparisons run, and since slice WS-FC4 with
 #      the never-shipped verifiers barrier-verify,heap-verify,frozen-verify (target/barrier-verify,
 #      the verifying binary scripts/check.sh builds; ADR-033 B.8, G.8, ADR-034 E.4), which step

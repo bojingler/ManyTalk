@@ -203,8 +203,12 @@ class NoticeTests(unittest.TestCase):
         self.toolchain = Toolchain(self.tmp / "sysroot")
         self.list = self.tmp / "list.toml"
         self.list.write_text(LIST, encoding="utf-8")
+        # The stand-in workspace: its root manifest's members, crates/*, each with a manifest.
         self.workspace = self.tmp / "workspace"
-        (self.workspace / "crates").mkdir(parents=True)
+        for member in ("manytalk", "mt-core", "mt-macros", "mt-heap"):
+            (self.workspace / "crates" / member).mkdir(parents=True)
+            (self.workspace / "crates" / member / "Cargo.toml").write_text(f'[package]\nname = "{member}"\n')
+        (self.workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n')
         self.tree = self.tmp / "tree.txt"
         self.set_tree(TREE)
         self.binary = self.tmp / "manytalk"
@@ -259,8 +263,9 @@ class NoticeTests(unittest.TestCase):
         self.assertLess(notice.index("2.4 hashbrown 0.17.1"), notice.index("2.5 object 0.39.1"))
         # After the review: adler2's LICENSE-MIT names no holder; its LICENSE-0BSD's line is printed.
         adler2 = notice.split("2.2 adler2 2.0.1")[1].split("2.3 cfg-if")[0]
-        self.assertIn("  Copyright: Copyright (C) Jonas Schievink <jonas@example.org> (the crate's\n"
-                      "      LICENSE-0BSD; its LICENSE-MIT names no holder)", adler2)
+        self.assertIn("  Copyright (C) Jonas Schievink <jonas@example.org> (the crate's LICENSE-0BSD;\n"
+                      "      its LICENSE-MIT names no holder)", adler2)
+        self.assertNotIn("Copyright: Copyright", notice)
         self.assertNotIn("Copyright:", notice.split("2.3 cfg-if")[1].split("3. compiler")[0],
                          "a text naming its holder gets no extra line")
         self.assertIn("Text: LICENSE-MIT, from its crates.io package (the records lack it)", notice)
@@ -412,12 +417,21 @@ class NoticeTests(unittest.TestCase):
     def test_a_cargo_tree_crate_outside_the_workspace_is_refused(self):
         self.set_tree(TREE + "serde v1.0.228\n")
         self.assert_refused("cargo tree -p manytalk -e normal,build --target aarch64-apple-darwin names serde "
-                            "1.0.228, no crate of the workspace, which the list lacks")
-        # After the review: a name is no proof; a crate is ManyTalk's when it is a path crate here.
+                            "1.0.228, no member of the workspace, which the list lacks")
+        # After the review: a name is no proof; a crate is ManyTalk's when it is a member of the
+        # workspace — not a path crate elsewhere, nor one vendored inside the repository.
         self.set_tree(TREE + "mt-lookalike v1.0.0\n")
-        self.assert_refused("names mt-lookalike 1.0.0, no crate of the workspace")
+        self.assert_refused("names mt-lookalike 1.0.0, no member of the workspace")
         self.set_tree(TREE + f"mt-elsewhere v0.1.0 ({self.tmp / 'other' / 'mt-elsewhere'})\n")
-        self.assert_refused("names mt-elsewhere 0.1.0, no crate of the workspace")
+        self.assert_refused("names mt-elsewhere 0.1.0, no member of the workspace")
+        vendored = self.workspace / "vendor" / "mt-vendored"
+        vendored.mkdir(parents=True)
+        (vendored / "Cargo.toml").write_text('[package]\nname = "mt-vendored"\n')
+        self.set_tree(TREE + "mt-vendored v0.1.0 (WORKSPACE/vendor/mt-vendored)\n")
+        self.assert_refused("names mt-vendored 0.1.0, no member of the workspace")
+        (self.workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/mt-heap"]\n')
+        self.set_tree(TREE)
+        self.assert_refused("names mt-heap 0.6.0, no member of the workspace")
         self.set_tree("")
         self.assert_refused("cargo tree's output names no manytalk package")
 

@@ -3574,8 +3574,9 @@ Windows machine, and would halve the chance that a gate catches a rare flake.
 The thirteen steps keep J.1's numbers, commands, limits and files, and the summary lists them in
 that order, but they run in five phases: **A** the short steps first, so that a gate failing on one
 says so within minutes (0.3.0's gate met its step-4 failure 4 h 20 min in) — step 0's check of the
-third-party notice's list (since slice WS-K48), its builds (five since slice WS-FC4) side by side, each in a target directory of its own, the image, 8, 3's six runs,
-5 without `--with-benches`, 2, 6 and 4; **B** four lanes side by side: the stage-6, stage-7 and
+third-party notice's list (since slice WS-K48), its builds (five since slice WS-FC4) side by side,
+each in a target directory of its own, the image, 8, 3's six runs, 5 without `--with-benches`, 2, 6
+and 4; **B** four lanes side by side: the stage-6, stage-7 and
 stage-8 gates' runs (`--part runs`: every step that writes a results file or a log of its own, each
 stage's in its order) and step 1d; **C** the judging in the stage gates' order (`--part judge`: each
 one's differential check, stage plans, matrix checks and ingestion over its runs' files), then 3's

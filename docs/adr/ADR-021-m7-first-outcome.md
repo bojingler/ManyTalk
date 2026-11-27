@@ -8900,3 +8900,9 @@ there, no timing).
      `package: ok` on the release machine (the notice 24 209 bytes, its own lines within 78
      columns, the LLVM exception's verbatim text the only longer lines) and on the administrator's
      Windows machine (15 596 bytes), the path check over cargo tree's Windows paths included.
+   - *The re-check's three nits* (15:45): a package is ManyTalk's when its path is a member of the
+     workspace — the root `Cargo.toml`'s `members` globs, less `exclude`, each with a manifest —,
+     not any path crate inside the repository, so code vendored there one day is checked against
+     the list; adler2's line reads "Copyright (C) Jonas Schievink …" without a doubled word; and
+     the two long lines the review named, both prose (a comment of `scripts/release-gate.sh`, a
+     paragraph of `docs/conformance.md`), are wrapped.
