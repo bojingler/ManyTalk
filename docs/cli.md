@@ -898,8 +898,9 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
   Code session in the project attaches to this server. The lock refuses no start: a second `serve
   --project` or a `manytalk mcp --project` for the project **serves it read-only** — it names this
   process and its port (from `<dir>/build/mcp.writer`) on standard error, in `image_info`'s
-  `readOnly`, in a banner of the page and in the refusal of every write (`readOnly`), keeps no change
-  journal, and builds and loads an image of its own, `<dir>/build/<name>.readonly-<pid>.mtimage`
+  `readOnly`, in a banner of the page and in the refusal of every write (`readOnly`), keeps no
+  change journal, and builds and loads an image of its own,
+  `<dir>/build/<name>.readonly-<pid>.mtimage`
   (under the supervisor of `--mcp` the child's pid, its image removed at a restart too),
   removed at its stop. When this process ends — stopped or killed — a read-only process **takes
   writing over** (ADR-035 K.7; slice WS-MV10): it tries the lock every two seconds (under `--mcp`
