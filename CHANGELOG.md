@@ -19,8 +19,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   classes and copies those rows; `code.packages` counts from it and `code.findClass` walks the
   global table. The answers are unchanged: a retired version is listed with its mark, version and
   `identityHash`, stays linked and keeps the methods bound to it findable.
-- The class-side override table's short check (WS-K44b) also checks the source written, the
-  journal's record and a new version of every row (the fx review's m2; slice WS-K46).
+- The class-side override table's short check (WS-K44b) also checks the three paths it skipped
+  (the fx review's m2; slice WS-K46): every row's source written to its file, and for each short
+  test's rows at once, in one class, the journal's record and a new version.
 
 ### Fixed
 
