@@ -1988,16 +1988,16 @@ own `^ self` excepted), a loop and its send count as cost hints. In the `Level0`
 `SuperSend` to a compiled method is a candidate send when that summary — computed once per worker
 and method, its decision packed into a byte beside the method-cache entry (one a slot of the cache's
 1 024 sets × 2 ways since 0.7.0, following the entry the slot holds; ADR-022 B.1 as amended), so
-that a method that may never speculate costs one bit test — may speculate, its operands are resolved and admissible
-(immediates, values, read-only objects, classes, an object of the process's own home under a method
-that never reads its receiver, blocks capturing only immutable bindings), the process is outside a
-transaction and unmasked, the predictor agrees and a slot of the process's attempt table is free;
-otherwise the send runs inline, as without the flag — since slice WS-L1.4 a send that finds its
-table full at once, before the operands' checks, the authority's verdict and the scheduler's slot
-lookup (about 50 ns a send where it took 92, WS-P2.2's Hold 7). `manytalk inspect` counts the
-speculable methods (B.4; slice WS-B8.1):
-`speculable methods: N of M (by their bytecode, ADR-022 B.3)`, the summary over every method of the
-image read back from the heap — 5952 of 6959 on 0.2's kernel image.
+that a method that may never speculate costs one bit test — may speculate, its operands are resolved
+and admissible (immediates, values, read-only objects, classes, an object of the process's own home
+under a method that never reads its receiver, blocks capturing only immutable bindings), the process
+is outside a transaction and unmasked, the predictor agrees and a slot of the process's attempt
+table is free; otherwise the send runs inline, as without the flag — since slice WS-L1.4 a send that
+finds its table full at once, before the operands' checks, the authority's verdict and the
+scheduler's slot lookup (about 50 ns a send where it took 92, WS-P2.2's Hold 7). `manytalk inspect`
+counts the speculable methods (B.4; slice WS-B8.1): `speculable methods: N of M (by their bytecode,
+ADR-022 B.3)`, the summary over every method of the image read back from the heap — 5952 of 6959 on
+0.2's kernel image.
 
 **The speculative attempt** (C.2–C.4; slice WS-L1.1; the types since M8.0). The
 continuation takes a slot of its process's attempt table (`Level0Table`, eight slots, a slot's

@@ -3571,7 +3571,8 @@ and WS-FC3 for question 2, WS-P12.2 for question 5 —, and the options stay as 
   set chosen by the selector's identity hash rather than its address, two ways a set —, and the
   cache is still emptied at every collection: not emptying it for entries whose selector and method
   lie in the region (which no ordinary collection moves) is J0's to weigh, not WS-SC1's; compiled
-  stores keep the tag-0 and tag-1 refusals G.4 rests on; H.2's segment is J0's or M10's to raise. J0 starts after 0.6.0 (D136), not waiting for ADR-035's remainder.
+  stores keep the tag-0 and tag-1 refusals G.4 rests on; H.2's segment is J0's or M10's to raise. J0
+  starts after 0.6.0 (D136), not waiting for ADR-035's remainder.
 - *ADR-035's remaining slices* (WS-CC1, WS-CC2, WS-MC4, WS-RJ1, WS-RJ2) touch neither the heap nor
   the formats (ADR-035 I) and run beside WS-FC1 to WS-FCH; they need no timing. Where they meet:
   - *files*: `crates/manytalk`'s options and session (WS-FC1's option; WS-RJ2's supervisor, which

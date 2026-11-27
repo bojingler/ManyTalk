@@ -20,9 +20,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the entries per slot (6 KiB a worker, allocated only under the flag; ADR-022 B.1 as amended). On
   0.6.0's image the reference suite's misses fall from 6.5 to 12.7 million, varying with where the
   collector and the region place selectors, to 1.90 to 1.91 million at every placement measured
-  (ADR-026's notes of slice WS-SC1). The epoch, the clear and the emptying at every collection are
-  as before. The measuring build `placement` counts the new geometry, and B.5's simulations take
-  the identity hash from the cache's key.
+  (ADR-026's notes of slice WS-SC1); on the release machine the reference suite and the suite on
+  15 workers ran at 0.984 to 0.985 of 0.6.0's time (one round, RESULTS.md). The epoch, the clear
+  and the emptying at every collection are as before. The measuring build `placement` counts the
+  new geometry, and B.5's simulations take the identity hash from the cache's key.
 
 ### Fixed
 
@@ -30,7 +31,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   its keys, `OrderedCollection>>removeFirst` and the `isEmpty` it sends, shared a slot of the
   direct-mapped cache at `--gc-frozen-code on` and evicted each other once an iteration, 2 000 046
   misses against 70 at `off` (ADR-033's notes of WS-PL1). In one set of two ways they no longer
-  evict each other: the loop misses 68 times at both settings and at every virtual layout counted.
+  evict each other: the loop misses 68 times at both settings and at every virtual layout counted,
+  and on the release machine it runs at 0.88 to 0.91 of 0.6.0's time at `on` and at 0.995 to 1.010
+  of its own time at `off`, where 0.6.0 read 1.12 to 1.14 (ADR-026's notes of slice WS-SC1). Where
+  0.6.0 had no collision the identity hash's load costs about 1 % on that loop under the reference
+  executor and 0 to 1.3 % on `send`, within the rows' spread.
 
 ## [0.6.0] - 2026-11-26
 

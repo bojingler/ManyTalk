@@ -2407,3 +2407,86 @@ lookups are out of line in both builds, `send_at::<Level0>` 2 232 bytes in the b
 candidate alike, so the flag-on send pays what the flag-off send pays. Not proven a cause (no 0.2.1
 binary was timed here), but the structure that set the flag-on rows apart is absent; the readings
 below show the idle rows within 1 + σ at both settings.
+
+**The readings** (the release machine; `crates/mt-conformance/benches/RESULTS.md`'s section "The
+method cache for 0.7.0" has every row, each binary's SHA-256 and the marked runs). The base is main
+95ff2b6a, the candidate b61b203e, each built from a `git archive` at L0 and at L1 (`-C
+metadata=placement-1`) by `tools/platform_study.py`; three holds under the measuring lock, each
+after 60 s of readings below 5 %, the configurations alternating run by run.
+
+- *H1* (12:27 to 13:16, 48 minutes after a quiet wait of 7.4; planned 45): the eight `interp` doits
+  under both executors at `on` and at `off`, eight configurations, five rounds (the slice's
+  `timing.py`: the doits verbatim through `manytalk run`, one reading between two rows, a row read
+  at 5 % or more run again once, 49 of 80 kept rows marked); then `lever-cache`'s
+  `cache.level0-idle-0` at the default `on`, three rounds.
+- *H3* (13:22 to 14:05, after 6.3 minutes' wait): the `Plain` and `send` rows again, ten
+  rounds (4 of 40 marked), then `cache.level0-idle-0` at `off` (`MANYTALK_GC_FROZEN_CODE=off`
+  for every configuration), three rounds.
+- *H2* (lock 14:38 to 15:38; quiet only from 15:17, after 39.6 minutes): `lever-cache`'s
+  `G.suite-reference` and `G.suite-15-default` at `on`, planned at three rounds, at least 20
+  minutes after H3 with the lock free (the coordinator's request, for the TESSERA session's merge
+  checks); stopped at the hold's 60 minutes by the coordinator's ruling after **one round**.
+
+The prices, read against the base:
+
+- *The `interp` rows under both executors, at `on` and at `off`* (H1): each of the 32 rows
+  within 1 + σ but the `Plain` loop at `off` under the reference executor at L1 (1.029 against
+  1.025, ρ₀ 1.008); H3 read that row again at 1.015 / 1.012 (σ 0.064), within, in a quieter hold.
+  The geometric means of the eight rows 0.992 / 0.995 (reference) and 0.985 / 0.990 (one worker)
+  at `on`, 1.008 / 1.012 and 1.001 / 1.006 at `off`. `send` reads 0.999 to 1.019 in both holds —
+  the identity hash's dependent load, about 1 to 2 ns of a send's 66 ns there.
+- *`tx_costs`' `Plain` path* (the `interp` row `Plain`): at `on` 0.881 to 0.905 of the base in both
+  holds, the collision gone; at `off` 1.001 to 1.015 in H3, within 1 + σ.
+- *The `Plain` loop at `on` against `off`*: the candidate 0.995 to 1.010 (H1 and H3, both
+  executors, both layouts), within its σ of 0.021 to 0.088; the base 1.120 to 1.143, D152's known
+  limit.
+- *`level0_costs --only idle`*: within 1 + σ at both settings (`keep`'s rule (ii)), every row
+  0.89 to 0.92 of the base at `on` and the flag-on rows 0.994 to 1.007 at `off`: 0.2.1's loss is
+  not there. The idle cost (on − off) on the `Plain` row reads +2.23 / +4.08 % against the base's
+  +1.31 / +2.79 % at `off` (+3.28 / +4.48 against +1.33 / +3.25 % at `on`), about a point above;
+  on the other four rows it lies on either side of the base's.
+- *64 KiB of entries a worker*, restricted Level 0's arrays 6 KiB beside them (the test above).
+- *The reference suite at the reference executor and at 15 workers* (H2, one round): 0.985 / 0.984
+  (σ 0.009) and 0.984 / 0.985 (σ 0.006), not above 1 + σ — σ the layout moves alone, since one
+  round gives no run-to-run range; a slot for more rounds is the coordinator's to give.
+
+**Departures**, each small:
+
+1. *The `interp` rows by the slice's own driver*, as WS-PL1 timed its loop: the doits verbatim
+   through `manytalk run`, all eight configurations — both builds, both layouts, both settings of
+   `--gc-frozen-code` — alternating in one hold, where `platform_costs` would have needed a hold a
+   setting; `tx_costs`' `Plain` path read as the `interp` row `Plain`, its doit verbatim, not by
+   the `tx_costs` bench. The idle rows and the suites are `lever-cache`'s own commands.
+2. *The idle rows at `off` as well* (H3): at `on` the base's collision makes every row of the
+   candidate about 0.9 of the base's, which would hide a per-send loss; at `off` it cannot.
+3. *The counts' placements*: the virtual shifts at `off` only, since the region needs the
+   default base (ADR-033 G.2: a shifted heap that forms the region panics at the load).
+4. *The miss path out of line* (`lookup_fill`, `#[cold]`), not in B.5's text: the hit path of
+   both lookups is the key, the set's line and its tags.
+5. *The simulations take the identity hash from the real cache's key*, so `attach_heap` and its
+   call in `manytalk`'s measuring build are gone; `unhashed` counts selectors that are no
+   reference.
+6. 0.2.1's departures 1 to 4 kept: `level0_follow` matches class, method and epoch; a selector
+   that is no reference keys by its bits over 8; the key is 64 bits wide; `selector_key` is
+   `#[inline(always)]`.
+7. *A gap before H2* (the coordinator's request, about 13:40): the lock left free for at least 20
+   minutes after H3 for the TESSERA session's merge checks.
+8. *The measured candidate is b61b203e*; the slice's later commits change documentation only — in
+   `crates/manytalk/src/session.rs` and `crates/mt-heap/src/gc_census.rs` doc comments rewritten
+   in as many lines, so that no code moves.
+
+**Findings**, for the integrator:
+
+1. *Two ways, not the identity index, cure the `Plain` loop*: at one way the identity index puts
+   its two keys in one set at every placement (2 000 047 misses), the address index only at `on`;
+   B.5's two ways keep both.
+2. *The address index's misses follow the collector, not only the image*: two suite runs at one
+   placement read 8.49 and 12.74 million misses, likely since the Symbols the suite interns lie
+   where the last collection copied them (not traced); the identity index's lie within 0.3 %.
+3. *ADR-032 question 2's one-thread copy under Level 0's reference executor* (`session.rs`'s
+   `copy_threads`): it rests on the cache's layout dependence, which is gone; whether a seed now
+   repeats at every copy thread count was not measured here.
+4. *J0* (ADR-033 H.7): the cache is still emptied at every collection; entries whose selector and
+   method lie in the frozen code region could be kept.
+5. *The idle cost on the `Plain` row* reads about one point above the base's at both settings
+   (G.5 (ii)'s row, reported since D82); the rows' times lie within 1 + σ.
