@@ -8564,3 +8564,11 @@ testAFileBackAtItsBaseIsANoticeMarkedReturned` (the notice's mark, text and miss
 `adopt_changes` held for the returned notice, then saying nothing differs and what the mark means);
 `tools/tests/test_browser_check.py >> test_the_edit_leg_requires_edit_packages_follow_ups`, and the
 `--edit` leg's step 1c.
+
+Checks (the Mac, 2026-11-27 18:30; targeted, no timed runs, each started only while no `MEASURING` or
+`QUIET-WANTED` was held): `Web-Tools`, `Web-Server`, `Mcp-Server` and `Kernel-Tests`'
+`SystemChangeNotifierTest` and `CodeRegistryTest` under the reference and the parallel executor
+(448 each, 0 failed); `cargo test -p mt-boot --test temporaries`; `manytalk lint corpus`;
+`web/embed.py --check`; `tools/tests/test_browser_check.py` (106); the browser legs `--edit` and
+`--disk` on throw-away servers, each stopped by its stop line; `tools/plugin_check.py` (10 of 10,
+its generated files written); `tools/docs_check.py`.
