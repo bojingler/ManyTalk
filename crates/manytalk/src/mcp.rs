@@ -1288,9 +1288,8 @@ pub(crate) fn packages_literal(application: Option<&[String]>) -> String {
 
 /// A file created afresh at `path` for `flag`, readable by its user alone (mode 0600 on POSIX; on
 /// Windows the directory's ACL — under the profile owner-only, as slice WS-MC4 read it for the token
-/// files; a file named elsewhere takes its directory's, ADR-035 D.3, where the change journal's
-/// directory is made its user's alone by `mt_platform::make_owner_only_dir`, slice WS-W2): an old
-/// file there is removed first, a missing parent directory created.
+/// files; a file named elsewhere takes its directory's, ADR-035 D.3): an old file there is removed
+/// first, a missing parent directory created.
 pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, String> {
     let failed = |error: std::io::Error| format!("cannot write {flag} {}: {error}", path.display());
     if let Some(parent) = path.parent()

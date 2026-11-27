@@ -56,9 +56,10 @@
 //!   limit.
 //! - [`make_owner_only_dir`]: a directory made its user's alone, the change journal's wherever a
 //!   project lies (ADR-035 J.8; slice WS-W2) — no foreign function: mode 0700 on POSIX; on Windows
-//!   a protected ACL of the user, `SYSTEM` and the Administrators, inherited by what it holds, set
-//!   by `icacls` run as a process with the SID `whoami /user` prints (`dacl_of` reads one back on
-//!   Windows).
+//!   exactly a protected ACL of the user, `SYSTEM` and the Administrators, inherited alone by what
+//!   it holds, the user the owner of it all, checked and repaired by `icacls` run as a process with
+//!   the SID `whoami /user` prints; a file system without ACLs (FAT, exFAT) answered
+//!   [`Access::Unprotected`].
 //!
 //! On Windows (ADR-024 B; D52):
 //!
@@ -140,9 +141,12 @@ pub use descriptors::{descriptor_limit, limit_of_proc_limits, limit_of_ulimit};
 pub use groups::{GroupSpread, ProcessorGroup, WorkerPlacement, active_processors, assign_groups};
 pub use mapping::Mapping;
 pub use memory::{Memory, memory, physical_memory};
+pub use owner_only::{
+    Access, Dacl, decode_console, holds_no_acl, icacls_arguments, make_owner_only_dir,
+    owner_of_sddl, saved_entries, sid_of_whoami,
+};
 #[cfg(windows)]
-pub use owner_only::{dacl_of, user_sid};
-pub use owner_only::{icacls_arguments, make_owner_only_dir, sid_of_whoami};
+pub use owner_only::{dacl_of, security_of, user_sid, verbatim};
 pub use pages::{Atomics, GRANULE, advise_huge_pages, give_back, take_back};
 pub use placement::ThreadPlacement;
 pub use signals::{
