@@ -160,11 +160,13 @@ class ReleaseGateScriptTests(unittest.TestCase):
         # verifier runs; steps 1, 1b and 1c each their runs and their judging (slice WS-K22); step 0
         # since WS-FC4 five builds.
         self.assertEqual(len(steps["1d"]), 30 + 2 * len(counts.copies))
-        self.assertEqual(sum(len(v) for v in steps.values()), 26 + 30 + 2 * len(counts.copies))
+        # Step 0 since slice WS-K48 the third-party notice's list first (D154).
+        self.assertEqual(sum(len(v) for v in steps.values()), 27 + 30 + 2 * len(counts.copies))
         image = f"{out}/kernel.mtimage"
         token = f"{out}/memory-token"
         threads = threads_passed()
         expected = {
+            ("0", "notices"): (120, "python3 -B tools/third_party_notices.py check"),
             ("0", "build-release"): (3600, "cargo build --release -p manytalk"),
             ("0", "build-fi"): (3600, "cargo build --release --features fault-injection -p manytalk --target-dir target/fi"),
             ("0", "build-trace"): (3600, "cargo build --release --features level0-trace -p manytalk --target-dir target/l0t"),

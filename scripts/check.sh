@@ -343,4 +343,10 @@ cargo test -p manytalk --test frozen --features manytalk/frozen-verify
 step "cargo build -p manytalk (the default build again)"
 cargo build -p manytalk --quiet
 
+# D154 (slice WS-K48): the third-party notice's list against the toolchain, one warning line and
+# never a failure: rust-toolchain.toml follows stable, and scripts/package.sh refuses a binary of
+# another toolchain until the list is refreshed (tools/third_party_notices.toml's header).
+step "the third-party notice's list against the toolchain (a warning, never a failure; D154)"
+python3 -B tools/third_party_notices.py check --warn
+
 step "all gates passed"
