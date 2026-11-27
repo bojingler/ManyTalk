@@ -7881,9 +7881,9 @@ missing directory an error naming it),
 `on_windows_a_junction_is_refused_and_a_long_path_is_made_its_users_alone` (a junction made by
 `mklink /J` refused, its target's DACL unchanged; a path of 340 characters made so) and
 `on_windows_a_directory_another_account_planted_is_taken_over` (a directory and one inside owned
-by `LOCAL SERVICE`, letting `Everyone` do everything: afterwards the user's, exact; a token
-that cannot give a file another owner skips it, saying so — the ssh session's could, and it
-ran); `journal.rs`' `on_windows_the_journal_outside_the_profile_is_its_users_alone` (the same
+by `LOCAL SERVICE`, letting `Everyone` do everything: afterwards the user's, exact; it needs a
+token that may give a file another owner, `#[ignore]`d since the re-check, and ran with the ssh
+logon's administrator token); `journal.rs`' `on_windows_the_journal_outside_the_profile_is_its_users_alone` (the same
 parent; an earlier session's stored file with its own entry: after `Journal::open` and a snapshot
 the directory exact and the user's, the journal, `units/` and its manifest, `store/` and the
 earlier file, `previous/` inheriting the three alone; the next start making the user the owner of
@@ -7953,3 +7953,46 @@ them, the planted one run; `manytalk`'s unit tests 140 (the journal's 20), `test
 `tests/mcp.rs` 13, `tests/project.rs` 6, all passed; clippy there clean. On the Mac: `mt-platform`
 44, `manytalk`'s unit tests 138, `tests/journal.rs` 12, `tests/mcp.rs` 18, `tests/project.rs` 6;
 clippy and rustdoc for macOS and `x86_64-pc-windows-msvc`; `tools/docs_check.py`.
+
+### After the re-check (2026-11-27 16:18)
+
+The re-check of 3822679e and bc0dd83f: merge, should-fix 1 and 2 fixed; one more commit, this one:
+
+1. *The owner step* ran `/setowner /T` with `/C`, and the owners were never read back: read on the
+   machine, `icacls /setowner /T /C` answers 0 when an entry failed (`/T` without `/C` answered 3,
+   stopping at it). `/C` is gone from `/setowner` and `/reset`: a failure refuses the journal,
+   after one retry once everything inside was reset to inherit alone (an entry inside that denies
+   the user `WRITE_OWNER` is so repaired, one that still refuses it refuses the journal). And
+   since `icacls /T` walks into a junction even with `/L` (read the same way: a dangling junction
+   inside failed `/setowner /T /L` at `dangling\*`), nothing inside may be a link or a junction —
+   std's walk of the directory, before any recursive step; the system's own propagation of the
+   directory's new ACL did not follow one (the test below).
+2. *SDDL's short names*: `icacls` takes them after `*` (`*BU` granted and removed there), so
+   `/remove` names a SID as `/save` wrote it and `full_sid` is gone; a SID no account maps to any
+   more, which `/remove` refuses with 1332, is taken away by `/restore` of the three entries'
+   SDDL, which sets the DACL whole and at once (read there: the orphan gone, the change carried
+   down to the files inside).
+3. *The elevated test* is `#[ignore]` with its reason, and fails when run without an elevated
+   token: `cargo test -p mt-platform -- --include-ignored` on Windows runs it; slice WS-W2 ran it
+   with the ssh logon's administrator token.
+4. *The owners at every start* stay: running the recursive change only when the directory itself
+   needed repair would leave the case of departure 3 — a planted directory with exactly the three
+   entries and its planter as owner — owned by its planter inside.
+5. *The code page* stays 850, a known limit of the messages alone: under another console code page
+   their accented letters come out wrong; what is decided reads SDDL and exit statuses only.
+
+6. *Found while running the tests from an ssh session* (whose shell is PowerShell 7): Windows
+   PowerShell started from PowerShell 7 inherits its `PSModulePath` and cannot load its own
+   modules — `Get-Acl` failed so, where the job started through WMI had passed. Every program now
+   starts without `PSModulePath` (Windows PowerShell takes its default); `DriveInfo`, the shipped
+   path's one use of PowerShell, is a .NET type and needs no module, but runs so too.
+
+New tests on Windows: `on_windows_an_entry_of_a_sid_no_account_maps_to_is_taken_away` (an entry of
+`S-1-5-21-1-2-3-1234` added through `Set-Acl`) and
+`on_windows_a_junction_inside_is_refused_and_its_target_left_alone` (a junction made by `mklink /J`
+inside: refused before any recursive step, the target file's owner and ACL as before). On Windows,
+at the gate's low load as before (16:15 to 16:40): `mt-platform` 63 passed with
+`--include-ignored`, the planted one among them, and 62 with one ignored without it, both from the
+WMI job and from an ssh session; `manytalk`'s unit tests 140 (the journal's 20), `tests/journal.rs`
+12, `tests/mcp.rs` 13, `tests/project.rs` 6; clippy there clean. On the Mac: `mt-platform` 44, the
+journal's 19; clippy for macOS and `x86_64-pc-windows-msvc`.

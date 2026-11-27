@@ -306,8 +306,10 @@ would write ourselves.
   `whoami /user /fo csv /nh`, whose output names the user's SID; `icacls` to read the DACLs
   (`/save`, SDDL whatever the language), to set the directory's exactly (`/inheritance:r /grant:r`
   with the user, `SYSTEM` and the Administrators, full control each, inherited by what it holds,
-  then `/remove` and `/remove:d`), to make the user the owner of it all (`/setowner /T`) and to
-  reset what inside holds an entry of its own (`/reset /T`), links as links (`/L`); and, only when
+  then `/remove` and `/remove:d`, or `/restore` of the three entries' SDDL where a SID cannot be
+  named), to make the user the owner of it all (`/setowner /T`, never `/C`, under which a failure
+  answers 0) and to reset what inside holds an entry of its own (`/reset /T`), links as links
+  (`/L`), once no link or junction inside is found by std's directory walk; and, only when
   setting the ACL fails, Windows PowerShell's `System.IO.DriveInfo` for the file system's name
   (FAT and exFAT hold no ACL). `SetNamedSecurityInfoW`, `GetVolumeInformationW` and the token's
   calls stay undeclared. `dacl_of` and `security_of` (`Get-Acl`, the owner too) read them back for

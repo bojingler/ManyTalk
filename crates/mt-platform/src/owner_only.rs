@@ -15,17 +15,23 @@
 //!   3. the directory's DACL is read (`icacls /save`, its SDDL whatever the system's language);
 //!      when it is not exactly the three entries, protected, `icacls /inheritance:r /grant:r`
 //!      drops the inherited entries and grants the three, and `/remove` takes away every other
-//!      SID's entry and a deny entry of the three — each step only narrows what others may do —,
-//!      and it is read again;
-//!   4. `icacls /setowner /T` makes the user the owner of the directory and of all it holds (a
-//!      planted directory's owner keeps the right to change its ACL);
+//!      SID's entry, named as `/save` wrote it, and a deny entry of the three — each step only
+//!      narrows what others may do —; if it is still not exact (a SID no account maps to any more,
+//!      which `/remove` refuses), `icacls /restore` sets the three entries whole and at once; it is
+//!      read again;
+//!   4. nothing inside is a link or a junction, which `/T` would follow out of the directory;
+//!      `icacls /setowner /T`, without `/C` so that one entry it cannot change fails it, makes the
+//!      user the owner of the directory and of all it holds (a planted directory's owner keeps the
+//!      right to change its ACL) — after a failure everything inside is reset to inherit alone and
+//!      it is tried once more;
 //!   5. every entry inside is read (`icacls /save /T`): one that holds an entry of its own, or
 //!      another SID's, is reset to inherit alone (`icacls /reset /T`) and read again.
 //!
 //!   Every program runs from `%SystemRoot%\System32`, without a console window and under a time
 //!   limit, every path in its verbatim form (`\\?\`, past 260 characters), and links are worked on
 //!   as links (`/L`). Any step that fails, and any entry still not as it should be, fails the call
-//!   with the programs' messages (their console code page, 850 on a German system, decoded) —
+//!   with the programs' messages (decoded from code page 850, a German or Western European
+//!   system's console code page; under another the messages' accented letters come out wrong) —
 //!   except on a file system that holds no ACL at all (FAT, FAT32, exFAT; asked of
 //!   `System.IO.DriveInfo` through PowerShell only then), which answers [`Access::Unprotected`]
 //!   naming it.
@@ -320,8 +326,11 @@ mod imp {
     /// Runs the system's program `name` under [`LIMIT`], its two outputs read beside it; at the
     /// limit it is killed.
     fn run(name: &str, args: &[OsString]) -> Result<(Answer, Vec<u8>), String> {
+        // PowerShell 7 sets `PSModulePath` for what it starts, and Windows PowerShell then fails
+        // to load its own modules (`Get-Acl`'s, read by slice WS-W2): its default is taken.
         let mut child = Command::new(system_program(name))
             .args(args)
+            .env_remove("PSModulePath")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -470,6 +479,62 @@ mod imp {
         Ok(entries)
     }
 
+    /// Every entry under `dir` a real directory or file: no symbolic link and no junction (std
+    /// counts a junction a link), which the journal never makes.
+    fn no_link_inside(dir: &Path) -> Result<(), String> {
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(next) = pending.pop() {
+            let entries = std::fs::read_dir(&next)
+                .map_err(|error| format!("cannot read {}: {error}", next.display()))?;
+            for entry in entries {
+                let entry =
+                    entry.map_err(|error| format!("cannot read {}: {error}", next.display()))?;
+                let kind = entry
+                    .file_type()
+                    .map_err(|error| format!("cannot read {}: {error}", entry.path().display()))?;
+                if kind.is_symlink() {
+                    return Err(format!(
+                        "{} is a link or a junction, which nothing here makes",
+                        entry.path().display()
+                    ));
+                }
+                if kind.is_dir() {
+                    pending.push(entry.path());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets the DACL of the directory `target` to exactly the three entries, protected, at once:
+    /// `icacls <parent> /restore <file>`, the file in `/save`'s form (UTF-16, the name's line
+    /// then the SDDL), so that no other SID needs naming.
+    fn restore_exact(target: &Path, user: &str) -> Result<(), String> {
+        let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+            return Err(format!("{} has no parent", target.display()));
+        };
+        let sddl = format!("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{user})");
+        let text = format!("{}\r\n{sddl}\r\n", name.to_string_lossy());
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let file = std::env::temp_dir().join(format!(
+            "mt-platform-restore-{}-{:?}.txt",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&file, bytes)
+            .map_err(|error| format!("cannot write {}: {error}", file.display()))?;
+        let args: Vec<OsString> = vec![
+            parent.as_os_str().to_owned(),
+            "/restore".into(),
+            verbatim(&file)?.into_os_string(),
+            "/L".into(),
+            "/Q".into(),
+        ];
+        let result = icacls(args, "/restore");
+        let _ = std::fs::remove_file(&file);
+        result
+    }
+
     fn dacl(sddl: &str) -> Result<Dacl, String> {
         Dacl::parse(sddl).ok_or_else(|| format!("unreadable DACL {sddl:?}"))
     }
@@ -548,16 +613,15 @@ mod imp {
                 return unprotected(why);
             }
             let now = dacl(&saved(&target, false).map_err(failed)?.remove(0).1).map_err(failed)?;
+            // Another SID's entry removed by the SID as `/save` wrote it (`icacls` takes SDDL's
+            // abbreviations after `*`), a deny entry of the three too. A SID no account maps to
+            // any more is refused by `/remove` (1332): the step below sets the DACL whole.
             let foreign = now.foreign_sids(&user);
             if !foreign.is_empty() {
                 let mut args: Vec<OsString> = vec![target.as_os_str().to_owned(), "/remove".into()];
-                args.extend(
-                    foreign
-                        .iter()
-                        .map(|sid| OsString::from(format!("*{}", full_sid(sid)))),
-                );
+                args.extend(foreign.iter().map(|sid| OsString::from(format!("*{sid}"))));
                 args.extend(["/L".into(), "/Q".into()]);
-                icacls(args, "/remove").map_err(failed)?;
+                let _ = icacls(args, "/remove");
             }
             if now.denies_one_of_three(&user) {
                 let mut args: Vec<OsString> =
@@ -566,24 +630,53 @@ mod imp {
                     args.push(format!("*{sid}").into());
                 }
                 args.extend(["/L".into(), "/Q".into()]);
-                icacls(args, "/remove:d").map_err(failed)?;
+                let _ = icacls(args, "/remove:d");
             }
-            let after = saved(&target, false).map_err(failed)?.remove(0).1;
+            let mut after = saved(&target, false).map_err(failed)?.remove(0).1;
+            if !dacl(&after).map_err(failed)?.is_owner_only_top(&user) {
+                // The DACL set whole and at once from its SDDL (`/restore`), naming no other SID.
+                if let Err(why) = restore_exact(&target, &user) {
+                    return unprotected(why);
+                }
+                after = saved(&target, false).map_err(failed)?.remove(0).1;
+            }
             if !dacl(&after).map_err(failed)?.is_owner_only_top(&user) {
                 return unprotected(format!("its ACL is {after} after the change"));
             }
         }
-        // 4. The user the owner of the directory and of everything inside it.
-        let owner: Vec<OsString> = vec![
-            target.as_os_str().to_owned(),
-            "/setowner".into(),
-            format!("*{user}").into(),
-            "/T".into(),
-            "/L".into(),
-            "/C".into(),
-            "/Q".into(),
-        ];
-        icacls(owner, "/setowner").map_err(failed)?;
+        // 4. The user the owner of the directory and of everything inside it, without `/C`, so
+        // that one entry it cannot change stops it and fails it (with `/C` `icacls` answers 0
+        // whatever failed, read by slice WS-W2). An entry inside whose own entries keep the user
+        // from it (a deny of `WRITE_OWNER`, say) is reset to inherit alone first and tried once
+        // more; one it still cannot change refuses the journal.
+        let owner = || -> Vec<OsString> {
+            vec![
+                target.as_os_str().to_owned(),
+                "/setowner".into(),
+                format!("*{user}").into(),
+                "/T".into(),
+                "/L".into(),
+                "/Q".into(),
+            ]
+        };
+        // Nothing inside a link or a junction, which `/T` would follow out of the directory (read
+        // by slice WS-W2: `icacls` walks into a junction under `/T` even with `/L`).
+        no_link_inside(&target).map_err(failed)?;
+        let mut inside = target.clone().into_os_string();
+        inside.push(r"\*");
+        let reset = || -> Vec<OsString> {
+            vec![
+                inside.clone(),
+                "/reset".into(),
+                "/T".into(),
+                "/L".into(),
+                "/Q".into(),
+            ]
+        };
+        if icacls(owner(), "/setowner").is_err() {
+            icacls(reset(), "/reset").map_err(failed)?;
+            icacls(owner(), "/setowner").map_err(failed)?;
+        }
         // 5. Everything inside it inheriting the three entries alone; the directory's own entry is
         // the one under its own name.
         let name = target
@@ -601,20 +694,7 @@ mod imp {
         };
         let mut entries = saved(&target, true).map_err(failed)?;
         if misfit(&entries).is_some() {
-            let mut inside = target.clone().into_os_string();
-            inside.push(r"\*");
-            icacls(
-                vec![
-                    inside,
-                    "/reset".into(),
-                    "/T".into(),
-                    "/L".into(),
-                    "/C".into(),
-                    "/Q".into(),
-                ],
-                "/reset",
-            )
-            .map_err(failed)?;
+            icacls(reset(), "/reset").map_err(failed)?;
             entries = saved(&target, true).map_err(failed)?;
             if let Some((entry, sddl)) = misfit(&entries) {
                 return Err(failed(format!("{entry} keeps the ACL {sddl}")));
@@ -627,33 +707,6 @@ mod imp {
         // 1. Still a real directory: not swapped for a link meanwhile.
         real_directory(path)?;
         Ok(Access::OwnerOnly)
-    }
-
-    /// An SDDL SID as `icacls` takes it after `*`: the abbreviations SDDL writes for well-known
-    /// SIDs spelled out where `icacls` needs it; a full SID as it is.
-    fn full_sid(sid: &str) -> String {
-        match sid {
-            "WD" => "S-1-1-0",
-            "AU" => "S-1-5-11",
-            "BU" => "S-1-5-32-545",
-            "BG" => "S-1-5-32-546",
-            "IU" => "S-1-5-4",
-            "NU" => "S-1-5-2",
-            "AN" => "S-1-5-7",
-            "CO" => "S-1-3-0",
-            "CG" => "S-1-3-1",
-            "OW" => "S-1-3-4",
-            "LS" => "S-1-5-19",
-            "NS" => "S-1-5-20",
-            "PU" => "S-1-5-32-547",
-            "RD" => "S-1-5-32-555",
-            "RU" => "S-1-5-32-554",
-            "AC" => "S-1-15-2-1",
-            "SU" => "S-1-5-6",
-            "BO" => "S-1-5-32-551",
-            other => other,
-        }
-        .to_string()
     }
 }
 
@@ -992,6 +1045,65 @@ mod tests {
             assert!(error.contains("missing"), "{error}");
         }
 
+        /// An entry of a SID no account maps to any more, which `icacls /remove` refuses (1332),
+        /// is taken away all the same: the DACL is set whole from its SDDL.
+        #[test]
+        fn on_windows_an_entry_of_a_sid_no_account_maps_to_is_taken_away() {
+            let scratch = Scratch::new("orphan");
+            let dir = scratch.0.join("journal");
+            std::fs::create_dir_all(&dir).unwrap();
+            let text = dir.to_string_lossy().replace('\'', "''");
+            let script = format!(
+                "$a = Get-Acl -LiteralPath '{text}'; \
+                 $s = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-21-1-2-3-1234'); \
+                 $a.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(\
+                 $s, 'Read', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))); \
+                 Set-Acl -LiteralPath '{text}' $a"
+            );
+            let output = Command::new("powershell.exe")
+                .env_remove("PSModulePath")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                decode_console(&output.stderr)
+            );
+            let before = dacl_of(&dir).unwrap();
+            assert!(before.contains(";;;S-1-5-21-1-2-3-1234)"), "{before}");
+            assert_eq!(make_owner_only_dir(&dir).unwrap(), Access::OwnerOnly);
+            assert_owner_only(&dir, &[]);
+        }
+
+        /// A junction inside the directory is refused before any recursive step, which would
+        /// follow it out (`icacls /T` walks into a junction even with `/L`): what it points to
+        /// keeps its owner and its ACL.
+        #[test]
+        fn on_windows_a_junction_inside_is_refused_and_its_target_left_alone() {
+            let scratch = Scratch::new("inside");
+            let dir = scratch.0.join("journal");
+            let elsewhere = scratch.0.join("elsewhere");
+            std::fs::create_dir_all(dir.join("units")).unwrap();
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            std::fs::write(elsewhere.join("mine.txt"), "x").unwrap();
+            let file = elsewhere.join("mine.txt").to_string_lossy().into_owned();
+            icacls(&[&file, "/grant", "*S-1-5-32-545:R", "/q"]);
+            let before = security(&elsewhere.join("mine.txt"));
+            let status = Command::new("cmd.exe")
+                .args(["/c", "mklink", "/J"])
+                .arg(dir.join("units").join("store"))
+                .arg(&elsewhere)
+                .output()
+                .unwrap()
+                .status;
+            assert!(status.success(), "mklink /J: {status}");
+            let error = make_owner_only_dir(&dir).unwrap_err();
+            assert!(error.contains("junction"), "{error}");
+            assert_eq!(security(&elsewhere.join("mine.txt")), before);
+            std::fs::remove_dir(dir.join("units").join("store")).unwrap();
+        }
+
         /// A junction where the directory should be is refused, and what it points to is left as
         /// it was; a path past 260 characters is worked on all the same.
         #[test]
@@ -1032,9 +1144,10 @@ mod tests {
         /// A directory planted by another account — owned by `LOCAL SERVICE` and letting
         /// `Everyone` do everything, a directory inside owned by it too — is taken over: the user
         /// its owner and the owner of what it holds, the ACL exact. Only a token that may give a
-        /// file another owner can plant one (an administrator's, which an ssh logon has); without
-        /// it the test says so and plants nothing.
+        /// file another owner can plant one, an administrator's elevated one (slice WS-W2 ran it
+        /// with an ssh logon's): `cargo test -p mt-platform -- --ignored` there.
         #[test]
+        #[ignore = "needs a token that may give a file another owner (an elevated administrator's)"]
         fn on_windows_a_directory_another_account_planted_is_taken_over() {
             let scratch = Scratch::new("planted");
             let dir = scratch.0.join("journal");
@@ -1048,10 +1161,10 @@ mod tests {
                 "*S-1-1-0:(OI)(CI)F",
                 "/q",
             ]);
-            if !icacls_ok(&[&text, "/setowner", "*S-1-5-19", "/T", "/q"]) {
-                eprintln!("skipped: this token cannot give a directory another owner");
-                return;
-            }
+            assert!(
+                icacls_ok(&[&text, "/setowner", "*S-1-5-19", "/T", "/q"]),
+                "this token cannot give a directory another owner: run it with an elevated one"
+            );
             icacls(&[&units, "/grant", "*S-1-5-19:(OI)(CI)F", "/q"]);
             let planted = security(&dir);
             assert_eq!(owner_in(&planted), "LS", "{planted}");
