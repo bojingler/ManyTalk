@@ -7919,6 +7919,12 @@ over the file, `SourcesWriter >> syncTarget:`, as before).
 6. *The policies and `#globals` are the build's*: a redefinition keeps the record's policies
    (WS-K42), and the image holds no `#globals` in a record, so a `package.st` changing them is not
    taken in rather than half taken in.
+7. *A `package.st` is compared at every poll that finds it differing* (`SourcesWriter >>
+   pollPaths:`), found by the slice's first run: WS-MV5's review keyed a file's comparison by its
+   hash, its base's and the code-modification epoch, and a package's record changes advance no
+   epoch, so the cached targets outlived the record's redefinition — the adoption found its target
+   still remaining, and a record changed in the image stayed `disk` rather than `both`. The file is
+   small; a class or extension file keeps the key.
 
 **Tests.** `ClassDefinitionReaderTest >> testReadsAPackageStAsTheRustReaderDoes` (tonel.rs's
 `reads_extensions_and_packages` and the policy tests' reads, package_header's twelve refusals with
@@ -7942,4 +7948,7 @@ record the file's on adopt and nothing diverged, an unknown requirement reported
 `packageText`, the page's lines) and the browser check's `--edit` step 1b (`edit_package_steps`:
 the pane on the record, a save read back, an unknown requirement refused with the manager's text,
 the second tab's change under the first tab's edit compared, Take theirs, Put mine back and the save
-over theirs).
+over theirs) and the `--disk` leg's package step (`disk_package_steps`: a package defined, its
+`package.st` edited in the scratch directory, the bar naming its target, Load from disk… taking it
+in, one naming an unknown requirement refused with the manager's text, the dialog left open and the
+record as it was, the file put back and nothing differing).
