@@ -937,7 +937,16 @@ a build, and built and checked afterwards.
   replace kept and replaces rolled back by an abort, and a buffer an actor owns refused with
   `OwnershipError` as a write and as a source, with PrimitiveBarrierTest's keeper).
 - **The timing**: to be measured after the build, on a quiet machine.
-- **Checks**: to be run after the build.
+- **Checks** (targeted, D137; 2026-11-27 14:08 to 14:25 on the merged tree, TESSERA's merge of
+  main 0.6.0 under the slice, each run after the lock check): rustfmt; `cargo test -p
+  mt-authority` (197), `-p mt-interp` (every test binary, 220), `-p mt-tx` (9),
+  `-p mt-syntax --test corpus_syntax`; clippy (`--all-targets`) and rustdoc with `-D warnings`
+  for `mt-authority`, `mt-interp` and `mt-tx` — clippy's doc lint found a module doc line that
+  began with `>>`, rewrapped —; `docs_check`; the image's build (0 errors, 0 warnings);
+  Kernel-Tests (1,092, 17 skipped for `fault-injection`; `ByteCopyTest`'s 9 among them) under the
+  reference executor, `--parallel`, `--level0` and `--level0=broad` with the release binary, and
+  `ByteCopyTest` with `PrimitiveBarrierTest` under the four with the debug binary, its debug
+  assertions on — all green.
 - **How the project calls them**: it does already. `TesseraByteWriter >> nextPutAll:` and `grow:`
   send `replaceFrom:to:with:startingAt:` to its ByteBuffer, and the checksums and OIDs take
   `copyFrom: 1 to: 16` of a digest, so encoding a byte string copies it in one primitive; the
