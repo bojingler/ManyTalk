@@ -974,7 +974,7 @@ answers it, or the image withdraws it: an approval's question that expired or wa
 the browser page, since slice WS-MV9; at most `hold`, ten minutes and a minute, after which the
 supervisor withdraws it toward the client itself, said on standard error
 (`… got no answer and no withdrawal within 660 s; withdrawing it toward the client`), answers it to
-the image as a client that could not ask, so that a call held on it is answered declined, and
+the image with a mark of its own, so that a call held on it is answered `approvalTimedOut`, and
 takes every later answer to it for no question, said on standard error too
 (`… which was withdrawn, is taken for no question`), since slice WS-K47) — **and** the endpoint
 then answered no ping within `probe`: a passed deadline is a question to the endpoint (said on
@@ -996,7 +996,7 @@ variable sets):
 | `probe` | 30 s | a browsing call's: the endpoint's answer to the ping |
 | `accept` | 30 s | `serve`: a connection waiting while the image accepts none |
 | `restarts`, `window` | 3, 600 s | J.6: three restarts within ten minutes stop the restarting |
-| `hold` | 660 s | for the tests alone (slice WS-K47): an approval's question lives ten minutes, so one open a minute longer is withdrawn; never tripled |
+| `hold` | 660 s | for the tests alone (slice WS-K47): an approval's question lives ten minutes, so one open a minute longer is withdrawn; never tripled. A shorter `hold` changes how approvals behave: a question is withdrawn and its call answered `approvalTimedOut` before the user's ten minutes are up |
 
 A child that **crashes** (exits without its clean stop) or hangs is killed — `SIGKILL`,
 `TerminateProcess` on Windows — and a new one starts, said on standard error (`manytalk mcp: the
