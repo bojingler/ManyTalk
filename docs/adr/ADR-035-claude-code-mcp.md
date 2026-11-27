@@ -7821,3 +7821,10 @@ taken for none and a second one handed on, an id asked again handed on, and the 
 the withdrawal's write is the one `restart` makes, which `tests/supervisor.rs`'
 `a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_other` reads
 through the pipes.
+
+**Checks** (targeted): on the Mac (11:58), `manytalk`'s unit tests (139, the supervisor's 15),
+`--test supervisor` (20) and `--test mcp` (18); on the administrator's Windows machine (11:59),
+the supervisor's unit tests (15) and `--test supervisor` (19; the hung child's test is POSIX's),
+m1's withdrawal through Windows' pipes among them; at 14:05 clippy for `manytalk` with its tests
+for macOS and `x86_64-pc-windows-msvc`, rustdoc for both, rustfmt, `tools/docs_check.py` and
+`tools/cli_doc_check.py`.
