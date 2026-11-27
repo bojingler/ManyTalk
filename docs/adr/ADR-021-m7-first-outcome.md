@@ -8866,8 +8866,8 @@ there, no timing).
 7. **Beside the brief.** `CONTRIBUTING.md`'s archive list gained `claude-code/`, which it had not
    named since slice WS-CC1. The tool's `write` runs `rustc` and `cargo tree` itself, in the
    checkout, so that `scripts/package.sh` makes one call and its tests stand the tool in.
-8. **After the review** (14:44 to 15:xx). The independent review found the slice mergeable, with
-   one should-fix and five nits, all taken:
+8. **After the review** (14:44 to 15:42; the checks waited out WS-SC1's hold, 14:38 to 15:38). The
+   independent review found the slice mergeable, with one should-fix and five nits, all taken:
    - *A toolchain update surfaced only at the gate's step 9.* `rust-toolchain.toml` follows
      `stable`, and the committed list's test skips under another toolchain, so `scripts/check.sh`
      stayed green after `rustup update` and the refusal came hours into the gate. Now the release
@@ -8894,3 +8894,9 @@ there, no timing).
      its copyright lines and the LLVM exception's leave for the portions an executable embeds.
    - *Lines past 78 columns.* The notice's own text is wrapped at 78 (the title names the
      platform, the target and the toolchain the line below it); the licence texts stay verbatim.
+   - *Checks.* `test_third_party_notices.py` (34) and `test_package.py` (13) on both machines,
+     `test_release_gate.py` (22; step 0's new line) on the release machine, `check --all` and
+     `check --warn`, `docs_check.py`, `cli_doc_check.py`; `scripts/package.sh --out` at d7eea807,
+     `package: ok` on the release machine (the notice 24 209 bytes, its own lines within 78
+     columns, the LLVM exception's verbatim text the only longer lines) and on the administrator's
+     Windows machine (15 596 bytes), the path check over cargo tree's Windows paths included.
