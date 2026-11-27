@@ -1300,14 +1300,15 @@ In the browser, a bar names the files and **Load from disk…** does the same on
 package's `package.st` is taken in too (since slice WS-K45): its requirements and its comment
 redefine the package, as `define_package` would, so that a requirement no package meets or a
 requirement cycle is refused with the image's own words and the file left as it is, nothing half
-applied; a `package.st` that differs in its formatting alone is no change. Not taken in, each said in
-the reply: a package added or removed on disk (while its `package.st` differs, the package's
+applied; a `package.st` that differs in its formatting alone is no change. Not taken in, each said
+in the reply: a package added or removed on disk (while its `package.st` differs, the package's
 definition, change and removal are refused `conflict`), a change of a package's `#temporaries`,
 `#classVariables` or `#globals`, which the build reads, and a file too large for a poll —
 **Reconnect** or restart the server for those. In the browser,
 **Edit package…** in the packages' menu edits the selected package's requirements and comment, a
 change another writer made meanwhile opening the compare view as for a class (disabled for a package
-of the kernel under a project). Claude Code's `/rewind` of files is still section 11's `rewind_image`.
+of the kernel under a project).
+Claude Code's `/rewind` of files is still section 11's `rewind_image`.
 
 ## 13. Kept true to the release: the check
 

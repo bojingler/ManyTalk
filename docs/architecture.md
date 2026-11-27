@@ -2559,7 +2559,8 @@ registry delivers to the views and workspaces that registered the target; a sess
 change of such a target before effect, and `code.loadFromDisk` (the page's Load from disk…, the
 endpoint's `adopt_changes` after the user's approval) takes the disk's versions in through the
 manager — since slice WS-K45 a `package.st`'s too, read by `ClassDefinitionReader readPackage:`
-and taken in as the package's redefinition. The project's lock (C.3) is a marker: the process that takes it writes; another serves
+and taken in as the package's redefinition. The project's lock (C.3) is a marker: the process that
+takes it writes; another serves
 the project read-only (`Floor`: no journal, an image of its own, every write refused).
 
 *Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice

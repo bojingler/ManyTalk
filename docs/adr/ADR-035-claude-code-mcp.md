@@ -7812,7 +7812,8 @@ package's record is not taken in from disk". No decision of the administrator wa
   next Save names the record it made.
 - *The base.* `redefinePackage:args:id:` compares the record's requirements and comment with the
   base's (`package:isAtBase:`, a missing comment the empty one, as a class pane's) and, where they
-  differ, answers `stale { requires, comment, state }` with theirs (`replyPackageStale:name:record:`);
+  differ, answers `stale { requires, comment, state }` with theirs
+  (`replyPackageStale:name:record:`);
   then it applies the redefinition expecting `{ 'package <name>'. state }` in the manager's turn
   (`packageBaseOf:name:`, the expectation list's entry an MCP write carries), so that a change
   between the session's comparison and the turn is refused `stale` too. A package removed since is
@@ -7889,12 +7890,12 @@ and stated in the refusals' texts:
 
 **For WS-MV10** (a read-only process taking writing over, K.7), which calls the disk path: the entry
 points are unchanged. The browser's Load from disk… sends `code.loadFromDisk { files: [{ path, hash,
-keep? }] }` with each file's `path` and `hash` as `code.diskChanges` answered them (`hash` null for a
-file gone) and `keep` the keys of targets changed in both whose image versions stay; `adopt_changes
-{ workspace, paths?, keep? }` asks the user and then sends the same `code.loadFromDisk`
+keep? }] }` with each file's `path` and `hash` as `code.diskChanges` answered them (`hash` null for
+a file gone) and `keep` the keys of targets changed in both whose image versions stay;
+`adopt_changes { workspace, paths?, keep? }` asks the user and then sends the same `code.loadFromDisk`
 (`McpEndpoint >> adoptChanges:`). A `package.st` among the files needs nothing more from a caller:
-its target's key is `package <name>`, and `keep` may name it (the image's record is then written over
-the file, `SourcesWriter >> syncTarget:`, as before).
+its target's key is `package <name>`, and `keep` may name it (the image's record is then written
+over the file, `SourcesWriter >> syncTarget:`, as before).
 
 **Readings, each with its reason.**
 
@@ -7929,7 +7930,8 @@ testAPackageFormReadsTheRecordAndAStaleBaseIsRefusedWithTheirs` (`code.package`,
 the base, the same base again refused `stale` with theirs, Keep mine on theirs, a state the turn
 refuses, a mistyped base, `notFound`, a removed package `stale { removed }`),
 `testUnderAProjectTheKernelsPackagesAreMarkedForTheForm` (`kernel` in `code.packages` and
-`code.package` under a project, none without) and `testAPackageStChangedOnDiskIsTakenInAsARedefinition`
+`code.package` under a project, none without) and
+`testAPackageStChangedOnDiskIsTakenInAsARedefinition`
 (the redefinition refused `conflict`, `code.diskChanges`' target, the adoption under the writer
 `disk` writing nothing, another formatting no change, an unknown requirement and a cycle refused
 with the manager's texts and the file still listed, a removal on disk not taken in);

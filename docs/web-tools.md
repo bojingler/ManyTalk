@@ -251,7 +251,8 @@ its comment —; a requirement the registry does not hold and one that would mak
 with the manager's own text, nothing changed; a `package.st` changed on disk refuses it `conflict`
 until **Load from disk…** takes the file in. The entry is disabled for `(unpackaged)` and, under
 `--project`, for a package of the kernel (its record is the release's, ADR-035 B.5), the reason in
-the entry's title. **Remove package…** and **Remove class…** in the packages' and the classes' menus (**Remove…** in their tool
+the entry's title. **Remove package…** and **Remove class…**
+in the packages' and the classes' menus (**Remove…** in their tool
 bars until slice WS-E10.1) remove the selected package or class after a confirmation
 (`code.removePackage`, `code.removeClass`): a package with classes is refused until they are
 removed, a kernel class and a class with subclasses are refused. **Export as Tonel** is in both
@@ -1882,7 +1883,8 @@ registry holds — `{ name, requires, comment, temporaries, classVariables, clas
 kernelText?, state }`, `kernel` whether it is a package of the kernel under a project with the
 refusal a redefinition would meet, `state` its state as the manager's turn compares it —,
 `notFound` for a package the registry does not hold; under a project `code.packages`' entries carry
-`kernel` too. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the registry
+`kernel` too. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the
+registry
 (`packageRemoved`); refused while a class bound to its name is in the package or another package
 requires it, `notFound` for a name the registry does not hold. A package change advances no
 code-modification epoch: its `epoch` is the epoch it was published at.
@@ -2948,7 +2950,8 @@ requirements prefilled), which the second tab's list gains from its view's notic
 `code.changed` event before slice WS-MV2); since slice WS-K45 Edit package… opens the pane on its
 record, saves a requirement and a comment, shows the manager's refusal of an unknown requirement,
 and compares a save over the second tab's change of the comment (the compare view of kind
-`package`; Take theirs, Put mine back and the save over theirs); New class… opens the package's header template, and a
+`package`; Take theirs, Put mine back and the save over theirs);
+New class… opens the package's header template, and a
 value class `BrowserPoint<n>` with the field `x` and a comment is saved, which the second tab's list
 gains too; the class pane's divider (slice WS-K9), with the viewport 1000 pixels high so that every
 move has room: a separator, horizontal, a tab stop controlling the header, its cursor `row-resize`,
