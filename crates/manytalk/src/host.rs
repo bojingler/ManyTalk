@@ -31,7 +31,7 @@
 //! | `sourcesWritten` | path relative to the sources root (String) | [`crate::journal::Journal::written`] | `ByteArray` of the hash, or `nil` |
 //! | `journalRecovery` | — | [`crate::journal::Journal::recovery`] | `ByteArray` of JSON, or `nil` without a journal |
 //! | `journalEntry` | seq (SmallInteger) | [`crate::journal::Journal::entry`] | `ByteArray` of JSON, or `nil` |
-//! | `sourcesDiverged` | `nil`, or an Array of paths relative to the sources root; texts (0 or 1) | [`crate::sources::Sources::diverged`] (every sources root; ADR-035 K.8) | `ByteArray` of JSON |
+//! | `sourcesDiverged` | `nil`, or an Array of paths relative to the sources root; texts (0 or 1) | [`crate::sources::Sources::diverged`] (every sources root; ADR-035 K.8; since slice WS-MV10 with `takingOver`, K.7's take-over) | `ByteArray` of JSON |
 //! | `sourcesRebase` | path relative to the sources root (String), hash (String, or `absent`), journal (0 or 1) | [`crate::sources::Sources::rebase`], and with journal 1 — a file taken in, not one the poll found the image's — the journal's expectation ([`crate::journal::Journal::rebase`]) | SmallInteger 1 when taken in, 0 when the file changed again |
 //! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input |
 //! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone) | `nil` |
@@ -1304,7 +1304,15 @@ impl Host for CliHost {
                 }
             }
             "journalRecovery" => match self.settings.journal.borrow().clone() {
-                Some(journal) => self.byte_array(heap, roots, journal.recovery().as_bytes()),
+                Some(journal) => {
+                    let record = journal.recovery();
+                    // ADR-035 K.7 (slice WS-MV10): the image starts the journal a take-over
+                    // opened; from now on its tools may write, which the poll's answer says.
+                    if let Some(sources) = self.settings.sources.borrow().as_ref() {
+                        sources.journal_started();
+                    }
+                    self.byte_array(heap, roots, record.as_bytes())
+                }
                 None => Ok(nil),
             },
             "journalEntry" => {

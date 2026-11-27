@@ -18,6 +18,8 @@ Browser tabs on the same image (manytalk mcp --web-port; slice WS-MC1b, m5 of WS
 
 Several writers (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). Each workspace is a dependent of the image's code (McpWorkspace >> dependent): a read naming it registers what it read from the stream's seq before it (prepare:, registerFor:), a write its target, watch and unwatch what it names; I drain its notice queue every slice (drainNoticesOf:), and the reply to its next call heads its notices, as many as the client passes inline, which delivers them (headNoticesOf:into:text:budget:). The gate (gate:) refuses a workspace's call that changes or runs code with dependenciesChanged while it has a notice not yet delivered. Every write carries a base — m, c or p, the epoch read at and the hash of the target's text, or absent — checked against the target now and my record of each target's latest writer (refusesBase:of:for:, lastWriters, noteWriterOf:); a write whose target another writer changed last asks the user by elicitation (approves:targets:yours:, McpApproval): an InputRequiredResult whose requestState names the approval (2026-07-28), my elicitation/create on the call's stream (the legacy era, takeClientResponse:session:), or an approval task (--approval task, McpTask), the answer reaching me, never the model; checkpoint's accept asks the same way. The tasks extension's tasks/get, tasks/update and tasks/cancel serve the approval tasks and the watch tasks (watchChanges:), which complete with a workspace's notices without delivering them; notices counts a Claude Code session's workspaces' notices for the plugin's prompt hook (noticesTool:). Since the review of slice WS-MV3: a reply heads notices in batches that fit what Claude Code keeps whole (inlineLimitOf:isError:), a call past two minutes delivering none (isForeground:); every answer settles its write by one path (settle:decision:answer:for:), a resumed write passing the files check and the gate again (resume:); a write's base is compared again in PackageManager's turn (expectationsOf:, expecting:ask:args:for:); my record of latest writers starts from the change journal's (restoreWriters:); a task answers only its client (ownerOf:name:). A workspace's evaluation cannot replace another writer's method: the install point refuses it (CodeChangeConflict). Since slice WS-MV7 (the administrator's decision D144) the writer is the Claude Code session that opened the workspace — open_workspace's client, which I keep for every workspace I opened and every one the change journal names at my start, and tell the notifier and the journal's recorder (noteClient:ofHandle:) —, so that every workspace of one session, and the same session after a restart, overwrites its own code unasked (writerNameOf:, othersOf:for:); a workspace that named none is a writer of its own, every browser tab is the browser, and the notices and the base stay the workspace's. The user may grant a session to replace other writers' versions without asking (D145: the approval's third choice, grantFor:, ungranted:for:), never the image's own code, while it has a workspace open; the page lists the grants and revokes them (revokeGrant:by:), and a restart ends them. Since slice WS-MV8 (the administrator's decision D146) the host may give me one writer name for all of one's Claude Code sessions (manytalk mcp --writer, the plugin's writer option, ClaudeMCP by default; writerName): every workspace a session opens with its client is then that writer, Claude Code and the name, in my record, the notifier's and the journal's lines (writerClientOf:), so that later sessions and two working at once replace each other's code unasked, and a grant is the name's; the notices, the base, the hook's counts and the channel's binding stay the workspace's and its session's, and an empty name keeps a writer per session.
 
+A second process on the project (ADR-035 K.7; slice WS-MV10). While this process serves the project read-only (the host's floor names the writer; floorWords) I look at the floor before every call and every floorCheckMillis in my slices (checkFloor): when the writer ended and this process took writing over, the host opened the project's change journal and names the writer before until I start it (takingOver), so I start it (startJournal: its recorder told the clients of the workspaces opened meanwhile, the start unit closed over the files as they are), the sources writer reads its floor again, and the code-changing tools write; the next reply says so once (reportFloorInto:text:, tookOverNote:: the writer before, the files it changed that this image has not taken in, a session it left without its stop set aside unrecovered), and image_info answers readOnly nil and tookOverFrom. When another process took writing over, the floor names it; a writer that only describes itself anew is no new writer (SourcesWriter class >> holderOf:).
+
 The browser page's approval (the administrator's decision D142; slice WS-MV3b; ADR-035 K.4 item 6 as amended). Every approval I ask is kept and numbered (keep:, drop:how:) and, where a listener serves browser tabs, published to its ApprovalBoard (HttpServer >> approvalAsked:, approvalSettled:how:); the page's answer, which the listener takes only from a live tab, reaches me on the queue I gave it (adoptBrowserApprovals, serveBrowserAnswers) and is settled by the one path (takeBrowserAnswer:): an approval task resumed (resumeTask:decision:answer:by:), a held call applied or declined at once, an approval no call holds decided for the 2026-07-28 retry that names it (answeredApprovalOf:) or the model's repeated call that matches it (matchingApprovalOf:) — the first answer decides. A client that shows no dialog is refused approvalPending where a page serves (pending:approval:). Under --approve-in browser (approveIn, the host's approveIn) only the page says yes: the dialog's continue holds a retry up to browserHoldMillis for it (holdFor:approval:), after which it is asked again, and anything else the dialog says is a no. Since slice WS-MV3b too an MCP task's id is 128 bits of entropy (McpTask class >> newId). Since slice WS-MV9 my legacy question the client has not answered is cancelled (notifications/cancelled) once its approval is forgotten — expired, answered in the page, its call or its workspace ended —, so that a client that honours the cancel closes its dialog and manytalk mcp's supervisor holds its deadlines no longer (withdrawRequestOf:how:); since the review of slice WS-MV9 (m1) its id carries a part that is this endpoint's alone (requestPrefix), so that a late answer to a restarted image's question names none of mine. Since slice WS-K47 manytalk mcp's supervisor withdraws a question nobody answered or withdrew within its bound and answers it to me with an error response marked as its own (isSupervisorWithdrawal:): the approval is forgotten as unanswered, its call answered approvalTimedOut, never declined as if the user's dialog had said no (timeOut:for:).
 
 A package's record through the tools (slice WS-K42; ADR-035 K.4 item 3: define_package of an existing package). define_package on the base list_packages answered redefines the package — its requirements and its comment, an argument absent keeping the record's (code.definePackage's redefine) —: the base checked (refusesBase:of:for:) and compared again in the manager's turn, the expectation of a package carrying its comment; another writer's record replaced only on the user's word, the dialog showing the record's difference (proposedRecordOf:for:); a kernel package refused under a project, an unknown requirement and a cycle refused by the manager. Its record is #packageChanged, which the notices of the workspaces that registered the package carry with the record and its new base (addPackageVersionOf:), as a definition's do; the journal's line says redefines, and a replay redefines again. Under a project the application's packages — image_info's applicationPackages, run_tests' default — are the sources writer's names, which a definition through the tools extends and a removal shrinks at once (SourcesWriter >> noteApplicationPackage:, forgetApplicationPackage:); the notifier's set, which the host's setup names (D143), stays as it is: a package defined at run time is no package the image was built with, so never the image's own code whatever the set says.
@@ -26,7 +28,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked' ],
 	#category : 'Mcp-Server'
 }
 
@@ -135,6 +137,12 @@ McpEndpoint class >> instructionsLimit [
 McpEndpoint class >> pollMillis [
 	"How long serve: parks when a slice found nothing to do."
 	^ 20
+]
+
+{ #category : #configuring }
+McpEndpoint class >> floorCheckMillis [
+	"How often my slices look at the host's floor while this process serves the project read-only (ADR-035 K.7; slice WS-MV10): K.8's poll period, as the host's try of the project's lock."
+	^ 2000
 ]
 
 { #category : #constants }
@@ -375,6 +383,8 @@ McpEndpoint >> start [
 	capture := McpReplyCapture new.
 	session := ToolSession on: capture.
 	session sourcesWriter: sourcesWriter; listener: listener.
+	"Slice WS-MV10 (ADR-035 K.7): the floor I start on, the sources writer's word — nil when this process writes —, watched while it names a writer (checkFloor)."
+	floorWords := session readOnlyWord.
 	listener isNil ifFalse: [
 		self adoptBrowserCancels.
 		self adoptBrowserApprovals ].
@@ -435,6 +445,7 @@ McpEndpoint >> serveSlice [
 	| var busy |
 	self drainTranscript.
 	self drainChanges.
+	self checkFloorIfDue.
 	self serveBrowserCancels.
 	busy := false.
 	self serveBrowserAnswers ifTrue: [ busy := true ].
@@ -854,6 +865,7 @@ McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion sc
 	problem := McpTools problemOf: arguments for: row.
 	problem isNil ifFalse: [ ^ self fail: call tag: 'badRequest' text: problem ].
 	self pollDisk.
+	self checkFloor.
 	(self refusesForFiles: call) ifTrue: [ ^ self ].
 	(self gate: call) ifTrue: [ ^ self ].
 	self runHandlerOf: call
@@ -904,6 +916,7 @@ Since slice WS-MV3 (ADR-035 K.4 item 1, the administrator's decision D140): a su
 	tail nextPutAll: aString.
 	self reportNotWrittenInto: structured text: tail.
 	self reportJournalOf: aCall into: structured text: tail.
+	self reportFloorInto: structured text: tail.
 	head := StringBuilder new.
 	delivered := (aCall workspace isNil or: [ aCall task notNil ])
 		ifTrue: [ nil ]
@@ -1328,10 +1341,11 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'applicationPackages' put: (application isNil ifTrue: [ nil ] ifFalse: [ (application collect: [ :each | each asString ]) asArray ]);
 		at: 'writeGrant' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [ host at: 'sourcesRoot' ifAbsent: [ 'granted' ] ]);
 		at: 'writeGrantHolder' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [
-			(host at: 'readOnly' ifAbsent: [ nil ])
+			floorWords
 				ifNil: [ profile == #read ifTrue: [ 'the browser tabs alone: this endpoint''s read-only profile changes no code' ] ifFalse: [ 'this endpoint and the browser tabs' ] ]
 				ifNotNil: [ :writer | 'nobody in this process: it serves the project read-only, and ', writer, ' writes it' ] ]);
-		at: 'readOnly' put: (host at: 'readOnly' ifAbsent: [ nil ]);
+		at: 'readOnly' put: floorWords;
+		at: 'tookOverFrom' put: (floorWords isNil ifTrue: [ floorBefore ] ifFalse: [ nil ]);
 		at: 'diverged' put: self divergedInformation;
 		at: 'watch' put: watchOn;
 		at: 'approval' put: approvalMode asString;
@@ -2275,6 +2289,10 @@ McpEndpoint >> startJournal [
 	text isNil ifTrue: [ ^ self ].
 	info := Json parse: text.
 	journal := McpJournal spawnPath: (info at: 'path') session: (info at: 'session') seq: (info at: 'nextSeq') unit: (info at: 'nextUnit') size: (info at: 'size') cap: (info at: 'cap').
+	"The review of slice WS-MV10, 1: the workspaces opened before the journal started — while this process served the project read-only, before it took writing over — tell the recorder their clients now, so that its lines name their writer as a start's would, and a later restart's record of latest writers attributes their code to them (restoreWriters:)."
+	writerClients keysAndValuesDo: [ :word :client |
+		(client notNil and: [ word beginsWith: 'workspace ' ]) ifTrue: [
+			[ journal send: #client:ofWorkspace: with: client with: (word copyFrom: 11 to: word size) ] on: Error do: [ :error | error return: nil ] ] ].
 	previousRecorder := ChangeJournal install: journal.
 	unit := info at: 'nextUnit'.
 	self restoreWriters: (info at: 'writers' ifAbsent: [ #() ]).
@@ -2592,6 +2610,107 @@ The change journal is closed ('; nextPutAll: (status at: 6) asString; nextPutAll
 		aBuilder nextPutAll: '
 '; nextPutAll: journalNote.
 		journalNote := nil ]
+]
+
+{ #category : #floor }
+McpEndpoint >> checkFloorIfDue [
+	"checkFloor from my slices, at most every floorCheckMillis (slice WS-MV10), so that a take-over completes while no call comes — a browser tab's writes wait for it as Claude's do."
+	| now |
+	floorWords isNil ifTrue: [ ^ self ].
+	now := SystemClock monotonicMillis.
+	(floorChecked notNil and: [ now - floorChecked < self class floorCheckMillis ]) ifTrue: [ ^ self ].
+	floorChecked := now.
+	self checkFloor
+]
+
+{ #category : #floor }
+McpEndpoint >> checkFloor [
+	"K.7's take-over as I see it (ADR-035 K.7, K6 (b); slice WS-MV10), before every call and from my slices, while this process serves the project read-only: the host's floor (SourcesWriter >> hostFloor). When the writer ended and this process took writing over, the host opened the project's change journal first and says takingOver until I start it: I start it (startJournal: the recorder installed, the start unit closed over the files as they are), the host then says this process writes, the sources writer reads its floor again (refloor) — from then on the code-changing tools and the tabs write —, and the next reply says so (reportFloorInto:text:), as image_info does. When another process took writing over, the floor names it. Nothing once I write: a writer never becomes a reader."
+	| var now var words before |
+	(sourcesWriter isNil or: [ floorWords isNil ]) ifTrue: [ ^ self ].
+	now := self askWriter: #hostFloor.
+	(now isKindOf: Array) ifFalse: [ ^ self ].
+	(now at: 2) ifTrue: [
+		"The take-over's journal waits for me; the host names the writer before until I started it."
+		journal isNil ifTrue: [ self startJournal ].
+		now := self askWriter: #hostFloor.
+		((now isKindOf: Array) and: [ (now at: 2) not ]) ifFalse: [ ^ self ] ].
+	words := now at: 1.
+	(words isNil or: [ words isKindOf: String ]) ifFalse: [ ^ self ].
+	words = floorWords ifTrue: [ ^ self ].
+	self askWriter: #refloor.
+	before := floorWords.
+	floorWords := words.
+	"The review's nit: a writer that describes itself anew (its port, once it serves) is no new writer: no notice."
+	(words notNil and: [ (SourcesWriter holderOf: words) = (SourcesWriter holderOf: before) ]) ifTrue: [ ^ self ].
+	floorBefore := before.
+	floorNote := words isNil
+		ifTrue: [ self tookOverNote: (now at: 3) ]
+		ifFalse: [ Dictionary new
+			at: 'writes' put: false;
+			at: 'readOnly' put: words;
+			at: 'before' put: floorBefore;
+			at: 'text' put: 'The project''s writer changed (ADR-035 K.7): ', words, ' writes it now, and this process still serves it read-only: every write is refused.';
+			yourself ]
+]
+
+{ #category : #floor }
+McpEndpoint >> tookOverNote: aSetAsideOrNil [
+	"What the reply after the take-over says (slice WS-MV10): this process writes the project now, the writer before that ended, whether the change journal records, the writer this endpoint's changes are written as (D144, D146), and the files the writer before changed that this image has not taken in — each refused until it is taken in with adopt_changes, after the user's approval, or the server restarts from the files —; since the slice's review, aSetAsideOrNil, where the session the writer before left without its stop was set aside, unrecovered, with what that loses."
+	| diverged text |
+	diverged := self divergedInformation.
+	text := StringBuilder new.
+	text
+		nextPutAll: 'This process writes the project now (ADR-035 K.7): ';
+		nextPutAll: floorBefore;
+		nextPutAll: ' ended, and this process took writing over'.
+	journal notNil ifTrue: [ text nextPutAll: '; its change journal records from here on' ].
+	text
+		nextPutAll: '. Your changes are written as ';
+		nextPutAll: (writerName isNil
+			ifTrue: [ 'the Claude Code session that opened the workspace' ]
+			ifFalse: [ 'Claude Code ', writerName ]);
+		nextPutAll: '.'.
+	aSetAsideOrNil isNil ifFalse: [
+		text
+			nextPutAll: ' The writer before ended without its stop: its change journal''s session was not recovered — this image was never its, so nothing it installed by evaluation and did not write is installed again, and none of its entries is offered — and is kept under ';
+			nextPutAll: aSetAsideOrNil;
+			nextPutAll: ' (journal.jsonl, one JSON line an entry), for you to read.' ].
+	diverged isEmpty
+		ifTrue: [ text nextPutAll: ' The files are as this image has them.' ]
+		ifFalse: [
+			text
+				nextPutAll: ' ';
+				nextPutAll: diverged size printString;
+				nextPutAll: (diverged size = 1 ifTrue: [ ' file the writer before changed differs' ] ifFalse: [ ' files the writer before changed differ' ]);
+				nextPutAll: ' from this image: ';
+				nextPutAll: ((diverged collect: [ :each | each at: 'path' ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]);
+				nextPutAll: '. Their writes are refused until they are taken in: call adopt_changes (it asks the user), or restart the server to start from the files.' ].
+	^ Dictionary new
+		at: 'writes' put: true;
+		at: 'before' put: floorBefore;
+		at: 'recording' put: journal notNil;
+		at: 'writer' put: writerName;
+		at: 'diverged' put: (diverged collect: [ :each | each at: 'path' ]) asArray;
+		at: 'setAside' put: aSetAsideOrNil;
+		at: 'text' put: text contents;
+		yourself
+]
+
+{ #category : #floor }
+McpEndpoint >> reportFloorInto: aDictionary text: aBuilder [
+	"The floor's change, in the first reply after it (slice WS-MV10), as the recovery's report is: structured floor and its sentence."
+	floorNote isNil ifTrue: [ ^ self ].
+	aDictionary at: 'floor' put: floorNote.
+	aBuilder nextPutAll: '
+'; nextPutAll: (floorNote at: 'text').
+	floorNote := nil
+]
+
+{ #category : #floor }
+McpEndpoint >> askWriter: aSelector [
+	"The sources writer's answer to aSelector, a request without arguments; nil when it fails."
+	^ [ session askSourcesWriter: aSelector with: #() ] on: Error do: [ :error | error return: nil ]
 ]
 
 { #category : #journal }

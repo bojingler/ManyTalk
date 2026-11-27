@@ -8,7 +8,7 @@ Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's
 
 Since slice WS-RJ1 (ADR-035 J.3) a unit's snapshot of the sources root is taken in my turn (snapshotUnit:, the host's sourcesSnapshot), so that it never sees half a change; and the host follows each of my writes, so that a comparison of the root before a call (J.7) knows what it should hold.
 
-Since slice WS-MV5 (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a)) I also follow the files on disk. The host keeps each file's base — the bytes the image last read, wrote or took in there — and refuses a write over a file that changed since (fileWrite's conflict, K.7; my warning then says so and how to go on). I poll the files (poll, pollIfDue, pollPaths:, the host's sourcesDiverged through SystemSources): before every MCP call the endpoint asks me, and while a tab is connected its session asks me every two seconds (pollIntervalMillis; a poll sooner than that is skipped). Each file that differs from its base I cut into chunks — its base's and the disk's — and compare with what the image holds, target by target (targetsOfFile:base:disk:), in time linear in its chunks, once per file's hash, base's hash and code-modification epoch: the host hands me a few files' texts a poll, and a poll compares only what it did not compare before (pollPaths:; the review of the slice, M2): a method, a class's header (its comment and definition), a package's record. A target whose disk version differs from its base and from the image is a change on disk — #disk when the image still holds the base's version, #both when the image changed it too —, which I publish once per version as a record of the writer 'disk' (SystemChange onDisk:…), so that the dependency registry notifies every workspace and view that registered it (K.2, K.3); a file whose every difference is the image's own, or none, I take as its base again (the host's sourcesRebase). What differs stays listed (divergedFiles, diskChangesOf:) until it is taken in (adopted:hash:keep:, after ToolSession's code.loadFromDisk applied the disk's versions — the browser's Load from disk…, the MCP endpoint's adopt_changes) or the file is the image's again; refusalForTargets: is the check a session makes before a code change, which refuses a target whose file changed on disk until then. readOnly answers the process that writes the project when this one serves it read-only (K6 (b), the host's word), which ToolSession refuses every code change with.
+Since slice WS-MV5 (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a)) I also follow the files on disk. The host keeps each file's base — the bytes the image last read, wrote or took in there — and refuses a write over a file that changed since (fileWrite's conflict, K.7; my warning then says so and how to go on). I poll the files (poll, pollIfDue, pollPaths:, the host's sourcesDiverged through SystemSources): before every MCP call the endpoint asks me, and while a tab is connected its session asks me every two seconds (pollIntervalMillis; a poll sooner than that is skipped). Each file that differs from its base I cut into chunks — its base's and the disk's — and compare with what the image holds, target by target (targetsOfFile:base:disk:), in time linear in its chunks, once per file's hash, base's hash and code-modification epoch: the host hands me a few files' texts a poll, and a poll compares only what it did not compare before (pollPaths:; the review of the slice, M2): a method, a class's header (its comment and definition), a package's record. A target whose disk version differs from its base and from the image is a change on disk — #disk when the image still holds the base's version, #both when the image changed it too —, which I publish once per version as a record of the writer 'disk' (SystemChange onDisk:…), so that the dependency registry notifies every workspace and view that registered it (K.2, K.3); a file whose every difference is the image's own, or none, I take as its base again (the host's sourcesRebase). What differs stays listed (divergedFiles, diskChangesOf:) until it is taken in (adopted:hash:keep:, after ToolSession's code.loadFromDisk applied the disk's versions — the browser's Load from disk…, the MCP endpoint's adopt_changes) or the file is the image's again; refusalForTargets: is the check a session makes before a code change, which refuses a target whose file changed on disk until then. readOnly answers the process that writes the project when this one serves it read-only (K6 (b), the host's word), which ToolSession refuses every code change with. Since slice WS-MV10 (K.7's take-over) the floor changes while the image runs: every poll reads it again from the host's answer (floorFrom:) — when the writer ended and this process took writing over it opens; when another reader took it over it names the new writer. While the take-over's change journal waits for the MCP endpoint to start it, the host goes on naming the writer before (and says takingOver), so every write stays refused until it records. readOnly reads the floor whenever it is asked; hostFloor answers the host's floor — with takingOver and setAside, where the take-over set aside the session the writer before left without its stop — without changing mine, and refloor reads it again at once (the endpoint asks, once its journal records). holderOf: tells a writer's identity from its description, so that a writer that describes itself anew is no new writer.
 
 What I never do: write outside the directory or any file but those three kinds (the host refuses it whatever I ask: mt_net::sources), write inside a transaction (fileWrite is an external effect, refused before effect), or change the image. The files are the user's working copy: a file edited on disk while the image runs keeps those edits outside the chunk I replace, and the image's version of a method wins inside it. For the tests I am built over another file access than SystemFile (on:files:, RecordingFiles) and used as a plain object, my requests sent directly."
 Class {
@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #yourself)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #hostFloor #refloor #yourself)
 ]
 
 { #category : #'instance creation' }
@@ -772,10 +772,49 @@ SourcesWriter >> compareSteps [
 
 { #category : #requests }
 SourcesWriter >> readOnly [
-	"The process that writes the project, in words, when this one serves it read-only (ADR-035 K6 (b); slice WS-MV5): the host's word, asked once; nil when this process may write."
-	floor == #unknown ifTrue: [
-		floor := [ self host readOnly ] on: Error do: [ :error | error return: nil ] ].
+	"The process that writes the project, in words, when this one serves it read-only (ADR-035 K6 (b); slice WS-MV5): the host's word — since slice WS-MV10 read again whenever it is asked, and at every poll (refloor, floorFrom:), a call that lists no file, so that a take-over is seen at the next check whether or not anything polled; nil when this process may write."
+	^ self refloor
+]
+
+{ #category : #requests }
+SourcesWriter >> hostFloor [
+	"The floor as the host has it now (ADR-035 K.7; slice WS-MV10), mine unchanged: { the process that writes the project in words — while a take-over's journal waits, the writer before —, nil when this one writes. whether this process took writing over and its change journal waits for the image to start it (takingOver). where the take-over set aside the session the writer before left without its stop, or nil (setAside; the review of the slice) }, plain data; nil when the host cannot be asked."
+	| light aside |
+	light := [ Json parse: (self host diverged: #() texts: false) ] on: Error do: [ :error | error return: nil ].
+	(light isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	aside := light at: 'setAside' ifAbsent: [ nil ].
+	^ { light at: 'readOnly' ifAbsent: [ nil ]. (light at: 'takingOver' ifAbsent: [ false ]) == true. (aside isKindOf: String) ifTrue: [ aside ] ifFalse: [ nil ] } asReadOnlyCopy
+]
+
+{ #category : #requests }
+SourcesWriter >> refloor [
+	"Read the floor from the host again now (ADR-035 K.7; slice WS-MV10) — the MCP endpoint asks once the change journal a take-over opened records —, and answer it as readOnly does. A host that cannot be asked leaves nothing refused (no sources root, no floor)."
+	| light |
+	light := [ Json parse: (self host diverged: #() texts: false) ] on: Error do: [ :error | error return: nil ].
+	(light isKindOf: Dictionary)
+		ifTrue: [ self floorFrom: light ]
+		ifFalse: [ floor == #unknown ifTrue: [ floor := nil ] ].
 	^ floor
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> floorFrom: aPollAnswer [
+	"The floor a poll's answer gives (ADR-035 K.7; slice WS-MV10): its readOnly, the process that writes the project in words, or nil when this process writes — the writer ended and this process took writing over, or it wrote from its start. While a take-over's change journal waits for the image (takingOver) the host still names the writer before, so every write stays refused until the MCP endpoint started the journal and asks me again (refloor)."
+	| words |
+	words := aPollAnswer at: 'readOnly' ifAbsent: [ nil ].
+	(words isNil or: [ words isKindOf: String ]) ifFalse: [ ^ self ].
+	floor := words
+]
+
+{ #category : #'disk changes' }
+SourcesWriter class >> holderOf: aWriterString [
+	"The holder a writer's words name (slice WS-MV10, its review): 'process <pid>' — the words' start up to the pid's last digit —, else the words whole (another process, a description of no process); nil for nil. A writer that describes itself anew keeps its holder: no new writer."
+	| var end |
+	aWriterString isNil ifTrue: [ ^ nil ].
+	(aWriterString beginsWith: 'process ') ifFalse: [ ^ aWriterString ].
+	end := 9.
+	[ end <= aWriterString size and: [ (aWriterString at: end) isDigit ] ] whileTrue: [ end := end + 1 ].
+	^ aWriterString copyFrom: 1 to: end - 1
 ]
 
 { #category : #requests }
@@ -810,7 +849,8 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 	light := [ Json parse: (self host diverged: somePathsOrNil texts: false) ] on: Error do: [ :error | error return: nil ].
 	(light isKindOf: Dictionary) ifFalse: [ ^ self divergedFiles ].
 	somePathsOrNil isNil ifTrue: [ lastPoll := SystemClock monotonicMillis ].
-	floor == #unknown ifTrue: [ floor := light at: 'readOnly' ifAbsent: [ nil ] ].
+	"Since slice WS-MV10 the floor is read again at every poll: a take-over opens it (floorFrom:)."
+	self floorFrom: light.
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	seen := Set new.
 	wanted := OrderedCollection new.

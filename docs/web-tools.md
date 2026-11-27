@@ -2619,6 +2619,14 @@ never overwritten, and the writer's warning says so and how to go on.
   how to reach it, the page shows a banner, and every code change is refused `readOnly` before any
   effect. It still polls, so the writer's writes reach it as changes on disk, which Load from disk…
   takes in (never with `keep`: it writes nothing).
+- **Taking writing over** (ADR-035 K.7; slice WS-MV10). When the writer ends, the read-only server
+  takes the project's lock over (it tries it every two seconds) and writes from then on. Each
+  connected tab's session reads the sources writer's floor after its poll and pushes
+  `session.floor { readOnly, before }` when it changed — `readOnly` null once this server writes,
+  else the process that writes now (another reader took it first) —; the page's banner then says
+  that this server writes, naming the writer before, the bar of Load from disk… is read again, and
+  saves are written. Under `--mcp` the server's change journal opens first, and the saves wait for
+  it.
 
 ## Adding a tool
 

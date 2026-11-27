@@ -2566,8 +2566,17 @@ change of such a target before effect, and `code.loadFromDisk` (the page's Load 
 endpoint's `adopt_changes` after the user's approval) takes the disk's versions in through the
 manager — since slice WS-K45 a `package.st`'s too, read by `ClassDefinitionReader readPackage:`
 and taken in as the package's redefinition. The project's lock (C.3) is a marker: the process that
-takes it writes; another serves
-the project read-only (`Floor`: no journal, an image of its own, every write refused).
+takes it writes; another serves the project read-only (`Floor`: no journal, an image of its own,
+every write refused). Since slice
+WS-MV10 (K.7) the read-only process takes writing over when the writer ends
+(`crates/manytalk/src/takeover.rs`): the process that holds its floor — the supervisor's parent,
+or a browser-only server itself — tries the marker every two seconds; once it holds it, it
+describes itself, removes a writer's leftovers and tells its body (the control line `{"floor": …}`
+under a supervisor), which opens the change journal — a session the writer left without its stop
+ended, not recovered under the running image — before it opens the host's floor; the image's
+sources writer reads the floor at every poll, the endpoint starts the journal and says so in its
+next reply, and each tab's session pushes `session.floor`. A file the writer changed stays refused
+by the compare until it is taken in.
 
 *Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
 WS-RJ1).* Under a project the endpoint installs a recorder actor, `McpJournal`, which appends each

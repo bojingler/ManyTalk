@@ -5109,6 +5109,46 @@ ToolSessionTest >> testAReadOnlyProcessRefusesEveryCodeChangeAndSaysSo [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testATabLearnsOfATakeOverAndItsSavesAreWrittenThen [
+	"ADR-035 K.7 (slice WS-MV10): a tab attached to a read-only process is told when the floor changes — session.floor { readOnly, before } once, after its pump's poll —, a new writer named first, then this process writing once it took writing over; then its save is written."
+	| files writer session pushes var floor var reply |
+	files := RecordingFiles new.
+	files at: '/sources/Web-Tools/ToolSessionEditFixture.class.st' put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
+	files takeBases.
+	files readOnly: 'process 7 (manytalk mcp, over stdio)'.
+	writer := SourcesWriter on: '/sources' files: files.
+	session := ToolSession on: connection.
+	session sourcesWriter: writer.
+	"The pump sends the writer its poll first (pollDiskIfDue, one-way to an actor; here the writer object polls). A tab is told the floor at its attach (session.attached's readOnly); this session, which never attached, is told it by its first push."
+	writer poll.
+	self assert: true equals: session pushFloorIfChanged.
+	self assert: false equals: session pushFloorIfChanged.
+	files readOnly: 'process 8 (manytalk serve on port 8799)'.
+	writer poll.
+	self assert: true equals: session pushFloorIfChanged.
+	writer poll.
+	self assert: false equals: session pushFloorIfChanged.
+	files takeOver: false.
+	writer poll.
+	self assert: true equals: session pushFloorIfChanged.
+	pushes := connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'session.floor' ].
+	self assert: 3 equals: pushes size.
+	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (((pushes at: 1) at: 'data') at: 'readOnly').
+	floor := (pushes at: 2) at: 'data'.
+	self assert: 'process 8 (manytalk serve on port 8799)' equals: (floor at: 'readOnly').
+	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (floor at: 'before').
+	floor := (pushes at: 3) at: 'data'.
+	self assert: nil equals: (floor at: 'readOnly').
+	self assert: 'process 8 (manytalk serve on port 8799)' equals: (floor at: 'before').
+	[ connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolTakenOver ^ 1' category: 'checks' epoch: nil).
+	session step.
+	reply := (connection sentObjects detect: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 1 ]) at: 'result'.
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (reply at: 'written').
+	self assert: ((files textAt: '/sources/Web-Tools/ToolSessionEditFixture.class.st') includesSubstring: 'toolTakenOver') ]
+		ensure: [ self removeSelector: #toolTakenOver from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
 ToolSessionTest >> testAClassFileMovedToAnotherPackageDirectoryIsOneChange [
 	"The review of slice WS-MV5, m2: a class's file moved to another package directory (git mv) and taken in with code.loadFromDisk keeps the class and its methods — the file it left is no removal of them —, and the file it left is taken in as gone."
 	| files from to session reply |

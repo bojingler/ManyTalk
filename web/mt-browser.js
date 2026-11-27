@@ -917,6 +917,9 @@ class MtBrowser extends HTMLElement {
         }
       }),
       changeLog.events.on('change', (data) => this.#onStreamChange(data)),
+      // The project's floor changed (ADR-035 K.7; slice WS-MV10): what the writer before changed is
+      // listed in the bar of Load from disk…, read again.
+      client.events.on('session.floor', () => this.#scheduleDisk()),
       // A file changed on disk (ADR-035 K.8; slice WS-MV5): the bar of Load from disk… is read again.
       changeLog.events.on('change', (data) => {
         if (data && DISK_KINDS.includes(String(data.kind ?? ''))) {

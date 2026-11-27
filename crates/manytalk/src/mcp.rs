@@ -36,7 +36,9 @@
 //! second Claude Code session's `manytalk mcp`, a `manytalk serve --project` — this one serves
 //! the project read-only, naming that process on standard error, in `image_info` and in the
 //! refusal of every write: it keeps no journal, removes no temporary, and builds and loads an
-//! image of its own ([`crate::project::readonly_image`]). Without a
+//! image of its own ([`crate::project::readonly_image`]). Since slice WS-MV10 (K.7) such a front
+//! takes writing over when the writer ends ([`crate::takeover`]): it tries the lock every two
+//! seconds, and once it holds it its child opens the journal and then writes. Without a
 //! `project.st` the command serves the kernel image with no write grant and takes no lock, and
 //! `image_info` says so; it never fails for want of a project.
 //!
@@ -160,6 +162,10 @@ pub const LOCK_FILE: &str = "mcp.lock";
 /// `manytalk mcp` over stdio, or `manytalk serve` and its port —, for a second process that serves
 /// the project read-only to name it (ADR-035 K.7, K6 (b); slice WS-MV5). Plain, never locked.
 pub const WRITER_FILE: &str = "mcp.writer";
+
+/// What a `manytalk mcp` that writes a project says of itself in [`WRITER_FILE`].
+const STDIO_WRITER: &str =
+    "manytalk mcp, over stdio (a Claude Code session): work in that session, or stop it, to write";
 
 /// The file beside [`LOCK_FILE`] that the operating system's lock is held on, on Windows alone
 /// (slice WS-K35): there `File::try_lock` is `LockFileEx`, a mandatory lock that keeps every other
@@ -624,6 +630,10 @@ pub struct Body {
     /// from a file of its own ([`crate::project::readonly_image`]), every write into the sources
     /// root is refused, and `image_info`, the page and every refusal of a write say so.
     pub read_only: Option<String>,
+    /// The supervisor's word on the floor while the body serves (ADR-035 K.7; slice WS-MV10): a
+    /// read-only body that is told it writes opens the project's journal, then the host's floor;
+    /// one told of a new writer names it.
+    pub floor: crate::takeover::FloorFeed,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
     /// Under a supervisor, after a restart: why the image restarted, the host's word `restarted`
@@ -835,9 +845,7 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         Some(project) => {
             match ProjectLock::take_or_mark(&project.project.dir.join("build"), "mcp")? {
                 Floor::Writer(lock) => {
-                    lock.describe(
-                    "manytalk mcp, over stdio (a Claude Code session): work in that session, or stop it, to write",
-                );
+                    lock.describe(STDIO_WRITER);
                     (Some(lock), None)
                 }
                 Floor::ReadOnly(writer) => {
@@ -866,10 +874,24 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         )?)),
         None => None,
     };
+    // ADR-035 K.7 (slice WS-MV10): a read-only front watches the marker, to take writing over
+    // when the writer ends.
+    let floor = project
+        .as_ref()
+        .zip(read_only.as_ref())
+        .map(|(project, words)| {
+            crate::takeover::FloorWatch::new(
+                project.project.dir.join("build"),
+                project.project.sources_root(),
+                "mcp",
+                words.clone(),
+                STDIO_WRITER.to_string(),
+            )
+        });
     // ADR-035 J.6 (slice WS-RJ2): the front is the supervisor's parent; the body runs in a child
     // process of this binary (`child`), restarted when it crashes or hangs. The lock stays this
-    // process's across every restart.
-    let code = crate::supervisor::mcp(&crate::supervisor::McpParent {
+    // process's across every restart, and so does one it takes over (slice WS-MV10).
+    let code = crate::supervisor::mcp(crate::supervisor::McpParent {
         termination: &TERMINATION,
         trace,
         build: project
@@ -878,6 +900,7 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         // The batch's seam with WS-MV5, fail-safe: the child writes only when this line says so
         // (`crate::supervisor::floor_fields`, `read_only_word`).
         start: crate::supervisor::floor_fields(read_only.as_deref()),
+        floor,
     });
     if let Some(lock) = lock {
         lock.release();
@@ -912,6 +935,7 @@ fn child(args: &McpArgs) -> ExitCode {
             tools: args.tools,
             notices: args.notices.clone(),
             read_only,
+            floor: crate::takeover::FloorFeed::default(),
             runtime: args.runtime.clone(),
             restarted: crate::supervisor::restarted_word(start),
         })
@@ -933,7 +957,8 @@ pub enum Floor {
 /// is gone — exited, crashed or killed: the system releases its lock — is taken over. Since slice
 /// WS-MV5 (ADR-035 K.7, K6 (b); the administrator's decisions D139 and D140) it is a marker that
 /// refuses no start: a second process for the project serves it read-only, naming the holder
-/// ([`ProjectLock::take_or_mark`], [`Floor`]), and when the holder ends the next start writes.
+/// ([`ProjectLock::take_or_mark`], [`Floor`]), and when the holder ends a read-only process takes
+/// it over (slice WS-MV10, [`crate::takeover`]), else the next start writes.
 /// On Windows, whose `LockFileEx` keeps every other open of a locked file from reading it, the
 /// system's lock is held on `mcp.held` beside it (`HELD_FILE`) and `mcp.lock` holds the pid
 /// unlocked, readable while the lock holds (slice WS-K35); only the holder writes it, through a
@@ -1467,8 +1492,9 @@ enum Service {
 /// image over the same channel, which answers the call (J.7). `progress` is updated as the host
 /// loop goes.
 pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> ExitCode {
-    // A read-only process keeps no journal (ADR-035 K.7): the project's is the writer's.
-    let journal = config
+    // A read-only process keeps no journal (ADR-035 K.7): the project's is the writer's — until
+    // it takes writing over (slice WS-MV10), when `serve_body` opens it.
+    let mut journal = config
         .project
         .as_ref()
         .filter(|_| config.read_only.is_none())
@@ -1480,7 +1506,7 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
     );
     let mut config = config.clone();
     let code = loop {
-        match serve_body(&config, channel, progress, journal.as_ref()) {
+        match serve_body(&mut config, channel, progress, &mut journal) {
             Ok(Service::Exit(code)) => break code,
             Ok(Service::Restart(request)) => {
                 let Some(journal) = &journal else {
@@ -1544,10 +1570,10 @@ fn stopped_before_serving(ended: Ended) -> ExitCode {
 }
 
 fn serve_body(
-    config: &Body,
+    config: &mut Body,
     channel: &Arc<Channel>,
     progress: &HostProgress,
-    journal: Option<&Arc<crate::journal::Journal>>,
+    journal: &mut Option<Arc<crate::journal::Journal>>,
 ) -> Result<Service, String> {
     // The review's m4: the channel's end is read between the start's steps; the build and the
     // image's load are single steps of the host's and run to their end first (C.3).
@@ -1570,6 +1596,8 @@ fn serve_body(
         .as_deref()
         .map(|root| crate::sources::Sources::take(root, config.read_only.clone()).map(Arc::new))
         .transpose()?;
+    // The floor's word may change while the image serves (slice WS-MV10): the host's bases kept.
+    let floor_sources = sources.clone();
     let image = match (&config.project, &config.read_only) {
         (Some(project), None) => crate::project::build_for(project, "mcp")?,
         (Some(project), Some(_)) => {
@@ -1605,7 +1633,7 @@ fn serve_body(
     *session.settings.sources.borrow_mut() = sources;
     *session.settings.channel.borrow_mut() = Some(Arc::clone(channel));
     // ADR-035 J.3 (slice WS-RJ1): the project's journal, which the endpoint reads at its start.
-    *session.settings.journal.borrow_mut() = journal.cloned();
+    *session.settings.journal.borrow_mut() = journal.clone();
 
     let release = env!("CARGO_PKG_VERSION").to_string();
     let mut host: Vec<(&str, String)> = vec![
@@ -1739,6 +1767,12 @@ fn serve_body(
         };
         let outcome = session.run(pid, None, Some(until));
         progress.slice_ended(session.heap.collections());
+        // ADR-035 K.7 (slice WS-MV10): the supervisor's word on the floor, between two slices.
+        if stop.is_none()
+            && let Some(word) = config.floor.take()
+        {
+            take_floor(config, word, floor_sources.as_ref(), &session, journal);
+        }
         match outcome {
             Outcome::Timeout => {}
             // A String answered is the endpoint's restart request (`rewind_image`, J.7).
@@ -1822,6 +1856,36 @@ fn serve_body(
         Served::Restart(_) => unreachable!("a restart returned above"),
     };
     Ok(Service::Exit(code))
+}
+
+/// The supervisor's word on the floor applied by a serving body (ADR-035 K.7; slice WS-MV10):
+/// told that it writes, a read-only body opens the project's change journal as a take-over opens
+/// it — kept for a later rewind — and then the host's floor, and builds a later image as the
+/// writer's; told of a new writer, it names it. A word that changes nothing is ignored.
+fn take_floor(
+    config: &mut Body,
+    word: Option<String>,
+    sources: Option<&Arc<crate::sources::Sources>>,
+    session: &Session,
+    journal: &mut Option<Arc<crate::journal::Journal>>,
+) {
+    let Some(project) = config.project.clone() else {
+        return;
+    };
+    match &word {
+        None if config.read_only.is_none() => return,
+        None => errln!(
+            "manytalk mcp: this process writes the project now; its change journal opens first (ADR-035 K.7)"
+        ),
+        Some(_) => {}
+    }
+    let opened = crate::takeover::apply(word.clone(), sources, &session.settings, || {
+        crate::journal::open_taking_over(&project, "mcp")
+    });
+    if word.is_none() {
+        *journal = opened;
+    }
+    config.read_only = word;
 }
 
 /// `--open` for one image (slice WS-CC3; ADR-021 G.4 as `serve --open`): with

@@ -69,10 +69,16 @@ and since slice WS-MV5 a second one for the same project — a second Claude Cod
 started beside it — is not refused but **serves the project read-only** (the administrator's
 decisions D139 and D140; [ADR-035 K.7](adr/ADR-035-claude-code-mcp.md)): it browses, evaluates and
 tests, says so in `image_info`, at the page and in the refusal of every write, and names the writer
-and how to attach to it. When the writer ends, the next start writes. To work together, serve the
-browser and Claude from one image (section 5); on one image Claude and you are told of each
-other's changes (section 12). Files changed on disk while the image runs are noticed and taken in on
-your word (section 12).
+and how to attach to it. When the writer ends — stopped or killed — the read-only process
+**takes writing over** within a few seconds (since slice WS-MV10; K.7): it holds the project's lock
+from then on, opens the project's change journal, and its next reply and its page say that it writes
+now. What the writer before wrote that its image never took in stays listed as changed on disk, and
+its writes are refused until you take it in (`adopt_changes`, on your yes; **Load from disk…** in
+the browser) or restart the server from the files. Of two read-only processes one takes writing
+over and the other goes on reading, naming it; a start after that reads only. To work together,
+serve the browser and Claude from one image (section 5); on one image Claude and you are told of
+each other's changes (section 12). Files changed on disk while the image runs are noticed and taken
+in on your word (section 12).
 
 ## 2. The plugin
 
@@ -474,12 +480,13 @@ server.
   the server holds and, since slice WS-MV5, serves the project read-only instead of failing (which
   resolves slice WS-CC2's finding that `/mcp` showed it failed): its `image_info` names the server
   (`readOnly`: `process <pid> — manytalk serve --mcp on port <n>: attach to its server to write`),
-  and every write through it is refused `readOnly`. Claude works through `manytalk`; the skills,
-  which name the tools by their short names, hold for both servers (the workflow skill's grant of
-  the read-only tools names the plugin's alone). Start the server before `claude`: a session
-  started first holds the lock through the plugin's server, and `serve --project . --mcp` then
-  serves read-only itself. To keep `/mcp` to one server, disable `plugin:manytalk:image` for the
-  project in `/mcp`, which Claude Code remembers per project, and enable it again when you go
+  and every write through it is refused `readOnly` — until the server stops, when it takes
+  writing over (slice WS-MV10) and says so in its next reply. Claude works through `manytalk`; the
+  skills, which name the tools by their short names, hold for both servers (the workflow skill's
+  grant of the read-only tools names the plugin's alone). Start the server before `claude`: a
+  session started first holds the lock through the plugin's server, and `serve --project . --mcp`
+  then serves read-only itself. To keep `/mcp` to one server, disable `plugin:manytalk:image` for
+  the project in `/mcp`, which Claude Code remembers per project, and enable it again when you go
   back to the plugin's own image — but its hooks then fail at every prompt and every turn's end,
   and `manytalk` gets no `checkpoint` either way unless you give it the hooks (section 5.1).
 - **A second Claude Code session** in the project attaches to the same server through the same
@@ -898,7 +905,8 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | What you see | What it means, and what to do |
 |---|---|
 | `/mcp` shows the server failed | Its standard error says why: the build's errors with file and line, a usage error, the lock. Whether `/mcp` shows a stdio server's standard error is not documented: `manytalk build --project .` in the project prints the build's errors, and while a server holds the project's lock, `build/mcp.lock` holds its pid. A start by hand after a crash (`manytalk mcp --project . < /dev/null`) recovers the session and keeps its offer for the next session (slice WS-RJ2). Fix the cause and **Reconnect**; a fresh image is built from the files. After three restarts within ten minutes (section 11) the supervisor stopped restarting: its standard error names each crash or hang. |
-| A second session reads only: `image_info`'s `readOnly`, writes refused `readOnly`, standard error saying `process <pid> — … writes this project; this process serves it read-only` | Another process holds the project's lock: a `manytalk mcp` (another Claude Code session in the project) or a `manytalk serve --project`. Since slice WS-MV5 the second start is not refused but browses, evaluates and tests read-only, and sees the writer's writes as files changed on disk. To write, attach to that server when it serves HTTP (section 5; the refusal names its port), or work in that session, or end it: the next start writes. A lock whose holder is gone is taken over at the next start, naming the gone pid. |
+| A second session reads only: `image_info`'s `readOnly`, writes refused `readOnly`, standard error saying `process <pid> — … writes this project; this process serves it read-only` | Another process holds the project's lock: a `manytalk mcp` (another Claude Code session in the project) or a `manytalk serve --project`. Since slice WS-MV5 the second start is not refused but browses, evaluates and tests read-only, and sees the writer's writes as files changed on disk. To write, attach to that server when it serves HTTP (section 5; the refusal names its port), or work in that session, or end it: since slice WS-MV10 the read-only process then takes writing over within a few seconds — `image_info`'s `readOnly` is `null` and `tookOverFrom` names the writer before —, and a start after that reads only. A lock whose holder is gone is taken over at the next start, naming the gone pid. |
+| A reply saying `This process writes the project now: process <pid> — … ended`, `floor` in its structured content | The writer ended and this read-only process took writing over (slice WS-MV10): its tools write now and its change journal records. The files it lists — what the writer before changed that this image never took in — are refused until taken in: `adopt_changes` asks you (section 12), or restart the server to build from the files. |
 | A save refused `conflict`, or notices `changed on disk by a file on disk` | A file of the class changed on disk since the image read or wrote it — a hand edit, a checkout, your own `Edit` of a Tonel file, another process — and is never overwritten. `adopt_changes` takes the files' changes in on your yes (section 12), **Load from disk…** in the browser; or make the file the image's again. |
 | `manytalk mcp: removed …/.<name>.writing-<pid>-<n>, a temporary file an interrupted write left` | A write of a process that ended mid-write (a kill, a crash, Windows' stop) left its temporary; the start removed it. Check `git status`: the change it belonged to may be half written. |
 | The image disagrees with the files, or a call is refused `filesChanged` | Files were changed on disk while it ran — a hand edit, a checkout, `/rewind` (section 6): the refusal names them and the unit they match. A change of code the image takes in with `adopt_changes` on your yes (section 12); a rewind's files the image is rebuilt from with `/manytalk:rewind-image` (section 11), or a restart of `serve` when attached; bytes alone (blank lines) a unit closes over with `checkpoint`'s accept on your yes. |
