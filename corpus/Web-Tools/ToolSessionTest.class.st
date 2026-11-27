@@ -2066,6 +2066,63 @@ ToolSessionTest >> testCreatesANewVersionAndListsTheRetiredOne [
 ]
 
 { #category : #'tests - class editing' }
+ToolSessionTest >> testAListingVisitsTheLiveClassesAloneHoweverManyRetiredVersions [
+	"Slice WS-K46 (ADR-021 C.5's amendment; WS-SL1's finding: code.classes of a package walked every linked class and read every retired version, asking the manager its version, so that a long session that redefines classes made its own package's listing slower and slower). A package with two live classes and ten retired versions — eight versions a new one replaced, two removed classes of one name — is listed by code.classes as C.5 lists it, the bound version first under its name, then the retired ones, the latest first, each with its version, mark and identityHash; but the listing reads its two live classes alone (ToolSessionCountingFixture): the ten retired versions' entries come from their rows in PackageManager's retired index, read once, when each was retired, no linked class is walked, and the index, maintained in place at every change the manager made, is not built again (retiredIndexBuilds unchanged). code.packages counts the twelve without a visit either. The retired versions stay linked, reachable where C.5 has them. A class removed behind the manager's back, by Smalltalk removeKey:, is found retired by the next listing, whose walk builds the index once again, and the listing after it walks nothing."
+	| session counting package listed kept other foreign var reply var entries builds var bound |
+	session := ToolSession on: connection.
+	counting := ToolSessionCountingFixture on: connection.
+	package := self scratchPackageIn: session.
+	listed := (self freshName: 'K46Listed') asString.
+	kept := (self freshName: 'K46Kept') asString.
+	other := (self freshName: 'K46Other') asString.
+	foreign := (self freshName: 'K46Foreign') asString.
+	[ "The first listing builds the index unless one is exact; every change below is the manager's."
+	self ask: session op: 'code.classes' args: (self args: { 'package'. package }).
+	self define: (self header: kept keys: ', #superclass : #IdentityObject, #category : ''' , package , '''') in: package through: session.
+	self define: (self header: listed keys: ', #superclass : #IdentityObject, #instVars : [ ''v0'' ], #category : ''' , package , '''') in: package through: session.
+	1 to: 8 do: [ :index |
+		reply := self ask: session op: 'code.defineClass' args: (self args: {
+			'package'. package. 'newVersion'. true. 'comment'. 'Defined by ToolSessionTest.'.
+			'definition'. (self header: listed keys: ', #superclass : #IdentityObject, #instVars : [ ''v' , index printString , ''' ], #category : ''' , package , '''') }).
+		self assert: index + 1 equals: ((reply at: 'result') at: 'version') ].
+	2 timesRepeat: [
+		self define: (self header: other keys: ', #superclass : #IdentityObject, #category : ''' , package , '''') in: package through: session.
+		reply := self ask: session op: 'code.removeClass' args: (self args: { 'name'. other }).
+		self assert: (reply includesKey: 'result') description: (Json render: reply) ].
+	builds := PackageManager retiredIndexBuilds.
+	entries := (self ask: counting op: 'code.classes' args: (self args: { 'package'. package })) at: 'result'.
+	self assert: { kept. listed. listed. listed. listed. listed. listed. listed. listed. listed. other. other } equals: (entries collect: [ :each | each at: 'name' ]) asArray.
+	self assert: #(1 9 8 7 6 5 4 3 2 1 1 1) equals: (entries collect: [ :each | each at: 'version' ]) asArray.
+	self assert: #(false false true true true true true true true true true true) equals: (entries collect: [ :each | each at: 'retired' ]) asArray.
+	self assert: ((entries copyFrom: 3 to: 12) allSatisfy: [ :each | (each at: 'identityHash') isInteger and: [ (each at: 'superclass') = 'IdentityObject' and: [ (each at: 'kind') = 'identity' and: [ (each at: 'category') = package ] ] ] ]).
+	self assert: ((entries copyFrom: 1 to: 2) allSatisfy: [ :each | (each includesKey: 'identityHash') not ]).
+	bound := { Smalltalk at: kept asSymbol. Smalltalk at: listed asSymbol }.
+	self assert: 2 equals: counting read size.
+	self assert: (bound allSatisfy: [ :each | counting read anySatisfy: [ :one | one == each ] ]).
+	self assert: { 10. 0 } equals: { counting rows. counting walks }.
+	self assert: builds equals: PackageManager retiredIndexBuilds.
+	reply := (self ask: counting op: 'code.packages' args: (self args: { })) at: 'result'.
+	self assert: 12 equals: ((self entryNamed: package in: reply) at: 'classes').
+	self assert: { 2. 10. 0 } equals: { counting read size. counting rows. counting walks }.
+	self assert: builds equals: PackageManager retiredIndexBuilds.
+	self assert: 9 equals: ((Behavior subclassesOf: IdentityObject) select: [ :each | (Behavior nameOf: each) == listed asSymbol ]) size.
+	"Behind the manager's back: the next listing walks once, the one after it not."
+	self define: (self header: foreign keys: ', #superclass : #IdentityObject, #category : ''' , package , '''') in: package through: session.
+	Smalltalk removeKey: foreign asSymbol.
+	counting forget.
+	entries := (self ask: counting op: 'code.classes' args: (self args: { 'package'. package })) at: 'result'.
+	self assert: { true. 1 } equals: { (self entryNamed: foreign in: entries) at: 'retired'. (self entryNamed: foreign in: entries) at: 'version' }.
+	self assert: { 2. 11. 0 } equals: { counting read size. counting rows. counting walks }.
+	self assert: builds + 1 equals: PackageManager retiredIndexBuilds.
+	self ask: counting op: 'code.classes' args: (self args: { 'package'. package }).
+	self assert: builds + 1 equals: PackageManager retiredIndexBuilds ]
+		ensure: [
+			{ kept. listed. other. foreign } do: [ :each |
+				(Smalltalk includesKey: each asSymbol) ifTrue: [ self ask: session op: 'code.removeClass' args: (self args: { 'name'. each }) ] ].
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - class editing' }
 ToolSessionTest >> testRefusesANewVersionOfAClassWithSubclassesNamingThem [
 	"D37 question 12 (ADR-021 C.5; slice WS-E8.2): a class with subclasses gets no new version — code.classify says so (descriptorChanging, newVersionPossible false, the subclasses named), code.defineClass with newVersion is refused naming them as its properties, with the classification —, and code.removeClass refuses the class while a subclass is bound, naming it; nothing changes."
 	| session package parent child classification refusal removal class |

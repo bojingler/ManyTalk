@@ -2,7 +2,7 @@
 
 Transcript (ADR-017 J). transcript.subscribe creates this session's SharedQueue (transcriptQueueCapacity pieces) once and subscribes its reference with the Transcript service (Transcript subscribe:), which puts every later piece of output on it while it has room — the service is the queue's one producer, the session its one consumer; run pushes each piece as a transcript.output event ({ text }) between two polls. transcript.unsubscribe, and the end of the session, withdraw the subscription (Transcript unsubscribe:, a one-way message, safe in the ensure: of run); whatever is still queued is dropped at the next pump. Output written while the session is not subscribed never reaches it; a session that does not drain its queue (an evaluation in progress) loses the pieces beyond its capacity.
 
-Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only; a durable session evaluates in a turn of its evaluator actor instead, with the turn's authority and the actor's domain, its other operations answering meanwhile — and answers { printString, className } and, for a value with state, its inspector handle object (the inspector, below); a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged) and, since slice WS-E8.2, every package PackageManager's registry holds, one defined at run time without a class included — a package neither the registry holds nor any class bound to its name names (one removed with its classes) is not listed; code.classes { package } answers [{ name, superclass, kind, category, retired, version }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor), since slice WS-E8.2 retired whether the class's name is no longer bound to it (ADR-021 C.5's rule, isRetiredClass: — a version a new one replaced, a removed class) and version its number among the versions of its name (PackageManager versionOf:), a retired class with identityHash, under which code.class, code.protocols and code.source address it — the class bound to the name first, its retired versions after it, the latest first —, [] for a package the registry holds without a class; code.class { name, identityHash? } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side, identityHash? } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector, identityHash? } answers { source, category, primitive, pragmas, epoch, generated } with source nil in an image built without sources, pragmas as [{ selector, arguments }] (printStrings) and generated whether the method is the class side's initializeDeclaredBindings the class header generates (ADR-021 F.1; isGeneratedMethod:), which the browser shows derived and the session neither saves nor removes. lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction, workers, workerParts }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
+Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only; a durable session evaluates in a turn of its evaluator actor instead, with the turn's authority and the actor's domain, its other operations answering meanwhile — and answers { printString, className } and, for a value with state, its inspector handle object (the inspector, below); a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged) and, since slice WS-E8.2, every package PackageManager's registry holds, one defined at run time without a class included — a package neither the registry holds nor any class bound to its name names (one removed with its classes) is not listed; code.classes { package } answers [{ name, superclass, kind, category, retired, version }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor), since slice WS-E8.2 retired whether the class's name is no longer bound to it (ADR-021 C.5's rule, isRetiredClass: — a version a new one replaced, a removed class) and version its number among the versions of its name (PackageManager versionOf:), a retired class with identityHash, under which code.class, code.protocols and code.source address it — the class bound to the name first, its retired versions after it, the latest first —, [] for a package the registry holds without a class, and since slice WS-K46 (ADR-021 C.5's amendment) the package's classes come from PackageManager's retired index (classesOfPackage:): the live ones read, the retired versions' entries made from the rows the manager read once, when each was retired, so that a listing — the browser's classes pane, MCP's list_classes — visits the package's live classes alone however many retired versions it has, as code.packages counts them (packageCensus) and code.findClass walks the global table; code.class { name, identityHash? } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side, identityHash? } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector, identityHash? } answers { source, category, primitive, pragmas, epoch, generated } with source nil in an image built without sources, pragmas as [{ selector, arguments }] (printStrings) and generated whether the method is the class side's initializeDeclaredBindings the class header generates (ADR-021 F.1; isGeneratedMethod:), which the browser shows derived and the session neither saves nor removes. lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction, workers, workerParts }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
 
 The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion and every SharedRegion an evaluation answers — the regions its task created and handed to the tool, or a shared region another process handed it —, at most keptRegionsLimit of both kinds together, the oldest dropped, and answers { kept, limit, regions }, newest first, each region with its kind. An owned region (section 4.12) is { id, kind: owned, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A shared region of ordinary objects (section 4.14.5) is { id, kind: shared, sealed, managed, registrations, grants }: never sealed; managed whether this session's task manages it — SharedRegion >> control answers it the region's RegionControl: the task created it —, and for a managed one its id, its registrations and the ordinary grants its manager lends from it now, read through the management capability as an owned region's are read through its owner (ADR-019 J.9); for one it holds without managing only what any holder may know: managed false, and no id, registrations or grants (the descriptor, the registrations and the grants are the manager's to inspect). No attempt and no transaction-local grant is listed (those are diagnostics, ADR-019 N), and region 0, the boot shared region, has no SharedRegion and is never kept (ADR-019 J.8). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants, a lease over a shared region's subregion or range among the rest — since slice WS-E8.4 each record names its region's domain kind (regionKind: process, actor, shared, image, …) and its diagnostic id (regionId: the id lifecycle.regions shows, never an address; nil for shared storage; ADR-021 D.7). diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage, transaction, regionKind, regionId }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
 
@@ -1556,11 +1556,24 @@ ToolSession >> registeredPackageNames [
 ]
 
 { #category : #'operations - browsing' }
-ToolSession >> isListedPackage: aPackageName classes: someClasses [
-	"Whether the browser lists the package aPackageName, whose linked classes are someClasses (slice WS-E8.2): (unpackaged) while a class is declared at run time; any other package while a class of it is bound to its name or PackageManager's registry holds it — a package defined at run time without a class yet is listed, and a package removed with its classes, which stay linked as retired classes, is not."
-	aPackageName = self unpackagedName ifTrue: [ ^ someClasses notEmpty ].
-	(someClasses anySatisfy: [ :each | (self isRetiredClass: each) not ]) ifTrue: [ ^ true ].
-	^ self registeredPackageNames includes: aPackageName
+ToolSession >> isListedPackage: aPackageName in: aCensus [
+	"Whether the browser lists the package aPackageName, whose { held. live. retired } aCensus is (classesOfPackageNamed:; slice WS-E8.2, since slice WS-K46 from PackageManager's retired index): (unpackaged) while a class is declared at run time; any other package while a class of it is bound to its name or PackageManager's registry holds it — a package defined at run time without a class yet is listed, and a package removed with its classes, which stay linked as retired classes, is not."
+	aPackageName = self unpackagedName ifTrue: [ ^ (aCensus at: 2) notEmpty or: [ (aCensus at: 3) notEmpty ] ].
+	^ (aCensus at: 2) notEmpty or: [ (aCensus at: 1) == true ]
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> classesOfPackageNamed: aPackageName [
+	"The package's { held. live. retired } as PackageManager classesOfPackage: answers it (a request; slice WS-K46, ADR-021 C.5's amendment): whether the registry holds it, its classes bound to their names as { class. version }, and its retired versions' rows { class. name. superclass. kind. category. version. identityHash }, which the manager read once, when each was retired — so that a listing visits no retired version. When the request cannot be asked (inside a transaction) the same is read by a walk of the linked classes (linkedClasses), every version 1 and the package held by nobody, as the requests' fallbacks answered before."
+	| symbol |
+	symbol := self packageSymbolOf: aPackageName.
+	^ [ PackageManager classesOfPackage: symbol ] on: Error do: [ :error |
+		| classes |
+		classes := self linkedClasses select: [ :each | (Behavior packageOf: each) == symbol ].
+		error return: {
+			false.
+			((classes reject: [ :each | self isRetiredClass: each ]) collect: [ :each | { each. 1 } ]) asArray.
+			((classes select: [ :each | self isRetiredClass: each ]) collect: [ :each | PackageManager retiredRowOf: each version: 1 ]) asArray } ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1580,63 +1593,78 @@ ToolSession >> kindOf: aClass [
 
 { #category : #'operations - browsing' }
 ToolSession >> packages [
-	"code.packages: every package with its number of classes, sorted by name — the packages of the classes the image links, a retired version among them (ADR-021 C.5), the classes declared at run time under (unpackaged), and since slice WS-E8.2 every package PackageManager's registry holds, one defined at run time without a class yet among them (ADR-021 C.6); a package with neither a record nor a class bound to its name — one removed with its classes, which stay linked, retired — is not listed (isListedPackage:classes:). The classes are walked unsorted (linkedClasses) and counted by their package's Symbol, whether a class is bound asked only of a package the registry does not hold."
-	| unpackaged counts registry bound listed |
-	unpackaged := self unpackagedName asSymbol.
-	counts := IdentityDictionary new.
-	registry := IdentitySet withAll: (self registeredPackageNames collect: [ :each | each asSymbol ]).
-	registry do: [ :key | counts at: key put: 0 ].
-	bound := IdentitySet new.
-	self linkedClasses do: [ :class | | package key |
-		package := Behavior packageOf: class.
-		key := package isNil ifTrue: [ unpackaged ] ifFalse: [ package ].
-		counts at: key put: ((counts includesKey: key) ifTrue: [ (counts at: key) + 1 ] ifFalse: [ 1 ]).
-		((registry includes: key) or: [ (bound includes: key) or: [ self isRetiredClass: class ] ]) ifFalse: [ bound add: key ] ].
-	listed := counts keys select: [ :key |
-		(registry includes: key) or: [ (bound includes: key) or: [ key == unpackaged and: [ (counts at: key) > 0 ] ] ] ].
-	^ ((listed collect: [ :key | key asString ]) asArray sorted)
-		collect: [ :name | Dictionary new at: 'name' put: name; at: 'classes' put: (counts at: name asSymbol); yourself ]
+	"code.packages: every package with its number of classes, sorted by name — the packages of the classes the image links, a retired version among them (ADR-021 C.5), the classes declared at run time under (unpackaged), and since slice WS-E8.2 every package PackageManager's registry holds, one defined at run time without a class yet among them (ADR-021 C.6); a package with neither a record nor a class bound to its name — one removed with its classes, which stay linked, retired — is not listed. Since slice WS-K46 counted from PackageManager packageCensus (packageCensus): its live classes from the global table, its retired versions from the retired index, so that no retired version is visited."
+	| rows |
+	rows := OrderedCollection new.
+	self packageCensus do: [ :each |
+		| count |
+		count := (each at: 2) + (each at: 3).
+		((each at: 4) == true or: [ (each at: 2) > 0 or: [ (each at: 1) == nil and: [ count > 0 ] ] ]) ifTrue: [
+			rows add: (Array
+				with: ((each at: 1) == nil ifTrue: [ self unpackagedName ] ifFalse: [ (each at: 1) asString ])
+				with: count) ] ].
+	^ (rows asArray sorted: [ :a :b | (a at: 1) <= (b at: 1) ])
+		collect: [ :row | Dictionary new at: 'name' put: (row at: 1); at: 'classes' put: (row at: 2); yourself ]
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> packageCensus [
+	"PackageManager packageCensus, { package. live. retired. held } a package (a request; slice WS-K46); when the request cannot be asked (inside a transaction), the same read by a walk of the linked classes (linkedClasses), no package held."
+	^ [ PackageManager packageCensus ] on: Error do: [ :error |
+		| counts |
+		counts := IdentityDictionary new.
+		self linkedClasses do: [ :class |
+			| package pair |
+			package := Behavior packageOf: class.
+			pair := counts at: package ifAbsent: [ counts at: package put: (Array with: 0 with: 0) ].
+			(self isRetiredClass: class)
+				ifTrue: [ pair at: 2 put: (pair at: 2) + 1 ]
+				ifFalse: [ pair at: 1 put: (pair at: 1) + 1 ] ].
+		error return: (counts keys asArray collect: [ :key | { key. (counts at: key) at: 1. (counts at: key) at: 2. false } ]) ]
 ]
 
 { #category : #'operations - browsing' }
 ToolSession >> classes: args id: id [
-	"code.classes: the classes of one package, sorted by name — under one name the class bound to it first, then its retired versions, the latest first —, each { name, superclass, kind, category, retired, version } (classEntry:duplicated:); [] for a package PackageManager's registry holds without a class (slice WS-E8.2), notFound for a package the browser does not list (isListedPackage:classes:)."
-	| package symbol all classes names entries |
+	"code.classes: the classes of one package, sorted by name — under one name the class bound to it first, then its retired versions, the latest first —, each { name, superclass, kind, category, retired, version } (classEntry:version:, retiredEntryOf:); [] for a package PackageManager's registry holds without a class (slice WS-E8.2), notFound for a package the browser does not list (isListedPackage:in:). Since slice WS-K46 (ADR-021 C.5's amendment) the classes come from PackageManager's retired index (classesOfPackageNamed:): the live ones are read, the retired versions' entries made from the rows the manager read when each was retired, so that a listing visits the package's live classes alone however many retired versions it has, and asks no version of the manager class by class."
+	| package census live retired entries |
 	package := self stringArgument: 'package' of: args.
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.classes needs a package string' ].
-	symbol := self packageSymbolOf: package.
-	all := self linkedClasses.
-	classes := all select: [ :class | (Behavior packageOf: class) == symbol ].
-	(self isListedPackage: package classes: classes) ifFalse: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package ].
-	names := self namesLinkedMoreThanOnceAmong: all.
-	entries := classes collect: [ :class | self classEntry: class duplicated: (names includes: (Behavior nameOf: class)) ].
+	census := self classesOfPackageNamed: package.
+	(self isListedPackage: package in: census) ifFalse: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package ].
+	live := census at: 2.
+	retired := census at: 3.
+	entries := OrderedCollection new: live size + retired size.
+	live do: [ :row | entries add: (self classEntry: (row at: 1) version: (row at: 2)) ].
+	retired do: [ :row | entries add: (self retiredEntryOf: row) ].
 	self reply: id result: (entries asArray sorted: [ :a :b | self entry: a precedes: b ])
 ]
 
 { #category : #'operations - browsing' }
-ToolSession >> namesLinkedMoreThanOnceAmong: someClasses [
-	"The names (Symbols) that more than one of someClasses carries: a name whose class was versioned, or removed and defined again — the classes whose version is worth asking PackageManager for (a class of a name linked once is version 1: its predecessors would stay linked, there being no unlink)."
-	| seen twice |
-	seen := IdentitySet new.
-	twice := IdentitySet new.
-	someClasses do: [ :each | | name |
-		name := Behavior nameOf: each.
-		(seen includes: name) ifTrue: [ twice add: name ] ifFalse: [ seen add: name ] ].
-	^ twice
+ToolSession >> classEntry: aClass version: anInteger [
+	"One class of code.classes bound to its name: { name, superclass, kind, category } (classSummary:) and, since slice WS-E8.2 (ADR-021 C.5, section 28.6.6), retired false and version, its number among the versions of its name, anInteger as PackageManager classesOfPackage: answered it. Since slice WS-E10.1 superclassPackage, the package the browser lists the superclass under (packageNameOf:; null without a superclass), so that the classes pane's hierarchy can show a superclass of another package where it places that package's subclasses — an additive key, which an older page ignores."
+	^ (self classSummary: aClass)
+		at: 'retired' put: false;
+		at: 'version' put: anInteger;
+		at: 'superclassPackage' put: (self superclassOf: aClass then: [ :superclass | self packageNameOf: superclass ] else: nil);
+		yourself
 ]
 
 { #category : #'operations - browsing' }
-ToolSession >> classEntry: aClass duplicated: aBoolean [
-	"One class of code.classes: { name, superclass, kind, category } (classSummary:) and, since slice WS-E8.2 (ADR-021 C.5, section 28.6.6), retired — whether its name is no longer bound to it, C.5's rule as written (isRetiredClass:) — and version, its number among the versions of its name (PackageManager versionOf:, asked only when aBoolean says the name is linked more than once); a retired class also answers identityHash, under which code.class, code.protocols and code.source address it, its name finding another class or none. Since slice WS-E10.1 superclassPackage, the package the browser lists the superclass under (packageNameOf:; null without a superclass), so that the classes pane's hierarchy can show a superclass of another package where it places that package's subclasses — an additive key, which an older page ignores."
-	| entry retired |
-	entry := self classSummary: aClass.
-	retired := self isRetiredClass: aClass.
-	entry
-		at: 'retired' put: retired;
-		at: 'version' put: (aBoolean ifTrue: [ self versionOf: aClass ] ifFalse: [ 1 ]);
-		at: 'superclassPackage' put: (self superclassOf: aClass then: [ :superclass | self packageNameOf: superclass ] else: nil).
-	retired ifTrue: [ entry at: 'identityHash' put: aClass identityHash ].
-	^ entry
+ToolSession >> retiredEntryOf: aRow [
+	"One retired version of code.classes (ADR-021 C.5, section 28.6.6; since slice WS-K46 from its row in PackageManager's retired index, { class. name. superclass. kind. category. version. identityHash }, read when it was retired, never from the class again): classEntry:version:'s keys, retired true, and identityHash, under which code.class, code.protocols and code.source address it, its name finding another class or none; the superclass's name and package are read from the superclass."
+	| superclass category |
+	superclass := aRow at: 3.
+	category := aRow at: 5.
+	^ Dictionary new
+		at: 'name' put: (aRow at: 2) asString;
+		at: 'superclass' put: (superclass == nil ifTrue: [ nil ] ifFalse: [ (Behavior nameOf: superclass) asString ]);
+		at: 'kind' put: (aRow at: 4) asString;
+		at: 'category' put: (category == nil ifTrue: [ nil ] ifFalse: [ category asString ]);
+		at: 'retired' put: true;
+		at: 'version' put: (aRow at: 6);
+		at: 'superclassPackage' put: (superclass == nil ifTrue: [ nil ] ifFalse: [ self packageNameOf: superclass ]);
+		at: 'identityHash' put: (aRow at: 7);
+		yourself
 ]
 
 { #category : #'operations - browsing' }
@@ -2220,14 +2248,18 @@ ToolSession >> findClass: args id: id [
 
 { #category : #'operations - finding' }
 ToolSession >> collectClassesMatching: aPattern into: found [
-	"Add to found a { rank. name. class } for every class bound to its name (linkedClasses less the retired versions) whose name matches aPattern, a non-empty String (matchRankOf:pattern:parts:). The names are read in place, character by character: a query allocates for the pattern and the classes found, not for every name it reads."
-	| lower parts |
+	"Add to found a { rank. name. class } for every class bound to its name whose name matches aPattern, a non-empty String (matchRankOf:pattern:parts:). Since slice WS-K46 the classes are those of the global table, a name's value that is a class of that name (as PackageManager >> classesInPackage: reads them), where they were linkedClasses less the retired versions: the same classes, without a visit to a retired version. The names are read in place, character by character: a query allocates for the pattern and the classes found, not for every name it reads."
+	| lower parts absent |
 	lower := aPattern asLowercase.
 	parts := self humpsOf: aPattern.
-	self linkedClasses do: [ :class |
-		| rank |
-		rank := self matchRankOf: (Behavior nameOf: class) pattern: lower parts: parts.
-		(rank > 0 and: [ (self isRetiredClass: class) not ]) ifTrue: [ found add: (Array with: rank with: (Behavior nameOf: class) asString with: class) ] ]
+	absent := [ nil ].
+	Smalltalk keys do: [ :key |
+		| class |
+		class := Smalltalk at: key ifAbsent: absent.
+		(class ~~ nil and: [ (Behavior isClass: class) and: [ (Behavior nameOf: class) == key ] ]) ifTrue: [
+			| rank |
+			rank := self matchRankOf: (Behavior nameOf: class) pattern: lower parts: parts.
+			rank > 0 ifTrue: [ found add: (Array with: rank with: (Behavior nameOf: class) asString with: class) ] ] ]
 ]
 
 { #category : #'operations - finding' }

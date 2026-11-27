@@ -731,6 +731,45 @@ PackageManagerTest >> testTheSelectorIndexIsMaintainedAtEveryChangeOfTheManager 
 ]
 
 { #category : #tests }
+PackageManagerTest >> testTheRetiredIndexIsMaintainedAtEveryChangeOfTheManager [
+	"Slice WS-K46 (ADR-021 C.5's amendment, C.6): classesOfPackage: answers a package's { held. live. retired } — whether the registry holds it, its classes bound to their names with their versions, and its retired versions' rows { class. name. superclass. kind. category. version. identityHash }, as read-only values — from the retired index; packageCensus counts the package's live classes and retired versions. A definition, two new versions, a header change and a removal, the manager's changes all, are entered in place: each retired class's row read when it was retired, the index never walked again (retiredIndexBuilds unchanged). The retired classes stay linked under their superclass (C.5: reachable, unbound). Every change of the test goes through the manager, so that a soak's later seeds walk nothing; a change behind the manager's back, which the next listing's walk finds, is ToolSessionTest's (testAListingVisitsTheLiveClassesAloneHoweverManyRetiredVersions)."
+	| package name header var answer builds var first var second var third retired census |
+	package := self scratchPackageNamed: 'PMRetired'.
+	name := self freshName: 'PMRetiredThing'.
+	header := [ :vars | 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ' , vars , ' ], #category : ''PMRetired'' }' ].
+	[ answer := PackageManager classesOfPackage: package.
+	self assert: { true. #(). #() } equals: answer.
+	self assert: (answer isReadOnly and: [ (answer at: 2) isReadOnly and: [ (answer at: 3) isReadOnly ] ]).
+	builds := PackageManager retiredIndexBuilds.
+	PackageManager apply: (ClassSave package: package definition: (header value: '''a''') comment: nil newVersion: false methods: #()).
+	first := Smalltalk at: name.
+	self assert: { true. { { first. 1 } }. #() } equals: (PackageManager classesOfPackage: package).
+	PackageManager apply: (ClassSave package: package definition: (header value: '''a'', ''b''') comment: nil newVersion: true methods: #()).
+	second := Smalltalk at: name.
+	PackageManager apply: (ClassSave package: package definition: (header value: '''a'', ''b'', ''c''') comment: nil newVersion: true methods: #()).
+	third := Smalltalk at: name.
+	self assert: #classChanged equals: (PackageManager apply: (ClassUpdate className: name definition: (header value: '''a'', ''b'', ''c''') comment: 'changed')) kind.
+	answer := PackageManager classesOfPackage: package.
+	self assert: { { third. 3 } } equals: (answer at: 2) asArray.
+	retired := answer at: 3.
+	self assert: { { first. name. IdentityObject. #identity. #PMRetired. 1. first identityHash }. { second. name. IdentityObject. #identity. #PMRetired. 2. second identityHash } } equals: retired asArray.
+	self assert: (retired allSatisfy: [ :each | each isReadOnly ]).
+	PackageManager apply: (ClassRemoval className: name).
+	answer := PackageManager classesOfPackage: package.
+	self assert: #() equals: (answer at: 2) asArray.
+	self assert: #(1 2 3) equals: ((answer at: 3) collect: [ :each | each at: 6 ]) asArray.
+	self assert: (((answer at: 3) collect: [ :each | each first ]) asArray allSatisfy: [ :each | each == first or: [ each == second or: [ each == third ] ] ]).
+	census := PackageManager packageCensus detect: [ :each | each first == package ].
+	self assert: { package. 0. 3. true } equals: census.
+	self assert: builds = PackageManager retiredIndexBuilds description: 'a change of the manager walked the image again'.
+	self assert: ({ first. second. third } allSatisfy: [ :each | (Behavior subclassesOf: IdentityObject) anySatisfy: [ :one | one == each ] ]).
+	self assert: ({ first. second. third } allSatisfy: [ :each | PackageManager isRetired: each ]) ]
+		ensure: [
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #tests }
 PackageManagerTest >> testChangesResultsAndRefusalsAreValues [
 	"The CodeChange hierarchy, CodeChangeResult and CodeChangeRefusal are values that cross the manager's boundary as data (the method changes and the refusals reference-free, ADR-016 §2); their arguments are checked before anything is sent."
 	| save result refusal refused |
