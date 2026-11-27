@@ -2,10 +2,10 @@
 //! ADR-T01 F row H11; slice tessera-hood-bytes).
 //!
 //! The kernel copied bytes through image loops: `SequenceableCollection >>
-//! replaceFrom:to:with:startingAt:` stores index by index through `at:put:`, and `ValueSequence
-//! >> copyFrom:to:` collects the bytes into an `OrderedCollection` and builds a `ByteArray` of it,
-//! so TESSERA's canonical encoding of a 983,000-byte string took about 1 s and its decoding about
-//! 1.9 s. Two rows copy in one primitive each:
+//! replaceFrom:to:with:startingAt:` stores index by index through `at:put:`, and
+//! `ValueSequence >> copyFrom:to:` collects the bytes into an `OrderedCollection` and builds a
+//! `ByteArray` of it, so TESSERA's canonical encoding of a 983,000-byte string took about 1 s and
+//! its decoding about 1.9 s. Two rows copy in one primitive each:
 //!
 //! - [`byte_buffer_replace_from`], the row `byteBufferReplaceFrom` behind `ByteBuffer >>
 //!   replaceFrom:to:with:startingAt:`, a managed write generic over the access mode (ADR-019 C.5):
