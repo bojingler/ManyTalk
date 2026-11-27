@@ -2673,21 +2673,61 @@ ToolSessionTest >> reflectiveOverrides [
 
 { #category : #'support - class editing' }
 ToolSessionTest >> assertNoToolFollowsBriefly: someSources underAProject: aBoolean [
-	"The short check of someSources, rows of briefOverrides (WS-K44b): one session with a sources writer — under a project when aBoolean —, one scratch package defined for them and removed after them, each row's class defined, checked and removed in it (assertNoToolFollowsBriefly:in:package:files:)."
+	"The short check of someSources, rows of briefOverrides (WS-K44b): one session with a sources writer — under a project when aBoolean —, one scratch package defined for them and removed after them, each row's class defined, checked and removed in it (assertNoToolFollowsBriefly:in:package:files:), and since slice WS-K46 one class with every row at once given a new version (assertANewVersionFollowsNone:in:package:files:)."
 	| files session package |
 	files := RecordingFiles new.
 	session := aBoolean
 		ifTrue: [ self projectSessionOver: files ]
 		ifFalse: [ (ToolSession on: connection) sourcesWriter: (SourcesWriter on: '/sources' files: files); yourself ].
 	package := self scratchPackageIn: session.
-	[ someSources do: [ :each | self assertNoToolFollowsBriefly: each in: session package: package files: files ] ]
+	[ someSources do: [ :each | self assertNoToolFollowsBriefly: each in: session package: package files: files ].
+	  self assertANewVersionFollowsNone: someSources in: session package: package files: files ]
 		ensure: [ self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
 ]
 
 { #category : #'support - class editing' }
+ToolSessionTest >> assertANewVersionFollowsNone: someSources in: aSession package: aPackage files: someFiles [
+	"The short check's journal and new version (slice WS-K46, the fx review's m2): one class whose class side defines every row of someSources at once — as testTheMetaclassOfAClassWithOverridesIsReadAndChangedAsItsOwn's seven do —, its instance method's source read back (code.source), the prior states the change journal writes of it and of that method (PackageManager stateTextOf:, read from the class's own state: nothing of an override's lie), then given a new version with an instance variable more: classVersioned, version 2, the old version's methods, every override among them, recompiled into the new one, its file rewritten; and removed. One such class a test, not one a row, keeps the twelve tests near WS-K44b's time; a row that misled one of those paths fails its test."
+	| name path header var reply var class var version var text var prior |
+	name := (self freshName: 'K46Versioned') asString.
+	path := '/sources/' , aPackage , '/' , name , '.class.st'.
+	header := [ :vars | self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ' , vars , ' ], #classVars : [ ''var K44Shared'' ], #category : ''' , aPackage , '''' ].
+	[ reply := self ask: aSession op: 'code.defineClass' args: (self args: {
+		'package'. aPackage. 'definition'. (header value: '''k44Slot'''). 'comment'. 'Real comment.'.
+		'methods'. (someSources collect: [ :each | self args: { 'side'. 'class'. 'source'. each. 'category'. 'probing' } ]) asArray , {
+			self args: { 'side'. 'instance'. 'source'. 'k44Slot ^ k44Slot'. 'category'. 'accessing' } } }).
+	self assert: (reply includesKey: 'result') description: (Json render: reply).
+	class := Smalltalk at: name asSymbol.
+	"The source as code.source reads it, and the journal's record: the prior states PackageManager writes of the class and of a method, read from the class's own state."
+	reply := (self ask: aSession op: 'code.source' args: (self args: { 'class'. name. 'side'. 'instance'. 'selector'. 'k44Slot' })) at: 'result'.
+	self assert: { 'k44Slot ^ k44Slot'. 'accessing' } equals: { reply at: 'source'. reply at: 'category' } for: someSources printString.
+	prior := PackageManager stateTextOf: 'class ' , name.
+	self assert: ((prior includesSubstring: 'IdentityObject') and: [ (prior includesSubstring: 'k44Slot') and: [ prior includesSubstring: 'K44Shared' ] ]) description: prior.
+	self deny: ((prior includesSubstring: 'ToolSessionEditFixture') or: [ (prior includesSubstring: 'fake') or: [ prior includesSubstring: 'Fake' ] ]) description: prior.
+	prior := PackageManager stateTextOf: 'method ' , name , ' instance k44Slot'.
+	self assert: (prior includesSubstring: 'k44Slot ^ k44Slot') description: prior.
+	reply := self ask: aSession op: 'code.defineClass' args: (self args: {
+		'package'. aPackage. 'newVersion'. true. 'comment'. 'Real comment.'. 'definition'. (header value: '''k44Slot'', ''k44Other''') }).
+	self assert: (reply includesKey: 'result') description: (Json render: reply).
+	self assert: { 'classVersioned'. 2 } equals: { (reply at: 'result') at: 'change'. (reply at: 'result') at: 'version' } for: someSources printString.
+	version := Smalltalk at: name asSymbol.
+	self deny: version == class.
+	self assert: #('k44Slot' 'k44Other') equals: ((Behavior instanceVariableNamesOf: version) collect: [ :each | each asString ]) asArray for: someSources printString.
+	self assert: (Behavior includesSelector: #k44Slot in: version).
+	someSources do: [ :each | | selector |
+		selector := (Parser parseMethod: each) selector.
+		self assert: (Behavior includesSelector: selector in: (Behavior classOf: version)) description: each ].
+	text := someFiles textAt: path.
+	self assert: ((text includesSubstring: '''k44Other''') and: [ (self text: text upTo: $}) includesSubstring: '#superclass : #IdentityObject' ]) description: text.
+	reply := PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | refusal ].
+	self deny: (reply isKindOf: CodeChangeRefusal) description: reply printString ]
+		ensure: [ (Smalltalk includesKey: name asSymbol) ifTrue: [ PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #'support - class editing' }
 ToolSessionTest >> assertNoToolFollowsBriefly: aSource in: aSession package: aPackage files: someFiles [
-	"One row of the short check (WS-K44b): a class whose class side defines aSource is defined with an instance method and written with its own header (superclass, instance and class variables, no #type or #kind), warned of as ownStateSelectors says, described, taken through the row's own steps (briefStepsOf:, where the row misled the tools before slice WS-K44), given a method saved into it and its file, and removed. Since slice WS-K46 (the fx review's m2) also the three paths the short check skipped, each for a round trip or two: the source written — both methods' chunks in the class's file, and code.source of the instance method —, the journal's record — the prior states PackageManager writes of the class and of the method saved, read from the class's own state (stateTextOf:) —, and a new version with an instance variable more, the old version's methods recompiled into it and its file rewritten."
-	| name selector path var reply var class var version var text header var prior |
+	"One row of the short check (WS-K44b): a class whose class side defines aSource is defined with an instance method and written with its own header (superclass, instance and class variables, no #type or #kind), warned of as ownStateSelectors says, described, taken through the row's own steps (briefStepsOf:, where the row misled the tools before slice WS-K44), given a method saved into it and its file, and removed. Since slice WS-K46 (the fx review's m2) also the source written, both methods' chunks in the class's file; the other two paths the short check skipped, the journal's record and a new version, take the test's rows at once (assertANewVersionFollowsNone:in:package:files:)."
+	| name selector path var reply var class var text header |
 	name := (self freshName: 'K44Brief') asString.
 	selector := (Parser parseMethod: aSource) selector.
 	path := '/sources/' , aPackage , '/' , name , '.class.st'.
@@ -2705,34 +2745,15 @@ ToolSessionTest >> assertNoToolFollowsBriefly: aSource in: aSession package: aPa
 	text := self text: (someFiles textAt: path) upTo: $}.
 	self assert: ((text includesSubstring: '#superclass : #IdentityObject') and: [ (text includesSubstring: '''k44Slot''') and: [ text includesSubstring: '''var K44Shared''' ] ]) description: aSource , ': ' , text.
 	self deny: ((text includesSubstring: 'fake') or: [ (text includesSubstring: 'Fake') or: [ (text includesSubstring: '#type') or: [ text includesSubstring: '#kind' ] ] ]) description: aSource , ': ' , text.
-	"The source written (WS-K46): both methods' chunks in the file, and the instance method's source as code.source reads it."
+	"The source written (WS-K46): both methods' chunks in the file."
 	text := someFiles textAt: path.
 	self assert: ((text includesSubstring: name , ' class >> ' , (self text: selector asString upTo: $:)) and: [ text includesSubstring: name , ' >> k44Slot [' ]) description: aSource , ': ' , text.
-	reply := (self ask: aSession op: 'code.source' args: (self args: { 'class'. name. 'side'. 'instance'. 'selector'. 'k44Slot' })) at: 'result'.
-	self assert: { 'k44Slot ^ k44Slot'. 'accessing' } equals: { reply at: 'source'. reply at: 'category' } for: aSource.
 	reply := (self ask: aSession op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
 	self assert: { name. 'IdentityObject'. 'identity'. #('k44Slot'). #('K44Shared') } equals: { reply at: 'name'. reply at: 'superclass'. reply at: 'kind'. (reply at: 'instanceVariableNames') asArray. (reply at: 'classVariableNames') asArray } for: aSource.
 	(self briefStepsOf: selector) do: [ :step | self briefStep: step of: aSource class: class name: name in: aSession package: aPackage header: header files: someFiles ].
 	reply := self ask: aSession op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'k44Double ^ k44Slot ifNil: [ 2 ]'. 'category'. 'accessing' }).
 	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
 	self assert: ((Behavior includesSelector: #k44Double in: class) and: [ (someFiles textAt: path) includesSubstring: name , ' >> k44Double [' ]) description: aSource.
-	"The journal's record (WS-K46): the prior states it writes of the class and of the method, read from the class's own state."
-	prior := PackageManager stateTextOf: 'class ' , name.
-	self assert: ((prior includesSubstring: 'IdentityObject') and: [ (prior includesSubstring: 'k44Slot') and: [ prior includesSubstring: 'K44Shared' ] ]) description: aSource , ': ' , prior.
-	self deny: ((prior includesSubstring: 'ToolSessionEditFixture') or: [ (prior includesSubstring: 'fake') or: [ prior includesSubstring: 'Fake' ] ]) description: aSource , ': ' , prior.
-	prior := PackageManager stateTextOf: 'method ' , name , ' instance k44Double'.
-	self assert: (prior includesSubstring: 'k44Double ^ k44Slot ifNil: [ 2 ]') description: aSource , ': ' , prior.
-	"A new version (WS-K46): an instance variable more, the old version's methods — the override among them — recompiled into it, its file rewritten."
-	reply := self ask: aSession op: 'code.defineClass' args: (self args: {
-		'package'. aPackage. 'newVersion'. true. 'comment'. 'Real comment.'.
-		'definition'. (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''k44Slot'', ''k44Other'' ], #classVars : [ ''var K44Shared'' ], #category : ''' , aPackage , '''') }).
-	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
-	self assert: { 'classVersioned'. 2 } equals: { (reply at: 'result') at: 'change'. (reply at: 'result') at: 'version' } for: aSource.
-	version := Smalltalk at: name asSymbol.
-	self deny: version == class description: aSource.
-	self assert: #('k44Slot' 'k44Other') equals: ((Behavior instanceVariableNamesOf: version) collect: [ :each | each asString ]) asArray for: aSource.
-	self assert: ((Behavior includesSelector: selector in: (Behavior classOf: version)) and: [ (Behavior includesSelector: #k44Slot in: version) and: [ Behavior includesSelector: #k44Double in: version ] ]) description: aSource.
-	self assert: ((someFiles textAt: path) includesSubstring: '''k44Other''') description: aSource.
 	"Removed through the manager, which refuses a class with subclasses — the tools' removal, its file's warning aside, is the full rows'."
 	reply := PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | refusal ].
 	self deny: (reply isKindOf: CodeChangeRefusal) description: aSource , ': ' , reply printString.
