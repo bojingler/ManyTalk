@@ -1710,8 +1710,8 @@ fn a_file_changed_on_disk_is_noticed_refuses_writes_and_is_adopted_only_on_the_u
 }
 
 /// How long a take-over may take (ADR-035 K.7; slice WS-MV10): the reader's try of the marker
-/// every two seconds, then its image's look at the floor — every two seconds, and before a call —,
-/// in a debug build under a test run's load.
+/// every two seconds, then its image's look at the floor — every two seconds, and before a call
+/// —, in a debug build under a test run's load.
 const TAKE_OVER: Duration = Duration::from_secs(60);
 
 impl Mcp {
@@ -1752,9 +1752,10 @@ fn save_on(id: u32, handle: &str, class: &str, source: &str, category: &str) -> 
 /// an evaluation running, the writer's write seen as `diverged` —; the writer killed, the reader
 /// takes writing over — its reply says so once, naming the files the writer before changed: a
 /// class's, which it refuses to write over until taken in, and its `package.st`, which it takes in
-/// on the user's yes through `adopt_changes` (slice WS-K45) —; its other writes are written and its new journal
-/// records them, the killed writer's session kept as the previous one, not recovered —; a third
-/// start reads only, naming the new writer; the reader's own image goes with its stop.
+/// on the user's yes through `adopt_changes` (slice WS-K45) —; its other writes are written and
+/// its new journal records them, the killed writer's session kept as the previous one, not
+/// recovered —; a third start reads only, naming the new writer; the reader's own image goes with
+/// its stop.
 #[test]
 fn a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads() {
     let Some(project) = shapes("two") else {
@@ -1769,6 +1770,9 @@ fn a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads
     ];
     let mut writer = Mcp::start(&args);
     let w = handle_of(&writer.ask(1, &modern_call(1, "open_workspace", "{}")));
+    // The package's base, for its redefinition below: `list_packages` takes about 20 s in a debug
+    // build, so it is asked now and answered while the reader starts (the review's nit).
+    writer.send(&modern_call(3, "list_packages", "{}"));
     let mut reader = Mcp::start(&args);
     let info = reader.ask(1, &modern_call(1, "image_info", "{}"));
     assert!(
@@ -1803,14 +1807,9 @@ fn a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads
         ),
     );
     assert!(evaluated.contains("\"printString\":\"7\""), "{evaluated}");
-    // The writer writes a method and redefines its package (its `package.st`, slice WS-K45); the
+    // The writer redefines its package (its `package.st`, slice WS-K45) and writes a method; the
     // reader sees both writes as files changed on disk.
-    let saved = writer.ask(2, &save_on(2, &w, "Integer", "mcpWritten ^ 2", "*Shapes"));
-    assert!(saved.contains("\"isError\":false"), "{saved}");
-    let listed = writer.ask(
-        3,
-        &modern_call(3, "list_packages", &format!(r#"{{"workspace":"{w}"}}"#)),
-    );
+    let listed = writer.response(3);
     let at = listed
         .find("\"name\":\"Shapes\"")
         .expect("the package listed");
@@ -1827,6 +1826,8 @@ fn a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads
         ),
     );
     assert!(redefined.contains("\"isError\":false"), "{redefined}");
+    let saved = writer.ask(2, &save_on(2, &w, "Integer", "mcpWritten ^ 2", "*Shapes"));
+    assert!(saved.contains("\"isError\":false"), "{saved}");
     let manifest = project.join("src/Shapes/package.st");
     let their_manifest = std::fs::read_to_string(&manifest).unwrap();
     assert!(
@@ -2075,8 +2076,8 @@ fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
         assert!(status.success(), "{errors}");
     }
     // The review's 1: after the restart the same session's new workspace replaces that code unasked
-    // — the record of latest writers names the session —, and a workspace of no session is asked
-    // (this client declares no elicitation: `approvalUnavailable`).
+    // — the record of latest writers names the session —, and a workspace of no session is
+    // asked (this client declares no elicitation: `approvalUnavailable`).
     let mut next = Mcp::start(&args);
     let resave = |mcp: &mut Mcp, id: u32, handle: &str, source: &str| {
         let read = mcp.ask(

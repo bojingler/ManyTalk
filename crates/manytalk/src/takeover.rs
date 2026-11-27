@@ -18,23 +18,30 @@
 //! processes trying at once the system's lock lets exactly one win; the other's try fails, and it
 //! stays read-only, naming the new writer from `mcp.lock` and `mcp.writer`
 //! ([`FloorChange::Writer`]), as a third process started later does. The winner then does what a
-//! writer's start does, in order ([`FloorWatch::took`]): it says what it is in `mcp.writer`, removes
-//! the temporaries an interrupted write left and the images of read-only processes that are gone,
-//! and — under a supervisor, through the control line `{"floor": …}` to its child ([`floor_line`],
-//! [`FloorFeed`]) — its body opens the project's change journal as WS-RJ1's start does
-//! ([`crate::journal::open_taking_over`]; `serve --project` without `--mcp` keeps none, as at its
-//! start) and only then opens the host's floor ([`apply`], [`crate::sources::Sources::take_over`]).
-//! The image's tools go on refusing every write until the image has started that journal — the
-//! poll's answer says `takingOver` until it read the journal's start record — and has read the
-//! floor again (`SourcesWriter`, `McpEndpoint`): until then they refuse `readOnly`, as before.
+//! writer's start does, in order ([`FloorWatch::took`]): it says what it is in `mcp.writer`,
+//! removes the temporaries an interrupted write left and the images of read-only processes that are
+//! gone, and — under a supervisor, through the control line `{"floor": …}` to its child
+//! ([`floor_line`], [`FloorFeed`]) — its body opens the project's change journal as WS-RJ1's
+//! start does ([`crate::journal::open_taking_over`]; `serve --project` without `--mcp` keeps none,
+//! as at its start) and only then opens the host's floor ([`apply`],
+//! [`crate::sources::Sources::take_over`]). Until the image has started that journal the host's
+//! floor goes on naming the writer before — the poll's answer says `takingOver` until the image
+//! read the journal's start record — so that the host and the image's tools refuse every write
+//! (`readOnly`, as before) until the image has read the floor again (`SourcesWriter`,
+//! `McpEndpoint`).
 //!
 //! # What the writer wrote
 //!
 //! The take-over writes no file. The files the writer changed since this process read them differ
 //! from their bases, as the poll has listed them all along (`diverged`, K.8), and every write of
 //! such a file is refused by the compare until the file is taken in — `adopt_changes` over MCP,
-//! after the user's approval, or **Load from disk…** in the browser — or the process restarts from
-//! the files; the notice of the take-over says so.
+//! after the user's approval, or **Load from disk…** in the browser — or the process restarts
+//! from the files; the notice of the take-over says so. A session the writer left in the change
+//! journal without its `stop` — it was killed — is set aside as `build/journal/previous/1` and
+//! never recovered, neither under this image, which was never its, nor by a later start, which
+//! would restore files over what this process took in (`journal::Start::TakeOver`; a browser-only
+//! server, which keeps no journal, `Journal::set_aside`): what the writer installed by evaluation
+//! and never wrote is lost with it, which the notices say.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};

@@ -1493,8 +1493,8 @@ enum Service {
 /// image over the same channel, which answers the call (J.7). `progress` is updated as the host
 /// loop goes.
 pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> ExitCode {
-    // A read-only process keeps no journal (ADR-035 K.7): the project's is the writer's — until it
-    // takes writing over (slice WS-MV10), when `serve_body` opens it.
+    // A read-only process keeps no journal (ADR-035 K.7): the project's is the writer's — until
+    // it takes writing over (slice WS-MV10), when `serve_body` opens it.
     let mut journal = config
         .project
         .as_ref()

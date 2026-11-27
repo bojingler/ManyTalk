@@ -496,9 +496,9 @@ impl Journal {
     }
 
     /// Opens the journal as [`open`](Self::open) does, for `start`: at a take-over (ADR-035 K.7;
-    /// slice WS-MV10) a journal without its `stop` is the session of the writer that ended — killed
-    /// or crashed —, whose recovery would restore files under this process's live image, which was
-    /// never that session's: it is kept as the previous session, and a new one begins.
+    /// slice WS-MV10) a journal without its `stop` is the session of the writer that ended —
+    /// killed or crashed —, whose recovery would restore files under this process's live image,
+    /// which was never that session's: it is kept as the previous session, and a new one begins.
     pub fn open_as(build: &Path, sources: &Path, start: Start) -> Result<Opened, String> {
         match fs::symlink_metadata(build) {
             Ok(meta) if meta.file_type().is_dir() => {}
@@ -650,8 +650,8 @@ impl Journal {
         })
     }
 
-    /// At a take-over that keeps no journal — a browser-only `serve --project` (slice WS-MV10; the
-    /// review's 2) —: a session the writer before left without its `stop` is set aside as the
+    /// At a take-over that keeps no journal — a browser-only `serve --project` (slice WS-MV10;
+    /// the review's 2) —: a session the writer before left without its `stop` is set aside as the
     /// previous one ([`SET_ASIDE`]), as [`Start::TakeOver`] sets it aside, so that no later start
     /// recovers it and restores, over what this process took in and built on, the files the
     /// writer wrote in its open unit. Answers whether a session was set aside.
@@ -2214,8 +2214,8 @@ mod tests {
 
     /// Slice WS-MV10 (ADR-035 K.7): a read-only process that took writing over opens the journal
     /// a killed writer left without its `stop`; that session is kept as the previous one, never
-    /// recovered — no file is restored under the running image, the writer's last write stays —,
-    /// and a new session begins, carrying the writers of the session before.
+    /// recovered — no file is restored under the running image, the writer's last write stays
+    /// —, and a new session begins, carrying the writers of the session before.
     #[test]
     fn a_take_over_ends_a_killed_writers_session_and_restores_no_file() {
         let scratch = Scratch::new("takeover");

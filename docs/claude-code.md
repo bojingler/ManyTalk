@@ -69,16 +69,16 @@ and since slice WS-MV5 a second one for the same project — a second Claude Cod
 started beside it — is not refused but **serves the project read-only** (the administrator's
 decisions D139 and D140; [ADR-035 K.7](adr/ADR-035-claude-code-mcp.md)): it browses, evaluates and
 tests, says so in `image_info`, at the page and in the refusal of every write, and names the writer
-and how to attach to it. When the writer ends — stopped or killed — the read-only process **takes
-writing over** within a few seconds (since slice WS-MV10; K.7): it holds the project's lock from
-then on, opens the project's change journal, and its next reply and its page say that it writes
+and how to attach to it. When the writer ends — stopped or killed — the read-only process
+**takes writing over** within a few seconds (since slice WS-MV10; K.7): it holds the project's lock
+from then on, opens the project's change journal, and its next reply and its page say that it writes
 now. What the writer before wrote that its image never took in stays listed as changed on disk, and
 its writes are refused until you take it in (`adopt_changes`, on your yes; **Load from disk…** in
 the browser) or restart the server from the files. Of two read-only processes one takes writing
 over and the other goes on reading, naming it; a start after that reads only. To work together,
 serve the browser and Claude from one image (section 5); on one image Claude and you are told of
-each other's changes (section 12). Files changed on disk while the image runs are noticed and taken in on
-your word (section 12).
+each other's changes (section 12). Files changed on disk while the image runs are noticed and taken
+in on your word (section 12).
 
 ## 2. The plugin
 
@@ -482,11 +482,11 @@ server.
   (`readOnly`: `process <pid> — manytalk serve --mcp on port <n>: attach to its server to write`),
   and every write through it is refused `readOnly` — until the server stops, when it takes
   writing over (slice WS-MV10) and says so in its next reply. Claude works through `manytalk`; the
-  skills, which name the tools by their short names, hold for both servers (the workflow skill's grant of
-  the read-only tools names the plugin's alone). Start the server before `claude`: a session
-  started first holds the lock through the plugin's server, and `serve --project . --mcp` then
-  serves read-only itself. To keep `/mcp` to one server, disable `plugin:manytalk:image` for the
-  project in `/mcp`, which Claude Code remembers per project, and enable it again when you go
+  skills, which name the tools by their short names, hold for both servers (the workflow skill's
+  grant of the read-only tools names the plugin's alone). Start the server before `claude`: a
+  session started first holds the lock through the plugin's server, and `serve --project . --mcp`
+  then serves read-only itself. To keep `/mcp` to one server, disable `plugin:manytalk:image` for
+  the project in `/mcp`, which Claude Code remembers per project, and enable it again when you go
   back to the plugin's own image — but its hooks then fail at every prompt and every turn's end,
   and `manytalk` gets no `checkpoint` either way unless you give it the hooks (section 5.1).
 - **A second Claude Code session** in the project attaches to the same server through the same

@@ -24,12 +24,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   holds the project's lock, tries the lock every two seconds — under a supervisor its parent does,
   which holds it across restarts — and, once the writer ended, stopped or killed, takes it over:
   it says what it is in `build/mcp.writer`, removes what a writer's start removes, opens the
-  project's change journal (a session the killed writer left without its stop is kept as the
-  previous one, not recovered under the running image), and only then writes. Its next MCP reply
-  says so once (`floor`: the writer before, whether the journal records, the writer the changes are
-  written as, the files the writer before changed that the image never took in), `image_info`
-  answers `readOnly` null and `tookOverFrom`, and each browser tab is pushed `session.floor`, its
-  read-only banner replaced by the notice and its Load from disk… bar read again. A file the writer
+  project's change journal, and only then writes. A session the killed writer left without its
+  stop is set aside as `build/journal/previous/1` and never recovered, by a browser-only server
+  too: what the writer installed by evaluation and never wrote is not installed again. Its next
+  MCP reply says so once (`floor`: the writer before, whether the journal records, the writer the
+  changes are written as, the files the writer before changed that the image never took in, the
+  session set aside), `image_info` answers `readOnly` null and `tookOverFrom`, and each browser
+  tab is pushed `session.floor`, its read-only banner replaced by the notice and its Load from
+  disk… bar read again. A file the writer
   before changed stays refused by the compare until it is taken in (`adopt_changes` on the user's
   yes, Load from disk…) or the server restarts from the files. Of two read-only processes the
   system's lock lets one win; the other goes on reading and names it, as a later start does.

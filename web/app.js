@@ -483,9 +483,9 @@ const FLOOR_NOTICE_MS = 60000;
 let floorTimer = null;
 
 /**
- * The banner of the project's floor (ADR-035 K6 (b), K.7): read-only, naming the process that writes
- * the project; gone once this server writes — after a take-over (slice WS-MV10) it says so for a
- * while, naming the writer that ended and where the files that writer changed are taken in.
+ * The banner of the project's floor (ADR-035 K6 (b), K.7): read-only, naming the process that
+ * writes the project; gone once this server writes — after a take-over (slice WS-MV10) it says so
+ * for a while, naming the writer that ended and where the files that writer changed are taken in.
  */
 function showFloor(writer, before, setAside = null) {
   const floor = document.getElementById('floor-notice');
