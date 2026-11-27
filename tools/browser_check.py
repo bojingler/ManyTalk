@@ -198,7 +198,7 @@ then edited there — a comment and Kernel-Collections more —, the bar naming 
 BrowserDisk<n>, Load from disk… and Load taking it in (the status "taken in", the dialog closed,
 code.package answering the file's record), a package.st naming a package the image does not hold
 refused with the manager's text, the dialog left open and the record as it was, and the file put
-back, code.diskChanges then answering no file; screenshots of the dialog (<name>-dialog.png)
+back, code.diskChanges then answering no file and the bar hidden again; screenshots of the dialog (<name>-dialog.png)
 and of the browser after. Without MT_DISK_DIR the
 leg is skipped with its reason and `disk.complete` is false.
 
@@ -6185,12 +6185,14 @@ def disk_package_steps(cdp, root, suffix):
                       "ok": f"package {package}: refused: the package #{package} would require the unknown package #'{unknown}'" in status
                             and still["dialog"]["open"] and record.get("requires") == ["Kernel-Objects", "Kernel-Collections"]}
     click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-load button')].find(b => b.textContent === 'Cancel')")
-    # the file put back as the image took it in: nothing differs on disk any more (code.diskChanges;
-    # the bar is read again at the next record of the writer disk or Load, not at a file's return)
+    # the file put back as the image took it in: nothing differs on disk any more (code.diskChanges),
+    # and the bar is hidden again
     with open(path, "w", encoding="utf-8", newline="") as handle:
         handle.write(taken)
     files = (request_through_client(cdp, "code.diskChanges", {}).get("result") or {}).get("files")
-    out["put_back"] = {"files": files, "ok": files == []}
+    # the file's return is announced since the review of slice WS-K45 (6): the bar goes
+    hidden = wait_until(cdp, "!document.querySelector('mt-browser').disk.shown", 20.0)
+    out["put_back"] = {"files": files, "hidden": bool(hidden), "ok": files == [] and bool(hidden)}
     out["ok"] = all(part["ok"] for part in out.values())
     return out
 

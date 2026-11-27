@@ -805,7 +805,7 @@ SourcesWriter >> pollIfDue [
 
 { #category : #requests }
 SourcesWriter >> pollPaths: somePathsOrNil [
-	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged; a package.st at every poll since slice WS-K45, since a package's record changes advance no epoch —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
+	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged; a package.st since slice WS-K45 at the same state of its package's record instead (comparisonKeyOf:epoch:), since a record's changes advance no epoch —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
 	| light seen wanted epoch |
 	light := [ Json parse: (self host diverged: somePathsOrNil texts: false) ] on: Error do: [ :error | error return: nil ].
 	(light isKindOf: Dictionary) ifFalse: [ ^ self divergedFiles ].
@@ -819,22 +819,29 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 			seen add: (file at: 'path').
 			directories add: (self packageOfPath: (file at: 'path')).
 			entry := diverged at: (file at: 'path') ifAbsent: [ nil ].
-			"A package.st is compared at every poll that finds it differing (slice WS-K45): a package's record changes advance no code-modification epoch, so the epoch keys no comparison of one; the file is small."
 			(entry notNil
 				and: [ (entry at: 1) = (file at: 'hash' ifAbsent: [ nil ])
 				and: [ (entry at: 3) = (file at: 'baseHash' ifAbsent: [ nil ])
-				and: [ (entry at: 4) = epoch
-				and: [ ((file at: 'path') endsWith: '/package.st') not ] ] ] ])
+				and: [ (entry at: 4) = (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ])
 					ifFalse: [ wanted add: (file at: 'path') ] ] ].
 	wanted isEmpty ifFalse: [ | full |
 		full := [ Json parse: (self host diverged: wanted asArray asReadOnlyCopy texts: true) ] on: Error do: [ :error | error return: nil ].
 		(full isKindOf: Dictionary) ifTrue: [
 			(full at: 'files' ifAbsent: [ #() ]) do: [ :file |
 				((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [
-					self take: file epoch: epoch ] ] ] ].
+					self take: file epoch: (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ] ].
 	(somePathsOrNil isNil ifTrue: [ diverged keys asArray ] ifFalse: [ somePathsOrNil ]) do: [ :path |
-		(seen includes: path) ifFalse: [ self forget: path ] ].
+		(seen includes: path) ifFalse: [ self forgetReturned: path ] ].
 	^ self divergedFiles
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> comparisonKeyOf: aPath epoch: anEpoch [
+	"What a file's comparison with the image was made at, beside its hashes (pollPaths:): the code-modification epoch for a class or extension file; for a package.st the state of its package's record as the manager's turn compares it (PackageManager stateTextOf:; the review of slice WS-K45, 2), since a record's changes advance no epoch — so that a package.st is compared again once its record changed, and not at every poll, which would have taken the host's few texts a poll from the other files for good."
+	| slash |
+	(aPath endsWith: '/package.st') ifFalse: [ ^ anEpoch ].
+	slash := aPath indexOf: $/.
+	^ [ PackageManager stateTextOf: 'package ', (aPath copyFrom: 1 to: slash - 1) ] on: Error do: [ :error | error return: anEpoch ]
 ]
 
 { #category : #requests }
@@ -925,8 +932,27 @@ SourcesWriter >> forget: aPath [
 ]
 
 { #category : #'disk changes' }
+SourcesWriter >> forgetReturned: aPath [
+	"aPath is its base's bytes again on its own — a hand edit undone, a checkout back (the review of slice WS-K45, 6; since WS-MV5 such a return published nothing, so that a page's bar of files changed on disk kept naming the file): forgotten, and each target I had announced published once more as a change on disk, its disk version now the base's, so that the views and workspaces told of the change hear that it went. A file taken in is forgotten by forget: alone (adopted:hash:keep:taken:), its versions the image's."
+	| entry |
+	entry := diverged at: aPath ifAbsent: [ nil ].
+	(entry notNil and: [ announced includesKey: aPath ]) ifTrue: [
+		(entry at: 2) do: [ :target |
+			(target at: 2) == #file ifFalse: [
+				published := published + 1.
+				SystemChangeNotifier notify: (self changeOfTarget: (self returnOf: target) in: aPath) ] ] ].
+	self forget: aPath
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> returnOf: aTarget [
+	"aTarget as its file holds it once returned to its base: the base's version on disk, its category unknown."
+	^ ((aTarget copyFrom: 1 to: 6), { aTarget at: 10. nil }, (aTarget copyFrom: 9 to: 10)) asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
 SourcesWriter >> take: aFile epoch: anEpoch [
-	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at; with none it is its base again (rebase:hash:), else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
+	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at (for a package.st its record's state, comparisonKeyOf:epoch:); with none it is its base again (rebase:hash:), else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
 	| path hash baseHash targets |
 	path := aFile at: 'path'.
 	hash := aFile at: 'hash' ifAbsent: [ nil ].
