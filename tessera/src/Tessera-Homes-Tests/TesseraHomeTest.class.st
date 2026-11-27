@@ -399,10 +399,8 @@ TesseraHomeTest >> testTheImmutableFlagIsLoggedAndRebuilt [
 { #category : #helpers }
 TesseraHomeTest >> chargeOfLastTransition [
 	"The transition charge of R5.5, recomputed from the log's last entry, a transition of no effects: its binding, the dependency charge of what the binding declares, its outcome and each version it records."
-	| last transition binding |
-	last := (self ask: log to: #entriesFrom: with: self entries) last.
-	self assert: last type equals: #mutationCompletion.
-	transition := TesseraTce decode: last payload.
+	| transition binding |
+	transition := self lastTransition.
 	self assert: (transition at: 6) isEmpty.
 	binding := transition at: 3.
 	^ TesseraRecords chargeOfBinding: binding dependencies: (binding at: 6) size objects: (transition at: 5) outcome: (transition at: 4) effects: #()
@@ -421,4 +419,117 @@ TesseraHomeTest >> testATransitionAtTheBoundCommits [
 	self assert: refused kind equals: #notAdmitted.
 	self assert: refused text equals: #'LimitExceeded(transitionBytes)'.
 	self assert: (self lookUp: #grow: with: { size + 1 } token: 't2') kind equals: #unrecorded
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> lastTransition [
+	"The log's last entry, a transition (TRN [64, key, binding, outcome, versions, effects, …], decision T17), decoded."
+	| last |
+	last := (self ask: log to: #entriesFrom: with: self entries) last.
+	self assert: last type equals: #mutationCompletion.
+	^ TesseraTce decode: last payload
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> labelForBindingOfSize: aSize of: aSelector with: someArguments [
+	"A label that, as aSelector's first argument before someArguments, makes its binding encode to exactly aSize bytes."
+	| base |
+	base := (self rawBindingOf: aSelector with: { '' } , someArguments) size.
+	^ (self labelsNear: aSize - base) detect: [ :each | (self rawBindingOf: aSelector with: { each } , someArguments) size = aSize ]
+]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testATransitionLargerThanAnEntryIsNotAdmitted [
+	"§7.2's receipt cases, a transition larger than an entry: a turn that publishes a deeply immutable price list of 2,000 objects of 1 KiB, within the private-allocation and turn-work bounds, reading nothing of another home and producing no effect, passes the transition bound by the charges of its own evaluation (§1.3). Every attempt is NotAdmitted(LimitExceeded(transitionBytes)), nothing is proposed or recorded, and a status lookup finds the key unrecorded."
+	| before first again |
+	before := self entries.
+	first := self submit: #publishPriceList:of: with: #(2000 1024) token: 't1'.
+	again := self submit: #publishPriceList:of: with: #(2000 1024) token: 't1'.
+	{ first. again } do: [ :each |
+		self assert: each kind equals: #notAdmitted.
+		self assert: each text equals: #'LimitExceeded(transitionBytes)' ].
+	self assert: self entries = before description: 'no entry is proposed'.
+	self assert: (self lookUp: #publishPriceList:of: with: #(2000 1024) token: 't1') kind equals: #unrecorded
+]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testAListLargerThanATransitionIsPublishedOverThreeTurns [
+	"§7.2: the same price list published over three turns, each freezing a part that refers to the parts before it, commits in each turn (§1.1.3, §1.3: a structure larger than one transition is published over several turns)."
+	| answers |
+	answers := ((1 to: 3) collect: [ :i | self submit: #publishPriceListPart:of: with: { #(667 667 666) at: i. 1024 } token: 'part-' , i printString ]) asArray.
+	self assert: (answers allSatisfy: [ :each | each isCommitted ]).
+	self assert: (answers collect: [ :each | each result ]) asArray equals: #(667 1334 2000).
+	self assert: (self query: #isPriceListImmutable with: #()) result.
+	self assert: (self query: #priceListEntries with: #()) result equals: 2000
+]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testAPriceListRejectedAfterItsPublicationIsChargedNoObject [
+	"§7.2: the price list's turn with a last instruction that signals a small application failure is recorded as rejected with that failure, charged its binding, its dependencies and its reason, and no object or effect, whatever it froze before (§1.3); a status lookup returns the rejection. (Its run against an interpreter written apart, with every early stop §1.3 permits, waits for TM2's reference model.)"
+	| rejected transition lookup |
+	rejected := self submit: #publishPriceListThenFail:of: with: #(2000 1024) token: 't1'.
+	self assert: rejected isRejected.
+	self assert: rejected detail equals: #(#signal #Error 'price list withdrawn').
+	transition := self lastTransition.
+	self assert: (transition at: 5) isEmpty description: 'no object is recorded or charged'.
+	self assert: (transition at: 6) isEmpty description: 'nor any effect'.
+	self assert: self chargeOfLastTransition < 1024 description: 'the binding and the reason alone'.
+	lookup := self lookUp: #publishPriceListThenFail:of: with: #(2000 1024) token: 't1'.
+	self assert: lookup isRejected.
+	self assert: lookup receipt equals: rejected receipt
+]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testAPriceListAtTheTransitionBoundCommits [
+	"§7.2: the price list shrunk until its charge is exactly the transition bound commits, so its entry fits the entry bound; with one byte more it is refused. A list of 870 entries of 1 KiB and a last one of 1 KiB commits first; its charge, recomputed from its entry, fixes the size of the last entry that brings the charge to the bound (its bytes and the argument keep heads of three bytes, so the charge grows by one with each byte)."
+	| probe last committed refused |
+	probe := self submit: #publishPriceList:of:last: with: #(870 1024 1024) token: 'probe'.
+	self assert: probe isCommitted.
+	last := 1024 + (TesseraProfile transitionBound - self chargeOfLastTransition).
+	self assert: (last between: 256 and: 65534) description: 'the heads stay three bytes'.
+	committed := self submit: #publishPriceList:of:last: with: { 870. 1024. last } token: 't1'.
+	self assert: committed isCommitted.
+	self assert: self chargeOfLastTransition equals: TesseraProfile transitionBound.
+	refused := self submit: #publishPriceList:of:last: with: { 870. 1024. last + 1 } token: 't2'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(transitionBytes)'
+]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testWhatATurnDropsIsNotCharged [
+	"§7.2, what the transition charge counts: a turn that holds up to the private-allocation bound (3,000 objects of about 1,300 bytes: under 4 MiB and 10,000 objects) and publishes one small object commits, charged that object and not what it dropped (§1.3)."
+	| committed |
+	committed := self submit: #hold:of:thenPublishLittle: with: { 3000. 1300. 'small' } token: 't1'.
+	self assert: committed isCommitted.
+	self assert: committed result equals: 3000.
+	self assert: self chargeOfLastTransition < 1024 description: 'what it allocated and dropped is not charged'
+]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testAStoreIntoALargeObjectIsChargedItsWholeVersion [
+	"§7.2, what the transition charge counts: a turn that stores into one small field of a large published object is charged the whole version of that object (§1.3)."
+	| bumped |
+	self assert: (self submit: #holdLarge: with: #(500000) token: 't1') isCommitted.
+	bumped := self submit: #bumpLarge with: #() token: 't2'.
+	self assert: bumped isCommitted.
+	self assert: bumped result equals: 1.
+	self assert: self chargeOfLastTransition > 500000 description: 'the whole version of the object it stored into'
+]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testATurnAtEveryOtherBoundCommits [
+	"§7.2, what the transition charge counts: a turn with its binding at the binding bound, its result at the result bound and its effects at their bounds (P0-default-22: 16 of them, 64 KiB of encoded instructions) commits; those charges stay under the transition bound, and its outbox records under the outbox-record bound (256 KiB). One byte more of effects is not admitted (LimitExceeded(effectBytes), the port's name). The dependency set at its bound waits for declared dependencies (TM5)."
+	| size label committed items refused |
+	size := 4096 - ((TesseraTce encode: (TesseraValues structureOf: (ByteArray new: 4096))) size - 4096).
+	label := self labelForBindingOfSize: TesseraProfile bindingBound of: #atEveryBound:effects:of:extra:result: with: { 16. size. 0. 65527 }.
+	committed := self submit: #atEveryBound:effects:of:extra:result: with: { label. 16. size. 0. 65527 } token: 't1'.
+	self assert: committed isCommitted.
+	self assert: committed outcome size = TesseraProfile resultBound description: 'the result at its bound'.
+	items := self ask: home to: #outboxItems.
+	self assert: items size equals: TesseraProfile effectsPerRequest.
+	self assert: (items inject: 0 into: [ :sum :each | sum + (TesseraTce encode: ((TesseraTce decode: (each at: 3)) at: 7)) size ]) = TesseraProfile effectBytes description: 'the effects at their bound'.
+	self assert: (items inject: 0 into: [ :sum :each | sum + (each at: 3) size ]) < 262144 description: 'the outbox records under their bound'.
+	refused := self submit: #atEveryBound:effects:of:extra:result: with: { label. 16. size. 1. 65527 } token: 't2'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(effectBytes)'
 ]

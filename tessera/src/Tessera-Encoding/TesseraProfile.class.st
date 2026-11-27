@@ -83,3 +83,9 @@ TesseraProfile class >> sessionLifetimeMillis [
 	"Appendix A, Session lifetime T_session: at most 7 days open."
 	^ 604800000
 ]
+
+{ #category : #effects }
+TesseraProfile class >> effectBytes [
+	"Appendix A, Effects: at most 64 KiB in total per request, which the port reads as the sum of the requests' encoded instructions (edition 16 R8)."
+	^ 65536
+]

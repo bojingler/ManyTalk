@@ -687,7 +687,7 @@ TesseraHome >> failedPreconditionOf: someBlocks in: aTurn [
 
 { #category : #evaluating }
 TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding [
-	"Publish what the turn made reachable and what it froze (with the immutable flag, §1.1.3), encode its result, its effects and the versions of what it changed, refuse what breaks §1.1.3's rules (violationAtCommit:changed:), charge the transition (R5.5: the objects' term from the bytes already encoded), and leave with it."
+	"Publish what the turn made reachable and what it froze (with the immutable flag, §1.1.3), encode its result, its effects and the versions of what it changed, refuse what breaks §1.1.3's rules (violationAtCommit:changed:) or passes a bound of the profile (the effects' count and bytes, the result, the transition), charge the transition (R5.5: the objects' term from the bytes already encoded), and leave with it."
 	| instructions fresh outcome structures effects changed violation charge |
 	aTurn violation ifNotNil: [ :rejection | ^ self leaveRejecting: rejection key: aKey binding: aBinding ].
 	instructions := aTurn instructions.
@@ -700,6 +700,8 @@ TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding
 	(TesseraRecords encode: outcome) size > TesseraProfile resultBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(resultBytes)' ].
 	structures := self instructionStructuresOf: instructions.
 	structures ifNil: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #instructionNotAValue }) key: aKey binding: aBinding ].
+	(structures inject: 0 into: [ :sum :each | sum + (TesseraTce encode: each) size ]) > TesseraProfile effectBytes
+		ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(effectBytes)' ].
 	effects := (1 to: structures size) collect: [ :i | { i. self allocateEffectId. structures at: i } ].
 	changed := [ self changedVersions ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
 	changed isString ifTrue: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #notPersistable. changed }) key: aKey binding: aBinding ].

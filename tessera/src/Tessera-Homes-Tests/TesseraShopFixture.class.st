@@ -1,8 +1,8 @@
-"A fixture of Tessera-Homes-Tests, the home's root: items by label (a Dictionary of TesseraItemFixture) and the count sold. Its operations are the requests and queries of the tests, among them some that the home must refuse or record as rejected: one that spawns an actor (an effect), one that stores a block (not persistable), one that answers its Dictionary (not a value), one that grows past the transition bound."
+"A fixture of Tessera-Homes-Tests, the home's root: items by label (a Dictionary of TesseraItemFixture), the count sold, the last part of a price list published over several turns, and a large object. Its operations are the requests and queries of the tests, among them some that the home must refuse or record as rejected: one that spawns an actor (an effect), one that stores a block (not persistable), one that answers its Dictionary (not a value), one that grows past the transition bound, one that publishes a price list larger than a transition (§7.2's receipt cases)."
 Class {
 	#name : #TesseraShopFixture,
 	#superclass : #TesseraObject,
-	#instVars : [ 'items', 'sold' ],
+	#instVars : [ 'items', 'sold', 'priceList', 'large' ],
 	#category : 'Tessera-Homes-Tests'
 }
 
@@ -209,4 +209,91 @@ TesseraShopFixture >> isItemImmutable: aLabel [
 TesseraShopFixture >> publishItemCatching: aLabel [
 	"A violation the application catches: the turn is rejected all the same (§1.1.3: it aborts the turn)."
 	^ [ (items at: aLabel) publishDeeplyImmutable. #published ] on: Error do: [ :e | e return: #caught ]
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> priceListOf: aCount entriesOf: aSize [
+	"A new Array of aCount new entries, each a new Array of its index and aSize bytes: one object of about aSize bytes encoded."
+	| list |
+	list := Array new: aCount.
+	1 to: aCount do: [ :i | list at: i put: { i. ByteArray new: aSize } ].
+	^ list
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> publishPriceList: aCount of: aSize [
+	"§7.2, a transition larger than an entry: a deeply immutable price list of aCount objects of about aSize bytes each, published with publishDeeplyImmutable; it reads nothing of another home and produces no effect, and answers an integer."
+	(self priceListOf: aCount entriesOf: aSize) publishDeeplyImmutable.
+	^ aCount
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> publishPriceList: aCount of: aSize last: aLastSize [
+	"The price list with one entry more, of aLastSize bytes, so that a test can set the turn's charge to the byte."
+	({ { aCount + 1. ByteArray new: aLastSize } } , (self priceListOf: aCount entriesOf: aSize)) publishDeeplyImmutable.
+	^ aCount + 1
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> publishPriceListThenFail: aCount of: aSize [
+	"The price list published, then, as the turn's last instruction, a small application failure whatever came before it: the turn is recorded as rejected and charged no object (§1.3)."
+	(self priceListOf: aCount entriesOf: aSize) publishDeeplyImmutable.
+	^ Error signal: 'price list withdrawn'
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> publishPriceListPart: aCount of: aSize [
+	"One part of a price list published over several turns (§1.1.3): a new Array of the part before it (nil for the first) and aCount entries, frozen and published, then held by the shop. Answers the entries published so far."
+	| part |
+	part := { priceList } , (self priceListOf: aCount entriesOf: aSize).
+	part publishDeeplyImmutable.
+	priceList := part.
+	^ self priceListEntries
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> priceListEntries [
+	"The entries of every part of the price list, each part naming the one before it."
+	| var part var count |
+	part := priceList.
+	count := 0.
+	[ part notNil ] whileTrue: [
+		count := count + part size - 1.
+		part := part first ].
+	^ count
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> isPriceListImmutable [
+	^ priceList isDeeplyImmutable
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> hold: aCount of: aSize thenPublishLittle: aLabel [
+	"§7.2, what the transition charge counts: aCount new objects of about aSize bytes held until the evaluation ends (up to the private-allocation bound, P0-default-22: 4 MiB and 10,000 objects) and then dropped, and one small object published."
+	| held |
+	held := self priceListOf: aCount entriesOf: aSize.
+	{ aLabel } publishDeeplyImmutable.
+	^ held size
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> holdLarge: aSize [
+	"A large mutable object published by the shop: a new Array of a counter and aSize bytes."
+	large := { 0. ByteArray new: aSize }.
+	^ aSize
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> bumpLarge [
+	"A store into one small field of the large published object: the turn is charged that object's whole version."
+	large at: 1 put: (large at: 1) + 1.
+	^ large at: 1
+]
+
+{ #category : #'receipt cases' }
+TesseraShopFixture >> atEveryBound: aLabel effects: aCount of: aSize extra: anExtra result: aResultSize [
+	"§7.2, what the transition charge counts: a binding the test sets to its bound by aLabel's length, aCount effects of aSize bytes each (the first anExtra bytes longer), and a result of aResultSize bytes."
+	1 to: aCount do: [ :i | TesseraOutbox enqueue: (ByteArray new: (i = 1 ifTrue: [ aSize + anExtra ] ifFalse: [ aSize ])) ].
+	^ ByteArray new: aResultSize
 ]
