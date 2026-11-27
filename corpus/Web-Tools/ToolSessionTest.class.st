@@ -4762,9 +4762,9 @@ ToolSessionTest >> testATabLearnsOfATakeOverAndItsSavesAreWrittenThen [
 	writer := SourcesWriter on: '/sources' files: files.
 	session := ToolSession on: connection.
 	session sourcesWriter: writer.
-	session announce: false.
-	"The pump sends the writer its poll first (pollDiskIfDue, one-way to an actor; here the writer object polls)."
+	"The pump sends the writer its poll first (pollDiskIfDue, one-way to an actor; here the writer object polls). A tab is told the floor at its attach (session.attached's readOnly); this session, which never attached, is told it by its first push."
 	writer poll.
+	self assert: true equals: session pushFloorIfChanged.
 	self assert: false equals: session pushFloorIfChanged.
 	files readOnly: 'process 8 (manytalk serve on port 8799)'.
 	writer poll.
@@ -4775,11 +4775,12 @@ ToolSessionTest >> testATabLearnsOfATakeOverAndItsSavesAreWrittenThen [
 	writer poll.
 	self assert: true equals: session pushFloorIfChanged.
 	pushes := connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'session.floor' ].
-	self assert: 2 equals: pushes size.
-	floor := (pushes at: 1) at: 'data'.
+	self assert: 3 equals: pushes size.
+	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (((pushes at: 1) at: 'data') at: 'readOnly').
+	floor := (pushes at: 2) at: 'data'.
 	self assert: 'process 8 (manytalk serve on port 8799)' equals: (floor at: 'readOnly').
 	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (floor at: 'before').
-	floor := (pushes at: 2) at: 'data'.
+	floor := (pushes at: 3) at: 'data'.
 	self assert: nil equals: (floor at: 'readOnly').
 	self assert: 'process 8 (manytalk serve on port 8799)' equals: (floor at: 'before').
 	[ connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolTakenOver ^ 1' category: 'checks' epoch: nil).

@@ -419,7 +419,7 @@ SourcesWriterTest >> testTheFloorFollowsTheHostAndWaitsForATakeOversJournal [
 		self assert: nil equals: writer refloor.
 		self assert: nil equals: (writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }).
 		"The writer before changed the class's file: the compare refuses it until it is taken in."
-		files at: self classFile put: (self probeFile copyReplaceAll: '^ #image' with: '^ #theirs').
+		self editOnDisk: '^ #image' to: '^ #theirs'.
 		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
 		self assert: #conflict equals: (refusal at: 1).
 		answer := writer syncPackage: 'Web-Tools'.
