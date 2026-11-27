@@ -132,7 +132,7 @@ cycle, requirementCycleOf:through:); a workspace's evaluation is refused any red
 its request (CodeChangeConflict, redefinitionConflictOfEvaluation:), and a package's prior state
 carries its comment (priorStateOfPackage:). packageNames, packageNamed:, includesPackage:,
 classNamesInPackage:, versionOf:, appliedCount and, since slice WS-K46, classesOfPackage:,
-packageCensus and retiredIndexBuilds are requests. I load no parcel (the staged-conformance statement, ADR-021 A.2:
+packageCensus, retiredIndexBuilds and retiredRowsRead are requests. I load no parcel (the staged-conformance statement, ADR-021 A.2:
 parcels are M10's).
 
 The selector index (ADR-022 J row 7; slice WS-E9.1). implementorsOf: aSymbol answers the classes
@@ -213,7 +213,7 @@ recorder installed — until WS-RJ1 — the seam records nothing and the prior s
 Class {
 	#name : #PackageManager,
 	#superclass : #IdentityObject,
-	#instVars : [ 'packages', 'applied', 'versions', 'instanceImplementors', 'classImplementors', 'indexEpoch', 'indexBuilds', 'journalSequence', 'retired', 'retiredEpoch', 'retiredBuilds' ],
+	#instVars : [ 'packages', 'applied', 'versions', 'instanceImplementors', 'classImplementors', 'indexEpoch', 'indexBuilds', 'journalSequence', 'retired', 'retiredEpoch', 'retiredBuilds', 'retiredReads' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -232,7 +232,7 @@ PackageManager class >> initialize [
 { #category : #constants }
 PackageManager class >> serviceProtocol [
 	"The selectors my service takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6): those my class side sends it. Every other — a private method of mine, instVarAt:put:, perform:with: — is refused before it runs, whoever holds the reference (classVarNamed: 'Service')."
-	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classify:package:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #packageCensus #packageNamed: #packageNames #retiredIndexBuilds #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
+	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classify:package:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #packageCensus #packageNamed: #packageNames #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
 ]
 
 { #category : #constants }
@@ -572,6 +572,15 @@ PackageManager class >> retiredIndexBuilds [
 	or could not account for. For the tests, which tell an index maintained in place from one built
 	again, and for the notes (slice WS-K46)."
 	^ self request: #retiredIndexBuilds
+]
+
+{ #category : #'retired index' }
+PackageManager class >> retiredRowsRead [
+	"How many retired classes' rows the manager read in this session (a request): one when it
+	retires a class, one for a class a walk entered at its package's first listing after the walk,
+	none at a listing after that. For the tests, which tell rows kept from rows read again (the
+	review of slice WS-K46)."
+	^ self request: #retiredRowsRead
 ]
 
 { #category : #'accessing packages' }
@@ -960,6 +969,7 @@ PackageManager >> initialize [
 	versions := IdentityDictionary new.
 	indexBuilds := 0.
 	retiredBuilds := 0.
+	retiredReads := 0.
 	journalSequence := 0.
 	self bootPackageRecords do: [ :each | packages at: each name put: each ]
 ]
@@ -1221,6 +1231,7 @@ PackageManager >> applyMethodSave: aMethodSave [
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	self
 		index: [ self enter: aMethodSave className under: selector in: (self indexOfSide: aMethodSave side) ]
+		retiring: nil
 		afterAdvancing: 1
 		from: before.
 	applied := applied + 1.
@@ -1251,6 +1262,7 @@ PackageManager >> applyMethodRemoval: aMethodRemoval [
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	self
 		index: [ self withdraw: aMethodRemoval className under: aMethodRemoval selector in: (self indexOfSide: aMethodRemoval side) ]
+		retiring: nil
 		afterAdvancing: 1
 		from: before.
 	applied := applied + 1.
@@ -1413,7 +1425,7 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	update := self updateOf: class to: definition comment: aClassUpdate comment.
 	before := RuntimeDiagnostics codeModificationEpoch.
 	Behavior privateIn: class update: update.
-	self index: [ self enterClass: class ] afterAdvancing: 1 from: before.
+	self index: [ self enterClass: class ] retiring: nil afterAdvancing: 1 from: before.
 	applied := applied + 1.
 	^ self publishClass: #classChanged of: class replacing: nil since: before advances: 1
 ]
@@ -2168,14 +2180,20 @@ PackageManager >> index: aBlock afterAdvancing: anInteger from: anEpoch [
 	index was exact at anEpoch and the epoch is now exactly anInteger later — no other writer's
 	modification came between —, aBlock enters the change and the index is exact at the epoch now;
 	otherwise it keeps its old epoch, and the next query builds it again (validIndex). Nothing
-	before the first query."
+	before the first query. Since the review of slice WS-K46 this form says nothing of the retired
+	index, so it leaves that index stale, to be built again by the next listing: a change that
+	unbound a class through it would otherwise leave the class neither live nor retired. Every
+	change of mine says what it retired instead, nil for nothing
+	(index:retiring:afterAdvancing:from:)."
+	retiredEpoch := nil.
 	^ self index: aBlock retiring: nil afterAdvancing: anInteger from: anEpoch
 ]
 
 { #category : #'selector index' }
 PackageManager >> index: aBlock retiring: aClassOrNil afterAdvancing: anInteger from: anEpoch [
 	"index:afterAdvancing:from: for a change that retired aClassOrNil — a removal's class, the
-	version a new one replaced —, or nil: the retired index is maintained first
+	version a new one replaced —, or nil for a change that retired none (a method saved or removed,
+	a header changed in place): the retired index is maintained first
 	(retiring:afterAdvancing:from:; slice WS-K46), then the selector index."
 	| now |
 	self retiring: aClassOrNil afterAdvancing: anInteger from: anEpoch.
@@ -2285,6 +2303,12 @@ PackageManager >> retiredIndexBuilds [
 ]
 
 { #category : #'retired index' }
+PackageManager >> retiredRowsRead [
+	"A request: how many retired classes' rows I read in this session (retiredRowOf:)."
+	^ retiredReads
+]
+
+{ #category : #'retired index' }
 PackageManager >> validRetiredIndex [
 	"Make the retired index exact now: kept when its epoch is the code-modification epoch — no
 	modification since it was last exact —, built again by a walk otherwise (buildRetiredIndex)."
@@ -2356,7 +2380,9 @@ PackageManager >> rowsOfPackage: aSymbolOrNil [
 
 { #category : #'retired index' }
 PackageManager >> retiredRowOf: aClass [
-	"The retired class's row (PackageManager class >> retiredRowOf:version:) with its version."
+	"The retired class's row (PackageManager class >> retiredRowOf:version:) with its version,
+	counted (retiredRowsRead; the review of slice WS-K46)."
+	retiredReads := retiredReads + 1.
 	^ self class retiredRowOf: aClass version: (self versionOf: aClass)
 ]
 
