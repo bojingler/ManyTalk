@@ -139,7 +139,8 @@
 //! administrator's decision D139: "There should be no project lock"): a second `serve --project`
 //! or a `manytalk mcp --project` for the project serves it read-only, naming this process — what
 //! it is and its port, from `<dir>/build/mcp.writer` — in its banner, `image_info` and every
-//! refusal of a write; when this process ends, the next start writes. The clean stop releases
+//! refusal of a write; when this process ends, a read-only process takes writing over (slice
+//! WS-MV10, [`crate::takeover`]), else the next start writes. The clean stop releases
 //! it, and so do a start that fails and a standard output whose reader went away at the serving
 //! line (slice WS-K38); a process that ends otherwise leaves its pid, and the system's lock goes
 //! with it.

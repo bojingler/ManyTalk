@@ -1709,13 +1709,6 @@ fn a_file_changed_on_disk_is_noticed_refuses_writes_and_is_adopted_only_on_the_u
     assert!(status.success(), "{errors}");
 }
 
-/// ADR-035 K.7, K6 (b) over real processes (the administrator's decisions D139 and D140; slice
-/// WS-MV5): two `manytalk mcp` on one project — the first writes; the second, which finds the
-/// lock held, serves read-only: `image_info` names the writer, a save is refused `readOnly` before
-/// any effect while an evaluation runs, the writer's own write reaches it as a file changed on disk
-/// (`diverged`), and its image is a file of its own. The writer killed, the operating system
-/// releases its lock: the marker is free, and the next start writes, taking it over naming the
-/// gone pid; the read-only process goes on reading only.
 /// How long a take-over may take (ADR-035 K.7; slice WS-MV10): the reader's try of the marker
 /// every two seconds, then its image's look at the floor — every two seconds, and before a call —,
 /// in a debug build under a test run's load.

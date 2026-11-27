@@ -22,7 +22,9 @@
 //! is `c {"start":…}` — under `serve` with the tokens, the port and the greeting, through the pipe
 //! and never on a command line —; the child answers `c {"ready":…}` once it serves, naming the
 //! unit its change journal recovered to, and `c {"stopped":…}` at a clean stop. The child's
-//! standard error is the parent's.
+//! standard error is the parent's. Since slice WS-MV10 a read-only parent that took writing over
+//! when the writer ended — or that names a new writer — tells its child `c {"floor":…}`, the start
+//! line's floor fields, read as fail-safe as the start line ([`crate::takeover`]).
 //!
 //! # The watchdog (J.6)
 //!

@@ -36,7 +36,9 @@
 //! second Claude Code session's `manytalk mcp`, a `manytalk serve --project` — this one serves
 //! the project read-only, naming that process on standard error, in `image_info` and in the
 //! refusal of every write: it keeps no journal, removes no temporary, and builds and loads an
-//! image of its own ([`crate::project::readonly_image`]). Without a
+//! image of its own ([`crate::project::readonly_image`]). Since slice WS-MV10 (K.7) such a front
+//! takes writing over when the writer ends ([`crate::takeover`]): it tries the lock every two
+//! seconds, and once it holds it its child opens the journal and then writes. Without a
 //! `project.st` the command serves the kernel image with no write grant and takes no lock, and
 //! `image_info` says so; it never fails for want of a project.
 //!
@@ -955,7 +957,8 @@ pub enum Floor {
 /// is gone — exited, crashed or killed: the system releases its lock — is taken over. Since slice
 /// WS-MV5 (ADR-035 K.7, K6 (b); the administrator's decisions D139 and D140) it is a marker that
 /// refuses no start: a second process for the project serves it read-only, naming the holder
-/// ([`ProjectLock::take_or_mark`], [`Floor`]), and when the holder ends the next start writes.
+/// ([`ProjectLock::take_or_mark`], [`Floor`]), and when the holder ends a read-only process takes
+/// it over (slice WS-MV10, [`crate::takeover`]), else the next start writes.
 /// On Windows, whose `LockFileEx` keeps every other open of a locked file from reading it, the
 /// system's lock is held on `mcp.held` beside it (`HELD_FILE`) and `mcp.lock` holds the pid
 /// unlocked, readable while the lock holds (slice WS-K35); only the holder writes it, through a
