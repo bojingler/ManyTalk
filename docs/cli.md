@@ -971,17 +971,20 @@ call, `evaluate`'s `timeoutSeconds` and `margin`, `run_tests`' cap and `margin`,
 workspace counted from the moment the workspace begins it, every deadline held while the image
 builds or loads and while a request of the server's waits for the client (until the client
 answers it, or the image withdraws it: an approval's question that expired or was answered in
-the browser page, since slice WS-MV9; at most ten minutes and a minute, after which the supervisor
-withdraws it toward the client itself, said on standard error
-(`… got no answer and no withdrawal within 660 s; withdrawing it toward the client`), and takes a
-late answer to it for no question, since slice WS-K47) — **and** the endpoint
+the browser page, since slice WS-MV9; at most `hold`, ten minutes and a minute, after which the
+supervisor withdraws it toward the client itself, said on standard error
+(`… got no answer and no withdrawal within 660 s; withdrawing it toward the client`), answers it to
+the image as a client that could not ask, so that a call held on it is answered declined, and
+takes every later answer to it for no question, said on standard error too
+(`… which was withdrawn, is taken for no question`), since slice WS-K47) — **and** the endpoint
 then answered no ping within `probe`: a passed deadline is a question to the endpoint (said on
 standard error, `… got no answer within N s; asking the endpoint whether it is alive`), which it
 answers whatever a call waits for — its workspace, an approval in Claude Code's dialog or in the
 browser page, a long evaluation —, its answer starting the deadlines again. A cancelled request
 (`notifications/cancelled`) is forgotten: no deadline, no answer. The limits, defaults first
 (`MANYTALK_SUPERVISOR_LIMITS`, `name=seconds` pairs, e.g. `call=60,probe=60`; a debug build, which
-the tests run and Claude Code does not, triples every default, never a value the variable sets):
+the tests run and Claude Code does not, triples every default but `hold`'s, never a value the
+variable sets):
 
 | Limit | Default | Why |
 |---|---|---|
@@ -993,6 +996,7 @@ the tests run and Claude Code does not, triples every default, never a value the
 | `probe` | 30 s | a browsing call's: the endpoint's answer to the ping |
 | `accept` | 30 s | `serve`: a connection waiting while the image accepts none |
 | `restarts`, `window` | 3, 600 s | J.6: three restarts within ten minutes stop the restarting |
+| `hold` | 660 s | for the tests alone (slice WS-K47): an approval's question lives ten minutes, so one open a minute longer is withdrawn; never tripled |
 
 A child that **crashes** (exits without its clean stop) or hangs is killed — `SIGKILL`,
 `TerminateProcess` on Windows — and a new one starts, said on standard error (`manytalk mcp: the

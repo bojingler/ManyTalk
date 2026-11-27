@@ -7796,31 +7796,43 @@ and a late answer to it went on to the image: taken for nothing where the image 
 approval, but as the user's answer where it still held it — the case the bound exists for, an
 image that withdrew nothing —, though the client may have closed its dialog.
 
-**Built.** `Tracker::hold` answers the ids, as JSON text, of the server's requests it dropped at
-that call, each once. `Parent::serve` withdraws each toward the client as `restart` withdraws a
-dead child's (`withdrawal_line`, reason "the image kept this question open for 660 s: nothing was
-written") and writes one line to standard error per question, naming its id
-(`… got no answer and no withdrawal within 660 s; withdrawing it toward the client`). The
-dropped ids are kept as withdrawn: `Tracker::client_line` answers whether a client's line goes on
-to the child, and a response to a withdrawn id does not — the cancellation page of
-revision 2025-11-25 has whoever cancels a request ignore its later response, and the parent
-cancelled it for the image —, once (a second response to one request, which JSON-RPC does not
-send, goes on). An id the child sends again in a request of its own is
-that request's, whose answer the child takes, and `child_gone` forgets the set, since a new
-child's requests are its own whatever their ids (its approvals' carry m1's prefix besides). Over
-HTTP the tracker reads no question (m1's note): the hold drops none there, and nothing changes.
-The bound stays `SERVER_REQUEST_HOLD`; a test sets a shorter one (`Tracker::question_hold`).
+**Built** (as amended after the review, below). `Tracker::hold` answers the ids, as JSON text, of
+the server's requests it dropped at that call, each once; the bound is the limit `hold`
+(`Limits::hold`, `SERVER_REQUEST_HOLD` by default and never tripled in a debug build, set by
+`MANYTALK_SUPERVISOR_LIMITS` for the tests alone). For each, `Parent::serve` withdraws it toward
+the client as `restart` withdraws a dead child's (`withdrawal_line`, reason "the image kept this
+question open for 660 s: nothing was written"), writes one line to standard error naming its id
+(`… got no answer and no withdrawal within 660 s; withdrawing it toward the client`), and answers
+it to the image (`withdrawn_answer_line`): a JSON-RPC error response to the question's id, code
+-32000, "the client gave no answer within 660 s: the supervisor withdrew the request". The image
+takes any error response to its `elicitation/create` for a no, as from a client that could not
+ask (`McpEndpoint >> takeClientResponse:session:`): it clears the request first, so it sends no
+cancel of its own, settles the approval declined and answers the call it held (`declined`), where
+otherwise a living but stuck image would hold the call until the client's own limit. The dropped
+ids are kept as withdrawn: `Tracker::client_line` answers what becomes of a client's line
+(`ClientLine`), and every response to a withdrawn id is `Withdrawn` — kept from the child and said
+on standard error (`… which was withdrawn, is taken for no question`) —, since the cancellation
+page of revision 2025-11-25 has whoever cancels a request ignore its later responses and the
+parent cancelled it for the image. An id the child sends again in a request of its own is that
+request's, whose answer the child takes, and `child_gone` forgets the set: a new child's requests
+are its own whatever their ids, and a late answer after a restart reaches it and is taken for no
+question of its own (its approvals' ids carry m1's prefix). Over HTTP the tracker reads no
+question (m1's note): the hold drops none there, and nothing changes.
 
-**Test**, beside m2's:
+**Tests.** Beside m2's,
 `supervisor::tests::a_question_past_the_bound_is_withdrawn_and_its_late_answer_taken_for_none`,
-the bound 2 s on the tracker's clock and no real wait: two questions, each dropped once at its own
-bound and the deadlines running again only after both, the withdrawal's line, the late answer
-taken for none and a second one handed on, an id asked again handed on, and the set forgotten at
-`child_gone`. No test of the bound through the binary: it would need the bound set from outside
-(a limit of `MANYTALK_SUPERVISOR_LIMITS`), a change of the command line the slice does not make;
-the withdrawal's write is the one `restart` makes, which `tests/supervisor.rs`'
-`a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_other` reads
-through the pipes.
+`hold=2` on the tracker's clock and no real wait: two questions, each dropped once at its own
+bound, the deadlines running again only after both with the time held added back, the
+withdrawal's line and the image's answer, every answer to a withdrawn id taken for none (a copy
+too), an id asked again handed on, and the set forgotten at `child_gone`. `tests/supervisor.rs`'
+`a_question_past_the_hold_is_withdrawn_its_call_declined_and_its_late_answers_taken_for_none`
+runs the parent's side through the binary and its pipes under `hold=3`: B's save over A's method
+asks, and about three seconds later the client reads the withdrawal with the reason the parent
+writes and the save's answer `declined` (the approval itself lives ten minutes), standard error
+names the question, two late `replace` answers are each said to be taken for no question, and
+A's method reads as A wrote it. Removing the withdrawal's write or the image's answer fails the
+leg (checked by hand, never committed); whether the late answers would reach the image is seen in
+the parent's line alone, since an image that took the parent's answer ignores any later one.
 
 **Checks** (targeted): on the Mac (11:58), `manytalk`'s unit tests (139, the supervisor's 15),
 `--test supervisor` (20) and `--test mcp` (18); on the administrator's Windows machine (11:59),
@@ -7828,3 +7840,32 @@ the supervisor's unit tests (15) and `--test supervisor` (19; the hung child's t
 m1's withdrawal through Windows' pipes among them; at 14:05 clippy for `manytalk` with its tests
 for macOS and `x86_64-pc-windows-msvc`, rustdoc for both, rustfmt, `tools/docs_check.py` and
 `tools/cli_doc_check.py`.
+
+### After the review (2026-11-27 14:20)
+
+The review asked for the merge with one should-fix and four notes, all taken:
+
+- **The parent's wiring was untested**: removing the gate on a client's line or the withdrawal's
+  write passed every test, and the unit test read a reason string it had built itself. The limit
+  `hold` and the binary's leg above test it.
+- **The block held once**: a second copy of the late answer reached the image, which may still
+  hold the approval. A withdrawn id stays blocked until the child asks it again or is gone.
+- **The image was never told**: a living but stuck image held its call until the client's
+  limit. The parent's error response ends it as declined.
+- **The unit test's deadline check** passed whether or not the held time was added back; it reads
+  `past + call - 1 s` as not overdue now.
+- **The documents**: the CHANGELOG said the supervisor hands a late answer to no image, which a
+  restart's new image contradicts; the rustdoc of `withdrawal_line` and `server_requests` now says
+  what they do.
+
+**The slice's item 2** (the measuring build `placement`, ADR-025 H.4): on main both of 2026-11-22's
+failures had gone with WS-FC1 (`SharedHeap`'s `repr(C)`, and 76a0d358 for `--all-features`' E0308),
+as WS-K37 read (ADR-032's notes): `cargo clippy -p mt-heap --features placement --all-targets` and
+`cargo clippy --workspace --all-features --all-targets` are clean on macOS and the build's offset
+test passes (2026-11-27 13:16), so nothing changed.
+
+Checks of the fixes (the Mac, 14:21 to 14:23): `manytalk`'s unit tests (139, the supervisor's
+15), `--test supervisor` (21, the binary's leg among them) and `--test mcp` (18); clippy for
+`manytalk` with its tests for macOS and `x86_64-pc-windows-msvc`, rustdoc for both, rustfmt,
+`tools/docs_check.py`, `tools/cli_doc_check.py`. Not run again on the administrator's Windows
+machine: no code with a Windows arm changed.

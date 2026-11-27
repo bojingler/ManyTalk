@@ -12,8 +12,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - `manytalk mcp`'s supervisor no longer forgets an approval's question silently when its bound
   passes (ADR-035 J.6; slice WS-K47, WS-MV9's re-check n3): a request of the image's to the client
   that nobody answered or withdrew within ten minutes and a minute is withdrawn toward the client
-  (`notifications/cancelled`, as at a restart) and said on standard error, and the client's late
-  answer to it is taken for no question: the supervisor hands it to no image.
+  (`notifications/cancelled`, as at a restart) and said on standard error, and answered to the
+  image as by a client that could not ask, so that a call held on it ends declined rather than at
+  the client's own limit. The client's later answers to it are kept from the image that asked;
+  after a restart one reaches the new image, which asked no question of that id and ignores it.
 
 ## [0.6.0] - 2026-11-26
 
