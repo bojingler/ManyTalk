@@ -805,7 +805,7 @@ SourcesWriter >> pollIfDue [
 
 { #category : #requests }
 SourcesWriter >> pollPaths: somePathsOrNil [
-	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
+	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged; a package.st at every poll since slice WS-K45, since a package's record changes advance no epoch —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
 	| light seen wanted epoch |
 	light := [ Json parse: (self host diverged: somePathsOrNil texts: false) ] on: Error do: [ :error | error return: nil ].
 	(light isKindOf: Dictionary) ifFalse: [ ^ self divergedFiles ].
@@ -819,10 +819,12 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 			seen add: (file at: 'path').
 			directories add: (self packageOfPath: (file at: 'path')).
 			entry := diverged at: (file at: 'path') ifAbsent: [ nil ].
+			"A package.st is compared at every poll that finds it differing (slice WS-K45): a package's record changes advance no code-modification epoch, so the epoch keys no comparison of one; the file is small."
 			(entry notNil
 				and: [ (entry at: 1) = (file at: 'hash' ifAbsent: [ nil ])
 				and: [ (entry at: 3) = (file at: 'baseHash' ifAbsent: [ nil ])
-				and: [ (entry at: 4) = epoch ] ] ])
+				and: [ (entry at: 4) = epoch
+				and: [ ((file at: 'path') endsWith: '/package.st') not ] ] ] ])
 					ifFalse: [ wanted add: (file at: 'path') ] ] ].
 	wanted isEmpty ifFalse: [ | full |
 		full := [ Json parse: (self host diverged: wanted asArray asReadOnlyCopy texts: true) ] on: Error do: [ :error | error return: nil ].
