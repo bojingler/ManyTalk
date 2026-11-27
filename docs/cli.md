@@ -970,7 +970,10 @@ call, `evaluate`'s `timeoutSeconds` and `margin`, `run_tests`' cap and `margin`,
 workspace counted from the moment the workspace begins it, every deadline held while the image
 builds or loads and while a request of the server's waits for the client (until the client
 answers it, or the image withdraws it: an approval's question that expired or was answered in
-the browser page, since slice WS-MV9; at most ten minutes and a minute) — **and** the endpoint
+the browser page, since slice WS-MV9; at most ten minutes and a minute, after which the supervisor
+withdraws it toward the client itself, said on standard error
+(`… got no answer and no withdrawal within 660 s; withdrawing it toward the client`), and takes a
+late answer to it for no question, since slice WS-K47) — **and** the endpoint
 then answered no ping within `probe`: a passed deadline is a question to the endpoint (said on
 standard error, `… got no answer within N s; asking the endpoint whether it is alive`), which it
 answers whatever a call waits for — its workspace, an approval in Claude Code's dialog or in the

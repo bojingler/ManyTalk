@@ -7786,3 +7786,38 @@ executor (116 each, 0 failed); `manytalk`'s supervisor unit tests (14), `--test 
 the new one fails with the old ids: `manytalk-approval-1` twice), `--test mcp` (18) and `--test
 serve` (40); clippy for `manytalk` with its tests, rustdoc, rustfmt; `manytalk lint corpus`;
 `tools/docs_check.py`; `tools/cli_doc_check.py`.
+
+## Implementation notes of slice WS-K47 (2026-11-27)
+
+On branch `ws-k47` from main 95ff2b6a, the Mac and the administrator's Windows machine (builds and
+tests only); begun 11:50, these notes 12:00. WS-MV9's re-check, n3: once m2's bound has passed,
+`Tracker::hold` deleted the question from its record without a word. The client was not told,
+and a late answer to it went on to the image: taken for nothing where the image had forgotten its
+approval, but as the user's answer where it still held it — the case the bound exists for, an
+image that withdrew nothing —, though the client may have closed its dialog.
+
+**Built.** `Tracker::hold` answers the ids, as JSON text, of the server's requests it dropped at
+that call, each once. `Parent::serve` withdraws each toward the client as `restart` withdraws a
+dead child's (`withdrawal_line`, reason "the image kept this question open for 660 s: nothing was
+written") and writes one line to standard error per question, naming its id
+(`… got no answer and no withdrawal within 660 s; withdrawing it toward the client`). The
+dropped ids are kept as withdrawn: `Tracker::client_line` answers whether a client's line goes on
+to the child, and a response to a withdrawn id does not — the cancellation page of
+revision 2025-11-25 has whoever cancels a request ignore its later response, and the parent
+cancelled it for the image —, once (a second response to one request, which JSON-RPC does not
+send, goes on). An id the child sends again in a request of its own is
+that request's, whose answer the child takes, and `child_gone` forgets the set, since a new
+child's requests are its own whatever their ids (its approvals' carry m1's prefix besides). Over
+HTTP the tracker reads no question (m1's note): the hold drops none there, and nothing changes.
+The bound stays `SERVER_REQUEST_HOLD`; a test sets a shorter one (`Tracker::question_hold`).
+
+**Test**, beside m2's:
+`supervisor::tests::a_question_past_the_bound_is_withdrawn_and_its_late_answer_taken_for_none`,
+the bound 2 s on the tracker's clock and no real wait: two questions, each dropped once at its own
+bound and the deadlines running again only after both, the withdrawal's line, the late answer
+taken for none and a second one handed on, an id asked again handed on, and the set forgotten at
+`child_gone`. No test of the bound through the binary: it would need the bound set from outside
+(a limit of `MANYTALK_SUPERVISOR_LIMITS`), a change of the command line the slice does not make;
+the withdrawal's write is the one `restart` makes, which `tests/supervisor.rs`'
+`a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_other` reads
+through the pipes.

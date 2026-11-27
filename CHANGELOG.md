@@ -7,6 +7,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `manytalk mcp`'s supervisor no longer forgets an approval's question silently when its bound
+  passes (ADR-035 J.6; slice WS-K47, WS-MV9's re-check n3): a request of the image's to the client
+  that nobody answered or withdrew within ten minutes and a minute is withdrawn toward the client
+  (`notifications/cancelled`, as at a restart) and said on standard error, and the client's late
+  answer to it is taken for no question: the supervisor hands it to no image.
+
 ## [0.6.0] - 2026-11-26
 
 ManyTalk 0.6 (ADR-033's stage C, the engine plan's step RZB): the frozen code region — the image's
