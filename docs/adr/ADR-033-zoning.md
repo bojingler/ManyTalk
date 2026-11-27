@@ -5238,3 +5238,36 @@ readings are the prototype's).
 and L1 (A5's study cut at its time limit, its estimate WS-Z5r's 40 s suite where the candidate's
 takes 96 to 105 s); the re-form with no new code on S (H.9), not in the plan. Every other row of
 the brief's (A) list is read.
+
+## Implementation notes of slice WS-PL1 (ADR-033 H.5; D152; 2026-11-27)
+
+The bounded look D152 asked for: why the `Plain` loop of `tx_costs` runs 1.136 to 1.141 times
+`off`'s time at `on` on the release machine (WS-P12.1's notes above), when no other guard row moves.
+About an hour, on the release machine; measuring probes on a branch that never merges, no shipped
+code changed.
+
+**The cause: a collision in the method cache.** The cache is 1 024 slots, direct-mapped, indexed by
+a hash of the class's index and the selector's address (`send.rs`, `MethodCache::index`). The region
+lays out every Symbol, so at `on` the image's selectors sit at other addresses than at `off`; with
+0.6.0's kernel image (SHA-256 `ef53c881…`) `OrderedCollection>>removeFirst` and the `isEmpty` it
+sends, inherited from `Collection`, fall in one slot, 846, and evict each other once an iteration.
+Each `isEmpty` miss searches three method dictionaries in turn.
+
+- *Counts* (a measuring build of the candidate's code, both executors): `off` 70 misses and 4
+  evictions over the loop; `on` 2 000 046 misses and 1 999 982 evictions.
+- *Timings* (2026-11-27 09:55 to 09:59, under the measuring lock, the machine below 5 %, seven
+  rounds alternating, medians): the release binary of the candidate at L0 2 913 ms at `off` against
+  3 291 at `on`, 1.130; the measuring build with the cache's index as shipped 3 040 against 3 464,
+  1.139; the same build at `on` with a salt XORed into the hash's selector key (a probe that
+  resamples every slot, the collision gone) 3 066, 1.009. The whole cost is the collision: about 398
+  ms over 2 million misses, about 200 ns a miss.
+- *Why only here*: the collision is a layout accident of this image. WS-Z5r's prototype and
+  WS-P12.2's Linux machine read other images and saw no such cost; any change to the kernel's code
+  may move it, or bring another.
+
+**Options** reported to the integrator: (1) a known limit with its cause named, no code — D152's
+record, now with the cause (`CHANGELOG.md`'s `[0.6.0]`); (2) an index of the method cache that does
+not depend on addresses, or a two-way cache, the roadmap's smaller item, about size M, which 0.2.1
+measured and did not keep; (3) another hash, one line, which only moves the collision. The slice's
+recommendation, (1) with this loop's case in (2)'s entry, is the record: the roadmap's smaller item
+names it.
