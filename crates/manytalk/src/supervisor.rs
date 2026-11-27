@@ -1196,7 +1196,7 @@ impl Tracker {
     /// the server's open for [`Limits::hold`], neither answered nor withdrawn by the image, holds
     /// nothing from then on: answers the ids, as JSON text, of those it dropped now, which the
     /// parent withdraws toward the client as at a restart ([`withdrawal_line`]) and answers to the
-    /// image as a client that could not ask ([`withdrawn_answer_line`]; slice WS-K47, WS-MV9's
+    /// image with the supervisor's mark ([`withdrawn_answer_line`]; slice WS-K47, WS-MV9's
     /// re-check n3); the client's every later answer to one is taken for no question
     /// ([`Tracker::client_line`]).
     fn hold(&mut self, serving: bool, now: Instant) -> Vec<String> {
@@ -1362,12 +1362,13 @@ pub(crate) fn withdrawal_line(id: &str, what: &str) -> Vec<u8> {
 }
 
 /// The parent's answer to the image for a request of its own that the parent withdrew from the
-/// client past [`Limits::hold`] (`id` its JSON text; slice WS-K47): a JSON-RPC error response,
-/// code -32000 (implementation-defined), message `text` — what a client that could not ask
-/// answers. The image takes any error response to its `elicitation/create` for a no
-/// (`McpEndpoint >> takeClientResponse:session:`): the approval is settled declined and the call
-/// it held answered, as an expired approval's call is answered, rather than waiting for the
-/// client's own limit.
+/// client past [`Limits::hold`] (`id` its JSON text; slice WS-K47): a JSON-RPC error response
+/// marked as the supervisor's — code [`WITHDRAWN_CODE`] (implementation-defined) and data
+/// `{"withdrawnBy":"supervisor"}` —, message `text`. The image tells it from a client's own error
+/// (`McpEndpoint >> isSupervisorWithdrawal:`, any other error response a no, declined): the
+/// approval is forgotten as unanswered and the call it held answered `approvalTimedOut`, as an
+/// expired approval's call is, rather than waiting for the client's own limit
+/// (`McpEndpoint >> timeOut:for:`).
 pub(crate) fn withdrawn_answer_line(id: &str, text: &str) -> Vec<u8> {
     let id = json::parse(id.as_bytes()).unwrap_or(Value::Null);
     let message = Value::object([
@@ -1375,11 +1376,22 @@ pub(crate) fn withdrawn_answer_line(id: &str, text: &str) -> Vec<u8> {
         ("id", id),
         (
             "error",
-            Value::object([("code", Value::Int(-32000)), ("message", Value::str(text))]),
+            Value::object([
+                ("code", Value::Int(WITHDRAWN_CODE)),
+                ("message", Value::str(text)),
+                (
+                    "data",
+                    Value::object([("withdrawnBy", Value::str("supervisor"))]),
+                ),
+            ]),
         ),
     ]);
     json::render(&message).into_bytes()
 }
+
+/// The error code of the parent's answer for a request it withdrew ([`withdrawn_answer_line`]),
+/// which the image reads with its data's mark (`McpEndpoint >> isSupervisorWithdrawal:`).
+const WITHDRAWN_CODE: i64 = -32099;
 
 /// The answer to `request`, which a dead child left in flight: a tool error for a `tools/call`
 /// (tag `restarted`), JSON-RPC's internal error for any other request (J.6).
@@ -1813,7 +1825,7 @@ impl Parent {
                 // Slice WS-K47 (WS-MV9's re-check, n3): a question of the image's that nobody
                 // answered or withdrew within the bound is withdrawn toward the client, as at a
                 // restart, so that the client's dialog for it may close, and answered to the image
-                // as by a client that could not ask, so that a call it holds ends (declined).
+                // with the supervisor's mark, so that a call it holds ends approvalTimedOut.
                 errln!(
                     "manytalk mcp: the image's request {id} to the client got no answer and no withdrawal within {bound} s; withdrawing it toward the client"
                 );
@@ -3227,10 +3239,17 @@ mod tests {
         assert_eq!(value.get("method"), None);
         assert_eq!(value.get("result"), None);
         let error = value.get("error").unwrap();
-        assert_eq!(error.get("code").and_then(Value::as_int), Some(-32000));
+        assert_eq!(error.get("code").and_then(Value::as_int), Some(-32099));
         assert_eq!(
             error.get("message").and_then(Value::as_str),
             Some("withdrawn")
+        );
+        assert_eq!(
+            error
+                .get("data")
+                .and_then(|d| d.get("withdrawnBy"))
+                .and_then(Value::as_str),
+            Some("supervisor")
         );
         // Every answer of the client's to the first is taken for none, a copy as well (the
         // review's n2); an answer to an id never withdrawn goes on to the child, which ignores

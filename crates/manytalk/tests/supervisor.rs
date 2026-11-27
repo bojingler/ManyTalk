@@ -540,14 +540,15 @@ fn a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_
     assert!(status.success(), "{status:?}\n{errors}");
 }
 
-/// Slice WS-K47 (WS-MV9's re-check, n3, and the slice's review): a question nobody answers or
-/// withdraws within the bound — `hold=3` here, ten minutes and a minute by default — is withdrawn
-/// toward the client with the reason the parent writes, and answered to the image as by a client
-/// that could not ask, so that the save it held is answered declined then, not after the
-/// approval's ten minutes; the client's late answers to it — `replace`, twice — are taken for no
-/// question, and the method stays as A wrote it.
+/// Slice WS-K47 (WS-MV9's re-check, n3, the slice's review and its re-check): a question nobody
+/// answers or withdraws within the bound — `hold=3` here, ten minutes and a minute by default — is
+/// withdrawn toward the client with the reason the parent writes, and answered to the image with
+/// the supervisor's mark, so that the save it held is answered `approvalTimedOut` then, naming the
+/// supervisor, not after the approval's ten minutes and never as the user's `declined`; the
+/// client's late answers to it — `replace`, twice — are taken for no question, and the method
+/// stays as A wrote it.
 #[test]
-fn a_question_past_the_hold_is_withdrawn_its_call_declined_and_its_late_answers_taken_for_none() {
+fn a_question_past_the_hold_is_withdrawn_its_call_timed_out_and_its_late_answers_taken_for_none() {
     let Some(image) = kernel("hold") else {
         return;
     };
@@ -558,14 +559,21 @@ fn a_question_past_the_hold_is_withdrawn_its_call_declined_and_its_late_answers_
         &["--image".to_string(), image.to_str().unwrap().to_string()],
     );
     initialize_with_elicitation(&mut mcp);
+    // The parent sees the question after this instant and drops it no sooner than 3 s after it saw
+    // it: the save's answer comes 3 s after this instant at the earliest, however late the test
+    // reads the question.
+    let before = Instant::now();
     let (asked, a, _) = ask_in_a_fresh_pair(&mut mcp, 1);
-    let since = Instant::now();
     let answer = mcp.response(5);
-    assert!(answer.contains("\"tag\":\"declined\""), "{answer}");
+    let after = before.elapsed();
+    assert!(answer.contains("\"tag\":\"approvalTimedOut\""), "{answer}");
     assert!(
-        since.elapsed() >= Duration::from_secs(2),
-        "answered after {:?}, before the bound: {answer}",
-        since.elapsed()
+        answer.contains("supervisor withdrew its question"),
+        "{answer}"
+    );
+    assert!(
+        after >= Duration::from_secs(3),
+        "answered {after:?} after the question's call, before the bound: {answer}"
     );
     let withdrawn = format!(r#""requestId":"{asked}""#);
     let reason = r#""reason":"the image kept this question open for 3 s: nothing was written""#;
