@@ -768,10 +768,11 @@ through it, as before. On Windows (the administrator's decision D139; slice WS-M
 Ctrl-C and Ctrl-Break and its window closed remove the files too, through `SetConsoleCtrlHandler`,
 and the process then ends with status `0xC000013A`, as the console's default handler ended it
 before; a server started with Ctrl-C ignored (its parent ignored it) keeps serving through one,
-and Ctrl-Break, which nothing ignores, still stops it. `SIGKILL` and a crash leave the files. A standard
-output or standard error whose reader went away ends the server quietly with status 141 (slice
-WS-K7) at whichever write meets it — the serving line, the MCP token's note, the `stopped` line —,
-since slice WS-K38 only after it has removed its token files and released the project's lock.
+and Ctrl-Break, which nothing ignores, still stops it. `SIGKILL` and a crash leave the files.
+A standard output or standard error whose reader went away ends the server quietly with status
+141 (slice WS-K7) at whichever write meets it — the serving line, the MCP token's note, the
+`stopped` line —, since slice WS-K38 only after it has removed its token files and released the
+project's lock.
 
 **Connections that send no request** ([ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md); slice
 WS-RJ3) never reach the image. The port answers a connection only once it has sent its request's
@@ -897,14 +898,14 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
   Code session in the project attaches to this server. The lock refuses no start: a second `serve
   --project` or a `manytalk mcp --project` for the project **serves it read-only** — it names this
   process and its port (from `<dir>/build/mcp.writer`) on standard error, in `image_info`'s
-  `readOnly`, in a banner of the page and in the refusal of every write (`readOnly`), keeps no change
-  journal, and builds and loads an image of its own, `<dir>/build/<name>.readonly-<pid>.mtimage`
-  (under the supervisor of `--mcp` the child's pid, its image removed at a restart too),
-  removed at its stop. When this process ends the next start writes. The clean stop releases the
-  lock, and so do a start that fails and a standard output whose reader went away at the serving
-  line (exit 141, the token files removed; slice WS-K38). On Windows the system's lock is held on
-  `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock
-  holds (slice WS-K35).
+  `readOnly`, in a banner of the page and in the refusal of every write (`readOnly`), keeps no
+  change journal, and builds and loads an image of its own,
+  `<dir>/build/<name>.readonly-<pid>.mtimage` (under the supervisor of `--mcp` the child's pid,
+  its image removed at a restart too), removed at its stop. When this process ends the next start
+  writes. The clean stop releases the lock, and so do a start that fails and a standard output
+  whose reader went away at the serving line (exit 141, the token files removed; slice WS-K38). On
+  Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in
+  `mcp.lock` stays readable while the lock holds (slice WS-K35).
 
 ### `mcp`
 
@@ -1001,8 +1002,9 @@ unit and what followed is offered. Every request the old image had in flight is 
 new one serves — a `tools/call` with a tool error, tag `restarted`, naming the crash or the hang
 and the unit recovered to; any other request with JSON-RPC's internal error —, a question the old
 image asked the client and left open is withdrawn (`notifications/cancelled`; slice WS-MV9) and
-the new image names its own afresh, a legacy client's session goes on (its `initialize` is sent to the new image again), and a workspace handle of the
-old image answers `closed`, "the image restarted"; `image_info` names the restart (`restarted`).
+the new image names its own afresh, a legacy client's session goes on (its `initialize` is sent
+to the new image again), and a workspace handle of the old image answers `closed`, "the image
+restarted"; `image_info` names the restart (`restarted`).
 **Three restarts within ten minutes stop the restarting**: the requests in flight are answered so
 and the command exits 1, and Claude Code's **Reconnect** starts it afresh. A first start that never
 served (a build that fails) is no restart: the command fails as before, the calls the client
