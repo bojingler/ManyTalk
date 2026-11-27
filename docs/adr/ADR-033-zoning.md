@@ -5027,7 +5027,8 @@ its time limit (below); nothing deferred, so no remainder hold.
   three) and 1 GiB (none against one), the same at 512 MiB, with a lower pause number and share
   everywhere. H.5's touch-ahead cell (1 GiB) reads a peak footprint of 4 490 MiB at `on` against
   4 499 (WS-Z5r's prototype 5 015 against 4 537): WS-FC6's fix holds on the candidate. Its pause
-  number is above D92's 50 ms at both settings (62.44 against 65.08 ms), as on x86-64.
+  number is above D92's 50 ms at both settings (62.44 ms at `on`, the request after the loop,
+  against 65.08 at `off`, its one loop collection), as on x86-64.
 - *Rung 10 at 15 workers* at the count-up's draw (8 or 15 copy threads from run to run, at both
   settings): 128 MiB copies 7.5 % more at `on` (eleven loop collections against nine) with a
   lower pause number and share; 512 MiB 2.8 % less; **1 GiB two loop collections against one**
@@ -5043,21 +5044,27 @@ release states what it reads": on the candidate, on the release machine, neither
 
 **Rung 10 at equal copy threads (WS-FC5's question, D138 (1)).** At 1 GiB at 8 threads and at
 512 MiB at 15 `on` makes one loop collection more in every one of five `gc-log` runs (two against
-one; four against three), each pause shorter, the share higher (3.18 % against 1.98; 2.58 against
-2.21), at 512 MiB and 15 threads also the pause number (30.88 against 25.33 ms, within D92): D138
-(1)'s known limit as WS-FC5's FC5H2 read it (3.10 to 3.13 against 1.94 to 1.96; 2.32 to 2.44
-against 2.15). At 1 GiB at 15 threads and 512 MiB at 8 both settings make the same collections,
-`on` copying 1.4 and 2.8 % less with a lower pause number and share.
+one; four against three), the request after the loop shorter, the share higher (3.18 % against 1.98;
+2.58 against 2.21): D138 (1)'s known limit as WS-FC5's FC5H2 read it (3.10 to 3.13 against 1.94 to
+1.96; 2.32 to 2.44 against 2.15). The pause number at 512 MiB and 15 threads, 30.88 ms against 25.33
+(within D92), is a single collection, one timed run's request after the loop (round 0; the other
+four's 16.50 to 17.01 ms, the `gc-log` runs' 16.56 to 16.97), as S's 31.22 is. At 1 GiB at 15
+threads and 512 MiB at 8 both settings make the same collections, `on` copying 1.4 and 2.8 % less
+with a lower pause number and share.
 
-**The re-form's rows (H.9).** With no new code (rung 10's heaps, `collectCodeGarbage`) each
-re-form reclaims 4 words and folds none, the collections after it copying what those before it
-did; it takes 19, 56 and 75 ms under the reference executor at 128 MiB, 512 MiB and 1 GiB,
-**above G.7's upper bound** (the requested compaction at `off`: 11, 33 and 61), and 19, 45 and 77
-at 15 workers against 11, 47 and 89, its mark and its copy each about a copy of the semispace, the
-region's slide about 7 ms at every heap. With new code (G.6's workloads, a re-form after each
-pass) it folds 26 549 and 102 154 words and reclaims as many in 8 to 11 ms, the region staying at
-its load's 2 079 170 words; with one re-form after all passes the requested collections after it
-copy 1.93 MiB against 2.13 (−9.4 %) and 2.44 against 3.21 (−24 %), as on both x86-64 machines.
+**The re-form's rows (H.9).** With no new code (rung 10's heaps, `collectCodeGarbage`) each re-form
+reclaims 4 words and folds none, the collections after it copying what those before it did; it takes
+19, 56 and 75 ms under the reference executor at 128 MiB, 512 MiB and 1 GiB and 19, 45 and 77 at 15
+workers. **Longer than the same hold's requested compaction at `off`** under the reference executor
+(11, 33 and 61) and at 128 MiB at 15 workers (19.38, 19.17 to 22.20, against 11.41, 10.76 to 14.28),
+within that compaction's ranges at 512 MiB and 1 GiB there (47 and 89); **below G.7's own bound**,
+WS-Z5r's requested compaction of the base, in every cell (41.37, 63.30 and 116.04 ms under the
+reference executor; 21.62, 57.56 and 101.60 at 15 workers). Its mark and its copy each take about a
+copy of the semispace, the region's slide about 7 ms at every heap. With new code (G.6's workloads,
+a re-form after each pass) it folds 26 549 and 102 154 words and reclaims as many in 8 to 11 ms, the
+region staying at its load's 2 079 170 words; with one re-form after all passes the requested
+collections after it copy 1.93 MiB against 2.13 (−9.4 %) and 2.44 against 3.21 (−24 %), as on both
+x86-64 machines.
 
 **What a session's new code adds to each collection before a re-form** (D138 (2)): its installed
 new code once, exactly the words a re-form then folds — 0.20 MiB for `Kernel-Collections`' re-saved
@@ -5070,16 +5077,18 @@ alternating): 5.9 ms, as WS-Z5r read (H.5).
 
 **G.3's guard rows at two layouts** (holds A4 and A5, `lever-frozen` at L0 and L1, three rounds;
 A5's study cut at its time limit, `tx_costs` read two rounds): of 61 rows, **five lie above 1 + σ,
-all the `Plain` loop**: `tx_costs`' C.1 loop at `on` 1.137 to 1.141 times `off`'s under the
+all the `Plain` loop**: `tx_costs`' C.1 loop at `on` 1.136 to 1.141 times `off`'s under the
 reference executor and on one worker at both layouts (σ 0.016 to 0.024; 3 261 to 3 265 ms against
 2 867 to 2 875 at L0 under the reference executor), and `tx_costs`' own `Plain` path 1.137 and
 1.125. WS-Z5r read the prototype's `Plain` path at 0.998 to 1.009 of its base's and WS-P12.2 the
 Linux machine's at 0.962 to 1.038; part (B)'s C.1 row put the candidate's `Plain` loop at the
-default `on` at 1.12 to 1.14 of 0.5.0's time. **A cost of the region's setting on the mutator's
-path, about 14 %, on the release machine**: named, not looked into (D75); the integrator's and the
-administrator's to weigh. Every other row within 1 + σ (the suites' wall time 0.988 to 0.997 of
-`off`'s, the interpreter's other loops 0.962 to 1.026, its garbage loop 0.864 to 0.886, the scaling
-0.924 to 1.039); WS-Z5r's one row above, the garbage loop's pauses, reads within its σ.
+default `on` at 1.12 to 1.14 of 0.5.0's time and its interpreter rows' `Plain` loop (the stack
+band's) at 1.158 to 1.208. **A cost of the region's setting on the mutator's path, about 14 %, on
+the release machine**: named, not looked into (D75); the integrator's and the administrator's to
+weigh. Every other row within 1 + σ (the suites' wall time 0.988 to 0.997 of `off`'s, the
+interpreter's other loops 0.962 to 1.026, its garbage loop 0.864 to 0.886, the scaling 0.924 to
+1.039) but WS-Z5r's one row above, the garbage loop's pauses, which reads at 1 + σ (ρ₀ 2.000 at σ
+1.000), not above it.
 
 **The `serve` soak** (ten minutes, four sessions, 15 workers, a throw-away server on `--port 0`):
 at `on` it copies 8.3 % of `off`'s MiB (381.3 against 4 574.1), its pauses 140.7 ms against 375.0,
@@ -5090,9 +5099,10 @@ the reference executor `on` collects more often (104 against 12 at 1 MiB), each 
 and 8 MiB, the pauses' sum larger (38.3 against 15.8 ms at 1 MiB); at 15 workers it copies less
 (162.5 against 828.1 MiB at 1 MiB) with a smaller sum, as WS-Z5r read.
 
-**Not read again**: the method cache's lookups (the send path's cache unchanged since WS-Z5r's
-96e29291; its reading stands); G.2's shapes, not on the brief's list (the collector changed since,
-so WS-Z5r's readings are the prototype's).
+**Not read again**: the method cache's lookups (the send path's code unchanged since WS-Z5r's
+96e29291; its counts, which depend on the selectors' addresses, were not read again on the changed
+image and region); G.2's shapes, not on the brief's list (the collector changed since, so WS-Z5r's
+readings are the prototype's).
 
 **Rows left**: G.3's guard rows' `tx_costs` third round and the suite's third at 15 workers at `on`
 and L1 (A5's study cut at its time limit, its estimate WS-Z5r's 40 s suite where the candidate's
