@@ -8792,7 +8792,7 @@ of 0.6.0 and earlier, and their GitHub releases, stay as published. G.1 is amend
 
 ## Implementation notes of slice WS-K48 (the third-party notice, 2026-11-27)
 
-Slice WS-K48 on branch `ws-k48` from main 95ff2b6a, 14:06 to 14:5x by `date`, on the release
+Slice WS-K48 on branch `ws-k48` from main 95ff2b6a, 14:06 to 14:33 by `date`, on the release
 machine and, for the Windows archive, on the administrator's Windows machine (builds and tests
 there, no timing).
 
@@ -8849,15 +8849,18 @@ there, no timing).
 5. **Packaging.** `scripts/package.sh` writes the notice after the image, before the tracked files
    are copied (step 5), so a refusal ends the script before an archive is written; the staged
    contents gained the file, and the smoke test checks it unpacked beside `LICENSE` with its first
-   line naming the version. On the release machine, `scripts/package.sh --out` into the slice's
-   scratch at 273def27: `package: ok`, 13 254 273 bytes; on the administrator's Windows machine the
-   same at 273def27: `package: ok`, the zip 13 846 723 bytes, the notice unpacked from it, LF only,
-   the import check passing. The release gate needed no change: step 9 is `scripts/package.sh`.
+   line naming the version. `scripts/package.sh --out` into the slice's scratch at 273def27 and
+   again at f800b05c (14:24 and 14:30): on the release machine `package: ok`, the tar.gz 13 258 609
+   bytes at f800b05c; on the administrator's Windows machine (14:26 and 14:30) `package: ok`, the
+   zip 13 851 280 bytes, the notice unpacked from the first zip LF only and without a path, the
+   import check passing. The release gate needed no change: step 9 is `scripts/package.sh`.
 6. **Checks.** `tools/tests/test_third_party_notices.py` (28 tests over a stand-in toolchain, its
    records, rlibs and binaries, and the committed list against the installed toolchain where it is
-   the list's, on both machines) and `tools/tests/test_package.py` (13, the tool stood in: the
-   notice in both archives and a refusal failing the package before an archive is written);
-   `tools/docs_check.py`.
+   the list's) and `tools/tests/test_package.py` (13, the tool stood in: the notice in both
+   archives and a refusal failing the package before an archive is written), on both machines —
+   on Windows the refusal's subtest runs the Windows branch alone, as that file's other tests do
+   there —; `python3 tools/third_party_notices.py check` for both targets on the release machine;
+   `tools/docs_check.py` and `tools/cli_doc_check.py`.
 7. **Beside the brief.** `CONTRIBUTING.md`'s archive list gained `claude-code/`, which it had not
    named since slice WS-CC1. The tool's `write` runs `rustc` and `cargo tree` itself, in the
-   checkout, so that `scripts/package.sh` stays one line and its tests stand the tool in.
+   checkout, so that `scripts/package.sh` makes one call and its tests stand the tool in.
