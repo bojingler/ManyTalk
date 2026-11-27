@@ -8126,3 +8126,178 @@ each, 0 failed); `manytalk lint corpus`; `web/embed.py --check`;
 `tools/tests/test_browser_check.py` (105); the browser legs `--edit`, `--menus` and `--disk` on
 throw-away servers, each stopped by its stop line; `tools/plugin_check.py` (10 of 10);
 `tools/docs_check.py`.
+
+## Implementation notes of slice WS-K46 (2026-11-27)
+
+Three follow-ups of 0.6.0's gate, all in the corpus: WS-SL1's slower `code.classes` with retired
+versions linked, WS-SL1c's forged package records, and the fx review's m2 on WS-K44b's short
+check. No decision of the administrator was needed. Begun 2026-11-27 11:50 on main 95ff2b6a;
+these notes 14:26.
+
+**1. The retired versions kept apart for the listings** (ADR-021 C.5's amendment, which this slice
+adds). `code.classes` walked every linked class of the image (`ToolSession >> linkedClasses`),
+selected the package's, and for every class of a name linked more than once asked `PackageManager
+versionOf:`, a request a class; a package where a session had redefined classes was listed slower
+with every version, and WS-SL1 timed Web-Tools at 39 ms, then 120 ms with 32 retired versions.
+
+- *The retired index*, `PackageManager`'s (`retired`, `retiredEpoch`, `retiredBuilds`): by package
+  (a Symbol, nil for the classes declared at run time without one), every retired version — a
+  version a new one replaced, a removed class, a class declared at run time and never bound — as a
+  row read once — `{ class. name. superclass. kind. category. version. identityHash }`
+  (`PackageManager class >> retiredRowOf:version:`, from the class's own state, as WS-K44's
+  readers read it) —, when the manager retires the class, or, for a class a walk found, at its
+  package's first listing after the walk (`rowsOfPackage:`), so that a walk reads no more of a
+  class than whether its name is bound to it and its package. A retired version changes no more
+  through the tools (C.5), and a change made to one directly advances the epoch, so the row stays
+  its class's.
+- *Its rule is the selector index's* (ADR-022 J row 7): one walk of the linked classes at the first
+  query of a session, bracketed by the epoch and repeated at most `walkAttempts` times
+  (`buildRetiredIndex`); kept in place at every change the manager applies —
+  `index:retiring:afterAdvancing:from:` enters a removal's class and the version a new one
+  replaced, and accounts for every other change's advances, as `index:afterAdvancing:from:` does
+  for the selectors —; built again by the next query after any advance the manager did not make
+  (`validRetiredIndex`). That walk is the only one that visits a retired version.
+- *The requests* (`serviceProtocol` gains three): `classesOfPackage:` answers a package's `{ held.
+  live. retired }` — whether the registry holds it, its live classes from the global table
+  (`classesInPackage:`) each with its version, and its retired rows, copied —; `packageCensus`
+  every package's `{ package. live. retired. held }`; `retiredIndexBuilds` the walks, for the tests.
+- *The tools.* `ToolSession >> classes:id:` (the browser's classes pane, MCP's `list_classes`) makes
+  the live classes' entries by reading them (`classEntry:version:`) and the retired versions' from
+  their rows (`retiredEntryOf:`); `code.packages` counts from the census; `code.findClass` walks the
+  global table instead of every linked class less the retired ones (the same classes).
+  `namesLinkedMoreThanOnceAmong:` and `classEntry:duplicated:` are gone. Should a request fail —
+  inside a transaction — the session reads the same by its old walk, every version 1, as its
+  requests' fallbacks answered before.
+- *What stays* (C.5): the answers are unchanged, a retired version listed with its mark, version
+  and `identityHash`; the retired classes stay linked under their superclass, so that `Behavior
+  methodsHoldingBindingsNamed:` and the code tools still find the methods bound to them (WS-K43);
+  `classNamed:identityHash:`, which reaches one retired version for `code.class`, `code.protocols`
+  and `code.source`, still walks, a lookup rather than a listing; so does `code.export` of a
+  package, the rare operation.
+- *Tests, by counting.* `ToolSessionTest >>
+  testAListingVisitsTheLiveClassesAloneHoweverManyRetiredVersions`: a package with two live classes
+  and ten retired versions (eight replaced, two removed of one name), listed as C.5 lists it — the
+  names, versions 1, 9 … 1, 1, 1, the marks, the hashes —, while `ToolSessionCountingFixture`, a
+  `ToolSession` that counts, sees two classes read, ten rows copied and no walk of the linked
+  classes, and `retiredIndexBuilds` stays as it was; `code.packages` counts the twelve the same way;
+  the retired versions are still linked; a class removed behind the manager's back (`Smalltalk
+  removeKey:`) is listed retired by the next listing, whose query walks once, and the one after it
+  walks no more. `PackageManagerTest >> testTheRetiredIndexIsMaintainedAtEveryChangeOfTheManager`:
+  a definition, two new versions, a header change and a removal, every row and census exact, no
+  walk.
+
+**2. A package's name from the manager's records alone; the category's lookup by its
+candidates.** WS-SL1c found a test forging a `#packageDefined` under a fresh name each seed: the
+notifier's registry kept every name (`CodeRegistry >> notePackagesOf:`), and
+`packageOfCategory:`, which every extension method's record asks, walked them all. ws-fxd fixed the
+test with a matching `#packageRemoved`; the behaviour stayed.
+
+- *The narrower rule.* Of the two the brief offered — a name kept where `PackageManager` knows
+  the package, or where the record is the notifier's own —, the slice takes the narrower: a record
+  of a package kind (`#packageDefined`, `#packageChanged`, `#packageRemoved`) is taken only from
+  `PackageManager`'s own turn (`PackageManager isApplying`, told in `SystemChangeNotifier class >>
+  notify:`, the notifying process), and refused with `InvalidArgument` from any other. The manager
+  is the one producer of such records (`publish:for:`), and its registry holds a package when it
+  announces the definition and no longer when it announces the removal, so every name the
+  registry keeps is a package the manager knows. Asking the manager from the notifier's turn would
+  not do: the manager's turns ask the notifier (`lastChangeEpochOf:side:selector:`), and the two
+  would wait on each other. What stays, MV6's boundary (D149): a record sent to the service past
+  its class side names whatever its sender writes into it.
+- *The lookup.* `packageOfCategory:` looks up the category's candidates alone — the text after the
+  star, then each prefix of it that ends before a hyphen, longest first, up to the first known
+  (`knowsPackageNamed:`) —, as many as the category has hyphens and one more; the names are a Set
+  of Strings, so that no candidate is made a Symbol. Its answer is the walk's, the longest known
+  name that fits.
+- *Tests.* `SystemChangeNotifierTest >> testAPackagesNameComesFromTheManagersRecordsAlone`: a
+  forged definition, and a forged removal and change of `SUnit`, are refused; a method under the
+  forged name's extension category belongs to its class's package, one under `*SUnit-probes` still
+  to `SUnit`; a real definition through the manager names its package, a real removal no more.
+  `testOnlyARecordOfTheNotifiersOwnIsTaken` asserts the refusal and forges, for its writer, a
+  `#globalBound` that covers no advance, under one name every seed. `CodeRegistryTest >>
+  testAnExtensionCategorysPackageIsLookedUpByItsCandidatesAlone`: with three hundred names more,
+  `CodeRegistryCountingFixture` sees two candidates asked for `*K46Many-Deep-probes`, one for
+  `*Kernel-Tests`, three for an unknown `*K46None-a-b`, none for a category that is no extension's,
+  and every answer equals the walk's.
+
+**3. The short check's three paths** (the fx review's m2). Every one of the 35 rows now checks
+the source written — both methods' chunks in the class's file, read from the file text the check
+had already —, and each of the six short tests takes its rows at once through the other two
+(`assertANewVersionFollowsNone:in:package:files:`): one class whose class side defines all of
+them, as `testTheMetaclassOfAClassWithOverridesIsReadAndChangedAsItsOwn`'s seven, read back
+(`code.source`), the journal's record — `PackageManager stateTextOf:` of the class (its
+superclass, instance and class variables, nothing of an override's lie) and of its method —, and
+a new version with an instance variable more, the old version's methods, every override among
+them, recompiled into it and its file rewritten. A row that misleads one of those paths fails its
+test, which names its rows. The first form, a new version and the two prior states for every
+row, made the six short tests about 2.2 s longer (6.9 to 9.1 s, main's corpus and the slice's
+alternately on the same binary, the shared Mac under load, no lock); the form kept costs about
+1.5 s (6.5 to 8.1 s), the twelve tests 13.4 to 14.7 s under the reference executor and 12.6 to
+14.0 s under the parallel one (the fastest of alternate runs; WS-K44b's 11.9 s were measured on a
+quieter machine, main's corpus taking 13.4 s here).
+
+**Checks** (the Mac, targeted; no timed runs — the table's readings above are the runner's own
+times of ordinary runs on the shared machine, not under the measuring lock): `System`,
+`Kernel-Tests`, `Web-Tools`, `Web-Server` and `Mcp-Server` under the reference and the parallel
+executor (1 441 tests: 1 424 passed, 17 skipped, 0 failed, each); `manytalk`'s `--test mcp` (18
+passed); `manytalk lint corpus`; `tools/docs_check.py`. Nothing under `web/` changed.
+
+### After the review (2026-11-27 15:48)
+
+The independent review (its list of 15:35): mergeable after should-fix 1; it could run nothing,
+the measuring lock being held, so the fix round ran the targeted suites.
+
+- **1 (should-fix): the counting tests counted the session, not the manager.** `rowsOfPackage:`
+  could have stopped keeping the rows it read and both tests passed. `PackageManager` now counts
+  the retired rows it reads (`retiredRowsRead`, a request), and the tests assert it: three for the
+  manager's three retirements and none for the listings and the census after them; none for the
+  counting listing; eleven at the listing after a removal behind the manager's back (the walk
+  entered the package's eleven retired classes) and none at the listing after it.
+- **2 (should-fix): `index:afterAdvancing:from:` marked the retired index exact while retiring
+  nothing.** A later path that unbinds a class through it would have left the class neither live
+  nor retired. The two-argument form now leaves the retired index stale, to be built again by the
+  next listing, and every change of the manager says what it retired
+  (`index:retiring:afterAdvancing:from:`, nil for a method saved or removed and a header changed
+  in place).
+- **3: the cost was overclaimed.** A listing walks the whole global table — every bound name,
+  about 630 in the kernel image, none of them a retired version —, reads the package's live
+  classes and copies its retired rows: its cost does not grow with the retired versions linked,
+  but it is not what the package's live classes alone cost. ADR-021's amendment, the CHANGELOG and
+  the class comments say so.
+- **4: the check by process is a check by process.** `notify:` takes a package's record from any
+  code that runs in the manager's turn, and a class-side `initialize`, which `complete:` runs for
+  a definition, is the application's code there: it can still notify a forged `#packageDefined`,
+  whose name the registry then keeps. So what holds is narrower than the notes above said: every
+  name the registry keeps came from a record notified in the manager's turn — the manager's own,
+  or one a class-side `initialize` notified while the manager defined its class —, and a test's or
+  an evaluation's forged record adds none. Within D143's reading (the guards are against mistakes,
+  not against code that sets out to forge) that is left as it is; refusing records while a
+  class-side `initialize` runs would take a binding the manager sets around it, and nothing in the
+  image forges one there.
+- **5: the short check's remaining gaps.** Since the review the one class a test is also listed
+  (`code.classes`), its class-side protocol browsed (`code.protocols`) and its subclass link read.
+  What stays untested in the short rows, each covered by the six full rows only: a removal made
+  again as a replay makes it (`expecting:during:`), a class-side save, a class-side protocol per
+  row, the listing and the subclass link per row; and the source written is checked by its chunk
+  headers, not its bodies (as the full rows check it). A class-side save and a replay removal on
+  the one class a test cost about 1.4 s more for the twelve and were left out.
+- **6, 7: the reviewer's identity check, made a test.**
+  `ToolSessionTest >> testTheRetiredIndexAnswersWhatAWalkOfTheLinkedClassesFinds`: after nine
+  steps, the manager's and behind its back — a definition, two new versions, the first version
+  bound again by hand, a removal through the manager, a definition again, `Smalltalk removeKey:`,
+  the package removed and defined again, a value class declared without a package (`ValueClass
+  named:`), bound by hand and declared again —, `packageCensus` agrees with a walk of the linked
+  classes for every package, nil among them (the census's unpackaged path), and `classesOfPackage:`
+  for the test's package and nil gives the same objects, the live classes' versions and every
+  retired row's fields; about 1.5 s. The reviewer's script itself (`classesOfPackage:` of every
+  package at every step) ran on the slice's image with no difference at any of its twelve checks.
+- **The short tests' time.** In one process, alternately on main's corpus and the slice's, each
+  short test takes about 0.35 s more (1.09, 0.98, 1.27, 1.12, 0.68 s against 1.44, 1.34, 1.62,
+  1.44, 0.92 s for tests 2 to 6): the twelve tests about 12.5 s on main and 15.2 s with the slice
+  on the shared Mac. The cost is the one class a test, defined with its rows, read, versioned and
+  removed (some 14 compiles under a project's sources writer); without its new version the review's
+  m2 would stand.
+
+Checks after the fixes (the Mac, targeted, each package a command behind the lock, 15:51), under
+the reference and the parallel executor alike: `System` 28 passed; `Kernel-Tests` 1 047 (1 030
+passed, 17 skipped); `Web-Tools` 168 passed; `Web-Server` 103 passed; `Mcp-Server` 124 passed —
+0 failed anywhere —; `manytalk lint corpus`; `tools/docs_check.py`.

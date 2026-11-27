@@ -120,7 +120,8 @@ SystemChangeNotifier class >> notify: aSystemChange [
 	which the kernel's records carry already — a record of a file on disk (isOnDisk; slice WS-MV5)
 	named 'disk', which changes no writer's entry; anything else is refused with InvalidArgument, so
 	that no object a program made reaches the service or a subscriber, where its methods would
-	run with that process's authority."
+	run with that process's authority. Since slice WS-K46 a record of a package kind (#packageDefined,
+	#packageChanged, #packageRemoved) is taken only from PackageManager's own turn."
 	| record |
 	self isActive ifFalse: [ ^ aSystemChange ].
 	"Since slice WS-MV6 a workspace's evaluation hands over only what the kernel's announcing
@@ -129,6 +130,12 @@ SystemChangeNotifier class >> notify: aSystemChange [
 	it replaced the method unasked (the re-check of D143, phase J)."
 	(ChangeJournal isWorkspaceEvaluation and: [ (self isAnnouncingCaller: thisContext sender) not ]) ifTrue: [
 		^ CodeChangeConflict signal: 'an evaluation or a test run in an MCP workspace does not announce a change itself: the code-modification methods announce what they change (addSelector:withMethod:, removeSelector:, Smalltalk at:put:, PackageManager apply:)' ].
+	"Since slice WS-K46 a package's record is the one writer's: PackageManager announces what its
+	registry changes, in its own turn (PackageManager isApplying), so that the registry's names
+	(CodeRegistry >> notePackagesOf:) are those of the packages it holds — a record of a package
+	any other process notifies, a test's forged one, is refused and names no package."
+	((SystemChange classOf: aSystemChange) == SystemChange and: [ aSystemChange isPackageChange and: [ PackageManager isApplying not ] ]) ifTrue: [
+		^ InvalidArgument signal: 'a package''s record is PackageManager''s: it announces what its registry changes (PackageManager apply: of a PackageDefinition or a PackageRemoval)' ].
 	record := SystemChange
 		plainRecordOf: aSystemChange
 		writer: (((SystemChange classOf: aSystemChange) == SystemChange and: [ aSystemChange isOnDisk ])

@@ -5,7 +5,7 @@
 - The bounds (K.2): an owner holds at most its dependent's limit (2 000 for a workspace, 500 for a tab); beyond, the class with the most registrations of its parts (methods, definition, comment, protocols) is coarsened to the whole class — less precise: more notices, never fewer —, repeatedly, and then the oldest implicit registrations go first (the oldest of any kind when none is implicit), which a { #dropped. n. nil } notice tells the owner. A queue target holds at most its capacity of undelivered notices — a workspace's noticeLimit, 100 —, beyond which it is told by one gap mark.
 - unregister:for: drops one registration, release: every registration of an owner (a workspace's close, a tab's retirement: the registrations end with their workspace or tab), addGap: tells every dependent that changes went unannounced (the notifier's backstop), flushGaps puts every pending gap mark that now has room, registrationsOf: counts an owner's registrations by kind, and since slice WS-MV2 aspectsWithOwnersBeginning: answers the aspects the owners of a prefix hold, with those owners (the browser's marks).
 
-I also know the packages' names — those the image was built from (Smalltalk packages) and those PackageManager defined or removed since, which its records announce (notePackagesOf:) —, so that packageOfMethod: names an extension method's package (*Package or *Package-protocol: the longest name that fits) without asking PackageManager, whose turns ask the notifier (lastChangeEpochOf:side:selector:) and would wait on it."
+I also know the packages' names — those the image was built from (Smalltalk packages) and those PackageManager defined or removed since, which its records announce (notePackagesOf:) —, so that packageOfMethod: names an extension method's package (*Package or *Package-protocol: the longest name that fits) without asking PackageManager, whose turns ask the notifier (lastChangeEpochOf:side:selector:) and would wait on it. Since slice WS-K46 (WS-SL1c's finding: a test that forged a #packageDefined under a fresh name each seed piled names up, and every lookup walked them all) a package's record reaches me only from PackageManager's own turn — SystemChangeNotifier class >> notify: refuses one any other process notifies —, so that I keep the names of the packages the registry holds and no other; and packageOfCategory: looks a category's candidates up — the text after the star, then each prefix of it that ends before a hyphen, longest first —, never walking every name I know."
 Class {
 	#name : #CodeRegistry,
 	#superclass : #IdentityObject,
@@ -316,33 +316,45 @@ CodeRegistry >> unindex: anAspect owner: anOwner [
 
 { #category : #packages }
 CodeRegistry >> packageNames [
-	"The packages' names I know (the class comment), read from Smalltalk packages at first use."
-	packageNames isNil ifTrue: [
+	"The packages' names I know (the class comment), a Set of Strings, read from Smalltalk packages at first use; Strings, so that a category's candidates are looked up without making a Symbol of each (packageOfCategory:)."
+	packageNames == nil ifTrue: [
 		packageNames := Set new.
-		Smalltalk packages do: [ :each | packageNames add: each name asSymbol ] ].
+		Smalltalk packages do: [ :each | packageNames add: each name asString ] ].
 	^ packageNames
 ]
 
 { #category : #packages }
 CodeRegistry >> notePackagesOf: aSystemChange [
-	"Keep the packages' names current: a #packageDefined adds its package, a #packageRemoved drops it."
-	aSystemChange kind == #packageDefined ifTrue: [ self packageNames add: aSystemChange className asSymbol ].
-	aSystemChange kind == #packageRemoved ifTrue: [ self packageNames remove: aSystemChange className asSymbol ifAbsent: [ nil ] ]
+	"Keep the packages' names current: a #packageDefined adds its package, a #packageRemoved drops it. Since slice WS-K46 such a record reaches the notifier's turn only from PackageManager's (SystemChangeNotifier class >> notify:), so that a name is kept for a package the registry holds alone and a forged record adds none; a record sent to the service past its class side names whatever its sender writes into it — the stated limit of the administrator's decision D149 (ADR-035's notes of slice WS-MV6, what stays)."
+	| kind name |
+	kind := aSystemChange kind.
+	(kind == #packageDefined or: [ kind == #packageRemoved ]) ifFalse: [ ^ self ].
+	name := aSystemChange className.
+	(name ~~ nil and: [ SystemChange isPlainText: name ]) ifFalse: [ ^ self ].
+	kind == #packageDefined
+		ifTrue: [ self packageNames add: name asString ]
+		ifFalse: [ self packageNames remove: name asString ifAbsent: [ nil ] ]
 ]
 
 { #category : #packages }
 CodeRegistry >> packageOfCategory: aCategoryOrNil [
-	"The package an extension category names — *Package or *Package-protocol, the longest name I know that fits —, or nil."
-	| text var best |
-	aCategoryOrNil isNil ifTrue: [ ^ nil ].
+	"The package an extension category names — *Package or *Package-protocol, the longest name I know that fits —, or nil. Since slice WS-K46 found by a lookup of its candidates alone, longest first — the text after the star, then each prefix of it that ends before a hyphen (knowsPackageNamed:) —, as many as the category has hyphens and one more, never a walk over every name I know."
+	| text |
+	aCategoryOrNil == nil ifTrue: [ ^ nil ].
 	text := aCategoryOrNil asString.
 	(text notEmpty and: [ text first = $* ]) ifFalse: [ ^ nil ].
-	best := nil.
-	self packageNames do: [ :each | | name |
-		name := each asString.
-		((text = ('*', name) or: [ text beginsWith: '*', name, '-' ]) and: [ best isNil or: [ name size > best size ] ])
-			ifTrue: [ best := name ] ].
-	^ best ifNotNil: [ :each | each asSymbol ]
+	text size to: 2 by: -1 do: [ :end |
+		(end = text size or: [ (text at: end + 1) = $- ]) ifTrue: [
+			| candidate |
+			candidate := text copyFrom: 2 to: end.
+			(self knowsPackageNamed: candidate) ifTrue: [ ^ candidate asSymbol ] ] ].
+	^ nil
+]
+
+{ #category : #packages }
+CodeRegistry >> knowsPackageNamed: aString [
+	"Whether aString names a package I know (packageNames): one candidate's lookup (packageOfCategory:)."
+	^ self packageNames includes: aString
 ]
 
 { #category : #packages }

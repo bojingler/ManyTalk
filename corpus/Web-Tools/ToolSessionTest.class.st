@@ -2066,6 +2066,136 @@ ToolSessionTest >> testCreatesANewVersionAndListsTheRetiredOne [
 ]
 
 { #category : #'tests - class editing' }
+ToolSessionTest >> testAListingVisitsTheLiveClassesAloneHoweverManyRetiredVersions [
+	"Slice WS-K46 (ADR-021 C.5's amendment; WS-SL1's finding: code.classes of a package walked every linked class and read every retired version, asking the manager its version, so that a long session that redefines classes made its own package's listing slower and slower). A package with two live classes and ten retired versions — eight versions a new one replaced, two removed classes of one name — is listed by code.classes as C.5 lists it, the bound version first under its name, then the retired ones, the latest first, each with its version, mark and identityHash; but the listing reads its two live classes alone (ToolSessionCountingFixture): the ten retired versions' entries come from their rows in PackageManager's retired index, read once, when each was retired, and not again (retiredRowsRead unchanged), no linked class is walked, and the index, maintained in place at every change the manager made, is not built again (retiredIndexBuilds unchanged). code.packages counts the twelve without a visit either. The retired versions stay linked, reachable where C.5 has them. A class removed behind the manager's back, by Smalltalk removeKey:, is found retired by the next listing, whose walk builds the index once again and whose listing reads the package's eleven retired rows, and the listing after it walks and reads nothing."
+	| session counting package listed kept other foreign var reply var entries var builds var reads var bound |
+	session := ToolSession on: connection.
+	counting := ToolSessionCountingFixture on: connection.
+	package := self scratchPackageIn: session.
+	listed := (self freshName: 'K46Listed') asString.
+	kept := (self freshName: 'K46Kept') asString.
+	other := (self freshName: 'K46Other') asString.
+	foreign := (self freshName: 'K46Foreign') asString.
+	[ "The first listing builds the index unless one is exact; every change below is the manager's."
+	self ask: session op: 'code.classes' args: (self args: { 'package'. package }).
+	self define: (self header: kept keys: ', #superclass : #IdentityObject, #category : ''' , package , '''') in: package through: session.
+	self define: (self header: listed keys: ', #superclass : #IdentityObject, #instVars : [ ''v0'' ], #category : ''' , package , '''') in: package through: session.
+	1 to: 8 do: [ :index |
+		reply := self ask: session op: 'code.defineClass' args: (self args: {
+			'package'. package. 'newVersion'. true. 'comment'. 'Defined by ToolSessionTest.'.
+			'definition'. (self header: listed keys: ', #superclass : #IdentityObject, #instVars : [ ''v' , index printString , ''' ], #category : ''' , package , '''') }).
+		self assert: index + 1 equals: ((reply at: 'result') at: 'version') ].
+	2 timesRepeat: [
+		self define: (self header: other keys: ', #superclass : #IdentityObject, #category : ''' , package , '''') in: package through: session.
+		reply := self ask: session op: 'code.removeClass' args: (self args: { 'name'. other }).
+		self assert: (reply includesKey: 'result') description: (Json render: reply) ].
+	builds := PackageManager retiredIndexBuilds.
+	reads := PackageManager retiredRowsRead.
+	entries := (self ask: counting op: 'code.classes' args: (self args: { 'package'. package })) at: 'result'.
+	self assert: { kept. listed. listed. listed. listed. listed. listed. listed. listed. listed. other. other } equals: (entries collect: [ :each | each at: 'name' ]) asArray.
+	self assert: #(1 9 8 7 6 5 4 3 2 1 1 1) equals: (entries collect: [ :each | each at: 'version' ]) asArray.
+	self assert: #(false false true true true true true true true true true true) equals: (entries collect: [ :each | each at: 'retired' ]) asArray.
+	self assert: ((entries copyFrom: 3 to: 12) allSatisfy: [ :each | (each at: 'identityHash') isInteger and: [ (each at: 'superclass') = 'IdentityObject' and: [ (each at: 'kind') = 'identity' and: [ (each at: 'category') = package ] ] ] ]).
+	self assert: ((entries copyFrom: 1 to: 2) allSatisfy: [ :each | (each includesKey: 'identityHash') not ]).
+	bound := { Smalltalk at: kept asSymbol. Smalltalk at: listed asSymbol }.
+	self assert: 2 equals: counting read size.
+	self assert: (bound allSatisfy: [ :each | counting read anySatisfy: [ :one | one == each ] ]).
+	self assert: { 10. 0 } equals: { counting rows. counting walks }.
+	self assert: builds equals: PackageManager retiredIndexBuilds.
+	reply := (self ask: counting op: 'code.packages' args: (self args: { })) at: 'result'.
+	self assert: 12 equals: ((self entryNamed: package in: reply) at: 'classes').
+	self assert: { 2. 10. 0 } equals: { counting read size. counting rows. counting walks }.
+	self assert: { builds. reads } equals: { PackageManager retiredIndexBuilds. PackageManager retiredRowsRead }.
+	self assert: 9 equals: ((Behavior subclassesOf: IdentityObject) select: [ :each | (Behavior nameOf: each) == listed asSymbol ]) size.
+	"Behind the manager's back: the next listing walks once, the one after it not."
+	self define: (self header: foreign keys: ', #superclass : #IdentityObject, #category : ''' , package , '''') in: package through: session.
+	Smalltalk removeKey: foreign asSymbol.
+	counting forget.
+	entries := (self ask: counting op: 'code.classes' args: (self args: { 'package'. package })) at: 'result'.
+	self assert: { true. 1 } equals: { (self entryNamed: foreign in: entries) at: 'retired'. (self entryNamed: foreign in: entries) at: 'version' }.
+	self assert: { 2. 11. 0 } equals: { counting read size. counting rows. counting walks }.
+	self assert: builds + 1 equals: PackageManager retiredIndexBuilds.
+	"The walk entered the package's eleven retired classes, whose rows that listing read; the next listing reads none and walks no more (the review of slice WS-K46)."
+	self assert: reads + 11 equals: PackageManager retiredRowsRead.
+	self ask: counting op: 'code.classes' args: (self args: { 'package'. package }).
+	self assert: { builds + 1. reads + 11 } equals: { PackageManager retiredIndexBuilds. PackageManager retiredRowsRead } ]
+		ensure: [
+			{ kept. listed. other. foreign } do: [ :each |
+				(Smalltalk includesKey: each asSymbol) ifTrue: [ self ask: session op: 'code.removeClass' args: (self args: { 'name'. each }) ] ].
+			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
+]
+
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testTheRetiredIndexAnswersWhatAWalkOfTheLinkedClassesFinds [
+	"The review of slice WS-K46 (its identity check, made a test; ADR-021 C.5's amendment): after every step, PackageManager classesOfPackage: and packageCensus answer what a walk of the linked classes finds (assertTheRetiredIndexIsAWalk:): the census for every package — the classes declared at run time without one, nil, among them — its counts of classes bound to their names and retired ones; and for the test's package and nil the classes themselves, the same objects, the live classes' versions and every retired row's fields. The steps are the manager's and behind its back alike: a definition, two new versions, the first version bound again by hand, a removal through the manager, a definition again, a removal by Smalltalk removeKey:, the package removed and defined again, a value class declared without a package (ValueClass named:), bound by hand and declared again under its name."
+	| package name valueName header var first |
+	package := self freshName: 'K46Same'.
+	name := self freshName: 'K46SameThing'.
+	valueName := self freshName: 'K46SameValue'.
+	header := [ :vars | 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ' , vars , ' ], #category : ''K46Same'' }' ].
+	[ self assertTheRetiredIndexIsAWalk: #fresh among: { package. nil }.
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: nil).
+	PackageManager apply: (ClassSave package: package definition: (header value: '''a''') comment: nil newVersion: false methods: #()).
+	first := Smalltalk at: name.
+	PackageManager apply: (ClassSave package: package definition: (header value: '''a'', ''b''') comment: nil newVersion: true methods: #()).
+	PackageManager apply: (ClassSave package: package definition: (header value: '''a'', ''b'', ''c''') comment: nil newVersion: true methods: #()).
+	self assertTheRetiredIndexIsAWalk: #versioned among: { package. nil }.
+	Smalltalk at: name put: first.
+	self assertTheRetiredIndexIsAWalk: #rebound among: { package. nil }.
+	self assert: #classRemoved equals: (PackageManager apply: (ClassRemoval className: name)) kind.
+	PackageManager apply: (ClassSave package: package definition: (header value: '''d''') comment: nil newVersion: false methods: #()).
+	self assertTheRetiredIndexIsAWalk: #again among: { package. nil }.
+	Smalltalk removeKey: name.
+	self assertTheRetiredIndexIsAWalk: #behind among: { package. nil }.
+	PackageManager apply: (PackageRemoval name: package).
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: nil).
+	self assertTheRetiredIndexIsAWalk: #packageAgain among: { package. nil }.
+	first := ValueClass named: valueName fields: #(#a #b).
+	self assertTheRetiredIndexIsAWalk: #declared among: { package. nil }.
+	Smalltalk at: valueName put: first.
+	self assertTheRetiredIndexIsAWalk: #declaredBound among: { package. nil }.
+	ValueClass named: valueName fields: #(#a #b #c).
+	self assertTheRetiredIndexIsAWalk: #declaredAgain among: { package. nil } ]
+		ensure: [
+			{ name. valueName } do: [ :each | (Smalltalk includesKey: each) ifTrue: [ Smalltalk removeKey: each ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> assertTheRetiredIndexIsAWalk: aStep among: somePackages [
+	"PackageManager packageCensus and classesOfPackage: against a walk of the linked classes (Behavior withAllSubclassesOf: Object) at aStep: every package's counts of live and retired classes, and for somePackages the classes themselves, the same objects, the live classes' versions and every retired row's fields (the review of slice WS-K46)."
+	| byPackage census |
+	byPackage := IdentityDictionary new.
+	(Behavior withAllSubclassesOf: Object) do: [ :each | | package |
+		package := Behavior packageOf: each.
+		(byPackage at: package ifAbsent: [ byPackage at: package put: OrderedCollection new ]) add: each ].
+	PackageManager packageNames do: [ :each | byPackage at: each ifAbsent: [ byPackage at: each put: OrderedCollection new ] ].
+	census := PackageManager packageCensus.
+	byPackage keysAndValuesDo: [ :package :classes | | live retired row |
+		live := classes reject: [ :each | PackageManager isRetired: each ].
+		retired := classes select: [ :each | PackageManager isRetired: each ].
+		row := census detect: [ :each | (each at: 1) == package ] ifNone: [ nil ].
+		row == nil
+			ifTrue: [ self assert: classes isEmpty description: aStep , ': no census row of ' , package printString ]
+			ifFalse: [ self assert: { live size. retired size } equals: { row at: 2. row at: 3 } for: aStep , ' ' , package printString ].
+		(somePackages anySatisfy: [ :each | each == package ]) ifTrue: [ | answer |
+			answer := PackageManager classesOfPackage: package.
+			self assert: (self classes: live are: ((answer at: 2) collect: [ :each | each at: 1 ])) description: aStep , ': the live classes of ' , package printString.
+			self assert: (self classes: retired are: ((answer at: 3) collect: [ :each | each at: 1 ])) description: aStep , ': the retired classes of ' , package printString.
+			(answer at: 2) do: [ :each |
+				self assert: (each at: 2) = (PackageManager versionOf: (each at: 1)) description: aStep , ': a live version of ' , package printString ].
+			(answer at: 3) do: [ :each | | class |
+				class := each at: 1.
+				self assert: ((each at: 2) == (Behavior nameOf: class) asSymbol and: [ (each at: 3) == (Behavior superclassOf: class) and: [ (each at: 4) == (PackageManager kindOf: class) and: [ (each at: 5) = (Behavior categoryOf: class) and: [ (each at: 6) = (PackageManager versionOf: class) and: [ (each at: 7) = class identityHash ] ] ] ] ]) description: aStep , ': a retired row of ' , package printString ] ] ]
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> classes: someClasses are: otherClasses [
+	"Whether the two collections hold the same classes, by identity, each once."
+	^ someClasses size = otherClasses size and: [ someClasses allSatisfy: [ :each | otherClasses anySatisfy: [ :one | one == each ] ] ]
+]
+
+{ #category : #'tests - class editing' }
 ToolSessionTest >> testRefusesANewVersionOfAClassWithSubclassesNamingThem [
 	"D37 question 12 (ADR-021 C.5; slice WS-E8.2): a class with subclasses gets no new version — code.classify says so (descriptorChanging, newVersionPossible false, the subclasses named), code.defineClass with newVersion is refused naming them as its properties, with the classification —, and code.removeClass refuses the class while a subclass is bound, naming it; nothing changes."
 	| session package parent child classification refusal removal class |
@@ -2679,20 +2809,66 @@ ToolSessionTest >> reflectiveOverrides [
 
 { #category : #'support - class editing' }
 ToolSessionTest >> assertNoToolFollowsBriefly: someSources underAProject: aBoolean [
-	"The short check of someSources, rows of briefOverrides (WS-K44b): one session with a sources writer — under a project when aBoolean —, one scratch package defined for them and removed after them, each row's class defined, checked and removed in it (assertNoToolFollowsBriefly:in:package:files:)."
+	"The short check of someSources, rows of briefOverrides (WS-K44b): one session with a sources writer — under a project when aBoolean —, one scratch package defined for them and removed after them, each row's class defined, checked and removed in it (assertNoToolFollowsBriefly:in:package:files:), and since slice WS-K46 one class with every row at once given a new version (assertANewVersionFollowsNone:in:package:files:)."
 	| files session package |
 	files := RecordingFiles new.
 	session := aBoolean
 		ifTrue: [ self projectSessionOver: files ]
 		ifFalse: [ (ToolSession on: connection) sourcesWriter: (SourcesWriter on: '/sources' files: files); yourself ].
 	package := self scratchPackageIn: session.
-	[ someSources do: [ :each | self assertNoToolFollowsBriefly: each in: session package: package files: files ] ]
+	[ someSources do: [ :each | self assertNoToolFollowsBriefly: each in: session package: package files: files ].
+	  self assertANewVersionFollowsNone: someSources in: session package: package files: files ]
 		ensure: [ self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
 ]
 
 { #category : #'support - class editing' }
+ToolSessionTest >> assertANewVersionFollowsNone: someSources in: aSession package: aPackage files: someFiles [
+	"The short check's journal and new version (slice WS-K46, the fx review's m2): one class whose class side defines every row of someSources at once — as testTheMetaclassOfAClassWithOverridesIsReadAndChangedAsItsOwn's seven do —, its instance method's source read back (code.source), the prior states the change journal writes of it and of that method (PackageManager stateTextOf:, read from the class's own state: nothing of an override's lie), and since the slice's review listed (code.classes), its class-side protocol browsed and its subclass link read, then given a new version with an instance variable more: classVersioned, version 2, the old version's methods, every override among them, recompiled into the new one, its file rewritten; and removed. One such class a test, not one a row, keeps the twelve tests near WS-K44b's time; a row that misled one of those paths fails its test."
+	| name path header var reply var class var version var text var prior |
+	name := (self freshName: 'K46Versioned') asString.
+	path := '/sources/' , aPackage , '/' , name , '.class.st'.
+	header := [ :vars | self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ' , vars , ' ], #classVars : [ ''var K44Shared'' ], #category : ''' , aPackage , '''' ].
+	[ reply := self ask: aSession op: 'code.defineClass' args: (self args: {
+		'package'. aPackage. 'definition'. (header value: '''k44Slot'''). 'comment'. 'Real comment.'.
+		'methods'. (someSources collect: [ :each | self args: { 'side'. 'class'. 'source'. each. 'category'. 'probing' } ]) asArray , {
+			self args: { 'side'. 'instance'. 'source'. 'k44Slot ^ k44Slot'. 'category'. 'accessing' } } }).
+	self assert: (reply includesKey: 'result') description: (Json render: reply).
+	class := Smalltalk at: name asSymbol.
+	"The source as code.source reads it, and the journal's record: the prior states PackageManager writes of the class and of a method, read from the class's own state."
+	reply := (self ask: aSession op: 'code.source' args: (self args: { 'class'. name. 'side'. 'instance'. 'selector'. 'k44Slot' })) at: 'result'.
+	self assert: { 'k44Slot ^ k44Slot'. 'accessing' } equals: { reply at: 'source'. reply at: 'category' } for: someSources printString.
+	prior := PackageManager stateTextOf: 'class ' , name.
+	self assert: ((prior includesSubstring: 'IdentityObject') and: [ (prior includesSubstring: 'k44Slot') and: [ prior includesSubstring: 'K44Shared' ] ]) description: prior.
+	self deny: ((prior includesSubstring: 'ToolSessionEditFixture') or: [ (prior includesSubstring: 'fake') or: [ prior includesSubstring: 'Fake' ] ]) description: prior.
+	prior := PackageManager stateTextOf: 'method ' , name , ' instance k44Slot'.
+	self assert: (prior includesSubstring: 'k44Slot ^ k44Slot') description: prior.
+	"The review of slice WS-K46 (its point 5): listed, its class-side protocol browsed, linked under its superclass."
+	reply := (self ask: aSession op: 'code.classes' args: (self args: { 'package'. aPackage })) at: 'result'.
+	self assert: (reply anySatisfy: [ :each | (each at: 'name') = name and: [ (each at: 'retired') not ] ]) description: someSources printString.
+	reply := (self ask: aSession op: 'code.protocols' args: (self args: { 'class'. name. 'side'. 'class' })) at: 'result'.
+	self assert: someSources size equals: ((self entryNamed: 'probing' in: reply) at: 'selectors') size for: someSources printString.
+	self assert: ((Behavior subclassesOf: IdentityObject) anySatisfy: [ :each | each == class ]) description: someSources printString.
+	reply := self ask: aSession op: 'code.defineClass' args: (self args: {
+		'package'. aPackage. 'newVersion'. true. 'comment'. 'Real comment.'. 'definition'. (header value: '''k44Slot'', ''k44Other''') }).
+	self assert: (reply includesKey: 'result') description: (Json render: reply).
+	self assert: { 'classVersioned'. 2 } equals: { (reply at: 'result') at: 'change'. (reply at: 'result') at: 'version' } for: someSources printString.
+	version := Smalltalk at: name asSymbol.
+	self deny: version == class.
+	self assert: #('k44Slot' 'k44Other') equals: ((Behavior instanceVariableNamesOf: version) collect: [ :each | each asString ]) asArray for: someSources printString.
+	self assert: (Behavior includesSelector: #k44Slot in: version).
+	someSources do: [ :each | | selector |
+		selector := (Parser parseMethod: each) selector.
+		self assert: (Behavior includesSelector: selector in: (Behavior classOf: version)) description: each ].
+	text := someFiles textAt: path.
+	self assert: ((text includesSubstring: '''k44Other''') and: [ (self text: text upTo: $}) includesSubstring: '#superclass : #IdentityObject' ]) description: text.
+	reply := PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | refusal ].
+	self deny: (reply isKindOf: CodeChangeRefusal) description: reply printString ]
+		ensure: [ (Smalltalk includesKey: name asSymbol) ifTrue: [ PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #'support - class editing' }
 ToolSessionTest >> assertNoToolFollowsBriefly: aSource in: aSession package: aPackage files: someFiles [
-	"One row of the short check (WS-K44b): a class whose class side defines aSource is defined with an instance method and written with its own header (superclass, instance and class variables, no #type or #kind), warned of as ownStateSelectors says, described, taken through the row's own steps (briefStepsOf:, where the row misled the tools before slice WS-K44), given a method saved into it and its file, and removed."
+	"One row of the short check (WS-K44b): a class whose class side defines aSource is defined with an instance method and written with its own header (superclass, instance and class variables, no #type or #kind), warned of as ownStateSelectors says, described, taken through the row's own steps (briefStepsOf:, where the row misled the tools before slice WS-K44), given a method saved into it and its file, and removed. Since slice WS-K46 (the fx review's m2) also the source written, both methods' chunks in the class's file; the other two paths the short check skipped, the journal's record and a new version, take the test's rows at once (assertANewVersionFollowsNone:in:package:files:)."
 	| name selector path var reply var class var text header |
 	name := (self freshName: 'K44Brief') asString.
 	selector := (Parser parseMethod: aSource) selector.
@@ -2711,6 +2887,9 @@ ToolSessionTest >> assertNoToolFollowsBriefly: aSource in: aSession package: aPa
 	text := self text: (someFiles textAt: path) upTo: $}.
 	self assert: ((text includesSubstring: '#superclass : #IdentityObject') and: [ (text includesSubstring: '''k44Slot''') and: [ text includesSubstring: '''var K44Shared''' ] ]) description: aSource , ': ' , text.
 	self deny: ((text includesSubstring: 'fake') or: [ (text includesSubstring: 'Fake') or: [ (text includesSubstring: '#type') or: [ text includesSubstring: '#kind' ] ] ]) description: aSource , ': ' , text.
+	"The source written (WS-K46): both methods' chunks in the file."
+	text := someFiles textAt: path.
+	self assert: ((text includesSubstring: name , ' class >> ' , (self text: selector asString upTo: $:)) and: [ text includesSubstring: name , ' >> k44Slot [' ]) description: aSource , ': ' , text.
 	reply := (self ask: aSession op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
 	self assert: { name. 'IdentityObject'. 'identity'. #('k44Slot'). #('K44Shared') } equals: { reply at: 'name'. reply at: 'superclass'. reply at: 'kind'. (reply at: 'instanceVariableNames') asArray. (reply at: 'classVariableNames') asArray } for: aSource.
 	(self briefStepsOf: selector) do: [ :step | self briefStep: step of: aSource class: class name: name in: aSession package: aPackage header: header files: someFiles ].

@@ -2416,9 +2416,12 @@ version — or, for a header of a bound name, a `ClassUpdate`, `code.removeClass
 `code.definePackage` and `code.removePackage` the package changes; the session reads the header
 first only to know which change it is, and maps every refusal onto D.1's error tags, a refused
 header change with its classification. `code.classes` lists a retired class beside the one bound to
-its name, with its version (`PackageManager versionOf:`, asked only for a name linked more than
-once) and an identity hash by which the read operations reach it; `code.packages` lists the
-registry's packages, a run-time one without a class included. `<mt-browser>` edits a class's header
+its name, with its version and an identity hash by which the read operations reach it — since slice
+WS-K46 from `PackageManager`'s retired index (`classesOfPackage:`), which keeps the retired
+versions apart by package, each a row read once, so that a listing reads the
+package's live classes alone and copies the retired rows (ADR-021 C.5's amendment); `code.packages`
+lists the registry's packages, a run-time one without a class included, counted from the same
+index (`packageCensus`). `<mt-browser>` edits a class's header
 and comment in its source pane, classifies before it saves, offers Create new version for a
 descriptor-changing header and says why there is none otherwise (the subclasses named), lists
 retired classes marked and shows them read-only, and shows the generated

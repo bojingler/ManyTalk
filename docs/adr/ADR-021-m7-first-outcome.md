@@ -677,6 +677,9 @@ mutable representation" (§28.6.6); the inspector shows a value's descriptor ver
 **Refused in 0.1** (the administrator's question 12): a new version of a class that has subclasses —
 the subclasses would stay on the retired class, and a recursive new-version of a subtree is M10's —;
 the browser says so and names the subclasses.
+*Amended by slice WS-K46* (the amendment of 2026-11-27 below): the listings find the retired
+versions in `PackageManager`'s retired index, which keeps them apart by package, so that a listing
+visits a package's live classes alone; the retired classes stay linked and listed as above.
 
 **C.6 Packages at run time.** `code.definePackage` → `PackageDefinition` (`name`, `requires`,
 `comment`; the policies are `#immutable`: code written in the image is ADR-012's and ADR-014's) →
@@ -8906,3 +8909,28 @@ there, no timing).
      the list; adler2's line reads "Copyright (C) Jonas Schievink …" without a doubled word; and
      the two long lines the review named, both prose (a comment of `scripts/release-gate.sh`, a
      paragraph of `docs/conformance.md`), are wrapped.
+
+## Amendment (slice WS-K46: the retired versions kept apart for the listings, 2026-11-27)
+
+C.5's retired classes stay as C.5 has them: reachable, unbound, still linked under their
+superclass — so that `Behavior methodsHoldingBindingsNamed:` and the code tools find the methods
+bound to them (slice WS-K43's retired references) —, listed by `code.classes` with their `retired`
+mark, version and `identityHash`, which `code.class`, `code.protocols` and `code.source` take.
+What changes is how a listing finds them. Since slice WS-K46 `PackageManager` keeps them apart
+besides, by package, in a **retired index**: each retired version — a version a new one replaced,
+a removed class, a class declared at run time and never bound — as a row read once
+(`{ class. name. superclass. kind. category. version. identityHash }`): when the manager retires
+the class, or, for one the walk below found, at its package's first listing after the walk.
+`code.classes` (the browser's classes pane, MCP's `list_classes`) reads a package's live classes
+from the global table and its retired versions' entries from their rows (`PackageManager
+classesOfPackage:`), and
+`code.packages` counts both without visiting a retired version (`packageCensus`); `code.findClass`
+walks the global table. A listing so costs a walk of the global table — every bound name, none of
+them a retired version, the same whatever the package —, the read of the package's live classes
+and the copy of its retired rows, never a walk of every linked class or a request a class: its cost
+does not grow with the retired versions linked. WS-SL1 had timed
+`code.classes` of Web-Tools at 39 ms, and at 120 ms with 32 retired versions linked there. The
+index follows the selector index's rule (ADR-022 J row 7): one walk of the linked classes at the
+first query of a session, kept in place at every change the manager applies, built again by the
+next query after any change it did not make. The answer of every operation is unchanged.
+ADR-035's notes of slice WS-K46 say how it is tested.
