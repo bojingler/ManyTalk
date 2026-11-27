@@ -7,6 +7,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- **The method cache: 1 024 sets of two ways, chosen by the selector's identity hash** (ADR-026 B.5
+  as amended for 0.7.0; the administrator's decision D153; slice WS-SC1). It was 1 024 entries,
+  direct-mapped by a hash of the receiver's class and the selector's address. A send's set now
+  comes from the class and the selector's identity hash — a Symbol's semantic hash, the same
+  wherever the image, the collector or the frozen code region places it —, and a fill takes the
+  set's empty way, else its least recently used; the first way is compared first and the bit
+  that names the least recently used way is written only when it changes. 64 KiB of entries a
+  worker, each set one 64-byte line; restricted Level 0's summary bytes and record indices follow
+  the entries per slot (6 KiB a worker, allocated only under the flag; ADR-022 B.1 as amended). On
+  0.6.0's image the reference suite's misses fall from 6.5 to 12.7 million, varying with where the
+  collector and the region place selectors, to 1.90 to 1.91 million at every placement measured
+  (ADR-026's notes of slice WS-SC1). The epoch, the clear and the emptying at every collection are
+  as before. The measuring build `placement` counts the new geometry, and B.5's simulations take
+  the identity hash from the cache's key.
+
+### Fixed
+
+- **The `Plain` loop's cost with the frozen code region** (0.6.0's known limit; D152, D153): two of
+  its keys, `OrderedCollection>>removeFirst` and the `isEmpty` it sends, shared a slot of the
+  direct-mapped cache at `--gc-frozen-code on` and evicted each other once an iteration, 2 000 046
+  misses against 70 at `off` (ADR-033's notes of WS-PL1). In one set of two ways they no longer
+  evict each other: the loop misses 68 times at both settings and at every virtual layout counted.
+
 ## [0.6.0] - 2026-11-26
 
 ManyTalk 0.6 (ADR-033's stage C, the engine plan's step RZB): the frozen code region — the image's

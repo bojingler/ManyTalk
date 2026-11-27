@@ -462,3 +462,20 @@ changes**: a region object's headers are the image's, of tag 0 or 1, and the onl
 set there is HAS_ID (`objectId`), with its `IdTable` entry, carried over by every collection
 unchanged since the key never moves (G.3). The identity hash, fixed at allocation, and the lazy ID
 are as before; the runtime layout version stays 10 and the image format 1.
+
+## Note (ADR-026 B.5, slice WS-SC1: the method cache keys by the identity hash, 2026-11-27)
+
+The method cache (`mt-interp`'s `send::MethodCache`; ADR-026 B.5 as amended, the administrator's
+decision D153) chooses a send's set from the receiver's class index and the selector's IDENT_HASH,
+one load of its H1 word (`send::selector_key`), where it used the selector's virtual address. A
+Symbol is a value: its hash is its semantic hash from completion (§1.1; ADR-026 Found 4), computed
+from its bytes and the image's hash salt (§1.7.5, saved in the image header), so it is the same at
+every base, at `--gc-frozen-code on` and `off`, after every collection, compaction and re-form, all
+of which copy H1 as it is — and the cache's collisions no longer move with where the image, the
+collector or the frozen code region places a selector (ADR-025's Found 1; ADR-033's notes of
+WS-PL1). The cache is still emptied at every collection, since its entries hold oops, and an entry
+is still compared by the selector's oop, so two Symbols whose hashes meet share a set and nothing
+else. A selector that is no reference, which has no header, keys by its bits. 0.2.1's slice
+WS-A13.1 took the same key (its note of 2026-11-04 is in that release's tag; the lever was not
+kept). No header change: H1's layout, the hash streams and H0's bits are untouched, and the runtime
+layout version stays 10.

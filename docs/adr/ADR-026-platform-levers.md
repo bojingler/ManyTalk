@@ -2263,3 +2263,82 @@ binds M9's measurements (ADR-028 L.3).
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here; the slice
 measured the `Plain` loop at L0 only, WS-P6.1 measuring both layouts.
+
+## B.5 as amended for 0.7.0 (D153, 2026-11-27)
+
+The administrator's decision D153 (2026-11-27 11:42) takes B.5's cache into 0.7.0. 0.6.0's slice
+WS-PL1 had found that the `Plain` loop of `tx_costs` lost about 13 % at `--gc-frozen-code on` to
+two of its keys sharing one slot of the direct-mapped cache, `OrderedCollection>>removeFirst` and
+the `isEmpty` it sends, once the region had moved every Symbol (D152; ADR-033's notes of WS-PL1).
+D153: two keys that share an index no longer evict each other, and hits do not depend on where the
+collector or the region places selectors.
+
+- **What changes in B.5.** A.2's 2 % threshold on the reference suite no longer decides: the cache
+  ships. Its prices still hold, read against the base at L0 and L1 (C.1; ADR-028 L.3):
+  `level0_costs --only idle` within 1 + σ, and 0.2.1's idle-row loss under the flag (the outcome's
+  finding 5) traced and removed or shown absent; the `interp` rows under both executors and
+  `tx_costs`' `Plain` path within 1 + σ of the base at `on` and at `off`, or better; the `Plain`
+  loop at `on` within 1 + σ of `off`; the reference suite at the reference executor and at
+  15 workers not above 1 + σ; at most 64 KiB of entries a worker, restricted Level 0's arrays
+  reported beside them. A price not met goes back to the administrator (D153).
+- **The choice is made by counts on today's image first.** B.5's rule is applied again, over the
+  same candidates, to 0.6.0's image at `on` and at `off` and under several virtual layouts, to show
+  that the choice does not follow addresses (slice WS-SC1's notes below).
+- **What stays.** The epoch's stamp, `clear` and the emptying at every collection are unchanged.
+  Not emptying the cache for entries whose selector and method lie in the frozen code region is
+  J0's to weigh (ADR-033 H.7), not this amendment's.
+- **The files** are B.5's, with `crates/manytalk/src/placement.rs` (the simulations need no heap
+  attached once the real cache reads the hash) and `mt-process`'s `Level0Issue` documentation.
+
+## Implementation notes of slice WS-SC1 (ADR-026 B.5 as amended for 0.7.0, D153; 2026-11-27)
+
+Slice WS-SC1 built B.5's cache for 0.7.0 on main 95ff2b6a, ported from 0.2.1's `ws-a13.1` (read,
+not merged: three weeks and four releases behind): **1 024 sets × 2 ways, the selector's
+identity-hash index, LRU**, B.5's rule's answer again on today's image. Branch `ws-sc1`.
+
+**The counts first** (the release machine, 2026-11-27 11:57 to 12:20, under the measuring lock, no
+quiet wait; the measuring build `placement` of main 95ff2b6a, `MT_CACHE_SIMS=on`, B.5's twenty
+simulations beside the real cache; image `ef53c881…`, 0.6.0's kernel). Five placements: `--gc-
+frozen-code off` under the virtual shifts `shift=00`, `01`, `03` and `05` (`MT_PLACEMENT`; the
+image opened 0, 8, 24 and 40 bytes above the default base), and `on` (the region needs the default
+base, ADR-033 G.2). Each placement ran the reference suite twice and the eight `interp` doits
+(platform_costs' verbatim; `Plain` is `tx_costs`' `Plain` loop verbatim) under the reference
+executor and on one worker; no lookup was unhashed. The reference suite's misses, millions, over
+the eight runs at `off` and the two at `on`, with each candidate's range over all ten:
+
+| candidate | entries a worker | misses, `off` | misses, `on` | evictions, `off` | evictions, `on` | range |
+|---|---:|---:|---:|---:|---:|---:|
+| address, 1 024 × 1 (0.6.0's) | 32 KiB | 8.49–12.74 | 6.46–6.47 | 7.38–11.64 | 5.35–5.36 | 97.1 % |
+| address, 512 × 2, LRU | 32 KiB | 2.68–3.00 | 2.60 | 1.45–1.77 | 1.37 | 15.2 % |
+| address, 1 024 × 2, LRU | 64 KiB | 1.93–2.12 | 2.00 | 0.50–0.70 | 0.56 | 9.9 % |
+| address, 1 024 × 2, LRF | 64 KiB | 1.98–2.21 | 2.06 | 0.56–0.78 | 0.62 | 11.4 % |
+| address, 2 048 × 1 | 64 KiB | 4.54–5.77 | 4.40–4.41 | 3.25–4.47 | 3.11 | 31.0 % |
+| identity, 1 024 × 1 | 32 KiB | 5.33–5.36 | 5.36 | 4.23–4.26 | 4.26 | 0.7 % |
+| identity, 512 × 2, LRU | 32 KiB | 2.84–2.85 | 2.85 | 1.63 | 1.62 | 0.2 % |
+| **identity, 1 024 × 2, LRU** | 64 KiB | **1.90–1.91** | **1.91** | 0.48–0.49 | 0.48 | **0.3 %** |
+| identity, 1 024 × 2, LRF | 64 KiB | 1.95–1.96 | 1.96 | 0.54 | 0.54 | 0.3 % |
+| identity, 2 048 × 1 | 64 KiB | 3.29–3.30 | 3.30 | 1.99–2.00 | 1.99 | 0.3 % |
+
+Every run made 616.6 to 618.9 million lookups (0.4 %); the real cache counted what `addr-1024x1`
+simulates, run by run. Beyond 64 KiB, 2 048 × 2 and 1 024 × 4 under LRU miss 1.68 to 1.75 and 1.61
+million under either index.
+
+- **B.5's rule, run by run, gives the same answer in all ten runs**: the fewest misses within
+  64 KiB are identity 1 024 × 2's under LRU (1.902 to 1.908 million); within 10 % of them lie the
+  1 024 × 2 candidates alone, so the geometry is 1 024 × 2; there the identity index misses 0.897
+  to 0.986 times the address index's — fewer, where 0.2.1's counts read 1.021 —, so the identity
+  index; and the least recently filled way misses 1.027 to 1.028 times the least recently used's,
+  above 2 %, so LRU. The suite's misses fall 3.4- to 6.7-fold against 0.6.0's cache.
+- **The choice does not follow addresses.** Every identity-indexed candidate's misses lie within
+  0.2 to 0.7 % over the ten runs, the suite's lookups' own variation, while the address index's
+  move by 10 to 97 % between runs and placements — between two runs at one placement too
+  (`shift=01`: 8.49 and 12.74 million), since the selectors the suite interns lie where the
+  collector last copied them. In the doits the identity index's misses and evictions are equal at
+  all five placements wherever the runs collected equally often (every doit under the reference
+  executor at `off`, and `loop`, `send`, `SmallInteger`, `Float` and `Plain` at both settings);
+  the address index's differ between the shifts in every doit.
+- **The `Plain` loop**: 68 misses under every two-way candidate at all five placements. One way
+  fails it under both indexes: the address index at `on` only (2 000 046 misses, WS-PL1's count),
+  the identity index at every placement (2 000 047 at 1 024 × 1, as WS-P4.1 found in 0.2.1, and at
+  2 048 × 1) — a direct-mapped cache's hazard that the identity index makes the same everywhere,
+  and two ways cure.
