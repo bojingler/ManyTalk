@@ -7900,3 +7900,64 @@ times of ordinary runs on the shared machine, not under the measuring lock): `Sy
 `Kernel-Tests`, `Web-Tools`, `Web-Server` and `Mcp-Server` under the reference and the parallel
 executor (1 441 tests: 1 424 passed, 17 skipped, 0 failed, each); `manytalk`'s `--test mcp` (18
 passed); `manytalk lint corpus`; `tools/docs_check.py`. Nothing under `web/` changed.
+
+### After the review (2026-11-27 15:48)
+
+The independent review (its list of 15:35): mergeable after should-fix 1; it could run nothing,
+the measuring lock being held, so the fix round ran the targeted suites.
+
+- **1 (should-fix): the counting tests counted the session, not the manager.** `rowsOfPackage:`
+  could have stopped keeping the rows it read and both tests passed. `PackageManager` now counts
+  the retired rows it reads (`retiredRowsRead`, a request), and the tests assert it: three for the
+  manager's three retirements and none for the listings and the census after them; none for the
+  counting listing; eleven at the listing after a removal behind the manager's back (the walk
+  entered the package's eleven retired classes) and none at the listing after it.
+- **2 (should-fix): `index:afterAdvancing:from:` marked the retired index exact while retiring
+  nothing.** A later path that unbinds a class through it would have left the class neither live
+  nor retired. The two-argument form now leaves the retired index stale, to be built again by the
+  next listing, and every change of the manager says what it retired
+  (`index:retiring:afterAdvancing:from:`, nil for a method saved or removed and a header changed
+  in place).
+- **3: the cost was overclaimed.** A listing walks the whole global table — every bound name,
+  about 630 in the kernel image, none of them a retired version —, reads the package's live
+  classes and copies its retired rows: its cost does not grow with the retired versions linked,
+  but it is not what the package's live classes alone cost. ADR-021's amendment, the CHANGELOG and
+  the class comments say so.
+- **4: the check by process is a check by process.** `notify:` takes a package's record from any
+  code that runs in the manager's turn, and a class-side `initialize`, which `complete:` runs for
+  a definition, is the application's code there: it can still notify a forged `#packageDefined`,
+  whose name the registry then keeps. So what holds is narrower than the notes above said: every
+  name the registry keeps came from a record notified in the manager's turn — the manager's own,
+  or one a class-side `initialize` notified while the manager defined its class —, and a test's or
+  an evaluation's forged record adds none. Within D143's reading (the guards are against mistakes,
+  not against code that sets out to forge) that is left as it is; refusing records while a
+  class-side `initialize` runs would take a binding the manager sets around it, and nothing in the
+  image forges one there.
+- **5: the short check's remaining gaps.** Since the review the one class a test is also listed
+  (`code.classes`), its class-side protocol browsed (`code.protocols`) and its subclass link read.
+  What stays untested in the short rows, each covered by the six full rows only: a removal made
+  again as a replay makes it (`expecting:during:`), a class-side save, a class-side protocol per
+  row, the listing and the subclass link per row; and the source written is checked by its chunk
+  headers, not its bodies (as the full rows check it). A class-side save and a replay removal on
+  the one class a test cost about 1.4 s more for the twelve and were left out.
+- **6, 7: the reviewer's identity check, made a test.**
+  `ToolSessionTest >> testTheRetiredIndexAnswersWhatAWalkOfTheLinkedClassesFinds`: after nine
+  steps, the manager's and behind its back — a definition, two new versions, the first version
+  bound again by hand, a removal through the manager, a definition again, `Smalltalk removeKey:`,
+  the package removed and defined again, a value class declared without a package (`ValueClass
+  named:`), bound by hand and declared again —, `packageCensus` agrees with a walk of the linked
+  classes for every package, nil among them (the census's unpackaged path), and `classesOfPackage:`
+  for the test's package and nil gives the same objects, the live classes' versions and every
+  retired row's fields; about 1.5 s. The reviewer's script itself (`classesOfPackage:` of every
+  package at every step) ran on the slice's image with no difference at any of its twelve checks.
+- **The short tests' time.** In one process, alternately on main's corpus and the slice's, each
+  short test takes about 0.35 s more (1.09, 0.98, 1.27, 1.12, 0.68 s against 1.44, 1.34, 1.62,
+  1.44, 0.92 s for tests 2 to 6): the twelve tests about 12.5 s on main and 15.2 s with the slice
+  on the shared Mac. The cost is the one class a test, defined with its rows, read, versioned and
+  removed (some 14 compiles under a project's sources writer); without its new version the review's
+  m2 would stand.
+
+Checks after the fixes (the Mac, targeted, each package a command behind the lock, 15:51), under
+the reference and the parallel executor alike: `System` 28 passed; `Kernel-Tests` 1 047 (1 030
+passed, 17 skipped); `Web-Tools` 168 passed; `Web-Server` 103 passed; `Mcp-Server` 124 passed —
+0 failed anywhere —; `manytalk lint corpus`; `tools/docs_check.py`.

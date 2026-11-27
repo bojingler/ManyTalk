@@ -8780,8 +8780,10 @@ the class, or, for one the walk below found, at its package's first listing afte
 from the global table and its retired versions' entries from their rows (`PackageManager
 classesOfPackage:`), and
 `code.packages` counts both without visiting a retired version (`packageCensus`); `code.findClass`
-walks the global table. A listing so costs what the package's live classes cost and the copy of
-its retired rows, never a walk of every linked class or a request a class: WS-SL1 had timed
+walks the global table. A listing so costs a walk of the global table — every bound name, none of
+them a retired version, the same whatever the package —, the read of the package's live classes
+and the copy of its retired rows, never a walk of every linked class or a request a class: its cost
+does not grow with the retired versions linked. WS-SL1 had timed
 `code.classes` of Web-Tools at 39 ms, and at 120 ms with 32 retired versions linked there. The
 index follows the selector index's rule (ADR-022 J row 7): one walk of the linked classes at the
 first query of a session, kept in place at every change the manager applies, built again by the

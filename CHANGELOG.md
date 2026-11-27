@@ -9,16 +9,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
-- A package's listing costs what its live classes cost, however many retired versions a session
-  left there (ADR-021 C.5's amendment; slice WS-K46). `code.classes` — the browser's classes pane,
+- A package's listing no longer grows slower with the retired versions a session left there
+  (ADR-021 C.5's amendment; slice WS-K46). `code.classes` — the browser's classes pane,
   MCP's `list_classes` — walked every linked class of the image and asked `PackageManager` the
   version of every class of a name redefined, so that WS-SL1 timed it at 39 ms for Web-Tools and
   at 120 ms once 32 retired versions were linked there. `PackageManager` now keeps the retired
-  versions apart, by package, each as a row read once (the retired index, built by
-  one walk a session and kept in place at every change it applies), and the listing reads the live
-  classes and copies those rows; `code.packages` counts from it and `code.findClass` walks the
-  global table. The answers are unchanged: a retired version is listed with its mark, version and
-  `identityHash`, stays linked and keeps the methods bound to it findable.
+  versions apart, by package, each as a row read once (the retired index, built by one walk a
+  session and kept in place at every change it applies): a listing walks the global table (every
+  bound name, some 630 in the kernel image, none of them a retired version), reads the package's
+  live classes and copies its retired rows; `code.packages` counts from the index and
+  `code.findClass` walks the global table. The answers are unchanged: a retired version is listed
+  with its mark, version and `identityHash`, stays linked and keeps the methods bound to it
+  findable.
 - The class-side override table's short check (WS-K44b) also checks the three paths it skipped
   (the fx review's m2; slice WS-K46): every row's source written to its file, and for each short
   test's rows at once, in one class, the journal's record and a new version.
