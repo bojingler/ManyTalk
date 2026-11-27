@@ -462,9 +462,33 @@ SourcesWriterTest >> testAFileBackAtItsBaseIsAnnouncedAsGone [
 		self assert: #methodOnDisk equals: records first kind.
 		self assert: #toolWriterDisk equals: records first selector.
 		self assert: (records first sourceText includesSubstring: '^ #image').
+		"Since slice WS-K45b marked returned, the announcement before it not."
+		self assert: records first isReturned.
 		self assert: #() equals: writer poll.
 		SystemChangeNotifier flush.
 		self assert: 1 equals: (((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ]) size ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAnUnreadFileBackAtItsBaseIsAnnouncedReturned [
+	"Slice WS-K45b (3): a class file that no longer reads as Tonel — its keyword followed by no dictionary — is one target, the whole file (unreadTargetOf:hash:), announced as a change on disk with no version; put back as its base had it, it is announced once more, marked returned and with no version either — the poll's records of a file it could not read are told that it went as any other's."
+	self withProbe: [ | seq var records |
+		seq := SystemChangeNotifier latestSeq.
+		self editOnDisk: 'Class {' to: 'Class ('.
+		self assert: 1 equals: writer poll size.
+		SystemChangeNotifier flush.
+		records := ((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ].
+		self assert: 1 equals: records size.
+		self assert: #classOnDisk equals: records first kind.
+		self deny: records first isReturned.
+		self editOnDisk: 'Class (' to: 'Class {'.
+		self assert: #() equals: writer poll.
+		SystemChangeNotifier flush.
+		records := ((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ].
+		self assert: 2 equals: records size.
+		self assert: records last isReturned.
+		self assert: #classOnDisk equals: records last kind.
+		self assert: records last sourceText isNil ]
 ]
 
 { #category : #tests }
