@@ -29,9 +29,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 - A record of a package kind (`#packageDefined`, `#packageChanged`, `#packageRemoved`) is taken
   only from `PackageManager`'s own turn: `SystemChangeNotifier notify:` refuses one any other
-  process notifies with `InvalidArgument`, so that the notifier's registry names the packages the
-  manager holds and a forged record adds no name (slice WS-K46; WS-SL1c's finding, where a test's
-  forged record a seed made a soak slower seed by seed). An extension category's package is found
+  process notifies with `InvalidArgument`, so that a test's or an evaluation's forged record adds
+  no name to the notifier's registry (slice WS-K46; WS-SL1c's finding, where a test's forged record
+  a seed made a soak slower seed by seed; code run in the manager's turn, a class-side
+  `initialize`, still passes, ADR-035's notes). An extension category's package is found
   by a lookup of its candidates — the text after the star, then each prefix of it before a hyphen,
   longest first —, not by a walk over every name the registry knows.
 
