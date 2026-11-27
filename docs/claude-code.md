@@ -1011,9 +1011,10 @@ The workflow skill's section 9 tells Claude the same.
 - **Privacy** (J.8; [SECURITY.md](../SECURITY.md)). The journal keeps the sources of evaluations
   and their print strings — whatever Claude typed or an evaluation printed, secrets included — for
   the last five sessions, and every replaced source. No prompt text reaches it: the hooks pass
-  none. Its directory is owner-only (0700, its files 0600, on POSIX; on Windows a project outside
-  the user's profile does not inherit the profile's owner-only access — unverified: WS-MC4's visit
-  read the token files' access, not the journal's, which a later visit reads).
+  none. Its directory is owner-only (0700, its files 0600, on POSIX; on Windows it is given the
+  access of a directory under the user's profile — you, `SYSTEM` and the Administrators — wherever
+  the project lies, at every start, since a project on another drive would otherwise let every
+  user of the machine read it; slice WS-W2).
   Remove `build/journal/` to forget the sessions. Recovery reads the journal as untrusted data:
   every line validated, a line that fails stopping the reading and set aside, a stored file checked
   against its hash, a source compiled under the session's rules and never evaluated for being

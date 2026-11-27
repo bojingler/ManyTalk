@@ -1229,7 +1229,11 @@ through the plugin's configuration (a `userConfig` option, off by default); then
 alone, cut at 80 characters, is a unit's label for the eye, never its identifier. The journal, the
 store and the manifests are created owner-only (mode 0600, their directory 0700, on POSIX; on
 Windows a project outside the user's profile does not inherit its owner-only ACL, which WS-MC4
-verifies and the guide addresses). `SECURITY.md` says that the journal keeps the sources of
+verifies and the guide addresses; *as built by WS-W2:* outside the profile the journal inherited
+its drive's ACL, every authenticated user's to modify, so `build/journal/` is given at every start
+the ACL a directory under the profile inherits — the user, `SYSTEM` and the Administrators, full
+control each, protected and inherited by what it holds —, by `icacls` run as a process).
+`SECURITY.md` says that the journal keeps the sources of
 evaluations and their print strings — whatever an agent typed or an evaluation printed, secrets
 included — for the last five sessions under `build/`, and that recovery reads it as untrusted data
 (J.3).
@@ -7786,3 +7790,87 @@ executor (116 each, 0 failed); `manytalk`'s supervisor unit tests (14), `--test 
 the new one fails with the old ids: `manytalk-approval-1` twice), `--test mcp` (18) and `--test
 serve` (40); clippy for `manytalk` with its tests, rustdoc, rustfmt; `manytalk lint corpus`;
 `tools/docs_check.py`; `tools/cli_doc_check.py`.
+
+## Implementation notes of slice WS-W2 (2026-11-27)
+
+0.7.0's Windows half, a first visit to the administrator's Windows machine, which the
+administrator made "available, but not quiet without further notice" (2026-11-27 11:56): builds
+and tests only, every time read there data and none a measurement. Begun 14:24 on main 95ff2b6a;
+every leg over ssh in a work directory of the slice's own, the repository sent as a git bundle by
+scp, each server and probe stopped by its exact pid, nothing left running; a project outside the
+user's profile in a folder of the machine's second drive, used from the machine itself. Four
+items: the release gate untimed (below, as data), the journal's ACL outside the profile (WS-MC4's
+n2), the NTFS tick (WS-MC4's m2) and WS-RJ3's Windows run.
+
+**The journal's ACL outside the profile** (J.8; WS-MC4's n2). Read 14:31 with the debug binary
+of 95ff2b6a: `manytalk mcp --project` over a copy of `examples/shapes`, an `initialize` and the
+end of its input, then every directory's and file's ACL (`Get-Acl`, the SIDs and the SDDL):
+
+| Where | main 95ff2b6a | the slice (f9ce03e5) |
+|---|---|---|
+| a project in the second drive's folder | `build/journal/` and everything in it inherited the drive root's ACL: the Administrators and `SYSTEM` full control, **every authenticated user modify, every member of `Users` read and execute**; the user's own SID in no entry | `build/journal/` protected (`D:PAI`): the user, `SYSTEM` and the Administrators, full control each, inherited by files and directories; the journal, `units/`, `store/`, `previous/` and their files inherit the three alone |
+| a project under the profile | inherited from the profile: the user, `SYSTEM`, the Administrators | the same three, explicit and protected |
+| the outside project the earlier start had made, opened by the fixed binary | — | the same: the journal rotated to `previous/1/`, an earlier start's stored file and unit manifest carry the three alone (the system carries a parent's new ACL down) |
+
+The journal of a project elsewhere was not its user's alone, as WS-K35 and WS-RJ1 meant: the
+sources of evaluations and their print strings were every local user's to read. Built:
+
+- **`mt_platform::make_owner_only_dir`** (new module `owner_only.rs`): mode 0700 on POSIX; on
+  Windows the directory's ACL protected from its parent's with the three entries a directory under
+  the profile inherits (WS-MC4's reading of the token files' directory, and the table's second
+  row), each `(OI)(CI)F`, set by `icacls <dir> /inheritance:r /grant:r *<user>:(OI)(CI)F
+  *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F`, the user's SID from `whoami /user /fo csv /nh`,
+  both from `%SystemRoot%\System32` with `CREATE_NO_WINDOW` (a console program started by a
+  process without a console would open a window). `sid_of_whoami` and `icacls_arguments` are pure
+  and tested on every system; `dacl_of` reads a DACL back in SDDL through `icacls /save`, whatever
+  the system's language (the machine's names are German), for the tests.
+- **`Journal::open`** makes `build/journal/` so at every start on Windows, before it makes
+  `units/`, `store/` and `previous/` inside it, which inherit it.
+
+Departures and decisions, each with its reason:
+
+1. *The brief's "the way WS-K35's arm sets ACLs inside the profile"*: no code sets an ACL there —
+   the profile's inheritance does, as WS-MC4 read it. The slice gives the journal's directory that
+   same ACL explicitly, so a project inside the profile and one elsewhere end alike.
+2. *Processes, not a foreign function* (ADR-007's rule, as `descriptor_limit` runs `ulimit -n`):
+   `SetNamedSecurityInfoW` and the token's calls would be new foreign functions, the
+   administrator's to approve; `icacls` and `whoami` are the system's own programs. ADR-007's note.
+3. *The top directory alone, at every start*: what it holds inherits, and the system carries the
+   change down to what an earlier start left (the table's third row), so no walk is needed; inside
+   the profile too, so that the rule does not depend on where the profile lies.
+4. *An entry added to the directory itself by hand stays* (`/inheritance:r` removes the inherited
+   ones, `/grant:r` replaces the three SIDs' own), as an extended ACL entry stays under mode 0700 on
+   macOS.
+5. *A failure leaves the session without a journal*, said on standard error (`open_for`), as a
+   POSIX `chmod` that fails does: a drive without ACLs (FAT, exFAT) or a system without `icacls`
+   keeps no journal rather than one every user reads.
+
+The owner of what the ssh session made was the Administrators group (an administrator's ssh
+logon runs elevated, and such a token's default owner is the group), inside the profile and out;
+the owner keeps the right to change the ACL, which the three entries grant anyway.
+
+Tests: `owner_only`'s unit tests (the SID read from `whoami`'s line, `icacls`' arguments, mode
+0700 on POSIX; on Windows `on_windows_a_directory_outside_the_profile_is_made_its_users_alone`: a
+scratch directory whose parent lets `Users` read and `Everyone` modify, with a directory and a
+file inside it made before, keeps neither SID anywhere, protected, and stays so when made again;
+a missing directory is an error naming it) and `journal.rs`'
+`on_windows_the_journal_outside_the_profile_is_its_users_alone` (the same parent; an earlier
+session's stored file left with both SIDs; after `Journal::open` and a snapshot the directory, the
+journal, `units/` and its manifest, `store/` and the earlier file, `previous/` carry neither, and
+the user's SID). On Windows (f9ce03e5, debug): `mt-platform` 55 passed, `manytalk`'s journal unit
+tests 19 passed. On the Mac: `mt-platform` 40, the journal's 19.
+
+**WS-RJ3 on Windows** (its "For WS-MC4's Windows visit"). WS-MC4's visit ran its legs and its
+probe there (above); WS-RJ3's review then changed the flood legs (M1: the test lets go of what the
+server closed; m3) after that run, so the legs ran again here, on 95ff2b6a's debug build in a
+clone beside the gate's, while the gate ran: `cargo test -p mt-net` 24, 12 and 8 passed;
+`tests/serve.rs`' `silent_connections_to_the_served_port_leave_its_clients_served` and
+`an_accept_that_finds_no_descriptor_keeps_the_server_serving` passed (23.0 s);
+`tests/supervisor.rs`' `silent_connections_to_the_held_port_leave_its_clients_served`,
+`silent_connections_to_the_private_port_neither_slow_nor_restart_the_server` and
+`many_connections_at_once_are_all_served` passed (21.5 s). The probe (WS-MC4's Windows copy of
+`flood_any.py`, 200 silent connections a second for 20 s, no limit, the same debug build): the held
+port of `serve --project --mcp`, 1 318 silent connections opened, none refused, 7 of 7 genuine
+requests answered, at most 1.15 s, the parent's handles flat at 157 and the child's at 88; an
+unsupervised `serve --mcp --image`, 1 320, 7 of 7, at most 0.91 s, flat at 146 — as WS-MC4 read
+them (1.04 and 0.85 s), on a machine the gate kept busy.

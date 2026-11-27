@@ -7,6 +7,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Security
+
+- **On Windows the change journal is its user's alone wherever the project lies** (ADR-035 J.8;
+  slice WS-W2; 0.6.0's known limit). A project outside the user's profile, on a second drive for
+  instance, gave `build/journal/` its drive's access, which on the administrator's Windows machine
+  let every authenticated user modify the journal and every member of `Users` read it — the
+  sources of evaluations and their print strings, secrets included. Every start of
+  `manytalk mcp --project` and `serve --project --mcp` now gives the directory the access a
+  directory under the profile inherits — the user, `SYSTEM` and the Administrators —, protected
+  from its parent's and inherited by every file in it, those an earlier start left there too.
+
 ## [0.6.0] - 2026-11-26
 
 ManyTalk 0.6 (ADR-033's stage C, the engine plan's step RZB): the frozen code region — the image's
