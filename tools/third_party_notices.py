@@ -632,7 +632,8 @@ def write(args: argparse.Namespace) -> int:
     unused = sorted(key for key in listing.supplement
                     if key not in {f"{n} {v}" for t in listing.targets.values() for n, v in t.crates})
     print(f"third_party_notices: {triple}, {listing.rustc}: {len(target.in_tree)} in-tree crate(s) and "
-          f"{len(target.crates)} crate(s) — " + ", ".join(f"{count} from {origin}" for origin, count in origins.items())
+          f"{len(target.crates)} crate(s) — " + ", ".join(f"{origins[origin]} from {origin}" for origin in
+                                                       (LIBRARY_RECORD, TOOLCHAIN_RECORD, SUPPLEMENT) if origin in origins)
           + f"; the binary's {len(linked)} crate string(s), the toolchain's {rlibs} runtime rlib(s) and cargo "
           f"tree's {packages} package(s) covered; wrote {out.name} ({len(notice.encode('utf-8'))} bytes)")
     for key in unused:
