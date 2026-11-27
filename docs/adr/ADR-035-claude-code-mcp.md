@@ -8073,3 +8073,43 @@ departure 9 is marked.
    changed `package.st` (merged into this branch at 03123ba3, not yet reviewed), so a take-over
    offers the writer's package records through it too, as its test shows.
 
+**Tests.** Rust: `sources.rs`' `the_floor_opens_at_a_take_over_and_the_compare_still_guards_the_writers_files`
+(a new writer named, the floor opened under `takingOver`, the journal started, a file the writer
+changed refused `conflict` and left, another written); `journal.rs`'
+`a_take_over_ends_a_killed_writers_session_and_restores_no_file` (a session with a closed unit
+and no `stop` kept as `previous/1`, a new session, no file restored); `takeover.rs`' two (the
+watch's period, the marker taken once the writer released it, of two readers one winning and the
+other naming it; the word applied once, the journal before the floor); `supervisor.rs`'
+`a_floor_line_reaches_the_body_read_as_the_start_line_is`. `tests/mcp.rs`:
+`a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads` — WS-MV5's
+two-process leg, whose third start would now race the take-over, reworked: the writer saves a
+method and redefines its package, the reader sees both as `diverged`; the writer killed by
+`SIGKILL` (`TerminateProcess` on Windows), the reader's `image_info` answers `readOnly` null and
+`tookOverFrom`, its first reply after the take-over names both files and `adopt_changes`, its save
+over the class's file is refused and the file left, the `package.st` taken in on the user's yes
+through `adopt_changes` (WS-K45), another save written and journaled, the killed writer's session
+in `previous/1`, not recovered; a third start reads only, naming the reader; the reader's own image
+gone with its stop — and `two_readers_race_when_the_writer_stops_and_one_takes_writing_over` (the
+writer's clean stop, exactly one reader writing, the other naming it in `image_info` and in a
+save's refusal, the new journal after the writer's session that ended with its `stop`).
+`tests/serve.rs`: `a_browser_only_reader_takes_writing_over_when_the_writer_is_killed` (a tab of a
+browser-only `serve --project` pushed `session.floor` with no writer and the writer before, its
+save written, `mcp.writer` the server's, a later `manytalk mcp` reading only and naming it). Corpus:
+`SourcesWriterTest >> testTheFloorFollowsTheHostAndWaitsForATakeOversJournal`, `ToolSessionTest >>
+testATabLearnsOfATakeOverAndItsSavesAreWrittenThen`, `McpEndpointTest >>
+testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds` (a save refused `readOnly`, still refused
+under `takingOver`, the note once after the journal records, `image_info`'s new role, the writer's
+file refused `conflict`, the save written once the file is the image's again).
+
+**Checks** (the Mac, 2026-11-27 14:3x, on the branch with WS-K45 merged; targeted, no timed runs,
+every build and test started by a script that waits while `MEASURING` or `QUIET-WANTED` exists —
+before it, from 13:16:28 to 13:17, a compile, the unit tests, two legs and two image builds of this
+slice ran inside WS-SC1's timed hold H3, whose start fell between a check and the build):
+`cargo test -p manytalk` — the unit tests 143, `tests/mcp.rs` 19, `tests/serve.rs` 43,
+`tests/supervisor.rs` 20, `tests/journal.rs` 12, `tests/project.rs` 6, `tests/cli.rs` 4 —;
+`Mcp-Server`, `Web-Tools`, `Web-Server` and `ClassDefinitionReaderTest` under the reference and
+the parallel executor on the release binary over a fresh image (415 passed each); `manytalk lint
+corpus`; clippy (`-D warnings`, all targets) and rustdoc (`-D warnings`) of `manytalk` for macOS
+and `x86_64-pc-windows-msvc`; rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py`,
+`tools/plugin_check.py` (all ten checks), `web/embed.py --check`.
+
