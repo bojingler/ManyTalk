@@ -5213,7 +5213,9 @@ Linux machine's at 0.962 to 1.038; part (B)'s C.1 row put the candidate's `Plain
 default `on` at 1.12 to 1.14 of 0.5.0's time and its interpreter rows' `Plain` loop (the stack
 band's) at 1.158 to 1.208. **A cost of the region's setting on the mutator's path, about 14 %, on
 the release machine**: named, not looked into (D75); the integrator's and the administrator's to
-weigh. Every other row within 1 + σ (the suites' wall time 0.988 to 0.997 of `off`'s, the
+weigh. At the merge (2026-11-27) the administrator's decision D152 records it as a known limit of
+0.6.0 (`CHANGELOG.md`'s `[0.6.0]`, found after the release) and asks for one bounded look at its
+cause. Every other row within 1 + σ (the suites' wall time 0.988 to 0.997 of `off`'s, the
 interpreter's other loops 0.962 to 1.026, its garbage loop 0.864 to 0.886, the scaling 0.924 to
 1.039) but WS-Z5r's one row above, the garbage loop's pauses, which reads at 1 + σ (ρ₀ 2.000 at σ
 1.000), not above it.
