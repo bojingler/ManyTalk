@@ -4863,6 +4863,52 @@ And in the image.'' }'.
 ]
 
 { #category : #tests }
+ToolSessionTest >> testPackageStsOfOneLoadAreTakenInWhateverTheirOrder [
+	"The review of slice WS-K45 (1): two package.st files taken in by one code.loadFromDisk whose requirements turn round — on disk A requires B and B no longer requires A, where the image has B requiring A — are both taken in: A's, first in path order, meets a cycle with the registry of its moment and is tried again once B's is in. And a package.st with a class file of its package in one load: both taken in, the record and the class's header."
+	| files session a b klass var header var listed var loaded |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	a := (self freshName: 'K45PairA') asString.
+	b := (self freshName: 'K45PairB') asString.
+	klass := (self freshName: 'K45PairClass') asString.
+	[ self ask: session op: 'code.definePackage' args: (self args: { 'name'. a. 'requires'. #('Kernel-Objects'). 'comment'. 'A of the pair.' }).
+	self ask: session op: 'code.definePackage' args: (self args: { 'name'. b. 'requires'. { 'Kernel-Objects'. a }. 'comment'. 'B of the pair.' }).
+	header := self header: klass keys: ', #superclass : #IdentityObject, #category : ''', b, ''''.
+	self define: header in: b through: session.
+	files takeBases.
+	files at: '/sources/', a, '/package.st' put: '"A of the pair, now requiring B."
+Package { #name : #''', a, ''', #requires : [ #''Kernel-Objects'', #''', b, ''' ] }'.
+	files at: '/sources/', b, '/package.st' put: '"B of the pair, requiring A no more."
+Package { #name : #''', b, ''', #requires : [ #''Kernel-Objects'' ] }'.
+	listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+	self assert: 2 equals: listed size.
+	self assert: a, '/package.st' equals: ((listed at: 1) at: 'path').
+	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) asArray; yourself)) at: 'result'.
+	self assert: #() equals: (loaded at: 'refused').
+	self assert: #('adopted' 'adopted') equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: { #'Kernel-Objects'. b asSymbol } equals: (PackageManager packageNamed: a asSymbol) requires asArray.
+	self assert: #(#'Kernel-Objects') equals: (PackageManager packageNamed: b asSymbol) requires asArray.
+	"A package.st and a class file of its package in one load."
+	files takeBases.
+	files at: '/sources/', b, '/package.st' put: '"B, edited beside its class."
+Package { #name : #''', b, ''', #requires : [ #''Kernel-Objects'' ] }'.
+	files at: '/sources/', b, '/', klass, '.class.st' put: (self replace: 'Defined by ToolSessionTest.' with: 'Edited on disk beside its package.' in: (files textAt: '/sources/', b, '/', klass, '.class.st')).
+	listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+	self assert: 2 equals: listed size.
+	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) asArray; yourself)) at: 'result'.
+	self assert: #() equals: (loaded at: 'refused').
+	self assert: #('adopted' 'adopted') equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: 'B, edited beside its class.' equals: (PackageManager packageNamed: b asSymbol) comment.
+	self assert: 'Edited on disk beside its package.' equals: (Behavior commentOf: (Smalltalk at: klass asSymbol)) ]
+		ensure: [
+			PackageManager apply: (ClassRemoval className: klass) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: a asSymbol) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: b asSymbol) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: a asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #tests }
 ToolSessionTest >> testAReadOnlyProcessRefusesEveryCodeChangeAndSaysSo [
 	"ADR-035 K6 (b) (slice WS-MV5): where another process writes the project, every code change is refused readOnly before any effect, naming that process, and session.attached says it."
 	| files session error |

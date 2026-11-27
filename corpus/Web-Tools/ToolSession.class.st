@@ -5477,6 +5477,7 @@ ToolSession >> loadFromDisk: args id: id [
 			text isNil
 				ifTrue: [ ((target at: 2) == #method and: [ (target at: 7) notNil ]) ifTrue: [ saved add: (self methodKeyOf: target) ] ]
 				ifFalse: [ refused add: (Dictionary new at: 'path' put: (pair at: 1); at: 'target' put: (target at: 1); at: 'text' put: text; yourself) ] ] ].
+	self retryPackagesIn: (self orderedForLoad: toApply) refused: refused.
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	remaining := OrderedCollection new.
@@ -5499,6 +5500,28 @@ ToolSession >> loadFromDisk: args id: id [
 		at: 'written' put: written asArray;
 		at: 'warnings' put: warnings asArray;
 		yourself)
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> retryPackagesIn: somePairs refused: someRefusals [
+	"The review of slice WS-K45 (1): the package.st files of one load are taken in one by one, each redefinition checked against the registry of its moment, so that two files whose requirements turn round — A no longer requiring B, B now requiring A — find a cycle the files do not have when A's comes first. A refused package's record is therefore tried again once the others were taken in, round after round while a round takes one in; what is still refused stays in someRefusals with its last sentence. A record the manager refused for another reason — an unknown requirement — is refused again, nothing changed."
+	| var pending var progress |
+	pending := somePairs select: [ :pair | ((pair at: 2) at: 2) == #package and: [ someRefusals anySatisfy: [ :each | (each at: 'path') = (pair at: 1) and: [ (each at: 'target') = ((pair at: 2) at: 1) ] ] ] ].
+	progress := true.
+	[ progress and: [ pending notEmpty ] ] whileTrue: [ | still |
+		progress := false.
+		still := OrderedCollection new.
+		pending do: [ :pair | | text entry |
+			text := self writing: 'disk' during: [ self adoptTarget: (pair at: 2) path: (pair at: 1) ].
+			entry := someRefusals detect: [ :each | (each at: 'path') = (pair at: 1) and: [ (each at: 'target') = ((pair at: 2) at: 1) ] ].
+			text isNil
+				ifTrue: [
+					someRefusals remove: entry.
+					progress := true ]
+				ifFalse: [
+					entry at: 'text' put: text.
+					still add: pair ] ].
+		pending := still ]
 ]
 
 { #category : #'operations - disk' }

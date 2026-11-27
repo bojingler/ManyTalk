@@ -7935,12 +7935,14 @@ over the file, `SourcesWriter >> syncTarget:`, as before).
 6. *The policies and `#globals` are the build's*: a redefinition keeps the record's policies
    (WS-K42), and the image holds no `#globals` in a record, so a `package.st` changing them is not
    taken in rather than half taken in.
-7. *A `package.st` is compared at every poll that finds it differing* (`SourcesWriter >>
-   pollPaths:`), found by the slice's first run: WS-MV5's review keyed a file's comparison by its
-   hash, its base's and the code-modification epoch, and a package's record changes advance no
-   epoch, so the cached targets outlived the record's redefinition — the adoption found its target
-   still remaining, and a record changed in the image stayed `disk` rather than `both`. The file is
-   small; a class or extension file keeps the key.
+7. *A `package.st`'s comparison is keyed on its package's record*, found by the slice's first
+   run: WS-MV5's review keyed a file's comparison by its hash, its base's and the
+   code-modification epoch, and a package's record changes advance no epoch, so the cached targets
+   outlived the record's redefinition — the adoption found its target still remaining, and a record
+   changed in the image stayed `disk` rather than `both`. The slice first compared a `package.st`
+   at every poll; since the review (2, below) its key is the record's state
+   (`SourcesWriter >> comparisonKeyOf:epoch:`, `PackageManager stateTextOf:`); a class or extension
+   file keeps the epoch.
 
 **Tests.** `ClassDefinitionReaderTest >> testReadsAPackageStAsTheRustReaderDoes` (tonel.rs's
 `reads_extensions_and_packages` and the policy tests' reads, package_header's twelve refusals with
@@ -7979,6 +7981,54 @@ executor (521 each, 0 failed); `manytalk lint corpus`; `web/embed.py --check`;
 throw-away servers (`--port 0`), each stopped by its stop line; `cargo test -p manytalk --test
 mcp` (18); `tools/plugin_check.py` (10 of 10, its generated files written); `tools/docs_check.py`.
 No Rust changed.
+
+### After the review (2026-11-27 14:36)
+
+The independent review found the slice mergeable and asked for three fixes, two nits and one bug
+older than the slice; all six are made.
+
+1. *Two `package.st` files of one load whose requirements turn round* — on disk A requires B and B
+   no longer requires A, where the image has B requiring A — were taken in in path order, A's
+   meeting the registry of its moment and refused as a cycle the files do not have. A refused
+   package's record is now tried again once the rest of the load is in, round after round while a
+   round takes one in (`ToolSession >> retryPackagesIn:refused:`); a refusal of another kind is met
+   again, nothing changed. `ToolSessionTest >>
+   testPackageStsOfOneLoadAreTakenInWhateverTheirOrder` (the turned pair, then a `package.st` and a
+   class file of its package in one load).
+2. *A differing `package.st` was compared at every poll* (reading 7's first form), and the host
+   hands over at most 16 files' texts a poll in path order: enough differing `package.st` files
+   would have starved every later file for good. Its comparison is now kept as a class file's is,
+   keyed on its package's record (`SourcesWriter >> comparisonKeyOf:epoch:`), so that it is compared
+   again once the record changed and not otherwise. `SourcesWriterTest >>
+   testADifferingPackageStStarvesNoLaterFile` (one text a poll: the class file after the
+   `package.st` compared at the second poll, the `package.st` again once its record changed).
+3. *A stale save of a removed package* closed the pane and dropped the typed text. It now keeps it,
+   as a class pane does: the compare view shows theirs absent; Keep mine defines the package anew
+   (New package…'s `code.definePackage`), Take theirs closes the pane, Merge makes the pane New
+   package…'s with yours in it.
+4. *Another writer's change of the package the form shows* (nit) left a clean form unread and a
+   changed one unmarked: a clean form is read again (`code.package`) and says who changed it, a
+   changed one opens the compare view, a removal closes a clean form (`#afterPackageChange`), as a
+   class pane's notices do.
+5. *A changed form left* (nit) — another item chosen, the page reloaded — lost its text: the text is
+   kept for the tab at each keystroke (`manytalk.browser.unsavedPackage`) and back over the base it
+   was typed on at the next Edit package… of the package, Save comparing it if the record changed
+   since; leaving the pane says so.
+6. *A file back at its base on its own* — a hand edit undone, a checkout back — published nothing
+   since WS-MV5, so the page's bar of files changed on disk kept naming it, and Load from disk…'s
+   "Nothing differs" left the bar shown. The poll now publishes each target it had announced once
+   more, its disk version the base's (`SourcesWriter >> forgetReturned:`: a page reads its bar
+   again; a workspace told of the change hears it went), and the dialog's "Nothing differs" reads
+   the bar again. A file taken in is forgotten without a record, as before. `SourcesWriterTest >>
+   testAFileBackAtItsBaseIsAnnouncedAsGone`; the `--disk` leg's put-back checks the bar hidden
+   beside `code.diskChanges`.
+
+Checks of the fixes (the Mac, 2026-11-27 15:39; no timed runs, each started only while no `MEASURING` or
+`QUIET-WANTED` was held): the same packages under the reference and the parallel executor (524
+each, 0 failed); `manytalk lint corpus`; `web/embed.py --check`;
+`tools/tests/test_browser_check.py` (105); the browser legs `--edit`, `--menus` and `--disk` on
+throw-away servers, each stopped by its stop line; `tools/plugin_check.py` (10 of 10);
+`tools/docs_check.py`.
 
 ## Implementation notes of slice WS-MV10 (2026-11-27)
 
@@ -8123,4 +8173,3 @@ POSIX-only legs are not built there), the killed-writer leg with the writer ende
 leg among them. WS-K35's arm needed no change: a read-only process's try opens `mcp.held` and fails
 its lock while the writer lives, and takes it once the writer is gone, the release's lag after a
 kill covered by the next try.
-

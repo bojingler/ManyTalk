@@ -249,7 +249,11 @@ is refused `stale` and opens the compare view, as a class pane's stale save does
 **Take theirs** (with **Put mine back**) and **Merge** over the record's text, its requirements and
 its comment —; a requirement the registry does not hold and one that would make a cycle are refused
 with the manager's own text, nothing changed; a `package.st` changed on disk refuses it `conflict`
-until **Load from disk…** takes the file in. The entry is disabled for `(unpackaged)` and, under
+until **Load from disk…** takes the file in. A package removed since is compared as absent — Keep
+mine defines it anew —; another writer's change of the record reloads an unmodified pane and
+compares one with unsaved text; and unsaved text is kept for the tab, back at the next Edit
+package… of the package (the review of slice WS-K45).
+The entry is disabled for `(unpackaged)` and, under
 `--project`, for a package of the kernel (its record is the release's, ADR-035 B.5), the reason in
 the entry's title. **Remove package…** and **Remove class…**
 in the packages' and the classes' menus (**Remove…** in their tool
@@ -2599,7 +2603,12 @@ never overwritten, and the writer's warning says so and how to go on.
   and removal are refused `conflict` like any write of a file changed on disk, and a class file in a
   directory new on disk is refused (no such package); a class file removed with its directory is
   taken in as the class's removal, the package staying. A restart from the files — **Reconnect**, or
-  the server started again — builds the image from what is on disk.
+  the server started again — builds the image from what is on disk. Several `package.st` files of
+  one load are taken in whatever their order: a record refused is tried again after the others.
+- **A file back at its base** on its own (a hand edit undone; since the review of slice WS-K45, a
+  bug since WS-MV5) is listed no more, and each of its targets announced is published once more,
+  its disk version the base's, so that the bar goes and a workspace told of the change hears it
+  went.
 - **The page.** A bar above the browser's status line names the files changed on disk and their
   targets, read again whenever a change of the writer `disk` arrives; **Load from disk…** opens a
   dialog with each target's difference from the image's version to the disk's, a target changed in
