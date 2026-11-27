@@ -30,6 +30,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   (`ClassDefinitionReader readPackage:`, the mirror of `mt_syntax::tonel`'s reader), so that a
   difference of formatting alone is no change. A package added or removed on disk, and a change of
   a package's policies or `#globals`, are still taken in by a restart from the files alone.
+- **The browser's bar of files changed on disk clears when a file is back at its base** (the review
+  of slice WS-K45; since WS-MV5 it kept naming the file): the poll announces the return, and Load
+  from disk…'s "Nothing differs" reads the bar again.
 
 ## [0.6.0] - 2026-11-26
 
