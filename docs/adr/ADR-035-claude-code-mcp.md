@@ -8340,6 +8340,48 @@ user's profile in a folder of the machine's second drive, used from the machine 
 items: the release gate untimed (below, as data), the journal's ACL outside the profile (WS-MC4's
 n2), the NTFS tick (WS-MC4's m2) and WS-RJ3's Windows run.
 
+**The release gate on main 95ff2b6a** (`scripts/release-gate.sh --seeds 1000` without
+`--with-benches`, as WS-FCH ran it; a fresh clone in the slice's work directory from a full
+bundle sent by scp; started detached through WMI 14:26:29 under a limit of six hours, ended
+17:29:12, 3 h 03 min, exit 1; 63 workers and 47 test threads, rustc 1.99.1 (58cf8f9c3
+2026-10-13); the machine "not quiet" — other slices' tests and this slice's own at low load beside
+it —, so its times are data, not measurements):
+
+- *Passed*: step 0 (five builds, 46 s each side by side; the image); the version (8); the statement
+  in its six legs and the matrix (3); the baseline present (5, `baseline_check` without
+  `--with-benches`); the fixpoint (2: 9 107 methods, 10 255 blocks, 0 differences); the quickstart
+  on a fresh clone (6, 310 s; the test lines 125.9 and 131.8 s of 300 for 2 111 tests, nothing
+  downloaded); the browser checks (4, 16 of 16 legs, 187 s); the stage-6, stage-7 and stage-8 gates'
+  runs and judges side by side (1, 1b, 1c: 8 448, 8 706 and 9 380 s; the soak's 1 053 tests over
+  seeds 1..1000 at 63 workers, 923, 971 and 1 006 passed, none failed; the fault-injection soaks;
+  the differential checks, 400 workload runs none disagreeing with the oracle; the trace check over
+  381 690 events; every stage's rows passing, 300 at stage 8); all 47 of step 1d's parts at 1, 4, 8,
+  63 and 127 copy threads — the heap's tests (276 passed), the suite under both executors at each
+  count (2 111 tests, 1 981 passed, 130 skipped), GC stress copying and compacting, every aligned
+  comparison with the oracle (1 176 collections, every count equal to it), every determinism leg
+  including the fixed heap at 20M and both Level 0 forms, the verifying binary's four runs and the
+  oversubscription soak (1 053 tests over seeds 1..100, 1 775 s) —; and the archive (9, 11 s, its
+  smoke test): `manytalk-0.6.0-windows-x86_64.zip` of 95ff2b6a (main's version is still 0.6.0), 13
+  842 466 bytes, SHA-256 `a84371e388a164fc2187c6abcc9f8d8b773e71a5f734327984e66b32382b344c` (local,
+  not published). 0.6.0's Windows failures are all gone: the quickstart's limits, the aligned
+  comparisons, the fixed heap, the notifier test's budget and the plugin check's scratch.
+- *Failed*: step 7 (`scripts/check.sh`, 973 s) alone. Its four lanes passed — every test binary
+  side by side (738 s), every clippy and rustdoc, the Python checks, `lint corpus`, the plugin check
+  and `Conformance-LevelZero`'s two legs —, and of the binaries that time themselves, each run alone
+  afterwards, one test failed: `mt-sched`'s
+  `scheduler::tests::timer_thread::the_timer_thread_ends_and_is_joined_with_its_scheduler`
+  (Windows alone), at the 60 000 ms case, "the drop ended the thread, joined it and closed its
+  timer" (scheduler.rs:6095), so the quiet tail did not run. *Cause, read from the code* (not
+  reproduced: the machine became the administrator's quiet one at the gate's end, D158): the test
+  drops the scheduler once the timer thread has begun one wait, and asserts at once that the
+  timer is gone; but the first deadline's registration signals the timer, so a thread whose first
+  wait began before the signal arrived returns from it at once and goes round again, upgrading its
+  weak reference to the scheduler. A drop then is not the last: the scheduler is dropped on the
+  timer thread a moment later, which by design does not join itself, and the thread still holds the
+  timer until it returns. A race in the test, not in the drop; its fix — the assertion waiting a
+  bounded time for the timer to go — is `mt-sched`'s, not this slice's. WS-FCH's gate on
+  e4f05b34 never reached that phase (its lanes P and I had failed).
+
 **The journal's ACL outside the profile** (J.8; WS-MC4's n2). Read 14:31 with the debug binary
 of 95ff2b6a: `manytalk mcp --project` over a copy of `examples/shapes`, an `initialize` and the
 end of its input, then every directory's and file's ACL (`Get-Acl`, the SIDs and the SDDL):
