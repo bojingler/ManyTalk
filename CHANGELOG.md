@@ -7,6 +7,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- A package's listing costs what its live classes cost, however many retired versions a session
+  left there (ADR-021 C.5's amendment; slice WS-K46). `code.classes` — the browser's classes pane,
+  MCP's `list_classes` — walked every linked class of the image and asked `PackageManager` the
+  version of every class of a name redefined, so that WS-SL1 timed it at 39 ms for Web-Tools and
+  at 120 ms once 32 retired versions were linked there. `PackageManager` now keeps the retired
+  versions apart, by package, each as a row read once (the retired index, built by
+  one walk a session and kept in place at every change it applies), and the listing reads the live
+  classes and copies those rows; `code.packages` counts from it and `code.findClass` walks the
+  global table. The answers are unchanged: a retired version is listed with its mark, version and
+  `identityHash`, stays linked and keeps the methods bound to it findable.
+- The class-side override table's short check (WS-K44b) also checks the source written, the
+  journal's record and a new version of every row (the fx review's m2; slice WS-K46).
+
+### Fixed
+
+- A record of a package kind (`#packageDefined`, `#packageChanged`, `#packageRemoved`) is taken
+  only from `PackageManager`'s own turn: `SystemChangeNotifier notify:` refuses one any other
+  process notifies with `InvalidArgument`, so that the notifier's registry names the packages the
+  manager holds and a forged record adds no name (slice WS-K46; WS-SL1c's finding, where a test's
+  forged record a seed made a soak slower seed by seed). An extension category's package is found
+  by a lookup of its candidates — the text after the star, then each prefix of it before a hyphen,
+  longest first —, not by a walk over every name the registry knows.
+
 ## [0.6.0] - 2026-11-26
 
 ManyTalk 0.6 (ADR-033's stage C, the engine plan's step RZB): the frozen code region — the image's

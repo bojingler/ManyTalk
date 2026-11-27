@@ -8775,9 +8775,10 @@ What changes is how a listing finds them. Since slice WS-K46 `PackageManager` ke
 besides, by package, in a **retired index**: each retired version — a version a new one replaced,
 a removed class, a class declared at run time and never bound — as a row read once
 (`{ class. name. superclass. kind. category. version. identityHash }`): when the manager retires
-the class, or, for one the walk below found, at its package's first listing after the walk. `code.classes`
-(the browser's classes pane, MCP's `list_classes`) reads a package's live classes from the global
-table and its retired versions' entries from their rows (`PackageManager classesOfPackage:`), and
+the class, or, for one the walk below found, at its package's first listing after the walk.
+`code.classes` (the browser's classes pane, MCP's `list_classes`) reads a package's live classes
+from the global table and its retired versions' entries from their rows (`PackageManager
+classesOfPackage:`), and
 `code.packages` counts both without visiting a retired version (`packageCensus`); `code.findClass`
 walks the global table. A listing so costs what the package's live classes cost and the copy of
 its retired rows, never a walk of every linked class or a request a class: WS-SL1 had timed
