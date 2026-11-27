@@ -8111,5 +8111,16 @@ slice ran inside WS-SC1's timed hold H3, whose start fell between a check and th
 the parallel executor on the release binary over a fresh image (415 passed each); `manytalk lint
 corpus`; clippy (`-D warnings`, all targets) and rustdoc (`-D warnings`) of `manytalk` for macOS
 and `x86_64-pc-windows-msvc`; rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py`,
-`tools/plugin_check.py` (all ten checks), `web/embed.py --check`.
+`tools/plugin_check.py` (all ten checks), `web/embed.py --check`; the browser legs default and
+`--disk` (the page loads with the new banner's code, no console problem).
+
+**The administrator's Windows machine** (2026-11-27 14:36 to 14:38, the branch at d838243a, whose
+later commits change comments alone; a debug build in a work directory of the slice's own, data,
+no timed run): `cargo test -p manytalk --bins` 143 passed — the lock's two Windows tests and
+`takeover.rs`' race over `LockFileEx` on `mcp.held` among them —; `--test mcp` 14 passed (its
+POSIX-only legs are not built there), the killed-writer leg with the writer ended by
+`TerminateProcess` and the race leg among them; `--test serve` 38 passed, the browser-only reader's
+leg among them. WS-K35's arm needed no change: a read-only process's try opens `mcp.held` and fails
+its lock while the writer lives, and takes it once the writer is gone, the release's lag after a
+kill covered by the next try.
 
