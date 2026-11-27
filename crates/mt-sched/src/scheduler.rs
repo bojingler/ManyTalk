@@ -5990,15 +5990,25 @@ mod tests {
         /// Spawns a process, picks it and parks it on a sleep of `millis` (`deadline_in`, the
         /// sleep primitive's deadline).
         fn sleeper(sched: &Scheduler, millis: u64) -> Pid {
+            let (pid, parked) = sleeping(sched, millis);
+            assert_eq!(parked, Parked::Waiting);
+            pid
+        }
+
+        /// `sleeper` with the park's answer: a deadline that passes before the park has ended —
+        /// a short one, this thread held up — meets the process still running, and the park
+        /// answers the thread's wake (`WokenMeanwhile`, the process queued at once; WS-K49).
+        fn sleeping(sched: &Scheduler, millis: u64) -> (Pid, Parked) {
             let pid = spawn_n(sched, 1, 1)[0];
             assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+            (pid, park_sleep(sched, pid, millis))
+        }
+
+        /// Parks `pid`, picked, on a sleep of `millis`.
+        fn park_sleep(sched: &Scheduler, pid: Pid, millis: u64) -> Parked {
             let p = sched.take(pid).unwrap();
             let deadline = sched.deadline_in(millis);
-            assert_eq!(
-                sched.park(pid, p, WaitReason::Sleep(deadline)),
-                Parked::Waiting
-            );
-            pid
+            sched.park(pid, p, WaitReason::Sleep(deadline))
         }
 
         /// Waits, as the reference executor does when idle, until a process is queued; panics
@@ -6016,6 +6026,27 @@ mod tests {
             while !done() {
                 assert!(started.elapsed() < limit, "{what}: not in {limit:?}");
                 std::thread::yield_now();
+            }
+        }
+
+        /// `sched` out of its `Arc` once this thread holds its last reference, at most `limit`:
+        /// `Arc::try_unwrap` leaves nothing for the timer thread's `Weak` to upgrade in the same
+        /// step, so the drop runs here. The thread holds the scheduler for a moment in each round
+        /// (`run`'s upgrade), and a drop of the last `Arc` there runs on the thread (WS-K49).
+        fn the_last_reference(mut sched: Arc<Scheduler>, limit: Duration) -> Scheduler {
+            let started = Instant::now();
+            loop {
+                match Arc::try_unwrap(sched) {
+                    Ok(alone) => return alone,
+                    Err(shared) => {
+                        assert!(
+                            started.elapsed() < limit,
+                            "the timer thread held the scheduler for {limit:?}"
+                        );
+                        sched = shared;
+                        std::thread::yield_now();
+                    }
+                }
             }
         }
 
@@ -6070,10 +6101,19 @@ mod tests {
 
         #[test]
         fn the_timer_thread_ends_and_is_joined_with_its_scheduler() {
-            // While it waits for a deadline far off, and while it waits for a signal alone.
+            // While it waits for a deadline far off, and while it waits for a signal alone (a park
+            // held up past 1 ms meets the thread's wake: `sleeping`). The registration's signal
+            // ends the thread's first wait at once (the event remembers it), so once a wait is
+            // counted the thread may be going round again, the scheduler in hand: a plain `drop`
+            // of the `Arc` here could leave the last reference to the thread, whose own drop the
+            // next test pins (WS-K49; the release gate of 2026-11-27).
             for millis in [60_000u64, 1] {
                 let sched = shared_monotonic();
-                let pid = sleeper(&sched, millis);
+                let (pid, parked) = sleeping(&sched, millis);
+                assert!(
+                    parked == Parked::Waiting || (millis == 1 && parked == Parked::WokenMeanwhile),
+                    "{parked:?} ({millis} ms)"
+                );
                 let timer = sched
                     .timer_thread
                     .timer()
@@ -6091,7 +6131,7 @@ mod tests {
                     });
                 }
                 let dropped = Instant::now();
-                drop(sched);
+                drop(the_last_reference(sched, Duration::from_secs(10)));
                 assert!(
                     timer.upgrade().is_none(),
                     "the drop ended the thread, joined it and closed its timer ({millis} ms)"
@@ -6105,6 +6145,53 @@ mod tests {
             let virtual_clock = reference(1).shared();
             sleeper(&virtual_clock, 1);
             assert!(virtual_clock.timer_thread.timer().is_none(), "virtual");
+        }
+
+        #[test]
+        fn a_scheduler_dropped_on_its_timer_thread_ends_it_and_closes_the_timer() {
+            // The module's "The end": when the thread's round held the last reference, the drop
+            // runs on the thread, which does not join itself, and the thread ends at its next look
+            // — the drop's signal ends its wait —, its timer closed (WS-K49). The round is held
+            // inside its wake, the scheduler in hand, as in the handover test below.
+            let sched = shared_monotonic();
+            let pid = spawn_n(&sched, 1, 1)[0];
+            let slot = sched.slot(pid).unwrap();
+            let started = Instant::now();
+            let held = loop {
+                assert!(
+                    started.elapsed() < Duration::from_secs(10),
+                    "no wake held in 10 s"
+                );
+                assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+                if park_sleep(&sched, pid, 20) == Parked::Waiting {
+                    let held = lock(&slot.process);
+                    if slot.state() == SlotState::Waiting {
+                        break held;
+                    }
+                }
+                // This thread held up past the deadline before the park ended or before the lock
+                // was taken (`sleeping`): the process is queued again, for another try.
+                until_runnable(&sched, Duration::from_secs(10));
+            };
+            let timer = sched
+                .timer_thread
+                .timer()
+                .expect("the first deadline started the thread");
+            until(Duration::from_secs(10), "the thread's wake", || {
+                slot.state() == SlotState::Runnable
+            });
+            assert_eq!(
+                Arc::strong_count(&sched),
+                2,
+                "the round holds the scheduler"
+            );
+            drop(sched);
+            drop(held);
+            until(
+                Duration::from_secs(10),
+                "the thread's own drop ended it and closed its timer",
+                || timer.upgrade().is_none(),
+            );
         }
 
         #[test]
