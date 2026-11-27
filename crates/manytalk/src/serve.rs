@@ -1676,10 +1676,12 @@ fn take_floor(
                 *floor_watch = None;
                 Some(None)
             }
-            Some(crate::takeover::FloorChange::Writer(words)) => {
-                errln!(
-                    "manytalk serve: {words} writes this project now; this process still serves it read-only"
-                );
+            Some(crate::takeover::FloorChange::Writer(words, changed)) => {
+                if changed {
+                    errln!(
+                        "manytalk serve: {words} writes this project now; this process still serves it read-only"
+                    );
+                }
                 Some(Some(words))
             }
         },
@@ -1702,10 +1704,16 @@ fn take_floor(
             }
         );
     }
+    // Under `--mcp` the journal opens as the take-over's; a browser-only server keeps none, as at
+    // its start, but sets aside the session a killed writer left (the review's 2), so that no
+    // later start recovers it over what this process took in and built on.
     let mcp = args.mcp;
     crate::takeover::apply(word, sources, &session.settings, || {
-        mcp.then(|| crate::journal::open_taking_over(project, "serve"))
-            .flatten()
+        if mcp {
+            crate::journal::open_taking_over(project, "serve")
+        } else {
+            (None, crate::journal::set_aside_for(project, "serve"))
+        }
     });
 }
 

@@ -2986,7 +2986,7 @@ McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsers
 
 { #category : #tests }
 McpEndpointTest >> testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds [
-	"ADR-035 K.7 (slice WS-MV10): an endpoint whose process serves the project read-only refuses a save readOnly and names the writer in image_info; when the host says this process took writing over but its change journal waits for the image (takingOver), a save is still refused; once it records, the next reply says once that this process writes now — the writer before, the file it changed that this image has not taken in, adopt_changes —, image_info answers the new role, a save of that file's class is refused conflict and the file left as it is, and once the file is the image's again the save is written."
+	"ADR-035 K.7 (slice WS-MV10): an endpoint whose process serves the project read-only refuses a save readOnly and names the writer in image_info; when the host says this process took writing over but its change journal waits for the image (takingOver), a save is still refused; once it records, the next reply says once that this process writes now — the writer before, the file it changed that this image has not taken in, adopt_changes, the writer's session set aside unrecovered —, image_info answers the new role, a save of that file's class is refused conflict and the file left as it is, and once the file is the image's again the save is written."
 	| files path |
 	files := RecordingFiles new.
 	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
@@ -3006,7 +3006,8 @@ McpEndpointTest >> testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds [
 	self assert: 'readOnly' equals: (self tagOf: refused).
 	info := self structured: (self call: 'image_info' arguments: Dictionary new).
 	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (info at: 'readOnly' ifAbsent: [ nil ]).
-	"The writer ended and this process took writing over; its change journal waits for the image: still refused."
+	"The writer ended without its stop and this process took writing over, the writer's session set aside; its change journal waits for the image: still refused."
+	files setAside: 'build/journal/previous/1'.
 	files takeOver: true.
 	refused := self save: 'mcpTakeOver ^ #mine' in: w base: base.
 	self assert: 'readOnly' equals: (self tagOf: refused).
@@ -3021,6 +3022,9 @@ McpEndpointTest >> testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds [
 	self assert: #('Mcp-Server/McpEndpointFixture.class.st') equals: (floor at: 'diverged') asArray.
 	self assert: ((self text: reply) includesSubstring: 'This process writes the project now').
 	self assert: ((self text: reply) includesSubstring: 'adopt_changes').
+	self assert: 'build/journal/previous/1' equals: (floor at: 'setAside').
+	self assert: ((self text: reply) includesSubstring: 'was not recovered').
+	self assert: ((self text: reply) includesSubstring: 'build/journal/previous/1').
 	self deny: ((self structured: (self call: 'list_packages' arguments: Dictionary new)) includesKey: 'floor').
 	info := self structured: (self call: 'image_info' arguments: Dictionary new).
 	self assert: nil equals: (info at: 'readOnly' ifAbsent: [ nil ]).

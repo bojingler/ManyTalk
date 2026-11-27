@@ -5368,15 +5368,23 @@ ToolSession >> pollDiskIfDue [
 
 { #category : #'disk changes' }
 ToolSession >> pushFloorIfChanged [
-	"K.7's take-over as a tab learns it (ADR-035 K.7; slice WS-MV10), after each of its pump's polls: the sources writer's floor — read after the poll it was just sent, so as the poll left it —, and when it differs from what this tab was told last (session.attached, or the last push), the push session.floor { readOnly, before }: readOnly null when this process writes now — the writer before ended and this process took writing over, so the page's banner of read-only goes and its saves are written —, else the process that writes now; before what the tab was told. Answers whether it pushed."
-	| word |
+	"K.7's take-over as a tab learns it (ADR-035 K.7; slice WS-MV10), after each of its pump's polls: the sources writer's floor — read after the poll it was just sent, so as the poll left it —, and when its writer differs from what this tab was told last (session.attached, or the last push), the push session.floor { readOnly, before, setAside }: readOnly null when this process writes now — the writer before ended and this process took writing over, so the page's banner of read-only goes and its saves are written —, else the process that writes now; before what the tab was told; since the slice's review setAside, where the take-over set aside a session the writer before left without its stop, and no push for a writer that only describes itself anew (SourcesWriter class >> holderOf:). Answers whether it pushed."
+	| word aside floorNow |
 	(sourcesWriter isNil or: [ connection isNil ]) ifTrue: [ ^ false ].
 	word := self readOnlyWord.
 	(word isNil or: [ word isKindOf: String ]) ifFalse: [ ^ false ].
 	word = floorWord ifTrue: [ ^ false ].
+	(word notNil and: [ floorWord notNil and: [ (SourcesWriter holderOf: word) = (SourcesWriter holderOf: floorWord) ] ]) ifTrue: [
+		floorWord := word.
+		^ false ].
+	floorNow := word isNil
+		ifTrue: [ [ self askSourcesWriter: #hostFloor with: #() ] on: Error do: [ :error | error return: nil ] ]
+		ifFalse: [ nil ].
+	aside := ((floorNow isKindOf: Array) and: [ floorNow size >= 3 ]) ifTrue: [ floorNow at: 3 ] ifFalse: [ nil ].
 	self pushEvent: 'session.floor' data: (Dictionary new
 		at: 'readOnly' put: word;
 		at: 'before' put: floorWord;
+		at: 'setAside' put: aside;
 		yourself).
 	floorWord := word.
 	^ true

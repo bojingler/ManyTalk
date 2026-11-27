@@ -478,7 +478,14 @@ pub struct Opened {
     pub journal: Arc<Journal>,
     /// One sentence per thing worth telling: a session rotated, a recovery, a journal unreadable.
     pub notes: Vec<String>,
+    /// A take-over (slice WS-MV10) set aside a session the writer before left without its `stop`,
+    /// as `previous/1` ([`SET_ASIDE`]).
+    pub set_aside: bool,
 }
+
+/// Where a take-over sets aside the session a killed writer left (slice WS-MV10; the review's 3):
+/// the newest kept session, relative to the project's directory — a later start shifts it on.
+pub const SET_ASIDE: &str = "build/journal/previous/1";
 
 impl Journal {
     /// Opens the journal of the project whose build directory is `build` and whose sources root
@@ -530,6 +537,7 @@ impl Journal {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
         };
+        let mut set_aside = false;
         let continued = match &existing {
             None => None,
             Some(bytes) => {
@@ -543,10 +551,11 @@ impl Journal {
                     && !reading.ended_cleanly()
                     && !reading.closed_units().is_empty();
                 if ended_by_take_over {
-                    notes.push(
-                        "the session of the writer before ended without its stop (it was killed or crashed); this process took writing over with an image of its own, which that session's recovery would not fit, so the session is not recovered: it is kept as the previous one (ADR-035 K.7)".to_string(),
-                    );
+                    notes.push(format!(
+                        "{TAKEN_OVER_NOTE}: it is kept as the previous one, {SET_ASIDE} (ADR-035 K.7)"
+                    ));
                 }
+                set_aside = ended_by_take_over;
                 if ended_by_take_over
                     || reading.ended_cleanly()
                     || reading.closed_units().is_empty()
@@ -634,7 +643,32 @@ impl Journal {
                 notes.push(report);
             }
         }
-        Ok(Opened { journal, notes })
+        Ok(Opened {
+            journal,
+            notes,
+            set_aside,
+        })
+    }
+
+    /// At a take-over that keeps no journal — a browser-only `serve --project` (slice WS-MV10; the
+    /// review's 2) —: a session the writer before left without its `stop` is set aside as the
+    /// previous one ([`SET_ASIDE`]), as [`Start::TakeOver`] sets it aside, so that no later start
+    /// recovers it and restores, over what this process took in and built on, the files the
+    /// writer wrote in its open unit. Answers whether a session was set aside.
+    pub fn set_aside(build: &Path) -> Result<bool, String> {
+        let layout = Layout::under(build);
+        let path = layout.journal();
+        let bytes = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_file() => fs::read(&path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?,
+            _ => return Ok(false),
+        };
+        let reading = read::read(&bytes);
+        if reading.ended_cleanly() || reading.closed_units().is_empty() {
+            return Ok(false);
+        }
+        rotate(&layout)?;
+        Ok(true)
     }
 
     /// The journal's directory.
@@ -1502,6 +1536,29 @@ pub fn open_for(project: &crate::project::ResolvedProject, command: &str) -> Opt
     }
 }
 
+/// What a take-over says of the session a killed writer left (slice WS-MV10).
+const TAKEN_OVER_NOTE: &str = "the session of the writer before ended without its stop (it was killed or crashed); this process took writing over with an image of its own, which that session's recovery would not fit, so the session is not recovered — what the writer installed by evaluation and did not write is not installed again";
+
+/// [`Journal::set_aside`] for a browser-only take-over under `command`, its note on standard
+/// error; answers whether a session was set aside.
+pub fn set_aside_for(project: &crate::project::ResolvedProject, command: &str) -> bool {
+    match Journal::set_aside(&project.project.dir.join("build")) {
+        Ok(true) => {
+            errln!(
+                "manytalk {command}: {TAKEN_OVER_NOTE}: it is kept as the previous one, {SET_ASIDE} (ADR-035 K.7)"
+            );
+            true
+        }
+        Ok(false) => false,
+        Err(message) => {
+            errln!(
+                "manytalk {command}: the change journal the writer before left could not be set aside ({message}); a later start may recover it"
+            );
+            false
+        }
+    }
+}
+
 /// The project's change journal for `command` at a take-over (ADR-035 K.7; slice WS-MV10): opened
 /// as [`open_for`] opens it at a start, but a session the writer before left without its `stop` is
 /// ended rather than recovered ([`Start::TakeOver`]), so that no file is restored under the running
@@ -1510,20 +1567,20 @@ pub fn open_for(project: &crate::project::ResolvedProject, command: &str) -> Opt
 pub fn open_taking_over(
     project: &crate::project::ResolvedProject,
     command: &str,
-) -> Option<Arc<Journal>> {
+) -> (Option<Arc<Journal>>, bool) {
     let build = project.project.dir.join("build");
     match Journal::open_as(&build, &project.project.sources_root(), Start::TakeOver) {
         Ok(opened) => {
             for note in &opened.notes {
                 errln!("manytalk {command}: {note}");
             }
-            Some(opened.journal)
+            (Some(opened.journal), opened.set_aside)
         }
         Err(message) => {
             errln!(
                 "manytalk {command}: the change journal is not kept after the take-over ({message}); recovery has nothing to go on"
             );
-            None
+            (None, false)
         }
     }
 }
@@ -2221,6 +2278,42 @@ mod tests {
         assert_eq!(
             record(&clean.journal).get("state").and_then(Value::as_str),
             Some("new")
+        );
+    }
+
+    /// Slice WS-MV10, the review's 2: a browser-only take-over keeps no journal but sets the killed
+    /// writer's session aside, so that the next start begins a new session and restores nothing;
+    /// a session that ended with its `stop`, or none, is left as it is.
+    #[test]
+    fn a_browser_only_take_over_sets_a_killed_writers_session_aside() {
+        let scratch = Scratch::new("aside");
+        let square = "Shapes/Square.class.st";
+        assert!(!Journal::set_aside(&scratch.build()).unwrap(), "no journal");
+        {
+            let journal = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal;
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            image_writes(&journal, &scratch, square, "square v2\n");
+        }
+        assert!(Journal::set_aside(&scratch.build()).unwrap());
+        let layout = Layout::under(&scratch.build());
+        assert!(!layout.journal().exists());
+        assert!(layout.previous().join("1").join(JOURNAL_FILE).is_file());
+        let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
+        assert_eq!(
+            record(&opened.journal).get("state").and_then(Value::as_str),
+            Some("new")
+        );
+        assert_eq!(
+            fs::read_to_string(scratch.file(square)).unwrap(),
+            "square v2\n",
+            "nothing restored"
+        );
+        drop(opened);
+        assert!(
+            !Journal::set_aside(&scratch.build()).unwrap(),
+            "a session with no closed unit is left"
         );
     }
 

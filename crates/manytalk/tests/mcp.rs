@@ -1950,9 +1950,12 @@ fn a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads
 /// ADR-035 K.7 (slice WS-MV10): the writer stops cleanly with two readers on the project; they
 /// race for the marker and exactly one takes writing over — it writes, its journal begins a new
 /// session after the writer's, which ended with its stop —, the other stays read-only, naming the
-/// winner in `image_info` and in a save's refusal.
+/// winner in `image_info` and in a save's refusal. Since the slice's review (its 1) the winner's
+/// line of a change through a workspace a Claude Code session opened before the take-over names
+/// that session, and after a restart the same session replaces that code unasked.
 #[test]
 fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
+    const SESSION: &str = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
     let Some(project) = shapes("race") else {
         return;
     };
@@ -1968,12 +1971,23 @@ fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
     let saved = writer.ask(2, &save_on(2, &w, "Square", "mcpBefore ^ 1", "accessing"));
     assert!(saved.contains("\"isError\":false"), "{saved}");
     let mut readers = [Mcp::start(&args), Mcp::start(&args)];
+    let mut handles = Vec::new();
     for reader in &mut readers {
         let info = reader.ask(1, &modern_call(1, "image_info", "{}"));
         assert!(
             info.contains(&format!("\"readOnly\":\"process {}", writer.pid())),
             "{info}"
         );
+        // The review's 1: a workspace a Claude Code session opens while its process reads only.
+        let opened = reader.ask(
+            11,
+            &modern_call(
+                11,
+                "open_workspace",
+                &format!(r#"{{"client":"{SESSION}"}}"#),
+            ),
+        );
+        handles.push(handle_of(&opened));
     }
     let gone = writer.pid();
     writer.close();
@@ -1982,7 +1996,7 @@ fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
     // Asked in turn until one of them writes.
     let deadline = Instant::now() + TAKE_OVER;
     let mut id = 2;
-    let winner = 'race: loop {
+    let won = 'race: loop {
         for (n, reader) in readers.iter_mut().enumerate() {
             let info = reader.ask(id, &modern_call(id, "image_info", "{}"));
             if info.contains("\"readOnly\":null") {
@@ -2001,8 +2015,9 @@ fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
         std::thread::sleep(Duration::from_millis(250));
     };
     id += 1;
+    let v = handles[won].clone();
     let [first, second] = &mut readers;
-    let (winner, loser) = if winner == 0 {
+    let (winner, loser) = if won == 0 {
         (first, second)
     } else {
         (second, first)
@@ -2019,7 +2034,6 @@ fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
         refused.contains(&format!("process {}", winner.pid())),
         "{refused}"
     );
-    let v = handle_of(&winner.ask(next, &modern_call(next, "open_workspace", "{}")));
     let written = winner.ask(
         next + 1,
         &save_on(next + 1, &v, "Square", "mcpWon ^ 3", "accessing"),
@@ -2031,7 +2045,16 @@ fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
         "{square}"
     );
     let journal = std::fs::read_to_string(project.join("build/journal/journal.jsonl")).unwrap();
-    assert!(journal.contains("mcpWon"), "{journal}");
+    // The review's 1: the line of a change through a workspace opened before the take-over names
+    // its Claude Code session.
+    let line = journal
+        .lines()
+        .find(|line| line.contains("mcpWon") && line.contains("\"codeChange\""))
+        .unwrap_or_else(|| panic!("no line of the change: {journal}"));
+    assert!(
+        line.contains(&format!("\"client\":\"{SESSION}\"")),
+        "{line}"
+    );
     let before =
         std::fs::read_to_string(project.join("build/journal/previous/1/journal.jsonl")).unwrap();
     assert!(
@@ -2039,10 +2062,55 @@ fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
         "{before}"
     );
     winner.stderr_until("took writing the project over");
-    for reader in readers {
-        let mut reader = reader;
+    // Both stopped, the loser first, so that it takes nothing over; the next start writes.
+    let [first, second] = readers;
+    let (winner, loser) = if won == 0 {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    for mut reader in [loser, winner] {
         reader.close();
         let (status, _, errors) = reader.exit_within(Duration::from_secs(30));
         assert!(status.success(), "{errors}");
     }
+    // The review's 1: after the restart the same session's new workspace replaces that code unasked
+    // — the record of latest writers names the session —, and a workspace of no session is asked
+    // (this client declares no elicitation: `approvalUnavailable`).
+    let mut next = Mcp::start(&args);
+    let resave = |mcp: &mut Mcp, id: u32, handle: &str, source: &str| {
+        let read = mcp.ask(
+            id,
+            &modern_call(
+                id,
+                "method_source",
+                &format!(
+                    r#"{{"workspace":"{handle}","class":"Square","side":"instance","selector":"mcpWon"}}"#
+                ),
+            ),
+        );
+        let base = base_of(&read);
+        mcp.ask(
+            id + 1,
+            &modern_call(
+                id + 1,
+                "save_method",
+                &format!(
+                    r#"{{"workspace":"{handle}","class":"Square","side":"instance","source":"{source}","category":"accessing","base":"{base}"}}"#
+                ),
+            ),
+        )
+    };
+    let same = handle_of(&next.ask(
+        1,
+        &modern_call(1, "open_workspace", &format!(r#"{{"client":"{SESSION}"}}"#)),
+    ));
+    let own = resave(&mut next, 2, &same, "mcpWon ^ 4");
+    assert!(own.contains("\"isError\":false"), "{own}");
+    let plain = handle_of(&next.ask(4, &modern_call(4, "open_workspace", "{}")));
+    let asked = resave(&mut next, 5, &plain, "mcpWon ^ 5");
+    assert!(asked.contains("approvalUnavailable"), "{asked}");
+    next.close();
+    let (status, _, errors) = next.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
 }

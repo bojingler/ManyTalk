@@ -70,8 +70,17 @@ pub struct FloorWatch {
 pub enum FloorChange {
     /// The writer ended and this process holds the marker now: it writes.
     Took(ProjectLock),
-    /// Another process writes now, named so: a reader that took the marker first, or a new start.
-    Writer(String),
+    /// The writer is named by other words: another process writes now — a reader that took the
+    /// marker first, a new start — when the `bool` says the holder changed ([`holder_of`]), else
+    /// the same writer describes itself anew (a server that names its port once it serves).
+    Writer(String, bool),
+}
+
+/// The holder a writer's words name — `process <pid>`, or `another process` —, the part before
+/// the description ([`ProjectLock`]'s `<holder> — <what>`): the writer's identity, which a new
+/// description of the same writer leaves as it was (the review of slice WS-MV10).
+pub fn holder_of(words: &str) -> &str {
+    words.split_once(" — ").map_or(words, |(holder, _)| holder)
 }
 
 impl FloorWatch {
@@ -105,8 +114,9 @@ impl FloorWatch {
         match ProjectLock::take_or_mark(&self.build, self.command) {
             Ok(Floor::Writer(lock)) => Some(FloorChange::Took(lock)),
             Ok(Floor::ReadOnly(words)) if words != self.words => {
+                let changed = holder_of(&words) != holder_of(&self.words);
                 self.words.clone_from(&words);
-                Some(FloorChange::Writer(words))
+                Some(FloorChange::Writer(words, changed))
             }
             Ok(Floor::ReadOnly(_)) => None,
             Err(message) => {
@@ -172,21 +182,27 @@ pub fn floor_line(read_only: Option<&str>) -> Value {
 
 /// A body's application of its parent's word (between two slices, on the host loop's thread):
 /// `None` — this process writes now — opens the project's change journal through `open_journal`
-/// (none for a command that keeps none), grants it to every worker's host, and only then opens
-/// the host's floor, which says `takingOver` until the image read the journal's start; answers the
-/// journal. A writer's words keep the floor read-only and name the new writer; answers `None`.
+/// — for a command that keeps none, sets aside the session a killed writer left
+/// ([`crate::journal::Journal::set_aside`]) —, which answers the journal and whether a session
+/// was set aside; grants the journal to every worker's host, and only then opens the host's
+/// floor, which keeps naming the writer before and says `takingOver` until the image read the
+/// journal's start; answers the journal. A writer's words keep the floor read-only and name the
+/// new writer; answers `None`.
 pub fn apply(
     word: Option<String>,
     sources: Option<&Arc<Sources>>,
     settings: &HostSettings,
-    open_journal: impl FnOnce() -> Option<Arc<Journal>>,
+    open_journal: impl FnOnce() -> (Option<Arc<Journal>>, bool),
 ) -> Option<Arc<Journal>> {
     match word {
         None => {
-            let journal = open_journal();
+            let (journal, set_aside) = open_journal();
             *settings.journal.borrow_mut() = journal.clone();
             if let Some(sources) = sources {
-                sources.take_over(journal.is_some());
+                sources.take_over(
+                    journal.is_some(),
+                    set_aside.then(|| crate::journal::SET_ASIDE.to_string()),
+                );
             }
             journal
         }
@@ -249,9 +265,11 @@ mod tests {
         one.took(&won);
         later += POLL;
         match two.poll(later) {
-            Some(FloorChange::Writer(words)) => {
+            Some(FloorChange::Writer(words, changed)) => {
                 assert!(words.contains(&std::process::id().to_string()), "{words}");
                 assert!(words.contains("reader one"), "{words}");
+                // One test process is both writers: the same holder, a new description.
+                assert!(!changed, "{words}");
             }
             other => panic!("the second reader names the new writer: {other:?}"),
         }
@@ -259,6 +277,8 @@ mod tests {
             two.poll(later + POLL).is_none(),
             "the same words are no change"
         );
+        assert_eq!(holder_of("process 7 — manytalk mcp"), "process 7");
+        assert_eq!(holder_of("another process"), "another process");
         won.release();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -286,10 +306,13 @@ mod tests {
                 sources.read_only().is_some(),
                 "the floor opens after the journal"
             );
-            Some(Arc::clone(&journal))
+            (Some(Arc::clone(&journal)), false)
         });
         assert!(opened.is_some());
         assert!(settings.journal.borrow().is_some());
+        // The writer before stays named until the image read the journal's start record.
+        assert_eq!(sources.read_only().as_deref(), Some("process 8"));
+        sources.journal_started();
         assert!(sources.read_only().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }

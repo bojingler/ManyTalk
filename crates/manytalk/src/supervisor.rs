@@ -1611,11 +1611,13 @@ impl Parent {
                 self.floor = None;
                 None
             }
-            Some(crate::takeover::FloorChange::Writer(words)) => {
-                errln!(
-                    "manytalk {}: {words} writes this project now; this process still serves it read-only",
-                    self.role.name()
-                );
+            Some(crate::takeover::FloorChange::Writer(words, changed)) => {
+                if changed {
+                    errln!(
+                        "manytalk {}: {words} writes this project now; this process still serves it read-only",
+                        self.role.name()
+                    );
+                }
                 Some(words)
             }
         };

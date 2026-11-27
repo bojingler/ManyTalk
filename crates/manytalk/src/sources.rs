@@ -45,9 +45,12 @@
 //! Since slice WS-MV10 (K.7's take-over) the floor changes while the process runs
 //! ([`crate::takeover`]): when the writer ends and this process takes the lock over, the floor
 //! opens ([`Sources::take_over`]) — under a change journal, which the take-over opens first, the
-//! poll's answer says `takingOver` until the image has read the journal's start record
-//! ([`Sources::journal_started`]), and the image's tools refuse every write until then —; when
-//! another reader took it first, the floor names the new writer ([`Sources::set_writer`]).
+//! floor keeps naming the writer before and the poll's answer says `takingOver` until the image
+//! has read the journal's start record ([`Sources::journal_started`]): every write, the image's
+//! and the host's, is refused until then (the review of slice WS-MV10) —; when another reader
+//! took it first, the floor names the new writer ([`Sources::set_writer`]). The poll's answer
+//! says `setAside` once a take-over set aside the session the writer before left without its
+//! `stop`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -142,11 +145,15 @@ struct Base {
 /// Who writes the project, as this process's host has it (K6 (b); slices WS-MV5 and WS-MV10).
 #[derive(Clone, Debug, Default)]
 struct FloorState {
-    /// The process that writes the project, in words, while this one serves it read-only.
+    /// The process that writes the project, in words, while this one serves it read-only — and
+    /// while a take-over's journal waits for the image (`taking_over`), the writer before.
     read_only: Option<String>,
     /// This process took writing over and opened the project's change journal, which the image
-    /// has not started yet (slice WS-MV10): its tools refuse every write until it has.
+    /// has not started yet (slice WS-MV10): every write is refused until it has.
     taking_over: bool,
+    /// Where the take-over set aside the session the writer before left without its `stop`
+    /// (slice WS-MV10, the review's 3), for the notices; `None` when it set aside none.
+    set_aside: Option<String>,
 }
 
 #[derive(Default)]
@@ -289,7 +296,7 @@ impl Sources {
             root,
             floor: Mutex::new(FloorState {
                 read_only,
-                taking_over: false,
+                ..FloorState::default()
             }),
             state: Mutex::new(State {
                 bases,
@@ -610,8 +617,13 @@ impl Sources {
                 "readOnly",
                 floor.read_only.as_deref().map_or(Value::Null, Value::str),
             ),
-            // Slice WS-MV10: the take-over's journal opened, the image not yet told.
+            // Slice WS-MV10: the take-over's journal opened, the image not yet told; the session
+            // the writer before left, set aside.
             ("takingOver", Value::Bool(floor.taking_over)),
+            (
+                "setAside",
+                floor.set_aside.as_deref().map_or(Value::Null, Value::str),
+            ),
             ("files", Value::Array(files)),
             ("more", Value::count(more)),
         ])))
@@ -625,13 +637,18 @@ impl Sources {
 
     /// This process writes the project from now on (K.7's take-over; slice WS-MV10): every write
     /// is the compare's alone again. With `journal` — the take-over opened the project's change
-    /// journal — the poll says `takingOver` until the image reads the journal's start record
-    /// ([`journal_started`](Self::journal_started)), so that the image's tools write only once its
-    /// journal records.
-    pub fn take_over(&self, journal: bool) {
+    /// journal — the floor keeps naming the writer before, and the poll says `takingOver`, until
+    /// the image reads the journal's start record ([`journal_started`](Self::journal_started)), so
+    /// that nothing is written before its journal records. `set_aside` names where the session the
+    /// writer before left without its `stop` went, for the notices.
+    pub fn take_over(&self, journal: bool, set_aside: Option<String>) {
         let mut floor = lock(&self.floor);
-        floor.read_only = None;
-        floor.taking_over = journal;
+        if journal {
+            floor.taking_over = true;
+        } else {
+            floor.read_only = None;
+        }
+        floor.set_aside = set_aside;
     }
 
     /// Another process writes the project, named by `words` (slice WS-MV10: a reader that took the
@@ -643,9 +660,13 @@ impl Sources {
     }
 
     /// The image read the change journal's start record (`journalRecovery`): a take-over's journal
-    /// records, and the poll says `takingOver` no more (slice WS-MV10).
+    /// records, the floor opens and the poll says `takingOver` no more (slice WS-MV10).
     pub fn journal_started(&self) {
-        lock(&self.floor).taking_over = false;
+        let mut floor = lock(&self.floor);
+        if floor.taking_over {
+            floor.taking_over = false;
+            floor.read_only = None;
+        }
     }
 
     /// `sourcesRebase` (K.8): the image took in the file `rel` as it holds the bytes of `hash`
@@ -979,12 +1000,26 @@ mod tests {
                 .unwrap_err()
                 .contains("process 8")
         );
-        sources.take_over(true);
+        sources.take_over(true, Some("build/journal/previous/1".to_string()));
         let answer = parse(&sources.diverged(Some(&[]), false).unwrap());
-        assert_eq!(answer.get("readOnly"), Some(&Value::Null));
+        assert_eq!(
+            answer.get("readOnly").and_then(Value::as_str),
+            Some("process 8")
+        );
         assert_eq!(answer.get("takingOver"), Some(&Value::Bool(true)));
+        assert_eq!(
+            answer.get("setAside").and_then(Value::as_str),
+            Some("build/journal/previous/1")
+        );
+        // The review's nit: the host refuses too while the journal waits for the image.
+        assert!(
+            write(&sources, &circle, "two\n")
+                .unwrap_err()
+                .starts_with("readOnly:")
+        );
         sources.journal_started();
         let answer = parse(&sources.diverged(None, false).unwrap());
+        assert_eq!(answer.get("readOnly"), Some(&Value::Null));
         assert_eq!(answer.get("takingOver"), Some(&Value::Bool(false)));
         assert_eq!(files_of(&answer).len(), 1);
         let error = write(&sources, &shape, "mine\n").unwrap_err();

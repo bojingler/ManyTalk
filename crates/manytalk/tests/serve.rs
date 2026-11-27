@@ -92,53 +92,126 @@ fn kernel(name: &str) -> Option<PathBuf> {
     Some(image)
 }
 
-/// A running `manytalk serve`, killed when dropped.
-/// ADR-035 K.7 (slice WS-MV10): a browser-only `serve --project` that serves the project read-only
-/// takes writing over when the writer — a `manytalk mcp --project` — is killed: its tab is told
-/// (`session.floor`, no writer named any more, the writer before named), its save is written, the
-/// server says what it is in `build/mcp.writer`, and a later start reads only, naming it.
-#[test]
-fn a_browser_only_reader_takes_writing_over_when_the_writer_is_killed() {
+/// A `manytalk mcp --project` driven over its standard input and output — a writer a test then
+/// kills (ADR-035 K.7; slice WS-MV10) —, killed when dropped.
+struct StdioWriter {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl StdioWriter {
+    fn start(project: &str, kernel: &str) -> StdioWriter {
+        let mut child = manytalk()
+            .args(["mcp", "--project", project, "--kernel", kernel])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        StdioWriter {
+            child,
+            stdin,
+            stdout,
+        }
+    }
+
+    /// A modern `tools/call` of `tool` with `arguments`, answered.
+    fn call(&mut self, id: u32, tool: &str, arguments: &str) -> String {
+        writeln!(
+            self.stdin,
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments},"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}},"io.modelcontextprotocol/clientInfo":{{"name":"serve.rs","version":"1"}}}}}}}}"#
+        )
+        .unwrap();
+        self.stdin.flush().unwrap();
+        loop {
+            let mut line = String::new();
+            assert!(
+                self.stdout.read_line(&mut line).unwrap() > 0,
+                "the writer ended before answering {id}"
+            );
+            if line.contains(&format!("\"id\":{id},")) || line.contains(&format!("\"id\":{id}}}")) {
+                return line;
+            }
+        }
+    }
+
+    /// The writer saves `Rect >> <selector>` through a workspace of its own, written into the
+    /// project in the unit its start left open.
+    fn save_on_rect(&mut self, selector: &str) {
+        let opened = self.call(1, "open_workspace", "{}");
+        let w = json_string(&opened, "workspace").expect("a workspace");
+        let saved = self.call(
+            2,
+            "save_method",
+            &format!(
+                r#"{{"workspace":"{w}","class":"Rect","side":"instance","source":"{selector} ^ 10","category":"accessing","base":"absent"}}"#
+            ),
+        );
+        assert!(saved.contains("\"isError\":false"), "{saved}");
+    }
+
+    /// Killed (`SIGKILL`, `TerminateProcess` on Windows) and waited for; answers its pid.
+    fn kill(mut self) -> u32 {
+        let pid = self.child.id();
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        pid
+    }
+}
+
+impl Drop for StdioWriter {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A scratch copy of `examples/shapes` under the temporary directory, `name` its own; `None`
+/// when the checkout has no corpus. Answers the directory, the project and the kernel's paths.
+fn takeover_project(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let corpus = repo_root().join("corpus");
     if !corpus.is_dir() {
         println!("skipped: no corpus directory");
-        return;
+        return None;
     }
     let corpus = corpus.canonicalize().unwrap();
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-takeover-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let project = dir.join("shapes");
     copy_tree(&repo_root().join("examples/shapes"), &project);
     let _ = std::fs::remove_dir_all(project.join("build"));
     let project = project.canonicalize().unwrap();
+    Some((dir, project, corpus))
+}
+
+/// ADR-035 K.7 (slice WS-MV10): a browser-only `serve --project` that serves the project read-only
+/// takes writing over when the writer — a `manytalk mcp --project`, which wrote `Rect >> mvTen`
+/// in the unit its start left open — is killed: its tab is told (`session.floor`, no writer named
+/// any more, the writer before named, the writer's session set aside), its save is written, the
+/// server says what it is in `build/mcp.writer`, and a later start reads only, naming it. Since the
+/// slice's review (its 2) the killed writer's journal is set aside, so that a start after the
+/// server is gone recovers nothing: the writer's method stays in the files.
+#[test]
+fn a_browser_only_reader_takes_writing_over_when_the_writer_is_killed() {
+    let Some((dir, project, corpus)) = takeover_project("takeover") else {
+        return;
+    };
     let (p, k) = (project.to_str().unwrap(), corpus.to_str().unwrap());
-    // The writer: a manytalk mcp whose standard input the test holds, its lock taken first.
-    let mut writer = manytalk()
-        .args(["mcp", "--project", p, "--kernel", k])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut writer = StdioWriter::start(p, k);
+    writer.save_on_rect("mvTen");
+    let rect = project.join("src/Shapes/Rect.class.st");
+    assert!(std::fs::read_to_string(&rect).unwrap().contains("mvTen"));
     let lock = project.join("build/mcp.lock");
-    let deadline = Instant::now() + PATIENCE;
-    while std::fs::read_to_string(&lock)
-        .ok()
-        .map(|text| text.trim().to_string())
-        != Some(writer.id().to_string())
-    {
-        assert!(Instant::now() < deadline, "the writer never took the lock");
-        std::thread::sleep(Duration::from_millis(20));
-    }
     let reader = Server::start_args(&["--project", p, "--kernel", k], false);
     let (mut socket, attached) = upgrade_presenting(reader.port, &reader.token, None);
-    let gone = writer.id();
+    let gone = writer.kill();
     assert!(
         attached.contains(&format!("\"readOnly\":\"process {gone}")),
         "{attached}"
     );
-    writer.kill().unwrap();
-    writer.wait().unwrap();
     // The tab is told within the take-over's polls.
     let deadline = Instant::now() + Duration::from_secs(60);
     let floor = loop {
@@ -152,6 +225,17 @@ fn a_browser_only_reader_takes_writing_over_when_the_writer_is_killed() {
     assert!(
         floor.contains(&format!("\"before\":\"process {gone}")),
         "{floor}"
+    );
+    assert!(
+        floor.contains("\"setAside\":\"build/journal/previous/1\""),
+        "{floor}"
+    );
+    let journal = project.join("build/journal");
+    assert!(!journal.join("journal.jsonl").exists(), "set aside");
+    assert!(
+        std::fs::read_to_string(journal.join("previous/1/journal.jsonl"))
+            .unwrap()
+            .contains("mvTen")
     );
     send_text(
         &mut socket,
@@ -185,9 +269,129 @@ fn a_browser_only_reader_takes_writing_over_when_the_writer_is_killed() {
     drop(socket);
     let (_, err) = reader.finish();
     assert!(err.contains("took writing the project over"), "{err}");
+    assert!(err.contains("not recovered"), "{err}");
+    // The server gone, the next start writes and recovers nothing: the killed writer's method,
+    // which a recovery to its start unit would have taken back, stays in the files.
+    let mut stdio = manytalk();
+    stdio.args(["mcp", "--project", p, "--kernel", k]);
+    let output = output_within(stdio, PATIENCE);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{err}");
+    assert!(!err.contains("recovered to unit"), "{err}");
+    assert!(std::fs::read_to_string(&rect).unwrap().contains("mvTen"));
+    assert!(
+        std::fs::read_to_string(project.join("src/Shapes/Square.class.st"))
+            .unwrap()
+            .contains("takenOver")
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// ADR-035 K.7 (slice WS-MV10; the review's 4): a supervised `serve --project --mcp` that serves
+/// the project read-only takes writing over when the writer — a `manytalk mcp --project` — is
+/// killed: the parent takes the marker and tells its child, which opens the journal (the killed
+/// writer's session set aside) before its floor; over the held port `image_info` then answers
+/// `readOnly` null and `tookOverFrom`, the first reply saying so with the session set aside, a save
+/// is written and journaled, and the parent holds the lock.
+#[test]
+fn a_supervised_serve_mcp_reader_takes_writing_over_when_the_writer_is_killed() {
+    let Some((dir, project, corpus)) = takeover_project("takeover-mcp") else {
+        return;
+    };
+    let (p, k) = (project.to_str().unwrap(), corpus.to_str().unwrap());
+    let mut writer = StdioWriter::start(p, k);
+    writer.save_on_rect("mvTen");
+    let token_file = dir.join("mcp.token");
+    let mut reader = Server::start_args(
+        &[
+            "--project",
+            p,
+            "--kernel",
+            k,
+            "--mcp",
+            "--mcp-token-file",
+            token_file.to_str().unwrap(),
+        ],
+        true,
+    );
+    let token = std::fs::read_to_string(&token_file)
+        .unwrap()
+        .trim()
+        .to_string();
+    let info = modern_call(reader.port, &token, 1, "image_info", "{}").body;
+    let gone = writer.kill();
+    assert!(
+        info.contains(&format!("\"readOnly\":\"process {gone}")),
+        "{info}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut id = 2;
+    let info = loop {
+        let info = modern_call(reader.port, &token, id, "image_info", "{}").body;
+        id += 1;
+        if info.contains("\"readOnly\":null") {
+            break info;
+        }
+        assert!(Instant::now() < deadline, "no take-over: {info}");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    assert!(
+        info.contains(&format!("\"tookOverFrom\":\"process {gone}")),
+        "{info}"
+    );
+    assert!(
+        info.contains("This process writes the project now"),
+        "{info}"
+    );
+    assert!(info.contains("was not recovered"), "{info}");
+    assert!(info.contains("build/journal/previous/1"), "{info}");
+    let opened = modern_call(reader.port, &token, id, "open_workspace", "{}").body;
+    let w = json_string(&opened, "workspace").expect("a workspace");
+    let saved = modern_call(
+        reader.port,
+        &token,
+        id + 1,
+        "save_method",
+        &format!(
+            r#"{{"workspace":"{w}","class":"Square","side":"instance","source":"mvServed ^ 11","category":"testing","base":"absent"}}"#
+        ),
+    )
+    .body;
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    assert!(
+        std::fs::read_to_string(project.join("src/Shapes/Square.class.st"))
+            .unwrap()
+            .contains("mvServed")
+    );
+    let journal = project.join("build/journal");
+    assert!(
+        std::fs::read_to_string(journal.join("journal.jsonl"))
+            .unwrap()
+            .contains("mvServed")
+    );
+    assert!(
+        std::fs::read_to_string(journal.join("previous/1/journal.jsonl"))
+            .unwrap()
+            .contains("mvTen")
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("build/mcp.lock"))
+            .unwrap()
+            .trim(),
+        reader.child.id().to_string(),
+        "the parent holds the lock"
+    );
+    let mut stdin = reader.stdin.take().unwrap();
+    writeln!(stdin, "stop").unwrap();
+    stdin.flush().unwrap();
+    let (status, _, err) = reader.wait_for_exit();
+    drop(stdin);
+    assert_eq!(status.code(), Some(0), "{err}");
+    assert!(err.contains("took writing the project over"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A running `manytalk serve`, killed when dropped.
 struct Server {
     child: Child,
     stdin: Option<ChildStdin>,

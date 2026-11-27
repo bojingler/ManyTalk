@@ -482,7 +482,7 @@ SourcesWriterTest >> testAReadOnlyProcessRefusesEveryChangeNamingTheWriter [
 
 { #category : #tests }
 SourcesWriterTest >> testTheFloorFollowsTheHostAndWaitsForATakeOversJournal [
-	"ADR-035 K.7 (slice WS-MV10): every poll reads the floor again — a new writer named, then this process writing once it took writing over —, but while the host says takingOver (the take-over's change journal waits for the image) every write is still refused; refloor reads it at once, and a file the writer before changed stays refused by its conflict, never written over."
+	"ADR-035 K.7 (slice WS-MV10): every poll reads the floor again — a new writer named, then this process writing once it took writing over —, but while the host says takingOver (the take-over's change journal waits for the image) it still names the writer before and every write is refused; refloor reads it at once, and a file the writer before changed stays refused by its conflict: a write of it is refused by the host, the file never written over (the slice's review)."
 	self withProbe: [ | var refusal floorNow answer |
 		files readOnly: 'process 7 (manytalk mcp, over stdio)'.
 		self assert: 'process 7 (manytalk mcp, over stdio)' equals: writer readOnly.
@@ -491,11 +491,13 @@ SourcesWriterTest >> testTheFloorFollowsTheHostAndWaitsForATakeOversJournal [
 		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
 		self assert: #readOnly equals: (refusal at: 1).
 		self assert: ((refusal at: 2) includesSubstring: 'process 8').
+		files setAside: 'build/journal/previous/1'.
 		files takeOver: true.
 		writer poll.
 		floorNow := writer hostFloor.
-		self assert: nil equals: (floorNow at: 1).
+		self assert: 'process 8 (manytalk serve on port 8799)' equals: (floorNow at: 1).
 		self assert: true equals: (floorNow at: 2).
+		self assert: 'build/journal/previous/1' equals: (floorNow at: 3).
 		self assert: #readOnly equals: ((writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }) at: 1).
 		files journalStarted.
 		self assert: nil equals: writer refloor.
@@ -504,8 +506,13 @@ SourcesWriterTest >> testTheFloorFollowsTheHostAndWaitsForATakeOversJournal [
 		self editOnDisk: '^ #image' to: '^ #theirs'.
 		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
 		self assert: #conflict equals: (refusal at: 1).
-		answer := writer syncPackage: 'Web-Tools'.
-		self assert: ((files textAt: self classFile) includesSubstring: '^ #theirs') ]
+		answer := writer syncMethod: #toolWriterDisk side: #instance className: 'ToolSessionEditFixture' categories: #().
+		self assert: #() equals: (answer at: 1).
+		self assert: ((answer at: 2) anySatisfy: [ :each | each includesSubstring: 'changed on disk since the image read or wrote it' ]).
+		self assert: ((files textAt: self classFile) includesSubstring: '^ #theirs').
+		self assert: 'process 7' equals: (SourcesWriter holderOf: 'process 7 (manytalk mcp, over stdio)').
+		self assert: 'process 7' equals: (SourcesWriter holderOf: 'process 7 — manytalk serve on port 1').
+		self assert: 'another process' equals: (SourcesWriter holderOf: 'another process') ]
 ]
 
 { #category : #tests }
