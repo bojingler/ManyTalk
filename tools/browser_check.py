@@ -192,7 +192,13 @@ file edited on disk (^ #original made ^ #fromDisk); the bar shown within the pol
 the stream's delay, naming the file and ToolSessionEditFixture >> original; Load from disk… (a real
 click on the bar's button) opening the dialog with the target changed on disk and its difference;
 Load (a real click) taking it in — the dialog closed, the status saying it, the bar hidden —; the
-method then browsed through the lists showing ^ #fromDisk; screenshots of the dialog (<name>-dialog.png)
+method then browsed through the lists showing ^ #fromDisk; since slice WS-K45 (disk_package_steps) a
+package BrowserDisk<n> defined through the page's client, its package.st written into the directory,
+then edited there — a comment and Kernel-Collections more —, the bar naming it and its target package
+BrowserDisk<n>, Load from disk… and Load taking it in (the status "taken in", the dialog closed,
+code.package answering the file's record), a package.st naming a package the image does not hold
+refused with the manager's text, the dialog left open and the record as it was, and the file put
+back, the bar hidden again; screenshots of the dialog (<name>-dialog.png)
 and of the browser after. Without MT_DISK_DIR the
 leg is skipped with its reason and `disk.complete` is false.
 
@@ -6122,6 +6128,69 @@ def disk_state(cdp):
     """The browser's bar of files changed on disk and its Load from disk dialog (mt-browser's disk)."""
     return json.loads(cdp.evaluate("JSON.stringify(document.querySelector('mt-browser').disk)"))
 
+def disk_package_text(package, requires, comment):
+    """A package.st as a hand edit may write it (slice WS-K45): the comment, then the header with its
+    name and requirements as quoted symbols."""
+    listed = ", ".join(f"#'{each}'" for each in requires)
+    return f'"{comment}"\nPackage {{\n\t#name : #\'{package}\',\n\t#requires : [ {listed} ]\n}}\n'
+
+def load_from_disk_once(cdp):
+    """Load from disk… and Load, by real clicks; answers the dialog's state before Load and the
+    status after it, the dialog closed or not."""
+    click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-disk button')].find(b => b.textContent === 'Load from disk…')")
+    wait_until(cdp, "(() => { const d = document.querySelector('mt-browser').disk.dialog; return d.open && d.files.length > 0; })()", 15.0)
+    before = disk_state(cdp)
+    click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-load button')].find(b => b.textContent === 'Load')")
+    wait_until(cdp, "document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Loaded from disk')", 20.0)
+    browser_idle(cdp)
+    return before, cdp.evaluate("document.querySelector('mt-browser .mt-browser-status').textContent")
+
+def disk_package_steps(cdp, root, suffix):
+    """--disk's package.st (slice WS-K45): a package defined through the page's client, its package.st
+    written into the scratch directory; edited on disk — a comment and a requirement more —, noticed
+    by the bar, taken in by Load from disk… as the package's redefinition; then one naming a package
+    the image does not hold, refused with the manager's text and left untaken; the file put back.
+    Answers the step's report, ok when every part held."""
+    out = {}
+    package = f"BrowserDisk{suffix}"
+    rel = f"{package}/package.st"
+    path = os.path.join(root, package, "package.st")
+    made = request_through_client(cdp, "code.definePackage", {"name": package, "requires": ["Kernel-Objects"], "comment": "The disk leg's package."})
+    out["defined"] = {"answer": made, "ok": rel in ((made.get("result") or {}).get("written") or []) and os.path.isfile(path)}
+    taken = disk_package_text(package, ["Kernel-Objects", "Kernel-Collections"], "Edited on disk.")
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(taken)
+    shown = wait_until(cdp, f"document.querySelector('mt-browser').disk.text.includes({json.dumps(rel)})", 20.0)
+    state = disk_state(cdp)
+    before, status = load_from_disk_once(cdp)
+    targets = [t for f in before["dialog"]["files"] for t in f["targets"]]
+    closed = wait_until(cdp, "!document.querySelector('mt-browser').disk.dialog.open", 10.0)
+    record = request_through_client(cdp, "code.package", {"name": package}).get("result") or {}
+    out["taken_in"] = {"bar": state["text"], "targets": targets, "status": status,
+                       "record": {"requires": record.get("requires"), "comment": record.get("comment")},
+                       "ok": bool(shown) and f"package {package}" in state["text"]
+                             and any(t["key"] == f"package {package}" and t["state"] == "disk" for t in targets)
+                             and f"{rel}: taken in" in status and bool(closed)
+                             and record.get("requires") == ["Kernel-Objects", "Kernel-Collections"] and record.get("comment") == "Edited on disk."}
+    unknown = f"No-Such-Package-{suffix}"
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(disk_package_text(package, ["Kernel-Objects", unknown], "Edited on disk."))
+    wait_until(cdp, f"document.querySelector('mt-browser').disk.text.includes({json.dumps(rel)})", 20.0)
+    _, status = load_from_disk_once(cdp)
+    still = disk_state(cdp)
+    record = request_through_client(cdp, "code.package", {"name": package}).get("result") or {}
+    out["refused"] = {"status": status, "dialog": still["dialog"]["status"],
+                      "ok": f"package {package}: refused: the package #{package} would require the unknown package #'{unknown}'" in status
+                            and still["dialog"]["open"] and record.get("requires") == ["Kernel-Objects", "Kernel-Collections"]}
+    click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-load button')].find(b => b.textContent === 'Cancel')")
+    # the file put back as the image holds it: its record the image's, the bar hidden again
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(taken)
+    hidden = wait_until(cdp, "!document.querySelector('mt-browser').disk.shown", 20.0)
+    out["put_back"] = {"ok": bool(hidden)}
+    out["ok"] = all(part["ok"] for part in out.values())
+    return out
+
 def disk_leg(page_url, shot_path):
     """--disk (ADR-035 K.7, K.8; slice WS-MV5): a file changed on disk, noticed by the page and taken in
     with Load from disk… — see the module documentation."""
@@ -6167,8 +6236,10 @@ def disk_leg(page_url, shot_path):
         select_in_browser(cdp, "selectors", "original")
         pane = browser_pane(cdp)
         result["browsed"] = {"text": pane["text"], "ok": "#fromDisk" in (pane["text"] or "")}
+        # since slice WS-K45: a package.st changed on disk, taken in and refused
+        result["package"] = disk_package_steps(cdp, root, str(int(time.time())))
         screenshot(cdp, shot_path)
-        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "dialog", "loaded", "browsed"))
+        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "dialog", "loaded", "browsed", "package"))
         result["complete"] = True
     except Exception as error:  # a step that never came true: the summary says which
         result["ok"] = False

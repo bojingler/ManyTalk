@@ -1132,7 +1132,7 @@ SourcesWriter >> packageTargetsOf: aPackageName base: aBaseTextOrNil disk: aDisk
 		ifTrue: [ image isNil ]
 		ifFalse: [
 			(disk isKindOf: Array)
-				ifTrue: [ record notNil and: [ (self class package: record hasParts: disk named: aPackageName) and: [ (disk at: 6) = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ '#()' ]) ] ] ]
+				ifTrue: [ record notNil and: [ (self class package: record hasParts: disk named: aPackageName) and: [ (disk at: 6) = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ #() printString ]) ] ] ]
 				ifFalse: [ image notNil and: [ image trimmed = aDiskTextOrNil trimmed ] ] ].
 	same ifTrue: [ ^ #() ].
 	changed := aBaseTextOrNil isNil

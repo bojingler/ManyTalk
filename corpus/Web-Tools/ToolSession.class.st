@@ -5614,7 +5614,7 @@ ToolSession >> adoptPackage: aTarget path: aPath application: someApplicationPac
 	((read at: 4) == record temporaries and: [ (read at: 5) == record classVariables ]) ifFalse: [
 		^ aPath, ' declares the policies #temporaries ', (read at: 4) printString, ' and #classVariables ', (read at: 5) printString, ' where the image''s ', name, ' has ', record temporaries printString, ' and ', record classVariables printString, ': a package''s policies are the build''s (ADR-012 §6, ADR-014 §6), so nothing was taken in — restart from the files to take them in' ].
 	base := SourcesWriter partsOfPackageText: (aTarget at: 10).
-	((read at: 6) asArray printString = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ '#()' ])) ifFalse: [
+	((read at: 6) asArray printString = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ #() printString ])) ifFalse: [
 		^ aPath, ' changes its #globals or a key a package record does not hold, which the build reads and a running image keeps: nothing was taken in — restart from the files to take it in' ].
 	someApplicationPackagesOrNil ifNotNil: [ :application |
 		(self kernelRefusalOfPackage: name change: 'redefining the package ', name application: application) ifNotNil: [ :text | ^ text ] ].
