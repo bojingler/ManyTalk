@@ -137,6 +137,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   0.6.0 had no collision the identity hash's load reads 1.001 to 1.029 of 0.6.0's time on that loop
   and 0.999 to 1.019 on `send`, within the rows' spread; on x86-64 the price is not read yet.
 
+- Three of the Windows timer thread's tests no longer race the thread they test (slice WS-K49;
+  ADR-026's notes of WS-N3.2): the join test that failed once in the Windows release gate of
+  2026-11-27 drops the scheduler's last reference itself, and a new test pins the drop that runs
+  on the thread itself; the product is unchanged.
+
 ### Security
 
 - **On Windows the change journal is its user's alone wherever the project lies** (ADR-035 J.8;

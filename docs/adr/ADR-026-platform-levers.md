@@ -998,6 +998,40 @@ with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, `CreateEventW`, `SetWaitableTimer`
 `WaitForMultipleObjects` and `CloseHandle`: the scheduler's timer thread; ADR-026 B.4, D62)", and
 `mt-sched` among the crates that depend on it for Windows alone.
 
+### WS-K49's note (2026-11-27)
+
+WS-W2's Windows release gate of 2026-11-27 failed once, in
+`the_timer_thread_ends_and_is_joined_with_its_scheduler`'s 60 000 ms case ("the drop ended the
+thread, joined it and closed its timer"). A race of the test's, not of the product's: the park's
+registration signals the event once the thread has started, so the thread's first wait always
+ends at once; the test, seeing that wait counted, dropped its `Arc` while the thread's second
+round could hold the scheduler upgraded, and the last reference was then the thread's — decision
+2's drop on the thread, unjoined, the timer closed a moment after the test's check. The tests'
+line above, "races only towards passing", had it the wrong way round.
+
+- *The product is unchanged.* A drop on the thread sets the stop flag and signals, the thread
+  ends at its next look and its timer closes with it; the new
+  `a_scheduler_dropped_on_its_timer_thread_ends_it_and_closes_the_timer` pins it, the thread's
+  round held inside its wake (the scheduler's strong count 2) while the test's reference goes.
+- *The join test* takes the scheduler from its `Arc` once it holds the last reference
+  (`Arc::try_unwrap`, at most 10 s), so that its drop runs on the test's thread and must have
+  joined; its 1 ms case takes either answer of the park — a park held up past the deadline meets
+  the thread's wake and answers `WokenMeanwhile`, the process queued at once.
+- *Two more tests waited too little*: `the_timer_thread_ends_a_sleep_without_the_executor` read
+  the pending count at once after the push, while the timer counts until the thread has gone on
+  from the wake (decision 3); it waits for 0.
+  `an_earlier_deadline_registered_during_a_later_wait_ends_first` took the first counted wait for
+  the late deadline's; it waits for the second, then for the third, the signal's re-arming.
+
+On the administrator's Windows machine (data; debug test binaries, one process a run): unpinned,
+the base (main e6e625be) passed the join test 3 000 times of 3 000. Pinned to two logical
+processors, eight processes at a time — so that their threads preempt each other, as under the
+gate's load — it failed 8 of 2 800 runs (six the gate's message, two the park's
+`WokenMeanwhile`), and the module's six tests 22 of 48 runs (21 the pending count, one the
+re-arming). With the change the join test passed 2 800 of 2 800 pinned and the new test 2 000 of
+2 000, both 3 000 of 3 000 unpinned, and the module's seven tests 96 runs of 96 pinned; the
+crate's 60 tests passed unpinned. Nothing of the slice was left on the machine.
+
 ## Implementation notes of slice P4.1 (ADR-026, 2026-11-04)
 
 Slice WS-P4.1 built the round's measuring kit, F.2's row, on main f78360e5 (D62), measuring only:
