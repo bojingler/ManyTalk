@@ -75,9 +75,9 @@ then on, opens the project's change journal, and its next reply and its page say
 now. What the writer before wrote that its image never took in stays listed as changed on disk, and
 its writes are refused until you take it in (`adopt_changes`, on your yes; **Load from disk…** in
 the browser) or restart the server from the files. Of two read-only processes one takes writing
-over and the other goes on reading, naming it; a start after that reads only. To work together, serve the
-browser and Claude from one image (section 5); on one image Claude and you are told of each
-other's changes (section 12). Files changed on disk while the image runs are noticed and taken in on
+over and the other goes on reading, naming it; a start after that reads only. To work together,
+serve the browser and Claude from one image (section 5); on one image Claude and you are told of
+each other's changes (section 12). Files changed on disk while the image runs are noticed and taken in on
 your word (section 12).
 
 ## 2. The plugin
@@ -481,8 +481,8 @@ server.
   resolves slice WS-CC2's finding that `/mcp` showed it failed): its `image_info` names the server
   (`readOnly`: `process <pid> — manytalk serve --mcp on port <n>: attach to its server to write`),
   and every write through it is refused `readOnly` — until the server stops, when it takes
-  writing over (slice WS-MV10) and says so in its next reply. Claude works through `manytalk`; the skills,
-  which name the tools by their short names, hold for both servers (the workflow skill's grant of
+  writing over (slice WS-MV10) and says so in its next reply. Claude works through `manytalk`; the
+  skills, which name the tools by their short names, hold for both servers (the workflow skill's grant of
   the read-only tools names the plugin's alone). Start the server before `claude`: a session
   started first holds the lock through the plugin's server, and `serve --project . --mcp` then
   serves read-only itself. To keep `/mcp` to one server, disable `plugin:manytalk:image` for the

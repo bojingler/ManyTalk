@@ -906,8 +906,8 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
   writer's start removes, opens the change journal under `--mcp` (a session the writer before left
   without its stop is kept as the previous one, not recovered) and then writes; its page and its
   next MCP reply say so, and a file the writer before changed stays refused until it is taken in.
-  Of two read-only processes one takes it, the other names it; the next start reads only. The clean stop releases the
-  lock, and so do a start that fails and a standard output whose reader went away at the serving
+  Of two read-only processes one takes it, the other names it; the next start reads only. The clean
+  stop releases the lock, and so do a start that fails and a standard output whose reader went away at the serving
   line (exit 141, the token files removed; slice WS-K38). On Windows the system's lock is held on
   `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock
   holds (slice WS-K35).

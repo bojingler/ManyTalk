@@ -383,8 +383,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   did: who may write is still the one process that holds the lock. It writes no file at the
   take-over, and a file the writer before changed stays refused by the compare until it is taken
   in on the user's word (`adopt_changes`, Load from disk…); a change journal the writer left
-  without its stop is kept as the previous session, never recovered under the running image. `SIGINT`, `SIGTERM` and, since
-  slice WS-K38, `SIGHUP` are caught by a handler that stores the signal's number and one flag
+  without its stop is kept as the previous session, never recovered under the running image.
+  `SIGINT`, `SIGTERM` and, since slice WS-K38, `SIGHUP` are caught by a handler that stores the signal's number and one flag
   (`signal`, behind `mt-platform`'s `on_termination`; ADR-007's notes of 2026-11-20, 2026-11-21
   and 2026-11-24).
 - **`manytalk serve --mcp`, the HTTP carrier** (ADR-035 C.5, D.3, D.8; the administrator's
