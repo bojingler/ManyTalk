@@ -392,6 +392,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md | TM7 | L |
 | H9 | A `Float` read as, and built from, its eight IEEE 754 bytes, for the float type (E.2) | TM1 | S |
 | H10 | A clean block described as its home method, its index and its captured values, and a closure rebuilt from them, for the block form of a request (TESSERA §1.2; edition 16 R2's block value, R6); the branch's decision T18 | TM1 | S–M |
+| H11 | Bulk byte copies as kernel primitives, so that the encoding (E) copies a byte string in one primitive instead of an image loop: `ByteBuffer >> replaceFrom:to:with:startingAt:` over the row `byteBufferReplaceFrom`, a managed write through the access mode whose range an attempt undo-logs once per 64-bit unit, the inherited loop's result for every input, overlapping ranges of one buffer included; `ByteArray >> copyFrom:to:` over the pure row `byteArrayCopyFrom`; both transactional and in Level 0's third column; built by slice tessera-hood-bytes | TM1, at the administrator's go-ahead (2026-11-26): a transition at the profile's bound took about 6 s to commit, most of it copying bytes | S |
 
 Optional, only on evidence: a strict gate refusing diagnostics in a turn's transaction; bit H0.7
 marking residents, so that the boundary engine substitutes their stand-ins (D.7). (The callable
@@ -443,9 +444,9 @@ TM8, the merge into `main`. Each milestone ends ready to merge.
 
 ## Consequences
 
-- The extension is ManyTalk code over the kernel, with ten changes under the hood, nine of them
-  small, four of them (H1, H2, H9, H10) needed for the first outcome (H10 since T18) and a fifth,
-  H6, built with it for speed.
+- The extension is ManyTalk code over the kernel, with eleven changes under the hood, ten of
+  them small, four of them (H1, H2, H9, H10) needed for the first outcome (H10 since T18) and two
+  more, H6 and H11, built with it for speed.
 - A remote object is used like any object: outside its home its stand-in is of its class and
   answers `class`, `isKindOf:` and `respondsTo:` truthfully, and every message it does not answer
   itself goes to its home; inside its home it is the object. What `Object` gains in later releases
@@ -865,3 +866,104 @@ D.10) every block request hashes a method's disassembly twice (3–13 KB, 45–2
   commits in the image, but its test waits on H11: the canonical encoding still copies a byte
   string through image loops, and the reference executor's test runner ends it at its step
   budget.
+
+## Implementation notes of slice tessera-hood-bytes (H11, bulk byte copies; 2026-11-26 08:00 to 2026-11-27 16:27)
+
+Built on the slice's branch from `TESSERA` 66a42709, after the administrator's go-ahead of
+2026-11-26 07:4x ("Yes, build H11 now"): the kernel copied bytes through image loops, so
+TCE-encoding a 983,000-byte string took about 1 s in the project image (release binary, reference
+executor), decoding it about 1.9 s, an entry's checksum 0.5 s, and a transition at the profile's
+bound (960 KiB) about 6 s to commit. The code was written while the machine was measured, without
+a build, and built and checked afterwards.
+
+- **The rows** (`mt_interp::primitives::bytes`, a module of its own as `sha384` is):
+  `byteBufferReplaceFrom` behind `ByteBuffer >> replaceFrom:to:with:startingAt:`, a *managed
+  write* generic over the access mode (ADR-019 C.5), its `InAttempt` instantiation the attempt's
+  function and its `Speculative` one Level 0's third column (*built*: the attempt's own buffers
+  alone, through the guarded barrier); `byteArrayCopyFrom` behind `ByteArray >> copyFrom:to:`,
+  *pure*, a completed ByteArray read with plain loads (ADR-019 C.9) as `sha384Digest` reads its
+  argument, the third column *shared*. Both are transactional by their categories, so the kernel
+  table's third column has 75 rows and `mt-tx`'s registry 297 entries (diagnostic 42, forbidden
+  87, transactional 168); 300 (forbidden 88, transactional 170) since the merge of main 0.6.0,
+  whose WS-K44 and WS-MV6 add three. They stand in the table and in `corpus/PRIMITIVES.md` after
+  `sha384Digest`. `ByteBuffer >> copyFrom:to:` needs no method of its own: the inherited one
+  makes a buffer of the species and fills it with `replaceFrom:to:with:startingAt:`, and so do
+  `,`, `ByteArray >> asByteBuffer` and a `WriteStream`'s growth, which all copy in one primitive
+  now.
+- **The loop's result for every input** (brief item 1). The replace copies as the inherited loop
+  does rather than failing on an overlap: forward, index by index, each read seeing the stores
+  before it (`forward_copy_within`) — a source at or after the destination, or a disjoint one,
+  moves the old bytes; a source before the destination that overlaps it repeats its first
+  `to - from` bytes, which the loop's later reads find it has stored. An empty range
+  (`stop < start`, the three arguments SmallIntegers, as the loop computes `repStart - start`
+  first) answers the receiver before anything is checked: the loop runs no iteration. Whatever
+  the loop would treat otherwise fails into the body, `super`'s loop, before any effect, so that
+  its errors and the stores it makes before one stay what they are: an index outside the receiver
+  or the source; a source of another kind (an Array, an Interval, a String); a receiver or a
+  ByteBuffer source of a subclass, told by the method's `CLASS` slot, so that a redefined
+  `at:put:` or `at:` is sent; a read-only receiver; a receiver that is a shared location (region 0
+  or a shared region), whose units the loop writes through the mode's shared write; and the
+  barrier's refusals the loop signals, `OwnershipError` and `AccessSuspended`, which the loop
+  meets at its first access of that object, before any effect, deciding byte by byte where a
+  grant covers a range. A refusal that is no error — a wait for another attempt's grant or a
+  candidate's turn, an attempt's retry, a speculative attempt's guard, broader Level 0's
+  barrier — is the primitive's own (`primitives::fault`), before any store.
+- **The range in a transaction** (brief item 1). A managed write is logged by the mode's
+  `write_owned` before its store, one undo entry `(object, unit, old)` per 64-bit unit of a byte
+  object, behind a 64-entry filter (ADR-019 C.2); the loop's byte stores told the mode once per
+  byte. The new barrier accessor `mt_authority::write_owned_bytes_trusted` (beside
+  `write_owned_byte_trusted`) tells the mode of every unit the range touches — at most `n / 8 + 2`
+  for `n` bytes —, all of them before the first store, then writes each unit by one
+  read-modify-write of its word (`Heap::update_unit_seqcst`), an edge unit's other bytes kept. So
+  the undo log's record is unchanged, an entry per unit as the loop's stores leave it, an abort
+  restores the range, a buffer the attempt allocated takes no entry, and a unit the mode refuses
+  (broader Level 0's full logs, a guard) leaves the buffer as it was. No load-bearing record
+  changed, so no ADR is amended. One undo record for a whole range would log a 1 MiB replace as
+  one entry rather than 131,072, at the price of a new kind of entry (ADR-019 C.2). The timing
+  below shows the per-unit records cost about 3.3 ms a mebibyte, and only for a buffer older
+  than the attempt — the encoder's is the attempt's own —, so they are kept (the TESSERA
+  session's word of 2026-11-26).
+- **Authority** as `ByteBuffer >> at:put:` has it: a ByteBuffer source read with Read
+  (`read_bytes`, a shared one unit by unit through the mode), as the loop's first `at:` reads it,
+  then the receiver authorized whole for Write (`resolve_object`) before the first store; bytes
+  store no reference, so a write under a lease validates nothing.
+- **Tests**: `mt-interp`'s unit tests of the module (the receiver as its own source against the
+  loop for every range and source start of buffers of 0 to 19 bytes, the two directions of an
+  overlap, the bounds of a replace and of a copy at SmallIntegers' extremes); `mt-authority`'s
+  `a_range_store_tells_the_mode_of_every_unit_before_it_stores` (the units told once, in order,
+  before any store; the edges; a refusal before any store; the bounds, another format, a value);
+  `tests/image.rs`'s `byte_copies_store_what_the_loop_stores_through_the_kernel_image` (every
+  range of a 13-byte buffer from a ByteArray, a ByteBuffer and the receiver against the loop,
+  every copy, a range past the end run by the loop); `Kernel-Tests`' `ByteCopyTest` (every range
+  and overlap against an explicit `to:do:` loop, empty ranges, the refusals and the loop's stores
+  before its error, the inherited copies, a mebibyte each way, inside `Transaction atomic:` a
+  replace kept and replaces rolled back by an abort, and a buffer an actor owns refused with
+  `OwnershipError` as a write and as a source, with PrimitiveBarrierTest's keeper).
+- **The timing** (2026-11-27 16:26, the machine quiet, 3.7 % busy; the release binary over the
+  slice's kernel image, `manytalk run --eval`, each run three times, the operands' own run of
+  0.04 to 0.05 s taken off): a replace of 1 MiB from a ByteArray takes **about 0.55 ms** (100 in
+  0.100 to 0.101 s), against 0.50 s for the loop's `at:put:` of the same bytes (0.53 to 0.55 s a
+  run), some 900 times faster; the receiver as its own overlapping source about 1.35 ms (the
+  repeated bytes built in a copy first); `copyFrom:to:` of 1 MiB **about 0.85 ms** (the copy, the
+  allocation and the completion's hash), against 2.24 s for the inherited method, some 2,600
+  times faster. Inside `Transaction atomic:` a replace into a buffer the attempt allocated takes
+  about 1.2 ms a mebibyte (the attempt's range test per unit) and one into an older buffer about
+  3.9 ms (131,072 undo entries). One call copies the whole range, unpolled, as `sha384Digest`
+  hashes a whole message (1.7 ms a mebibyte): an entry is at most 1 MiB, so nothing is chunked.
+- **Checks** (targeted, D137; 2026-11-27 14:08 to 14:25 on the merged tree, TESSERA's merge of
+  main 0.6.0 under the slice, each run after the lock check): rustfmt; `cargo test -p
+  mt-authority` (197), `-p mt-interp` (every test binary, 220), `-p mt-tx` (9),
+  `-p mt-syntax --test corpus_syntax`; clippy (`--all-targets`) and rustdoc with `-D warnings`
+  for `mt-authority`, `mt-interp` and `mt-tx` — clippy's doc lint found a module doc line that
+  began with `>>`, rewrapped —; `docs_check`; the image's build (0 errors, 0 warnings);
+  Kernel-Tests (1,092, 17 skipped for `fault-injection`; `ByteCopyTest`'s 9 among them) under the
+  reference executor, `--parallel`, `--level0` and `--level0=broad` with the release binary, and
+  `ByteCopyTest` with `PrimitiveBarrierTest` under the four with the debug binary, its debug
+  assertions on — all green.
+- **How the project calls them**: it does already. `TesseraByteWriter >> nextPutAll:` and `grow:`
+  send `replaceFrom:to:with:startingAt:` to its ByteBuffer, and the checksums and OIDs take
+  `copyFrom: 1 to: 16` of a digest, so encoding a byte string copies it in one primitive; the
+  decoder's `readBytes:from:` can take `aStream next: aCount` (`ReadStream >> next:` answers
+  `copyFrom:to:` of its ByteArray), refusing an answer shorter than `aCount` as truncated, instead
+  of its loop of `next`. `TesseraByteWriter`'s class comment, which says the kernel has no bulk
+  copy, is the TESSERA session's to change.

@@ -1,6 +1,7 @@
-"Fixture of PrimitiveBarrierTest: an actor behaviour that keeps the root of the transfer envelope
-it receives. The unit is the actor's from the envelope's acceptance on (ADR-017 B.4, §15.2), so
-the sender's retained alias of the root grants nothing. In later turns the keeper answers
+"Fixture of PrimitiveBarrierTest, and of ByteCopyTest's refused buffer (branch TESSERA, ADR-T01
+F row H11): an actor behaviour that keeps the root of the transfer envelope it receives. The
+unit is the actor's from the envelope's acceptance on (ADR-017 B.4, §15.2), so the sender's
+retained alias of the root grants nothing. In later turns the keeper answers
 shareable facts about what it keeps: the bytes of a ByteBuffer, whether construction storage was
 completed, whether an exception has a signal context. The test checks through them, from outside
 the actor, that a refused primitive left the foreign storage untouched."
