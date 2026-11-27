@@ -122,7 +122,8 @@ Recorded in the documents, each for the stream that next works there:
 
 - an index of the method cache independent of addresses, where today's is direct-mapped by the
   selector's address (ADR-032's notes of WS-R1P.1; ADR-026 B.5's simulations compared address- and
-  hash-indexed caches);
+  hash-indexed caches); with 0.6.0's image and the frozen code region two selectors of the `Plain`
+  guard loop share a slot, about 14 % of its time (D152; ADR-033's notes of WS-PL1);
 - on macOS `calloc` clears a freed block it reuses in full, so a heap made after another was
   dropped clears two of the allocator's zeroed blocks whole: the class table's 40 MiB as it is made
   (a second default heap 42.7 MiB resident, made in 1.7 ms) and, where heaps compact, the side

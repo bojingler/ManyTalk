@@ -328,6 +328,21 @@ by the administrator (D151).
   rule's walk; the method cache's lookups, indexed by the selector's address, at 0.33 to 0.93 of
   0.5's on seven programs and 1.06 on one. On Windows under `--zeroed-semispaces` the region's
   words, about 16 MiB, lie above the ceiling's commit, as the side tables do (D126).
+- **The `Plain` loop runs about 14 % longer with the region on the release machine** (found after
+  the release by slice WS-P12.1's readings, ADR-033's notes; the administrator's decision D152): of
+  ADR-032 G.3's 61 guard rows read at `on` against `off` on one 0.6.0 binary, five lie above
+  1 + σ, all the `Plain` loop of `tx_costs`, at 1.136 to 1.141 times `off`'s time under the
+  reference executor and on one worker, at both code layouts (3 261 to 3 265 against 2 867 to
+  2 875 ms); every other row lies within 1 + σ. Against 0.5.0 the same loop reads 1.12 to 1.14 in
+  the §34.4 baseline's C.1 row and 1.158 to 1.208 in its interpreter rows. The prototype's
+  readings and the Linux machine's showed no such cost. The cause (slice WS-PL1) is a collision in
+  the method cache, 1 024 slots direct-mapped by a hash of the class and the selector's address:
+  the region moves every Symbol, and with this image `OrderedCollection>>removeFirst` and the
+  `isEmpty` it sends share a slot and evict each other once an iteration (2 000 046 misses at `on`
+  against 70 at `off`, about 200 ns a miss); with the hash salted so that its slots fall
+  otherwise, the loop runs at 1.009 of `off`'s time. A layout accident of this image, which any
+  change to the kernel's code may move;
+  `--gc-frozen-code off` is the way back for a workload it matters to.
 - **Where the heap compacts, its pauses are longer than a copy's** (ADR-034's consequences; as in
   0.5): at the same collection points a compaction paused 2.0 to 2.9 times the copy at the
   count-up's threads on the release machine and about 1.6 times at one thread, 1.0 to 3.0 times on
