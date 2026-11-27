@@ -8773,8 +8773,9 @@ bound to them (slice WS-K43's retired references) —, listed by `code.classes` 
 mark, version and `identityHash`, which `code.class`, `code.protocols` and `code.source` take.
 What changes is how a listing finds them. Since slice WS-K46 `PackageManager` keeps them apart
 besides, by package, in a **retired index**: each retired version — a version a new one replaced,
-a removed class, a class declared at run time and never bound — as a row read once, when it was
-retired (`{ class. name. superclass. kind. category. version. identityHash }`). `code.classes`
+a removed class, a class declared at run time and never bound — as a row read once
+(`{ class. name. superclass. kind. category. version. identityHash }`): when the manager retires
+the class, or, for one the walk below found, at its package's first listing after the walk. `code.classes`
 (the browser's classes pane, MCP's `list_classes`) reads a package's live classes from the global
 table and its retired versions' entries from their rows (`PackageManager classesOfPackage:`), and
 `code.packages` counts both without visiting a retired version (`packageCensus`); `code.findClass`

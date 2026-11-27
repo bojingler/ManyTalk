@@ -165,9 +165,10 @@ The retired index (slice WS-K46; ADR-021 C.5's amendment; WS-SL1's finding: a li
 linked class and read every retired version, so that a session that redefines classes made its
 own package's listing slower with every version). C.5's retired classes stay linked, reachable,
 unbound and listed; I keep them apart besides, by package — a version a new one replaced, a
-removed class, a class declared at run time and never bound —, each as a row read once, when it
-was retired: { class. name. superclass. kind. category. version. identityHash } (class side's
-retiredRowOf:version:). classesOfPackage: answers a package's { held. live. retired }: its live
+removed class, a class declared at run time and never bound —, each as a row read once: {
+class. name. superclass. kind. category. version. identityHash } (class side's
+retiredRowOf:version:), read when I retire the class, or for one a walk found at its package's
+first listing after the walk (rowsOfPackage:). classesOfPackage: answers a package's { held. live. retired }: its live
 classes from the global table, as classesInPackage: reads it, with their versions, and its retired
 versions' rows, copied; packageCensus counts every package's live classes and retired versions; so
 the browser's classes pane, code.packages and MCP's list_classes visit no retired version, and ask
@@ -527,8 +528,9 @@ PackageManager class >> classesOfPackage: aSymbolOrNil [
 	whether the registry holds the package; live the classes bound to their names whose package it
 	is, each a read-only { class. version }; retired its retired versions — a version a new one
 	replaced, a removed class, a class declared at run time and never bound —, each a read-only
-	{ class. name. superclass. kind. category. version. identityHash } read once, when the class
-	was retired, from the retired index (the class comment). The browser's classes pane and
+	{ class. name. superclass. kind. category. version. identityHash } read once — when the manager
+	retired the class, or at its package's first listing after a walk found it —, from the retired
+	index (the class comment). The browser's classes pane and
 	list_classes list them (ToolSession >> classes:id:) without visiting a retired version."
 	^ self request: #classesOfPackage: with: (aSymbolOrNil == nil ifTrue: [ nil ] ifFalse: [ aSymbolOrNil asSymbol ])
 ]
@@ -2246,7 +2248,7 @@ PackageManager >> classesOfPackage: aSymbolOrNil [
 	^ {
 		name ~~ nil and: [ packages includesKey: name ].
 		live asArray asReadOnlyCopy.
-		(retired at: name ifAbsent: [ #() ]) asArray asReadOnlyCopy } asReadOnlyCopy
+		self rowsOfPackage: name } asReadOnlyCopy
 ]
 
 { #category : #'retired index' }
@@ -2314,23 +2316,42 @@ PackageManager >> buildRetiredIndex [
 
 { #category : #'retired index' }
 PackageManager >> enterRetiredFrom: aClass absent: aBlock [
-	"Enter aClass when its name is not bound to it (retire:), then, depth first, its subclasses; the
-	loop is inlined and aBlock, answering nil, made once for the whole walk."
+	"Enter aClass when its name is not bound to it — the class itself, read into its row at its
+	package's first listing (rowsOfPackage:) —, then, depth first, its subclasses; the loop is
+	inlined and aBlock, answering nil, made once for the whole walk."
 	| subclasses |
-	(Smalltalk at: (Behavior nameOf: aClass) asSymbol ifAbsent: aBlock) == aClass ifFalse: [ self retire: aClass ].
+	(Smalltalk at: (Behavior nameOf: aClass) asSymbol ifAbsent: aBlock) == aClass ifFalse: [ (self retiredOfPackage: (Behavior packageOf: aClass)) add: aClass ].
 	subclasses := Behavior subclassesOf: aClass.
 	1 to: subclasses size do: [ :index | self enterRetiredFrom: (subclasses at: index) absent: aBlock ]
 ]
 
 { #category : #'retired index' }
 PackageManager >> retire: aClass [
-	"Enter the retired class aClass under its package (nil for none): its row, read now
-	(retiredRowOf:)."
-	| package var rows |
-	package := Behavior packageOf: aClass.
-	rows := retired at: package ifAbsent: [ nil ].
-	rows == nil ifTrue: [ rows := retired at: package put: OrderedCollection new ].
-	rows add: (self retiredRowOf: aClass)
+	"Enter the retired class aClass under its package (nil for none), its row read now
+	(retiredRowOf:): a removal's class, the version a new one replaced."
+	(self retiredOfPackage: (Behavior packageOf: aClass)) add: (self retiredRowOf: aClass)
+]
+
+{ #category : #'retired index' }
+PackageManager >> retiredOfPackage: aSymbolOrNil [
+	"The retired index's collection of the package aSymbolOrNil, made when it has none."
+	| var rows |
+	rows := retired at: aSymbolOrNil ifAbsent: [ nil ].
+	rows == nil ifTrue: [ rows := retired at: aSymbolOrNil put: OrderedCollection new ].
+	^ rows
+]
+
+{ #category : #'retired index' }
+PackageManager >> rowsOfPackage: aSymbolOrNil [
+	"The retired versions' rows of the package aSymbolOrNil, a read-only Array: a class the walk
+	entered (buildRetiredIndex) is read into its row here, at the first listing of its package
+	after the walk, and kept so, so that a walk reads no more of a class than whether its name is
+	bound to it and its package, and a row is read once whichever way its class came in."
+	| rows |
+	rows := retired at: aSymbolOrNil ifAbsent: [ ^ #() ].
+	1 to: rows size do: [ :index |
+		(Behavior isClass: (rows at: index)) ifTrue: [ rows at: index put: (self retiredRowOf: (rows at: index)) ] ].
+	^ rows asArray asReadOnlyCopy
 ]
 
 { #category : #'retired index' }

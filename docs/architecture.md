@@ -2418,7 +2418,7 @@ first only to know which change it is, and maps every refusal onto D.1's error t
 header change with its classification. `code.classes` lists a retired class beside the one bound to
 its name, with its version and an identity hash by which the read operations reach it — since slice
 WS-K46 from `PackageManager`'s retired index (`classesOfPackage:`), which keeps the retired
-versions apart by package, each a row read when it was retired, so that a listing reads the
+versions apart by package, each a row read once, so that a listing reads the
 package's live classes alone and copies the retired rows (ADR-021 C.5's amendment); `code.packages`
 lists the registry's packages, a run-time one without a class included, counted from the same
 index (`packageCensus`). `<mt-browser>` edits a class's header
