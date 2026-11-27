@@ -52,6 +52,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   (the fx review's m2; slice WS-K46): every row's source written to its file, and for each short
   test's rows at once, in one class, the journal's record and a new version.
 
+- **The method cache: 1 024 sets of two ways, chosen by the selector's identity hash** (ADR-026 B.5
+  as amended for 0.7.0; the administrator's decision D153; slice WS-SC1). It was 1 024 entries,
+  direct-mapped by a hash of the receiver's class and the selector's address. A send's set now
+  comes from the class and the selector's identity hash — a Symbol's semantic hash, the same
+  wherever the image, the collector or the frozen code region places it —, and a fill takes the
+  set's empty way, else its least recently used; the first way is compared first and the bit
+  that names the least recently used way is written only when it changes. 64 KiB of entries a
+  worker, each set one 64-byte line; restricted Level 0's summary bytes and record indices follow
+  the entries per slot (6 KiB a worker, allocated only under the flag; ADR-022 B.1 as amended). On
+  0.6.0's image the reference suite's misses fall from 6.5 to 12.7 million, varying with where the
+  collector and the region place selectors, to 1.90 to 1.91 million at every placement measured
+  (ADR-026's notes of slice WS-SC1); on the release machine the reference suite and the suite on
+  15 workers ran at 0.984 to 0.985 of 0.6.0's time (one round, RESULTS.md). The epoch, the clear
+  and the emptying at every collection are as before. The measuring build `placement` counts the
+  new geometry, and B.5's simulations take the identity hash from the cache's key.
+
 ### Fixed
 
 - `manytalk mcp`'s supervisor no longer forgets an approval's question silently when its bound
@@ -84,6 +100,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `initialize`, still passes, ADR-035's notes). An extension category's package is found
   by a lookup of its candidates — the text after the star, then each prefix of it before a hyphen,
   longest first —, not by a walk over every name the registry knows.
+
+- **The `Plain` loop's cost with the frozen code region** (0.6.0's known limit; D152, D153): two of
+  its keys, `OrderedCollection>>removeFirst` and the `isEmpty` it sends, shared a slot of the
+  direct-mapped cache at `--gc-frozen-code on` and evicted each other once an iteration, 2 000 046
+  misses against 70 at `off` (ADR-033's notes of WS-PL1). In one set of two ways they no longer
+  evict each other: the loop misses 68 times at both settings and at every virtual layout counted,
+  and on the release machine it runs at 0.88 to 0.91 of 0.6.0's time at `on` and at 0.995 to 1.010
+  of its own time at `off`, where 0.6.0 read 1.12 to 1.14 (ADR-026's notes of slice WS-SC1). Where
+  0.6.0 had no collision the identity hash's load reads 1.001 to 1.029 of 0.6.0's time on that loop
+  and 0.999 to 1.019 on `send`, within the rows' spread; on x86-64 the price is not read yet.
 
 ## [0.6.0] - 2026-11-26
 

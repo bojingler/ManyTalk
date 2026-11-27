@@ -759,17 +759,18 @@ pub(crate) struct SendSite {
     pub(crate) pc: u32,
 }
 
-/// The predictor's key of a candidate send and the method cache's index of its entry (ADR-022
-/// H.2, B.1; slice WS-L1.2), which the issue records so that the observation's lesson finds the
-/// method's record, and its entry's byte, on whichever worker the owner then runs.
+/// The predictor's key of a candidate send and the method cache's set of its entry (ADR-022 H.2,
+/// B.1; slice WS-L1.2; the set since slice WS-SC1, ADR-026 B.5), which the issue records so that
+/// the observation's lesson finds the method's record, and its entry's byte in whichever way of the
+/// set that worker's cache holds it, on whichever worker the owner then runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SendKey {
     /// The receiver's class index (the method cache's key).
     class: u32,
     /// The selector's identity hash.
     selector_hash: u32,
-    /// The method cache's index of the send's entry.
-    cache_index: usize,
+    /// The method cache's set of the send's entry (`MethodCache::set_of_slot`).
+    cache_set: usize,
     /// The issuing code's identity hash (ADR-028 J.4 item 1; slice WS-L2.3): with the issue's
     /// `pc`, the site a recovery lesson teaches.
     code: u32,
@@ -886,7 +887,7 @@ impl Interpreter {
     // The Level0 mode: candidacy and the issue (C.1, C.3)
     // -----------------------------------------------------------------------------------------
 
-    /// The summary byte of the method cache's entry `index` for `method`, the send of `selector` to
+    /// The summary byte of the method cache's slot `index` for `method`, the send of `selector` to
     /// an instance of class index `class` (ADR-022 B.1, B.3, H.2): computed at the entry's first
     /// consideration on this worker — from the worker's predictor record when it is the method's
     /// still (it survives a collection, which empties the method cache), else from the method's
@@ -1004,7 +1005,7 @@ impl Interpreter {
 
     /// One candidacy of a method under the predictor's back-off (H.2; slice WS-L1.2): counted as a
     /// candidacy the predictor suppressed, without the predictor's lookup — the record is the one
-    /// the cache entry `index` names, which, having a history, keeps its way —, its countdown one
+    /// the cache's slot `index` names, which, having a history, keeps its way —, its countdown one
     /// shorter; at its end the entry is a candidate again ([`SUMMARY_CANDIDATE`]). Inside
     /// `withoutLevelZeroDo:` nothing is counted (candidacy is off).
     fn level0_countdown(&mut self, process: &Process, index: usize) {
@@ -1026,7 +1027,7 @@ impl Interpreter {
     }
 
     /// The candidacy of a `Send` or `SuperSend` at `site` resolved to `method` — a compiled method
-    /// without a primitive whose summary byte `byte`, in the method cache's entry `index`, says it
+    /// without a primitive whose summary byte `byte`, in the method cache's slot `index`, says it
     /// is worth trying — sent as `selector` to an instance of class index `class` with `arity`
     /// arguments on the stack (ADR-022 C.1; see the module documentation), and the issue of its
     /// attempt (C.3) when every condition holds: `Some(step)` once issued, `None` for the send to
@@ -1084,8 +1085,9 @@ impl Interpreter {
                 record.skip = record.skip.saturating_sub(1);
                 let forever = record.forever;
                 bump(&counters.suppressed);
+                let set = crate::send::MethodCache::set_of_slot(index);
                 self.cache
-                    .level0_follow(index, method, epoch, at, Some(forever));
+                    .level0_follow(set, class, method, epoch, at, Some(forever));
                 #[cfg(feature = "level0-stats")]
                 self.level0_stat(heap, method, |s| s.suppressed += 1);
                 return None;
@@ -1154,7 +1156,8 @@ impl Interpreter {
             // receiver's slots) stops paying its candidacy on every send.
             #[cfg(feature = "level0-stats")]
             let lesson = self.level0_lesson(at);
-            self.level0_refused(at, index, method, epoch);
+            let set = crate::send::MethodCache::set_of_slot(index);
+            self.level0_refused(at, set, class, method, epoch);
             #[cfg(feature = "level0-stats")]
             {
                 let cause = if self.level0_admissible_receiver(heap, process, receiver, summary) {
@@ -1225,7 +1228,7 @@ impl Interpreter {
         let key = SendKey {
             class,
             selector_hash,
-            cache_index: index,
+            cache_set: crate::send::MethodCache::set_of_slot(index),
             code: heap.ident_hash(frame.code),
         };
         self.level0_issue(heap, process, &table, slot, site, method, arity, key, pool)
@@ -1309,7 +1312,8 @@ impl Interpreter {
             issue.code_epoch = epoch;
             issue.class_key = key.class;
             issue.selector_hash = key.selector_hash;
-            issue.cache_index = key.cache_index as u16;
+            // ADR-026 B.5 (slice WS-SC1): the set; the way is the observing worker's own.
+            issue.cache_index = key.cache_set as u16;
             issue.code = key.code;
         });
         process.stack.truncate(height);
@@ -1899,11 +1903,12 @@ impl Interpreter {
 
     /// The predictor's lesson of a refusal of the candidate send's receiver or arguments (C.1 item
     /// 2; slice WS-L1.5): the method's record `at` — the one the predictor's say
-    /// found for the send — backs off as after a drop, and the method cache entry `cache_index`
-    /// follows its suppression. A receiver of the same class refused once is refused again but
-    /// for the arguments' kinds, so the back-off's countdown, and a renewed refusal at its end, is
-    /// what the send pays instead of the whole candidacy test each time.
-    fn level0_refused(&mut self, at: usize, cache_index: usize, method: Oop, epoch: u64) {
+    /// found for the send — backs off as after a drop, and the method's entry in the method cache's
+    /// set `cache_set`, sent to class index `class`, follows its suppression (ADR-026 B.5; slice
+    /// WS-SC1). A receiver of the same class refused once is refused again but for the arguments'
+    /// kinds, so the back-off's countdown, and a renewed refusal at its end, is what the send pays
+    /// instead of the whole candidacy test each time.
+    fn level0_refused(&mut self, at: usize, cache_set: usize, class: u32, method: Oop, epoch: u64) {
         self.level0_adopt(at);
         let Some(predictor) = self.level0.as_mut() else {
             return;
@@ -1914,7 +1919,7 @@ impl Interpreter {
         let after = record.suppression();
         if after != before {
             self.cache
-                .level0_follow(cache_index, method, epoch, at, after);
+                .level0_follow(cache_set, class, method, epoch, at, after);
         }
         self.level0_publish(at);
     }
@@ -1925,12 +1930,14 @@ impl Interpreter {
     /// the lesson is learnt on the worker that observes, its record of the method found by the
     /// send's keys (made there, should the owner observe on another worker than it issued on), and
     /// a lesson that suppresses the method sets the suppression bit of its entry on this worker
-    /// when the entry is still the method's ([`SUMMARY_SUPPRESSED`], or neither bit once the
-    /// suppression lasts until the method changes). Since slice WS-L2.3 (ADR-028 J.4 item 3) the
-    /// lesson builds on the workers' shared lesson of the method, merged in first, and a lesson
-    /// that changes the record is published to the shared table.
+    /// when a way of the issue's set holds the method's entry still ([`SUMMARY_SUPPRESSED`], or
+    /// neither bit once the suppression lasts until the method changes; ADR-026 B.5, slice
+    /// WS-SC1: the way this worker's cache gave it, which need not be the issuing worker's).
+    /// Since slice WS-L2.3 (ADR-028 J.4 item 3) the lesson builds on the workers' shared lesson
+    /// of the method, merged in first, and a lesson that changes the record is published to the
+    /// shared table.
     fn level0_learn(&mut self, heap: &Heap, table: &Level0Table, slot: u8, zero: Option<bool>) {
-        let (method, class, selector_hash, cache_index) = table.with_issue(slot, |issue| {
+        let (method, class, selector_hash, cache_set) = table.with_issue(slot, |issue| {
             (
                 issue.method,
                 issue.class_key,
@@ -1969,7 +1976,7 @@ impl Interpreter {
         let lengthened = lesson != (record.k, record.forever);
         if after != before {
             self.cache
-                .level0_follow(cache_index, method, epoch, at, after);
+                .level0_follow(cache_set, class, method, epoch, at, after);
         }
         if changed {
             self.level0_publish(at);

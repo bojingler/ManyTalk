@@ -42,14 +42,72 @@ struct CacheEntry {
     epoch: u64,
 }
 
-const CACHE_SIZE: usize = 1024;
+/// The method cache's sets (ADR-026 B.5 as amended for 0.7.0, D153; slice WS-SC1).
+pub(crate) const CACHE_SETS: usize = 1024;
+/// The ways of a set: two entries, one 64-byte line ([`CacheSet`]).
+pub(crate) const CACHE_WAYS: usize = 2;
+/// The cache's slots, sets × ways: set `s` holds slots `2s` and `2s + 1`, and restricted Level 0's
+/// summary byte and record index live per slot beside its entry.
+pub(crate) const CACHE_SLOTS: usize = CACHE_SETS * CACHE_WAYS;
 
-/// The global method cache: direct-mapped by `(ClassIndex, selector oop)`, every entry stamped
-/// with the code-modification epoch it was filled under (ADR-006 hook 8, §28.3). Emptied on
-/// every collection because selectors and methods are oops.
+// One LRU bit names one of two ways, and a set is one line; the sets' mask needs a power of two.
+const _: () =
+    assert!(CACHE_WAYS == 2 && CACHE_SETS.is_power_of_two() && CACHE_SETS.is_multiple_of(64));
+const _: () = assert!(std::mem::size_of::<CacheSet>() == 64);
+
+/// One set of the method cache: its two ways, 32 bytes each (`size_of::<Option<CacheEntry>>()`,
+/// the `Option` taking a niche of [`Resolved`]), aligned so that a lookup reads one line.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C, align(64))]
+struct CacheSet([Option<CacheEntry>; CACHE_WAYS]);
+
+/// The selector's key `k` in the method cache's index (ADR-026 B.5; slice WS-SC1): its identity
+/// hash — for a Symbol its semantic hash, held in `H1` from its completion (ADR-001; ADR-026
+/// Found 4), computed from its bytes and the image's hash salt, so the same in every image built
+/// with one salt, at every base, at `--gc-frozen-code on` and `off` and after every collection or
+/// re-form —: `SharedHeap::ident_hash_inline`, `locate`'s loads of the heap's base and of the
+/// space's bump pointer and its two release asserts, then the load of the selector's `H1`. A
+/// selector that is no heap reference, which a send can be handed (an actor message's selector
+/// slot is read as it is), keys by its bits over 8, as the address index did, since it has no
+/// header to read. Always inlined, and the accessor too: x86-64's inliner left this a call of
+/// every lookup in 0.2.1 (slice WS-A13.1) and `SharedHeap::header1` one in 0.7.0's first build
+/// (WS-SC1's review), where aarch64's inlined both.
+#[inline(always)]
+pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
+    if selector.is_reference() {
+        u64::from(heap.ident_hash_inline(selector))
+    } else {
+        selector.raw() >> 3
+    }
+}
+
+/// The global method cache (ADR-026 B.5 as amended for 0.7.0, the administrator's decision D153;
+/// slice WS-SC1): **1 024 sets of two ways**, 2 048 entries of 32 bytes, 64 KiB a worker, every
+/// entry stamped with the code-modification epoch it was filled under (ADR-006 hook 8, §28.3),
+/// emptied on every collection because selectors and methods are oops.
 ///
-/// **Restricted Level 0's summary byte** (ADR-022 B.1, C.1; slice WS-L1.1): B.1's parallel
-/// `[u8; 1024]` beside the entries rather than a field of `CacheEntry`, whose 32 bytes stay as
+/// - **The index**: the set of `(ClassIndex, selector)` is `(h >> 40) mod 1 024` of the wrapping
+///   `h = (class × 0x9E37_79B9_7F4A_7C15 + k) × 0xD6E8_FEB8_6659_FD93`, `k` the selector's
+///   identity hash (`selector_key`): one dependent load of the selector's `H1`, where the
+///   address index of 0.6.0 and before (`k = selector.raw() >> 3`) loaded nothing. A Symbol's hash
+///   is its content's, so which keys share a set no longer follows where the image, the collector
+///   or the frozen code region (ADR-033 stage C) places the selectors: 0.6.0's `Plain` loop lost
+///   about 13 % at `--gc-frozen-code on` to two of its keys sharing one slot there (D152, WS-PL1).
+/// - **The replacement**: a lookup compares the set's first way's tags (class, selector, epoch),
+///   then the second's; a fill takes the first empty way — never filled since the last clear, or
+///   holding another epoch's entry, which can never hit again — else the least recently used,
+///   which one bit per set names, written on a hit only when it changes: a loop whose keys keep
+///   to one way of each set writes nothing, while two keys of one set used in turn — the `Plain`
+///   loop's `removeFirst` and `isEmpty` where they share a set — write it at every hit. Two keys
+///   of one set therefore never evict each other; a third evicts the one used longest ago.
+/// - **Why** (ADR-026 B.5's counts, WS-P4.1 in 0.2.1 and WS-SC1 on 0.6.0's image): the reference
+///   suite's misses fall about fivefold against the 1 024 direct-mapped entries, the identity index
+///   within 10 % of the address index's at this geometry, the least recently filled way more than
+///   2 % above the least recently used. A miss's lookup and fill are out of line and cold, so
+///   that a send's hit path is the key, the set's line and its tags.
+///
+/// **Restricted Level 0's summary byte** (ADR-022 B.1, C.1; slice WS-L1.1): B.1's parallel array
+/// of a byte a slot beside the entries rather than a field of `CacheEntry`, whose 32 bytes stay as
 /// they are — allocated at the worker's first `Level0` consideration, empty otherwise, reset to
 /// `SUMMARY_UNKNOWN` when its entry is filled and emptied with the cache, so that
 /// a flag-off session's fill pays one test of an empty vector on the miss path and nothing else.
@@ -58,7 +116,11 @@ const CACHE_SIZE: usize = 1024;
 /// array names each classified entry's record in the worker's predictor, so that a send of a
 /// method the predictor suppresses counts its back-off down on that record without the
 /// predictor's lookup, and a method suppressed for ever (until it changes, since slice WS-L2.3) is
-/// no candidate at all.
+/// no candidate at all. Both arrays — and `level0-bound`'s third — are per slot since slice WS-SC1
+/// (2 048 bytes and 4 096, 6 KiB a worker beside the entries' 64 KiB, allocated only when the flag
+/// considers a send): a slot's byte belongs to the entry the slot holds, `lookup_cached_at`
+/// answers the slot of the hit or the fill, and a lesson learnt on another worker than the issue's
+/// finds the method's way of the issue's set by its entry (`level0_follow`, ADR-026 B.5).
 ///
 /// **The byte's packing** (B.1, H.2; slices WS-L1.1 and WS-L1.2; the constants are
 /// `mt_interp::level0`'s, crate-private):
@@ -78,18 +140,26 @@ const CACHE_SIZE: usize = 1024;
 /// candidacy looks the site up behind its method's record, after the byte said `CANDIDATE`. The
 /// predictor's reset forgets every byte (`MethodCache::level0_forget`).
 pub struct MethodCache {
-    entries: Vec<Option<CacheEntry>>,
+    /// The sets, [`CACHE_SETS`] of [`CACHE_WAYS`] entries: set `s`'s way `w` is slot
+    /// `s × CACHE_WAYS + w`.
+    sets: Box<[CacheSet; CACHE_SETS]>,
+    /// One bit per set, set `s` at bit `s % 64` of word `s / 64`: the way a fill of the set takes
+    /// when both hold entries of the current epoch — its least recently used. Every fill and
+    /// every hit leaves it naming the other way, a hit writing it only when that changes it; a
+    /// clear leaves it, since it matters only once both ways have been filled again, and every
+    /// fill writes it.
+    lru: [u64; CACHE_SETS / 64],
     /// Hits and misses since creation (diagnostics).
     pub hits: u64,
     /// Misses since creation.
     pub misses: u64,
-    /// The summary byte of each entry for the `Level0` mode (empty until the first one).
+    /// The summary byte of each slot for the `Level0` mode (empty until the first one).
     level0: Vec<u8>,
-    /// The index of each classified entry's record in the worker's predictor (slice WS-L1.2;
-    /// allocated with `level0`), meaningful while the entry's byte is known.
+    /// The index of each classified slot's record in the worker's predictor (slice WS-L1.2;
+    /// allocated with `level0`), meaningful while the slot's byte is known.
     level0_record: Vec<u16>,
-    /// `level0-bound` (ADR-029 K row 6): the entries a candidate method was classified on
-    /// without a predictor record.
+    /// `level0-bound` (ADR-029 K row 6): the slots a candidate method was classified on without
+    /// a predictor record.
     #[cfg(feature = "level0-bound")]
     level0_no_record: Vec<bool>,
 }
@@ -103,8 +173,10 @@ impl Default for MethodCache {
 impl MethodCache {
     /// An empty cache.
     pub fn new() -> MethodCache {
+        let sets: Box<[CacheSet]> = vec![CacheSet::default(); CACHE_SETS].into_boxed_slice();
         MethodCache {
-            entries: vec![None; CACHE_SIZE],
+            sets: sets.try_into().expect("CACHE_SETS sets"),
+            lru: [0; CACHE_SETS / 64],
             hits: 0,
             misses: 0,
             level0: Vec::new(),
@@ -114,54 +186,118 @@ impl MethodCache {
         }
     }
 
-    /// The entry index of `(class, selector)`: where the entry, its summary byte and its record's
-    /// index live (the predictor's lessons find the byte by it, slice WS-L1.2).
-    pub(crate) fn index(class: u32, selector: Oop) -> usize {
+    /// The set of `(class, selector)`, `key` the selector's key ([`selector_key`]): bits 40 to 49
+    /// of the mix in [`MethodCache`]'s documentation (ADR-026 B.5).
+    #[inline]
+    pub(crate) fn set_of(class: u32, key: u64) -> usize {
         let h = u64::from(class)
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            .wrapping_add(selector.raw() >> 3)
+            .wrapping_add(key)
             .wrapping_mul(0xD6E8_FEB8_6659_FD93);
-        (h >> 40) as usize & (CACHE_SIZE - 1)
+        (h >> 40) as usize & (CACHE_SETS - 1)
     }
 
-    fn get(&mut self, class: u32, selector: Oop, epoch: u64) -> Option<(Oop, Resolved)> {
-        let e = self.entries[Self::index(class, selector)]?;
-        if e.class == class && e.selector == selector && e.epoch == epoch {
-            self.hits += 1;
-            Some((e.method, e.resolved))
-        } else {
-            None
+    /// The set of slot `slot`.
+    #[inline]
+    pub(crate) fn set_of_slot(slot: usize) -> usize {
+        slot / CACHE_WAYS
+    }
+
+    /// The way of `set` its LRU bit names.
+    #[inline]
+    fn lru_way(&self, set: usize) -> usize {
+        ((self.lru[set / 64] >> (set % 64)) & 1) as usize
+    }
+
+    /// Way `way` of `set` was hit or filled: the bit names the other way, written only when it
+    /// named this one.
+    #[inline]
+    fn touch(&mut self, set: usize, way: usize) {
+        if self.lru_way(set) == way {
+            self.lru[set / 64] ^= 1 << (set % 64);
         }
     }
 
-    fn put(&mut self, class: u32, selector: Oop, method: Oop, resolved: Resolved, epoch: u64) {
+    /// The method and the resolved primitive of `(class, selector)` under `epoch`, with the slot
+    /// that holds them; `key` the selector's key ([`selector_key`]). The first way's tags are
+    /// compared first.
+    #[inline]
+    pub(crate) fn get(
+        &mut self,
+        class: u32,
+        selector: Oop,
+        key: u64,
+        epoch: u64,
+    ) -> Option<(Oop, Resolved, usize)> {
+        let set = Self::set_of(class, key);
+        for way in 0..CACHE_WAYS {
+            if let Some(e) = self.sets[set].0[way]
+                && e.class == class
+                && e.selector == selector
+                && e.epoch == epoch
+            {
+                self.hits += 1;
+                self.touch(set, way);
+                return Some((e.method, e.resolved, set * CACHE_WAYS + way));
+            }
+        }
+        None
+    }
+
+    /// The way a fill of `set` under `epoch` takes: the first empty one — never filled since the
+    /// last clear, or holding another epoch's entry —, else the least recently used.
+    #[inline]
+    fn victim(&self, set: usize, epoch: u64) -> usize {
+        self.sets[set]
+            .0
+            .iter()
+            .position(|e| e.is_none_or(|e| e.epoch != epoch))
+            .unwrap_or_else(|| self.lru_way(set))
+    }
+
+    /// Fills `(class, selector)` with its method under `epoch` after a miss (ADR-026 B.5's
+    /// replacement), `key` the selector's key ([`selector_key`]), and answers the slot; the slot's
+    /// summary byte is unknown again.
+    pub(crate) fn put(
+        &mut self,
+        class: u32,
+        selector: Oop,
+        key: u64,
+        method: Oop,
+        resolved: Resolved,
+        epoch: u64,
+    ) -> usize {
         self.misses += 1;
-        let index = Self::index(class, selector);
-        self.entries[index] = Some(CacheEntry {
+        let set = Self::set_of(class, key);
+        let way = self.victim(set, epoch);
+        self.sets[set].0[way] = Some(CacheEntry {
             class,
             selector,
             method,
             resolved,
             epoch,
         });
+        self.touch(set, way);
+        let slot = set * CACHE_WAYS + way;
         if !self.level0.is_empty() {
-            self.level0[index] = crate::level0::SUMMARY_UNKNOWN;
+            self.level0[slot] = crate::level0::SUMMARY_UNKNOWN;
         }
         #[cfg(feature = "level0-bound")]
-        if let Some(flag) = self.level0_no_record.get_mut(index) {
+        if let Some(flag) = self.level0_no_record.get_mut(slot) {
             *flag = false;
         }
+        slot
     }
 
     /// Empties the cache.
     pub fn clear(&mut self) {
-        self.entries.iter_mut().for_each(|e| *e = None);
+        self.sets.fill(CacheSet::default());
         self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
         #[cfg(feature = "level0-bound")]
         self.level0_no_record.fill(false);
     }
 
-    /// Forgets every entry's Level 0 summary byte (ADR-028 R.1, the predictor's reset; slice
+    /// Forgets every slot's Level 0 summary byte (ADR-028 R.1, the predictor's reset; slice
     /// WS-L2.3): each entry is classified again at its next `Level0` send, from a fresh record.
     pub(crate) fn level0_forget(&mut self) {
         self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
@@ -169,34 +305,34 @@ impl MethodCache {
         self.level0_no_record.fill(false);
     }
 
-    /// `level0-bound` (ADR-029 K row 6): entry `index` holds a candidate method that was
+    /// `level0-bound` (ADR-029 K row 6): slot `index` holds a candidate method that was
     /// classified without a predictor record.
     #[cfg(feature = "level0-bound")]
     pub(crate) fn level0_bound_no_record(&mut self, index: usize) {
         if self.level0_no_record.is_empty() {
-            self.level0_no_record = vec![false; CACHE_SIZE];
+            self.level0_no_record = vec![false; CACHE_SLOTS];
         }
         self.level0_no_record[index] = true;
     }
 
-    /// Whether entry `index` was classified without a predictor record (K row 6).
+    /// Whether slot `index` was classified without a predictor record (K row 6).
     #[cfg(feature = "level0-bound")]
     pub(crate) fn level0_bound_is_no_record(&self, index: usize) -> bool {
         self.level0_no_record.get(index).copied().unwrap_or(false)
     }
 
-    /// The `Level0` mode's summary byte of entry `index` (ADR-022 B.1), the parallel arrays
+    /// The `Level0` mode's summary byte of slot `index` (ADR-022 B.1), the parallel arrays
     /// allocated at the first call.
     #[inline]
     pub(crate) fn level0_byte(&mut self, index: usize) -> u8 {
         if self.level0.is_empty() {
-            self.level0 = vec![crate::level0::SUMMARY_UNKNOWN; CACHE_SIZE];
-            self.level0_record = vec![0; CACHE_SIZE];
+            self.level0 = vec![crate::level0::SUMMARY_UNKNOWN; CACHE_SLOTS];
+            self.level0_record = vec![0; CACHE_SLOTS];
         }
         self.level0[index]
     }
 
-    /// Records the summary byte of entry `index` and the index of its record in the worker's
+    /// Records the summary byte of slot `index` and the index of its record in the worker's
     /// predictor (slice WS-L1.2).
     #[inline]
     pub(crate) fn set_level0_byte(&mut self, index: usize, byte: u8, record: usize) {
@@ -206,35 +342,41 @@ impl MethodCache {
         }
     }
 
-    /// The index of entry `index`'s record in the worker's predictor (slice WS-L1.2), named when
-    /// the entry was classified or suppressed.
+    /// The index of slot `index`'s record in the worker's predictor (slice WS-L1.2), named when
+    /// the slot's entry was classified or suppressed.
     #[inline]
     pub(crate) fn level0_record(&self, index: usize) -> usize {
         usize::from(self.level0_record[index])
     }
 
-    /// A lesson of the predictor about `method` under `epoch` (ADR-022 H.2; slice WS-L1.2), on the
-    /// worker that learnt it: when entry `index` is still the method's under that epoch and
-    /// classified a candidate, its byte follows the record at `record` — suppressed for a count
-    /// of candidacies ([`crate::level0::SUMMARY_SUPPRESSED`], `CANDIDATE` clear), until the method
-    /// changes (`forever`: neither bit), or a candidate again. Anything else — the entry another
-    /// method's, refilled or never classified — is left alone: its next classification reads the
-    /// record.
+    /// A lesson of the predictor about `method`, sent to an instance of class index `class`,
+    /// under `epoch` (ADR-022 H.2; slice WS-L1.2), on the worker that learnt it: when a way of
+    /// `set` holds the method's entry for that class under that epoch (ADR-026 B.5: the issue
+    /// record names the set, and the observing worker's cache may hold the entry in another way
+    /// than the issuing worker's) and it is classified a candidate, its byte follows the record at
+    /// `record` — suppressed for a count of candidacies ([`crate::level0::SUMMARY_SUPPRESSED`],
+    /// `CANDIDATE` clear), until the method changes (`forever`: neither bit), or a candidate
+    /// again. Anything else — no way holding the method's entry, an entry refilled or never
+    /// classified — is left alone: its next classification reads the record.
     pub(crate) fn level0_follow(
         &mut self,
-        index: usize,
+        set: usize,
+        class: u32,
         method: Oop,
         epoch: u64,
         record: usize,
         suppressed: Option<bool>,
     ) {
         use crate::level0::{SUMMARY_CANDIDATE, SUMMARY_KNOWN, SUMMARY_SUPPRESSED};
-        let Some(Some(entry)) = self.entries.get(index) else {
+        let Some(ways) = self.sets.get(set) else {
             return;
         };
-        if entry.method != method || entry.epoch != epoch {
+        let Some(way) = ways.0.iter().position(|e| {
+            e.is_some_and(|e| e.class == class && e.method == method && e.epoch == epoch)
+        }) else {
             return;
-        }
+        };
+        let index = set * CACHE_WAYS + way;
         let Some(byte) = self.level0.get_mut(index) else {
             return;
         };
@@ -250,7 +392,7 @@ impl MethodCache {
         self.level0_record[index] = record as u16;
     }
 
-    /// Ends entry `index`'s countdown (slice WS-L1.2): `SUMMARY_SUPPRESSED` cleared and
+    /// Ends slot `index`'s countdown (slice WS-L1.2): `SUMMARY_SUPPRESSED` cleared and
     /// `SUMMARY_CANDIDATE` set again — the predictor's back-off is over.
     #[inline]
     pub(crate) fn level0_unsuppress(&mut self, index: usize) {
@@ -347,8 +489,8 @@ impl Interpreter {
     }
 
     /// [`lookup_cached`](Self::lookup_cached) for the `Level0` mode (ADR-022 B.1, C.1): also the
-    /// class index of `class` and the entry's index in the method cache, where the summary byte
-    /// lives.
+    /// class index of `class` and the slot of the method cache that holds the entry — the hit's,
+    /// or the fill's (ADR-026 B.5; slice WS-SC1) —, where the summary byte lives.
     pub(crate) fn lookup_cached_at(
         &mut self,
         heap: &Heap,
@@ -356,20 +498,14 @@ impl Interpreter {
         selector: Oop,
     ) -> Result<Option<(Oop, Resolved, u32, usize)>, VmError> {
         let key = self.class_index_of_class(heap, class)?.get();
-        let index = MethodCache::index(key, selector);
+        let k = selector_key(heap, selector);
         let epoch = self.code_epoch();
-        if let Some((method, resolved)) = self.cache.get(key, selector, epoch) {
-            return Ok(Some((method, resolved, key, index)));
+        if let Some((method, resolved, slot)) = self.cache.get(key, selector, k, epoch) {
+            return Ok(Some((method, resolved, key, slot)));
         }
-        // The measuring build `gc-census` (slice WS-R1P.1): the fill's loads apart.
-        #[cfg(feature = "gc-census")]
-        let _lookup = mt_heap::gc_census::lookup_begins();
-        let Some(method) = self.lookup_method(heap, class, selector)? else {
-            return Ok(None);
-        };
-        let resolved = self.resolve_primitive(heap, method)?;
-        self.cache.put(key, selector, method, resolved, epoch);
-        Ok(Some((method, resolved, key, index)))
+        Ok(self
+            .lookup_fill(heap, class, selector, key, k, epoch)?
+            .map(|(method, resolved, slot)| (method, resolved, key, slot)))
     }
 
     /// Cached lookup: the method and its resolved primitive.
@@ -380,10 +516,34 @@ impl Interpreter {
         selector: Oop,
     ) -> Result<Option<(Oop, Resolved)>, VmError> {
         let key = self.class_index_of_class(heap, class)?.get();
+        let k = selector_key(heap, selector);
         let epoch = self.code_epoch();
-        if let Some(hit) = self.cache.get(key, selector, epoch) {
-            return Ok(Some(hit));
+        if let Some((method, resolved, _)) = self.cache.get(key, selector, k, epoch) {
+            return Ok(Some((method, resolved)));
         }
+        Ok(self
+            .lookup_fill(heap, class, selector, key, k, epoch)?
+            .map(|(method, resolved, _)| (method, resolved)))
+    }
+
+    /// A miss of the method cache (ADR-026 B.5; slice WS-SC1): `selector` looked up in `class`
+    /// and its superclasses, its primitive resolved, and the entry filled under `epoch` — class
+    /// index `key`, selector key `k` ([`selector_key`]) —, with the slot it took; `None` when no
+    /// class defines the selector, nothing filled. Out of line and cold, so that the hit path of
+    /// [`lookup_cached`](Self::lookup_cached) and [`lookup_cached_at`](Self::lookup_cached_at),
+    /// which `send_at::<Plain>` and `send_at::<Level0>` call out of line, is the key, the set's
+    /// line and its tags alone.
+    #[cold]
+    #[inline(never)]
+    fn lookup_fill(
+        &mut self,
+        heap: &Heap,
+        class: Oop,
+        selector: Oop,
+        key: u32,
+        k: u64,
+        epoch: u64,
+    ) -> Result<Option<(Oop, Resolved, usize)>, VmError> {
         // The measuring build `gc-census` (slice WS-R1P.1): a method lookup that fills the cache
         // is counted, its loads apart from execution's (`mt_heap::gc_census::lookup_begins`).
         #[cfg(feature = "gc-census")]
@@ -392,8 +552,8 @@ impl Interpreter {
             return Ok(None);
         };
         let resolved = self.resolve_primitive(heap, method)?;
-        self.cache.put(key, selector, method, resolved, epoch);
-        Ok(Some((method, resolved)))
+        let slot = self.cache.put(key, selector, k, method, resolved, epoch);
+        Ok(Some((method, resolved, slot)))
     }
 
     /// Resolves the `PRIMITIVE` header of `method` against the primitive table.
@@ -937,8 +1097,300 @@ mod tests {
         SUMMARY_UNKNOWN,
     };
 
+    use mt_core::{Branch, ClassIndex, WorkerId};
+    use mt_heap::{AllocRequest, HeapConfig, RootSet};
+
     fn int(v: i64) -> Oop {
         Oop::small_integer(v).unwrap()
+    }
+
+    /// `n` selector keys that share one set with `class`, the first `first`.
+    fn one_set(class: u32, first: u64, n: usize) -> Vec<u64> {
+        let set = MethodCache::set_of(class, first);
+        (first..)
+            .filter(|&h| MethodCache::set_of(class, h) == set)
+            .take(n)
+            .collect()
+    }
+
+    /// The selector of key `key` in these tests.
+    fn sel(key: u64) -> Oop {
+        int(key as i64)
+    }
+
+    /// A lookup as `lookup_cached` makes it, the selector `sel(key)` and its method `int(method)`:
+    /// whether it hit, and the slot that holds the key afterwards.
+    fn lookup(
+        cache: &mut MethodCache,
+        class: u32,
+        key: u64,
+        method: i64,
+        epoch: u64,
+    ) -> (bool, usize) {
+        let selector = sel(key);
+        match cache.get(class, selector, key, epoch) {
+            Some((m, _, slot)) => {
+                assert_eq!(m, int(method));
+                (true, slot)
+            }
+            None => (
+                false,
+                cache.put(class, selector, key, int(method), Resolved::Body, epoch),
+            ),
+        }
+    }
+
+    #[test]
+    fn a_set_is_one_line_and_the_cache_64_kib_a_worker() {
+        // ADR-026 B.5, A.2's price, Found 5: an entry is 32 bytes (the `Option` takes a niche of
+        // `Resolved`), a set of two ways one aligned 64-byte line, the entries 64 KiB; restricted
+        // Level 0's arrays add a byte and two bytes a slot, 6 KiB, when the flag allocates them.
+        assert_eq!(std::mem::size_of::<Option<CacheEntry>>(), 32);
+        assert_eq!(
+            (
+                std::mem::size_of::<CacheSet>(),
+                std::mem::align_of::<CacheSet>()
+            ),
+            (64, 64)
+        );
+        assert_eq!(std::mem::size_of::<[CacheSet; CACHE_SETS]>(), 64 << 10);
+        let mut cache = MethodCache::new();
+        assert_eq!(cache.sets.as_ptr() as usize % 64, 0, "each set one line");
+        assert!(cache.level0.is_empty(), "nothing for Level 0 until it asks");
+        cache.level0_byte(0);
+        assert_eq!(cache.level0.len() + 2 * cache.level0_record.len(), 6 << 10);
+    }
+
+    #[test]
+    fn the_index_is_the_selectors_identity_hash_wherever_the_selector_lies() {
+        // ADR-026 B.5, Found 4 (D153): the set follows the selector's identity hash — a Symbol's
+        // semantic hash, from its completion —, not its address: one value at two addresses of
+        // two heaps (another base, another object before it, as the frozen code region or a
+        // collection places it) keys into one set. A selector that is no reference keys by its
+        // bits over 8, its header unread.
+        let hash = 0x5EED_1234;
+        let symbol = |base: u64, filler: usize| {
+            let mut heap = Heap::new(HeapConfig {
+                base,
+                initial_words: 1 << 12,
+                max_words: 1 << 16,
+                ..HeapConfig::default()
+            });
+            let mut roots = RootSet::new();
+            let class = ClassIndex::new(1).unwrap();
+            if filler > 0 {
+                let request = AllocRequest::pointers(class, filler);
+                let filled = heap.alloc(WorkerId(0), &mut roots, request).unwrap();
+                roots.push(filled);
+            }
+            let request = AllocRequest::bytes(class, 3).in_branch(Branch::Value);
+            let oop = heap.alloc(WorkerId(0), &mut roots, request).unwrap();
+            heap.complete_value(oop, hash).unwrap();
+            (heap, oop)
+        };
+        let (a, at_a) = symbol(HeapConfig::default().base, 0);
+        let (b, at_b) = symbol(HeapConfig::default().base + 8 * 5, 7);
+        assert_ne!(at_a.raw(), at_b.raw());
+        assert_eq!(selector_key(&a, at_a), u64::from(hash));
+        assert_eq!(selector_key(&b, at_b), u64::from(hash));
+        assert_eq!(
+            MethodCache::set_of(7, selector_key(&a, at_a)),
+            MethodCache::set_of(7, selector_key(&b, at_b))
+        );
+        assert_eq!(selector_key(&a, int(5)), int(5).raw() >> 3);
+        // The mix, bit for bit (WS-P4.1's simulation; 0.6.0's index over the address for 1 024
+        // sets).
+        let h = 7u64
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .wrapping_add(u64::from(hash))
+            .wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        assert_eq!(
+            MethodCache::set_of(7, u64::from(hash)),
+            (h >> 40) as usize & 1023
+        );
+    }
+
+    #[test]
+    fn two_keys_forced_into_one_set_both_hit() {
+        // D153, ADR-026 B.5: two keys of one set fill its two ways and hit from then on, never
+        // evicting each other; the first way holds the first key filled.
+        let class = 7;
+        let keys = one_set(class, 1, 2);
+        let (a, b) = (keys[0], keys[1]);
+        let set = MethodCache::set_of(class, a);
+        assert_eq!(MethodCache::set_of(class, b), set);
+        let mut cache = MethodCache::new();
+        assert_eq!(lookup(&mut cache, class, a, 1, 1), (false, 2 * set));
+        assert_eq!(lookup(&mut cache, class, b, 2, 1), (false, 2 * set + 1));
+        for _ in 0..10 {
+            assert_eq!(lookup(&mut cache, class, a, 1, 1), (true, 2 * set));
+            assert_eq!(lookup(&mut cache, class, b, 2, 1), (true, 2 * set + 1));
+        }
+        assert_eq!((cache.hits, cache.misses), (20, 2));
+    }
+
+    #[test]
+    fn a_third_key_replaces_the_least_recently_used() {
+        // ADR-026 B.5's replacement: the first empty way, then the way the LRU bit names, which
+        // a hit writes only when it changes it; with a third key of the set used between every two
+        // of the others' lookups, those two share the one way it leaves them, the third always
+        // hitting.
+        let class = 3;
+        let keys = one_set(class, 100, 3);
+        let (a, b, c) = (keys[0], keys[1], keys[2]);
+        let set = MethodCache::set_of(class, a);
+        let mut cache = MethodCache::new();
+        let (_, at_a) = lookup(&mut cache, class, a, 1, 1);
+        let (_, at_b) = lookup(&mut cache, class, b, 2, 1);
+        assert_eq!(
+            (at_a, at_b),
+            (2 * set, 2 * set + 1),
+            "the empty ways in order"
+        );
+        // `a` hit: `b` is the least recently used, and the third key takes its way.
+        let before = cache.lru;
+        assert_eq!(lookup(&mut cache, class, a, 1, 1), (true, at_a));
+        assert_ne!(cache.lru, before, "the hit on the LRU way wrote the bit");
+        let after = cache.lru;
+        assert_eq!(lookup(&mut cache, class, a, 1, 1), (true, at_a));
+        assert_eq!(
+            cache.lru, after,
+            "a hit on the most recent way writes nothing"
+        );
+        assert_eq!(
+            lookup(&mut cache, class, c, 3, 1),
+            (false, at_b),
+            "the third key takes `b`'s way"
+        );
+        assert!(lookup(&mut cache, class, a, 1, 1).0, "`a` kept");
+        // `a`'s hit left the third key the least recently used: `b` comes back in its way.
+        assert_eq!(lookup(&mut cache, class, b, 2, 1), (false, at_b));
+        assert!(cache.get(class, sel(c), c, 1).is_none());
+        assert!(lookup(&mut cache, class, a, 1, 1).0);
+        assert_eq!(cache.misses, 4);
+        // Three keys taking turns: the third always hits, the other two share a way.
+        let mut cache = MethodCache::new();
+        lookup(&mut cache, class, a, 1, 1);
+        lookup(&mut cache, class, b, 2, 1);
+        assert!(!lookup(&mut cache, class, c, 3, 1).0, "a third key");
+        for round in 0..10 {
+            let other = if round % 2 == 0 { (a, 1) } else { (b, 2) };
+            assert!(!lookup(&mut cache, class, other.0, other.1, 1).0, "{round}");
+            assert!(lookup(&mut cache, class, c, 3, 1).0, "{round}");
+        }
+        assert_eq!((cache.hits, cache.misses), (10, 13));
+    }
+
+    #[test]
+    fn the_plain_loops_keys_in_one_set_never_evict_each_other() {
+        // D153's regression (ADR-033's notes of WS-PL1): in 0.6.0 at `--gc-frozen-code on`,
+        // `OrderedCollection >> removeFirst` and the `isEmpty` it sends shared one slot of the
+        // direct-mapped cache and evicted each other once an iteration, 2 000 046 misses. Here
+        // their two keys are forced into one set — whatever addresses or hashes the image gives
+        // them — among the loop's other sends, and a million iterations miss once a key.
+        let oc = 1234;
+        let pair = one_set(oc, 0x0BAD_5EED, 2);
+        let (remove_first, is_empty) = (pair[0], pair[1]);
+        // The loop's other sends, each in a set of its own here: `at:put:` and `at:` to the Array,
+        // `max:` and `>` to a SmallInteger, `addLast:` and `size` to the OrderedCollection.
+        let (array, small) = (77, 5);
+        let others: Vec<(u32, u64)> = (1..)
+            .map(|k| {
+                [
+                    (array, k),
+                    (array, k + 1),
+                    (small, k + 2),
+                    (oc, k + 3),
+                    (oc, k + 4),
+                ]
+            })
+            .find(|keys| {
+                let mut sets: Vec<usize> = keys
+                    .iter()
+                    .map(|&(c, k)| MethodCache::set_of(c, k))
+                    .chain([MethodCache::set_of(oc, remove_first)])
+                    .collect();
+                sets.sort_unstable();
+                sets.dedup();
+                sets.len() == keys.len() + 1
+            })
+            .expect("keys of their own sets")
+            .to_vec();
+        let mut cache = MethodCache::new();
+        for _ in 0..1_000_000 {
+            for (n, &(class, key)) in others.iter().enumerate() {
+                lookup(&mut cache, class, key, n as i64, 1);
+            }
+            lookup(&mut cache, oc, remove_first, 100, 1);
+            lookup(&mut cache, oc, is_empty, 101, 1);
+        }
+        assert_eq!(cache.misses, 7, "one fill a key");
+        assert_eq!(cache.hits, 7 * 1_000_000 - 7);
+    }
+
+    #[test]
+    fn another_epochs_entry_is_an_empty_way_and_the_clear_empties_all() {
+        // ADR-026 B.5: the epoch's stamp and the clear stay — an entry filled under another epoch
+        // never hits and is an empty way to a fill, taken before a way the LRU bit names; a clear
+        // empties every way and every slot's summary byte.
+        let class = 11;
+        let keys = one_set(class, 7, 4);
+        let set = MethodCache::set_of(class, keys[0]);
+        let mut cache = MethodCache::new();
+        lookup(&mut cache, class, keys[0], 1, 1);
+        lookup(&mut cache, class, keys[1], 2, 1);
+        assert!(
+            lookup(&mut cache, class, keys[0], 1, 1).0,
+            "the LRU bit names way 1"
+        );
+        assert!(cache.get(class, sel(keys[0]), keys[0], 2).is_none());
+        // Epoch 2: both ways are another epoch's; the fills take them in order.
+        assert_eq!(lookup(&mut cache, class, keys[2], 3, 2), (false, 2 * set));
+        assert_eq!(
+            lookup(&mut cache, class, keys[0], 1, 2),
+            (false, 2 * set + 1)
+        );
+        assert!(lookup(&mut cache, class, keys[2], 3, 2).0);
+        assert!(lookup(&mut cache, class, keys[0], 1, 2).0);
+        cache.level0_byte(0);
+        cache.set_level0_byte(2 * set, SUMMARY_KNOWN, 3);
+        cache.set_level0_byte(2 * set + 1, SUMMARY_KNOWN | SUMMARY_CANDIDATE, 4);
+        cache.clear();
+        assert_eq!(cache.level0_byte(2 * set), SUMMARY_UNKNOWN);
+        assert_eq!(cache.level0_byte(2 * set + 1), SUMMARY_UNKNOWN);
+        assert!(cache.get(class, sel(keys[0]), keys[0], 2).is_none());
+        assert!(cache.get(class, sel(keys[2]), keys[2], 2).is_none());
+        assert_eq!(lookup(&mut cache, class, keys[3], 4, 2), (false, 2 * set));
+    }
+
+    #[test]
+    fn each_slot_has_its_own_level0_byte() {
+        // ADR-022 B.1 as WS-SC1 amends it: the summary byte and the record index are per slot, so
+        // two keys of one set keep two bytes; a fill resets its own slot's byte alone, and the
+        // predictor's reset forgets every byte.
+        let class = 9;
+        let keys = one_set(class, 50, 3);
+        let mut cache = MethodCache::new();
+        let (_, at_a) = lookup(&mut cache, class, keys[0], 1, 1);
+        let (_, at_b) = lookup(&mut cache, class, keys[1], 2, 1);
+        assert_eq!(cache.level0_byte(at_a), SUMMARY_UNKNOWN);
+        cache.set_level0_byte(at_a, SUMMARY_KNOWN | SUMMARY_CANDIDATE, 3);
+        cache.set_level0_byte(at_b, SUMMARY_KNOWN, 4);
+        assert_eq!(
+            (cache.level0_byte(at_a), cache.level0_record(at_a)),
+            (SUMMARY_KNOWN | SUMMARY_CANDIDATE, 3)
+        );
+        assert_eq!(
+            (cache.level0_byte(at_b), cache.level0_record(at_b)),
+            (SUMMARY_KNOWN, 4)
+        );
+        // `a` hit, so the third key takes `b`'s way: `b`'s slot is unknown again, `a`'s kept.
+        assert!(lookup(&mut cache, class, keys[0], 1, 1).0);
+        assert_eq!(lookup(&mut cache, class, keys[2], 3, 1), (false, at_b));
+        assert_eq!(cache.level0_byte(at_b), SUMMARY_UNKNOWN);
+        assert_eq!(cache.level0_byte(at_a), SUMMARY_KNOWN | SUMMARY_CANDIDATE);
+        cache.level0_forget();
+        assert_eq!(cache.level0_byte(at_a), SUMMARY_UNKNOWN);
     }
 
     #[test]
@@ -946,42 +1398,87 @@ mod tests {
         // ADR-022 B.1, H.2 (slice WS-L1.2): a lesson sets the suppression bit of the entry that is
         // still the method's — a countdown (`SUPPRESSED`, `CANDIDATE` clear) or until the epoch
         // moves (neither) —, the countdown's end restores `CANDIDATE`, and an entry of another
-        // method, of another epoch or never a candidate is left alone; a fill resets the byte.
+        // method, of another class, of another epoch or never a candidate is left alone; a fill
+        // resets the byte.
         let mut cache = MethodCache::new();
-        let (class, selector, method) = (7, int(11), int(13));
-        cache.put(class, selector, method, Resolved::Body, 1);
-        let index = MethodCache::index(class, selector);
+        let (class, key, method) = (7, 11, int(13));
+        let selector = sel(key);
+        let index = cache.put(class, selector, key, method, Resolved::Body, 1);
+        let set = MethodCache::set_of_slot(index);
+        assert_eq!(set, MethodCache::set_of(class, key));
         assert_eq!(cache.level0_byte(index), SUMMARY_UNKNOWN);
         let candidate = SUMMARY_KNOWN | SUMMARY_CANDIDATE | SUMMARY_NO_RECEIVER_READ;
         cache.set_level0_byte(index, candidate, 5);
         assert_eq!(cache.level0_record(index), 5);
-        cache.level0_follow(index, method, 1, 9, Some(false));
+        cache.level0_follow(set, class, method, 1, 9, Some(false));
         let suppressed = SUMMARY_KNOWN | SUMMARY_SUPPRESSED | SUMMARY_NO_RECEIVER_READ;
         assert_eq!(cache.level0_byte(index), suppressed);
         assert_eq!(cache.level0_record(index), 9, "the record that counts down");
         cache.level0_unsuppress(index);
         assert_eq!(cache.level0_byte(index), candidate);
-        cache.level0_follow(index, method, 1, 9, Some(true));
+        cache.level0_follow(set, class, method, 1, 9, Some(true));
         assert_eq!(
             cache.level0_byte(index),
             SUMMARY_KNOWN | SUMMARY_NO_RECEIVER_READ,
             "until the epoch moves: no candidate"
         );
-        // Another method's entry, or another epoch's, is left alone.
+        // Another method's entry, another class's or another epoch's, is left alone.
         cache.set_level0_byte(index, candidate, 5);
-        cache.level0_follow(index, int(15), 1, 9, Some(false));
-        cache.level0_follow(index, method, 2, 9, Some(false));
+        cache.level0_follow(set, class, int(15), 1, 9, Some(false));
+        cache.level0_follow(set, class + 1, method, 1, 9, Some(false));
+        cache.level0_follow(set, class, method, 2, 9, Some(false));
         assert_eq!(cache.level0_byte(index), candidate);
         // A method the summary rejects never gains a bit.
         cache.set_level0_byte(index, SUMMARY_KNOWN, 5);
-        cache.level0_follow(index, method, 1, 9, Some(false));
+        cache.level0_follow(set, class, method, 1, 9, Some(false));
         assert_eq!(cache.level0_byte(index), SUMMARY_KNOWN);
         // A fill resets the byte; emptying the cache too.
         cache.set_level0_byte(index, suppressed, 9);
-        cache.put(class, selector, method, Resolved::Body, 2);
+        assert_eq!(
+            cache.put(class, selector, key, method, Resolved::Body, 2),
+            index,
+            "another epoch's entry is the first empty way"
+        );
         assert_eq!(cache.level0_byte(index), SUMMARY_UNKNOWN);
         cache.set_level0_byte(index, suppressed, 9);
         cache.clear();
         assert_eq!(cache.level0_byte(index), SUMMARY_UNKNOWN);
+    }
+
+    #[test]
+    fn a_lesson_finds_the_method_in_the_observers_other_way() {
+        // ADR-026 B.5: the issue record carries the set; the observing worker's cache holds the
+        // method's entry in the other way than the issuing worker's — the lesson finds it there
+        // by its entry and leaves the other way's byte alone; once no way holds it, nothing moves.
+        let class = 5;
+        let keys = one_set(class, 40, 3);
+        let (x, y, z) = (keys[0], keys[1], keys[2]);
+        let candidate = SUMMARY_KNOWN | SUMMARY_CANDIDATE;
+        let mut issuing = MethodCache::new();
+        let (_, at_issue) = lookup(&mut issuing, class, x, 100, 1);
+        let mut observing = MethodCache::new();
+        let (_, y_slot) = lookup(&mut observing, class, y, 200, 1);
+        let (_, x_slot) = lookup(&mut observing, class, x, 100, 1);
+        assert_ne!(at_issue, x_slot, "another way on the observer");
+        let set = MethodCache::set_of_slot(at_issue);
+        assert_eq!(MethodCache::set_of_slot(x_slot), set);
+        observing.level0_byte(0);
+        observing.set_level0_byte(x_slot, candidate, 1);
+        observing.set_level0_byte(y_slot, candidate, 2);
+        observing.level0_follow(set, class, int(100), 1, 6, Some(false));
+        assert_eq!(
+            observing.level0_byte(x_slot),
+            SUMMARY_KNOWN | SUMMARY_SUPPRESSED
+        );
+        assert_eq!(observing.level0_record(x_slot), 6);
+        assert_eq!(observing.level0_byte(y_slot), candidate, "the other way's");
+        // `y` hit, then `z` takes `x`'s way: no way holds the method, the bytes stay.
+        assert!(lookup(&mut observing, class, y, 200, 1).0);
+        assert_eq!(lookup(&mut observing, class, z, 300, 1), (false, x_slot));
+        observing.set_level0_byte(x_slot, candidate, 3);
+        observing.level0_follow(set, class, int(100), 1, 7, Some(true));
+        assert_eq!(observing.level0_byte(x_slot), candidate);
+        assert_eq!(observing.level0_byte(y_slot), candidate);
+        assert_eq!(observing.level0_record(x_slot), 3);
     }
 }

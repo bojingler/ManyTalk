@@ -2263,3 +2263,260 @@ binds M9's measurements (ADR-028 L.3).
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here; the slice
 measured the `Plain` loop at L0 only, WS-P6.1 measuring both layouts.
+
+## B.5 as amended for 0.7.0 (D153, 2026-11-27)
+
+The administrator's decision D153 (2026-11-27 11:42) takes B.5's cache into 0.7.0. 0.6.0's slice
+WS-PL1 had found that the `Plain` loop of `tx_costs` lost about 13 % at `--gc-frozen-code on` to
+two of its keys sharing one slot of the direct-mapped cache, `OrderedCollection>>removeFirst` and
+the `isEmpty` it sends, once the region had moved every Symbol (D152; ADR-033's notes of WS-PL1).
+D153: two keys that share an index no longer evict each other, and hits do not depend on where the
+collector or the region places selectors.
+
+- **What changes in B.5.** A.2's 2 % threshold on the reference suite no longer decides: the cache
+  ships. Its prices still hold, read against the base at L0 and L1 (C.1; ADR-028 L.3):
+  `level0_costs --only idle` within 1 + σ, and 0.2.1's idle-row loss under the flag (the outcome's
+  finding 5) traced and removed or shown absent; the `interp` rows under both executors and
+  `tx_costs`' `Plain` path within 1 + σ of the base at `on` and at `off`, or better; the `Plain`
+  loop at `on` within 1 + σ of `off`; the reference suite at the reference executor and at
+  15 workers not above 1 + σ; at most 64 KiB of entries a worker, restricted Level 0's arrays
+  reported beside them. A price not met goes back to the administrator (D153).
+- **The choice is made by counts on today's image first.** B.5's rule is applied again, over the
+  same candidates, to 0.6.0's image at `on` and at `off` and under several virtual layouts, to show
+  that the choice does not follow addresses (slice WS-SC1's notes below).
+- **What stays.** The epoch's stamp, `clear` and the emptying at every collection are unchanged.
+  Not emptying the cache for entries whose selector and method lie in the frozen code region is
+  J0's to weigh (ADR-033 H.7), not this amendment's.
+- **The files** are B.5's, with `crates/manytalk/src/placement.rs` (the simulations need no heap
+  attached once the real cache reads the hash) and `mt-process`'s `Level0Issue` documentation.
+
+## Implementation notes of slice WS-SC1 (ADR-026 B.5 as amended for 0.7.0, D153; 2026-11-27)
+
+Slice WS-SC1 built B.5's cache for 0.7.0 on main 95ff2b6a, ported from 0.2.1's `ws-a13.1` (read,
+not merged: three weeks and four releases behind): **1 024 sets × 2 ways, the selector's
+identity-hash index, LRU**, B.5's rule's answer again on today's image. Branch `ws-sc1`.
+
+**The counts first** (the release machine, 2026-11-27 11:57 to 12:20, under the measuring lock, no
+quiet wait; the measuring build `placement` of main 95ff2b6a, `MT_CACHE_SIMS=on`, B.5's twenty
+simulations beside the real cache; image `ef53c881…`, 0.6.0's kernel). Five placements: `--gc-
+frozen-code off` under the virtual shifts `shift=00`, `01`, `03` and `05` (`MT_PLACEMENT`; the
+image opened 0, 8, 24 and 40 bytes above the default base), and `on` (the region needs the default
+base, ADR-033 G.2). Each placement ran the reference suite twice and the eight `interp` doits
+(platform_costs' verbatim; `Plain` is `tx_costs`' `Plain` loop verbatim) under the reference
+executor and on one worker; no lookup was unhashed. The reference suite's misses, millions, over
+the eight runs at `off` and the two at `on`, with each candidate's range over all ten:
+
+| candidate | entries a worker | misses, `off` | misses, `on` | evictions, `off` | evictions, `on` | range |
+|---|---:|---:|---:|---:|---:|---:|
+| address, 1 024 × 1 (0.6.0's) | 32 KiB | 8.49–12.74 | 6.46–6.47 | 7.38–11.64 | 5.35–5.36 | 97.1 % |
+| address, 512 × 2, LRU | 32 KiB | 2.68–3.00 | 2.60 | 1.45–1.77 | 1.37 | 15.2 % |
+| address, 1 024 × 2, LRU | 64 KiB | 1.93–2.12 | 2.00 | 0.50–0.70 | 0.56 | 9.9 % |
+| address, 1 024 × 2, LRF | 64 KiB | 1.98–2.21 | 2.06 | 0.56–0.78 | 0.62 | 11.4 % |
+| address, 2 048 × 1 | 64 KiB | 4.54–5.77 | 4.40–4.41 | 3.25–4.47 | 3.11 | 31.0 % |
+| identity, 1 024 × 1 | 32 KiB | 5.33–5.36 | 5.36 | 4.23–4.26 | 4.26 | 0.7 % |
+| identity, 512 × 2, LRU | 32 KiB | 2.84–2.85 | 2.85 | 1.63 | 1.62 | 0.2 % |
+| **identity, 1 024 × 2, LRU** | 64 KiB | **1.90–1.91** | **1.91** | 0.48–0.49 | 0.48 | **0.3 %** |
+| identity, 1 024 × 2, LRF | 64 KiB | 1.95–1.96 | 1.96 | 0.54 | 0.54 | 0.3 % |
+| identity, 2 048 × 1 | 64 KiB | 3.29–3.30 | 3.30 | 1.99–2.00 | 1.99 | 0.3 % |
+
+Every run made 616.6 to 618.9 million lookups (0.4 %); the real cache counted what `addr-1024x1`
+simulates, run by run. Beyond 64 KiB, 2 048 × 2 and 1 024 × 4 under LRU miss 1.68 to 1.75 and 1.61
+million under either index.
+
+- **B.5's rule, run by run, gives the same answer in all ten runs**: the fewest misses within
+  64 KiB are identity 1 024 × 2's under LRU (1.902 to 1.908 million); within 10 % of them lie the
+  1 024 × 2 candidates alone, so the geometry is 1 024 × 2; there the identity index misses 0.897
+  to 0.986 times the address index's — fewer, where 0.2.1's counts read 1.021 —, so the identity
+  index; and the least recently filled way misses 1.027 to 1.028 times the least recently used's,
+  above 2 %, so LRU. The suite's misses fall 3.4- to 6.7-fold against 0.6.0's cache.
+- **The choice does not follow addresses.** Every identity-indexed candidate's misses lie within
+  0.2 to 0.7 % over the ten runs, the suite's lookups' own variation, while the address index's
+  move by 10 to 97 % between runs and placements — between two runs at one placement too
+  (`shift=01`: 8.49 and 12.74 million), since the selectors the suite interns lie where the
+  collector last copied them. In the doits the identity index's misses and evictions are equal at
+  all five placements wherever the runs collected equally often (every doit under the reference
+  executor at `off`, and `loop`, `send`, `SmallInteger`, `Float` and `Plain` at both settings);
+  the address index's differ between the shifts in every doit.
+- **The `Plain` loop**: 68 misses under every two-way candidate at all five placements. One way
+  fails it under both indexes: the address index at `on` only (2 000 046 misses, WS-PL1's count),
+  the identity index at every placement (2 000 047 at 1 024 × 1, as WS-P4.1 found in 0.2.1, and at
+  2 048 × 1) — a direct-mapped cache's hazard that the identity index makes the same everywhere,
+  and two ways cure.
+
+**What was built** (commits b604b6dd, 30c0cd6e, b61b203e; the measured candidate is b61b203e).
+
+- `MethodCache` (`send.rs`) as 0.2.1's: `CACHE_SETS` 1 024, `CACHE_WAYS` 2, `CACHE_SLOTS` 2 048
+  (set `s` holds slots `2s` and `2s + 1`); `CacheSet`, `#[repr(C, align(64))]`, two
+  `Option<CacheEntry>` of 32 bytes in one 64-byte line (the M4's lines are 128 bytes: two sets a
+  line); `sets: Box<[CacheSet; 1024]>`; `lru: [u64; 16]`, one bit a set naming its least recently
+  used way. The key is `selector_key(heap, selector)`, `#[inline(always)]`: the selector's identity
+  hash, `heap.ident_hash`, zero-extended, or for a selector that is no reference its bits over 8;
+  `set_of(class, key)` is `(h >> 40) & 1023` of 0.6.0's mix with the key in place of the address,
+  the simulation's bit for bit. `get` compares the first way's tags (class, selector, epoch), then
+  the second's, and answers the method, the resolved primitive and the slot; on a hit `touch`
+  writes the set's bit only when it named the way hit, so a loop whose keys keep to one way of each
+  set writes nothing (two keys of one set used in turn write it at every hit). `put` takes
+  the first empty way — never filled since the last clear, or another epoch's entry — else the way
+  the bit names, and answers the slot. The epoch, `clear` and the emptying at every collection are
+  0.6.0's; a clear leaves the bits, which matter only once both ways hold the epoch's entries again.
+- **The miss path out of line**: `lookup_cached` and `lookup_cached_at` keep the hit inline and
+  call `Interpreter::lookup_fill` (`#[cold]`, `#[inline(never)]`) for the method dictionaries'
+  walk, the primitive's resolution and the fill, `gc-census`'s guard with them. On the release
+  build (aarch64) `lookup_cached` is 812 bytes where 0.6.0's is 620, `lookup_cached_at` 848 where
+  640, `lookup_fill` 580 in the cold section; `send_at::<Plain>` (1 344 bytes) and
+  `send_at::<Level0>` (2 232) are 0.6.0's sizes, and both still call their lookup out of line.
+- **Restricted Level 0's arrays per slot**, as B.5 and ADR-022 B.1 as amended say: `level0`,
+  `level0_record` and `level0-bound`'s `level0_no_record`, `CACHE_SLOTS` each, a slot's reset at
+  its fill, all at every clear and at the predictor's reset (`level0_forget`);
+  `SendKey.cache_set` and `Level0Issue::cache_index` carry the set; `level0_follow(set, class,
+  method, epoch, record, suppressed)` finds the method's way by its class, method and epoch;
+  `level0_consider`'s suppression, `level0_refused` (which gains the class) and `level0_learn`
+  call it with the set.
+- **The measuring build `placement`**: `CountingCache::get` and `put` take the key and answer the
+  slot; an eviction is a fill of a set whose two ways both hold the epoch's entries; the
+  simulations read the identity hash from the real cache's key (`Sims::ident`), so
+  `attach_heap` and `manytalk`'s call of it are gone; `ident-1024x2-lru` counts what the cache
+  counts (the test `the_shipped_geometry_counts_what_the_cache_counts`). `MT_PLACEMENT`'s `shift`
+  no longer moves anything the cache sees (its documentation in `crates/manytalk/src/placement.rs`
+  says so; WS-A13.1's finding 1).
+- **A.2's price**: the entries 64 KiB a worker (`a_set_is_one_line_and_the_cache_64_kib_a_worker`);
+  restricted Level 0's arrays 6 KiB beside them (2 048 bytes and 2 048 `u16`s), allocated only when
+  the flag considers a send; the LRU bits 128 bytes inside the `MethodCache`.
+
+**Tests** (`send.rs`, `send/placement.rs`): two keys forced into one set both hit and never evict
+each other; a third key takes the least recently used way, the bit written only on a change, and
+three keys taking turns; the `Plain` loop's regression — `removeFirst` and `isEmpty` forced into one
+set among the loop's five other sends' keys, a million iterations missing once a key (by
+construction, not by today's addresses or hashes); another epoch's entry an empty way, the clear
+emptying every way and every slot's byte; each slot's own Level 0 byte, a fill resetting its own
+slot alone, the predictor's reset forgetting all; the summary byte following the predictor's
+suppression, another class's entry left alone; a lesson finding the method in the observer's other
+way; the index wherever the selector lies (one hash at two addresses of two heaps keys into one
+set; the mix bit for bit); a set one line and the cache 64 KiB; the measuring build's eviction
+count, the shipped geometry's simulation equal to the cache, the identity simulation's unhashed
+count for a selector that is no reference.
+
+**0.2.1's idle-row loss under the flag, traced** (the outcome's finding 5: on the administrator's
+Windows machine the flag-on rows of `level0_costs --only idle` lost 1.6 to 4.9 % at both layouts,
+the flag-off rows within 1 + σ; not measured on the release machine, P4.2's departure 6). The
+release builds of 0.2.1's base K (1ce847dd) and of `measure/a13.1` (011e0b78), rebuilt here, show
+where the flag-on path differed from the flag-off one: in 0.2.1 `send_at::<Level0>` inlined
+`lookup_cached_at` and `level0_byte`, so the cache's longer lookup — the key's load, two ways, the
+bit — grew the Level 0 send itself, from 3 712 to 3 904 bytes, while the flag-off send called
+`lookup_cached` out of line (620 bytes, 896 with A13.1) and stayed 1 344 bytes. On main today both
+lookups are out of line in both builds, `send_at::<Level0>` 2 232 bytes in the base and the
+candidate alike, so the flag-on send pays what the flag-off send pays; the x86-64 asm
+(`x86_64-pc-windows-msvc`, the review's and the fix's) shows the same, `send_at::<Level0>` calling
+`lookup_cached_at` out of line. Not proven a cause (no 0.2.1 binary was timed here, and the loss was
+read on Windows alone), but the structure that set the flag-on rows apart is absent on both
+targets; the release machine's readings below show the idle rows within 1 + σ at both settings.
+
+**The readings** (the release machine; `crates/mt-conformance/benches/RESULTS.md`'s section "The
+method cache for 0.7.0" has every row, each binary's SHA-256 and the marked runs). The base is main
+95ff2b6a, the candidate b61b203e, each built from a `git archive` at L0 and at L1 (`-C
+metadata=placement-1`) by `tools/platform_study.py`; three holds under the measuring lock, each
+after 60 s of readings below 5 %, the configurations alternating run by run.
+
+- *H1* (12:27 to 13:16, 48 minutes after a quiet wait of 7.4; planned 45): the eight `interp` doits
+  under both executors at `on` and at `off`, eight configurations, five rounds (the slice's
+  `timing.py`: the doits verbatim through `manytalk run`, one reading between two rows, a row read
+  at 5 % or more run again once, 49 of 80 kept rows marked); then `lever-cache`'s
+  `cache.level0-idle-0` at the default `on`, three rounds.
+- *H3* (13:22 to 14:05, after 6.3 minutes' wait): the `Plain` and `send` rows again, ten
+  rounds (4 of 40 marked), then `cache.level0-idle-0` at `off` (`MANYTALK_GC_FROZEN_CODE=off`
+  for every configuration), three rounds.
+- *H2* (lock 14:38 to 15:38; quiet only from 15:17, after 39.6 minutes): `lever-cache`'s
+  `G.suite-reference` and `G.suite-15-default` at `on`, planned at three rounds, at least 20
+  minutes after H3 with the lock free (the coordinator's request, for the TESSERA session's merge
+  checks); stopped at the hold's 60 minutes by the coordinator's ruling after **one round**.
+
+The prices, read against the base:
+
+- *The `interp` rows under both executors, at `on` and at `off`* (H1): each of the 32 rows
+  within 1 + σ but the `Plain` loop at `off` under the reference executor at L1 (1.029 against
+  1.025, ρ₀ 1.008); H3 read that row again at 1.015 / 1.012 (σ 0.064), within, in a quieter hold.
+  The geometric means of the eight rows 0.992 / 0.995 (reference) and 0.985 / 0.990 (one worker)
+  at `on`, 1.008 / 1.012 and 1.001 / 1.006 at `off`. `send` reads 0.999 to 1.019 in both holds
+  (H1's 1.016 and 1.019 at L1 its highest) — the identity hash's load, `locate`'s and the
+  selector's `H1`, up to about 3 ns (13 ms over 4 million sends) of a send's 66 ns there.
+- *`tx_costs`' `Plain` path* (the `interp` row `Plain`): at `on` 0.881 to 0.905 of the base in both
+  holds, the collision gone; at `off` 1.001 to 1.015 in H3, within 1 + σ.
+- *The `Plain` loop at `on` against `off`*: the candidate 0.995 to 1.010 (H1 and H3, both
+  executors, both layouts), within its σ of 0.021 to 0.088; the base 1.120 to 1.143, D152's known
+  limit.
+- *`level0_costs --only idle`*: within 1 + σ at both settings (`keep`'s rule (ii)), every row
+  0.89 to 0.92 of the base at `on` and the flag-on rows 0.994 to 1.007 at `off`. That is the
+  release machine's reading: 0.2.1's loss was read on the administrator's Windows machine alone;
+  there the x86-64 asm of the candidate keeps the structure the trace above rests on
+  (`send_at::<Level0>` calls `lookup_cached_at` out of line), which supports the argument but is
+  no reading — the x86 price is not read. The idle cost (on − off) on the `Plain` row reads +2.23 /
+  +4.08 % against the base's +1.31 / +2.79 % at `off` and +3.28 / +4.48 against +1.33 / +3.25 % at
+  `on`: 0.92 to 1.95 points above (1.95 at L0, `on`); on the other four rows it lies on either side
+  of the base's.
+- *64 KiB of entries a worker*, restricted Level 0's arrays 6 KiB beside them (the test above).
+- *The reference suite at the reference executor and at 15 workers* (H2, one round): 0.985 / 0.984
+  (σ 0.009) and 0.984 / 0.985 (σ 0.006), not above 1 + σ — σ the layout moves alone, since one
+  round gives no run-to-run range; a slot for more rounds is the coordinator's to give.
+
+**Departures**, each small:
+
+1. *The `interp` rows by the slice's own driver*, as WS-PL1 timed its loop: the doits verbatim
+   through `manytalk run`, all eight configurations — both builds, both layouts, both settings of
+   `--gc-frozen-code` — alternating in one hold, where `platform_costs` would have needed a hold a
+   setting; `tx_costs`' `Plain` path read as the `interp` row `Plain`, its doit verbatim, not by
+   the `tx_costs` bench. The idle rows and the suites are `lever-cache`'s own commands.
+2. *The idle rows at `off` as well* (H3): at `on` the base's collision makes every row of the
+   candidate about 0.9 of the base's, which would hide a per-send loss; at `off` it cannot.
+3. *The counts' placements*: the virtual shifts at `off` only, since the region needs the
+   default base (ADR-033 G.2: a shifted heap that forms the region panics at the load).
+4. *The miss path out of line* (`lookup_fill`, `#[cold]`), not in B.5's text: the hit path of
+   both lookups is the key, the set's line and its tags.
+5. *The simulations take the identity hash from the real cache's key*, so `attach_heap` and its
+   call in `manytalk`'s measuring build are gone; `unhashed` counts selectors that are no
+   reference.
+6. 0.2.1's departures 1 to 4 kept: `level0_follow` matches class, method and epoch; a selector
+   that is no reference keys by its bits over 8; the key is 64 bits wide; `selector_key` is
+   `#[inline(always)]`.
+7. *A gap before H2* (the coordinator's request, about 13:40): the lock left free for at least 20
+   minutes after H3 for the TESSERA session's merge checks.
+8. *The measured candidate is b61b203e*; the slice's later commits change documentation only — in
+   `crates/manytalk/src/session.rs` and `crates/mt-heap/src/gc_census.rs` doc comments rewritten
+   in as many lines, so that no code moves.
+
+**Findings**, for the integrator:
+
+1. *Two ways, not the identity index, cure the `Plain` loop*: at one way the identity index puts
+   its two keys in one set at every placement (2 000 047 misses), the address index only at `on`;
+   B.5's two ways keep both.
+2. *The address index's misses follow the collector, not only the image*: two suite runs at one
+   placement read 8.49 and 12.74 million misses, likely since the Symbols the suite interns lie
+   where the last collection copied them (not traced); the identity index's lie within 0.3 %.
+3. *ADR-032 question 2's one-thread copy under Level 0's reference executor* (`session.rs`'s
+   `copy_threads`): it rests on the cache's layout dependence, which is gone; whether a seed now
+   repeats at every copy thread count was not measured here.
+4. *J0* (ADR-033 H.7): the cache is still emptied at every collection; entries whose selector and
+   method lie in the frozen code region could be kept.
+5. *The idle cost on the `Plain` row* reads 0.92 to 1.95 points above the base's (1.95 at L0,
+   `on`; G.5 (ii)'s row, reported since D82); the rows' times lie within 1 + σ.
+
+**After the review** (2026-11-27, 16:04 to 16:27; the independent review found no correctness
+blocker and asked for three fixes):
+
+- *S1, the Windows hit path.* In the `x86_64-pc-windows-msvc` asm of b61b203e, `lookup_cached` and
+  `lookup_cached_at` called `SharedHeap::header1` out of line at every lookup, which aarch64
+  inlined and the base never made. `mt-heap` gains `SharedHeap::ident_hash_inline`,
+  `#[inline(always)]`, `locate` and the load of H1 alone, and `selector_key` calls it. In the
+  x86-64 asm both lookups now call only what the base's call on the hit path (the class index's
+  `barrier::slot_ok` and `SharedHeap::slot`), `lookup_fill` on a miss and the panics of failed
+  asserts; on aarch64 only the base's `slot_ok` and `SharedHeap::oop_body`, `lookup_fill` and the
+  panics. On the Mac the fix changes no instruction: the release build's code sections hash
+  alike at b61b203e and after the fix (`b93a00b3ccdd5a5d…`, 4 255 836 bytes), and
+  `lookup_cached`, `lookup_cached_at`, `lookup_fill`, `level0_byte` and `send_at` in every mode are
+  byte for byte the same, so the release machine's readings stand for the fixed commit. On
+  x86-64 `send_at::<Level0>` calls `lookup_cached_at` out of line, as on aarch64. **Open for
+  0.7.0's Windows window: the x86 price is not read; the asm shows the hit path's shape.**
+- *S2, the prices as read*: `send`'s range (0.999 to 1.019, H1's 1.016 and 1.019 its highest),
+  the `Plain` row's idle cost (0.92 to 1.95 points above the base's) and the idle rows as the
+  release machine's reading, not Windows', stated above and in RESULTS.md and the CHANGELOG.
+- *S3, stale documents*: `docs/development.md`'s `gc-census` row and the comments of
+  `crates/manytalk/tests/gc_census.rs` now say that 0.6.0's cache was direct-mapped by address.

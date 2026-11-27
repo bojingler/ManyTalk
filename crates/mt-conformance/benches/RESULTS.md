@@ -46604,6 +46604,184 @@ readings 2.3 to 17.8 % (0.5.0's: 0 bytes 30 runs, 3 repeated, 2 kept marked; rea
 1280 bytes 30 runs, 6 repeated, 6 kept marked; readings 1.8 to 16.9 %; 2560 bytes 30 runs, 6
 repeated, 4 kept marked; readings 1.9 to 10.2 %).
 
+## The method cache for 0.7.0: two ways by the selector's identity hash (D153; WS-SC1)
+
+Slice WS-SC1, the administrator's decision D153: the method cache of 0.6.0 — 1 024 entries,
+direct-mapped by a hash of the class and the selector's address — against the cache that replaces
+it, 1 024 sets of two ways chosen by the class and the selector's identity hash, LRU (ADR-026 B.5 as
+amended for 0.7.0; its notes of slice WS-SC1 have the design). The counts first, untimed, then
+three holds on the release machine (Mac16,6, Apple M4 Max, 12 performance and 4 efficiency cores),
+each under the measuring lock after 60 s of readings below 5 % (the quiet rule), the
+configurations alternating run by run, the order reversed every other round. This section's
+heading does not name the baseline: 0.6.0's §34.4 baseline section above stays the baseline.
+
+**The binaries**, each built by `tools/platform_study.py` from a `git archive` of its commit (L1:
+`-C metadata=placement-1`, the machine's seed, which moves `step::<Plain>` within its page at
+both commits), rustc 1.99.1, for every run the image
+`ef53c88163673bf8e8d8cbd4d33595c426e259fae244a252c08d408e9f354703` (0.6.0's kernel; main's corpus,
+unchanged by the slice):
+
+| role | layout | commit | `manytalk`'s SHA-256 |
+|---|---|---|---|
+| base | L0 | main 95ff2b6a | `3d9e226b2f6ae41cba63cfc24fc4fa7458651ee18bee93173543284d8ac0be1c` (0.6.0's release build's code: P12.1's L0 of d3c22e8e) |
+| base | L1 | main 95ff2b6a | `9ed19d062a6fe27df979873494587d7e8eb375f5bd2e9f5b0313fe1225fb8100` |
+| candidate | L0 | ws-sc1 b61b203e | `3cc0fe2bb2a06a9f28b40f47cb14e1033ae51a6b326e69a4a754fe6076743889` |
+| candidate | L1 | ws-sc1 b61b203e | `3896bcc8154a80254558615009b715bbc04fc22d78a03826a2c70e321dda401a` |
+| measuring build `placement` (the counts) | L0 | main 95ff2b6a | `b50d414e98c305af210a000e5f63e39a34b606d65e96a28b6540e972a5b49c27` |
+
+**The counts** (untimed, 2026-11-27 11:57 to 12:20, under the lock; the measuring build of the base
+with `MT_CACHE_SIMS=on`, ADR-026 B.6 item 5's twenty simulations beside the real cache, whose counts
+equal `addr-1024x1`'s in all 90 runs; no lookup unhashed). The reference suite twice and the eight
+`interp` doits under the reference executor and on one worker, at five placements: `--gc-frozen-code
+off` at `MT_PLACEMENT`'s `shift=00`, `01`, `03` and `05`, and `on`. The suite's misses, millions:
+
+| candidate | entries a worker | `off` (8 runs) | `on` (2 runs) | evictions, `off` / `on` | range over all 10 |
+|---|---:|---:|---:|---:|---:|
+| address, 1 024 × 1 (0.6.0's cache) | 32 KiB | 8.49–12.74 | 6.46–6.47 | 7.38–11.64 / 5.35–5.36 | 97.1 % |
+| address, 512 × 2, LRU | 32 KiB | 2.68–3.00 | 2.60 | 1.45–1.77 / 1.37 | 15.2 % |
+| address, 1 024 × 2, LRU | 64 KiB | 1.93–2.12 | 2.00 | 0.50–0.70 / 0.56 | 9.9 % |
+| address, 1 024 × 2, LRF | 64 KiB | 1.98–2.21 | 2.06 | 0.56–0.78 / 0.62 | 11.4 % |
+| address, 2 048 × 1 | 64 KiB | 4.54–5.77 | 4.40–4.41 | 3.25–4.47 / 3.11 | 31.0 % |
+| identity, 1 024 × 1 | 32 KiB | 5.33–5.36 | 5.36 | 4.23–4.26 / 4.26 | 0.7 % |
+| identity, 512 × 2, LRU | 32 KiB | 2.84–2.85 | 2.85 | 1.63 / 1.62 | 0.2 % |
+| **identity, 1 024 × 2, LRU (the candidate)** | 64 KiB | **1.90–1.91** | **1.91** | 0.48–0.49 / 0.48 | **0.3 %** |
+| identity, 1 024 × 2, LRF | 64 KiB | 1.95–1.96 | 1.96 | 0.54 / 0.54 | 0.3 % |
+| identity, 2 048 × 1 | 64 KiB | 3.29–3.30 | 3.30 | 1.99–2.00 / 1.99 | 0.3 % |
+
+Every run made 616.6 to 618.9 million lookups. B.5's rule gives identity 1 024 × 2 LRU in each of
+the ten runs: the fewest misses within 64 KiB, the only geometry within 10 % of them, the identity
+index at 0.897 to 0.986 of the address index's there and LRF at 1.027 to 1.028 of LRU. The `Plain`
+doit (`tx_costs`' loop) misses 68 times under every two-way candidate at all five placements;
+0.6.0's cache 68 to 70 times at `off` and 2 000 046 at `on`; the identity index at one way 2 000 047
+at every placement. The identity candidates' doit counts are equal at all placements wherever the
+runs collected equally often; the address index's differ between the shifts in every doit.
+
+**Hold H1, the `interp` rows at `on` and at `off`** (2026-11-27 12:27:38 to 12:47:27 after 446 s of
+quiet wait; `timing.py` in the slice's scratch: platform_costs' eight `interp` doits verbatim
+through `manytalk run`, each answering its own milliseconds, eight configurations — the base and
+the candidate at L0 and L1, each at `--gc-frozen-code off` and `on` — alternating run by run within
+a row; five rounds; one reading between two rows, a row read at 5 % or more run again once and the
+second try kept: 80 rows kept, 49 of them marked, the readings mostly 4.5 to 8 %). ms, medians of
+five; ρ₀ and ρ₁ the candidate over the base at L0 and L1, σ A.1's (the larger layout move and the
+four configurations' ranges over their medians):
+
+| row | executor | `on`: base L0 / L1 | candidate L0 / L1 | ρ₀ / ρ₁ (σ) | `off`: base L0 / L1 | candidate L0 / L1 | ρ₀ / ρ₁ (σ) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `loop` | reference | 441 / 434 | 441 / 434 | 1.000 / 1.000 (0.020) | 441 / 434 | 443 / 431 | 1.005 / 0.993 (0.029) |
+| `loop` | 1 worker | 439 / 431 | 441 / 433 | 1.005 / 1.005 (0.029) | 441 / 434 | 437 / 432 | 0.991 / 0.995 (0.025) |
+| `send` | reference | 706 / 702 | 709 / 713 | 1.004 / 1.016 (0.054) | 705 / 704 | 713 / 712 | 1.011 / 1.011 (0.035) |
+| `send` | 1 worker | 702 / 700 | 708 / 709 | 1.009 / 1.013 (0.090) | 708 / 696 | 709 / 709 | 1.001 / 1.019 (0.024) |
+| `SmallInteger` | reference | 575 / 570 | 576 / 570 | 1.002 / 1.000 (0.395) | 577 / 570 | 576 / 569 | 0.998 / 0.998 (0.044) |
+| `SmallInteger` | 1 worker | 570 / 560 | 569 / 564 | 0.998 / 1.007 (0.040) | 572 / 563 | 573 / 562 | 1.002 / 0.998 (0.032) |
+| `Float` | reference | 658 / 655 | 654 / 651 | 0.994 / 0.994 (0.035) | 646 / 644 | 649 / 651 | 1.005 / 1.011 (0.119) |
+| `Float` | 1 worker | 651 / 649 | 647 / 651 | 0.994 / 1.003 (0.031) | 642 / 644 | 646 / 650 | 1.006 / 1.009 (0.040) |
+| `object` | reference | 349 / 350 | 349 / 348 | 1.000 / 0.994 (0.034) | 355 / 350 | 353 / 354 | 0.994 / 1.011 (0.042) |
+| `object` | 1 worker | 349 / 347 | 348 / 351 | 0.997 / 1.012 (0.026) | 352 / 352 | 351 / 349 | 0.997 / 0.991 (0.028) |
+| `Array` | reference | 550 / 543 | 547 / 556 | 0.995 / 1.024 (0.029) | 566 / 554 | 565 / 553 | 0.998 / 0.998 (0.032) |
+| `Array` | 1 worker | 546 / 546 | 549 / 544 | 1.005 / 0.996 (0.018) | 558 / 555 | 557 / 555 | 0.998 / 1.000 (0.034) |
+| `garbage` | reference | 75 / 76 | 79 / 79 | 1.053 / 1.039 (0.105) | 85 / 85 | 89 / 89 | 1.047 / 1.047 (0.059) |
+| `garbage` | 1 worker | 75 / 75 | 74 / 76 | 0.987 / 1.013 (0.145) | 83 / 83 | 84 / 85 | 1.012 / 1.024 (0.084) |
+| `Plain` (`tx_costs`' loop) | reference | 3 354 / 3 309 | 3 003 / 2 974 | **0.895 / 0.899** (0.024) | 2 949 / 2 905 | 2 974 / 2 990 | 1.008 / **1.029** (0.025) |
+| `Plain` (`tx_costs`' loop) | 1 worker | 3 315 / 3 316 | 2 960 / 2 923 | **0.893 / 0.881** (0.032) | 2 924 / 2 901 | 2 936 / 2 938 | 1.004 / 1.013 (0.045) |
+
+Geometric means of the eight rows: at `on` 0.992 / 0.995 (reference) and 0.985 / 0.990 (1 worker),
+at `off` 1.008 / 1.012 and 1.001 / 1.006. One cell lies above 1 + σ: the `Plain` loop at `off`
+under the reference executor at L1, 1.029 against 1.025, read again in H3 below. `garbage` (75 to
+89 ms, the image's whole milliseconds) reads 4 ms more under the reference executor at both
+settings, within its σ of 0.059 and 0.105.
+
+**The `Plain` loop at `on` over `off`**, the same runs: the base 1.137 / 1.139 (reference) and
+1.134 / 1.143 (1 worker) — D152's known limit, as WS-P12.1 and WS-PL1 read it —; the candidate
+**1.010 / 0.995** and **1.008 / 0.995**, σ 0.021.
+
+**Hold H3, the `Plain` and `send` rows again** (13:22:47 to 13:36:12 after 379 s of quiet wait;
+the same eight configurations, ten rounds, 40 rows kept, 4 marked):
+
+| row | executor | `on`: ρ₀ / ρ₁ (σ) | `off`: ρ₀ / ρ₁ (σ) | the candidate's `on` over `off`, L0 / L1 | the base's |
+|---|---|---:|---:|---:|---:|
+| `Plain` | reference | 0.898 / 0.905 (0.088) | 1.015 / 1.012 (0.064) | 1.006 / 1.002 | 1.137 / 1.120 |
+| `Plain` | 1 worker | 0.890 / 0.886 (0.031) | 1.001 / 1.006 (0.055) | 1.006 / 0.997 | 1.132 / 1.133 |
+| `send` | reference | 1.005 / 1.011 (0.057) | 1.007 / 1.008 (0.031) | – | – |
+| `send` | 1 worker | 1.001 / 1.010 (0.024) | 0.999 / 1.011 (0.125) | – | – |
+
+At the quieter hold the `Plain` loop at `off` reads 1.015 / 1.012 under the reference executor,
+within 1 + σ; H1's 1.029 did not repeat. What the candidate costs where the base had no
+collision, as read in H1 and H3: the `Plain` loop at `off` 1.008 to 1.029 under the reference
+executor and 1.001 to 1.013 on one worker; `send` 0.999 to 1.019 at both settings (H1's 1.016 and
+1.019 at L1 its highest) — the identity hash's load in every lookup (`locate`'s loads and checks,
+then the selector's `H1`), up to about 3 ns (13 ms over 4 million sends) of the 66 ns a send
+costs there.
+
+**The idle rows, A.2's price** (`lever-cache`'s `cache.level0-idle-0`: `level0_costs --only idle
+--pads 0`, the five rows, the flag off against `--level0` under the reference executor; four
+configurations, three rounds). At `on`, the default, in H1 (12:49 to 13:16; 120 timed runs, 37
+repeated, 31 kept marked, readings 2.2 to 24.6 %); at `off` in H3 (13:36 to 14:05, every
+configuration under `MANYTALK_GC_FROZEN_CODE=off`; 120 runs, 42 repeated, 40 kept marked, readings
+2.1 to 26.9 %). `platform_study.py keep`'s ρ₀ / ρ₁ (σ), the candidate's time over the base's:
+
+| row | `on`: flag off | `on`: flag on | `off`: flag off | `off`: flag on |
+|---|---:|---:|---:|---:|
+| C.1's `Plain` loop | 0.894 / 0.893 (0.028) | 0.911 / 0.904 (0.028) | 0.996 / 0.992 (0.040) | 1.005 / 1.004 (0.027) |
+| over a method the summary rejects | 0.894 / 0.901 (0.023) | 0.894 / 0.894 (0.029) | 0.996 / 0.997 (0.015) | 1.000 / 1.002 (0.030) |
+| over a `MAY_SPECULATE` method under the cost hint | 0.892 / 0.904 (0.039) | 0.898 / 0.901 (0.028) | 0.991 / 1.010 (0.022) | 0.997 / 1.003 (0.017) |
+| over a candidate the predictor suppresses | 0.909 / 0.918 (0.022) | 0.905 / 0.914 (0.015) | 0.998 / 1.002 (0.052) | 0.994 / 1.007 (0.025) |
+| over a candidate sent from the loop's own frame | 0.899 / 0.899 (0.019) | 0.905 / 0.899 (0.014) | 0.995 / 1.018 (0.031) | 0.996 / 0.996 (0.016) |
+
+`keep`'s rule (ii) holds on both: no row above 1 + σ. At `on` every row reads about 0.9 of the
+base, the base's collision gone from the loop; at `off`, where the base has none, the flag-on rows
+read 0.994 to 1.007 of the base's. 0.2.1's loss of 1.6 to 4.9 % on the flag-on rows was read on
+the administrator's Windows machine alone (ADR-026's outcome, finding 5): these are the release
+machine's readings, where it does not appear; on x86-64 the candidate's asm keeps the structure
+the trace rests on (`send_at::<Level0>` calls `lookup_cached_at` out of line, as on aarch64), and
+the x86 price is not read (ADR-026's notes of slice WS-SC1). The idle cost itself, on −
+off over off, medians of three (the base's, then the candidate's, at L0 / L1):
+
+| row | `on`: base | `on`: candidate | `off`: base | `off`: candidate |
+|---|---:|---:|---:|---:|
+| C.1's `Plain` loop | +1.33 / +3.25 % | +3.28 / +4.48 % | +1.31 / +2.79 % | +2.23 / +4.08 % |
+| over a method the summary rejects | +1.41 / +3.54 % | +1.42 / +2.75 % | +1.56 / +2.92 % | +1.88 / +3.51 % |
+| over a `MAY_SPECULATE` method | +2.05 / +2.86 % | +2.74 / +2.53 % | +1.99 / +2.59 % | +2.63 / +1.83 % |
+| over a suppressed candidate | +3.29 / +3.43 % | +2.92 / +2.98 % | +3.78 / +3.17 % | +3.33 / +3.68 % |
+| over a candidate from the loop's frame | +3.70 / +4.22 % | +4.38 / +4.28 % | +2.99 / +4.25 % | +3.09 / +2.00 % |
+
+On the `Plain` row the candidate's idle cost reads above the base's at both settings and both
+layouts, by 1.95 and 1.23 points at `on` (L0, L1) and 0.92 and 1.29 at `off` (G.5 (ii)'s row; D82:
+reported, not a condition of a release); on the
+other rows it lies on either side of the base's. In milliseconds at `off` the candidate's flag-on
+loop is the base's within 0.5 % (3 029 / 3 038 against 3 015 / 3 025) and its flag-off loop 0.4 to
+0.8 % faster (2 963 / 2 919 against 2 976 / 2 943).
+
+**Hold H2, the suites** (`lever-cache`'s `G.suite-reference` and `G.suite-15-default` at the
+default `on`; the lock taken at 14:38:14, at least 20 minutes after H3 with the lock left free for
+the TESSERA session's merge checks; the quiet rule met only at 15:17:48, after 2 374 s of readings
+mostly 4.5 to 16 %, system daemons among them; stopped at the hold's 60 minutes by the
+coordinator's ruling, after its first round). **One round** of each suite, the four configurations
+once each — the planned three rounds not reached, so σ here is the layout moves alone, without a
+run-to-run range; 11 runs, 3 of them repeated after a reading at 5 % or more, one kept marked
+(`G.suite-15-default` at the candidate's L1). Wall time, s (the second try where there were two):
+
+| suite | base L0 | base L1 | candidate L0 | candidate L1 | ρ₀ / ρ₁ | σ |
+|---|---:|---:|---:|---:|---:|---:|
+| the reference suite (`manytalk test`) | 97.2 | 96.5 | 95.7 | 94.9 | **0.985 / 0.984** | 0.009 |
+| 15 workers (`manytalk test --workers 15`) | 104.6 | 104.0 | 102.9 | 102.4 (marked) | **0.984 / 0.985** | 0.006 |
+
+Neither lies above 1 + σ (`keep`'s rule (ii)); both read 1.5 to 1.6 % faster, as the counts'
+misses would have them, in one round. The candidate's suites in the slice's checks (its L0 binary,
+outside the holds): 2 111 tests, 1 981 passed, 130 skipped and none failed under the reference
+executor and on 15 workers; 2 029 passed under `--level0`, 2 064 under `--level0=broad`.
+
+**What these readings say.** The cache's prices hold on the release machine: the `interp` rows
+and `tx_costs`' `Plain` path within 1 + σ of the base at `on` and at `off` (one cell of H1 above,
+1.029 against 1.025, read again within in H3), the `Plain` loop at `on` within 1 + σ of `off`
+(0.995 to 1.010, where 0.6.0 read 1.12 to 1.14), the idle rows within 1 + σ at both settings, the
+suites not above 1 + σ in H2's one round. What it costs where 0.6.0 had no collision: the `Plain`
+loop at `off` 1.001 to 1.029 of the base's and `send` 0.999 to 1.019, the identity hash's load, and
+0.92 to 1.95 points more idle cost on the `Plain` row. The suites' σ rests on one round. The
+review's fix of the x86-64 hit path (`SharedHeap::ident_hash_inline`, after b61b203e) leaves the
+release build's code sections as they were (`b93a00b3ccdd5a5d…` both), so these readings stand
+for it. **Open for 0.7.0's Windows window: the x86 price is not read; the asm shows the hit path's
+shape** (ADR-026's notes of slice WS-SC1).
+
 ## Commands
 
 ```
