@@ -435,10 +435,11 @@ by the administrator (D151).
   committed transition, its effects kept as self-contained outbox items, and the caller's side —
   stand-ins of remote objects whose messages go to their home as strict queries, and keyed requests
   through the façade `Tessera` —, and TESSERA §1.2's example with §7.2's one-home cases, each
-  package with its tests, against edition 16's vectors where it has them (milestone TM1, in
-  progress). A home refuses, as NotAdmitted and recording nothing, an evaluation that passes a bound
-  of the profile P0-default-22: sixteen effects or 64 KiB of encoded instructions, the result, the
-  transition (charged as R5.5 counts it), the entry. A request is §1.2's block
+  package with its tests, against edition 16's vectors where it has them (milestone TM1, complete;
+  ADR-T01's notes of milestone TM1). A home refuses, as NotAdmitted and recording nothing, an
+  evaluation that passes a bound of the profile P0-default-22: sixteen effects or 64 KiB of encoded
+  instructions, the result, the transition (charged as R5.5 counts it), the entry. A request is
+  §1.2's block
   form, `Tessera atomicOn: stock requestId: id do: [ … ]`, or edition 16's send form; its block,
   and each precondition, is a clean block (H10) shipped by its code identity, the port's record 67
   (the branch's decision T22), and its captured inputs, and the home runs it only when the code it

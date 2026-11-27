@@ -423,6 +423,11 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
 10. A store into a frozen temporary or a published deeply immutable object is found at the commit
    from what the turn publishes, not refused at the store (C.9): a store of an equal value goes
    unseen, and the turn runs on to its end before it is recorded as rejected.
+11. The private-allocation bound (4 MiB and 10,000 objects per turn) is not enforced: what a turn
+   allocates and drops is never charged (R5.5), and the heap's own limits stand in for the bound.
+12. "Effects: 64 KiB in total" is read as the sum of a request's encoded instructions (R8), and
+   passing it is `NotAdmitted(…, LimitExceeded(effectBytes))`, the port's name, as
+   `effectsPerRequest`, `resultBytes` and `entryBytes` are (edition 16 names `transitionBytes`).
 
 ### H. The security layer: late, with its seam from the start
 
@@ -968,3 +973,46 @@ a build, and built and checked afterwards.
   `copyFrom:to:` of its ByteArray), refusing an answer shorter than `aCount` as truncated, instead
   of its loop of `next`. `TesseraByteWriter`'s class comment, which says the kernel has no bulk
   copy, is the TESSERA session's to change.
+
+## Notes of milestone TM1 (one home in one image; 2026-11-24 to 2026-11-27)
+
+TM1 is the first outcome (T7): TESSERA's object model and request contract (§1) for one home,
+hosted in one ManyTalk image, the log behind its seam with one replica in memory. Its exit
+conditions are met: the vectors and §7.2's one-home cases pass in the live image and from the
+files under both executors; this record and the project's documents are current; the hood items
+it needed are built on `TESSERA`; the administrator walked the example in the browser tools
+(2026-11-26 00:46, `TesseraExampleDeployment walk`).
+
+- **Built**, each package with its tests (the project's README lists them): the encoding with the
+  port's float type and edition 16's vectors (TCE, VAL, OBJ, KEY, BIND, QRY, SKEY, RES, REJ, RCPT,
+  CMP, OBS, OBX, JREG, CHG) byte for byte; the trust seam with its open stub suite; the Phase 0
+  authority; a one-replica log; the object codec and a home's table; a home as an actor whose
+  keyed requests run once, as turns that evaluate in a transaction they abandon and apply the
+  committed transition (C); the caller's side, stand-ins and strict queries (D); the block form
+  of a request by code identity (D.10, T22); deep immutability in one home (C.9, T23); §1.2's
+  example in its own text.
+- **The hood** as TM1 left it (F): H1 (the third root and the stand-in), H2 (the write set), H9
+  (a Float's IEEE bytes), H10 (clean blocks), H6 (SHA-384) and H11 (bulk byte copies), each a
+  slice merged into `TESSERA` with its notes above. H6 and H11 came early, on the administrator's
+  word, when a block request's two digests and the encoding's byte loops made turns slow.
+- **§7.2's cases of one home** that run: the base schedule (two buyers race for the last item, a
+  concurrent retry of one key, a later strict read, a recorded rejection that survives
+  replenishment, a shipment instruction, a history explained by a sequential model); the receipt
+  cases (the largest receipt and read, too large a key or binding, a transition larger than an
+  entry — the price list refused, published over three turns, rejected after its publication,
+  shrunk to exactly the bound —, what the transition charge counts, CHG-01 to CHG-03); the
+  coalescing cases C.4 names; the object-model cases of one home (C.9).
+- **Left, by name**: what needs more than one replica — elections, lost replies, the decisive test
+  (TM2), and with it §6.2's waiting groups (C.4); the reference model written apart, against which
+  §7.2 runs the rejected price list with every early stop (TM2); the dependency set at its bound
+  and everything staged (TM5); the work bound (H3, TM4).
+- **Cost.** With H6 and H11 a commit at the transition bound takes about 50 ms in the image. A
+  turn's cost still grows with the home: publishing 2,000 objects takes about 1.7 ms each in the
+  reference executor, of which the codec's trace, versions, encoding and checksums are about
+  0.4 ms; `TesseraHomeTable >> objectsInOidOrder` sorts every OID by its bytes on each call
+  (about 250 ms at 2,000 objects), and `candidateObjects` encodes every kernel collection of the
+  home at each turn. A bounded look (D75) stopped there; TM2, whose replicas apply every entry,
+  takes it up.
+- **Decisions** taken within TM1: the branch's T13 to T24, which get their D numbers with the
+  merge, among them T17 (the home's entry records), T21 (when the branch is pushed), T22 (the
+  block form), T23 (deep immutability without a hood item), T24 (H11).

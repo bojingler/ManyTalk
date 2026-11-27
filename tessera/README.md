@@ -15,7 +15,8 @@ done on branch `TESSERA`, whose outcome is its merge into `main`.
 
 ## Status
 
-Milestone TM1, one home in one image, in progress. The design record is
+Milestone TM1, one home in one image, is complete (2026-11-27; ADR-T01's notes of milestone TM1);
+TM2, three replicas simulated in one image, is next. The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package with
 its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
