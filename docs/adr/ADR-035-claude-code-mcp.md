@@ -8227,3 +8227,10 @@ WS-K45 was merged again at e799741c, after its own review. What changed:
   `list_packages` in a debug build (every package's base), older than the slice; it is asked
   while the reader starts now, and the leg takes about 44 s where it took 61 s — the take-over's
   own poll costs two seconds at most, so no shorter period was added for the tests.
+
+The administrator's Windows machine again (2026-11-27 17:25 to 17:28, the branch at 1a7d1c2f, two
+build jobs and one test thread beside another slice's gate; data): `cargo test -p manytalk --bins`
+144 passed, the take-over's, the set-aside's and the lock's unit tests among them; the take-over
+legs of `tests/mcp.rs` (the killed writer, the race with the restart's attribution) and the lock
+legs, 4 passed; `tests/serve.rs`' browser-only and supervised readers' legs and the lock's leg, 3
+passed. The work directory was removed afterwards.
