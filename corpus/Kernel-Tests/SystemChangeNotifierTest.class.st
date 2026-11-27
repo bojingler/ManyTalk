@@ -296,7 +296,7 @@ SystemChangeNotifierTest >> testOnlyARecordOfTheNotifiersOwnIsTaken [
 { #category : #tests }
 SystemChangeNotifierTest >> testAPackagesNameComesFromTheManagersRecordsAlone [
 	"Slice WS-K46 (WS-SL1c's finding: a test that forged a #packageDefined under a fresh name each seed made the registry keep every name, and every extension category's lookup walked them all, a soak slower seed by seed): notify: takes a record of a package kind — #packageDefined, #packageChanged, #packageRemoved — from PackageManager's own turn alone, so that the registry (CodeRegistry >> notePackagesOf:) names the packages the manager holds and no other. A forged definition is refused with InvalidArgument, and a method filed under its name's extension category belongs to its class's package; a forged removal or change of a real package is refused too, the package still known. A real definition through the manager names its package for such a method, and a real removal names it no more."
-	| forged real changes |
+	| forged real var changes |
 	forged := self freshName: 'K46Forged'.
 	real := self freshName: 'K46Real'.
 	self should: [ SystemChangeNotifier notify: (SystemChange kind: #packageDefined package: forged) ] raise: InvalidArgument.

@@ -2068,7 +2068,7 @@ ToolSessionTest >> testCreatesANewVersionAndListsTheRetiredOne [
 { #category : #'tests - class editing' }
 ToolSessionTest >> testAListingVisitsTheLiveClassesAloneHoweverManyRetiredVersions [
 	"Slice WS-K46 (ADR-021 C.5's amendment; WS-SL1's finding: code.classes of a package walked every linked class and read every retired version, asking the manager its version, so that a long session that redefines classes made its own package's listing slower and slower). A package with two live classes and ten retired versions — eight versions a new one replaced, two removed classes of one name — is listed by code.classes as C.5 lists it, the bound version first under its name, then the retired ones, the latest first, each with its version, mark and identityHash; but the listing reads its two live classes alone (ToolSessionCountingFixture): the ten retired versions' entries come from their rows in PackageManager's retired index, read once, when each was retired, no linked class is walked, and the index, maintained in place at every change the manager made, is not built again (retiredIndexBuilds unchanged). code.packages counts the twelve without a visit either. The retired versions stay linked, reachable where C.5 has them. A class removed behind the manager's back, by Smalltalk removeKey:, is found retired by the next listing, whose walk builds the index once again, and the listing after it walks nothing."
-	| session counting package listed kept other foreign var reply var entries builds var bound |
+	| session counting package listed kept other foreign var reply var entries var builds var bound |
 	session := ToolSession on: connection.
 	counting := ToolSessionCountingFixture on: connection.
 	package := self scratchPackageIn: session.

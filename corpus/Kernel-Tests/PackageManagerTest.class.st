@@ -733,7 +733,7 @@ PackageManagerTest >> testTheSelectorIndexIsMaintainedAtEveryChangeOfTheManager 
 { #category : #tests }
 PackageManagerTest >> testTheRetiredIndexIsMaintainedAtEveryChangeOfTheManager [
 	"Slice WS-K46 (ADR-021 C.5's amendment, C.6): classesOfPackage: answers a package's { held. live. retired } — whether the registry holds it, its classes bound to their names with their versions, and its retired versions' rows { class. name. superclass. kind. category. version. identityHash }, as read-only values — from the retired index; packageCensus counts the package's live classes and retired versions. A definition, two new versions, a header change and a removal, the manager's changes all, are entered in place: each retired class's row read when it was retired, the index never walked again (retiredIndexBuilds unchanged). The retired classes stay linked under their superclass (C.5: reachable, unbound). Every change of the test goes through the manager, so that a soak's later seeds walk nothing; a change behind the manager's back, which the next listing's walk finds, is ToolSessionTest's (testAListingVisitsTheLiveClassesAloneHoweverManyRetiredVersions)."
-	| package name header var answer builds var first var second var third retired census |
+	| package name header var answer var builds var first var second var third var retired var census |
 	package := self scratchPackageNamed: 'PMRetired'.
 	name := self freshName: 'PMRetiredThing'.
 	header := [ :vars | 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ' , vars , ' ], #category : ''PMRetired'' }' ].
