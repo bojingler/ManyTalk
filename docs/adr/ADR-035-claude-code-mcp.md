@@ -8606,7 +8606,8 @@ for one fix and four nits; all are made.
    is shown, not left out: a page that heard of the change on disk should see that it went.
 5. *The 1c mirror test* (nit) is left as it is: the leg itself asserts each step.
 
-Checks of the fixes (2026-11-27 19:52; each started only while no `MEASURING` or `QUIET-WANTED` was held):
+Checks of the fixes (2026-11-27 19:52; each started only while no `MEASURING` or
+`QUIET-WANTED` was held):
 `Web-Tools`, `Web-Server`, `Mcp-Server` and the notifier's and registry's tests under both
 executors (450 each, 0 failed); `cargo test -p mt-boot --test temporaries`; the browser legs
 `--edit` and `--disk`; `web/embed.py --check`; `tools/plugin_check.py` (its generated files
