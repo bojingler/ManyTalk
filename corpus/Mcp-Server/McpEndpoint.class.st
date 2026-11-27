@@ -4673,8 +4673,8 @@ McpEndpoint >> messageOfAdopting: someFiles keep: someKeys [
 { #category : #'disk changes' }
 McpEndpoint >> wordsOfAdoptingPackage: aTarget [
 	"What adopt_changes does with a package.st that changed on disk (slice WS-K45; ToolSession >> adoptPackage:path:application:), in the dialog's words: its requirements and comment taken as a redefinition, unless they name a package the image does not hold or make a cycle; a package.st removed on disk, or one of a package the image does not hold, not taken in."
-	(aTarget at: 'disk') isNil ifTrue: [ ^ 'not taken in: a package removed on disk stays in the image (remove_package removes it)' ].
-	(aTarget at: 'image') isNil ifTrue: [ ^ 'not taken in: a package added on disk is defined by define_package, not from disk' ].
+	(aTarget at: 'disk') isNil ifTrue: [ ^ 'not taken in: a package removed on disk stays in the image until a restart from the files' ].
+	(aTarget at: 'image') isNil ifTrue: [ ^ 'not taken in: a package added on disk is built by a restart from the files, not taken in' ].
 	^ 'its requirements and comment are taken, a redefinition of the package — left as it is, and said so, when they name a package the image does not hold, make a cycle or change what only the build reads (the policies, #globals)'
 ]
 

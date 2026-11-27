@@ -1304,7 +1304,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 214706 bytes, in 27 literals of at most 8192 bytes."
+	"web/mt-browser.js, 228955 bytes, in 29 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -1373,7 +1373,17 @@ WebAssets class >> mtBrowserJs [
 // poll publishes every two seconds while a tab is connected — with Load from disk…, a dialog that
 // shows each target''s difference from the image''s version to the disk''s and takes the disk''s
 // versions in (code.diskChanges, code.loadFromDisk), a target changed in both kept as the image''s
-// when ticked. A save of such a class is refused conflict until then.
+// when ticked. A save of such a class is refused conflict until then. Since slice WS-K45 a changed
+// package.st is taken in too, its requirements and comment as a redefinition — an unknown
+// requirement or a cycle refused with the manager''s text and left as it is.
+//
+// Edit package… (slice WS-K45; ADR-035 K.3): in the packages'' menu, the package pane opened on the
+// selected package''s record (code.package) — the name fixed, the requirements and the comment
+// editable —, Save redefining it (code.definePackage with redefine and the base it read); a record
+// changed since opens the compare view, Keep mine, Take theirs (Put mine back) and Merge as for a
+// class; the manager''s refusals (an unknown requirement, a cycle) show with their texts. Disabled
+// for (unpackaged) and, under a project, a package of the kernel, its reason the entry''s title
+// (menuReason).
 //
 // The lists refresh on code.changed events — another tab''s change; this tab''s own class and package
 // changes refresh what they changed themselves —, refreshPlan deciding what; an editor with unsaved
@@ -1387,17 +1397,19 @@ WebAssets class >> mtBrowserJs [
 //                     errors compileFailed { line, column, text }, stale { epoch }, refused { reason, properties }
 //   code.removeMethod { class, side, selector }               → { epoch }
 //   code.classify     { definition, package?, class? }        → { kind, properties, newVersionPossible, subclasses, text }
-//   code.defineClass  { package, definition, comment, newVersion?, methods? } → { name, kind, version, epoch, change, package }
+'.
+		'//   code.defineClass  { package, definition, comment, newVersion?, methods? } → { name, kind, version, epoch, change, package }
 //                     a refused header change carries its classification
 //   code.removeClass  { name }                                → { epoch }
+//   code.package      { name }                                → { name, requires, comment, temporaries, classVariables, classes, kernel, kernelText?, state }
 //   code.definePackage { name, requires, comment }            → { name, epoch }
+//                     { name, redefine: true, base, requires, comment } → { name, epoch, change }; errors stale { requires, comment, state, removed? }
 //   code.removePackage { name }                               → { name, epoch }
 //                     under manytalk serve --sources-dir every change''s reply adds written, the Tonel
 //                     files rewritten, and a file not written — or to delete by hand — is a warning
 //                     (ADR-021 D.6; WS-E8.4): the status line names the files, the warnings list the rest
 //   code.export       { name } | { package }                  → { tonel, files: [{ path, tonel }] }
-'.
-		'//   code.implementors { selector, from?, limit? }             → { selector, kind, note, total, from, limit,
+//   code.implementors { selector, from?, limit? }             → { selector, kind, note, total, from, limit,
 //   code.senders      { selector, from?, limit? }                 methods: [{ class, side, selector, package, protocol }] }
 //   code.references   { name, from?, limit? }                 → { name, total, from, limit, methods, retired?, retiredTotal?, retiredText? }
 //   code.findClass    { pattern, limit? }                     → { pattern, total, limit, classes: [{ name, package, match }] }
@@ -1452,15 +1464,15 @@ const FIND_DELAY_MS = 120;
 // a separator; menuEnabled says which apply to a selection.
 const MENU_BUTTONS = { packages: ''Package ▾'', classes: ''Class ▾'', protocols: ''Protocol ▾'', selectors: ''Method ▾'' };
 const MENU_ENTRIES = {
-  packages: [[''Find class…'', ''findClass''], null, [''New package…'', ''newPackage''], [''Remove package…'', ''removePackage''], null,
-    [''Export as Tonel'', ''exportPackage'']],
+  packages: [[''Find class…'', ''findClass''], null, [''New package…'', ''newPackage''], [''Edit package…'', ''editPackage''],
+    [''Remove package…'', ''removePackage''], null, [''Export as Tonel'', ''exportPackage'']],
   classes: [[''Class references'', ''classReferences''], null, [''New class…'', ''newClass''], [''Remove class…'', ''removeClass''], null,
     [''Export as Tonel'', ''exportClass'']],
   protocols: [[''New protocol…'', ''newProtocol''], [''Remove protocol…'', ''removeProtocol'']],
   selectors: [[''Implementors'', ''implementors''], [''Senders'', ''senders''], null, [''New method…'', ''newMethod''], [''Remove method…'', ''removeMethod'']],
 };
 const MENU_TITLES = {
-  packages: ''The packages\'' menu: Find class, New package, Remove package, Export as Tonel'',
+  packages: ''The packages\'' menu: Find class, New package, Edit package, Remove package, Export as Tonel'',
   classes: ''The classes\'' menu: Class references, New class, Remove class, Export as Tonel'',
   protocols: ''The protocols\'' menu: New protocol, Remove protocol'',
   selectors: ''The selected method\''s menu: its implementors and its senders, New method, Remove method'',
@@ -1527,7 +1539,8 @@ function rememberedEmptyProtocols() {
   const kept = new Map();
   try {
     const stored = JSON.parse(sessionStorage.getItem(PROTOCOLS_KEY) || ''null'');
-    if (stored !== null && typeof stored === ''object'') {
+'.
+		'    if (stored !== null && typeof stored === ''object'') {
       for (const [key, names] of Object.entries(stored)) {
         if (Array.isArray(names) && names.every((name) => typeof name === ''string'')) {
           kept.set(key, [...names]);
@@ -1563,8 +1576,7 @@ function protocolOf(text) {
 /** The selector a method''s source declares — unary, binary or keyword —, or null when its pattern does not read. */
 export function selectorOfSource(source) {
   const text = String(source ?? '''').replace(/^\s+/, '''');
-'.
-		'  const binary = /^([-+*\/\\~<>=@%|&?!,]+)\s*[A-Za-z_]/.exec(text);
+  const binary = /^([-+*\/\\~<>=@%|&?!,]+)\s*[A-Za-z_]/.exec(text);
   if (binary) {
     return binary[1];
   }
@@ -1722,7 +1734,8 @@ export function refreshPlan(selection, data, own = false, dirty = false) {
   const kind = String(data.kind ?? '''');
   const retired = (selection.classHash ?? null) !== null;
   if (METHOD_KINDS.includes(kind)) {
-    if (retired || data.class !== selection.klass || data.side !== selection.side) {
+'.
+		'    if (retired || data.class !== selection.klass || data.side !== selection.side) {
       return { lists: null, source: null };
     }
     const shown = selection.selector !== null && selection.selector === data.selector;
@@ -1754,8 +1767,7 @@ export function refreshPlan(selection, data, own = false, dirty = false) {
  * The text of the marker under the textarea for a compileFailed error (ADR-021 D.1, D.4): the
  * position and message, the offending line as written, and a caret under its column (the line''s
  * own tabs copied, so the caret aligns at any tab size). Without a usable position, the message
-'.
-		' * alone. Pure: tested without a browser.
+ * alone. Pure: tested without a browser.
  */
 export function compileErrorMarker(source, line, column, text) {
   const lines = String(source ?? '''').split(''\n'');
@@ -1892,7 +1904,8 @@ export function referenceLabel(row) {
  */
 export function referencesHeading(operation, answer, shown) {
   const total = Number.isInteger(answer.total) ? answer.total : shown;
-  const count = shown >= total ? `${total} method${total === 1 ? '''' : ''s''}` : `${shown} of ${total} methods`;
+'.
+		'  const count = shown >= total ? `${total} method${total === 1 ? '''' : ''s''}` : `${shown} of ${total} methods`;
   if (operation === ''code.references'') {
     return `References to ${answer.name}  ·  ${count}`;
   }
@@ -1902,8 +1915,10 @@ export function referencesHeading(operation, answer, shown) {
 
 /**
  * Whether a pane menu''s entry (its action, MENU_ENTRIES) applies to the selection (slice WS-E10.1):
- * `state` is { package, klass, classHash, protocol, selector, readOnly } — readOnly the method editor
- * showing a derived method or a retired version''s. Find class and New package always; what reads a
+ * `state` is { package, klass, classHash, protocol, selector, readOnly, kernelPackage } — readOnly the
+ * method editor showing a derived method or a retired version''s, kernelPackage whether the selected
+ * package is the kernel''s under a project (code.packages'' kernel; slice WS-K45), whose record Edit
+ * package… does not change (ADR-035 B.5). Find class and New package always; what reads a
  * class or a method (Export as Tonel, Class references, Implementors, Senders) the class bound to its
  * name, or a selector, for which the reading menus serve a retired version''s method too; what changes
  * a class (New and Remove protocol, New method, Remove class) the class bound to its name — never a
@@ -1912,8 +1927,7 @@ export function referencesHeading(operation, answer, shown) {
  * tools/tests/test_browser_check.py.
  */
 export function menuEnabled(action, state) {
-'.
-		'  const realPackage = state.package !== null && state.package !== UNPACKAGED;
+  const realPackage = state.package !== null && state.package !== UNPACKAGED;
   const boundClass = state.klass !== null && (state.classHash ?? null) === null;
   switch (action) {
     case ''findClass'':
@@ -1922,6 +1936,8 @@ export function menuEnabled(action, state) {
     case ''removePackage'':
     case ''newClass'':
       return realPackage;
+    case ''editPackage'':
+      return realPackage && state.kernelPackage !== true;
     case ''exportPackage'':
       return state.package !== null;
     case ''classReferences'':
@@ -1940,6 +1956,38 @@ export function menuEnabled(action, state) {
     default:
       return false;
   }
+}
+
+/**
+ * Why a pane menu''s entry is disabled for the selection, the entry''s title, or null when it applies
+ * or says nothing more than its being disabled (slice WS-K45): Edit package… for no package,
+ * (unpackaged) and a package of the kernel under a project. Pure: mirrored and tested by
+ * tools/tests/test_browser_check.py.
+ */
+export function menuReason(action, state) {
+  if (action !== ''editPackage'' || menuEnabled(action, state)) {
+    return null;
+  }
+  if (state.package === null) {
+    return ''Select a package to edit its requirements and comment'';
+  }
+  if (state.package === UNPACKAGED) {
+    return `${UNPACKAGED} holds the classes declared at run time: it has no record to edit`;
+  }
+  return `${state.package} is a package of the kernel: under a project its record is the release''s and is never changed (ADR-035 B.5)`;
+}
+
+/**
+ * A package''s record as one text, for the compare view (slice WS-K45): its requirements on the first
+ * line, its comment after a blank line. Pure: mirrored by tools/browser_check.py.
+ */
+export function packageText(requires, comment) {
+  return `requires ${(requires ?? []).join('' '') || ''(none)''}\n\n${comment ?? ''''}`;
+}
+
+/** The requirements a package pane''s field names, in order: names separated by spaces or commas. */
+function requiresOf(text) {
+  return String(text ?? '''').split(/[\s,]+/).filter(Boolean);
 }
 
 /**
@@ -2057,11 +2105,18 @@ class MtBrowser extends HTMLElement {
   #classBar = null;
   #newVersionButton = null;
   #classificationBox = null;
-  #classNotes = null;
+'.
+		'  #classNotes = null;
   #packagePane = null;
   #packageName = null;
   #packageRequires = null;
   #packageComment = null;
+  #packageDefine = null;
+  // Edit package…''s form (slice WS-K45): { name, base: { requires, comment, state } } while the
+  // package pane edits a package''s record, null while it defines a new one.
+  #packageForm = null;
+  // The packages code.packages marks the kernel''s (under a project; slice WS-K45).
+  #kernelPackages = new Set();
   #marker = null;
   #warnings = null;
   #exportPane = null;
@@ -2170,8 +2225,7 @@ class MtBrowser extends HTMLElement {
       changeLog.events.on(''change'', (data) => this.#onStreamChange(data)),
       // A file changed on disk (ADR-035 K.8; slice WS-MV5): the bar of Load from disk… is read again.
       changeLog.events.on(''change'', (data) => {
-'.
-		'        if (data && DISK_KINDS.includes(String(data.kind ?? ''''))) {
+        if (data && DISK_KINDS.includes(String(data.kind ?? ''''))) {
           this.#scheduleDisk();
         }
       }),
@@ -2282,7 +2336,8 @@ class MtBrowser extends HTMLElement {
 
   /**
    * The bar of Load from disk… (ADR-035 K.8): code.diskChanges — the files of the sources root that
-   * changed on disk since the image read or wrote them, a hand edit, a checkout, Claude Code''s own
+'.
+		'   * changed on disk since the image read or wrote them, a hand edit, a checkout, Claude Code''s own
    * Edit, another process — named with their targets, or the bar hidden when none differs or the
    * server grants no sources root.
    */
@@ -2354,8 +2409,7 @@ class MtBrowser extends HTMLElement {
         label.textContent = `${target.key}: ${what}${target.disk === null ? '' — removed on disk'' : ''''}`;
         row.append(label);
         if (target.state === ''both'') {
-'.
-		'          const keep = document.createElement(''label'');
+          const keep = document.createElement(''label'');
           keep.className = ''mt-browser-load-keep'';
           const box = document.createElement(''input'');
           box.type = ''checkbox'';
@@ -2449,7 +2503,8 @@ class MtBrowser extends HTMLElement {
   async refresh() {
     const generation = ++this.#generation;
     const previous = { ...this.#selection };
-    this.#setStatus(''Loading packages'', ''busy'');
+'.
+		'    this.#setStatus(''Loading packages'', ''busy'');
     try {
       const packages = await client.request(''code.packages'');
       if (generation !== this.#generation) {
@@ -2518,8 +2573,7 @@ class MtBrowser extends HTMLElement {
     this.#fillList(''protocols'', [], null);
     this.#fillList(''selectors'', [], null);
     this.#updateTools();
-'.
-		'    this.#setStatus(`Loading ${name}`, ''busy'');
+    this.#setStatus(`Loading ${name}`, ''busy'');
     try {
       const [info, protocols] = await Promise.all([
         client.request(''code.class'', classArgs(name, classHash)),
@@ -2644,7 +2698,8 @@ class MtBrowser extends HTMLElement {
       return false;
     }
     const source = this.#editor.value;
-    const category = this.#protocolInput.value.trim();
+'.
+		'    const category = this.#protocolInput.value.trim();
     const args = { class: editing.klass, side: editing.side, source, category: category || null };
     if (editing.selector === null) {
       args.absent = true;
@@ -2721,8 +2776,7 @@ class MtBrowser extends HTMLElement {
     this.#markSelected(''classes'', null);
     this.#fillList(''protocols'', [], null);
     this.#fillList(''selectors'', [], null);
-'.
-		'    this.#classInfo = null;
+    this.#classInfo = null;
     const template = newClassTemplate(pkg);
     this.#heading.textContent = `${pkg}  ·  (new class)`;
     delete this.#heading.dataset.changed;
@@ -2846,7 +2900,8 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Removing ${klass}`, ''busy'');
     try {
       const result = await client.request(''code.removeClass'', { name: klass });
-      this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
+'.
+		'      this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
       this.#classEditing = null;
       await this.refresh();
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
@@ -2860,11 +2915,14 @@ class MtBrowser extends HTMLElement {
   newPackage() {
     this.#editing = null;
     this.#classEditing = null;
+    this.closeCompare();
     this.#packageEditing = true;
+    this.#packageForm = null;
     this.#heading.textContent = ''(new package)'';
     delete this.#heading.dataset.changed;
     this.#hidePanes();
     this.#text.dataset.kind = ''package'';
+    this.#showPackageMode();
     this.#packageName.value = '''';
     this.#packageRequires.value = ''Kernel-Objects'';
     this.#packageComment.value = '''';
@@ -2878,8 +2936,12 @@ class MtBrowser extends HTMLElement {
     if (!this.#packageEditing) {
       return;
     }
+    if (this.#packageForm !== null) {
+      await this.savePackage();
+      return;
+    }
     const name = this.#packageName.value.trim();
-    const requires = this.#packageRequires.value.split(/[\s,]+/).filter(Boolean);
+    const requires = requiresOf(this.#packageRequires.value);
     const comment = this.#packageComment.value;
     if (!name) {
       this.#setStatus(''A package needs a name.'', ''error'');
@@ -2901,10 +2963,192 @@ class MtBrowser extends HTMLElement {
 
   /** Closes the package pane. */
   cancelPackage() {
+    const edited = this.#packageForm;
     this.#packageEditing = false;
+    this.#packageForm = null;
+    this.closeCompare();
     this.#packagePane.hidden = true;
-    this.#showText(''No package defined.'', this.#selection.package ?? ''Browser'');
+    this.#showText(edited === null ? ''No package defined.'' : `${edited.name} left as it is.`, this.#selection.package ?? ''Browser'');
     this.#updateTools();
+  }
+
+  /**
+   * Edit package… (slice WS-K45): the package pane on the selected package''s record as the image
+   * holds it (code.package) — the name fixed, the requirements and the comment editable —, the
+   * record kept as the form''s base; Save redefines the package on that base (savePackage). A package
+   * of the kernel under a project is not offered (menuReason says why).
+   */
+  async editPackage() {
+    const name = this.#selection.package;
+    if (!menuEnabled(''editPackage'', { ...this.#selection, kernelPackage: this.#kernelPackages.has(name) })) {
+      return;
+    }
+    this.#setStatus(`Reading ${name}`, ''busy'');
+    let record;
+    try {
+      record = await client.request(''code.package'', { name });
+    } catch (error) {
+      this.#setStatus(refusalText(''Not opened'', error), ''error'');
+      return;
+    }
+    if (this.#selection.package !== name) {
+      return;
+    }
+    if (record.kernel === true) {
+      this.#kernelPackages.add(name);
+      this.#setStatus(record.kernelText ?? menuReason(''editPackage'', { ...this.#selection, kernelPackage: true }), ''error'');
+      return;
+    }
+    this.#editing = null;
+    this.#classEditing = null;
+    this.closeCompare();
+    this.#hidePanes();
+    this.#packageEditing = true;
+    this.#fillPackageForm(name, record);
+    this.#text.dataset.kind = ''package'';
+    this.#packagePane.hidden = false;
+    this.#packageComment.focus();
+    this.#updateUndo();
+    this.#setStatus(`Edit ${name}''s requirements and comment, then Save.`, ''idle'');
+  }
+
+  /** The package pane in edit mode on `record` (code.package''s answer, or a stale refusal''s theirs) as its base. */
+  #fillPackageForm(name, record) {
+    const requires = Array.isArray(record.requires) ? record.requires : [];
+    const comment = typeof record.comment === ''string'' ? record.comment : '''';
+    this.#packageForm = { name, base: { requires, comment, state: typeof record.state === ''string'' ? record.state : null } };
+    this.#heading.textContent = `${name}  ·  package`;
+    delete this.#heading.dataset.changed;
+    this.#showPackageMode();
+    this.#packageName.value = name;
+    this.#packageRequires.value = requires.join('' '');
+    this.#packageComment.value = comment;
+  }
+
+  /** The package pane''s name field and first button as its mode has them: Define for a new package, Save for Edit package…. */
+  #showPackageMode() {
+    const editing = this.#packageForm !== null;
+    this.#packagePane.dataset.mode = editing ? ''edit'' : ''new'';
+    this.#packageName.readOnly = editing;
+    this.#packageDefine.textContent = editing ? ''Save'' : ''Define'';
+    this.#packageDefine.title = editing
+      ? ''Save the package\''s requirements and comment in the image (code.definePackage, redefine)''
+      : ''Define the package in the image (code.definePackage)'';
+  }
+
+  /** Whether the package pane''s requirements or comment differ from the record Edit package… read. */
+  get isPackageDirty() {
+    const form = this.#packageForm;
+    if (!this.#packageEditing || form === null) {
+      return false;
+    }
+    return requiresOf(this.#packageRequires.value).join('' '') !== form.base.requires.join('' '') || this.#packageComment.value !== form.base.comment;
+  }
+
+  /**
+   * Save of Edit package… (slice WS-K45): code.definePackage with redefine, the requirements and the
+   * comment of the pane and the base it read. A record changed since is refused stale and compared
+   * (#openPackageConflict); the manager''s refusals — an unknown requirement, a cycle — and a
+   * package.st changed on disk (conflict) show with their texts. Answers whether it saved.
+   */
+  async savePackage() {
+    const form = this.#packageForm;
+    if (!this.#packageEditing || form === null) {
+      return false;
+    }
+    const requires = requiresOf(this.#packageRequires.value);
+    const comment = this.#packageComment.value;
+    this.#setStatus(`Saving ${form.name}`, ''busy'');
+    let result;
+    try {
+      result = await client.request(''code.definePackage'', { name: form.name, redefine: true, base: form.base, requires, comment: comment.trim() ? comment : null });
+    } catch (error) {
+      if (error && error.tag === ''stale'') {
+        const details = error.details ?? {};
+        if (details.removed === true) {
+          // Removed since the form read it: nothing to compare with; New package… defines it again.
+          this.#packageEditing = false;
+          this.#packageForm = null;
+          this.#packagePane.hidden = true;
+          this.#showText(`${form.name} was removed from the image since you opened it: nothing changed — New package… defines it again.`, ''Browser'');
+          this.#setStatus(`Not saved: ${error.message} [stale]`, ''error'');
+          await this.refresh();
+          return false;
+        }
+        this.#heading.dataset.changed = ''elsewhere'';
+        this.#setStatus(`Not saved: ${error.message} [stale]`, ''error'');
+        await this.#openPackageConflict(Array.isArray(details.requires) ? details : undefined);
+        return false;
+      }
+      this.#setStatus(refusalText(''Not saved'', error), ''error'');
+      return false;
+    }
+    if (this.#packageForm !== form) {
+      return true;
+    }
+    const kept = this.#conflict !== null && this.#conflict.kind === ''package'' ? this.#conflict : null;
+'.
+		'    this.#packageForm = { name: form.name, base: { requires, comment: comment.trim() ? comment : '''', state: null } };
+    if (kept !== null && kept.mode === ''merge'') {
+      this.closeCompare();
+    }
+    await this.#reloadPackageBase(form.name);
+    this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+    this.#setStatus(result.change === ''noChange''
+      ? `${form.name} is as you saved it: no change`
+      : `Saved package ${form.name} (requires ${requires.join('' '') || ''nothing''})${writtenNote(result)}`, ''result'');
+    this.#updateTools();
+    return true;
+  }
+
+  /** The form''s base read again after its save (code.package), so that the next Save names the record it made. */
+  async #reloadPackageBase(name) {
+    try {
+      const record = await client.request(''code.package'', { name });
+      if (this.#packageForm !== null && this.#packageForm.name === name) {
+        this.#packageForm = { name, base: { requires: Array.isArray(record.requires) ? record.requires : [], comment: record.comment ?? '''', state: record.state ?? null } };
+      }
+    } catch {
+      // The record is read again at the next Edit package…; a stale save then compares.
+    }
+  }
+
+  /**
+   * The package form''s conflict (slice WS-K45; ADR-035 K.3): its save was refused stale — another
+   * writer changed the record since the form read it, or removed the package. Theirs is the
+   * refusal''s record (`theirs`), read again (code.package) when the refusal came from the manager''s
+   * turn without it, null for a package that is gone; the compare view shows the base, theirs and
+   * yours.
+   */
+  async #openPackageConflict(theirs) {
+    const form = this.#packageForm;
+    if (form === null) {
+      return;
+    }
+    let record = theirs;
+    if (record === undefined) {
+      try {
+        record = await client.request(''code.package'', { name: form.name });
+      } catch (error) {
+        if (!error || error.tag !== ''notFound'') {
+          this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+          return;
+        }
+        record = null;
+      }
+    }
+    if (this.#packageForm !== form) {
+      return;
+    }
+    const latest = changeLog.latestOf(form.name, null, null);
+    this.#conflict = {
+      kind: ''package'', mode: ''open'', klass: null, name: form.name,
+      who: latest ? changedBy(latest, this.#ownSession) : ''another writer'',
+      base: packageText(form.base.requires, form.base.comment),
+      theirs: record === null ? null : packageText(record.requires, record.comment ?? ''''),
+      theirsRecord: record === null ? null : { requires: Array.isArray(record.requires) ? record.requires : [], comment: record.comment ?? '''', state: record.state ?? null },
+    };
+    this.#showCompare();
   }
 
   /** Removes the selected package after a confirmation (code.removePackage); one with classes is refused. */
@@ -2919,8 +3163,7 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Removing ${pkg}`, ''busy'');
     try {
       const result = await client.request(''code.removePackage'', { name: pkg });
-'.
-		'      this.#selection = { package: null, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
+      this.#selection = { package: null, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
       this.#classEditing = null;
       await this.refresh();
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
@@ -3045,7 +3288,8 @@ class MtBrowser extends HTMLElement {
   get references() {
     const shown = this.#references;
     return shown === null ? null : {
-      operation: shown.operation, selector: shown.selector, name: shown.name, kind: shown.answer.kind ?? null, note: shown.answer.note ?? null,
+'.
+		'      operation: shown.operation, selector: shown.selector, name: shown.name, kind: shown.answer.kind ?? null, note: shown.answer.note ?? null,
       total: shown.answer.total, rows: shown.rows.map((row) => ({ ...row })), retired: shown.retired.map((row) => ({ ...row })),
       retiredTotal: shown.answer.retiredTotal ?? 0, selected: shown.selected,
     };
@@ -3109,8 +3353,7 @@ class MtBrowser extends HTMLElement {
       shown.answer = answer;
       this.#showReferences();
     } catch (error) {
-'.
-		'      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
     }
   }
 
@@ -3222,7 +3465,8 @@ class MtBrowser extends HTMLElement {
     }
     const where = `${klass}${side === ''class'' ? '' class'' : ''''}`;
     if (item.dataset.empty === ''true'') {
-      const key = protocolKey(klass, side);
+'.
+		'      const key = protocolKey(klass, side);
       this.#keepEmptyProtocols(key, (this.#emptyProtocols.get(key) ?? []).filter((name) => name !== protocol));
       this.#selection = { ...this.#selection, protocol: null, selector: null };
       this.#fillProtocols(this.#protocolEntries);
@@ -3286,8 +3530,7 @@ class MtBrowser extends HTMLElement {
    * shown method; the open Implementors, Senders or Class references list. A retired version shown
    * registers nothing of its own, its name finding another class. Pure on the state.
    */
-'.
-		'  #watchItems() {
+  #watchItems() {
     const items = [{ kind: ''packages'' }];
     const { package: pkg, klass, side, selector, classHash } = this.#selection;
     if (pkg !== null && pkg !== UNPACKAGED) {
@@ -3414,7 +3657,8 @@ class MtBrowser extends HTMLElement {
    * the image had moved on.
    */
   async #checkOpenEditor() {
-    const editing = this.#editing;
+'.
+		'    const editing = this.#editing;
     if (editing !== null && !editing.readOnly && editing.selector !== null) {
       let method = null;
       try {
@@ -3488,8 +3732,7 @@ class MtBrowser extends HTMLElement {
     return false;
   }
 
-'.
-		'  /** This tab''s session number, for "this tab" in the origins'' words. */
+  /** This tab''s session number, for "this tab" in the origins'' words. */
   get #ownSession() {
     return client.session?.number ?? null;
   }
@@ -3578,7 +3821,8 @@ class MtBrowser extends HTMLElement {
       return;
     }
     if (this.#selection.klass === data.class && this.#selection.classHash === null) {
-      await this.#reloadClassInfo();
+'.
+		'      await this.#reloadClassInfo();
       this.#setStatus(`${data.class} changed by ${who} (${data.kind}): reloaded.`, ''changed'');
       this.#heading.dataset.changed = ''elsewhere'';
     }
@@ -3646,8 +3890,7 @@ class MtBrowser extends HTMLElement {
     this.#referencesList.replaceChildren(...[...rows, ...retired].map((row, index) => {
       const isRetired = index >= rows.length;
       const { label, detail: plain } = referenceLabel(row);
-'.
-		'      const detail = isRetired ? [plain, `bound to a removed ${row.retiredVersion?.name ?? ''class''}`].filter((part) => part).join('' · '') : plain;
+      const detail = isRetired ? [plain, `bound to a removed ${row.retiredVersion?.name ?? ''class''}`].filter((part) => part).join('' · '') : plain;
       const li = document.createElement(''li'');
       li.className = ''mt-list-item'';
       li.setAttribute(''role'', ''option'');
@@ -3766,7 +4009,8 @@ class MtBrowser extends HTMLElement {
     this.#openMenu(pane, list, box.left + 16 - area.left, (selected ? box.bottom : box.top + 8) - area.top);
   }
 
-  /** Closes the open pane menu; `refocus` puts the focus back where the menu was opened from. */
+'.
+		'  /** Closes the open pane menu; `refocus` puts the focus back where the menu was opened from. */
   #closeMenu(refocus) {
     const pane = this.#openMenuName;
     if (pane === null) {
@@ -3786,9 +4030,17 @@ class MtBrowser extends HTMLElement {
 
   /** The pane''s entries enabled or disabled (aria-disabled) for the selection, as menuEnabled says. */
   #refreshMenu(pane) {
-    const state = { ...this.#selection, readOnly: this.#editing !== null && this.#editing.readOnly };
+    const state = { ...this.#selection, readOnly: this.#editing !== null && this.#editing.readOnly,
+      kernelPackage: this.#kernelPackages.has(this.#selection.package) };
     for (const item of this.#menus[pane].menu.querySelectorAll(''[role="menuitem"]'')) {
       item.setAttribute(''aria-disabled'', String(!menuEnabled(item.dataset.action, state)));
+      // Since slice WS-K45 a disabled entry may say why (menuReason): its title.
+      const reason = menuReason(item.dataset.action, state);
+      if (reason === null) {
+        item.removeAttribute(''title'');
+      } else {
+        item.title = reason;
+      }
     }
   }
 
@@ -3841,8 +4093,7 @@ class MtBrowser extends HTMLElement {
     const item = event.target.closest(''.mt-list-item'');
     const pointer = event.clientX !== 0 || event.clientY !== 0;
     if (item && list.contains(item)) {
-'.
-		'      if (item.getAttribute(''aria-selected'') !== ''true'' && item.getAttribute(''aria-disabled'') !== ''true'') {
+      if (item.getAttribute(''aria-selected'') !== ''true'' && item.getAttribute(''aria-disabled'') !== ''true'') {
         this.#activate(pane, item);
       }
       const box = item.getBoundingClientRect();
@@ -3870,6 +4121,7 @@ class MtBrowser extends HTMLElement {
     switch (action) {
       case ''findClass'': return this.findClass();
       case ''newPackage'': return this.newPackage();
+      case ''editPackage'': return this.editPackage();
       case ''removePackage'': return this.removeSelectedPackage();
       case ''exportPackage'': return this.exportSelected(''package'');
       case ''classReferences'': return this.openReferences(''code.references'');
@@ -3930,7 +4182,7 @@ class MtBrowser extends HTMLElement {
         this.#fillList(''classes'', [], null);
         this.#fillList(''protocols'', [], null);
         this.#fillList(''selectors'', [], null);
-        if (!this.isDirty && !this.isClassDirty) {
+        if (!this.isDirty && !this.isClassDirty && !this.isPackageDirty) {
           this.#editing = null;
           this.#classEditing = null;
           this.#showText(`${pkg} was removed elsewhere.`, ''Browser'');
@@ -3939,7 +4191,8 @@ class MtBrowser extends HTMLElement {
       }
       const classes = await client.request(''code.classes'', { package: pkg });
       if (generation !== this.#treeGeneration || this.#selection.package !== pkg) {
-        return;
+'.
+		'        return;
       }
       this.#fillClasses(classes);
       const { klass, classHash } = this.#selection;
@@ -4020,8 +4273,7 @@ class MtBrowser extends HTMLElement {
 
   /** After a save: the protocols reloaded, the saved method''s protocol and selector selected, its source re-read. */
   async #reloadMethod(klass, side, selector, category) {
-'.
-		'    if (this.#selection.klass !== klass || this.#selection.side !== side) {
+    if (this.#selection.klass !== klass || this.#selection.side !== side) {
       return;
     }
     const protocols = await client.request(''code.protocols'', { class: klass, side });
@@ -4119,7 +4371,8 @@ class MtBrowser extends HTMLElement {
     }
     if (tag === ''refused'' && details.classification) {
       const view = this.renderClassification(details.classification, false);
-      this.#setStatus(classificationStatus(view), view.offer ? ''changed'' : ''error'');
+'.
+		'      this.#setStatus(classificationStatus(view), view.offer ? ''changed'' : ''error'');
       return;
     }
     this.#setStatus(refusalText(''Not saved'', error), ''error'');
@@ -4202,8 +4455,7 @@ class MtBrowser extends HTMLElement {
       return;
     }
     const latest = data ?? changeLog.latestOf(editing.klass, editing.side, selector);
-'.
-		'    if (theirs !== null && theirs.source === this.#editor.value && protocolOf(theirs.category) === protocolOf(this.#protocolInput.value)) {
+    if (theirs !== null && theirs.source === this.#editor.value && protocolOf(theirs.category) === protocolOf(this.#protocolInput.value)) {
       // Theirs is yours already: nothing to compare, theirs becomes the base.
       this.#editing = { ...editing, selector, epoch: Number.isInteger(theirs.epoch) ? theirs.epoch : null, source: theirs.source, category: theirs.category ?? null };
       this.#setStatus(`${methodName(this.#editing)} was changed by ${latest ? changedBy(latest, this.#ownSession) : ''another writer''} to your text: nothing to save.`, ''changed'');
@@ -4274,6 +4526,9 @@ class MtBrowser extends HTMLElement {
     if (conflict === null) {
       return '''';
     }
+    if (conflict.kind === ''package'') {
+      return packageText(requiresOf(this.#packageRequires.value), this.#packageComment.value);
+    }
     return conflict.kind === ''method'' ? this.#editor.value : classText(this.#headerEditor.value, this.#commentEditor.value);
   }
 
@@ -4284,14 +4539,16 @@ class MtBrowser extends HTMLElement {
       this.#comparePane.hidden = true;
       return;
     }
-    const view = compareView(conflict.kind === ''method'' ? `${conflict.klass}${conflict.side === ''class'' ? '' class'' : ''''} >> ${conflict.selector}` : conflict.klass,
-      conflict.mode, conflict.who, conflict.base === null, conflict.theirs === null);
+    const subject = conflict.kind === ''method'' ? `${conflict.klass}${conflict.side === ''class'' ? '' class'' : ''''} >> ${conflict.selector}`
+      : conflict.kind === ''package'' ? `the package ${conflict.name}` : conflict.klass;
+    const view = compareView(subject, conflict.mode, conflict.who, conflict.base === null, conflict.theirs === null);
     this.#compareHeading.textContent = view.heading;
     this.#compareNote.textContent = view.note;
     for (const [name, button] of Object.entries(this.#compareButtons)) {
       button.hidden = !view.buttons.includes(name);
     }
-    const protocols = conflict.kind === ''method''
+'.
+		'    const protocols = conflict.kind === ''method''
       ? { base: conflict.base === null ? null : protocolOf(conflict.baseCategory), theirs: conflict.theirs === null ? null : protocolOf(conflict.theirsCategory), yours: protocolOf(this.#protocolInput.value) }
       : null;
     const column = (name, title, element) => {
@@ -4342,7 +4599,7 @@ class MtBrowser extends HTMLElement {
     if (conflict === null) {
       return null;
     }
-    return { kind: conflict.kind, mode: conflict.mode, klass: conflict.klass, side: conflict.side ?? null, selector: conflict.selector ?? null,
+    return { kind: conflict.kind, mode: conflict.mode, klass: conflict.klass, name: conflict.name ?? null, side: conflict.side ?? null, selector: conflict.selector ?? null,
       who: conflict.who, base: conflict.base, theirs: conflict.theirs, yours: this.#yoursText(),
       protocols: conflict.kind === ''method''
         ? [...this.#compareColumns.querySelectorAll(''.mt-browser-compare-protocol'')].map((each) => each.textContent)
@@ -4369,11 +4626,20 @@ class MtBrowser extends HTMLElement {
       }
       return;
     }
+    if (conflict.kind === ''package'') {
+      // Yours saved on theirs as the base (slice WS-K45).
+      this.#packageForm = { name: conflict.name, base: conflict.theirsRecord };
+      const saved = await this.savePackage();
+      if (saved && this.#conflict === conflict) {
+        this.#conflict = { ...conflict, mode: ''kept'' };
+        this.#showCompare();
+      }
+      return;
+    }
     const editing = this.#classEditing;
     this.#classEditing = conflict.theirs === null
       ? { ...editing, mode: ''new'', klass: null }
-'.
-		'      : { ...editing, mode: ''edit'', klass: conflict.klass, definition: conflict.theirsDefinition, comment: conflict.theirsComment, state: conflict.theirsState };
+      : { ...editing, mode: ''edit'', klass: conflict.klass, definition: conflict.theirsDefinition, comment: conflict.theirsComment, state: conflict.theirsState };
     const saved = await this.saveClass();
     if (saved && this.#conflict === conflict) {
       this.#conflict = { ...conflict, mode: ''kept'' };
@@ -4400,6 +4666,15 @@ class MtBrowser extends HTMLElement {
         await this.#reloadMethod(conflict.klass, conflict.side, conflict.selector, conflict.theirsCategory ?? UNCLASSIFIED);
       }
       this.#setStatus(`Took theirs (${conflict.who}); Put mine back restores your text.`, ''result'');
+      this.#updateUndo();
+      return;
+    }
+    if (conflict.kind === ''package'') {
+      // The form shows theirs, its base now; yours is kept for Put mine back (slice WS-K45).
+      rememberUndo({ kind: ''package'', name: conflict.name, requires: this.#packageRequires.value, comment: this.#packageComment.value });
+      this.closeCompare();
+      this.#fillPackageForm(conflict.name, conflict.theirsRecord);
+      this.#setStatus(`Took theirs (${conflict.who}); Put mine back restores your requirements and comment.`, ''result'');
       this.#updateUndo();
       return;
     }
@@ -4434,15 +4709,18 @@ class MtBrowser extends HTMLElement {
       this.#editing = { ...this.#editing, epoch: conflict.theirsEpoch, source: conflict.theirs ?? this.#editing.source,
         category: conflict.theirs === null ? this.#editing.category : conflict.theirsCategory,
         selector: conflict.theirs === null ? null : conflict.selector };
+    } else if (conflict.kind === ''package'') {
+      this.#packageForm = { name: conflict.name, base: conflict.theirsRecord };
     } else {
       this.#classEditing = conflict.theirs === null
         ? { ...this.#classEditing, mode: ''new'', klass: null }
-        : { ...this.#classEditing, mode: ''edit'', klass: conflict.klass, definition: conflict.theirsDefinition, comment: conflict.theirsComment, state: conflict.theirsState };
+'.
+		'        : { ...this.#classEditing, mode: ''edit'', klass: conflict.klass, definition: conflict.theirsDefinition, comment: conflict.theirsComment, state: conflict.theirsState };
     }
     this.#conflict = { ...conflict, mode: ''merge'' };
     this.#showCompare();
     this.#setStatus(''Merging: edit your text against theirs; Save saves it over theirs.'', ''changed'');
-    (conflict.kind === ''method'' ? this.#editor : this.#headerEditor).focus();
+    (conflict.kind === ''method'' ? this.#editor : conflict.kind === ''package'' ? this.#packageComment : this.#headerEditor).focus();
   }
 
   /** Put mine back: the text Take theirs set aside, back in the editor as unsaved text over the image''s version. */
@@ -4458,6 +4736,9 @@ class MtBrowser extends HTMLElement {
     } else if (undo.kind === ''class'' && this.#classEditing !== null && this.#classEditing.klass === undo.klass) {
       this.#headerEditor.value = undo.definition;
       this.#commentEditor.value = undo.comment;
+    } else if (undo.kind === ''package'' && this.#packageEditing && this.#packageForm !== null && this.#packageForm.name === undo.name) {
+      this.#packageRequires.value = undo.requires;
+      this.#packageComment.value = undo.comment;
     } else {
       return;
     }
@@ -4472,7 +4753,9 @@ class MtBrowser extends HTMLElement {
     const undo = rememberedUndo();
     const applies = undo !== null && (undo.kind === ''method''
       ? this.#editing !== null && this.#editing.klass === undo.klass && this.#editing.side === undo.side && this.#editing.selector === undo.selector
-      : this.#classEditing !== null && this.#classEditing.klass === undo.klass);
+      : undo.kind === ''package''
+        ? this.#packageEditing && this.#packageForm !== null && this.#packageForm.name === undo.name
+        : this.#classEditing !== null && this.#classEditing.klass === undo.klass);
     for (const button of this.#undoButtons) {
       button.hidden = !applies;
     }
@@ -4526,8 +4809,7 @@ class MtBrowser extends HTMLElement {
     if (!same) {
       this.#openMethodConflict(null, method);
     } else {
-'.
-		'      this.#setStatus(`Your unsaved text of ${methodName(editing)} is back from before the reload.`, ''changed'');
+      this.#setStatus(`Your unsaved text of ${methodName(editing)} is back from before the reload.`, ''changed'');
     }
   }
 
@@ -4583,7 +4865,8 @@ class MtBrowser extends HTMLElement {
   follow(writer) {
     this.#following = typeof writer === ''string'' && writer !== '''' ? writer : null;
     this.#followText.textContent = this.#following === null ? '''' : `Following ${originLabel(this.#following, this.#ownSession)}: each method it saves opens here as it saves it.`;
-    this.#followBanner.hidden = this.#following === null;
+'.
+		'    this.#followBanner.hidden = this.#following === null;
     document.dispatchEvent(new CustomEvent(''mt-follow'', { detail: this.#following }));
   }
 
@@ -4733,8 +5016,7 @@ class MtBrowser extends HTMLElement {
     this.#applyMarks();
   }
 
-'.
-		'  /** Marks the listed packages, classes and selectors a workspace depends on (markOf), with who in the item''s title. */
+  /** Marks the listed packages, classes and selectors a workspace depends on (markOf), with who in the item''s title. */
   #applyMarks() {
     const { package: pkg, klass, side } = this.#selection;
     for (const name of LISTS) {
@@ -4764,6 +5046,7 @@ class MtBrowser extends HTMLElement {
   }
 
   #fillPackages(packages, selected) {
+    this.#kernelPackages = new Set(packages.filter((entry) => entry.kernel === true).map((entry) => entry.name));
     this.#fillList(''packages'', packages.map((entry) => ({
       value: entry.name,
       label: entry.name,
@@ -4789,7 +5072,8 @@ class MtBrowser extends HTMLElement {
     const items = !this.#hierarchy ? classes.map((entry) => item(entry)) : classTree(classes).map((row) => (row.foreign
       ? {
         value: `superclass:${row.name}`, label: row.name, detail: row.package ?? '''', depth: 0, disabled: true,
-        title: `${row.name}${row.package ? ` (${row.package})` : ''''}: a superclass of another package, shown to place its subclasses — browse it in its own package`,
+'.
+		'        title: `${row.name}${row.package ? ` (${row.package})` : ''''}: a superclass of another package, shown to place its subclasses — browse it in its own package`,
         data: { foreign: ''true'' },
       }
       : item(row.entry, row.depth)));
@@ -4910,8 +5194,7 @@ class MtBrowser extends HTMLElement {
       : retired ? ''A method of a retired version: read-only.'' : null;
     this.#editing = {
       klass, side, selector,
-'.
-		'      epoch: Number.isInteger(method.epoch) ? method.epoch : null,
+      epoch: Number.isInteger(method.epoch) ? method.epoch : null,
       source,
       category: method.category ?? null,
       readOnly: note !== null,
@@ -4985,7 +5268,8 @@ class MtBrowser extends HTMLElement {
   /** The class pane''s classification (a classificationView), or none: its sentence, and Create new version when it offers one. */
   #showClassification(view) {
     this.#classification = view;
-    if (view === null) {
+'.
+		'    if (view === null) {
       this.#classificationBox.textContent = '''';
       this.#classificationBox.hidden = true;
       delete this.#classificationBox.dataset.kind;
@@ -5142,8 +5426,7 @@ class MtBrowser extends HTMLElement {
       return;
     }
     const value = item.dataset.value;
-'.
-		'    if (name === ''packages'') {
+    if (name === ''packages'') {
       this.selectPackage(value);
     } else if (name === ''classes'') {
       const retired = item.dataset.retired === ''true'';
@@ -5223,7 +5506,8 @@ class MtBrowser extends HTMLElement {
 
   /** The class pane''s keys: Tab inserts a tab in the header, Ctrl/Cmd-S saves the class. */
   #onClassKeyDown(textarea, event) {
-    if (textarea === this.#headerEditor && this.#insertTab(textarea, event)) {
+'.
+		'    if (textarea === this.#headerEditor && this.#insertTab(textarea, event)) {
       return;
     }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === ''s'') {
@@ -5356,8 +5640,7 @@ class MtBrowser extends HTMLElement {
       title.textContent = titles[name];
       head.append(title);
       if (name === ''protocols'') {
-'.
-		'        head.append(this.#buildSideSwitch());
+        head.append(this.#buildSideSwitch());
       } else if (name === ''classes'') {
         head.append(this.#buildViewSwitch());
       }
@@ -5414,7 +5697,8 @@ class MtBrowser extends HTMLElement {
     this.#editNote = document.createElement(''span'');
     this.#editNote.className = ''mt-browser-editnote'';
     this.#editNote.hidden = true;
-    const methodUndo = this.#button(''Put mine back'', ''Put back the text Take theirs set aside, unsaved, over the image\''s version'', () => this.putMineBack());
+'.
+		'    const methodUndo = this.#button(''Put mine back'', ''Put back the text Take theirs set aside, unsaved, over the image\''s version'', () => this.putMineBack());
     methodUndo.hidden = true;
     this.#undoButtons.push(methodUndo);
     this.#editBar.append(this.#saveButton, this.#revertButton, methodUndo, this.#editNote, protocolLabel);
@@ -5519,8 +5803,7 @@ class MtBrowser extends HTMLElement {
     this.#dialogStatus.setAttribute(''role'', ''status'');
     const bar = document.createElement(''div'');
     bar.className = ''mt-toolbar mt-browser-dialog-bar'';
-'.
-		'    this.#dialogAccept = this.#button(''Browse'', ''Browse the class chosen'', () => this.#acceptDialog());
+    this.#dialogAccept = this.#button(''Browse'', ''Browse the class chosen'', () => this.#acceptDialog());
     bar.append(this.#dialogAccept, this.#button(''Cancel'', ''Close without a change (Escape)'', () => this.#closeDialog()));
     dialog.append(this.#dialogTitle, this.#dialogHint, this.#dialogInput, this.#dialogList, this.#dialogStatus, bar);
     dialog.addEventListener(''close'', () => {
@@ -5574,7 +5857,8 @@ class MtBrowser extends HTMLElement {
     this.#dialogList.hidden = !find;
     this.#dialogList.replaceChildren();
     this.#dialogAccept.textContent = find ? ''Browse'' : ''Add'';
-    this.#dialogAccept.title = find ? ''Browse the class chosen (Enter)'' : ''Add the empty protocol (Enter)'';
+'.
+		'    this.#dialogAccept.title = find ? ''Browse the class chosen (Enter)'' : ''Add the empty protocol (Enter)'';
     this.#dialogStatus.textContent = find ? ''No class yet: type part of its name.'' : '''';
     this.#dialog.dataset.mode = mode;
     this.#dialog.showModal();
@@ -5709,8 +5993,7 @@ class MtBrowser extends HTMLElement {
     this.browseClass(row.name, row.package);
   }
 
-'.
-		'  /** The class pane (slice WS-E8.2): the header and the comment, a tool bar with Save, Revert and Create new version, the classification and the class''s notes. */
+  /** The class pane (slice WS-E8.2): the header and the comment, a tool bar with Save, Revert and Create new version, the classification and the class''s notes. */
   #buildClassPane() {
     const pane = document.createElement(''div'');
     pane.className = ''mt-browser-classpane'';
@@ -5758,7 +6041,8 @@ class MtBrowser extends HTMLElement {
     const pane = document.createElement(''div'');
     pane.className = ''mt-browser-compare'';
     pane.setAttribute(''role'', ''region'');
-    pane.setAttribute(''aria-label'', ''Conflict: the base, theirs and yours side by side'');
+'.
+		'    pane.setAttribute(''aria-label'', ''Conflict: the base, theirs and yours side by side'');
     pane.hidden = true;
     const bar = document.createElement(''div'');
     bar.className = ''mt-toolbar mt-browser-compare-bar'';
@@ -5815,7 +6099,7 @@ class MtBrowser extends HTMLElement {
     return divider;
   }
 
-  /** The package pane of New package… (slice WS-E8.2): name, requirements, comment, Define and Cancel. */
+  /** The package pane of New package… (slice WS-E8.2) and, since slice WS-K45, Edit package…: name, requirements, comment, Define (Save) and Cancel, and Put mine back after Take theirs. */
   #buildPackagePane() {
     const pane = document.createElement(''div'');
     pane.className = ''mt-browser-packagepane'';
@@ -5842,9 +6126,15 @@ class MtBrowser extends HTMLElement {
     this.#packageComment.hidden = false;
     const bar = document.createElement(''div'');
     bar.className = ''mt-toolbar'';
+    // Define for New package…, Save for Edit package… (slice WS-K45; #showPackageMode).
+    this.#packageDefine = this.#button(''Define'', ''Define the package in the image (code.definePackage)'', () => this.definePackage());
+    const packageUndo = this.#button(''Put mine back'', ''Put back the requirements and comment Take theirs set aside, unsaved, over the image\''s record'', () => this.putMineBack());
+    packageUndo.hidden = true;
+    this.#undoButtons.push(packageUndo);
     bar.append(
-      this.#button(''Define'', ''Define the package in the image (code.definePackage)'', () => this.definePackage()),
-      this.#button(''Cancel'', ''Close without defining a package'', () => this.cancelPackage()),
+      this.#packageDefine,
+      this.#button(''Cancel'', ''Close the pane without changing the image'', () => this.cancelPackage()),
+      packageUndo,
     );
     pane.append(field(''Name'', this.#packageName), field(''Requires'', this.#packageRequires), field(''Comment'', this.#packageComment), bar);
     return pane;
@@ -5852,8 +6142,7 @@ class MtBrowser extends HTMLElement {
 
   /**
    * The tool bar of a list''s column (slice WS-E10.1): its menu''s ▾ button — Package ▾, Class ▾,
-'.
-		'   * Protocol ▾, Method ▾ —, the WAI-ARIA menu button: a click, Enter or Space opens the menu or
+   * Protocol ▾, Method ▾ —, the WAI-ARIA menu button: a click, Enter or Space opens the menu or
    * closes it, Down opens it on its first entry and Up on its last. Until slice WS-E10.1 the tool bars
    * held the buttons the menus hold now (New package…, Remove…, Export as Tonel; New class…, Remove…,
    * Export as Tonel; New method…, Remove method…).
@@ -5908,7 +6197,8 @@ class MtBrowser extends HTMLElement {
         item.setAttribute(''role'', ''menuitem'');
         item.tabIndex = -1;
         item.textContent = label;
-        item.dataset.action = action;
+'.
+		'        item.dataset.action = action;
         item.addEventListener(''click'', () => this.#chooseMenuEntry(item));
       }
       menu.append(item);
@@ -6039,8 +6329,7 @@ function classNotes(info) {
       + (fields ? `: ${fields}` : ''''));
   }
   if (Array.isArray(info.fields)) {
-'.
-		'    lines.push(`Value fields: ${info.fields.join('', '') || ''(none)''}; equality key: ${(info.equalityKey ?? []).join('', '') || ''(none)''}`);
+    lines.push(`Value fields: ${info.fields.join('', '') || ''(none)''}; equality key: ${(info.equalityKey ?? []).join('', '') || ''(none)''}`);
   }
   return lines.join(''\n'');
 }
@@ -6086,7 +6375,8 @@ function refusalText(prefix, error) {
 /** `<conforms: ''F-34.3-047''>` from { selector, arguments }; keyword parts interleave the arguments. */
 function formatPragma(pragma) {
   const selector = String(pragma.selector ?? '''');
-  const args = Array.isArray(pragma.arguments) ? pragma.arguments : [];
+'.
+		'  const args = Array.isArray(pragma.arguments) ? pragma.arguments : [];
   if (!selector.endsWith('':'') || args.length === 0) {
     return `<${selector}${args.length ? ` ${args.join('' '')}` : ''''}>`;
   }

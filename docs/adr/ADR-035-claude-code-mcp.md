@@ -4968,7 +4968,8 @@ as built, and ADR-021 D.6.
    path is WS-MV3b's to change. The page ticks them one by one.
 7. *Not taken in*: a package's record (no PackageManager change for an existing package's record)
    and a file the poll could not hand over (past 8 MiB, no UTF-8, no Tonel) — refused, "restart from
-   the files".
+   the files". Since slice WS-K45 a package's record is taken in, as a redefinition (WS-K42's
+   change); the file the poll could not hand over is still refused.
 8. *A class header's image version is its rendering*: a header the image never wrote may count as
    changed in both for its formatting alone; the choice shows both.
 9. *A read-only process may take files in* (it writes none), never `keep` there. It does not take
@@ -6282,10 +6283,12 @@ the writer's new methods only add or drop names under those guards.
    file is written for it (F.3), and the names follow what the tools wrote. It is the application's
    for B.5's rules all the same — and since the review (n2) a name of the host's it defines again
    joins them again, so that it is never the kernel's while it exists.
-6. *A package's record changed on disk is still not taken in* (WS-MV5's `adopt_changes` and the
-   page's Load from disk… leave `package.st` to a restart): a redefinition of a package whose
-   `package.st` differs on disk is refused `conflict` like any write of a target whose file changed.
-   Left as it was.
+6. *A package's record changed on disk is taken in since slice WS-K45* (until then WS-MV5's
+   `adopt_changes` and the page's Load from disk… left `package.st` to a restart): a redefinition
+   of a package whose `package.st` differs on disk is still refused `conflict` like any write of a
+   target whose file changed, until the file is taken in — its requirements and comment as a
+   redefinition, through the same `PackageManager apply:` and checks ("Implementation notes of
+   slice WS-K45", below).
 
 Checks (2026-11-25 08:52; targeted, the integrator's batch runs `scripts/check.sh`): `Mcp-Server`
 (109), `Web-Tools` (147) and `Web-Server` (103) under the reference and the parallel executor, 0

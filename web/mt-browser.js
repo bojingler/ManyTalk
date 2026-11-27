@@ -2859,7 +2859,7 @@ class MtBrowser extends HTMLElement {
         this.#fillList('classes', [], null);
         this.#fillList('protocols', [], null);
         this.#fillList('selectors', [], null);
-        if (!this.isDirty && !this.isClassDirty) {
+        if (!this.isDirty && !this.isClassDirty && !this.isPackageDirty) {
           this.#editing = null;
           this.#classEditing = null;
           this.#showText(`${pkg} was removed elsewhere.`, 'Browser');

@@ -240,8 +240,18 @@ selects it. **New package…** in the packages' menu opens a small pane — the 
 it requires (prefilled with `Kernel-Objects`, the package of the two roots `IdentityObject` and
 `ValueObject`; any packages the image's registry holds, separated by spaces or commas), the
 comment —, and
-**Define** defines it (`code.definePackage`); it is listed at once, without a class. **Remove
-package…** and **Remove class…** in the packages' and the classes' menus (**Remove…** in their tool
+**Define** defines it (`code.definePackage`); it is listed at once, without a class. **Edit
+package…** (since slice WS-K45; ADR-035 K.3) opens the same pane on the selected package's record
+(`code.package`): the name fixed, its requirements and its comment editable; **Save** redefines the
+package (`code.definePackage` with `redefine` and the record the pane read as its `base`), its
+`package.st` written under `--sources-dir`. A record another writer changed since the pane read it
+is refused `stale` and opens the compare view, as a class pane's stale save does — **Keep mine**,
+**Take theirs** (with **Put mine back**) and **Merge** over the record's text, its requirements and
+its comment —; a requirement the registry does not hold and one that would make a cycle are refused
+with the manager's own text, nothing changed; a `package.st` changed on disk refuses it `conflict`
+until **Load from disk…** takes the file in. The entry is disabled for `(unpackaged)` and, under
+`--project`, for a package of the kernel (its record is the release's, ADR-035 B.5), the reason in
+the entry's title. **Remove package…** and **Remove class…** in the packages' and the classes' menus (**Remove…** in their tool
 bars until slice WS-E10.1) remove the selected package or class after a confirmation
 (`code.removePackage`, `code.removeClass`): a package with classes is refused until they are
 removed, a kernel class and a class with subclasses are refused. **Export as Tonel** is in both
@@ -1861,7 +1871,18 @@ policies kept (`packageChanged`, or `noChange` when the record stays as it is, n
 its `package.st` written; refused for a requirement the registry does not hold or one that would
 make the package require itself (the cycle named), under a project for a package of the kernel
 (`kernel`), `notFound` for a package the registry does not hold. The browser's **New package…**
-sends no `redefine`, so a name the registry holds stays refused there. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the registry
+sends no `redefine`, so a name the registry holds stays refused there. Since slice WS-K45 its **Edit
+package…** sends `redefine` with `base { requires, comment, state }`, the record as `code.package`
+answered it: a record whose requirements or comment are no longer the base's is refused `stale {
+requires, comment, state }` with theirs, the record now, and a state the manager's turn finds
+changed meanwhile `stale` too (the expectation `{ 'package <name>'. state }`, as a class pane's);
+a package removed since is `stale { removed: true }`; the MCP endpoint names no `base`, its own base
+checked and expected before. `code.package { name }` (since slice WS-K45) answers the record the
+registry holds — `{ name, requires, comment, temporaries, classVariables, classes, kernel,
+kernelText?, state }`, `kernel` whether it is a package of the kernel under a project with the
+refusal a redefinition would meet, `state` its state as the manager's turn compares it —,
+`notFound` for a package the registry does not hold; under a project `code.packages`' entries carry
+`kernel` too. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the registry
 (`packageRemoved`); refused while a class bound to its name is in the package or another package
 requires it, `notFound` for a name the registry does not hold. A package change advances no
 code-modification epoch: its `epoch` is the epoch it was published at.
@@ -2551,13 +2572,32 @@ never overwritten, and the writer's warning says so and how to go on.
   poll could not hand over), `state` (`disk`: the image still holds the base's version; `both`: the
   image changed it too) and its three versions; `unavailable` without a sources root.
 - **`code.loadFromDisk { files: [{ path, hash, keep? }] }`** takes the disk's versions in through
-  `PackageManager` under the session's rules — classes defined or changed first, then methods saved,
-  then methods removed, then classes removed —, under the writer `disk`, writing nothing, for a file
+  `PackageManager` under the session's rules — since slice WS-K45 a package's record first, then
+  classes defined or changed, then methods saved, then methods removed, then classes removed —,
+  under the writer `disk`, writing nothing, for a file
   still holding the bytes of `hash` (else that file's state is `changedAgain` and nothing of it is
   taken); `keep` lists the keys of targets changed in both whose image version stays and is then
   written over the file. Answers `{ files: [{ path, state }], refused: [{ path, target, text }],
   remaining, written, warnings }`, `state` `adopted`, `inSync`, `changedAgain` or `remaining`. A
-  package's record and a `file` target are refused ("restart from the files").
+  `file` target is refused ("restart from the files").
+- **A `package.st` changed on disk** (since slice WS-K45; WS-K42's point 6 changed): the poll
+  compares it as the record it declares (`ClassDefinitionReader readPackage:`, the mirror of
+  `mt_syntax::tonel`'s reader), so that a difference of formatting alone — the comment's lines, a
+  requirement written as a string — is no change, and a disk version declaring the image's record
+  is the image's. Taken in, its requirements and its comment redefine the package (one
+  `PackageManager apply:` of `PackageDefinition redefining:requires:comment:` under the writer
+  `disk`, `packageChanged`), so that a requirement the registry does not hold and a cycle are
+  refused with the manager's own text and the file left untaken, never half applied. Not taken in,
+  each with its sentence in `refused` and the file left differing: a `package.st` removed on disk —
+  the package stays in the image —; one of a package the registry does not hold, added on disk; one
+  that does not read (the reader's message); one naming another package than its directory; one
+  whose `#temporaries`, `#classVariables` or `#globals` changed — the build reads those, a running
+  image keeps them —; and under a project one of the kernel's. A package added or removed on disk
+  stays as before the slice: while its `package.st` differs, the package's definition, redefinition
+  and removal are refused `conflict` like any write of a file changed on disk, and a class file in a
+  directory new on disk is refused (no such package); a class file removed with its directory is
+  taken in as the class's removal, the package staying. A restart from the files — **Reconnect**, or
+  the server started again — builds the image from what is on disk.
 - **The page.** A bar above the browser's status line names the files changed on disk and their
   targets, read again whenever a change of the writer `disk` arrives; **Load from disk…** opens a
   dialog with each target's difference from the image's version to the disk's, a target changed in

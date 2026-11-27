@@ -525,6 +525,22 @@ class MenusMirrorTest(unittest.TestCase):
         self.assertFalse(unpackaged["removePackage"] or unpackaged["newClass"])
         self.assertTrue(unpackaged["exportPackage"])
 
+    def test_edit_package_applies_to_a_package_of_the_registry_and_says_why_not(self):
+        # slice WS-K45: never (unpackaged), never a package of the kernel under a project
+        self.assertTrue(self.enabled(package="My-Package")["editPackage"])
+        self.assertFalse(self.enabled(package="(unpackaged)")["editPackage"])
+        self.assertFalse(self.enabled(package="Kernel-Objects", kernelPackage=True)["editPackage"])
+        self.assertFalse(self.enabled()["editPackage"])
+        reason = lambda **state: bc.menu_reason("editPackage", dict(self.NONE, **state))
+        self.assertIsNone(reason(package="My-Package"))
+        self.assertIn("a package of the kernel", reason(package="Kernel-Objects", kernelPackage=True))
+        self.assertIn("ADR-035 B.5", reason(package="Kernel-Objects", kernelPackage=True))
+        self.assertIn("no record to edit", reason(package="(unpackaged)"))
+        self.assertIn("Select a package", reason())
+        self.assertIsNone(bc.menu_reason("removePackage", dict(self.NONE, package="(unpackaged)")))
+        self.assertEqual(bc.package_text(["A", "B"], "c"), "requires A B\n\nc")
+        self.assertEqual(bc.package_text([], None), "requires (none)\n\n")
+
     def test_a_bound_class_allows_what_changes_it_and_a_retired_one_only_reading(self):
         bound = self.enabled(package="P", klass="Foo")
         self.assertTrue(all(bound[action] for action in ("classReferences", "newClass", "removeClass", "exportClass", "newProtocol", "newMethod")))
@@ -578,6 +594,11 @@ class MenusMirrorTest(unittest.TestCase):
                      "if (parent !== null && parent !== entry.name && bound.has(parent)) {",
                      "return boundClass && state.selector !== null && state.readOnly !== true;",
                      "return boundClass && state.protocol !== null;",
+                     "return realPackage && state.kernelPackage !== true;",
+                     "export function menuReason(action, state) {",
+                     "return `${UNPACKAGED} holds the classes declared at run time: it has no record to edit`;",
+                     "return `${state.package} is a package of the kernel: under a project its record is the release's and is never changed (ADR-035 B.5)`;",
+                     "return `requires ${(requires ?? []).join(' ') || '(none)'}\\n\\n${comment ?? ''}`;",
                      "const PROTOCOLS_KEY = 'manytalk.browser.protocols';",
                      "sessionStorage.setItem(SELECTION_KEY, JSON.stringify({ ...selection, hierarchy }));"):
             self.assertIn(line, BROWSER_JS)
