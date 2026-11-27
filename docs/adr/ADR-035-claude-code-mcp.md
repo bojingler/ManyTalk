@@ -8548,8 +8548,8 @@ checks since); these notes 18:26.
    the plugin's generated files written by `plugin_check --write`), as do the guide and the
    workflow skill.
 3. **An unread file back at its base: announced.** The decision: yes. A workspace or a page told
-   that a file changed on disk — even one the poll could not read — should hear that the change went,
-   or its bar and its notices keep naming a file that is the image's again; the record says nothing
+   that a file changed on disk — even one the poll could not read — should hear that the change
+   went, or its bar and its notices keep naming a file that is the image's again; the record says nothing
    of the file's content (no version), only that it returned. On the way: a class or extension file
    that does not read as Tonel was cut into a target of its own with no hash (`unreadTargetOf:hash:`
    from `classTargetsOf:…`), whose version — the hash — was nil like no announcement's, so that it

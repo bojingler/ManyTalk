@@ -206,7 +206,8 @@ Which tool for what:
   `changed on disk by a file on disk` names each method or header that differs, `image_info`
   lists the files under `diverged`, and a write of such a class is refused (`conflict`, or
   `filesChanged` under the change journal). A notice marked `returned` (`returned on disk`) says
-  the file is back to what the image has: nothing to take in, and the writes go through again. Change a loaded package through the tools; to take
+  the file is back to what the image has: nothing to take in, and the writes go through again.
+  Change a loaded package through the tools; to take
   what changed on disk into the image call `adopt_changes`, which asks the user (section 10); a
   package's `package.st` is taken in too, its requirements and comment as `define_package` would
   set them. After an edit of `project.st`, of a package's policies or `#globals`, or a package
