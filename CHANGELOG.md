@@ -18,8 +18,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   linked C runtime. `scripts/package.sh` generates it with `tools/third_party_notices.py` from the
   toolchain's own copyright records and a list of the linked crates per toolchain and target
   (`tools/third_party_notices.toml`, with the texts the records lack), and refuses to package a
-  binary that links a crate, a version or a toolchain the notice would not cover. ManyTalk links
-  no crates.io crate; the archives of 0.6.0 and earlier stay as published.
+  binary that links a crate, a version or a toolchain the notice would not cover. A toolchain the
+  list is not for is named early — `scripts/check.sh` prints a warning line, the release gate's
+  step 0 fails — and taken in with `tools/third_party_notices.py refresh`, which reads every
+  crate's version from the toolchain's `library/Cargo.lock`. ManyTalk links no crates.io crate;
+  the archives of 0.6.0 and earlier stay as published.
 
 ## [0.6.0] - 2026-11-26
 

@@ -35,8 +35,9 @@
 # in the summary, which lists them in this order. Since slice WS-K22 (the review of the checks, R1
 # and R2) they run in five phases, the same commands with the same flags, seeds and files:
 #   A. the short steps first, so that a gate that fails on one says so within minutes: step 0's
-#      five builds side by side (each in a target directory of its own), the image, 8, 3's six
-#      statement runs, 5 (without --with-benches), 2, 6 and 4;
+#      check of the third-party notice's list (since slice WS-K48), its five builds side by side
+#      (each in a target directory of its own), the image, 8, 3's six statement runs, 5 (without
+#      --with-benches), 2, 6 and 4;
 #   B. four lanes side by side: the stage-6, stage-7 and stage-8 gates' runs (--part runs: every
 #      step that writes a results file or a log, each stage's in its order) and step 1d; every step
 #      among them that runs cargo — the Rust rows, the exit tests, the model checks, the heap's
@@ -47,8 +48,11 @@
 #   D. 7, after the matrix (its tools' tests read it) and alone, then 9, whose documents a run
 #      over 1000 seeds has just brought up to date;
 #   E. with --with-benches, 5's rerun of the regression rows, alone on a quiet machine.
-#   0. the release binaries — plain, with the cargo feature fault-injection (target/fi), with
-#      the never-shipped recorder level0-trace (target/l0t, ADR-028 K.2), which step 1c's trace
+#   0. first, since slice WS-K48 (D154), the third-party notice's list against the toolchain,
+#      python3 -B tools/third_party_notices.py check for the host target, so that a toolchain the
+#      list is not for (rust-toolchain.toml follows stable) fails within seconds and not at step
+#      9's package; then the release binaries — plain, with the cargo feature fault-injection
+#      (target/fi), with the never-shipped recorder level0-trace (target/l0t, ADR-028 K.2), which step 1c's trace
 #      check runs, with the never-shipped oracle and record copier-oracle,gc-log
 #      (target/oracle, ADR-032 A.2), which step 1d's comparisons run, and since slice WS-FC4 with
 #      the never-shipped verifiers barrier-verify,heap-verify,frozen-verify (target/barrier-verify,
@@ -596,7 +600,10 @@ fi
 # statement, the baseline (with --with-benches its rerun waits for phase E's quiet machine), the
 # fixpoint, the quickstart and the browser checks.
 
-# 0. The release binaries and a fresh image.
+# 0. The third-party notice's list against the toolchain first (slice WS-K48; D154): step 9's
+#    package refuses a binary of another toolchain than the list's, so the gate says so at once.
+#    Then the release binaries and a fresh image.
+run_step 0 notices 120 python3 -B tools/third_party_notices.py check
 build_release() {
     run_step 0 build-release 3600 cargo build --release -p manytalk
 }

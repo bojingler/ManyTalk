@@ -4,12 +4,21 @@
 # toolchain's own records lack. The notice itself is generated when the archive is packaged and
 # never tracked: the toolchain decides its content.
 #
-# A toolchain update: take the standard library's runtime crates for each target from
-# library/Cargo.lock at the new toolchain's commit (std's dependencies under the target's cfg,
-# with their dependencies), set [toolchain] to `rustc --version` and `rustc -vV`'s commit-hash,
-# drop the supplement's entries the records now hold and add those they lack, then run
-# `python3 tools/third_party_notices.py check`, which compares every target's list with the
-# toolchain's records and the rlibs of its sysroot. `write` refuses a binary of another commit.
+# A toolchain update (rust-toolchain.toml follows stable, so `rustup update` is one): `write` and
+# `check` refuse a binary or toolchain of another commit than [toolchain]'s with one message,
+# scripts/check.sh prints one warning line, the release gate's step 0 fails. Refresh the list:
+#   1. Take library/Cargo.lock at the new toolchain's commit (`rustc -vV`'s commit-hash): the
+#      rust-src component's, $(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.lock, or
+#      the Rust repository's at that commit.
+#   2. `python3 tools/third_party_notices.py refresh --cargo-lock <it>` sets [toolchain] from
+#      `rustc --version` and `rustc -vV` and every target's crate versions below from that
+#      lockfile, the versions std's dependency graph reaches — adler2's, which no string of the
+#      binary or its rlibs shows, among them —, and names the supplement's entries left behind.
+#   3. `python3 tools/third_party_notices.py check --all` compares every target's list with the
+#      toolchain's records and the rlibs of its sysroot: a runtime crate the rlibs add goes into
+#      its target's list (its version from the lockfile), a crate both records lack into the
+#      supplement (its MIT text verbatim from its crates.io package, whose SHA-256 the lockfile
+#      pins), and a supplement entry the records now hold comes out.
 
 # The sysroot's crates that an executable does not link: the test harness (test, getopts and its
 # rustc_std_workspace_std), proc-macro support (proc_macro, rustc_literal_escaper), the profiler's

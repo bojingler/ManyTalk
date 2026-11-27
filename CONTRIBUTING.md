@@ -156,7 +156,11 @@ H.3 as the administrator's decisions D136 and D148 took it, with the MCP command
    ADR-022 for 0.2, ADR-026 for 0.2.1, ADR-027 for 0.2.2, ADR-028 for 0.3.0, ADR-032 for 0.4.0,
    ADR-034 for 0.5.0, ADR-033 for 0.6.0 at the administrator's acceptance), and the toolchain of
    the release build (`rustc --version`) is recorded in the CHANGELOG section and the baseline
-   (G.3).
+   (G.3). Should that toolchain not be the one `tools/third_party_notices.toml` names —
+   `scripts/check.sh` warns, the release gate's step 0 fails, `scripts/package.sh` refuses —, the
+   list is refreshed before the gate as its header says: `python3 tools/third_party_notices.py
+   refresh --cargo-lock <library/Cargo.lock at the toolchain's commit>`, then `check --all`, and
+   the crates the toolchain's records lack go into its supplement (D154).
    `[workspace.package] version` is the version `manytalk --version` prints with the image format,
    bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources

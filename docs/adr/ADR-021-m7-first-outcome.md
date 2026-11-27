@@ -8785,8 +8785,10 @@ of 0.6.0 and earlier, and their GitHub releases, stay as published. G.1 is amend
   staged-contents check and the smoke test know it. The tool refuses — and the package fails
   before an archive is written — a binary that links a crate, a version or a toolchain the
   notice would not cover.
-- **The release gate** is unchanged: J.1 step 9 runs `scripts/package.sh`, whose own checks hold
-  the notice.
+- **The release gate.** J.1 step 9 runs `scripts/package.sh`, whose own checks hold the notice;
+  step 0 runs `tools/third_party_notices.py check` before its builds, so that a toolchain the list
+  is not for fails within seconds rather than at step 9, and `scripts/check.sh` prints one warning
+  line for it, never a failure (after the review; the notes below).
 
 *Implemented in slice WS-K48 (2026-11-27; the notes below).*
 
@@ -8864,3 +8866,31 @@ there, no timing).
 7. **Beside the brief.** `CONTRIBUTING.md`'s archive list gained `claude-code/`, which it had not
    named since slice WS-CC1. The tool's `write` runs `rustc` and `cargo tree` itself, in the
    checkout, so that `scripts/package.sh` makes one call and its tests stand the tool in.
+8. **After the review** (14:44 to 15:xx). The independent review found the slice mergeable, with
+   one should-fix and five nits, all taken:
+   - *A toolchain update surfaced only at the gate's step 9.* `rust-toolchain.toml` follows
+     `stable`, and the committed list's test skips under another toolchain, so `scripts/check.sh`
+     stayed green after `rustup update` and the refusal came hours into the gate. Now the release
+     gate's step 0 runs `tools/third_party_notices.py check` (the host target) before its builds;
+     `scripts/check.sh` runs `check --warn` before its verdict, one warning line and never a
+     failure; a binary or toolchain of another commit is refused with one short message naming the
+     refresh — its rlibs' commits read first —, where it had given a line per crate and rlib; and
+     `CONTRIBUTING.md`'s release steps say when and how the list is refreshed.
+   - *adler2's version was checked by nothing* (no string shows it). `refresh --cargo-lock`
+     sets `[toolchain]` from `rustc --version` and `rustc -vV` and every target's crate versions
+     from the toolchain commit's `library/Cargo.lock`, the versions std's dependency graph there
+     reaches, refusing a crate the graph reaches at no version or at several; the list's header
+     gives the three steps (take the lockfile, `refresh`, `check --all`). Run over the slice's copy
+     of that lockfile it leaves the committed list as it is.
+   - *adler2's entry named no holder.* Its `LICENSE-MIT` has no copyright line; where an elected
+     MIT text names none, the notice prints the line the crate's other licence files give —
+     adler2's `LICENSE-0BSD`, "Copyright (C) Jonas Schievink" — or else its authors, and a crate
+     naming no holder anywhere is refused.
+   - *`cargo tree`'s `mt-*` taken by name.* A package is ManyTalk's when cargo tree gives it a path
+     inside the workspace; any other must be in the list, and the tree is `-e normal,build`, so
+     build-dependencies are seen too.
+   - *compiler-rt's summary was narrower than the crate's terms.* The notice states
+     `compiler_builtins` as a whole as MIT AND Apache-2.0 WITH LLVM-exception, the MIT terms with
+     its copyright lines and the LLVM exception's leave for the portions an executable embeds.
+   - *Lines past 78 columns.* The notice's own text is wrapped at 78 (the title names the
+     platform, the target and the toolchain the line below it); the licence texts stay verbatim.

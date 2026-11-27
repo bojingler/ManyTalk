@@ -7,8 +7,11 @@ compiler_builtins with the LLVM exception, the Windows C runtime), its determini
 of any path of the machine; and every refusal: a crate without an entry, without MIT or without its
 MIT text, an in-tree entry the list does not place, a binary naming a crate, a version or a commit
 the list does not cover or of another format, a sysroot whose runtime rlibs disagree with the list,
-a crate of ``cargo tree`` outside ManyTalk's own. Last, the committed list itself, and against the
-installed toolchain when it is the list's."""
+a crate of ``cargo tree`` that is no path crate of the workspace; a toolchain of another commit
+refused with one message, ``check --warn``'s one warning line, ``refresh`` from a
+``library/Cargo.lock``; and, after the review, a holder's line where the MIT text names none and the
+notice's own lines within 78 columns. Last, the committed list itself, and against the installed
+toolchain when it is the list's, and the gates that run it."""
 
 from __future__ import annotations
 
@@ -23,8 +26,9 @@ import textwrap
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from helpers import TOOLS
+from helpers import REPO, TOOLS
 
 import third_party_notices as tpn
 
@@ -89,7 +93,11 @@ LIBRARY_CRATES = (crate_entry("cfg-if", "1.0.4", "MIT OR Apache-2.0",
                                 {"LICENSE-APACHE": "Apache License", "LICENSE-MIT": "Copyright (c) 2016 Amanieu d'Antras\n\n"
                                  "Permission is hereby granted for hashbrown"})
                   + crate_entry("clap", "4.6.0", "MIT OR Apache-2.0", {"LICENSE-MIT": "tooling, never linked"}))
-TOOLCHAIN_CRATES = (crate_entry("object", "0.39.1", "Apache-2.0 OR MIT",
+TOOLCHAIN_CRATES = (crate_entry("adler2", "2.0.1", "0BSD OR MIT OR Apache-2.0",
+                                {"LICENSE-0BSD": "Copyright (C) Jonas Schievink &#60;jonas@example.org&#62;\n\n"
+                                 "Permission to use", "LICENSE-APACHE": "Copyright [yyyy] [name of copyright owner]",
+                                 "LICENSE-MIT": "Permission is hereby granted for adler2"}, "Jonas Schievink")
+                    + crate_entry("object", "0.39.1", "Apache-2.0 OR MIT",
                                 {"LICENSE-APACHE": "Apache License", "LICENSE-MIT": "Copyright (c) 2015 The Gimli Developers\n\n"
                                  "Permission is hereby granted for object"})
                     + crate_entry("cfg-if", "1.0.4", "MIT OR Apache-2.0", {"LICENSE-MIT": "the library record's copy wins"}))
@@ -110,7 +118,7 @@ LIST = textwrap.dedent(f'''
     [targets.aarch64-apple-darwin]
     name = "macOS arm64"
     in_tree = ["compiler_builtins", "core", "std"]
-    crates = ["addr2line 0.27.1", "cfg-if 1.0.4", "hashbrown 0.17.1", "object 0.39.1"]
+    crates = ["addr2line 0.27.1", "adler2 2.0.1", "cfg-if 1.0.4", "hashbrown 0.17.1", "object 0.39.1"]
 
     [targets.x86_64-pc-windows-msvc]
     name = "Windows x86_64"
@@ -135,10 +143,12 @@ LIST = textwrap.dedent(f'''
     \'\'\'
 ''').lstrip("\n")
 
+# cargo tree's output over the stand-in workspace WORKSPACE (``--prefix none --format {p}``).
 TREE = textwrap.dedent('''
-    manytalk v0.6.0 (/work/crates/manytalk)
-    mt-core v0.6.0 (/work/crates/mt-core)
-    mt-heap v0.6.0 (/work/crates/mt-heap) (*)
+    manytalk v0.6.0 (WORKSPACE/crates/manytalk)
+    mt-core v0.6.0 (WORKSPACE/crates/mt-core)
+    mt-macros v0.6.0 (proc-macro) (WORKSPACE/crates/mt-macros)
+    mt-heap v0.6.0 (WORKSPACE/crates/mt-heap) (*)
 ''').lstrip("\n")
 
 
@@ -166,6 +176,7 @@ class Toolchain:
         for name, strings in (("std", [f"/rustc/{COMMIT}/library/std/src/rt.rs", "/rust/deps/addr2line-0.27.1\0"]),
                               ("core", [f"/rustc/{COMMIT}/library/core/src/lib.rs"]),
                               ("compiler_builtins", []),
+                              ("adler2", []),
                               ("addr2line", ["/rust/deps/addr2line-0.27.1/src/lib.rs"]),
                               ("cfg_if", ["/rust/deps/cfg-if-1.0.4/src/lib.rs", "rust/deps/cfg-if-1.0.4clang"]),
                               ("hashbrown", ["/rust/deps/hashbrown-0.17.1/src/raw.rs",
@@ -192,18 +203,23 @@ class NoticeTests(unittest.TestCase):
         self.toolchain = Toolchain(self.tmp / "sysroot")
         self.list = self.tmp / "list.toml"
         self.list.write_text(LIST, encoding="utf-8")
+        self.workspace = self.tmp / "workspace"
+        (self.workspace / "crates").mkdir(parents=True)
         self.tree = self.tmp / "tree.txt"
-        self.tree.write_text(TREE, encoding="utf-8")
+        self.set_tree(TREE)
         self.binary = self.tmp / "manytalk"
         self.binary.write_bytes(binary("/rust/deps/addr2line-0.27.1/src/lib.rs",
                                        "/rust/deps/hashbrown-0.17.1/src/raw/mod.rs"))
         self.out = self.tmp / "out" / tpn.NOTICE_NAME
         self.out.parent.mkdir()
 
+    def set_tree(self, text: str) -> None:
+        self.tree.write_text(text.replace("WORKSPACE", str(self.workspace)), encoding="utf-8")
+
     def write(self, *extra: str, target: str = "aarch64-apple-darwin", binary_path: Path | None = None):
         argv = ["write", "--binary", str(binary_path or self.binary), "--out", str(self.out), "--version", "0.7.0",
                 "--target", target, "--sysroot", str(self.toolchain.root), "--list", str(self.list),
-                "--cargo-tree", str(self.tree), *extra]
+                "--cargo-tree", str(self.tree), "--workspace", str(self.workspace), *extra]
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             status = tpn.main(argv)
@@ -223,8 +239,8 @@ class NoticeTests(unittest.TestCase):
         status, stdout, stderr = self.write()
         self.assertEqual(status, 0, stderr)
         notice = self.out.read_text(encoding="utf-8")
-        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.7.0, macOS arm64 "
-                                          "(aarch64-apple-darwin)\n"))
+        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.7.0, macOS arm64\n"))
+        self.assertIn("\nTarget aarch64-apple-darwin, built by rustc 1.99.1 (58cf8f9c3 2026-10-13).\n", notice)
         self.assertIn("ManyTalk is licensed under the MIT License: see LICENSE beside this file.", notice)
         self.assertIn("rustc 1.99.1 (58cf8f9c3 2026-10-13)", notice)
         # 1. The standard library: MIT elected, its copyright, the parts with copyrights of their own.
@@ -238,9 +254,16 @@ class NoticeTests(unittest.TestCase):
         self.assertNotIn("Fuchsia", notice, "an entry the list leaves out is not carried")
         self.assertEqual(notice.count("MIT License\n"), 2, "std's and compiler_builtins' MIT texts, one title each")
         # 2. The crates in name order, each from the first source holding it.
-        self.assertLess(notice.index("2.1 addr2line 0.27.1"), notice.index("2.2 cfg-if 1.0.4"))
-        self.assertLess(notice.index("2.3 hashbrown 0.17.1"), notice.index("2.4 object 0.39.1"))
-        self.assertIn("Text: LICENSE-MIT, from the crate's package (the toolchain's records lack it)", notice)
+        self.assertLess(notice.index("2.1 addr2line 0.27.1"), notice.index("2.2 adler2 2.0.1"))
+        self.assertLess(notice.index("2.3 cfg-if 1.0.4"), notice.index("2.4 hashbrown 0.17.1"))
+        self.assertLess(notice.index("2.4 hashbrown 0.17.1"), notice.index("2.5 object 0.39.1"))
+        # After the review: adler2's LICENSE-MIT names no holder; its LICENSE-0BSD's line is printed.
+        adler2 = notice.split("2.2 adler2 2.0.1")[1].split("2.3 cfg-if")[0]
+        self.assertIn("  Copyright: Copyright (C) Jonas Schievink <jonas@example.org> (the crate's\n"
+                      "      LICENSE-0BSD; its LICENSE-MIT names no holder)", adler2)
+        self.assertNotIn("Copyright:", notice.split("2.3 cfg-if")[1].split("3. compiler")[0],
+                         "a text naming its holder gets no extra line")
+        self.assertIn("Text: LICENSE-MIT, from its crates.io package (the records lack it)", notice)
         self.assertIn("Text: LICENSE-MIT, from the toolchain's COPYRIGHT-library.html", notice)
         self.assertIn("Text: LICENSE-MIT, from the toolchain's COPYRIGHT.html", notice)
         self.assertIn('Permission is hereby granted "for cfg-if"', notice, "the record's entities unescaped")
@@ -255,9 +278,12 @@ class NoticeTests(unittest.TestCase):
         self.assertIn("4. Core's Unicode data (Unicode-3.0)", notice)
         self.assertIn("library/core/src/unicode is under a licence of its own: section 4.", notice)
         self.assertIn("Copyright \u00a9 1991-2024 Unicode, Inc.", notice)
+        self.assertIn("compiler_builtins as a whole is under MIT AND Apache-2.0 WITH LLVM-exception", notice)
         self.assertNotIn("Microsoft C runtime", notice)
+        # After the review: the notice's own lines, and here every line, within 78 columns.
+        self.assertEqual([line for line in notice.splitlines() if len(line) > 78], [])
         self.assertIn("third_party_notices: aarch64-apple-darwin, rustc 1.99.1", stdout)
-        self.assertIn("2 from COPYRIGHT-library.html, 1 from COPYRIGHT.html, 1 from the supplement", stdout)
+        self.assertIn("2 from COPYRIGHT-library.html, 2 from COPYRIGHT.html, 1 from the supplement", stdout)
 
     def test_the_notice_is_deterministic_plain_text_without_a_path_of_the_machine(self):
         self.assertEqual(self.write()[0], 0)
@@ -275,9 +301,11 @@ class NoticeTests(unittest.TestCase):
         status, _, stderr = self.write(target="x86_64-pc-windows-msvc")
         self.assertEqual(status, 0, stderr)
         notice = self.out.read_text(encoding="utf-8")
-        self.assertIn("Third-party notices for ManyTalk 0.7.0, Windows x86_64 (x86_64-pc-windows-msvc)", notice)
+        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.7.0, Windows x86_64\n"))
+        self.assertIn("Target x86_64-pc-windows-msvc", notice)
         self.assertIn("5. The Microsoft C runtime", notice)
         self.assertIn("links Microsoft's C runtime statically", notice)
+        self.assertEqual([line for line in notice.splitlines() if len(line) > 78], [])
         self.assertNotIn("addr2line", notice)
         self.assertNotIn("object 0.39.1", notice)
 
@@ -293,6 +321,12 @@ class NoticeTests(unittest.TestCase):
         stderr = self.assert_refused("hashbrown 0.17.2 has no entry")
         self.assertIn("the toolchain's hashbrown rlib for aarch64-apple-darwin names hashbrown 0.17.1, the list "
                       "hashbrown 0.17.2", stderr)
+
+    def test_a_crate_naming_no_holder_anywhere_is_refused(self):
+        self.toolchain.library.write_text(record("x", IN_TREE, LIBRARY_CRATES.replace(
+            "Copyright (c) 2016 Amanieu d'Antras", "")), encoding="utf-8")
+        self.assert_refused("hashbrown 0.17.1 (COPYRIGHT-library.html): its MIT text, its other licence files and "
+                            "its authors name no copyright holder")
 
     def test_a_crate_without_mit_or_its_text_is_refused(self):
         self.toolchain.library.write_text(self.toolchain.library.read_text(encoding="utf-8")
@@ -323,9 +357,16 @@ class NoticeTests(unittest.TestCase):
         self.binary.write_bytes(binary("/rust/deps/hashbrown-0.17.2/src/raw.rs"))
         self.assert_refused("the binary links hashbrown 0.17.2, the list for aarch64-apple-darwin hashbrown 0.17.1")
 
-    def test_a_binary_of_another_toolchain_or_none_is_refused(self):
-        self.binary.write_bytes(binary(commit=OTHER_COMMIT))
-        self.assert_refused("the binary was built by rustc commit 012345678, the list is for rustc 1.99.1")
+    def test_a_binary_of_another_toolchain_is_refused_with_one_message(self):
+        # After the review: one short line naming the refresh, not a line per crate and rlib.
+        self.binary.write_bytes(binary("/rust/deps/hashbrown-0.18.0/src/raw.rs", commit=OTHER_COMMIT))
+        status, _, stderr = self.write()
+        self.assertEqual(status, 1)
+        self.assertEqual(stderr, "third_party_notices: FAILED: the binary was built by rustc commit 012345678, the "
+                                 "list for 58cf8f9c3 (rustc 1.99.1 (58cf8f9c3 2026-10-13)): refresh the list as "
+                                 "tools/third_party_notices.toml's header says (refresh --cargo-lock <its "
+                                 "library/Cargo.lock>, then check --all)\n")
+        self.assertFalse(self.out.exists())
         self.binary.write_bytes(binary(commit=""))
         self.assert_refused("the binary names no rustc commit")
 
@@ -344,12 +385,17 @@ class NoticeTests(unittest.TestCase):
         self.assert_refused("the list names object for aarch64-apple-darwin, which the toolchain's standard library lacks")
 
     def test_an_rlib_of_another_commit_or_crate_is_refused(self):
+        self.toolchain.rlib("aarch64-apple-darwin", "std", f"/rustc/{COMMIT}/library/std/src/rt.rs",
+                            "/rust/deps/memchr-2.8.3\0")
+        self.assert_refused("the toolchain's std rlib for aarch64-apple-darwin names the crate memchr 2.8.3, which the "
+                            "list lacks")
         self.toolchain.rlib("aarch64-apple-darwin", "std", f"/rustc/{OTHER_COMMIT}/library/std/src/rt.rs",
                             "/rust/deps/memchr-2.8.3\0")
-        stderr = self.assert_refused("the toolchain's std rlib for aarch64-apple-darwin was built from rustc commit "
-                                     "012345678")
-        self.assertIn("the toolchain's std rlib for aarch64-apple-darwin names the crate memchr 2.8.3, which the "
-                      "list lacks", stderr)
+        status, _, stderr = self.write()
+        self.assertEqual(status, 1)
+        self.assertEqual(stderr.count("\n"), 1, "one message")
+        self.assertIn("the toolchain's aarch64-apple-darwin standard library is of rustc commit 012345678, the list "
+                      "for 58cf8f9c3", stderr)
 
     def test_the_not_linked_rlibs_are_not_read(self):
         # test's getopts is the test harness's, never linked: no refusal for it.
@@ -363,12 +409,24 @@ class NoticeTests(unittest.TestCase):
         self.assert_refused("the toolchain has no standard library for aarch64-pc-windows-msvc "
                             "(rustup target add aarch64-pc-windows-msvc)", target="aarch64-pc-windows-msvc")
 
-    def test_a_cargo_tree_crate_outside_manytalk_is_refused(self):
-        self.tree.write_text(TREE + "serde v1.0.228\n", encoding="utf-8")
-        self.assert_refused("cargo tree -p manytalk -e normal --target aarch64-apple-darwin names serde 1.0.228, "
-                            "which the list lacks")
-        self.tree.write_text("", encoding="utf-8")
+    def test_a_cargo_tree_crate_outside_the_workspace_is_refused(self):
+        self.set_tree(TREE + "serde v1.0.228\n")
+        self.assert_refused("cargo tree -p manytalk -e normal,build --target aarch64-apple-darwin names serde "
+                            "1.0.228, no crate of the workspace, which the list lacks")
+        # After the review: a name is no proof; a crate is ManyTalk's when it is a path crate here.
+        self.set_tree(TREE + "mt-lookalike v1.0.0\n")
+        self.assert_refused("names mt-lookalike 1.0.0, no crate of the workspace")
+        self.set_tree(TREE + f"mt-elsewhere v0.1.0 ({self.tmp / 'other' / 'mt-elsewhere'})\n")
+        self.assert_refused("names mt-elsewhere 0.1.0, no crate of the workspace")
+        self.set_tree("")
         self.assert_refused("cargo tree's output names no manytalk package")
+
+    def test_cargo_tree_runs_over_normal_and_build_dependencies(self):
+        completed = subprocess.CompletedProcess([], 0, stdout="manytalk v0.6.0 (/w)\n", stderr="")
+        with mock.patch.object(tpn.subprocess, "run", return_value=completed) as run:
+            self.assertEqual(tpn.run_cargo_tree(self.workspace, "aarch64-apple-darwin"), "manytalk v0.6.0 (/w)\n")
+        self.assertEqual(run.call_args.args[0], ["cargo", "tree", "-p", "manytalk", "-e", "normal,build", "--target",
+                                                 "aarch64-apple-darwin", "--prefix", "none", "--format", "{p}"])
 
     def test_an_unknown_target_is_refused(self):
         status, _, stderr = self.write(target="x86_64-unknown-linux-gnu")
@@ -383,7 +441,8 @@ class NoticeTests(unittest.TestCase):
 
     def test_a_supplement_entry_the_records_now_hold_is_noted(self):
         self.toolchain.library.write_text(record("x", IN_TREE, LIBRARY_CRATES + crate_entry(
-            "addr2line", "0.27.1", "Apache-2.0 OR MIT", {"LICENSE-MIT": "Permission is hereby granted for addr2line"})),
+            "addr2line", "0.27.1", "Apache-2.0 OR MIT",
+            {"LICENSE-MIT": "Copyright (c) 2016-2018 The gimli Developers\n\nPermission is hereby granted"})),
             encoding="utf-8")
         status, stdout, stderr = self.write()
         self.assertEqual(status, 0, stderr)
@@ -391,28 +450,162 @@ class NoticeTests(unittest.TestCase):
         self.assertIn("Text: LICENSE-MIT, from the toolchain's COPYRIGHT-library.html",
                       self.out.read_text(encoding="utf-8").split("2.1 addr2line")[1])
 
-    def test_check_runs_the_lists_checks_without_a_binary(self):
+    def check(self, *extra: str) -> tuple[int, str, str]:
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            status = tpn.main(["check", "--sysroot", str(self.toolchain.root), "--list", str(self.list)])
-        self.assertEqual(status, 0, stderr.getvalue())
-        self.assertIn("aarch64-apple-darwin: the list holds for rustc 1.99.1", stdout.getvalue())
-        self.assertIn("x86_64-pc-windows-msvc: the list holds", stdout.getvalue())
+            status = tpn.main(["check", "--sysroot", str(self.toolchain.root), "--list", str(self.list), *extra])
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_check_runs_the_lists_checks_without_a_binary(self):
+        status, stdout, stderr = self.check("--all")
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("aarch64-apple-darwin: the list holds for rustc 1.99.1", stdout)
+        self.assertIn("x86_64-pc-windows-msvc: the list holds", stdout)
         self.toolchain.rlib("x86_64-pc-windows-msvc", "windows_link")
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
-            self.assertEqual(tpn.main(["check", "--sysroot", str(self.toolchain.root), "--list", str(self.list)]), 1)
-        self.assertIn("x86_64-pc-windows-msvc: FAILED", stderr.getvalue())
-        self.assertIn("has the crate windows_link", stderr.getvalue())
+        status, _, stderr = self.check("--all")
+        self.assertEqual(status, 1)
+        self.assertIn("x86_64-pc-windows-msvc: FAILED", stderr)
+        self.assertIn("has the crate windows_link", stderr)
+        status, stdout, _ = self.check("--target", "aarch64-apple-darwin")
+        self.assertEqual(status, 0, "one target alone")
+        self.assertNotIn("x86_64", stdout)
+
+    def test_check_warn_prints_one_warning_line_and_never_fails(self):
+        # After the review (scripts/check.sh): a toolchain the list is not for, one line, exit 0.
+        status, stdout, stderr = self.check("--all", "--warn")
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertNotIn("WARNING", stdout)
+        self.toolchain.rlib("aarch64-apple-darwin", "std", f"/rustc/{OTHER_COMMIT}/library/std/src/rt.rs")
+        self.toolchain.rlib("x86_64-pc-windows-msvc", "std", f"/rustc/{OTHER_COMMIT}/library/std/src/rt.rs")
+        status, stdout, stderr = self.check("--all", "--warn")
+        self.assertEqual((status, stderr), (0, ""))
+        warnings = [line for line in stdout.splitlines() if "WARNING" in line]
+        self.assertEqual(warnings, ["third_party_notices: WARNING: scripts/package.sh will refuse to package: "
+                                    "aarch64-apple-darwin: the toolchain's aarch64-apple-darwin standard library is "
+                                    "of rustc commit 012345678, the list for 58cf8f9c3 (rustc 1.99.1 (58cf8f9c3 "
+                                    "2026-10-13)): refresh the list as tools/third_party_notices.toml's header says "
+                                    "(refresh --cargo-lock <its library/Cargo.lock>, then check --all)"])
+        self.assertEqual(self.check("--all")[0], 1, "without --warn it fails")
+        status, stdout, _ = self.check("--target", "x86_64-unknown-linux-gnu", "--warn")
+        self.assertEqual(status, 0)
+        self.assertIn("WARNING: scripts/package.sh will refuse to package: x86_64-unknown-linux-gnu: the list has "
+                      "no target x86_64-unknown-linux-gnu", stdout)
 
     def test_the_command_line(self):
         command = [sys.executable, "-B", str(TOOLS / "third_party_notices.py"), "write", "--binary", str(self.binary),
                    "--out", str(self.out), "--target", "aarch64-apple-darwin", "--sysroot", str(self.toolchain.root),
-                   "--list", str(self.list), "--cargo-tree", str(self.tree)]
+                   "--list", str(self.list), "--cargo-tree", str(self.tree), "--workspace", str(self.workspace)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(self.out.read_text(encoding="utf-8").startswith("Third-party notices for ManyTalk, macOS arm64"))
+        self.assertTrue(self.out.read_text(encoding="utf-8").startswith("Third-party notices for ManyTalk, macOS arm64\n"))
         result = subprocess.run(command[:3] + ["write"], capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 2, "a missing argument")
+
+
+LOCK = textwrap.dedent('''
+    version = 4
+
+    [[package]]
+    name = "std"
+    version = "0.0.0"
+    dependencies = ["addr2line", "cfg-if", "hashbrown 0.18.0", "core", "dlmalloc"]
+
+    [[package]]
+    name = "core"
+    version = "0.0.0"
+
+    [[package]]
+    name = "addr2line"
+    version = "0.28.0"
+    source = "registry+https://github.com/rust-lang/crates.io-index"
+    dependencies = ["gimli", "core"]
+
+    [[package]]
+    name = "gimli"
+    version = "0.35.0"
+    source = "registry+https://github.com/rust-lang/crates.io-index"
+
+    [[package]]
+    name = "cfg-if"
+    version = "1.0.4"
+    source = "registry+https://github.com/rust-lang/crates.io-index"
+
+    [[package]]
+    name = "hashbrown"
+    version = "0.18.0"
+    source = "registry+https://github.com/rust-lang/crates.io-index"
+    dependencies = ["adler2"]
+
+    [[package]]
+    name = "hashbrown"
+    version = "0.12.3"
+    source = "registry+https://github.com/rust-lang/crates.io-index"
+
+    [[package]]
+    name = "adler2"
+    version = "2.0.2"
+    source = "registry+https://github.com/rust-lang/crates.io-index"
+
+    [[package]]
+    name = "object"
+    version = "0.40.0"
+    source = "registry+https://github.com/rust-lang/crates.io-index"
+
+    [[package]]
+    name = "dlmalloc"
+    version = "0.2.14"
+    source = "registry+https://github.com/rust-lang/crates.io-index"
+''').lstrip("\n")
+
+
+class RefreshTests(unittest.TestCase):
+    """After the review: ``refresh`` takes the toolchain and every crate's version from
+    library/Cargo.lock, adler2's among them, which no string shows."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.list = self.tmp / "list.toml"
+        self.list.write_text(LIST, encoding="utf-8")
+        self.lock = self.tmp / "Cargo.lock"
+
+    def refresh(self, lock: str) -> tuple[int, str, str]:
+        self.lock.write_text(lock, encoding="utf-8")
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            status = tpn.main(["refresh", "--list", str(self.list), "--cargo-lock", str(self.lock),
+                               "--rustc-version", "rustc 1.100.0 (abcdef012 2026-11-26)", "--commit", OTHER_COMMIT])
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_the_versions_come_from_stds_graph_in_the_lockfile(self):
+        lock = LOCK.replace('dependencies = ["addr2line", "cfg-if", "hashbrown 0.18.0", "core", "dlmalloc"]',
+                            'dependencies = ["addr2line", "cfg-if", "hashbrown 0.18.0", "core", "dlmalloc", "object"]')
+        status, stdout, stderr = self.refresh(lock)
+        self.assertEqual(status, 0, stderr)
+        listing = tpn.load_list(self.list)
+        self.assertEqual((listing.rustc, listing.commit), ("rustc 1.100.0 (abcdef012 2026-11-26)", OTHER_COMMIT))
+        self.assertEqual(listing.targets["aarch64-apple-darwin"].crates,
+                         [("addr2line", "0.28.0"), ("adler2", "2.0.2"), ("cfg-if", "1.0.4"), ("hashbrown", "0.18.0"),
+                          ("object", "0.40.0")])
+        self.assertEqual(listing.targets["x86_64-pc-windows-msvc"].crates, [("cfg-if", "1.0.4"), ("hashbrown", "0.18.0")])
+        text = self.list.read_text(encoding="utf-8")
+        self.assertIn('[supplement."addr2line 0.27.1"]', text, "the supplement's keys are left for review")
+        self.assertIn("addr2line 0.27.1 -> 0.28.0", stdout)
+        self.assertIn("adler2 2.0.1 -> 2.0.2", stdout)
+        self.assertIn("std's graph also reaches dlmalloc, gimli", stdout)
+        self.assertIn("the supplement's addr2line 0.27.1 is for the old version", stdout)
+        self.assertIn("now run python3 tools/third_party_notices.py check --all", stdout)
+
+    def test_a_crate_the_graph_does_not_reach_once_leaves_the_list_as_it_was(self):
+        status, _, stderr = self.refresh(LOCK)  # object is not in std's dependencies here
+        self.assertEqual(status, 1)
+        self.assertIn("aarch64-apple-darwin's object: std's graph in the lockfile reaches no version of it", stderr)
+        self.assertEqual(self.list.read_text(encoding="utf-8"), LIST)
+        status, _, stderr = self.refresh(LOCK.replace('name = "std"', 'name = "tooling"'))
+        self.assertEqual(status, 1)
+        self.assertIn("the lockfile has no std package", stderr)
+        self.assertEqual(self.list.read_text(encoding="utf-8"), LIST)
 
 
 class PartsTests(unittest.TestCase):
@@ -476,6 +669,16 @@ class CommittedListTests(unittest.TestCase):
         self.assertIn("LLVM-exception", self.listing.compiler_builtins["license"])
         self.assertEqual(self.listing.targets["x86_64-pc-windows-msvc"].c_runtime, "msvc-static")
         self.assertIn("windows_link", self.listing.targets["x86_64-pc-windows-msvc"].in_tree)
+
+    def test_the_gates_run_the_check(self):
+        # After the review: scripts/check.sh warns (never fails), the release gate's step 0 checks
+        # before its builds, so a toolchain update shows within minutes, not at step 9.
+        check_sh = (REPO / "scripts" / "check.sh").read_text(encoding="utf-8")
+        self.assertIn("python3 -B tools/third_party_notices.py check --warn\n", check_sh)
+        gate = (REPO / "scripts" / "release-gate.sh").read_text(encoding="utf-8")
+        body = gate[gate.index("set -uo pipefail"):]
+        self.assertLess(body.index("run_step 0 notices 120 python3 -B tools/third_party_notices.py check"),
+                        body.index("start_lane build_release"))
 
     def test_the_list_holds_for_the_installed_toolchain(self):
         try:
