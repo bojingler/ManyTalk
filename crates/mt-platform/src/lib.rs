@@ -54,6 +54,11 @@
 //!   foreign function: `/proc/self/limits` read as a file on Linux, `ulimit -n` of `/bin/sh -c`
 //!   run as a process elsewhere on POSIX, none on Windows, which counts no socket against such a
 //!   limit.
+//! - [`make_owner_only_dir`]: a directory made its user's alone, the change journal's wherever a
+//!   project lies (ADR-035 J.8; slice WS-W2) — no foreign function: mode 0700 on POSIX; on Windows
+//!   a protected ACL of the user, `SYSTEM` and the Administrators, inherited by what it holds, set
+//!   by `icacls` run as a process with the SID `whoami /user` prints (`dacl_of` reads one back on
+//!   Windows).
 //!
 //! On Windows (ADR-024 B; D52):
 //!
@@ -125,6 +130,7 @@ mod linux;
 mod macos;
 mod mapping;
 mod memory;
+mod owner_only;
 mod pages;
 mod placement;
 mod signals;
@@ -134,6 +140,9 @@ pub use descriptors::{descriptor_limit, limit_of_proc_limits, limit_of_ulimit};
 pub use groups::{GroupSpread, ProcessorGroup, WorkerPlacement, active_processors, assign_groups};
 pub use mapping::Mapping;
 pub use memory::{Memory, memory, physical_memory};
+#[cfg(windows)]
+pub use owner_only::{dacl_of, user_sid};
+pub use owner_only::{icacls_arguments, make_owner_only_dir, sid_of_whoami};
 pub use pages::{Atomics, GRANULE, advise_huge_pages, give_back, take_back};
 pub use placement::ThreadPlacement;
 pub use signals::{

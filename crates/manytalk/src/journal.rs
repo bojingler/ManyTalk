@@ -13,9 +13,12 @@
 //! | `previous/1/` to `previous/4/` | the four sessions before this one, each a `journal.jsonl` and its `units/` |
 //!
 //! Every directory is created owner-only (0700 on POSIX) and every file 0600; a symbolic link on
-//! the journal's path, or where a directory or the journal is expected, is refused. On Windows a
-//! project outside the user's profile does not inherit its owner-only ACL — unverified: slice
-//! WS-MC4's visit read the token files' access, not the journal's, which a later visit reads.
+//! the journal's path, or where a directory or the journal is expected, is refused. On Windows
+//! `build/journal/` is given at every start the ACL a directory under the user's profile inherits —
+//! the user, `SYSTEM` and the Administrators, protected from its parent's and inherited by every
+//! file and directory inside ([`mt_platform::make_owner_only_dir`]; slice WS-W2): a project
+//! elsewhere inherits its drive's, which on the administrator's Windows machine let every
+//! authenticated user modify the journal and every member of `Users` read it (read by WS-W2).
 //!
 //! # Sessions
 //!
@@ -203,8 +206,8 @@ fn private_dir(path: &Path) -> Result<(), String> {
             path.display()
         )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // On Windows the directory inherits its parent's ACL (J.8; unverified for the journal,
-            // which slice WS-MC4's visit did not read).
+            // On Windows the directory inherits its parent's ACL: under `build/journal/`, which
+            // `Journal::open` makes its user's alone first, that one's (J.8; slice WS-W2).
             #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
@@ -486,12 +489,13 @@ impl Journal {
             .canonicalize()
             .map_err(|error| format!("cannot use the sources root: {error}"))?;
         let layout = Layout::under(build);
-        for dir in [
-            layout.dir().to_path_buf(),
-            layout.units(),
-            layout.store(),
-            layout.previous(),
-        ] {
+        private_dir(layout.dir())?;
+        // J.8 (slice WS-W2): on Windows the top directory's ACL made its user's alone before
+        // anything is made inside it, which inherits it; what an earlier start made there takes
+        // it too, the system carrying it down. On POSIX `private_dir` set 0700.
+        #[cfg(windows)]
+        mt_platform::make_owner_only_dir(layout.dir())?;
+        for dir in [layout.units(), layout.store(), layout.previous()] {
             private_dir(&dir)?;
         }
         let mut notes = Vec::new();
@@ -1864,6 +1868,69 @@ mod tests {
         }
         let again = json::parse(journal.snapshot(1).unwrap().as_bytes()).unwrap();
         assert_eq!(again.get("stored"), Some(&Value::Int(0)));
+    }
+
+    /// ADR-035 J.8 (slice WS-W2): a project whose directory lets `Users` (`BU`) read and
+    /// `Everyone` (`WD`) change what is made in it — a second drive's root lets every authenticated
+    /// user do so — keeps neither out of its journal: not out of a new session's files, nor out of
+    /// what an earlier start, before the fix, left there with its parent's ACL.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_the_journal_outside_the_profile_is_its_users_alone() {
+        let scratch = Scratch::new("acl");
+        let root = scratch.0.to_string_lossy().into_owned();
+        let status = std::process::Command::new("icacls.exe")
+            .args([
+                &root,
+                "/grant",
+                "*S-1-5-32-545:(OI)(CI)RX",
+                "*S-1-1-0:(OI)(CI)M",
+                "/q",
+            ])
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "{status}");
+        let earlier = scratch.build().join(JOURNAL_DIR).join("store");
+        fs::create_dir_all(&earlier).unwrap();
+        fs::write(earlier.join("0".repeat(64)), "an earlier session's file\n").unwrap();
+        let left = mt_platform::dacl_of(&earlier.join("0".repeat(64))).unwrap();
+        assert!(left.contains(";;;BU)") && left.contains(";;;WD)"), "{left}");
+
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        journal.snapshot(0).unwrap();
+        let sid = mt_platform::user_sid().unwrap();
+        let layout = journal.layout();
+        assert!(
+            mt_platform::dacl_of(layout.dir())
+                .unwrap()
+                .starts_with("D:P")
+        );
+        for path in [
+            layout.dir().to_path_buf(),
+            layout.journal(),
+            layout.units(),
+            layout.unit(0),
+            layout.store(),
+            earlier.join("0".repeat(64)),
+            layout.previous(),
+        ] {
+            let dacl = mt_platform::dacl_of(&path).unwrap();
+            for foreign in [";;;BU)", ";;;WD)", ";;;AU)"] {
+                assert!(
+                    !dacl.contains(foreign),
+                    "{} lets {foreign} in: {dacl}",
+                    path.display()
+                );
+            }
+            assert!(
+                dacl.contains(&format!(";;;{sid})")),
+                "{}: {dacl}",
+                path.display()
+            );
+        }
     }
 
     #[cfg(unix)]
