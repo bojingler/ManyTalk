@@ -1740,6 +1740,8 @@ McpEndpoint >> listPackages: aCall [
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 	application := session applicationPackages ifNil: [ #() ].
 	packages := (reply at: 'result') collect: [ :each |
+		"origin says what the browser's kernel says (slice WS-K45), so that the tool's answer is as it was."
+		each removeKey: 'kernel' ifAbsent: [ nil ].
 		each at: 'origin' put: (self originOfPackage: (each at: 'name') among: application).
 		each at: 'base' put: (self tokenOf: (self packageTarget: (each at: 'name'))).
 		each ].
@@ -4645,7 +4647,7 @@ McpEndpoint >> adoptChanges: aCall [
 
 { #category : #'disk changes' }
 McpEndpoint >> messageOfAdopting: someFiles keep: someKeys [
-	"The approval dialog's text for adopt_changes: who asks, each file's targets with what is taken — the file's version, or the image's kept — and the difference from the image's version to the disk's, at most the dialog's lines in all."
+	"The approval dialog's text for adopt_changes: who asks, each file's targets with what is taken — the file's version, or the image's kept; since slice WS-K45 a package.st's requirements and comment, or why they are not (wordsOfAdoptingPackage:) — and the difference from the image's version to the disk's, at most the dialog's lines in all."
 	| text var budget |
 	text := StringBuilder new.
 	text nextPutAll: 'Claude asks to take into the image what changed on disk in the project''s files (a hand edit, a checkout, another process). adopt: the image takes the files'' versions below, writing nothing; keep: the image stays as it is, and its writes of these targets stay refused until the files are taken in or are the image''s again.'.
@@ -4656,12 +4658,24 @@ McpEndpoint >> messageOfAdopting: someFiles keep: someKeys [
 			kept := someKeys includes: (target at: 'key').
 			text lf; nextPutAll: '- '; nextPutAll: (target at: 'key'); nextPutAll: ': '.
 			text nextPutAll: ((target at: 'state') = 'both' ifTrue: [ 'changed on disk and in the image; ' ] ifFalse: [ 'changed on disk; ' ]).
-			text nextPutAll: (kept ifTrue: [ 'the image''s version is kept and written over the file' ] ifFalse: [ (target at: 'disk') isNil ifTrue: [ 'removed from the image, as on disk' ] ifFalse: [ 'the file''s version is taken' ] ]).
+			text nextPutAll: (kept
+				ifTrue: [ 'the image''s version is kept and written over the file' ]
+				ifFalse: [ (target at: 'kind') = 'package'
+					ifTrue: [ self wordsOfAdoptingPackage: target ]
+					ifFalse: [ (target at: 'disk') isNil ifTrue: [ 'removed from the image, as on disk' ] ifFalse: [ 'the file''s version is taken' ] ] ]).
 			(kept or: [ budget <= 0 ]) ifFalse: [
 				lines := McpApproval diffFrom: (target at: 'image') to: (target at: 'disk') limit: (budget max: 1).
 				budget := budget - lines size.
 				lines do: [ :line | text lf; nextPutAll: '    '; nextPutAll: line ] ] ] ].
 	^ text contents
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> wordsOfAdoptingPackage: aTarget [
+	"What adopt_changes does with a package.st that changed on disk (slice WS-K45; ToolSession >> adoptPackage:path:application:), in the dialog's words: its requirements and comment taken as a redefinition, unless they name a package the image does not hold or make a cycle; a package.st removed on disk, or one of a package the image does not hold, not taken in."
+	(aTarget at: 'disk') isNil ifTrue: [ ^ 'not taken in: a package removed on disk stays in the image (remove_package removes it)' ].
+	(aTarget at: 'image') isNil ifTrue: [ ^ 'not taken in: a package added on disk is defined by define_package, not from disk' ].
+	^ 'its requirements and comment are taken, a redefinition of the package — left as it is, and said so, when they name a package the image does not hold, make a cycle or change what only the build reads (the policies, #globals)'
 ]
 
 { #category : #'disk changes' }

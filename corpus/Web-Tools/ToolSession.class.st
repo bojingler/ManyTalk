@@ -40,7 +40,7 @@ The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the ad
 
 The page's views and several writers (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2). changes.watch { view, items } registers what one view of the page shows — the browser's lists and panes are the view 'browser' — as CodeAspects (aspectOf:), replacing what it registered before (watchView:id:): each view is a dependent of its own, my writer and the view (dependentOfView:queue:, CodeDependent tab:view:notifying:'s form), with a queue of its own (a ToolView), which run drains into changes.changed { view, aspect, … } and changes.gap { view, lost, dropped? } (viewOutput:of:); my tab's own changes reach none of its views (the registry re-bases them), and the page applies its own evaluations' from the stream. The editor's base: code.save { absent: true } of a New method pane and code.defineClass { absent: true } of a New class pane are applied expecting the target's absence in PackageManager's turn (applyExpectingAbsent:change:, the replay's check of WS-RJ1) and refused stale { exists: true } once another writer made it (replyExists:text:); code.defineClass { base: { definition, comment, state } } of the class pane over an existing class is refused stale { definition, comment, state } — theirs — when the class's header or comment is no longer what the pane loaded (replyClassStale:class:; the header compared in my process, the deciding parts and the comment again in PackageManager's turn, classBaseOf:class:), and stale { removed: true } when the class was removed since; code.class answers state for it, and code.source answers retired, which the page takes for a method gone with its class; since the slice's review a new version of a class, its removal and its definition under the name stale every method's epoch (SystemChangeNotifier class >> replacesMethods:); a method's stale refusal no longer invites a second save: the page compares. changes.list { limit? } answers the ring's latest records newest first and changes.versions { seq } a record's two sources (the Changes view); changes.marks answers what the MCP workspaces' registrations name (SystemChangeNotifier aspectsWithOwnersBeginning:), the browser's marks. activity.subscribe subscribes my activity queue with the listener actor (HttpServer >> subscribeActivity:), whose records of sessions and workspaces opened and closed and of evaluations started, ended and cancelled (noteActivity:, from forward:op:args:id: and deliver:) run pushes as activity events; activity.unsubscribe and the end of the session withdraw it. The end of the session releases every view's registrations with mine.
 
-Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); classes first, then the methods saved, then those removed, then the classes removed; a package's record and a file past the poll's limit are not taken in (refused: restart from the files). session.attached carries readOnly.
+Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); since slice WS-K45 the packages' records first, then the classes, then the methods saved, then those removed, then the classes removed; a package's record — its package.st's requirements and comment — is taken in as a redefinition through the manager's checks (adoptPackage:path:application:: an unknown requirement or a cycle refused with the manager's text and left untaken, never half applied; a package added or removed on disk, a changed policy or #globals not taken in, each with its sentence), and a file past the poll's limit is not taken in (refused: restart from the files). session.attached carries readOnly.
 
 The standing grants (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a Claude Code session carries a third choice — replace, and don't ask again for this session —, which approvals.answer takes as #grant; approvals.list and approvals.subscribe answer the grants in force beside the approvals (standingGrants, describeGrant:), the approval events add granted and grantEnded, and approvals.revoke { grant } hands the listener the user's Revoke with my session's id (revokeGrant:id:, HttpServer >> revokeGrant:presenting:), taken from a live tab alone."
 
@@ -951,6 +951,7 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'eval.evaluate' ifTrue: [ ^ self evaluate: args id: id ].
 	op = 'test.run' ifTrue: [ ^ self runTests: args id: id ].
 	op = 'code.packages' ifTrue: [ ^ self reply: id result: self packages ].
+	op = 'code.package' ifTrue: [ ^ self packageRecord: args id: id ].
 	op = 'code.classes' ifTrue: [ ^ self classes: args id: id ].
 	op = 'code.class' ifTrue: [ ^ self classDescription: args id: id ].
 	op = 'code.protocols' ifTrue: [ ^ self protocols: args id: id ].
@@ -1580,8 +1581,8 @@ ToolSession >> kindOf: aClass [
 
 { #category : #'operations - browsing' }
 ToolSession >> packages [
-	"code.packages: every package with its number of classes, sorted by name — the packages of the classes the image links, a retired version among them (ADR-021 C.5), the classes declared at run time under (unpackaged), and since slice WS-E8.2 every package PackageManager's registry holds, one defined at run time without a class yet among them (ADR-021 C.6); a package with neither a record nor a class bound to its name — one removed with its classes, which stay linked, retired — is not listed (isListedPackage:classes:). The classes are walked unsorted (linkedClasses) and counted by their package's Symbol, whether a class is bound asked only of a package the registry does not hold."
-	| unpackaged counts registry bound listed |
+	"code.packages: every package with its number of classes, sorted by name — the packages of the classes the image links, a retired version among them (ADR-021 C.5), the classes declared at run time under (unpackaged), and since slice WS-E8.2 every package PackageManager's registry holds, one defined at run time without a class yet among them (ADR-021 C.6); a package with neither a record nor a class bound to its name — one removed with its classes, which stay linked, retired — is not listed (isListedPackage:classes:). Since slice WS-K45 under a project each entry also says whether it is a package of the kernel (kernel, isKernelPackage:among:), whose record the page's Edit package… is disabled for. The classes are walked unsorted (linkedClasses) and counted by their package's Symbol, whether a class is bound asked only of a package the registry does not hold."
+	| unpackaged counts registry bound listed application |
 	unpackaged := self unpackagedName asSymbol.
 	counts := IdentityDictionary new.
 	registry := IdentitySet withAll: (self registeredPackageNames collect: [ :each | each asSymbol ]).
@@ -1594,8 +1595,13 @@ ToolSession >> packages [
 		((registry includes: key) or: [ (bound includes: key) or: [ self isRetiredClass: class ] ]) ifFalse: [ bound add: key ] ].
 	listed := counts keys select: [ :key |
 		(registry includes: key) or: [ (bound includes: key) or: [ key == unpackaged and: [ (counts at: key) > 0 ] ] ] ].
+	application := self applicationPackages.
 	^ ((listed collect: [ :key | key asString ]) asArray sorted)
-		collect: [ :name | Dictionary new at: 'name' put: name; at: 'classes' put: (counts at: name asSymbol); yourself ]
+		collect: [ :name | | entry |
+			entry := Dictionary new at: 'name' put: name; at: 'classes' put: (counts at: name asSymbol); yourself.
+			"Since slice WS-K45 under a project: whether the package is the kernel's, whose record the page's Edit package… does not offer to change (B.5)."
+			application isNil ifFalse: [ entry at: 'kernel' put: (self isKernelPackage: name among: application) ].
+			entry ]
 ]
 
 { #category : #'operations - browsing' }
@@ -4007,8 +4013,8 @@ ToolSession >> definePackage: args id: id [
 
 { #category : #'operations - class editing' }
 ToolSession >> redefinePackage: aName args: args id: id [
-	"code.definePackage with redefine true (slice WS-K42; ADR-035 K.4 item 3, define_package of an existing package): one PackageManager apply: of a PackageDefinition redefining:requires:comment: — the record of the package the registry holds gets the requirements and the comment, its policies kept, #packageChanged published, or #noChange when it stays as it is. An argument absent keeps the record's value: requires absent keeps its requirements (null or [] requires none), comment absent keeps its comment (null removes it); the record is read first, and a write that must find it unchanged meanwhile goes in expecting: (the MCP endpoint's base, compared in the manager's turn). Refused before effect: under a project a package of the kernel (ADR-035 B.5: its package record is the release's); notFound for a package the registry does not hold; refused for a requirement it does not hold or one that would make the package require itself (a cycle, named); refused inside a transaction; badRequest for a mistyped argument. The answer is { name, epoch, change } — change packageChanged or noChange —; after a change the package.st is written (syncPackage:), named under written."
-	| givenRequires givenComment record requires comment outcome result |
+	"code.definePackage with redefine true (slice WS-K42; ADR-035 K.4 item 3, define_package of an existing package): one PackageManager apply: of a PackageDefinition redefining:requires:comment: — the record of the package the registry holds gets the requirements and the comment, its policies kept, #packageChanged published, or #noChange when it stays as it is. An argument absent keeps the record's value: requires absent keeps its requirements (null or [] requires none), comment absent keeps its comment (null removes it); the record is read first, and a write that must find it unchanged meanwhile goes in expecting: (the MCP endpoint's base, compared in the manager's turn). Since slice WS-K45 the browser's Edit package… names the base it read, base { requires, comment, state } as code.package answered it: a record changed since — the requirements or the comment compared here, the state again in the manager's turn (packageBaseOf:name:) — is refused stale with theirs (replyPackageStale:name:record:), as a class pane's stale save is, and a package removed since stale { removed: true }; the MCP endpoint names none, its own base checked and expected before (McpEndpoint >> definePackage:). Refused before effect: under a project a package of the kernel (ADR-035 B.5: its package record is the release's); notFound for a package the registry does not hold; refused for a requirement it does not hold or one that would make the package require itself (a cycle, named); refused inside a transaction; badRequest for a mistyped argument. The answer is { name, epoch, change } — change packageChanged or noChange —; after a change the package.st is written (syncPackage:), named under written."
+	| givenRequires givenComment base record requires comment change outcome result |
 	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfPackage: aName change: 'redefining the package ', aName application: application ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { aName } ].
 	givenRequires := (args includesKey: 'requires') ifTrue: [ (args at: 'requires') ifNil: [ #() ] ] ifFalse: [ nil ].
@@ -4016,13 +4022,22 @@ ToolSession >> redefinePackage: aName args: args id: id [
 		^ self replyError: id tag: 'badRequest' text: 'requires must be an array of package names' ].
 	givenComment := args at: 'comment' ifAbsent: [ nil ].
 	(givenComment isNil or: [ givenComment isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'comment must be a string or null' ].
+	base := args at: 'base' ifAbsent: [ nil ].
+	(base isNil or: [ (base isKindOf: Dictionary) and: [ self isPackageBase: base ] ]) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'base must be the package''s record as code.package answered it: { requires, comment, state }' ].
 	record := [ PackageManager packageNamed: aName asSymbol ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
-	record isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', aName, ': redefine changes a package the image holds (define it without redefine)' ].
+	record isNil ifTrue: [
+		base isNil ifFalse: [ ^ self replyPackageStale: id name: aName record: nil ].
+		^ self replyError: id tag: 'notFound' text: 'no package named ', aName, ': redefine changes a package the image holds (define it without redefine)' ].
+	(base notNil and: [ (self package: record isAtBase: base) not ]) ifTrue: [ ^ self replyPackageStale: id name: aName record: record ].
 	requires := givenRequires ifNil: [ record requires asArray ].
 	comment := (args includesKey: 'comment') ifTrue: [ givenComment ] ifFalse: [ record comment ].
-	outcome := [ self applyCodeChange: (PackageDefinition redefining: aName requires: requires comment: comment) ]
+	change := PackageDefinition redefining: aName requires: requires comment: comment.
+	outcome := [ base isNil
+			ifTrue: [ self applyCodeChange: change ]
+			ifFalse: [ self expecting: (self packageBaseOf: base name: aName) during: [ self applyCodeChange: change ] ] ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
@@ -4035,6 +4050,81 @@ ToolSession >> redefinePackage: aName args: args id: id [
 		self askSourcesWriter: #syncPackage: with: { outcome className asString } into: result.
 		self journalFilesOfResult: result change: outcome ].
 	self reply: id result: result
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> packageRecord: args id: id [
+	"code.package { name } → { name, requires, comment, temporaries, classVariables, classes, kernel, state } (slice WS-K45): the record PackageManager's registry holds of the package — what the browser's Edit package… fills its form from and names as its base when it saves (code.definePackage's redefine and base) —, requires the names of the packages it requires in order, comment a String or null, the policies as words, classes how many classes bound to their names it has, kernel whether it is a package of the kernel under a project (its record the release's: B.5) with kernelText, the refusal a redefinition would meet, and state its state as the manager's turn compares it (PackageManager stateTextOf:). notFound for a package the registry does not hold (one the browser lists for its classes alone, (unpackaged) among them); badRequest without a name."
+	| name record application kernel state result |
+	name := self stringArgument: 'name' of: args.
+	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.package needs a name string' ].
+	record := [ PackageManager packageNamed: name asSymbol ]
+		on: Error
+		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
+	record isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', name, ' in the image''s registry' ].
+	state := [ PackageManager stateTextOf: 'package ', name ] on: Error do: [ :e | e return: nil ].
+	application := self applicationPackages.
+	kernel := application notNil and: [ self isKernelPackage: name among: application ].
+	result := Dictionary new
+		at: 'name' put: record name asString;
+		at: 'requires' put: (record requires collect: [ :each | each asString ]) asArray;
+		at: 'comment' put: record comment;
+		at: 'temporaries' put: record temporaries asString;
+		at: 'classes' put: (self linkedClasses count: [ :each | (Behavior packageOf: each) == record name asSymbol and: [ (self isRetiredClass: each) not ] ]);
+		at: 'classVariables' put: record classVariables asString;
+		at: 'kernel' put: kernel;
+		at: 'state' put: state;
+		yourself.
+	kernel ifTrue: [ result at: 'kernelText' put: (self kernelRefusalOfPackage: name change: 'redefining the package ', name application: application) ].
+	self reply: id result: result
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> isPackageBase: aBase [
+	"Whether aBase is a package form's base as code.package answered it (slice WS-K45): requires an array of names, comment a string or null, state a string or null."
+	| requires comment state |
+	requires := aBase at: 'requires' ifAbsent: [ #() ].
+	comment := aBase at: 'comment' ifAbsent: [ nil ].
+	state := aBase at: 'state' ifAbsent: [ nil ].
+	^ ((requires isKindOf: Array) and: [ requires allSatisfy: [ :each | each isKindOf: String ] ])
+		and: [ (comment isNil or: [ comment isKindOf: String ])
+		and: [ state isNil or: [ state isKindOf: String ] ] ]
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> package: aPackage isAtBase: aBase [
+	"Whether the record aPackage holds the requirements and the comment of aBase, as code.package answered them when the form loaded (slice WS-K45; a missing comment is the empty one, as a class pane's is)."
+	^ (aPackage requires asArray collect: [ :each | each asString ]) = ((aBase at: 'requires' ifAbsent: [ #() ]) asArray collect: [ :each | each asString ])
+		and: [ (aPackage comment ifNil: [ '' ]) = ((aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ]) ]
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> packageBaseOf: aBase name: aName [
+	"What PackageManager's turn expects of the package a form's save redefines (slice WS-K45; PackageManager >> apply:…expecting:): the expectation list's entry { 'package <name>'. state } — the state the form loaded (aBase's, which code.package answered) or, from a page that sent none, the record's now —, so that a change between my comparison and the turn is refused stale too, as classBaseOf:class: does for a class pane."
+	| state |
+	state := aBase at: 'state' ifAbsent: [ nil ].
+	(state isKindOf: String) ifFalse: [ state := [ PackageManager stateTextOf: 'package ', aName ] on: Error do: [ :e | e return: 'absent' ] ].
+	^ { { 'package ', aName. state } asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> replyPackageStale: id name: aName record: aPackageOrNil [
+	"stale { requires, comment, state } (slice WS-K45; ADR-035 K.3): the package form's save named the record it loaded, and another writer changed the requirements or the comment since; nothing changed. The error carries theirs, the record now, which the page shows beside the base and the form's text in the compare view; a package removed since is stale { removed: true }, its requirements and comment null."
+	aPackageOrNil isNil ifTrue: [
+		^ self replyError: id details: (Dictionary new
+			at: 'tag' put: 'stale';
+			at: 'text' put: 'the package ', aName, ' was removed from the image since the form loaded it: nothing changed — New package… defines it again';
+			at: 'removed' put: true;
+			at: 'requires' put: nil;
+			at: 'comment' put: nil;
+			yourself) ].
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'stale';
+		at: 'text' put: 'the package ', aName, ' changed in the image since the form loaded it: compare the two records — keep yours, take theirs or merge them —; nothing changed';
+		at: 'requires' put: (aPackageOrNil requires collect: [ :each | each asString ]) asArray;
+		at: 'comment' put: aPackageOrNil comment;
+		at: 'state' put: ([ PackageManager stateTextOf: 'package ', aName ] on: Error do: [ :e | e return: nil ]);
+		yourself)
 ]
 
 { #category : #'operations - class editing' }
@@ -5335,7 +5425,7 @@ ToolSession >> loadRequestsOf: args id: id [
 
 { #category : #'operations - disk' }
 ToolSession >> loadFromDisk: args id: id [
-	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — classes defined or changed first, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining. In a process that serves the project read-only nothing can be written, so keep is refused there."
+	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — since slice WS-K45 a package's record first (adoptPackage:path:application:: its package.st's requirements and comment, a redefinition), then classes defined or changed, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining. In a process that serves the project read-only nothing can be written, so keep is refused there."
 	| requested readOnly entries states toApply refused saved moved taken written warnings remaining |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.loadFromDisk takes files in from a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	requested := self loadRequestsOf: args id: id.
@@ -5396,15 +5486,16 @@ ToolSession >> loadFromDisk: args id: id [
 
 { #category : #'operations - disk' }
 ToolSession >> orderedForLoad: somePairs [
-	"{ path. target } pairs in the order code.loadFromDisk applies them: classes defined or changed, methods saved, methods removed, classes removed, then the rest (refused)."
+	"{ path. target } pairs in the order code.loadFromDisk applies them: since slice WS-K45 the packages' records first, then classes defined or changed, methods saved, methods removed, classes removed, then the rest (refused)."
 	| rank |
 	rank := [ :target | | kind |
 		kind := target at: 2.
-		(kind == #class and: [ (target at: 7) notNil ]) ifTrue: [ 1 ] ifFalse: [
-			(kind == #method and: [ (target at: 7) notNil ]) ifTrue: [ 2 ] ifFalse: [
-				kind == #method ifTrue: [ 3 ] ifFalse: [
-					kind == #class ifTrue: [ 4 ] ifFalse: [ 5 ] ] ] ] ].
-	^ (1 to: 5) inject: OrderedCollection new into: [ :all :each |
+		kind == #package ifTrue: [ 0 ] ifFalse: [
+			(kind == #class and: [ (target at: 7) notNil ]) ifTrue: [ 1 ] ifFalse: [
+				(kind == #method and: [ (target at: 7) notNil ]) ifTrue: [ 2 ] ifFalse: [
+					kind == #method ifTrue: [ 3 ] ifFalse: [
+						kind == #class ifTrue: [ 4 ] ifFalse: [ 5 ] ] ] ] ] ].
+	^ (0 to: 5) inject: OrderedCollection new into: [ :all :each |
 		all addAll: (somePairs select: [ :pair | (rank value: (pair at: 2)) = each ]); yourself ]
 ]
 
@@ -5443,15 +5534,17 @@ ToolSession >> isRemovalKeptBy: someMoves of: aTarget in: aPath [
 
 { #category : #'operations - disk' }
 ToolSession >> adoptTarget: aTarget path: aPath [
-	"Apply one target's disk version (code.loadFromDisk): nil when it was taken in, else the sentence why not. A package's record and a file the poll could not read are not taken in."
+	"Apply one target's disk version (code.loadFromDisk): nil when it was taken in, else the sentence why not. A file the poll could not read is not taken in; since slice WS-K45 a package's record is, as a redefinition (adoptPackage:path:application:)."
 	| kind application outcome |
 	kind := aTarget at: 2.
 	kind == #file ifTrue: [ ^ 'the file is past a poll''s limit or does not read as Tonel text: restart from the files (Reconnect, or start the server again) to take it in' ].
-	kind == #package ifTrue: [ ^ 'a package''s record is not taken in from disk: restart from the files (Reconnect, or start the server again) to take it in' ].
 	application := self applicationPackages.
 	outcome := kind == #class
 		ifTrue: [ self adoptClass: aTarget path: aPath application: application ]
-		ifFalse: [ self adoptMethod: aTarget application: application ].
+		ifFalse: [
+			kind == #package
+				ifTrue: [ self adoptPackage: aTarget path: aPath application: application ]
+				ifFalse: [ self adoptMethod: aTarget application: application ] ].
 	outcome isNil ifTrue: [ ^ nil ].
 	outcome isString ifTrue: [ ^ outcome ].
 	outcome isRefusal ifTrue: [ ^ outcome tag asString, ': ', (outcome text ifNil: [ 'refused' ]) asString ].
@@ -5500,4 +5593,30 @@ ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPacka
 	someApplicationPackagesOrNil ifNotNil: [ :application |
 		(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'changing the header of ', name application: application) ifNotNil: [ :text | ^ text ] ].
 	^ [ self applyCodeChange: (ClassUpdate className: name asSymbol definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> adoptPackage: aTarget path: aPath application: someApplicationPackagesOrNil [
+	"A package.st's disk version taken in (slice WS-K45; ADR-035 K.8): the requirements and the comment it declares (ClassDefinitionReader readPackage:) as a redefinition of the package the registry holds — one PackageManager apply: of PackageDefinition redefining:requires:comment:, under code.loadFromDisk's writer disk and the manager's checks, which refuse an unknown requirement and a cycle before effect with their own texts, so that a record is never half taken in. nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome (#noChange when the record is the disk's already). Not taken in, each with its sentence, the file left differing: a package.st removed on disk — the package stays in the image (Remove package…, remove_package) —; one of a package the registry does not hold, added on disk — New package… or define_package defines it, or a restart from the files —; one that does not read, with the reader's message; one naming another package than its directory's; one whose policies differ from the record's or whose #globals and other keys differ from its base's — the build reads those, a running image keeps them —; and under a project one of a package of the kernel (B.5)."
+	| name disk record read base |
+	name := aTarget at: 3.
+	disk := aTarget at: 7.
+	record := [ PackageManager packageNamed: name asSymbol ] on: Error do: [ :e | e return: nil ].
+	disk isNil ifTrue: [
+		record isNil ifTrue: [ ^ nil ].
+		^ aPath, ' was removed on disk, and a package is not removed from disk: ', name, ' stays in the image — remove it with Remove package… (remove_package), which leaves its directory to delete by hand, or put the file back' ].
+	record isNil ifTrue: [
+		^ 'no package named ', name, ' in the image: a package added on disk is not defined from disk — define it with New package… (define_package), which writes its package.st, or restart from the files' ].
+	read := [ ClassDefinitionReader readPackage: disk ] on: ParseError do: [ :e | e return: e messageText asString ].
+	read isString ifTrue: [ ^ aPath, ' does not read as a package.st (', read, '): nothing was taken in' ].
+	(read at: 1) asString = name ifFalse: [
+		^ aPath, ' names the package ', (read at: 1) asString, ', not ', name, ', whose directory it is in: nothing was taken in (a package is renamed by defining the new one and removing the old)' ].
+	((read at: 4) == record temporaries and: [ (read at: 5) == record classVariables ]) ifFalse: [
+		^ aPath, ' declares the policies #temporaries ', (read at: 4) printString, ' and #classVariables ', (read at: 5) printString, ' where the image''s ', name, ' has ', record temporaries printString, ' and ', record classVariables printString, ': a package''s policies are the build''s (ADR-012 §6, ADR-014 §6), so nothing was taken in — restart from the files to take them in' ].
+	base := SourcesWriter partsOfPackageText: (aTarget at: 10).
+	((read at: 6) asArray printString = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ '#()' ])) ifFalse: [
+		^ aPath, ' changes its #globals or a key a package record does not hold, which the build reads and a running image keeps: nothing was taken in — restart from the files to take it in' ].
+	someApplicationPackagesOrNil ifNotNil: [ :application |
+		(self kernelRefusalOfPackage: name change: 'redefining the package ', name application: application) ifNotNil: [ :text | ^ text ] ].
+	^ [ self applyCodeChange: (PackageDefinition redefining: name requires: (read at: 2) comment: (read at: 3)) ] on: Error do: [ :e | e return: (self failureText: e) ]
 ]
