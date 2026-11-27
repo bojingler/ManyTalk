@@ -2626,6 +2626,11 @@ def edit_package_name(suffix):
     """The package the --edit leg defines: a name of this run's own."""
     return f"BrowserCheck{suffix}"
 
+def edit_removed_package_name(suffix, round_name):
+    """The scratch package of one of --edit's removed-package rounds (slice WS-K45b): keep, theirs or
+    merge, a name of this run's own each."""
+    return f"BrowserGone{round_name.capitalize()}{suffix}"
+
 def edit_class_name(suffix):
     """The value class the --edit leg defines in its package, versions and removes."""
     return f"BrowserPoint{suffix}"
@@ -3880,6 +3885,93 @@ def edit_package_steps(first, second, package, suffix):
     out["ok"] = all(part["ok"] for part in out.values())
     return out
 
+def type_into_package_pane(cdp, requires, comment):
+    """Puts `requires` and `comment` into the package pane and fires the comment's input event, as
+    typing would (slice WS-K45b: the pane keeps unsaved text for the tab at each keystroke)."""
+    cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               b.querySelector('.mt-browser-package-requires').value = %s;
+               const c = b.querySelector('.mt-browser-package-comment'); c.value = %s;
+               c.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()
+    """ % (json.dumps(requires), json.dumps(comment)))
+
+def open_edit_package(cdp, package):
+    """Selects `package` by a click and opens Edit package… on it; answers the pane's state."""
+    select_in_browser(cdp, "packages", package)
+    choose_menu(cdp, "packages", "Edit package…")
+    wait_until(cdp, "document.querySelector('mt-browser .mt-browser-packagepane').dataset.mode === 'edit' && !document.querySelector('mt-browser .mt-browser-packagepane').hidden", 10.0)
+    browser_idle(cdp)
+    return package_pane_state(cdp)
+
+def removed_package_round(first, second, package, button):
+    """One of --edit's removed-package rounds (slice WS-K45b; the review of WS-K45, 3): the second tab
+    defines `package`, the first opens Edit package… on it and types, the second removes it; the first
+    tab's pane keeps the text and compares theirs absent, then `button` (Keep mine, Take theirs or Merge)
+    decides. Answers the round's report."""
+    request_through_client(second, "code.definePackage", {"name": package, "requires": ["Kernel-Objects"], "comment": "A package the second tab defines."})
+    wait_until(first, has_item("packages", package), 10.0)
+    open_edit_package(first, package)
+    typed = f"Typed in {package} before its removal."
+    type_into_package_pane(first, EDIT_REQUIRES, typed)
+    request_through_client(second, "code.removePackage", {"name": package})
+    compared = wait_until(first, "document.querySelector('mt-browser').conflict?.kind === 'package'", 15.0)
+    browser_idle(first)
+    view = conflict_state(first)
+    conflict = view.get("conflict") or {}
+    kept = package_pane_state(first)
+    report = {"heading": view.get("heading"), "buttons": view.get("buttons"), "pane": kept["comment"],
+              "compared": bool(compared) and conflict.get("name") == package and conflict.get("theirs") is None
+                          and view.get("buttons") == ["Keep mine", "Take theirs", "Merge", "Close"]
+                          and kept["shown"] and kept["comment"] == typed}
+    click_element(first, compare_button(button))
+    browser_idle(first)
+    if button == "Merge":
+        state = package_pane_state(first)
+        report["merge_pane"] = {"mode": state["mode"], "comment": state["comment"], "buttons": state["buttons"]}
+        click_element(first, pane_button("packagepane", "Define"))
+        browser_idle(first, f"document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Defined package {package}')", 15.0)
+    record = request_through_client(first, "code.package", {"name": package})
+    status = first.evaluate("document.querySelector('mt-browser .mt-browser-status').textContent")
+    report["status"] = status
+    if button == "Take theirs":
+        report["ok"] = report["compared"] and record.get("error") == "notFound" and status.startswith("Took theirs")
+    elif button == "Merge":
+        report["ok"] = (report["compared"] and report["merge_pane"]["mode"] == "new" and report["merge_pane"]["comment"] == typed
+                        and (record.get("result") or {}).get("comment") == typed)
+    else:
+        report["ok"] = report["compared"] and (record.get("result") or {}).get("comment") == typed and status.startswith(f"Defined package {package}")
+    return report
+
+def edit_package_followups(first, second, package, suffix):
+    """--edit's Edit package… follow-ups (slice WS-K45b; the review of WS-K45, 3 to 5): a clean form
+    read again on the second tab's change; unsaved text kept for the tab and back at the next Edit
+    package…; a stale save of a removed package keeping the text, with Keep mine, Take theirs and
+    Merge, each in a round of its own. Answers the step's report, ok when every part held."""
+    out = {}
+    # 4: a clean form, the second tab redefines the comment: read again, the new comment shown
+    open_edit_package(first, package)
+    request_through_client(second, "code.definePackage", {"name": package, "redefine": True, "comment": "Changed by the second tab under a clean form."})
+    reloaded = wait_until(first, "document.querySelector('mt-browser .mt-browser-package-comment').value === 'Changed by the second tab under a clean form.'", 15.0)
+    state = package_pane_state(first)
+    out["clean_reload"] = {"comment": state["comment"], "status": state["status"],
+                           "ok": bool(reloaded) and not state["dirty"] and "reloaded" in state["status"]}
+    # 5: unsaved text typed, the package left for another, Edit package… again: the text is back
+    type_into_package_pane(first, f"{EDIT_REQUIRES} Kernel-Collections", "Unsaved, kept for the tab.")
+    select_in_browser(first, "packages", "Kernel-Objects")
+    browser_idle(first)
+    state = open_edit_package(first, package)
+    out["kept_text"] = {"comment": state["comment"], "requires": state["requires"], "status": state["status"],
+                        "ok": state["comment"] == "Unsaved, kept for the tab." and state["requires"] == f"{EDIT_REQUIRES} Kernel-Collections"
+                              and state["dirty"] and "are back" in state["status"]}
+    click_element(first, pane_button("packagepane", "Cancel"))
+    # 3: a removed package's stale save keeps the text — Keep mine, Take theirs, Merge
+    for button in ("Keep mine", "Take theirs", "Merge"):
+        out[button.lower().replace(" ", "_")] = removed_package_round(first, second, edit_removed_package_name(suffix, button.split()[0]), button)
+    if not first.evaluate("document.querySelector('mt-browser .mt-browser-packagepane').hidden"):
+        click_element(first, pane_button("packagepane", "Cancel"))
+    out["ok"] = all(part["ok"] for part in out.values())
+    return out
+
 def edit(page_url, shot_path):
     """--edit (ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2): the editing half from the browser —
     see the module documentation."""
@@ -3922,6 +4014,9 @@ def edit(page_url, shot_path):
         select_in_browser(second, "packages", package)
         # 1b. Edit package… (slice WS-K45): the record in the pane, saved, refused, compared
         result["edit_package"] = edit_package_steps(first, second, package, suffix)
+        # 1c. Edit package…'s follow-ups (slice WS-K45b): reloaded, kept, a removed package compared
+        result["edit_package_more"] = edit_package_followups(first, second, package, suffix)
+        select_in_browser(first, "packages", package)
 
         # 2. New class…: the template of the package; a value class header and its comment saved
         choose_menu(first, "classes", "New class…")
@@ -4156,7 +4251,7 @@ def edit(page_url, shot_path):
                                     "ok": state["status"].startswith(f"Removed package {package}")
                                           and all(item["value"] != package for item in state["packages"]) and bool(gone)}
         result["ok"] = bool(all(result[key]["ok"] for key in (
-            "package", "edit_package", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "other_tab",
+            "package", "edit_package", "edit_package_more", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "other_tab",
             "changed_elsewhere", "references", "writers", "remove_method", "derived", "classified", "classification_rendering",
             "new_version", "retired_view", "descriptors", "export_class", "export_package", "remove_class",
             "remove_package")))
@@ -4180,7 +4275,10 @@ def edit(page_url, shot_path):
                              ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserFollowed{suffix}3"}),
                              ("code.removeClass", {"name": f"BrowserVersioned{suffix}"}),
                              ("code.removeMethod", {"class": klass, "side": "instance", "selector": f"browserAfterGap{suffix}"}),
-                             ("code.removeClass", {"name": klass}), ("code.removePackage", {"name": package})):
+                             ("code.removeClass", {"name": klass}), ("code.removePackage", {"name": package}),
+                             ("code.removePackage", {"name": edit_removed_package_name(suffix, "Keep")}),
+                             ("code.removePackage", {"name": edit_removed_package_name(suffix, "Take")}),
+                             ("code.removePackage", {"name": edit_removed_package_name(suffix, "Merge")})):
                 request_through_client(first, op, args)
         except Exception:
             pass
