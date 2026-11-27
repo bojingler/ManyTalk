@@ -1,7 +1,9 @@
 "I am the class context of a Behavior for the compiler (ADR-021 B.1), the mirror of
 mt_compiler::scope's ClassContext and GlobalScope as mt_boot::live::class_context builds them
 from an image: the instance variables of the receiver in layout order — the whole superclass
-chain, root first (Behavior >> allInstanceVariableNames), prefixed for a class-like receiver (a
+chain, root first (Behavior >> allInstanceVariableNames, read since slice WS-K44 without a
+message to the class: Behavior withAllSuperclassesOf:, instanceVariableNamesOf:,
+classVariableNamesOf:, classSideDeclarationsOf:), prefixed for a class-like receiver (a
 metaclass, or a class whose chain holds Behavior, Class or Metaclass) with the sixteen runtime
 slots of a class object (classObjectSlotNames, mt_boot::CLASS_OBJECT_SLOT_NAMES: names no source
 can spell, which give the declared variables their indices) —, the class variables visible to a
@@ -150,23 +152,23 @@ ScopeAnalyser >> setBehavior: aBehavior [
 	isMeta := Behavior isMeta: aBehavior.
 	instanceSide := Behavior instanceSideOf: aBehavior.
 	className := (Behavior nameOf: instanceSide) asSymbol.
-	chain := aBehavior withAllSuperclasses.
+	chain := Behavior withAllSuperclassesOf: aBehavior.
 	names := OrderedCollection new.
 	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: (Behavior nameOf: each) asSymbol ] ])
 		ifTrue: [ names addAll: self class classObjectSlotNames ].
-	chain reverseDo: [ :each | names addAll: (each instanceVariableNames collect: [ :name | name asSymbol ]) ].
+	chain reverseDo: [ :each | names addAll: ((Behavior instanceVariableNamesOf: each) collect: [ :name | name asSymbol ]) ].
 	instanceVariables := names asArray.
 	classVariables := OrderedCollection new.
 	forms := OrderedCollection new.
 	slotForms := Dictionary new.
-	instanceSide withAllSuperclasses do: [ :each |
+	(Behavior withAllSuperclassesOf: instanceSide) do: [ :each |
 		| declarations |
-		declarations := each classSideDeclarations.
-		each classVariableNames do: [ :name |
+		declarations := Behavior classSideDeclarationsOf: each.
+		(Behavior classVariableNamesOf: each) do: [ :name |
 			classVariables add: (BindingReference classVariable: name asSymbol of: (Behavior nameOf: each) asSymbol).
 			forms add: (self class formOf: name asSymbol in: declarations) ].
 		isMeta ifTrue: [
-			(Behavior classOf: each) instanceVariableNames do: [ :name |
+			(Behavior instanceVariableNamesOf: (Behavior classOf: each)) do: [ :name |
 				| form |
 				form := self class formOf: name asSymbol in: declarations.
 				(self class facilityForms includes: form) ifTrue: [ slotForms at: name asSymbol put: form ] ] ] ].
@@ -183,11 +185,11 @@ ScopeAnalyser >> setDefinition: aDefinition superclass: aSuperclass meta: aBoole
 	behavior := nil.
 	isMeta := aBoolean.
 	className := aDefinition name asSymbol.
-	chain := aBoolean ifTrue: [ (Behavior classOf: aSuperclass) withAllSuperclasses ] ifFalse: [ aSuperclass withAllSuperclasses ].
+	chain := Behavior withAllSuperclassesOf: (aBoolean ifTrue: [ Behavior classOf: aSuperclass ] ifFalse: [ aSuperclass ]).
 	names := OrderedCollection new.
 	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: (Behavior nameOf: each) asSymbol ] ])
 		ifTrue: [ names addAll: self class classObjectSlotNames ].
-	chain reverseDo: [ :each | names addAll: (each instanceVariableNames collect: [ :name | name asSymbol ]) ].
+	chain reverseDo: [ :each | names addAll: ((Behavior instanceVariableNamesOf: each) collect: [ :name | name asSymbol ]) ].
 	names addAll: (isMeta ifTrue: [ aDefinition classInstanceVariableNames ] ifFalse: [ aDefinition slotNames ]).
 	instanceVariables := names asArray.
 	ownForms := aDefinition classSideForms.
@@ -200,14 +202,14 @@ ScopeAnalyser >> setDefinition: aDefinition superclass: aSuperclass meta: aBoole
 	isMeta ifTrue: [
 		aDefinition classInstanceVariables do: [ :each |
 			(self class facilityForms includes: each form) ifTrue: [ slotForms at: each name asSymbol put: each form ] ] ].
-	aSuperclass withAllSuperclasses do: [ :each |
+	(Behavior withAllSuperclassesOf: aSuperclass) do: [ :each |
 		| declarations |
-		declarations := each classSideDeclarations.
-		each classVariableNames do: [ :name |
+		declarations := Behavior classSideDeclarationsOf: each.
+		(Behavior classVariableNamesOf: each) do: [ :name |
 			classVariables add: (BindingReference classVariable: name asSymbol of: (Behavior nameOf: each) asSymbol).
 			forms add: (self class formOf: name asSymbol in: declarations) ].
 		isMeta ifTrue: [
-			(Behavior classOf: each) instanceVariableNames do: [ :name |
+			(Behavior instanceVariableNamesOf: (Behavior classOf: each)) do: [ :name |
 				| form |
 				form := self class formOf: name asSymbol in: declarations.
 				(self class facilityForms includes: form) ifTrue: [ slotForms at: name asSymbol put: form ] ] ] ].
@@ -215,7 +217,7 @@ ScopeAnalyser >> setDefinition: aDefinition superclass: aSuperclass meta: aBoole
 	classVariableForms := forms asArray.
 	declaredReceiverKind := isMeta
 		ifTrue: [ #shareable ]
-		ifFalse: [ self class receiverKindOfChain: aSuperclass withAllSuperclasses ]
+		ifFalse: [ self class receiverKindOfChain: (Behavior withAllSuperclassesOf: aSuperclass) ]
 ]
 
 { #category : #initialization }
@@ -391,9 +393,9 @@ ScopeAnalyser >> receiverKind [
 	"What self is in a method of the behavior (ReceiverKind::of_chain): #shareable for a class
 	side, below ValueObject, Behavior or RemoteStandIn; #owned below IdentityObject or
 	RemoteObject; #unknown for a root."
-	behavior isNil ifTrue: [ ^ declaredReceiverKind ].
+	behavior == nil ifTrue: [ ^ declaredReceiverKind ].
 	isMeta ifTrue: [ ^ #shareable ].
-	^ self class receiverKindOfChain: behavior withAllSuperclasses
+	^ self class receiverKindOfChain: (Behavior withAllSuperclassesOf: behavior)
 ]
 
 { #category : #accessing }
@@ -416,7 +418,7 @@ ScopeAnalyser class >> receiverKindOfChain: classes [
 { #category : #accessing }
 ScopeAnalyser >> temporariesPolicy [
 	"The #temporaries policy of the behavior's package; #immutable for a synthetic context."
-	behavior isNil ifTrue: [ ^ #immutable ].
+	behavior == nil ifTrue: [ ^ #immutable ].
 	^ self class temporariesPolicyOf: behavior
 ]
 

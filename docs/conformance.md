@@ -158,7 +158,7 @@ the documentation; `docs/programming-model/` holds the narrative form.
   "version": 1,
   "run": {
     "tool": "manytalk test --coverage",
-    "manytalk": "0.5.0",
+    "manytalk": "0.6.0",
     "image": "build/kernel.mtimage",
     "mode": "reference",
     "seed": 1,
@@ -3323,12 +3323,12 @@ skipped, in 310 s —, 3 493 outcomes and 65 traces the oracle's, 800 workload r
 (ADR-028's notes of slice WS-D9.3, with the estimates for 1000 seeds and the administrator's Windows
 machine).
 
-## The staged-conformance statement of ManyTalk 0.5
+## The staged-conformance statement of ManyTalk 0.6
 
 ADR-021 A.2 as ADR-022 A.3 and ADR-028 A.4 change it (§21.1, §21.4, §21.6, §34.1, §34.2; slices
-WS-D7.1, WS-D8.1, WS-D8.2, WS-H2.2, WS-D9.1, WS-H5.2, WS-H6.1 and WS-RCH). ManyTalk 0.5 is a
-conforming implementation of the reference language; every execution without `--level0` is a
-reference execution, as 0.1's to 0.4's were. With `--level0` (`--level0=restricted`) it runs
+WS-D7.1, WS-D8.1, WS-D8.2, WS-H2.2, WS-D9.1, WS-H5.2, WS-H6.1, WS-RCH and WS-FCH). ManyTalk 0.6
+is a conforming implementation of the reference language; every execution without `--level0` is a
+reference execution, as 0.1's to 0.5's were. With `--level0` (`--level0=restricted`) it runs
 **restricted Level 0** (stage 7): speculative pure prefetch with deferred references, off by
 default, under which the committed projection of an execution refines the reference language
 (§21.4), checked by the differential oracle over seeds (ADR-022 F) and by the stage-7 rows. With
@@ -3346,7 +3346,7 @@ perform — members of a closed-child family running ahead of their turn as cand
 speculation window (ADR-020 J) — is §16.7's and §20's, inside transactions, and is not Level 0
 (§21–26). Diagnostics (`RuntimeDiagnostics`, the `diag.*` operations) are implementation
 observations outside the lifecycle APIs (§21.6, §31), and an application that depends on them is
-outside the whole-execution guarantee, which 0.5 states; `RuntimeDiagnostics levelZero`,
+outside the whole-execution guarantee, which 0.6 states; `RuntimeDiagnostics levelZero`,
 `levelZeroMode` and `withoutLevelZeroDo:` are diagnostics like the others: an application that
 reads them, or turns candidacy off with the third, is outside the whole-execution refinement
 guarantee (§21.6). So are the chain's counts in the same record and `resetLevelZeroPredictor`
@@ -3385,7 +3385,7 @@ release gate's step 1c, ADR-028 N.4); the oracle stays the reference executor wi
 (§34.2), `--reference --level0=broad` its deterministic form, and the committed projection is also
 checked on a trace recorder's log (K.2).
 
-The statement lists every facility 0.5 leaves out, how it is **rejected before effect**, and the
+The statement lists every facility 0.6 leaves out, how it is **rejected before effect**, and the
 test that proves the rejection: `corpus/Conformance-Statement`, the class `StagedConformanceTest`,
 every test under both executors, without the flag, with `--level0` (slice WS-D8.1) and with
 `--level0=broad` (slice WS-D9.1), and in the stage-6 gate's soak (`Conformance-` selects the
@@ -3398,7 +3398,7 @@ reference language is §34.2's reference core, Level 0 disabled from the first s
 `--stage N` gate from 1 on, the stage-6 gate among them, requires them; the rows name their cargo
 tests in their notes.
 
-| Left out of 0.5 | Specification | Rejected before effect | Test | Expected in |
+| Left out of 0.6 | Specification | Rejected before effect | Test | Expected in |
 |---|---|---|---|---|
 | Level 0 without the flag: restricted Level 0 (stage 7, deferred references) and broader Level 0 (stage 8 — segments, conditional views, the irrevocable prefix, fallback) | §21–26, §16.7.14 | off by default; one entry point, the session flag, in two forms; no class, no application primitive (ADR-022 A.3, slice WS-D8.1; ADR-028 A.2, A.4, slice WS-D9.1). The flag is `--level0` (`--level0=restricted`; A.1), accepted by `run`, `test`, `serve` and `verify`, under which the session runs restricted Level 0 (slices WS-L1.1 to WS-L1.4), and `--level0=broad`, accepted by the same commands, under which it runs broader Level 0 (ADR-028; slice M9.0 the value, slice WS-L2.1 the chain), while any other value of it (`--level0=wide`, `--level0=Broad`, `--level0=`), `--level-0` and `build --level0` in either form are usage errors (exit status 2); none of Level 0's classes is a global, a deferred reference never being an object and a segment an execution strategy; its only primitives are diagnostics, `RuntimeDiagnostics levelZeroMode`, `levelZero` and `withoutLevelZeroDo:` (slice WS-L1.2), the session's mode and counts — since slice M9.0 with the chain's fourteen (ADR-028 R.1) — and a block's extent without candidacy, and `level0ResetPredictor`, the predictor's reset (slice M9.0's placeholder, built with its façade `resetLevelZeroPredictor` by WS-L2.3); `StagedConformance current levelZero` answers `#disabled` without the flag, `#restricted` with `--level0` and `#broad` with `--level0=broad`; without the flag every count is 0 (F.6), and under restricted Level 0 every count of the chain is 0 (ADR-028 C.6); the stage-7 rows are restricted Level 0's, the stage-8 rows broader Level 0's, both passing behind the flag (listed below) | `R-21.1-01` ("Level 0 off by default, behind `--level0`", naming both forms): `StagedConformanceTest` (the record and its `printOn:` against the session's mode, the namespace's readers and the predictor's reset, no class and no primitive of Level 0 in the classes an application reaches, the counts without the flag and the chain's under restricted) and `statement.rs` (the flag's two forms and refusals, `run`, `test`, `serve` and `verify` under each form and both executors, the help naming `--level0=broad`, the record's version against `manytalk --version`, every primitive of Level 0 a diagnostic) | M8 (stage 7, behind `--level0`), M9 (stage 8, behind `--level0=broad`) |
 | Replay (§32) | §32.1–32.7, F-34.3-199 | no manifest, no recording: `manytalk run --replay` and `--record` are usage errors (exit status 2); no replay class or selector exists; `StagedConformance current replay` answers `#absent` | `R-21.1-02`: `StagedConformanceTest` and `statement.rs` | M10 |
@@ -3407,7 +3407,7 @@ tests in their notes.
 | Describers (ADR-016 §4) | §19.11, ADR-016 §4 | a class may declare the header key `#exportDescriber`, which the Tonel reader and `ClassDefinitionReader` keep as data since slices WS-B7.1 and WS-B6.1 (ADR-016's amendment) and nothing runs; a field declared `#described` is exported through its class's projection and a describer method is never sent; `StagedConformance current describers` answers `#notRun`. As A.2 says, the key is read and kept as data; the test's header leg — a class declaring the key, its describer never sent — is still to be added (WS-D7) | `R-21.1-05`: a `#described` field crosses a future's boundary as its class's projection, the would-be describer — counting its runs in a shared probe cell — never sent | when projections prove insufficient (ADR-016 §4) |
 | Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle (`persist_actors`) or a shared region is live; no run-time save protocol exists (`Smalltalk` understands no snapshot or save selector, no image writer is a global); `StagedConformance current persistedImages` answers `#quiescentOnly` | `R-21.1-06`: `StagedConformanceTest` (no save protocol) and `cli.rs`'s `a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image` (the refusal, cited as the row's test) | M10 |
 | Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; no parcel class or loader exists, and `PackageManager` (WS-C8.1) loads no parcel; `StagedConformance current parcels` answers `#absent` | `R-21.1-07`: `StagedConformanceTest` and `cli.rs`'s `usage_and_unimplemented_commands` | M10 |
-| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.5 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection or of an evaluation (D.5; since slice WS-E9.0 `server.cancelEvaluation`, the administrator's decision D42), which grant no context inspection or mutation (§28.2): `inspect.*`, `server.cancelConnection` and `server.cancelEvaluation` reach no other process's context — since WS-E8.3 `inspect.*` reads under the session's own authority (since WS-E9.0 in its evaluator actor's turns), where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents, since WS-E9.2 `inspect.elements`' pages too (cut from 0.1, `unavailable` until then) —; since WS-E8.4 `server.cancelConnection` is a control of the listener over the connection tasks' cancellation capabilities — a session without a listener answers `unavailable`, and the listener's table answers `#notFound` for a pid it does not hold, reading nothing of that process —, and `server.cancelEvaluation` cancels an evaluation through the session that started it, reading nothing of it; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3 and `inspect.elements`' since E9.2, `server.cancelConnection`'s since E8.4) | M10 |
+| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.6 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection or of an evaluation (D.5; since slice WS-E9.0 `server.cancelEvaluation`, the administrator's decision D42), which grant no context inspection or mutation (§28.2): `inspect.*`, `server.cancelConnection` and `server.cancelEvaluation` reach no other process's context — since WS-E8.3 `inspect.*` reads under the session's own authority (since WS-E9.0 in its evaluator actor's turns), where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents, since WS-E9.2 `inspect.elements`' pages too (cut from 0.1, `unavailable` until then) —; since WS-E8.4 `server.cancelConnection` is a control of the listener over the connection tasks' cancellation capabilities — a session without a listener answers `unavailable`, and the listener's table answers `#notFound` for a pid it does not hold, reading nothing of that process —, and `server.cancelEvaluation` cancels an evaluation through the session that started it, reading nothing of it; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3 and `inspect.elements`' since E9.2, `server.cancelConnection`'s since E8.4) | M10 |
 | Linux and every platform but macOS on Apple Silicon and Windows on x86_64 (ARM64 Windows builds from source and is not tested); remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008, ADR-024 | `mt-net` refuses every address but loopback unconditionally; the release archives are arm64 macOS's and, since 0.2 (ADR-024; the administrator's decision D52), x86_64 Windows's, one image format on both; `StagedConformance current platforms` answers `#(#'macos-arm64' #'windows-x86_64')` | the existing `mt-net` tests, `SECURITY.md` | M10 (Linux); when remote development is requested (ADR-008) |
 
 Four things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
@@ -3423,7 +3423,7 @@ run time with `BoundaryViolation` (ADR-011 E.3). (4) **Weak references** (§28.4
 of the reference language and no facility left out (its E.4): `WeakArray`, `WeakIdentitySet`,
 `Ephemeron` and `WeakIdentityKeyDictionary` hold identity objects without keeping them alive, a
 collection clearing an entry nothing else reaches (slices WS-W2.1 and WS-W2.2), and a weak position
-refuses a value at the store (the administrator's decision D47); in 0.5 their structures hold
+refuses a value at the store (the administrator's decision D47); in 0.6 their structures hold
 strongly in region 0 and shared storage, in lent regions and while their owner is inside a
 transaction attempt; and ManyTalk has no finalization and no instance enumeration, which §28.4 names
 beside them. Their rows are `R-28.4-01` to `R-28.4-04`, hand-selected at stage 1 as the statement's
@@ -3540,9 +3540,11 @@ WS-H5.3 step 8 expected 0.3.0 (ADR-028 P.1, D76); for the collector's release, 0
 added ADR-032 G.4's step 1d (the collector's correctness checks at the machine's counts, "The
 collector's checks" below) and step 0's oracle build, and step 8 expected 0.4.0 (ADR-032 H, the
 administrator's decision D94, question 11); since slice WS-RC1 step 1d also runs the sliding
-compaction's checks under `--gc-compact always` (ADR-034 E.4), and for the sliding compaction's
-release slice WS-RCH set step 8 to 0.5.0 (ADR-034 F.3, the administrator's word of 2026-11-20) —
-thirteen steps:
+compaction's checks under `--gc-compact always` (ADR-034 E.4), for the sliding compaction's
+release slice WS-RCH set step 8 to 0.5.0 (ADR-034 F.3, the administrator's word of 2026-11-20),
+since slice WS-FC4 step 0 builds the verifying binary and step 1d runs the frozen code region's
+checks (ADR-033 G.8), and for stage C's release slice WS-FCH set step 8 to 0.6.0 (ADR-033 H.3, the
+administrator's decisions D136 and D148) — thirteen steps:
 
 ```sh
 scripts/release-gate.sh --seeds 1000                       # the gate, a milestone's exit (the default count)
@@ -3663,14 +3665,14 @@ slice N2.1").
 | 1 | `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build` | every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check ("The stage-6 gate"); it writes the matrix only in a run over at least 1000 seeds, the gate's count, and runs with `--dry-run` below that | 3600 + 12·N s |
 | 1b | `scripts/stage7-gate.sh --seeds N --out DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6` | restricted Level 0 (ADR-022 K.4, slice WS-D8.2): the suite and the stage-6 soak's selection under `--level0` on both executors, the two stage-7 rows, the differential check against step 1's runs without the flag, the exit tests and the model check of the slot protocol ("The stage-7 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-022 G.5 remove the flag, the step goes with it (A.4) | 3600 + 18·N s |
 | 1c | `scripts/stage8-gate.sh --seeds N --out DIR/stage8 --no-build --skip-stage7 --stage7-out DIR/stage7 --stage6-out DIR/stage6` | broader Level 0 (ADR-028 N.4, slice WS-D9.3): the suite and the stage-6 soak's selection under `--level0=broad` on both executors, the eight stage-8 rows, the differential check against step 1's runs without the flag, the recorder's trace check, the exit tests and the model check of the chain's protocol, every row of stages 1 to 8 over the files of steps 1 to 1c ("The stage-8 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-028 L.5 remove `broad`, the step goes with it (A.5) | 3600 + 18·N s |
-| 1d | `python3 tools/gc_checks.py heap-tests`, `manytalk test --gc-threads K` under both executors per count K, the same under `MANYTALK_GC_STRESS=2000`, `tools/gc_checks.py aligned` over the suite and the fixpoint, `tools/gc_checks.py determinism` under the heap rule and `--heap-fixed 16M`, and the oversubscription soak, at the machine's counts (`tools/gc_checks.py counts`); since slice WS-RC1 the compaction's, since slice WS-FC4 the comparisons and determinism tests at `--gc-frozen-code on` and `off` and the verifying binary's four runs | the collector's correctness checks (ADR-032 G.4, slice WS-H6.2) that steps 1 to 1c and 7 do not run: `cargo test -p mt-heap` at every count, the image suite under both executors at every count, GC stress at the cores less one, the aligned comparison against the oracle, C.3's determinism test, and an oversubscription soak with more copy threads than the machine has logical processors ("The collector's checks" below) | 1800 s the heap's tests, the comparisons and each determinism test, 900 s each suite, 1200 s each stress, 1800 + 12·min(N, 100) s the soak |
+| 1d | `python3 tools/gc_checks.py heap-tests`, `manytalk test --gc-threads K` under both executors per count K, the same under `MANYTALK_GC_STRESS=2000`, `tools/gc_checks.py aligned` over the suite and the fixpoint, `tools/gc_checks.py determinism` under the heap rule and a fixed heap 3 MiB above the image (`--heap-fixed`, the image's bytes rounded up to a MiB and 3 MiB: 20M for 0.6.0's kernel image; 16M until slice WS-FC2b), and the oversubscription soak, at the machine's counts (`tools/gc_checks.py counts`); since slice WS-RC1 the compaction's, since slice WS-FC4 the comparisons and determinism tests at `--gc-frozen-code on` and `off` and the verifying binary's four runs | the collector's correctness checks (ADR-032 G.4, slice WS-H6.2) that steps 1 to 1c and 7 do not run: `cargo test -p mt-heap` at every count, the image suite under both executors at every count, GC stress at the cores less one, the aligned comparison against the oracle, C.3's determinism test, and an oversubscription soak with more copy threads than the machine has logical processors ("The collector's checks" below) | 1800 s the heap's tests, the comparisons and each determinism test, 900 s each suite, 1200 s each stress, 1800 + 12·min(N, 100) s the soak |
 | 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s | 1800 s |
 | 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, each again with `--level0` (`statement-level0.json`, `statement-parallel-level0.json`) and with `--level0=broad` (`statement-broad.json`, `statement-parallel-broad.json`), then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors without the flag and with either form (ADR-022 A.3, K.4; ADR-028 N.4) and the statement's rows against the matrix (above) | 600 s each |
 | 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect --reload --busy --cancel-evaluation --takeover --cancel --workers --menus` | the browser checks (ADR-021 D.9), every leg of `tools/browser_check.py` — since WS-D8.2 with the durable sessions' four legs of slice WS-E9.0 (D42), since WS-E9.2 its `--cancel` (D37, question 6, cut for 0.1) and `--workers` (D43), and since WS-E10.1 `--menus` (the browser's pane menus) —, each against a throw-away server of its own, below; `--no-browser` skips the step | 600 s and 600 s per leg |
 | 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the administrator's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d) | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `cli_doc_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
-| 8 | the release's version, `0.5.0` (ADR-034 F.3, the administrator's word of 2026-11-20; `0.4.0` before it, ADR-032 H as the administrator's decision D94, question 11, chose it, `0.3.0`, ADR-028 P.1 as D74, item 9, and D76 chose it, `0.2.2`, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.5.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.5.0 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.5.0]` heading — failing until the round sets the version and cuts the section (slice WS-RCH; ADR-021 G.6; ADR-034 F.3), as J.1 intends | 60 s |
+| 8 | the release's version, `0.6.0` (ADR-033 H.3, the administrator's decisions D136 and D148; `0.5.0` before it, ADR-034 F.3 as the administrator's word of 2026-11-20 chose it, `0.4.0`, ADR-032 H as the administrator's decision D94, question 11, chose it, `0.3.0`, ADR-028 P.1 as D74, item 9, and D76 chose it, `0.2.2`, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.6.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.6.0 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.6.0]` heading — failing until the round sets the version and cuts the section (slice WS-FCH; ADR-021 G.6; ADR-033 H.3), as J.1 intends | 60 s |
 | 9 | `scripts/package.sh --out DIR/package --no-build` | the archive of step 0's binary (ADR-021 G.1, WS-H1.1) with its SHA-256, and its smoke test inside the script: unpacked, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus kernel.mtimage`; the summary names the archive's size and digest | 1800 s |
 
 **The browser step and the session token** (step 4, `tools/browser_legs.py`). Every leg gets a
@@ -3750,6 +3752,12 @@ the oracle at that test's first collection in both forms, while the oracle repea
 0.5.0's release gate also the class `McpEndpointTest` (slice WS-MC1a), whose helpers serve the
 endpoint slice by slice, parking a millisecond after an idle slice and looping on the monotonic
 clock: with it the oracle's two runs parted at collection 991 of 1 172 on the release machine.
+Since slice WS-FC2b also the class `McpHttpTest`, whose allocations depend on wall time: 0.6.0's
+gate on the administrator's Windows machine parted at 127 copy threads from collection 1159;
+`testALegacyCancelEndsItsExchangeWithoutAWord` polls `serveSlice` with a 10 ms sleep (proved),
+and `testALegacySessionAnswersTheEndpointsElicitationByAPost` is placed there by the collection
+counts (not proved); without the class every run agreed over every collection on the release
+machine (the oracle, 1 and 15 threads, the region on and off).
 `manytalk test` selects by substring and excludes nothing, so the tool selects every other test
 class of the corpus by `--filter Package.Class>>`, and the other tests of a class with an excluded
 one by name;
@@ -3767,7 +3775,13 @@ and under the count-up, half the logical processors' processes at once. Every se
 itself at one thread, and give at the cores less one and under the count-up the same collections
 (cause, carved, copied, weak, ephemerons, Symbols) and the same results, checkpoint traces included.
 It runs under the heap rule with `MANYTALK_GC_STRESS=1000` (at the default ceiling no collection
-falls in those runs, slice WS-R1P.3) and under `--heap-fixed 16M`.
+falls in those runs, slice WS-R1P.3) and under a fixed heap of the image's bytes rounded up to a
+MiB and 3 MiB above (`--heap-fixed 20M` for 0.6.0's kernel image of 17 509 344 bytes; slice
+WS-FC2b): 3 to 4 MiB above the image, small enough that every run collects once or twice a seed —
+twice at 20M on 0.6.0's image, as 16M did on 0.5.0's — where a constant fell behind the corpus
+(16M is below 0.6.0's image) or, larger, let no collection fall (24M, 32M), which
+`tools/gc_checks.py` refuses as an empty comparison. Where the image cannot be read the gate falls
+back, silently, to a 17 MiB image's size, 20M, which a dry run, building nothing, always lists.
 
 **The sliding compaction's checks** (ADR-034 E.4; slice WS-RC1): step 1d runs the parts above once
 more with every collection compacting (`--gc-compact always`) — `gc-stress-reference-compact` and
@@ -3928,9 +3942,11 @@ quickstart on a clean machine, the README being the test's input:
    `bash -c` in the clone — on Windows through PowerShell,
    `powershell.exe -NoProfile -NonInteractive` with the line as an encoded command, its status the
    native command's (ADR-024 C.2 item 4; slice WS-N1.2) —, in a process group of its own under its
-   limit — 600 s for the build, 60 s for every other line —, stopped whole when the limit passes,
-   and its exit status must be 0. 5. Only the serve line's interaction is replaced: it starts with
-   `--port 0` (replacing a port the line names) and a pipe as standard input; its `serving` line
+   limit — 600 s for the build, 300 s for each `manytalk test` line (since WS-K44b, after 0.6.0's
+   Windows gate: the suite takes some 140 s there), 60 s for every other line —, stopped whole
+   when the limit passes, and its exit status must be 0. 5. Only the serve line's interaction is
+   replaced: it starts with `--port 0` (replacing a port the line names) and a pipe as standard
+   input; its `serving` line
    gives the port and the token; one `code.source` round trip (`Integer >> +` answers its source)
    and one `eval.evaluate` (`3 + 4` answers `7`) go over a WebSocket on `/ws` with the token — a
    client of the standard library, as `serve.rs`'s are of Rust's —; then `stop` is written to the
@@ -3962,7 +3978,7 @@ either form; that step 1d follows step 1c with every part at the machine's count
 `tools/gc_checks.py counts` reads them, its oracle built in step 0, the stage gates' test threads
 reaching its `cargo test`, its selections the stage-6 gate's verbatim and its soak's seeds N up to
 100 (slice WS-H6.2; `tools/tests/test_gc_checks.py` checks the tool); that step 8's shell, run
-against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.5.0`
+against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.6.0`
 everywhere and fails on each of the three wrong;
 that the browser flags follow D37 with WS-E9.0's four legs and a flag `browser_check.py` does not
 offer is listed as not built yet; that no stub or guard is left; that the statement's filter selects
@@ -4054,6 +4070,34 @@ step 1b had just recorded `passing` (36c8d8e2); on the administrator's machine s
 endpoint records left `Abandoned` for good at 63 workers (slice WS-K11). No log held a session
 token. The tables are in ADR-022's "Verification at M8's close" and ADR-024's "Verification on the
 administrator's machine".
+
+**At 0.6.0's cut** (slice WS-FCH, 2026-11-26; the tree proposed for the tag, ws-fxd d3c22e8e).
+`scripts/release-gate.sh --seeds 1000`, without `--with-benches` since 0.6.0's §34.4 baseline is
+measured after the gate (slice WS-P12.1), passed every step on the release machine but step 5's
+"re-measure" in 2 h 27 min: the stage-6 gate (runs 6 095 s; the soak's 1 053 tests over 1000
+parallel seeds on 15 workers; 300 of the 311 rows passing, none failing), the stage-7 gate (6 090 s;
+the differential check of 3 760 test outcomes, 65 traces and 400 workload runs, none disagreeing
+with the oracle) and the stage-8 gate (6 188 s; 3 768 test outcomes, the trace check over 381 690
+events), side by side; all 47 parts of step 1d, the frozen code region's among them (ADR-033 G.8:
+every comparison with the oracle and every determinism test with the region formed and at `off`,
+the verifying binary's four runs); the fixpoint (9 107 methods, 10 255 blocks, 0 differences), the
+statement in its six legs and the matrix, the 16 browser legs, the quickstart on a fresh clone
+(227 s), `scripts/check.sh` (2 207 s), the version and the archive (13 236 016 bytes). The first
+gate, on e4f05b34 on the administrator's Windows machine (at 63 workers and 47 test threads, 2 h 59
+min, its times data), had failed beside step 5 on five findings, each fixed since on the release
+machine and none machine-specific but the last: the quickstart's test lines over 60 s (slice
+WS-K44b: cheaper table tests, 300 s), the aligned comparisons of the suite parting at one count
+(`Mcp-Server.McpHttpTest`'s wall-time allocations, left out by slice WS-FC2b), the fixed-heap
+determinism legs refused at the load (the 17 MiB image above 16M; WS-FC2b sizes the heap from the
+image, 20M), one test of the three stage soaks spending its budget
+(`SystemChangeNotifierTest>>testRecordsNameTheirPackageAndTheirWriter`, a registry another test
+grew by one name a seed; 2c287938) and on Windows alone `tools/plugin_check.py`'s scratch check
+(the files' order; d3c22e8e). On that machine the fix tree ws-fx (2da7fc54) passed steps 0, 8, 6,
+the four fixed-heap legs, the three aligned comparisons and 9, and ws-fxd passed the plugin's check
+and its tests, 8 and 9; the stage soaks were not run again there. The archives of d3c22e8e:
+`manytalk-0.6.0-macos-arm64.tar.gz` (SHA-256 `77846d6f…2156446`) and
+`manytalk-0.6.0-windows-x86_64.zip` (13 828 964 bytes, SHA-256 `6d7bc629…f42f18`). No log held a
+session token. The details are in ADR-033's "Implementation notes of slice WS-FCH".
 
 ## Adding a requirement test
 

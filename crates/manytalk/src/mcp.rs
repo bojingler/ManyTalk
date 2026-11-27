@@ -193,8 +193,9 @@ pub struct McpArgs {
     pub trace_file: Option<PathBuf>,
     /// `--mcp-tools all|read` (D.5): the endpoint's profile.
     pub tools: ToolProfile,
-    /// `--watch on|off`, `--approval call|task` (ADR-035 K.4 items 5 and 6; slice WS-MV3) and
-    /// `--approve-in any|browser` (the administrator's decision D142; slice WS-MV3b).
+    /// `--watch on|off`, `--approval call|task` (ADR-035 K.4 items 5 and 6; slice WS-MV3),
+    /// `--approve-in any|browser` (the administrator's decision D142; slice WS-MV3b) and
+    /// `--writer NAME` (the administrator's decision D146; slice WS-MV8).
     pub notices: NoticeOptions,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
@@ -202,8 +203,9 @@ pub struct McpArgs {
 
 /// How the endpoint tells a workspace of other writers' changes and asks the user (ADR-035 K.4;
 /// the administrator's decision D140; slice WS-MV3), handed to the image as words of
-/// `image_info`'s host pairs (`watch`, `approval`, since slice WS-MV3b `approveIn`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `image_info`'s host pairs (`watch`, `approval`, since slice WS-MV3b `approveIn`, since slice
+/// WS-MV8 `writer`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NoticeOptions {
     /// `--watch on|off` (K.4 item 5): whether `watch_changes` answers with an MCP task, where the
     /// request carries the tasks extension; off by default, the plugin's `watch` option.
@@ -216,7 +218,26 @@ pub struct NoticeOptions {
     /// slice WS-MV3b): whether the browser page's answer is the only yes — `browser`, which needs
     /// a page on the image (`mcp --web-port`, `serve --mcp`) — or the dialog's counts too, `any`.
     pub approve_in_browser: bool,
+    /// `--writer NAME` (K.4 item 6 as amended; the administrator's decision D146; slice WS-MV8):
+    /// the one writer every workspace a Claude Code session opens is — `Claude Code NAME` in the
+    /// conflict check, whichever session passed its `client` —, so that the user's later sessions
+    /// replace their earlier sessions' code unasked and D145's grant is the name's; `None` — the
+    /// default, the word [`PER_SESSION`] or an empty value — keeps D144's writer per session. The
+    /// plugin's `writer` option, `ClaudeMCP` by default ([`DEFAULT_WRITER`]).
+    pub writer: Option<String>,
 }
+
+/// The plugin's default writer name (the administrator's decision D146: "an overridable setting
+/// with a default name "e.g. just ClaudeMCP""; slice WS-MV8).
+pub const DEFAULT_WRITER: &str = "ClaudeMCP";
+
+/// The longest writer name `--writer` takes, in bytes (slice WS-MV8).
+pub const WRITER_LIMIT: usize = 64;
+
+/// The word `--writer` takes for a writer per Claude Code session (D144) instead of a name (the
+/// review of slice WS-MV8, m1): Claude Code may resolve a plugin option the user cleared to its
+/// default, so the plugin's settings need a word to say it; never a name.
+pub const PER_SESSION: &str = "session";
 
 impl NoticeOptions {
     /// `--watch`'s value: `on` or `off` (also `true`/`false`, as a plugin option may hand it); a
@@ -250,9 +271,38 @@ impl NoticeOptions {
         }
     }
 
-    /// The host pairs the endpoint reads (`McpEndpoint >> host:`).
-    pub fn host_pairs(self) -> [(&'static str, String); 3] {
-        [
+    /// `--writer`'s value (the administrator's decision D146; slice WS-MV8): the name, visible
+    /// ASCII — letters, digits and punctuation, no space —, at most [`WRITER_LIMIT`] bytes, and not
+    /// in a Claude Code session id's shape (a UUID, which would name that session's writer); the
+    /// word [`PER_SESSION`] and an empty value are `None`, D144's writer per session (the review's
+    /// m1: Claude Code may hand a cleared option's default, so the word says it); a placeholder
+    /// Claude Code left unexpanded (`${user_config.writer}`, a plugin installed before the option)
+    /// is the plugin's default, [`DEFAULT_WRITER`], as `--browser`'s placeholder is off. Anything
+    /// else is refused, so that the server does not start under a name the user did not mean.
+    pub fn parse_writer(text: &str) -> Result<Option<String>, String> {
+        if text.is_empty() || text == PER_SESSION {
+            return Ok(None);
+        }
+        if text.starts_with("${") {
+            return Ok(Some(DEFAULT_WRITER.to_string()));
+        }
+        if text.len() > WRITER_LIMIT || !text.bytes().all(|b| (33..=126).contains(&b)) {
+            return Err(format!(
+                "`--writer {text:?}`: a writer name is visible ASCII — letters, digits and punctuation, no space — of at most {WRITER_LIMIT} bytes, or `{PER_SESSION}` for a writer per Claude Code session (ADR-035 K.4 item 6, D146)"
+            ));
+        }
+        if is_session_id(text) {
+            return Err(format!(
+                "`--writer {text}`: a name in a Claude Code session id's shape would be that session's writer: choose another name (ADR-035 K.4 item 6, D146)"
+            ));
+        }
+        Ok(Some(text.to_string()))
+    }
+
+    /// The host pairs the endpoint reads (`McpEndpoint >> host:`); `writer` only where a name is
+    /// set (slice WS-MV8).
+    pub fn host_pairs(&self) -> Vec<(&'static str, String)> {
+        let mut pairs = vec![
             ("watch", if self.watch { "on" } else { "off" }.to_string()),
             (
                 "approval",
@@ -267,8 +317,25 @@ impl NoticeOptions {
                 }
                 .to_string(),
             ),
-        ]
+        ];
+        if let Some(writer) = &self.writer {
+            pairs.push(("writer", writer.clone()));
+        }
+        pairs
     }
+}
+
+/// Whether `text` has a Claude Code session id's shape, a UUID: hexadecimal digits in groups of 8,
+/// 4, 4, 4 and 12 between hyphens (`McpEndpoint class >> isSessionId:`).
+fn is_session_id(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
 }
 
 /// A switch's value as a plugin option hands it (ADR-035's notes of slice WS-MV3, departure 9):
@@ -550,7 +617,7 @@ pub struct Body {
     pub open: OpenBrowser,
     /// `--mcp-tools` (D.5).
     pub tools: ToolProfile,
-    /// `--watch` and `--approval` (K.4 items 5 and 6).
+    /// `--watch`, `--approval`, `--approve-in` and `--writer` (K.4 items 5 and 6; D142, D146).
     pub notices: NoticeOptions,
     /// The process that writes the project, in words, when this one serves it read-only
     /// (ADR-035 K.7, K6 (b); slice WS-MV5): no journal is kept, the image is built and loaded
@@ -746,12 +813,15 @@ fn resolve_project(
 
 fn front(args: &McpArgs) -> Result<ExitCode, String> {
     // D127: SIGINT and SIGTERM, and since slice WS-K38 SIGHUP unless it is ignored (D139: `nohup`
-    // keeps it ignored), end the channel's input instead of the process (nothing on Windows, where
-    // Claude Code closes standard input) — caught first, so that a signal during the start is a
-    // stop too (the review's m4).
-    if cfg!(unix) && !mt_platform::on_termination(&TERMINATION) {
+    // keeps it ignored), end the channel's input instead of the process — and since slice WS-MC4 a
+    // Windows console's Ctrl-C, Ctrl-Break and closed window (D139), where Claude Code closes
+    // standard input — caught first, so that a signal during the start is a stop too (the
+    // review's m4).
+    if !mt_platform::on_termination(&TERMINATION) {
         errln!(
-            "manytalk mcp: cannot catch SIGHUP, SIGINT and SIGTERM; they end the process at once"
+            "manytalk mcp: cannot catch {}; {} the process at once",
+            crate::output::TERMINATIONS,
+            if cfg!(windows) { "it ends" } else { "they end" }
         );
     }
     let (project, note) = resolve_project(&args.project)?;
@@ -840,7 +910,7 @@ fn child(args: &McpArgs) -> ExitCode {
                 crate::supervisor::restarted_word(start).is_some(),
             ),
             tools: args.tools,
-            notices: args.notices,
+            notices: args.notices.clone(),
             read_only,
             runtime: args.runtime.clone(),
             restarted: crate::supervisor::restarted_word(start),
@@ -1217,7 +1287,9 @@ pub(crate) fn packages_literal(application: Option<&[String]>) -> String {
 }
 
 /// A file created afresh at `path` for `flag`, readable by its user alone (mode 0600 on POSIX; on
-/// Windows the directory's ACL, which WS-MC4 verifies): an old file there is removed first, a
+/// Windows the directory's ACL — under the profile owner-only, as slice WS-MC4 read it for the token
+/// files; elsewhere, a project's journal outside the profile, unverified): an old file there is
+/// removed first, a
 /// missing parent directory created.
 pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, String> {
     let failed = |error: std::io::Error| format!("cannot write {flag} {}: {error}", path.display());
@@ -1226,7 +1298,7 @@ pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, Strin
         && !parent.is_dir()
     {
         // A directory made here is its user's alone on POSIX (D.3); on Windows it inherits the
-        // profile's owner-only ACL, which WS-MC4 verifies.
+        // profile's owner-only ACL (read by slice WS-MC4 for the token files' directory).
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]
@@ -1572,6 +1644,14 @@ fn serve_body(
     let pid = session
         .spawn_eval(method)
         .map_err(|error| error.to_string())?;
+    // Slice WS-RJ3 (ADR-035 C.5, D.3): `--web-port`'s listener, which the doit binds, answers a
+    // connection only once it sent its request, as `manytalk serve`'s does; the page's token is
+    // the image's here, so a whole head admits it (`mt_net::admission`).
+    if config.web_port.is_some() {
+        session.admit_listens(Some(mt_net::AdmissionRule::for_descriptors(
+            mt_platform::descriptor_limit(),
+        )));
+    }
     // The channel is this process's alone (the review's m1): no other may read or write a line.
     *session.settings.channel_owner.borrow_mut() = Some(pid.0);
     // The setup in slices, the channel's end read between them (the review's m4).
@@ -1594,6 +1674,7 @@ fn serve_body(
             }
         }
     };
+    session.admit_listens(None);
     let (carrier, url, listener) = setup_answer(&session, pair)?;
     // The listener's reference is pinned, so that the collections of the following slices
     // update it in place; the host reads its actor's state at the stop.

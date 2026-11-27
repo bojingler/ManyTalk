@@ -269,7 +269,7 @@ McpTools class >> problemOf: someArguments for: aRow [
 	someArguments keysAndValuesDo: [ :key :value | | property |
 		property := properties detect: [ :each | (each at: 1) = key ] ifNone: [ nil ].
 		property isNil ifTrue: [ ^ (aRow at: 1), ' takes no argument ', key printString ].
-		(value isNil or: [ self value: value fits: (property at: 2) ]) ifFalse: [
+		(value == nil or: [ self value: value fits: (property at: 2) ]) ifFalse: [
 			^ 'the argument ', key, ' of ', (aRow at: 1), ' must be ', (self wordOf: (property at: 2)) ] ].
 	^ nil
 ]

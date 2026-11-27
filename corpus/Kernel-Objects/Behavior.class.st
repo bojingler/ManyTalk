@@ -29,7 +29,20 @@ it: the name the tools, the change records and the files go by, whatever the cla
 answers. Since the slice's review its siblings — classOf:, isClass:, isMeta:, instanceSideOf:,
 classSideOf:, packageOf:, categoryOf:, commentOf: — read the rest of a class's own state the same
 way, since a class's class side may override any message sent to the class, and
-methodsHoldingBindingsNamed: finds the code that holds a name's bindings."
+methodsHoldingBindingsNamed: finds the code that holds a name's bindings. Since slice WS-K44 the
+rest of the reflective protocol is read so too — superclassOf:, subclassesOf:,
+instanceVariableNamesOf:, instanceShapeOf:, classVariableNamesOf:, classSideDeclarationsOf:,
+classVariableBindingOf:at:, valueDescriptorOf:, methodDictionaryOf: and methodOf:at:, one
+primitive behind them all, behaviorReadOf, which runs the instance-side row on the class passed as
+an argument, and composites over them (withAllSuperclassesOf:, allInstanceVariableNamesOf:,
+allSubclassesOf:, includesSelector:in:, lookupSelector:in:, isValueClass:, protocolsOf: and kin)
+— and a class's code is changed without a message to it: privateIn:addSelector:withMethod:,
+privateIn:removeSelector:, privateSealDefined:, privateBind:, privateIn:update: and
+privateSealClassSideOf: (behaviorModifyOf, the code-modification rows run the same way), with
+System's announcing in:addSelector:withMethod: and in:removeSelector:, the one install point that
+the instance side's primAddSelector:withMethod: and primRemoveSelector: call. The tools, the
+classifier, the in-image compiler and the boot take these; an application's own code sends the
+class its own messages, overridden or not (D6)."
 Class {
 	#name : #Behavior,
 	#superclass : #IdentityObject,
@@ -179,6 +192,201 @@ Behavior class >> primCategoryOf: aClass [
 Behavior class >> primCommentOf: aClass [
 	<primitive: #behaviorCommentOf>
 	^ InvalidArgument signal: 'commentOf: takes a class or a metaclass'
+]
+
+{ #category : #'reading a class' }
+Behavior class >> superclassOf: aBehavior [
+	"The superclass of aBehavior, nil for the root — what Behavior >> superclass answers — read
+	without a message to aBehavior (slice WS-K44): the behaviorReadOf primitive runs the
+	instance-side row, behaviorSuperclass, on aBehavior as its receiver. A class side may override
+	superclass, which is legal (D6); the tools, the classifier and the in-image compiler go by the
+	class's own chain."
+	<primitive: #behaviorReadOf>
+	^ InvalidArgument signal: 'superclassOf: takes a class or a metaclass'
+]
+
+{ #category : #'reading a class' }
+Behavior class >> subclassesOf: aBehavior [
+	"The direct subclasses of aBehavior, a fresh Array of one published version — what Behavior >>
+	subclasses answers — read without a message to it (behaviorReadOf; slice WS-K44)."
+	<primitive: #behaviorReadOf>
+	^ InvalidArgument signal: 'subclassesOf: takes a class or a metaclass'
+]
+
+{ #category : #'reading a class' }
+Behavior class >> instanceVariableNamesOf: aBehavior [
+	"The names of the named slots aBehavior itself declares, as Strings — what Behavior >>
+	instanceVariableNames answers — read without a message to it (behaviorReadOf; slice WS-K44)."
+	<primitive: #behaviorReadOf>
+	^ InvalidArgument signal: 'instanceVariableNamesOf: takes a class or a metaclass'
+]
+
+{ #category : #'reading a class' }
+Behavior class >> instanceShapeOf: aBehavior [
+	"The shape of aBehavior's instances — what Behavior >> instanceShape answers, the header's
+	#type in its vocabulary — read without a message to it (behaviorReadOf; slice WS-K44)."
+	<primitive: #behaviorReadOf>
+	^ InvalidArgument signal: 'instanceShapeOf: takes a class or a metaclass'
+]
+
+{ #category : #'reading a class' }
+Behavior class >> classVariableNamesOf: aClass [
+	"The names of the class variables aClass's header declares, as Strings — what Class >>
+	classVariableNames answers — read without a message to it (behaviorReadOf; slice WS-K44)."
+	<primitive: #behaviorReadOf>
+	^ InvalidArgument signal: 'classVariableNamesOf: takes a class'
+]
+
+{ #category : #'reading a class' }
+Behavior class >> classSideDeclarationsOf: aClass [
+	"The forms aClass's header gives its class-side variables, { name. form } pairs — what Class >>
+	classSideDeclarations answers — read without a message to it (behaviorReadOf; slice WS-K44)."
+	<primitive: #behaviorReadOf>
+	^ InvalidArgument signal: 'classSideDeclarationsOf: takes a class'
+]
+
+{ #category : #'reading a class' }
+Behavior class >> classVariableBindingOf: aClass at: aSymbol [
+	"The binding object of the class variable aSymbol that aClass or a superclass declares — what
+	Class >> classVariableBindingAt: answers — read without a message to aClass (behaviorReadOf;
+	slice WS-K44). KeyNotFound when none is declared."
+	<primitive: #behaviorReadOf>
+	^ KeyNotFound signalFor: aSymbol
+]
+
+{ #category : #'reading a class' }
+Behavior class >> valueDescriptorOf: aClass [
+	"The ValueDescriptor of a concrete value class, nil for any other class — what ValueObject class
+	>> valueDescriptor answers — read without a message to it (behaviorReadOf; slice WS-K44)."
+	<primitive: #behaviorReadOf>
+	(self isClass: aClass) ifTrue: [ ^ nil ].
+	^ InvalidArgument signal: 'valueDescriptorOf: takes a class'
+]
+
+{ #category : #'reading a class' }
+Behavior class >> methodDictionaryOf: aBehavior [
+	"A snapshot of aBehavior's own methods, an IdentityDictionary from selector to CompiledMethod
+	of one published version — what Behavior >> methodDictionary answers — read without a message
+	to it (behaviorReadOf; slice WS-K44)."
+	<primitive: #behaviorReadOf>
+	^ InvalidArgument signal: 'methodDictionaryOf: takes a class or a metaclass'
+]
+
+{ #category : #'reading a class' }
+Behavior class >> methodOf: aBehavior at: aSymbol [
+	"aBehavior's own CompiledMethod for aSymbol, or nil — what Behavior >> compiledMethodAt:ifAbsent:
+	answers with nil for the absent one — read without a message to aBehavior (behaviorReadOf, the
+	row of primMethodAt:; slice WS-K44)."
+	<primitive: #behaviorReadOf>
+	^ InvalidArgument signal: 'methodOf:at: takes a class or a metaclass and a Symbol'
+]
+
+{ #category : #'reading a class' }
+Behavior class >> includesSelector: aSymbol in: aBehavior [
+	"Whether aBehavior itself defines aSymbol (methodOf:at:; slice WS-K44)."
+	^ (self methodOf: aBehavior at: aSymbol) notNil
+]
+
+{ #category : #'reading a class' }
+Behavior class >> selectorsOf: aBehavior [
+	"The selectors aBehavior itself defines, from one snapshot (methodDictionaryOf:; slice WS-K44)."
+	^ (self methodDictionaryOf: aBehavior) keys
+]
+
+{ #category : #'reading a class' }
+Behavior class >> lookupSelector: aSymbol in: aBehavior [
+	"The method dispatch finds for aSymbol in aBehavior — its own, else its superclasses', nearest
+	first — or nil, what Behavior >> lookupSelector: answers, walked through superclassOf: and
+	methodOf:at: (slice WS-K44)."
+	| var class |
+	class := aBehavior.
+	[ class == nil ] whileFalse: [
+		(self methodOf: class at: aSymbol) ifNotNil: [ :method | ^ method ].
+		class := self superclassOf: class ].
+	^ nil
+]
+
+{ #category : #'reading a class' }
+Behavior class >> withAllSuperclassesOf: aBehavior [
+	"aBehavior and its superclasses, nearest first, as an OrderedCollection — what Behavior >>
+	withAllSuperclasses answers — walked through superclassOf: (slice WS-K44), its end told by
+	identity (==, which no class overrides; isNil is a message)."
+	| all var class |
+	all := OrderedCollection new.
+	class := aBehavior.
+	[ class == nil ] whileFalse: [
+		all add: class.
+		class := self superclassOf: class ].
+	^ all
+]
+
+{ #category : #'reading a class' }
+Behavior class >> allInstanceVariableNamesOf: aBehavior [
+	"The names of every named slot of aBehavior's instances, the root's first — what Behavior >>
+	allInstanceVariableNames answers — read along withAllSuperclassesOf: (slice WS-K44)."
+	| names |
+	names := OrderedCollection new.
+	(self withAllSuperclassesOf: aBehavior) reverseDo: [ :each | names addAll: (self instanceVariableNamesOf: each) ].
+	^ names asArray
+]
+
+{ #category : #'reading a class' }
+Behavior class >> allSubclassesOf: aBehavior [
+	"Every subclass of aBehavior, depth first, as an OrderedCollection — what Behavior >>
+	allSubclasses answers — walked through subclassesOf: (slice WS-K44)."
+	| all |
+	all := OrderedCollection new.
+	(self subclassesOf: aBehavior) do: [ :each |
+		all add: each.
+		all addAll: (self allSubclassesOf: each) ].
+	^ all
+]
+
+{ #category : #'reading a class' }
+Behavior class >> withAllSubclassesOf: aBehavior [
+	"aBehavior followed by every subclass of it (allSubclassesOf:; slice WS-K44)."
+	| all |
+	all := OrderedCollection with: aBehavior.
+	all addAll: (self allSubclassesOf: aBehavior).
+	^ all
+]
+
+{ #category : #'reading a class' }
+Behavior class >> isValueClass: aBehavior [
+	"Whether aBehavior's instances belong to the value branch — what Behavior >> isValueClass
+	answers — told along withAllSuperclassesOf: (slice WS-K44), each class compared by identity:
+	includes: would send it =, which a class side may override (the review's M1)."
+	^ (self withAllSuperclassesOf: aBehavior) anySatisfy: [ :each | each == ValueObject ]
+]
+
+{ #category : #'reading a class' }
+Behavior class >> protocolOfMethod: aCompiledMethod [
+	"The protocol name of aCompiledMethod as a String, its category or 'as yet unclassified' — what
+	Behavior >> protocolOf: answers, which no class's state decides (slice WS-K44)."
+	^ aCompiledMethod category
+		ifNil: [ 'as yet unclassified' ]
+		ifNotNil: [ :category | category asString ]
+]
+
+{ #category : #'reading a class' }
+Behavior class >> protocolsOf: aBehavior [
+	"The protocols aBehavior's own methods are filed under, sorted — what Behavior >> protocols
+	answers — from one snapshot (methodDictionaryOf:; slice WS-K44)."
+	| names |
+	names := Set new.
+	(self methodDictionaryOf: aBehavior) do: [ :method | names add: (self protocolOfMethod: method) ].
+	^ names sorted
+]
+
+{ #category : #'reading a class' }
+Behavior class >> selectorsIn: aBehavior protocol: aString [
+	"aBehavior's own selectors filed under the protocol aString, sorted — what Behavior >>
+	selectorsInProtocol: answers — from one snapshot (methodDictionaryOf:; slice WS-K44)."
+	| selectors |
+	selectors := OrderedCollection new.
+	(self methodDictionaryOf: aBehavior) keysAndValuesDo: [ :selector :method |
+		(self protocolOfMethod: method) = aString ifTrue: [ selectors add: selector ] ].
+	^ selectors sorted
 ]
 
 { #category : #accessing }
@@ -366,6 +574,82 @@ Behavior >> privateRemoveSelector: aSymbol [
 ]
 
 { #category : #'code modification' }
+Behavior class >> privateIn: aBehavior addSelector: aSymbol withMethod: aCompiledMethod [
+	"aBehavior privateAddSelector: aSymbol withMethod: aCompiledMethod without a message to
+	aBehavior (slice WS-K44): the behaviorModifyOf primitive runs the install row,
+	behaviorInstallMethod, on aBehavior as its receiver — the same refusals (D141's ancestry, the
+	protected selectors of a value class, TransactionEffectError), the same world stop and epoch
+	advance, nothing announced —, so that a class side that overrides addSelector:withMethod: or
+	its private and announcing forms keeps no tool's install from being made. PackageManager's
+	sequences call me under their own record; the announcing in:addSelector:withMethod: (System)
+	calls me and announces. Sent from elsewhere outside the build's load step, I announce as
+	in:addSelector:withMethod: does (isCodeModifyingCaller:, mt_interp's code_change_permitted)."
+	<primitive: #behaviorModifyOf>
+	(Behavior isClass: aBehavior) ifFalse: [ ^ InvalidArgument signal: 'privateIn:addSelector:withMethod: takes a class or a metaclass' ].
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self in: aBehavior addSelector: aSymbol withMethod: aCompiledMethod ].
+	^ self error: 'cannot install ', aSymbol printString, ' in ', (Behavior nameOf: aBehavior)
+]
+
+{ #category : #'code modification' }
+Behavior class >> privateIn: aBehavior removeSelector: aSymbol [
+	"aBehavior privateRemoveSelector: aSymbol without a message to aBehavior (behaviorModifyOf, the
+	removal row behaviorRemoveSelector; slice WS-K44), nothing announced; KeyNotFound when there is
+	no such method. The announcing in:removeSelector: (System) calls me; sent from elsewhere outside
+	the load step, I announce as it does."
+	<primitive: #behaviorModifyOf>
+	(Behavior isClass: aBehavior) ifFalse: [ ^ InvalidArgument signal: 'privateIn:removeSelector: takes a class or a metaclass' ].
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self in: aBehavior removeSelector: aSymbol ].
+	^ KeyNotFound signalFor: aSymbol
+]
+
+{ #category : #'class definition' }
+Behavior class >> privateSealDefined: aClass [
+	"aClass privateSealDefined without a message to aClass (behaviorModifyOf, the row classSeal;
+	slice WS-K44): the class side of a class Behavior primDefine: answered and nothing has bound
+	yet is sealed, as Class >> privateSealDefined says, so that a class side defining
+	privateSealDefined keeps no definition from completing."
+	<primitive: #behaviorModifyOf>
+	^ self error: 'only a class defined and not yet bound is sealed here (ADR-021 C.3)'
+]
+
+{ #category : #'class definition' }
+Behavior class >> privateBind: aClass [
+	"aClass privateBind without a message to aClass (behaviorModifyOf, the row classBind; slice
+	WS-K44): aClass linked into its superclass's subclasses and its name bound, or rebound for a
+	new version, in one publication, as Class >> privateBind says and refuses, nothing announced;
+	PackageManager's sequences call me under their own record. Sent from elsewhere outside the
+	build's load step, the class's primBind announces it."
+	<primitive: #behaviorModifyOf>
+	((Behavior isClass: aClass) and: [ (Behavior isMeta: aClass) not ]) ifFalse: [ ^ InvalidArgument signal: 'privateBind: takes a class' ].
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ aClass primBind ].
+	^ self error: 'cannot bind ', (Behavior nameOf: aClass), ': a class is bound once, after privateSealDefined, under a name that is free or names a class (ADR-021 C.3)'
+]
+
+{ #category : #'class definition' }
+Behavior class >> privateSealClassSideOf: aClass [
+	"aClass privateSealClassSide without a message to aClass (behaviorModifyOf, the row
+	bindingsSeal; slice WS-K44): the boot phase's seal of a class side, which Smalltalk
+	bootstrapSeal runs for every class, so that a class side defining privateSealClassSide — an
+	application's under build --project — leaves none unsealed. It fails anywhere but the boot
+	process."
+	<primitive: #behaviorModifyOf>
+	^ self error: 'class-side state is sealed by the boot phase and code modification only (ADR-014)'
+]
+
+{ #category : #'class definition' }
+Behavior class >> privateIn: aClass update: aClassUpdate [
+	"aClass privateUpdate: aClassUpdate without a message to aClass (behaviorModifyOf, the row
+	classUpdate; slice WS-K44): the ordinary header changes of ADR-021 C.4 in place, as Class >>
+	privateUpdate: says and refuses, nothing announced; PackageManager's ordinary header change
+	calls me under its own record. Sent from elsewhere outside the build's load step, the class's
+	primUpdate: announces it."
+	<primitive: #behaviorModifyOf>
+	((Behavior isClass: aClass) and: [ (Behavior isMeta: aClass) not ]) ifFalse: [ ^ InvalidArgument signal: 'privateIn:update: takes a class' ].
+	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ aClass primUpdate: aClassUpdate ].
+	^ InvalidDeclaration signal: 'invalid class update for ', (Behavior nameOf: aClass), ': ', aClassUpdate printString
+]
+
+{ #category : #'code modification' }
 Behavior class >> isCodeModifyingCaller: aContextOrNil [
 	"Whether aContextOrNil, the sender of a private code-modification method, runs a method — a
 	block's home method — of the classes whose methods may send one outside the build's load step:
@@ -382,8 +666,8 @@ Behavior class >> isCodeModifyingCaller: aContextOrNil [
 	(code isKindOf: CompiledMethod) ifFalse: [ code := [ code method ] on: Error do: [ :error | error return: nil ] ].
 	(code isKindOf: CompiledMethod) ifFalse: [ ^ false ].
 	class := code methodClass.
-	class isNil ifTrue: [ ^ false ].
-	^ self codeModifyingClassNames includes: (Behavior nameOf: class instanceSide) asSymbol
+	class == nil ifTrue: [ ^ false ].
+	^ self codeModifyingClassNames includes: (Behavior nameOf: (Behavior instanceSideOf: class)) asSymbol
 ]
 
 { #category : #'code modification' }

@@ -1,4 +1,4 @@
-"The staged-conformance statement of ManyTalk 0.5 (ADR-021 A.2 as ADR-022 A.3 and ADR-028 A.4
+"The staged-conformance statement of ManyTalk 0.6 (ADR-021 A.2 as ADR-022 A.3 and ADR-028 A.4
 change it; spec §21.1, §21.4, §21.6, §34.1, §34.2) as tests, one or two per row, each proving the
 rejection before effect the statement names and reading the image's own copy, StagedConformance
 current:
@@ -74,7 +74,7 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 	statement := StagedConformance current.
 	self assert: statement isValue.
 	self assert: statement == StagedConformance current.
-	self assert: '0.5.0' equals: statement version.
+	self assert: '0.6.0' equals: statement version.
 	self assert: #(1 2 3 4 5 6) equals: statement stages.
 	self assert: mode equals: statement levelZero.
 	self assert: #absent equals: statement replay.
@@ -86,8 +86,8 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 	self assert: #absent equals: statement debugger.
 	self assert: #(#'macos-arm64' #'windows-x86_64') equals: statement platforms.
 	self should: [ statement instVarAt: 1 put: 'changed' ] raise: ImmutableError.
-	self assert: '0.5.0' equals: StagedConformance current version.
-	self assert: (statement printString includesSubstring: '0.5.0').
+	self assert: '0.6.0' equals: StagedConformance current version.
+	self assert: (statement printString includesSubstring: '0.6.0').
 	mode == #restricted ifTrue: [
 		self assert: (statement printString includesSubstring: 'restricted Level 0 (--level0)').
 		self deny: (statement printString includesSubstring: 'broader Level 0').

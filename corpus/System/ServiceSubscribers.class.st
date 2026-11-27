@@ -21,9 +21,11 @@ ServiceSubscribers class >> sending: aSymbol [
 
 { #category : #testing }
 ServiceSubscribers class >> isSubscriber: anObject [
-	"Whether anObject can subscribe: an ActorReference, or a read-write SharedReference large enough to carry a SharedQueue (one element cell and its two counters)."
-	(anObject isKindOf: ActorReference) ifTrue: [ ^ true ].
-	^ (anObject isKindOf: SharedReference) and: [ anObject isReadWrite and: [ anObject size >= 3 ] ]
+	"Whether anObject can subscribe: an ActorReference, or a read-write SharedReference large enough to carry a SharedQueue (one element cell and its two counters). Since slice WS-MV6 its class is told without a message to it (Behavior classOf:), so that an object of a program's own class runs nothing in a service's turn, which asks me of its requests' arguments."
+	| class |
+	class := Behavior classOf: anObject.
+	class == ActorReference ifTrue: [ ^ true ].
+	^ class == SharedReference and: [ anObject isReadWrite and: [ anObject size >= 3 ] ]
 ]
 
 { #category : #initialization }
@@ -69,7 +71,7 @@ ServiceSubscribers >> add: aSubscriber [
 	"Subscribe an ActorReference or the SharedReference of a SharedQueue; answers aSubscriber. A subscriber already listed stays listed once; anything else signals InvalidArgument and changes nothing."
 	(self class isSubscriber: aSubscriber) ifFalse: [ ^ InvalidArgument signal: 'a subscriber is an ActorReference or the read-write SharedReference of a SharedQueue' ].
 	(self includes: aSubscriber) ifTrue: [ ^ aSubscriber ].
-	(aSubscriber isKindOf: ActorReference)
+	(Behavior classOf: aSubscriber) == ActorReference
 		ifTrue: [ actors add: aSubscriber ]
 		ifFalse: [ queues add: (SharedQueue on: aSubscriber) ].
 	^ aSubscriber
@@ -79,7 +81,7 @@ ServiceSubscribers >> add: aSubscriber [
 ServiceSubscribers >> addCounting: aQueueReference [
 	"Subscribe the SharedReference of a SharedQueue that counts what it misses and is told so by a gap mark, an Integer put on it before the next value it gets (the class comment; slice WS-MC1a). Answers aQueueReference."
 	| queue |
-	((self class isSubscriber: aQueueReference) and: [ (aQueueReference isKindOf: ActorReference) not ])
+	((self class isSubscriber: aQueueReference) and: [ (Behavior classOf: aQueueReference) ~~ ActorReference ])
 		ifFalse: [ ^ InvalidArgument signal: 'a counting subscriber is the read-write SharedReference of a SharedQueue' ].
 	(self includes: aQueueReference) ifTrue: [ ^ aQueueReference ].
 	queue := SharedQueue on: aQueueReference.

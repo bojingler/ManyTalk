@@ -369,7 +369,6 @@ impl Heap {
     pub fn load_configured(bytes: &[u8], config: HeapConfig) -> Result<LoadedImage, ImageError> {
         // ADR-033 stage C, H.1 (the review of slice WS-FC1, m2): the whole load's time, beside the
         // region's own, for `RuntimeDiagnostics frozenCode`.
-        #[cfg(not(windows))]
         let load_started = std::time::Instant::now();
         let base = config.base;
         assert!(
@@ -379,7 +378,6 @@ impl Heap {
         // ADR-033 stage C (G.2; the review of slice WS-FC1, m1): the region lies two strides above
         // the heap's base, where the address test finds it by masking a semispace's base down to
         // `2·SPACE_STRIDE`; a heap that forms it has its base aligned so (the default base is).
-        #[cfg(not(windows))]
         assert!(
             !config.frozen || base & (2 * SPACE_STRIDE - 1) == 0,
             "a heap that forms the frozen code region has its base aligned to 2·SPACE_STRIDE \
@@ -569,7 +567,7 @@ impl Heap {
             ..config
         };
         if used >= config.max_words {
-            return Err(match below(&config, used) {
+            return Err(match below(&config, used, 0) {
                 Some(error) => error,
                 None => ImageError::Corrupt("heap larger than the reservation"),
             });
@@ -577,9 +575,7 @@ impl Heap {
         // ADR-033 stage C (G.1; slice WS-FC1, where `HeapConfig::frozen` asks): the rule's
         // selection over the saved words laid out in a region of its own, each selected object's
         // from-space header a forwarding one to it, handed to the heap made next on this thread.
-        #[cfg(not(windows))]
         let from = Space::loaded(saved_base, loaded, used);
-        #[cfg(not(windows))]
         let formed = config.frozen.then(|| {
             // The region's own cost (H.1; the review's m2): the rule's walk and the layout here,
             // the outward list and the `IdTable`'s region entries after the copy.
@@ -608,7 +604,6 @@ impl Heap {
                 bytes: refused.bytes,
             });
         // ADR-033 stage C (G.1): a refused heap leaves no region pending on the thread.
-        #[cfg(not(windows))]
         if shared.is_err() {
             crate::frozen::region::drop_pending();
         }
@@ -637,28 +632,11 @@ impl Heap {
         // a refusal is the process's out-of-memory report (ADR-024 B.6; `Space::commit_for_copy`).
         // The copy runs at one thread, as the save's did (ADR-032 A.2, C.4), so that the restored
         // heap lays its objects out as the saved one did.
-        #[cfg(windows)]
-        let from = Space::loaded(saved_base, loaded, used);
-        #[cfg(windows)]
-        let collected = shared.copy(
-            &from,
-            shared.active_space(),
-            &chunks,
-            &ids,
-            &mut [&mut persisted],
-            &[],
-            &mut crate::census::TagCensus::new(),
-            crate::gc::WeakPolicySource::Load,
-            1,
-            #[cfg(feature = "gc-log")]
-            std::time::Instant::now(),
-        );
         // ADR-033 stage C (G.3): every oop slot of the region a root of the load's copy, which
         // relocates it in place — a selected object answered at its region address by its
         // forwarding header, any other copied —; then the outward list, the region's slots that
         // refer out of it, and the `IdTable`'s entries of the region's objects, whose keys the
         // copy did not see.
-        #[cfg(not(windows))]
         let collected = {
             let empty = crate::frozen::region::LoadSlots { slots: Vec::new() };
             let slots = formed.as_ref().map_or(&empty, |(slots, _, _, _)| slots);
@@ -691,7 +669,7 @@ impl Heap {
                 let outward = slots.outward(region);
                 // ADR-033 stage C (test build `frozen-verify`, G.8): the seeded defect of an
                 // outward slot left out of the list.
-                #[cfg(all(feature = "frozen-verify", not(windows)))]
+                #[cfg(feature = "frozen-verify")]
                 let outward = if crate::frozen::region::defect()
                     == Some(crate::frozen::region::Defect::Outward)
                 {
@@ -710,7 +688,7 @@ impl Heap {
                     u64::try_from((walked + started.elapsed()).as_nanos()).unwrap_or(u64::MAX),
                     Ordering::Relaxed,
                 );
-                #[cfg(all(feature = "frozen-verify", not(windows)))]
+                #[cfg(feature = "frozen-verify")]
                 {
                     *lock(&state.snapshot) =
                         Some((0..region.top()).map(|k| region.load(k)).collect());
@@ -733,7 +711,7 @@ impl Heap {
         shared.loaded_range(0, top);
         // ADR-033 stage C (measuring build `frozen-census`; slice WS-Z5): the rule's selection over
         // the relocated image, followed through the session's collections.
-        #[cfg(all(feature = "frozen-census", not(windows)))]
+        #[cfg(feature = "frozen-census")]
         crate::frozen::census::loaded(
             shared.active_space(),
             shared.spaces[0].base,
@@ -763,27 +741,23 @@ impl Heap {
             shared.compacting_bound()
         };
         if shared.config.held() && top >= bound {
-            return Err(below(&shared.config, top).expect("a held heap"));
+            // The region's words counted once in what the image needs, as the bound counts them
+            // (ADR-033 G.2; slice WS-FC2b): `top` is the semispace's alone where the load formed
+            // the region.
+            return Err(
+                below(&shared.config, top, shared.config.region_words).expect("a held heap")
+            );
         }
 
         // ADR-033 stage C (G.2): a fixed heap less the frozen region's words.
-        #[cfg(not(windows))]
         let fixed_words = shared
             .config
             .fixed_words
             .map(|f| f.saturating_sub(shared.config.region_words));
-        #[cfg(windows)]
-        let fixed_words = shared.config.fixed_words;
-        #[cfg(windows)]
-        let capacity = match fixed_words {
-            Some(fixed) => fixed,
-            None => shared.capacity_words().max(live * 2).min(bound),
-        };
         // ADR-033 stage C (G.2; the review's M1): E.5's threshold as the base places it over the
         // live words and the region's together, the region's words then taken off the index of a
         // semispace that holds the live words alone, so that the first collection falls a budget
         // of the base's above the load, as every later one does.
-        #[cfg(not(windows))]
         let capacity = {
             let extra = crate::frozen::region::floor_extra(shared.config.region_words);
             match fixed_words {
@@ -825,7 +799,6 @@ impl Heap {
         }
         // ADR-033 stage C: the region's report line, and in the test build its seeded defect of an
         // outward slot left out of the list (G.8).
-        #[cfg(not(windows))]
         {
             shared.region_state().load_ns.store(
                 u64::try_from(load_started.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -846,13 +819,17 @@ impl Heap {
 /// The usage error of a ceiling or a fixed heap that leaves an image of `words` words no room
 /// (ADR-031 J.2, ADR-032 E.8), in the option's unit: a ceiling counts both semispaces, so the image
 /// needs twice its words there under `never`, and under every other setting its words and their
-/// side tables (ADR-034 C.3: about 1.02 times them); `None` for a heap with neither.
-fn below(config: &HeapConfig, words: usize) -> Option<ImageError> {
+/// side tables (ADR-034 C.3: about 1.02 times them); `None` for a heap with neither. `region` is
+/// the frozen code region's words where the load formed it (ADR-033 G.2), `words` then the
+/// semispace's alone: counted once beside them, as the bounds count it (slice WS-FC2b: the figure
+/// named the semispace's words alone, 1 MiB for an image of 17); 0 before the load forms it.
+fn below(config: &HeapConfig, words: usize, region: usize) -> Option<ImageError> {
     let bytes = |words: usize| (words as u64).saturating_mul(8);
+    let region = bytes(region);
     match (config.fixed_words, config.ceiling_words) {
         (Some(fixed), _) => Some(ImageError::BelowHeapLimit {
             limit_bytes: bytes(fixed),
-            image_bytes: bytes(words),
+            image_bytes: bytes(words).saturating_add(region),
             fixed: true,
         }),
         // Twice the image under `never`, and where a semispace reserves half the ceiling alone —
@@ -867,7 +844,8 @@ fn below(config: &HeapConfig, words: usize) -> Option<ImageError> {
                 bytes(words).saturating_mul(2)
             } else {
                 bytes(words.saturating_add(crate::gc::side_table_words(config, words)))
-            },
+            }
+            .saturating_add(region),
             fixed: false,
         }),
         (None, None) => None,

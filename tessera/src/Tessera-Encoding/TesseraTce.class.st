@@ -128,12 +128,11 @@ TesseraTce class >> readArray: aCount from: aStream [
 
 { #category : #decoding }
 TesseraTce class >> readBytes: aCount from: aStream [
-	| buffer |
-	buffer := ByteBuffer new: aCount.
-	1 to: aCount do: [ :i |
-		aStream atEnd ifTrue: [ ^ self refuse: 'truncated' ].
-		buffer at: i put: aStream next ].
-	^ buffer asByteArray
+	"A byte string's aCount bytes, taken in one copy (ReadStream >> next:, the collection's copyFrom:to:, ByteArray's primitive since H11), a ByteArray whatever the stream's collection."
+	| bytes |
+	bytes := aStream next: aCount.
+	bytes size = aCount ifFalse: [ ^ self refuse: 'truncated' ].
+	^ bytes class == ByteArray ifTrue: [ bytes ] ifFalse: [ bytes asByteArray ]
 ]
 
 { #category : #decoding }

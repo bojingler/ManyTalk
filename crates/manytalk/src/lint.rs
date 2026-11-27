@@ -100,9 +100,10 @@ and, as file:line, the checks of the sources (ADR-021 F.6, C.2):
   missing-class-comment        a class file without a class comment (a corpus: CONTRIBUTING.md)
   missing-package-comment      a package.st without a package comment
   code-modification-primitive  a <primitive:> declaration of a code-modification primitive
-                               (behaviorInstallMethod, behaviorRemoveSelector, bindingsSeal,
-                               classBind, classDefine, classSeal, classUpdate, globalAtPut,
-                               globalRemove, valueClassDeclare) outside the class definitions of
+                               (behaviorInstallMethod, behaviorModifyOf,
+                               behaviorRemoveSelector, bindingsSeal, classBind, classDefine,
+                               classSeal, classUpdate, globalAtPut, globalRemove,
+                               valueClassDeclare) outside the class definitions of
                                Behavior, Class, ValueClass and SystemDictionary: the change would
                                be made without its change record (file:line:column); no fix
 
@@ -145,9 +146,13 @@ const MAX_PASSES: usize = 8;
 /// sequences. A method that declared one itself would change the image's code without that
 /// record, which the notifier then reports only as a gap. The primitives that
 /// compile or assemble a method without installing it (`compilerCompile`, `compilerEvaluate`,
-/// `compiledMethodAssemble`) are not among them.
-pub const CODE_MODIFICATION_PRIMITIVES: [&str; 10] = [
+/// `compiledMethodAssemble`) are not among them. Since slice WS-K44 `behaviorModifyOf` too, which
+/// runs the install, removal, seal, bind and update rows on a class passed as an argument
+/// (`Behavior class >> privateIn:addSelector:withMethod:` and kin), so that the tools change a
+/// class's code without a message the class could override.
+pub const CODE_MODIFICATION_PRIMITIVES: [&str; 11] = [
     "behaviorInstallMethod",
+    "behaviorModifyOf",
     "behaviorRemoveSelector",
     "bindingsSeal",
     "classBind",

@@ -21,7 +21,7 @@ its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
 | Package | What it holds |
 |---|---|
-| `Tessera-Encoding` | edition 16's canonical encoding `TCE-1` with the port's float type (T12), SHA-384, the values of R2, the records of R6 to R8 (`KEY`, `BIND`, `QUERY`, `SKEY`, `RES`, `REJ`, `RCPT`, `CMP`, `OBS`, `OBX`, `JREG`), the profile `P0-default-22`, the port's OIDs |
+| `Tessera-Encoding` | edition 16's canonical encoding `TCE-1` with the port's float type (T12), SHA-384 (the kernel's `Sha384 digest:`, a computation in Smalltalk beside it as the tests' second opinion), the values of R2, the records of R6 to R8 (`KEY`, `BIND`, `QUERY`, `SKEY`, `RES`, `REJ`, `RCPT`, `CMP`, `OBS`, `OBX`, `JREG`), the profile `P0-default-22`, the port's OIDs |
 | `Tessera-Trust` | the trust seam (ADR-T01 H) with the open stub suite `TS-0`: credentials, the floor, signed statements, verification records |
 | `Tessera-Authority` | the Phase 0 identity authority as an actor: homes, OID and effect-ID reservations, sessions |
 | `Tessera-Log` | log entries with their checksums and a one-replica local log |

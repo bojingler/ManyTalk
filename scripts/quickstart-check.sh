@@ -26,8 +26,8 @@
 #      credentials are never read;
 #   4. tools/quickstart_check.py run: the one sh block between README.md's "## Quickstart" and the
 #      next "## " heading, line by line in the clone, each line through bash in a process group of
-#      its own under its limit — 600 s for the build, 60 s for every other line — and every exit
-#      status 0; only the serve line's interaction is replaced: started with --port 0 and a pipe as
+#      its own under its limit — 600 s for the build, 300 s for a test line (WS-K44b), 60 s for every
+#      other line — and every exit status 0; only the serve line's interaction is replaced: started with --port 0 and a pipe as
 #      standard input, one code.source and one eval.evaluate round trip over the WebSocket, then a
 #      stop line and exit status 0. The URL and its session token are never printed.
 # Exit status 0 when every line passed, 1 otherwise, 2 for a bad argument.

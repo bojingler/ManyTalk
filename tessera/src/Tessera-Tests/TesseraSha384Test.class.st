@@ -1,4 +1,4 @@
-"TesseraSha384 against FIPS 180-4: its literal constants are what their derivation from the primes gives, and its digests of the empty message, of 'abc', and of messages that need one block, two blocks (112 bytes) and three, are those of an independent implementation (Python's hashlib, taken on 2026-11-24). The digests of edition 16's TCE vectors are checked in TesseraTceTest."
+"TesseraSha384 against FIPS 180-4, both its digests, the kernel's primitive (digestOf:) and the computation in Smalltalk (computedDigestOf:): its literal constants are what their derivation from the primes gives; its digests of the empty message, of 'abc', and of messages that need one block, two blocks (112 bytes) and three, are those of an independent implementation (Python's hashlib, taken on 2026-11-24); and the two digests agree around every padding boundary. The digests of edition 16's TCE vectors are checked in TesseraTceTest."
 Class {
 	#name : #TesseraSha384Test,
 	#superclass : #TestCase,
@@ -7,7 +7,9 @@ Class {
 
 { #category : #helpers }
 TesseraSha384Test >> assertDigestOf: aByteArray is: aHexString [
-	self assert: (TesseraTce hexOf: (TesseraSha384 digestOf: aByteArray)) equals: aHexString
+	"Both the digest the port uses (the kernel's primitive) and the one computed in Smalltalk."
+	self assert: (TesseraTce hexOf: (TesseraSha384 digestOf: aByteArray)) equals: aHexString.
+	self assert: (TesseraTce hexOf: (TesseraSha384 computedDigestOf: aByteArray)) equals: aHexString
 ]
 
 { #category : #helpers }
@@ -35,4 +37,14 @@ TesseraSha384Test >> testTheBlockBoundaries [
 TesseraSha384Test >> testTheConstantsAreTheirDerivation [
 	self assert: TesseraSha384 roundConstants asArray = TesseraSha384 derivedRoundConstants.
 	self assert: TesseraSha384 initialHash asArray = TesseraSha384 derivedInitialHash
+]
+
+{ #category : #tests }
+TesseraSha384Test >> testThePrimitiveAgreesWithTheComputation [
+	"The kernel's primitive and the Smalltalk computation give one digest for messages around every padding boundary up to three blocks, of bytes that do not repeat within a block."
+	#(0 1 55 56 63 64 111 112 113 127 128 129 239 240 241 255 256 257 300) do: [ :length | | buffer message |
+		buffer := ByteBuffer new: length.
+		1 to: length do: [ :i | buffer at: i put: i * 7 \\ 251 ].
+		message := buffer asByteArray.
+		self assert: (TesseraSha384 digestOf: message) = (TesseraSha384 computedDigestOf: message) description: 'length ', length printString ]
 ]

@@ -22,10 +22,13 @@
 //! disposition back — `signal` again, with `SIG_DFL` — and sends the signal to the process by
 //! `/bin/kill`, a process and no foreign call, so that the process ends as an uncaught signal ends
 //! it and its parent reads the same status. Windows has no such signal from Claude Code — it
-//! closes standard input, then ends the process tree 300 ms later — and nothing is added there:
-//! [`on_termination`] answers `false` (a console's Ctrl-C needs `SetConsoleCtrlHandler`, which D139
-//! approved, to be built and tested in slice WS-MC4's Windows visit: ADR-035's notes of slice
-//! WS-K38 hold its design).
+//! closes standard input, then ends the process tree 300 ms later —; a console's Ctrl-C,
+//! Ctrl-Break and closed window are its counterparts there (the administrator's decision D139,
+//! built by slice WS-MC4 as ADR-035's notes of slice WS-K38 designed it): [`on_termination`]
+//! registers a handler with `SetConsoleCtrlHandler` that makes the same two stores — Ctrl-C and
+//! Ctrl-Break meaning [`TerminationSignal::Interrupt`], the window closed
+//! [`TerminationSignal::Hangup`] — and answers them handled, so that the console's default
+//! handler, `ExitProcess` with `0xC000013A`, does not run; [`end_by`] exits with that status.
 
 use std::sync::atomic::AtomicBool;
 
@@ -180,14 +183,20 @@ mod imp {
 /// installed. The flag is the caller's to read; a later call replaces the flag the signals set.
 /// `SIGINT` and `SIGTERM` are caught even when the process ignores them (`manytalk mcp`'s clean
 /// stop, WS-MC1b); an ignored `SIGHUP` stays ignored, so that `nohup` keeps it ignored (D139). On
-/// Windows nothing is installed and the answer is `false`: Claude Code stops a stdio server there
-/// by closing its standard input.
+/// Windows (D139; slice WS-MC4) a console's Ctrl-C and Ctrl-Break set the flag as `SIGINT` does
+/// and its closed window as `SIGHUP` does (`SetConsoleCtrlHandler`); Claude Code stops a stdio
+/// server there by closing its standard input, which needs none of it. Elsewhere nothing is
+/// installed and the answer is `false`.
 pub fn on_termination(flag: &'static AtomicBool) -> bool {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         imp::install(flag)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        crate::windows::console::install(flag)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = flag;
         false
@@ -197,14 +206,20 @@ pub fn on_termination(flag: &'static AtomicBool) -> bool {
 /// As [`on_termination`], but a signal this process ignores — a background job of a
 /// non-interactive shell starts with `SIGINT` ignored, a process `nohup` started with `SIGHUP` —
 /// stays ignored, so that the caller changes nothing the signal did before (the administrator's
-/// decision D134: `manytalk serve`): whether every signal not ignored was caught. On Windows
-/// nothing is installed and the answer is `false`.
+/// decision D134: `manytalk serve`): whether every signal not ignored was caught. On Windows as
+/// [`on_termination`]: a process whose parent ignores Ctrl-C inherits that and gets no call for
+/// it, so it keeps ignoring it as before, and Ctrl-Break, which no process ignores, and a closed
+/// window still reach the handler (slice WS-MC4).
 pub fn on_termination_unless_ignored(flag: &'static AtomicBool) -> bool {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         imp::install_unless_ignored(flag)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        crate::windows::console::install(flag)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = flag;
         false
@@ -212,17 +227,27 @@ pub fn on_termination_unless_ignored(flag: &'static AtomicBool) -> bool {
 }
 
 /// The termination signal the handler of [`on_termination`] ran for last (D134), `None` before it
-/// ran — and always on Windows, where nothing is installed.
+/// ran: on Windows a console's Ctrl-C or Ctrl-Break as [`TerminationSignal::Interrupt`], its
+/// closed window as [`TerminationSignal::Hangup`] (slice WS-MC4).
 pub fn last_termination_signal() -> Option<TerminationSignal> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         TerminationSignal::of_number(imp::last())
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        TerminationSignal::of_number(crate::windows::console::last())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         None
     }
 }
+
+/// The status a console's default handler ends a process with on Windows, `STATUS_CONTROL_C_EXIT`
+/// (`0xC000013A`): what [`end_by`] exits with there, so that a parent reads what it read before
+/// the handler was installed (D134's "as it did before"; slice WS-MC4).
+pub const CONTROL_C_EXIT: u32 = 0xC000_013A;
 
 /// Ends the process as `signal` ends a process that does not catch it (the administrator's
 /// decision D134: `manytalk serve`, once it has removed its token files, ends with the status it
@@ -237,8 +262,14 @@ pub fn last_termination_signal() -> Option<TerminationSignal> {
 /// it exits then; and on every other system it exits at once. Each time with 128 and the signal's
 /// number, 129, 130 or 143: what a shell reports for a process the signal ended, but its parent's
 /// `waitpid` then reads an exit code, not the signal — the one case where the status differs
-/// from the one before D134.
+/// from the one before D134. On Windows (slice WS-MC4) the process exits at once with
+/// [`CONTROL_C_EXIT`], the status the console's default handler gave it before.
 pub fn end_by(signal: TerminationSignal) -> ! {
+    #[cfg(windows)]
+    {
+        let _ = signal;
+        std::process::exit(CONTROL_C_EXIT as i32)
+    }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if imp::restore_default(signal.number()) {
         use std::process::{Command, Stdio};
@@ -259,6 +290,7 @@ pub fn end_by(signal: TerminationSignal) -> ! {
             }
         }
     }
+    #[cfg(not(windows))]
     std::process::exit(128 + signal.number())
 }
 
@@ -331,6 +363,43 @@ mod tests {
         true
     }
 
+    /// Slice WS-MC4 (D139): the console handler, called directly as the system calls it on a
+    /// thread of its own, sets the flag and answers handled for Ctrl-C and Ctrl-Break — meaning
+    /// `SIGINT` —, and for a closed window — `SIGHUP` — after its wait; it leaves logging off and
+    /// shutting down unhandled, the flag as it was. Registered, it is registered once.
+    #[cfg(windows)]
+    #[test]
+    fn the_console_handler_sets_the_flag_and_answers_handled() {
+        use crate::windows::console::{CLOSE_WAIT, on_console_event};
+        use std::sync::atomic::Ordering;
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        assert!(
+            on_termination(&FLAG),
+            "SetConsoleCtrlHandler registered the handler"
+        );
+        assert!(on_termination_unless_ignored(&FLAG));
+        for event in [0, 1] {
+            FLAG.store(false, Ordering::Release);
+            assert_eq!(on_console_event(event), 1, "event {event} handled");
+            assert!(FLAG.load(Ordering::Acquire), "event {event} set the flag");
+            assert_eq!(
+                last_termination_signal(),
+                Some(TerminationSignal::Interrupt)
+            );
+        }
+        for event in [5, 6, 3, 99] {
+            FLAG.store(false, Ordering::Release);
+            assert_eq!(on_console_event(event), 0, "event {event} not handled");
+            assert!(!FLAG.load(Ordering::Acquire), "event {event} set no flag");
+        }
+        let started = std::time::Instant::now();
+        assert_eq!(on_console_event(2), 1);
+        assert!(started.elapsed() >= CLOSE_WAIT);
+        assert!(FLAG.load(Ordering::Acquire));
+        assert_eq!(last_termination_signal(), Some(TerminationSignal::Hangup));
+        assert_eq!(CONTROL_C_EXIT as i32, -1_073_741_510);
+    }
+
     #[test]
     fn the_signals_are_named_and_numbered_as_kill_takes_them() {
         // D134: `end_by` sends `kill -<name>`, and the fallback's status is 128 + the number.
@@ -351,7 +420,7 @@ mod tests {
         assert_eq!(TerminationSignal::of_number(9), None);
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     #[test]
     fn nothing_is_installed_elsewhere() {
         static FLAG: AtomicBool = AtomicBool::new(false);

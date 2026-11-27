@@ -492,7 +492,11 @@ answers `compileFailed` and nothing changed; (2) the staleness check (`e`, the e
 when it loaded the source, against the method's current installation: refused as `stale` when the
 selector's method changed since — a cheap optimistic check, a stream default); (3) the protected
 selectors of a value class refuse in `behaviorInstallMethod` as today (`ProtectedSemanticsError`,
-§28.3, §1.10); (4) `C addSelector: selector withMethod: method` installs — the primitive publishes
+§28.3, §1.10); (4) `C addSelector: selector withMethod: method` installs — since slice WS-K44
+`Behavior in: C addSelector: selector withMethod: method`, the same install point (the instance
+side's `addSelector:withMethod:` is its alias), which runs the install row on `C` without a
+message to it (`behaviorModifyOf`), so that a class-side override of `addSelector:withMethod:`,
+legal (D6), keeps no save from being made —; the primitive publishes
 the method dictionary's new version under its publication protocol (ADR-015 H7), bumps the
 code-modification epoch, which every method cache and every live attempt compares (ADR-019 B.10:
 an attempt whose code changed dooms itself), and `SystemChangeNotifier notify:` announces
@@ -592,7 +596,11 @@ header edit is a `ClassDefinition` parsed from the header text the browser sends
 `Classification` value with `kind` ∈ `#noChange`, `#ordinary`, `#descriptorChanging`,
 `#refused`, the `properties` that decide it, and `newVersionPossible`. The rules, applied in the
 image to the existing class's reflective state (the same comparison the headers leg of B.4
-checks):
+checks), read since slices WS-K43 and WS-K44 without a message to the class (`Behavior
+superclassOf:`, `instanceVariableNamesOf:`, `classVariableNamesOf:`, `classSideDeclarationsOf:`,
+`instanceShapeOf:`, `isValueClass:`, `valueDescriptorOf:`, `packageOf:` and kin; the
+`behaviorReadOf` primitive runs the instance-side row on the class), so that a class side's
+override of any of them decides no classification:
 
 | Property changed | Identity class | Value class (concrete) | Exception class |
 |---|---|---|---|
@@ -649,7 +657,11 @@ binding-modification protocol", `globalAtPut`'s; ADR-014 §3; ADR-011's M2 test 
 that rebinding leaves existing descriptions and tags unchanged) — in place: the name's binding
 object takes the new class as its value, so every method compiled before, whose literal frame holds
 that binding, refers to the new version and none keeps the old one (slice WS-K43's reading of
-`classBind`); (5) announce `#classVersioned`
+`classBind`); since slice WS-K44 steps (3) and (4) run on the new class without a message to it
+(`Behavior privateIn:addSelector:withMethod:`, `privateSealDefined:`, `privateBind:`; the
+`behaviorModifyOf` primitive), since the class side's own methods, installed first, may override
+`privateAddSelector:withMethod:`, `privateSealDefined` or `privateBind`; (5) announce
+`#classVersioned`
 (C.7). What stays: the old class object, its descriptor, its domain, its schema, its methods and
 its instances (§28.6.6: "the runtime retains an established descriptor for as long as it is needed
 to interpret reachable values …; rebinding a class name does not make the old descriptor
@@ -1393,7 +1405,9 @@ build help, and refuses a `target/` that already exists), Python 3 —; (3) `CAR
 (the runtime has no dependencies, ADR-007, so a clean build must not need the network; `stateright`
 is a dev-dependency of `mt-conformance` alone and is not built by `cargo build --release`); (4) the
 script **extracts the `sh` block under `## Quickstart` from `README.md`** and runs it line by line
-under a time limit (10 minutes for the build, 60 s per other line), replacing nothing but the
+under a time limit (10 minutes for the build, 60 s per other line; since slice WS-K44b 300 s for
+each of the two `manytalk test` lines, where 60 s were too few on Windows for the image's suite,
+and 60 s for every other line), replacing nothing but the
 `serve` line's interaction: it starts `serve --port 0` with a pipe as standard input, reads the URL,
 performs one `code.source` round trip and one `eval.evaluate` over the WebSocket (as `serve.rs`
 does), writes `stop` to the pipe and expects exit status 0; (5) every other line's exit status must

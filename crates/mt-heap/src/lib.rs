@@ -142,9 +142,9 @@ pub mod ephemeron;
 mod gc;
 // ADR-033 stage C (the administrator's decisions D133, D135, D136; slices WS-Z5, WS-FC1): the
 // frozen code region, its rule, and the measuring build `frozen-census`'s count of what a region
-// would keep as garbage. Compiled on macOS and Linux, chosen at the load by `HeapConfig::frozen`;
-// Windows compiles it off until slice WS-FC2 (ADR-033 H.3).
-#[cfg(not(windows))]
+// would keep as garbage. Compiled on every platform — on Windows since slice WS-FC2, its
+// reservation arm committing the region as the load and each re-form fill it (ADR-024 B.6) —,
+// chosen at the load by `HeapConfig::frozen`.
 mod frozen;
 // ADR-033 G.7, H.9 (the administrator's decision D136; slice WS-FC3): the frozen code region's
 // re-form, its dead objects reclaimed and surviving new code folded in; its map compiled on every
@@ -152,11 +152,11 @@ mod frozen;
 mod reform;
 // ADR-033 stage C, H.3 (slice WS-FC4): the region under the serial oracles — `Copier` against the
 // parallel copy, the layout oracle against `Copier` and the compaction against the layout oracle.
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 mod frozen_tests;
 // ADR-033 G.7, H.9 (the review of the batch of slices WS-FC3 and WS-FC4): the re-form across the
 // serial and the parallel copy, its mark's threads, its pause and the ceiling's trigger.
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 mod reform_tests;
 // ADR-032 G.4 (slices WS-R1P.1, WS-R1P.2): the parallel copy against the oracle, `Copier`, on every
 // platform.
@@ -264,26 +264,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mt_core::sync::lock(mutex)
 }
 
-/// The spaces [`SharedHeap`]'s `locate` tells apart by one mask: the two semispaces and, on macOS
-/// and Linux (ADR-033 stage C, G.2; slice WS-FC1), the frozen code region at
+/// The spaces [`SharedHeap`]'s `locate` tells apart by one mask: the two semispaces and (ADR-033
+/// stage C, G.2; slice WS-FC1 on macOS and Linux, WS-FC2 on Windows) the frozen code region at
 /// `base + 2·SPACE_STRIDE` and an empty fourth, so that the mask is two bits (`& 3`) where it is
-/// one — whether a heap forms the region or not (`HeapConfig::frozen`). Windows compiles the region
-/// off until slice WS-FC2 (ADR-033 H.3).
-#[cfg(windows)]
-const SPACES: usize = 2;
-#[cfg(not(windows))]
+/// one — whether a heap forms the region or not (`HeapConfig::frozen`).
 const SPACES: usize = 4;
 /// The frozen region's place among the spaces (ADR-033 stage C, G.2).
-#[cfg(not(windows))]
 pub(crate) const REGION: usize = 2;
-/// What `locate` accepts above a heap's base: its two semispaces' strides, and the frozen region's
-/// where it is compiled (ADR-033 stage C, G.2).
-#[cfg(windows)]
-const LOCATE_SPAN: u64 = 2 * SPACE_STRIDE;
-#[cfg(not(windows))]
+/// What `locate` accepts above a heap's base: its two semispaces' strides and the frozen region's
+/// (ADR-033 stage C, G.2).
 const LOCATE_SPAN: u64 = 3 * SPACE_STRIDE;
 /// The write guard's fault (ADR-033 stage C, G.8), out of line.
-#[cfg(all(feature = "frozen-verify", not(windows)))]
+#[cfg(feature = "frozen-verify")]
 #[cold]
 #[inline(never)]
 fn region_store_fault(oop: Oop) -> ! {
@@ -295,22 +287,22 @@ fn region_store_fault(oop: Oop) -> ! {
 
 /// The region verifier's exit line on standard error (the test build `frozen-verify`; ADR-033
 /// G.8; WS-FC4's review, m1): `manytalk` writes it as the command returns.
-#[cfg(all(feature = "frozen-verify", not(windows)))]
+#[cfg(feature = "frozen-verify")]
 pub fn frozen_verify_report_to_stderr() {
     eprintln!("{}", verify::region_report());
 }
 
 /// The frozen region's report as the command returns (ADR-033 stage C, H.2;
 /// `MANYTALK_FROZEN_REPORT`; the measuring build `frozen-knobs`, never shipped).
-#[cfg(all(feature = "frozen-knobs", not(windows)))]
+#[cfg(feature = "frozen-knobs")]
 pub fn frozen_report_from_env(label: &str) {
     frozen::region::report_from_env(label);
 }
 
-/// Whether this build can form the frozen code region (ADR-033 stage C, H.3; slice WS-FC1): macOS
-/// and Linux, where a heap forms it at its image's load when [`HeapConfig::frozen`] asks; Windows
-/// compiles it off until slice WS-FC2, and there `HeapConfig::frozen` has no effect.
-pub const FROZEN: bool = cfg!(not(windows));
+/// Whether this build can form the frozen code region (ADR-033 stage C, H.3; slice WS-FC1): every
+/// build, a heap forming it at its image's load when [`HeapConfig::frozen`] asks — on macOS and
+/// Linux since slice WS-FC1, on Windows since slice WS-FC2 (`false` there before it).
+pub const FROZEN: bool = true;
 
 /// The frozen code region of a heap, read-only ([`SharedHeap::frozen_code`]; ADR-033 stage C,
 /// H.1; slice WS-FC1): what `RuntimeDiagnostics frozenCode` answers.
@@ -330,7 +322,7 @@ pub struct FrozenCode {
     pub form_nanos: u64,
     /// The nanoseconds the whole load took (`Heap::load_configured`: decoding, validation, the
     /// reservation, the class table, the relocation copy and the region's cost, if any), at either
-    /// setting; 0 for a heap no load made, and on Windows until slice WS-FC2.
+    /// setting; 0 for a heap no load made.
     pub load_nanos: u64,
     /// The re-forms of the region so far (ADR-033 G.7, H.9; slice WS-FC3).
     pub reforms: FrozenReforms,
@@ -369,7 +361,6 @@ pub struct FrozenReforms {
     pub most_mark_threads: u64,
 }
 
-#[cfg(not(windows))]
 impl From<&frozen::region::Reforms> for FrozenReforms {
     fn from(r: &frozen::region::Reforms) -> FrozenReforms {
         FrozenReforms {
@@ -508,7 +499,7 @@ pub struct HeapConfig {
     /// `MANYTALK_GC_FROZEN_CODE`. Read by [`Heap::load_configured`] alone, which asserts the base
     /// aligned to `2·SPACE_STRIDE` where it is set, as the default base is (the region's address
     /// test finds the region's stride by that alignment; the review of slice WS-FC1, m1). On
-    /// Windows it has no effect: the region is compiled off there until slice WS-FC2 ([`FROZEN`]).
+    /// Windows since slice WS-FC2 ([`FROZEN`]), the region a reservation committed as it fills.
     pub frozen: bool,
     /// The frozen region's words, which a ceiling and a fixed heap count once (ADR-033 stage C,
     /// G.2): **the heap's own** — `SharedHeap`'s constructor sets it from the region the load
@@ -556,10 +547,7 @@ impl HeapConfig {
     pub fn bound_words(&self) -> usize {
         // ADR-033 stage C (G.2): the frozen region's words counted once against a fixed heap or a
         // ceiling, so that held cells compare with the base's.
-        #[cfg(not(windows))]
         let (fixed_words, ceiling_words) = self.held_less_region();
-        #[cfg(windows)]
-        let (fixed_words, ceiling_words) = (self.fixed_words, self.ceiling_words);
         match (fixed_words, ceiling_words) {
             (Some(fixed), _) => fixed,
             (None, Some(ceiling)) => ceiling / 2,
@@ -569,7 +557,6 @@ impl HeapConfig {
     }
 
     /// The fixed heap and the ceiling less the frozen region's words (ADR-033 stage C, G.2).
-    #[cfg(not(windows))]
     fn held_less_region(&self) -> (Option<usize>, Option<usize>) {
         (
             self.fixed_words
@@ -599,10 +586,7 @@ impl HeapConfig {
         workers: usize,
         next_tails: usize,
     ) -> usize {
-        #[cfg(not(windows))]
         let (fixed_words, ceiling_words) = self.held_less_region();
-        #[cfg(windows)]
-        let (fixed_words, ceiling_words) = (self.fixed_words, self.ceiling_words);
         match (fixed_words, ceiling_words) {
             (None, Some(ceiling)) if compaction != Compaction::Never => {
                 let tlab = workers.saturating_mul((self.max_words / 64).clamp(64, CHUNK_WORDS));
@@ -621,10 +605,7 @@ impl HeapConfig {
     /// (slice WS-RC6; before it `ceiling × 16 384 ÷ 16 744`), about 0.979 of it; the fixed heap
     /// (C.3: a compaction holds it as a copy does), or the reservation without either.
     pub fn compacting_bound_words(&self) -> usize {
-        #[cfg(not(windows))]
         let (fixed_words, ceiling_words) = self.held_less_region();
-        #[cfg(windows)]
-        let (fixed_words, ceiling_words) = (self.fixed_words, self.ceiling_words);
         match (fixed_words, ceiling_words) {
             (None, Some(ceiling)) => {
                 compact::compacting_bound_words(ceiling, self.shadow_pool_words())
@@ -749,9 +730,10 @@ pub(crate) struct FaultPoint {
 /// acquire load's immediate offset (`LDAPUR`, at most 255 bytes on AArch64; `copiers` and the
 /// rule boxed). In every build the fields keep their declared order (`repr(C)`): `spaces` first,
 /// then `active` and `threshold`, at the spaces' size — 128 bytes on macOS and Linux (four
-/// spaces of 32, ADR-033 G.2), 112 on Windows' reservation arm (two of 56), 64 in Windows'
-/// measuring build `zeroed-semispaces`; in the measuring build `placement`, whose `Space` holds
-/// its mapping beside the lent words, 192, 128 and 96. The compiler's layout put `active` at 272
+/// spaces of 32, ADR-033 G.2), 224 on Windows' reservation arm (four of 56 since slice WS-FC2;
+/// two before it, 112), 128 in Windows' measuring build `zeroed-semispaces`; in the measuring
+/// build `placement`, whose `Space` holds its mapping beside the lent words, 192, 256 (the one
+/// build the A.1 assertion below lets off) and 192. The compiler's layout put `active` at 272
 /// on the administrator's Windows machine (2026-11-13), past the reach with four spaces (WS-Z3a,
 /// WS-FC1), and at 264 in Windows' `zeroed-semispaces` with `placement`, the one build left to it
 /// until slice WS-K37.
@@ -825,7 +807,6 @@ pub struct SharedHeap {
     verify: Box<barrier_verify::Verifier>,
     /// The frozen code region's outward list and counts (ADR-033 stage C, G.3), boxed as `rule` is;
     /// its words are `spaces[REGION]`, empty where the load formed no region.
-    #[cfg(not(windows))]
     frozen: Box<frozen::region::Region>,
 }
 
@@ -838,8 +819,17 @@ pub struct SharedHeap {
 // runs is checked by any build for it (`cargo clippy` for Windows' two targets on the Mac). Before
 // it the assertion sat in the tests (slice WS-K37) and, earlier still, was the test
 // `the_allocation_paths_fields_stay_within_a_loads_offset`.
+//
+// One build is let off (slice WS-FC2): the measuring build `placement` on Windows' reservation arm,
+// whose four spaces of 64 bytes — the region's and the fourth among them since WS-FC2 — put
+// `active` at 256. It runs on x86-64 alone, where no immediate offset bounds a load; Windows'
+// ARM64 build is compiled, never run (ADR-024 A.5), and `placement` is never shipped.
 const _: () = assert!(
-    std::mem::offset_of!(SharedHeap, active) <= 248
+    cfg!(all(
+        windows,
+        feature = "placement",
+        not(feature = "zeroed-semispaces")
+    )) || std::mem::offset_of!(SharedHeap, active) <= 248
         && std::mem::offset_of!(SharedHeap, threshold) <= 248,
     "the allocation path's fields past an acquire load's immediate offset (ADR-032 A.1)"
 );
@@ -954,7 +944,6 @@ impl SharedHeap {
         // ADR-033 stage C (G.2; the review of slice WS-FC1, m1): the collector's address test
         // finds the region's stride by masking a semispace's base, so no reference into either
         // semispace may read as the region's — whether the heap forms one or not.
-        #[cfg(not(windows))]
         assert!(
             space::region_test_sound(config.base, config.max_words),
             "a heap base whose semispaces reach past the next 2·SPACE_STRIDE boundary: the frozen \
@@ -981,16 +970,9 @@ impl SharedHeap {
         // this thread, or an empty one; its words are the heap's own `region_words`, whatever the
         // caller's configuration said, so that a ceiling and a fixed heap count exactly the region
         // the heap holds.
-        #[cfg(not(windows))]
         let region = frozen::region::take_pending(config.base);
-        #[cfg(not(windows))]
         let config = HeapConfig {
             region_words: region.top(),
-            ..config
-        };
-        #[cfg(windows)]
-        let config = HeapConfig {
-            region_words: 0,
             ..config
         };
         // ADR-034 B.2 (slices WS-RC2, WS-RC2d): under `auto` within the copying bound, so that
@@ -1015,11 +997,7 @@ impl SharedHeap {
         let _ = nursery::words();
         let heap = SharedHeap {
             // ADR-033 stage C (G.2; slice WS-FC1): the region the loader formed on this thread, or
-            // an empty one, and an empty fourth space; on Windows the two semispaces alone until
-            // slice WS-FC2.
-            #[cfg(windows)]
-            spaces: [first, second],
-            #[cfg(not(windows))]
+            // an empty one, and an empty fourth space; on Windows too since slice WS-FC2.
             spaces: [
                 first,
                 second,
@@ -1060,7 +1038,6 @@ impl SharedHeap {
             probe: Box::new(Mutex::new(count_up::GcProbe::new(count_up::probe_on()))),
             #[cfg(feature = "barrier-verify")]
             verify: Box::new(barrier_verify::Verifier::new()),
-            #[cfg(not(windows))]
             frozen: Box::default(),
         };
         heap.warm_locks();
@@ -1472,13 +1449,10 @@ impl SharedHeap {
             && space.covers(oop.raw())
             && (((oop.raw() - space.base) >> 3) as usize) < space.top();
         // ADR-033 stage C: or into the frozen region below its top.
-        #[cfg(not(windows))]
-        let active = active || self.in_region(oop);
-        active
+        active || self.in_region(oop)
     }
 
     /// Whether `oop` is a reference into the frozen region below its top (ADR-033 stage C, G.2).
-    #[cfg(not(windows))]
     #[inline]
     pub(crate) fn in_region(&self, oop: Oop) -> bool {
         let region = &self.spaces[REGION];
@@ -1490,7 +1464,7 @@ impl SharedHeap {
     /// The region verifier's write guard (ADR-033 stage C, G.8; test build `frozen-verify`): a
     /// physical store into the frozen region is a fault — nothing but the collector's update of
     /// the outward slots, which does not pass here, ever writes it.
-    #[cfg(all(feature = "frozen-verify", not(windows)))]
+    #[cfg(feature = "frozen-verify")]
     #[inline]
     fn guard_region(&self, oop: Oop) {
         if self.in_region(oop) {
@@ -1499,15 +1473,10 @@ impl SharedHeap {
     }
 
     /// The frozen region's words as they stand (ADR-033 G.2): its load's selection, since slice
-    /// WS-FC3 changed by each re-form (H.9); 0 where the load formed no region, and on Windows.
+    /// WS-FC3 changed by each re-form (H.9); 0 where the load formed no region.
     #[inline]
     pub(crate) fn region_words(&self) -> usize {
-        #[cfg(not(windows))]
-        {
-            self.spaces[REGION].top()
-        }
-        #[cfg(windows)]
-        0
+        self.spaces[REGION].top()
     }
 
     /// The heap's configuration with the frozen region's words as they stand (ADR-033 G.2, H.9;
@@ -1526,27 +1495,22 @@ impl SharedHeap {
     /// WS-FC3 and WS-FC4, m4): where `method` lies in the frozen region its words are added to the
     /// estimate of the region's garbage, which the ceiling's trigger compares with B.2's shortfall
     /// before it marks; a re-form starts the estimate again. Called by the install and removal
-    /// primitives with the world stopped; nothing where the load formed no region, or on Windows.
+    /// primitives with the world stopped; nothing where the load formed no region.
     pub fn note_code_replaced(&self, method: Oop) {
-        #[cfg(not(windows))]
         if self.in_region(method) {
             let words = self.object_words(method) as u64;
             self.frozen
                 .replaced_words
                 .fetch_add(words, Ordering::Relaxed);
         }
-        #[cfg(windows)]
-        let _ = method;
     }
 
     /// The frozen region's space (ADR-033 stage C).
-    #[cfg(not(windows))]
     pub(crate) fn region_space(&self) -> &Space {
         &self.spaces[REGION]
     }
 
     /// The frozen region's state (ADR-033 stage C).
-    #[cfg(not(windows))]
     pub(crate) fn region_state(&self) -> &frozen::region::Region {
         &self.frozen
     }
@@ -1555,30 +1519,26 @@ impl SharedHeap {
     /// slice WS-FC1): whether the load formed it, its words, objects and outward slots, what the
     /// region cost the load and what the whole load took. A heap no load gave a region — the
     /// option off, the library's heaps — answers no region and zero counts, with the whole load's
-    /// time where a load made it; every heap on Windows until slice WS-FC2 answers
-    /// [`FrozenCode::default`]. Its words, objects and outward slots change only at a re-form
-    /// (ADR-033 G.7, H.9; slice WS-FC3; [`Heap::collect_code_garbage`]), whose record it carries.
+    /// time where a load made it (on Windows since slice WS-FC2; every heap there answered
+    /// [`FrozenCode::default`] before it). Its words, objects and outward slots change only at a
+    /// re-form (ADR-033 G.7, H.9; slice WS-FC3; [`Heap::collect_code_garbage`]), whose record it
+    /// carries.
     pub fn frozen_code(&self) -> FrozenCode {
-        #[cfg(not(windows))]
-        {
-            let words = self.spaces[REGION].top();
-            FrozenCode {
-                formed: words > 0,
-                words,
-                objects: self.frozen.objects(),
-                outward_slots: self.frozen.outward_len(),
-                form_nanos: self.frozen.form_ns.load(Ordering::Relaxed),
-                load_nanos: self.frozen.load_ns.load(Ordering::Relaxed),
-                reforms: FrozenReforms::from(&*lock(&self.frozen.reforms)),
-            }
+        let words = self.spaces[REGION].top();
+        FrozenCode {
+            formed: words > 0,
+            words,
+            objects: self.frozen.objects(),
+            outward_slots: self.frozen.outward_len(),
+            form_nanos: self.frozen.form_ns.load(Ordering::Relaxed),
+            load_nanos: self.frozen.load_ns.load(Ordering::Relaxed),
+            reforms: FrozenReforms::from(&*lock(&self.frozen.reforms)),
         }
-        #[cfg(windows)]
-        FrozenCode::default()
     }
 
     /// The frozen region's report line (ADR-033 stage C, H.2; `MANYTALK_FROZEN_REPORT`, the
     /// measuring build `frozen-knobs`).
-    #[cfg(all(feature = "frozen-knobs", not(windows)))]
+    #[cfg(feature = "frozen-knobs")]
     pub fn frozen_report(&self) -> String {
         frozen::region::report_line(&self.spaces[REGION], &self.frozen)
     }
@@ -1588,7 +1548,6 @@ impl SharedHeap {
     /// collector's own store into the region, inside the stop. An empty list where the load
     /// formed no region. The measuring build `frozen-knobs` counts the visits and their time for
     /// `MANYTALK_FROZEN_REPORT`.
-    #[cfg(not(windows))]
     pub(crate) fn trace_outward(&self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         #[cfg(feature = "frozen-knobs")]
         let started = std::time::Instant::now();
@@ -1629,14 +1588,7 @@ impl SharedHeap {
         );
         let off = addr - base;
         let which = ((off >> SPACE_SHIFT) & (SPACES as u64 - 1)) as usize;
-        #[cfg(windows)]
-        debug_assert_eq!(
-            which,
-            self.active.load(Ordering::Relaxed),
-            "{oop:?} refers into the inactive semispace"
-        );
         // ADR-033 stage C: the active semispace or the frozen region (G.2).
-        #[cfg(not(windows))]
         debug_assert!(
             which == self.active.load(Ordering::Relaxed) || which == REGION,
             "{oop:?} refers into the inactive semispace"
@@ -1740,7 +1692,7 @@ impl SharedHeap {
     /// the quiescence handshake there).
     pub fn set_tag(&self, oop: Oop, tag: Tag) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         let (space, i) = self.locate(oop);
         space.store(
@@ -1781,7 +1733,7 @@ impl SharedHeap {
     /// slice WS-W2.2): the collector writes it, so it is never a value's.
     pub fn complete_value(&self, oop: Oop, semantic_hash: u32) -> Result<(), CompletionError> {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         let (space, i, shape) = self.object(oop);
         let h0 = shape.header;
@@ -1949,7 +1901,7 @@ impl SharedHeap {
     #[inline]
     pub fn set_slot(&self, oop: Oop, index: usize, value: Oop) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         debug_assert!(
             !value.is_deferred(),
@@ -1982,7 +1934,7 @@ impl SharedHeap {
     #[inline]
     pub fn set_slot_seqcst(&self, oop: Oop, index: usize, value: Oop) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         debug_assert!(!value.is_deferred());
         let (space, b) = self.oop_body(oop, index);
@@ -2003,7 +1955,7 @@ impl SharedHeap {
     ) -> Result<Oop, Oop> {
         debug_assert!(!new.is_deferred());
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         let (space, b) = self.oop_body(oop, index);
         let exchanged = space.words[b + index]
@@ -2068,7 +2020,7 @@ impl SharedHeap {
     #[inline]
     pub fn set_word(&self, oop: Oop, index: usize, value: u64) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         let (space, b) = self.body(oop, &[Format::Words], index);
         // ADR-031 I.2 (measuring build `gc-census`).
@@ -2093,7 +2045,7 @@ impl SharedHeap {
     /// completion vouched for — debug builds check it; a completed value's bytes never change.
     pub fn set_byte(&self, oop: Oop, index: usize, value: u8) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         debug_assert!(
             !self.header0(oop).ascii(),
@@ -2147,7 +2099,7 @@ impl SharedHeap {
     /// Panics on another format or a unit out of bounds.
     pub fn update_unit_seqcst(&self, oop: Oop, unit: usize, mask: u64, bits: u64) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         debug_assert!(
             !self.header0(oop).ascii(),
@@ -2221,7 +2173,7 @@ impl SharedHeap {
     /// Panics on a length mismatch or a wrong format.
     pub fn set_bytes(&self, oop: Oop, data: &[u8]) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
-        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         let (space, i, shape) = self.object(oop);
         assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
@@ -2605,7 +2557,7 @@ impl Heap {
     /// — folded in above the slid top, then the semispace's copy. Under a ceiling where the copy
     /// would not fit even with the region's garbage counted (ADR-034 B.2), the re-form is declined
     /// and the collection runs as a requested one. Without a region (`--gc-frozen-code off`, a
-    /// heap no load made, Windows until slice WS-FC2) a requested collection.
+    /// heap no load made) a requested collection.
     /// [`SharedHeap::frozen_code`] reads the re-forms' record.
     pub fn collect_code_garbage(&mut self, roots: &mut [&mut dyn Roots]) {
         while !self.lead(roots, RoundKind::Collect, Cause::CodeGarbage, 0, |_, _| ()) {}
@@ -3275,7 +3227,6 @@ mod tests {
     }
 
     /// A small image of 1 500 objects (the frozen region's tests below).
-    #[cfg(not(windows))]
     fn small_image() -> Vec<u8> {
         let mut heap = Heap::new(HeapConfig {
             initial_words: 1 << 12,
@@ -3295,7 +3246,6 @@ mod tests {
     /// semispace's base down to 2·SPACE_STRIDE, so a heap's semispaces must not reach past the
     /// next such boundary — always so at an aligned base, so at the tests' second base for small
     /// semispaces, not where a semispace starts a GiB below a boundary and reserves two.
-    #[cfg(not(windows))]
     #[test]
     fn the_region_address_test_is_sound_at_the_bases_heaps_take() {
         let pair = 2 * SPACE_STRIDE;
@@ -3318,7 +3268,6 @@ mod tests {
 
     /// The review of slice WS-FC1, m1: a heap whose semispaces would let the address test misread
     /// their references is refused when it is made, before anything is reserved.
-    #[cfg(not(windows))]
     #[test]
     #[should_panic(expected = "the frozen region's address test would misread their references")]
     fn a_heap_base_the_region_test_would_misread_is_refused() {
@@ -3332,7 +3281,6 @@ mod tests {
     /// The review of slice WS-FC1, m1: a load that would form the frozen region at a base not
     /// aligned to 2·SPACE_STRIDE — the tests' second base — is refused before it forms anything,
     /// where it panicked at the first collection before.
-    #[cfg(not(windows))]
     #[test]
     #[should_panic(expected = "aligned to 2·SPACE_STRIDE (ADR-033 G.2): 0x7f0000000000 is not")]
     fn a_frozen_load_at_an_unaligned_base_is_refused() {
@@ -3351,7 +3299,6 @@ mod tests {
     /// default a frozen load is taken and its heap collects, the same image at the tests' second
     /// base without the region loads as before, and `region_words` is the heap's own — a caller's
     /// value is ignored, the region the load formed counted.
-    #[cfg(not(windows))]
     #[test]
     fn a_frozen_load_at_an_aligned_base_collects_and_region_words_is_the_heaps() {
         let image = small_image();
@@ -3755,9 +3702,10 @@ mod tests {
             zeroed_semispaces: true,
             ..HeapConfig::default()
         };
+        // The two semispaces; the frozen region and the fourth space, empty here, since slice
+        // WS-FC2.
         let whole = |heap: &Heap| {
-            heap.shared
-                .spaces
+            heap.shared.spaces[..2]
                 .iter()
                 .all(|space| space.words.len() == config.max_words && is_plain(space))
         };
@@ -3799,7 +3747,7 @@ mod tests {
             ..config
         })
         .shared
-        .spaces
+        .spaces[..2]
         {
             assert!(
                 !is_plain(space) && space.words.is_empty(),

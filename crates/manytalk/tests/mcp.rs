@@ -1624,7 +1624,8 @@ fn a_file_changed_on_disk_is_noticed_refuses_writes_and_is_adopted_only_on_the_u
             "evaluate",
             &format!(
                 r#"{{"workspace":"{w}","source":"[ SystemFile write: '{}/Shapes/Square.class.st' contents: 'x'. #written ] on: Error do: [ :e | e messageText ]"}}"#,
-                root.display()
+                // A Windows path's backslashes, escaped for the JSON string (slice WS-MC4).
+                root.display().to_string().replace('\\', "\\\\")
             ),
         ),
     );

@@ -165,7 +165,6 @@ pub(crate) fn verify_marked(
             references += 1;
             // ADR-033 stage C: a reference into the frozen region, which no compaction marks, is
             // no fault (its base two strides above the heap's, the semispaces' pair aligned).
-            #[cfg(not(windows))]
             if crate::space::in_region_range(space.base, target.raw()) {
                 continue;
             }
@@ -272,13 +271,9 @@ impl SharedHeap {
         done.objects = objects.len();
         // ADR-033 stage C (G.8): the frozen region's objects, walked from its base, every header
         // valid, none forwarded or marked; their first words noted apart.
-        #[cfg(not(windows))]
         let region = self.region_space();
-        #[cfg(not(windows))]
         let mut region_starts = Starts::new(region.top());
-        #[cfg(not(windows))]
         let mut region_objects = Vec::new();
-        #[cfg(not(windows))]
         {
             let mut at = 0;
             while at < region.top() {
@@ -301,27 +296,7 @@ impl SharedHeap {
             }
         }
         // Every reference slot at an object's first word below the top.
-        #[cfg(windows)]
-        let check = |holder: Option<usize>, slot: usize, target: Oop| {
-            let i = index_below(space, top, target).map_err(|what| HeapFault::Reference {
-                holder,
-                slot,
-                target,
-                what,
-            })?;
-            if starts.get(i) {
-                Ok(())
-            } else {
-                Err(HeapFault::Reference {
-                    holder,
-                    slot,
-                    target,
-                    what: "not an object's first word",
-                })
-            }
-        };
         // ADR-033 stage C: a reference may reach an object's first word in the frozen region too.
-        #[cfg(not(windows))]
         let check = |holder: Option<usize>, slot: usize, target: Oop| {
             if region.covers(target.raw()) {
                 let i = ((target.raw() - region.base) >> 3) as usize;
@@ -354,7 +329,6 @@ impl SharedHeap {
             }
         };
         // The frozen region's slots: each an immediate, a region object's or an active one's.
-        #[cfg(not(windows))]
         for &(at, shape) in &region_objects {
             if !shape.format.holds_oops() {
                 continue;
@@ -402,14 +376,11 @@ impl SharedHeap {
             check(None, usize::MAX, oop).map_err(|f| HeapFault::Ids {
                 what: format!("a key: {f}"),
             })?;
-            #[cfg(not(windows))]
             let word = if region.covers(oop.raw()) {
                 region.load(((oop.raw() - region.base) >> 3) as usize)
             } else {
                 space.load(((oop.raw() - space.base) >> 3) as usize)
             };
-            #[cfg(windows)]
-            let word = space.load(((oop.raw() - space.base) >> 3) as usize);
             if !Header0::from_raw(word).has_id() {
                 return Err(HeapFault::Ids {
                     what: format!("{oop:?} has an entry and no ID bit"),
@@ -432,13 +403,13 @@ impl SharedHeap {
             panic!("heap-verify (ADR-034 E.4) after {what}: {fault}");
         }
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier with it.
-        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        #[cfg(feature = "frozen-verify")]
         self.verify_region(what);
     }
 }
 
 /// What the region verifier checked in this process (WS-FC4's review, m1): its exit line.
-#[cfg(all(feature = "frozen-verify", not(windows)))]
+#[cfg(feature = "frozen-verify")]
 struct RegionTotals {
     /// The collections after which the region was checked, and those of heaps with none.
     verified: std::sync::atomic::AtomicU64,
@@ -450,7 +421,7 @@ struct RegionTotals {
     symbols: std::sync::atomic::AtomicU64,
 }
 
-#[cfg(all(feature = "frozen-verify", not(windows)))]
+#[cfg(feature = "frozen-verify")]
 static REGION_TOTALS: RegionTotals = RegionTotals {
     verified: std::sync::atomic::AtomicU64::new(0),
     unformed: std::sync::atomic::AtomicU64::new(0),
@@ -459,14 +430,14 @@ static REGION_TOTALS: RegionTotals = RegionTotals {
     symbols: std::sync::atomic::AtomicU64::new(0),
 };
 
-#[cfg(all(feature = "frozen-verify", not(windows)))]
+#[cfg(feature = "frozen-verify")]
 use std::sync::atomic::Ordering as AtomicOrdering;
 
 /// The region verifier's exit line (the test build `frozen-verify`; WS-FC4's review, m1): the
 /// collections after which it checked the region, the words and outward slots it compared and the
 /// table's region Symbols at the last check — or that it checked nothing, no heap of the process
 /// having formed the region (`--gc-frozen-code off`).
-#[cfg(all(feature = "frozen-verify", not(windows)))]
+#[cfg(feature = "frozen-verify")]
 pub fn region_report() -> String {
     let t = &REGION_TOTALS;
     let get = |a: &std::sync::atomic::AtomicU64| a.load(AtomicOrdering::Relaxed);
@@ -496,12 +467,12 @@ pub fn region_report() -> String {
 /// requested collection, under `MANYTALK_FROZEN_REPORT`, a mark of the whole heap from the roots
 /// with the region traced as any object, the outward list no root, which counts the region's
 /// garbage (G.6's second reading).
-#[cfg(all(feature = "frozen-verify", not(windows)))]
+#[cfg(feature = "frozen-verify")]
 impl SharedHeap {
     /// The region's Symbols the symbol table holds.
     pub(crate) fn region_table_symbols(&self) -> u64 {
         let space = self.active_space();
-        let Some(table) = crate::gc::SymbolTable::find(space, self.image_root()) else {
+        let Some(table) = crate::gc::SymbolTable::find(space.view(), self.image_root()) else {
             return 0;
         };
         let array = ((table.array.raw() - space.base) >> 3) as usize;
@@ -620,7 +591,8 @@ impl SharedHeap {
         if starts.is_empty() {
             return;
         }
-        let symbol_array = crate::gc::SymbolTable::find(space, self.image_root()).map(|t| t.array);
+        let symbol_array =
+            crate::gc::SymbolTable::find(space.view(), self.image_root()).map(|t| t.array);
         let mut active = Starts::new(space.top());
         let mut frozen = Starts::new(region.top());
         let mut work: Vec<Oop> = Vec::new();

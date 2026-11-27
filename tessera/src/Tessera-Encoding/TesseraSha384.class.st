@@ -1,4 +1,4 @@
-"I compute SHA-384 (FIPS 180-4, section 6.5: SHA-512's compression with its own initial hash, the first six words of the result), the digest H of TESSERA edition 16 (R0) under trust suite TS-1, in ManyTalk's Integers, 64-bit words masked to their width. TesseraSha384 digestOf: aByteArray answers the 48-byte digest; an instance holds the eight hash words of one computation. My constants are those of FIPS 180-4 section 4.2.3 and 5.3.4: the first 64 bits of the fractional parts of the cube roots of the first eighty primes, and of the square roots of the ninth to the sixteenth; the class side derives them by integer Newton iteration (derivedRoundConstants, derivedInitialHash), and the literals roundConstants and initialHash hold what that derivation gave, which a test compares. I am the stand-in for a primitive (ADR-T01 F, H6): correct, and slow, about a block of 128 bytes per millisecond."
+"I am SHA-384 (FIPS 180-4, section 6.5: SHA-512's compression with its own initial hash, the first six words of the result), the digest H of TESSERA edition 16 (R0) under trust suite TS-1. TesseraSha384 digestOf: aByteArray answers the 48-byte digest by the kernel's primitive, Sha384 digest: (ADR-T01 F, H6: 1 MiB in about 1.7 ms), and every caller of the port goes through it. TesseraSha384 computedDigestOf: aByteArray answers the same digest computed here in ManyTalk's Integers, 64-bit words masked to their width, about a block of 128 bytes per millisecond: the tests' second opinion, compared with the primitive. An instance holds the eight hash words of one computation. My constants are those of FIPS 180-4 section 4.2.3 and 5.3.4: the first 64 bits of the fractional parts of the cube roots of the first eighty primes, and of the square roots of the ninth to the sixteenth; the class side derives them by integer Newton iteration (derivedRoundConstants, derivedInitialHash), and the literals roundConstants and initialHash hold what that derivation gave, which a test compares."
 Class {
 	#name : #TesseraSha384,
 	#superclass : #IdentityObject,
@@ -76,8 +76,8 @@ TesseraSha384 class >> initialHash [
 
 { #category : #digesting }
 TesseraSha384 class >> digestOf: aByteArray [
-	"The 48-byte SHA-384 digest of aByteArray."
-	^ self new setUp digestOf: aByteArray
+	"The 48-byte SHA-384 digest of aByteArray, by the kernel's primitive (Sha384, ADR-T01 F row H6). computedDigestOf: answers the same digest computed here, the tests' second opinion."
+	^ Sha384 digest: aByteArray
 ]
 
 { #category : #initialization }
@@ -177,4 +177,10 @@ TesseraSha384 >> digestBytes [
 	1 to: 6 do: [ :i |
 		1 to: 8 do: [ :j | buffer at: i - 1 * 8 + j put: (((words at: i) bitShift: 8 - j * -8) bitAnd: 255) ] ].
 	^ buffer asByteArray
+]
+
+{ #category : #digesting }
+TesseraSha384 class >> computedDigestOf: aByteArray [
+	"The 48-byte SHA-384 digest of aByteArray, computed in Smalltalk from FIPS 180-4: about a block of 128 bytes per millisecond, so only the tests call it, beside digestOf:."
+	^ self new setUp digestOf: aByteArray
 ]
