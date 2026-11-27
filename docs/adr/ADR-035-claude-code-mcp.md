@@ -8005,7 +8005,8 @@ and stated in the refusals' texts:
 points are unchanged. The browser's Load from disk… sends `code.loadFromDisk { files: [{ path, hash,
 keep? }] }` with each file's `path` and `hash` as `code.diskChanges` answered them (`hash` null for
 a file gone) and `keep` the keys of targets changed in both whose image versions stay;
-`adopt_changes { workspace, paths?, keep? }` asks the user and then sends the same `code.loadFromDisk`
+`adopt_changes { workspace, paths?, keep? }` asks the user and then sends the same
+`code.loadFromDisk`
 (`McpEndpoint >> adoptChanges:`). A `package.st` among the files needs nothing more from a caller:
 its target's key is `package <name>`, and `keep` may name it (the image's record is then written
 over the file, `SourcesWriter >> syncTarget:`, as before).
@@ -8068,7 +8069,8 @@ over theirs) and the `--disk` leg's package step (`disk_package_steps`: a packag
 in, one naming an unknown requirement refused with the manager's text, the dialog left open and the
 record as it was, the file put back and nothing differing).
 
-Checks (the Mac, 2026-11-27 14:14; targeted, no timed runs, every build and test started only while no
+Checks (the Mac, 2026-11-27 14:14; targeted, no timed runs, every build and test started only while
+no
 `MEASURING` or `QUIET-WANTED` was held; the integrator's batch runs `scripts/check.sh`):
 `Web-Tools`, `Web-Server`, `Mcp-Server`, `Kernel-Tests`' `PackageManagerTest`, `PackageTest`,
 `SystemChangeNotifierTest`, `CodeRegistryTest` and `ClassDefinitionTest` and
@@ -8120,7 +8122,8 @@ older than the slice; all six are made.
    testAFileBackAtItsBaseIsAnnouncedAsGone`; the `--disk` leg's put-back checks the bar hidden
    beside `code.diskChanges`.
 
-Checks of the fixes (the Mac, 2026-11-27 15:39; no timed runs, each started only while no `MEASURING` or
+Checks of the fixes (the Mac, 2026-11-27 15:39; no timed runs, each started only while no
+`MEASURING` or
 `QUIET-WANTED` was held): the same packages under the reference and the parallel executor (524
 each, 0 failed); `manytalk lint corpus`; `web/embed.py --check`;
 `tools/tests/test_browser_check.py` (105); the browser legs `--edit`, `--menus` and `--disk` on
