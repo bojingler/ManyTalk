@@ -321,8 +321,8 @@ class PackageScriptTests(unittest.TestCase):
 
     def test_a_refused_notice_fails_the_packaging_before_an_archive_is_written(self):
         # D154: a binary that links a crate the notice would not cover is not packaged, on either
-        # platform.
-        for windows in (False, True):
+        # platform (natively on Windows its own branch alone, as the other tests there).
+        for windows in (True,) if WINDOWS else (False, True):
             with self.subTest(windows=windows):
                 root = self.tmp / ("windows" if windows else "macos")
                 repo = StubRepository(root, windows=windows, notices_exit=1)
