@@ -155,8 +155,9 @@ const FIND_DELAY_MS = 120;
 // a separator; menuEnabled says which apply to a selection.
 const MENU_BUTTONS = { packages: 'Package ▾', classes: 'Class ▾', protocols: 'Protocol ▾', selectors: 'Method ▾' };
 const MENU_ENTRIES = {
-  packages: [['Find class…', 'findClass'], null, ['New package…', 'newPackage'], ['Edit package…', 'editPackage'],
-    ['Remove package…', 'removePackage'], null, ['Export as Tonel', 'exportPackage']],
+  packages: [['Find class…', 'findClass'], null,
+    ['New package…', 'newPackage'], ['Edit package…', 'editPackage'], ['Remove package…', 'removePackage'], null,
+    ['Export as Tonel', 'exportPackage']],
   classes: [['Class references', 'classReferences'], null, ['New class…', 'newClass'], ['Remove class…', 'removeClass'], null,
     ['Export as Tonel', 'exportClass']],
   protocols: [['New protocol…', 'newProtocol'], ['Remove protocol…', 'removeProtocol']],

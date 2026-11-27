@@ -1304,7 +1304,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 228955 bytes, in 29 literals of at most 8192 bytes."
+	"web/mt-browser.js, 228959 bytes, in 29 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -1464,8 +1464,9 @@ const FIND_DELAY_MS = 120;
 // a separator; menuEnabled says which apply to a selection.
 const MENU_BUTTONS = { packages: ''Package ▾'', classes: ''Class ▾'', protocols: ''Protocol ▾'', selectors: ''Method ▾'' };
 const MENU_ENTRIES = {
-  packages: [[''Find class…'', ''findClass''], null, [''New package…'', ''newPackage''], [''Edit package…'', ''editPackage''],
-    [''Remove package…'', ''removePackage''], null, [''Export as Tonel'', ''exportPackage'']],
+  packages: [[''Find class…'', ''findClass''], null,
+    [''New package…'', ''newPackage''], [''Edit package…'', ''editPackage''], [''Remove package…'', ''removePackage''], null,
+    [''Export as Tonel'', ''exportPackage'']],
   classes: [[''Class references'', ''classReferences''], null, [''New class…'', ''newClass''], [''Remove class…'', ''removeClass''], null,
     [''Export as Tonel'', ''exportClass'']],
   protocols: [[''New protocol…'', ''newProtocol''], [''Remove protocol…'', ''removeProtocol'']],
