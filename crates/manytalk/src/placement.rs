@@ -9,9 +9,12 @@
 //! `shift=00,offset=none,pad=0000`, every field's default, is a set's default.
 //!
 //! - `shift=K`, the virtual layout: the image is opened at `HeapConfig::default().base` plus 8 × K
-//!   bytes ([`open_image`]), which resamples the method cache's slots — it indexes by the selector's
-//!   virtual address — and nothing else (Found 1): K = 0, 1, 2, 3, 5 and 8 words are one pattern on
-//!   every machine.
+//!   bytes ([`open_image`]), which resampled the method cache's slots while it indexed by the
+//!   selector's virtual address, until 0.6.0 (Found 1; K = 0, 1, 2, 3, 5 and 8 words were one
+//!   pattern on every machine), and since slice WS-SC1, the cache indexed by the selector's
+//!   identity hash (ADR-026 B.5 as amended for 0.7.0), moves nothing the cache sees: only B.5's
+//!   simulations of the address index (`MT_CACHE_SIMS`) still follow it. At `--gc-frozen-code on`
+//!   the region needs the default base (ADR-033 G.2), so only `shift=00` opens.
 //! - `offset=B` (or `none`), the real placement: each semispace's words begin B bytes past a 2 MiB
 //!   boundary (`mt_heap::Heap::set_placement_offset`; on Windows the platform crate's reservation), which
 //!   changes the hardware's view and nothing the cache sees; `none` keeps the system's own
@@ -38,7 +41,8 @@
 //! its page it is `address % page`. Under `MT_CACHE_SIMS=on` (ADR-026 B.5, B.6 item 5; slice
 //! WS-P4.1) each worker's field `w0.sims` adds B.5's simulated caches, `NAME:HITS/MISSES/EVICTIONS`
 //! each, comma-separated (`mt_interp::send::placement`), and `w0.unhashed` the lookups whose
-//! selector's identity hash was not read; the image's heap is attached for that as it opens.
+//! selector was no reference, so had no identity hash (since slice WS-SC1 the hash is the real
+//! cache's key, read by the send; the image's heap was attached for it before).
 //!
 //! # Why the shadows
 //!
@@ -57,7 +61,7 @@ use std::time::Instant;
 use mt_boot::{InspectError, OpenedImage, open_image_bytes_with};
 use mt_core::Pid;
 use mt_heap::{Heap, HeapConfig};
-use mt_interp::send::placement::{CacheCounts, SimReport, attach_heap, hot_functions};
+use mt_interp::send::placement::{CacheCounts, SimReport, hot_functions};
 use mt_interp::{Interpreter, Run};
 
 /// The environment variable the options are read from.
@@ -161,8 +165,6 @@ pub fn open_image_with(path: &Path, config: HeapConfig) -> Result<OpenedImage, I
     })?;
     let base = config.base + 8 * placement.shift;
     let opened = open_image_bytes_with(&bytes, HeapConfig { base, ..config })?;
-    // The simulations' identity index reads the selectors' hashes from this heap (ADR-026 B.5).
-    attach_heap(std::sync::Arc::clone(opened.heap.shared()));
     let mut record = lock();
     record.base = Some(base);
     record.spaces = Some(opened.heap.shared().placement_addresses());
