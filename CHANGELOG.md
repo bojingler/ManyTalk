@@ -111,6 +111,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   0.6.0 had no collision the identity hash's load reads 1.001 to 1.029 of 0.6.0's time on that loop
   and 0.999 to 1.019 on `send`, within the rows' spread; on x86-64 the price is not read yet.
 
+### Security
+
+- **On Windows the change journal is its user's alone wherever the project lies** (ADR-035 J.8;
+  slice WS-W2; 0.6.0's known limit). A project outside the user's profile, on a second drive for
+  instance, gave `build/journal/` its drive's access, which on the administrator's Windows machine
+  let every authenticated user modify the journal and every member of `Users` read it — the
+  sources of evaluations and their print strings, secrets included. Every start of
+  `manytalk mcp --project` and `serve --project --mcp` now checks and repairs it: the directory
+  holds exactly the three entries a directory under the profile inherits — the user, `SYSTEM` and
+  the Administrators, full control each, protected from its parent's —, the user owns it and all
+  it holds, and everything in it inherits those entries alone, what an earlier start or another
+  account left there included; a link or junction there, or any step that fails, leaves the
+  session without a journal, said on standard error. On a file system without ACLs (FAT, exFAT)
+  the journal is kept as before, every user's to read, and standard error says so (untested: no
+  such volume was at hand). The guarantee is the journal's own: a project folder other accounts
+  may write — its sources, its image, the `build/` that holds the journal — is theirs to change.
+
 ## [0.6.0] - 2026-11-26
 
 ManyTalk 0.6 (ADR-033's stage C, the engine plan's step RZB): the frozen code region — the image's
