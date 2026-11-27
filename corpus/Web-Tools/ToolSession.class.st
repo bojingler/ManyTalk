@@ -5516,7 +5516,7 @@ ToolSession >> retryPackagesIn: somePairs refused: someRefusals [
 	| var pending var progress |
 	pending := somePairs select: [ :pair | ((pair at: 2) at: 2) == #package and: [ someRefusals anySatisfy: [ :each | (each at: 'path') = (pair at: 1) and: [ (each at: 'target') = ((pair at: 2) at: 1) ] ] ] ].
 	progress := true.
-	[ progress and: [ pending notEmpty ] ] whileTrue: [ | still |
+	[ progress and: [ pending notEmpty ] ] whileTrue: [ | var still |
 		progress := false.
 		still := OrderedCollection new.
 		pending do: [ :pair | | text entry |
