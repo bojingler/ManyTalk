@@ -6140,8 +6140,10 @@ def load_from_disk_once(cdp):
     click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-disk button')].find(b => b.textContent === 'Load from disk…')")
     wait_until(cdp, "(() => { const d = document.querySelector('mt-browser').disk.dialog; return d.open && d.files.length > 0; })()", 15.0)
     before = disk_state(cdp)
+    previous = cdp.evaluate("document.querySelector('mt-browser .mt-browser-status').textContent")
     click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-load button')].find(b => b.textContent === 'Load')")
-    wait_until(cdp, "document.querySelector('mt-browser .mt-browser-status').textContent.startsWith('Loaded from disk')", 20.0)
+    wait_until(cdp, "(() => { const t = document.querySelector('mt-browser .mt-browser-status').textContent; "
+                    f"return t.startsWith('Loaded from disk') && t !== {json.dumps(previous)}; }})()", 20.0)
     browser_idle(cdp)
     return before, cdp.evaluate("document.querySelector('mt-browser .mt-browser-status').textContent")
 
