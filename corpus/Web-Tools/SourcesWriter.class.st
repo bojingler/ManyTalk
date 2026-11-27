@@ -805,7 +805,7 @@ SourcesWriter >> pollIfDue [
 
 { #category : #requests }
 SourcesWriter >> pollPaths: somePathsOrNil [
-	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
+	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged; a package.st since slice WS-K45 at the same state of its package's record instead (comparisonKeyOf:epoch:), since a record's changes advance no epoch —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
 	| light seen wanted epoch |
 	light := [ Json parse: (self host diverged: somePathsOrNil texts: false) ] on: Error do: [ :error | error return: nil ].
 	(light isKindOf: Dictionary) ifFalse: [ ^ self divergedFiles ].
@@ -822,17 +822,26 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 			(entry notNil
 				and: [ (entry at: 1) = (file at: 'hash' ifAbsent: [ nil ])
 				and: [ (entry at: 3) = (file at: 'baseHash' ifAbsent: [ nil ])
-				and: [ (entry at: 4) = epoch ] ] ])
+				and: [ (entry at: 4) = (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ])
 					ifFalse: [ wanted add: (file at: 'path') ] ] ].
 	wanted isEmpty ifFalse: [ | full |
 		full := [ Json parse: (self host diverged: wanted asArray asReadOnlyCopy texts: true) ] on: Error do: [ :error | error return: nil ].
 		(full isKindOf: Dictionary) ifTrue: [
 			(full at: 'files' ifAbsent: [ #() ]) do: [ :file |
 				((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [
-					self take: file epoch: epoch ] ] ] ].
+					self take: file epoch: (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ] ].
 	(somePathsOrNil isNil ifTrue: [ diverged keys asArray ] ifFalse: [ somePathsOrNil ]) do: [ :path |
-		(seen includes: path) ifFalse: [ self forget: path ] ].
+		(seen includes: path) ifFalse: [ self forgetReturned: path ] ].
 	^ self divergedFiles
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> comparisonKeyOf: aPath epoch: anEpoch [
+	"What a file's comparison with the image was made at, beside its hashes (pollPaths:): the code-modification epoch for a class or extension file; for a package.st the state of its package's record as the manager's turn compares it (PackageManager stateTextOf:; the review of slice WS-K45, 2), since a record's changes advance no epoch — so that a package.st is compared again once its record changed, and not at every poll, which would have taken the host's few texts a poll from the other files for good."
+	| slash |
+	(aPath endsWith: '/package.st') ifFalse: [ ^ anEpoch ].
+	slash := aPath indexOf: $/.
+	^ [ PackageManager stateTextOf: 'package ', (aPath copyFrom: 1 to: slash - 1) ] on: Error do: [ :error | error return: anEpoch ]
 ]
 
 { #category : #requests }
@@ -923,8 +932,27 @@ SourcesWriter >> forget: aPath [
 ]
 
 { #category : #'disk changes' }
+SourcesWriter >> forgetReturned: aPath [
+	"aPath is its base's bytes again on its own — a hand edit undone, a checkout back (the review of slice WS-K45, 6; since WS-MV5 such a return published nothing, so that a page's bar of files changed on disk kept naming the file): forgotten, and each target I had announced published once more as a change on disk, its disk version now the base's, so that the views and workspaces told of the change hear that it went. A file taken in is forgotten by forget: alone (adopted:hash:keep:taken:), its versions the image's."
+	| entry |
+	entry := diverged at: aPath ifAbsent: [ nil ].
+	(entry notNil and: [ announced includesKey: aPath ]) ifTrue: [
+		(entry at: 2) do: [ :target |
+			(target at: 2) == #file ifFalse: [
+				published := published + 1.
+				SystemChangeNotifier notify: (self changeOfTarget: (self returnOf: target) in: aPath) ] ] ].
+	self forget: aPath
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> returnOf: aTarget [
+	"aTarget as its file holds it once returned to its base: the base's version on disk, its category unknown."
+	^ ((aTarget copyFrom: 1 to: 6), { aTarget at: 10. nil }, (aTarget copyFrom: 9 to: 10)) asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
 SourcesWriter >> take: aFile epoch: anEpoch [
-	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at; with none it is its base again (rebase:hash:), else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
+	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at (for a package.st its record's state, comparisonKeyOf:epoch:); with none it is its base again (rebase:hash:), else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
 	| path hash baseHash targets |
 	path := aFile at: 'path'.
 	hash := aFile at: 'hash' ifAbsent: [ nil ].
@@ -1120,18 +1148,48 @@ SourcesWriter >> headerTargetOf: aClassOrNil named: aClassName base: baseBytes s
 
 { #category : #'disk changes' }
 SourcesWriter >> packageTargetsOf: aPackageName base: aBaseTextOrNil disk: aDiskTextOrNil [
-	"package.st as a target when it differs on disk from its base and from the image's record rendered (tonelOfPackage:), or none."
-	| record image changed |
+	"package.st as a target when it differs on disk from its base and from the image's record rendered (tonelOfPackage:), or none. Since slice WS-K45 the texts are compared as the records they declare where they read (ClassDefinitionReader readPackage:, partsOfPackageText:): a disk version that differs from its base in its formatting alone — the comment's lines, a requirement written as a string — is no change, and one that declares the image's record — its requirements, its comment and its policies, its #globals and other keys those of its base — is the image's version, so that a hand-formatted package.st counts as changed in both only where the record changed in the image. A text that does not read is compared as text, as before: it differs, and its adoption says why it is not taken in."
+	| record image disk base same changed |
 	aBaseTextOrNil = aDiskTextOrNil ifTrue: [ ^ #() ].
 	record := PackageManager packageNamed: aPackageName asSymbol.
 	image := record isNil ifTrue: [ nil ] ifFalse: [ self tonelOfPackage: record ].
-	(aDiskTextOrNil isNil
+	disk := self class partsOfPackageText: aDiskTextOrNil.
+	base := self class partsOfPackageText: aBaseTextOrNil.
+	((disk isKindOf: Array) and: [ (base isKindOf: Array) and: [ disk = base ] ]) ifTrue: [ ^ #() ].
+	same := aDiskTextOrNil isNil
 		ifTrue: [ image isNil ]
-		ifFalse: [ image notNil and: [ image trimmed = aDiskTextOrNil trimmed ] ]) ifTrue: [ ^ #() ].
+		ifFalse: [
+			(disk isKindOf: Array)
+				ifTrue: [ record notNil and: [ (self class package: record hasParts: disk named: aPackageName) and: [ (disk at: 6) = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ #() printString ]) ] ] ]
+				ifFalse: [ image notNil and: [ image trimmed = aDiskTextOrNil trimmed ] ] ].
+	same ifTrue: [ ^ #() ].
 	changed := aBaseTextOrNil isNil
 		ifTrue: [ image notNil ]
-		ifFalse: [ image isNil or: [ image trimmed ~= aBaseTextOrNil trimmed ] ].
+		ifFalse: [
+			(base isKindOf: Array)
+				ifTrue: [ record isNil or: [ (self class package: record hasParts: base named: aPackageName) not ] ]
+				ifFalse: [ image isNil or: [ image trimmed ~= aBaseTextOrNil trimmed ] ] ].
 	^ { { 'package ', aPackageName. #package. aPackageName. nil. nil. (changed ifTrue: [ #both ] ifFalse: [ #disk ]). aDiskTextOrNil. nil. image. aBaseTextOrNil } asReadOnlyCopy }
+]
+
+{ #category : #'disk changes' }
+SourcesWriter class >> partsOfPackageText: aTextOrNil [
+	"What a package.st's text declares, for a comparison (slice WS-K45; ClassDefinitionReader readPackage:): a read-only { name. requires. comment. temporaries. classVariables. others' text } — the comment nil when empty, the #globals and other keys printed —, nil for no text, #unreadable for one that does not read."
+	| read |
+	aTextOrNil isNil ifTrue: [ ^ nil ].
+	read := [ ClassDefinitionReader readPackage: aTextOrNil ] on: Error do: [ :error | error return: nil ].
+	read isNil ifTrue: [ ^ #unreadable ].
+	^ { read at: 1. read at: 2. ((read at: 3) isNil or: [ (read at: 3) isEmpty ]) ifTrue: [ nil ] ifFalse: [ read at: 3 ]. read at: 4. read at: 5. (read at: 6) asArray printString } asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
+SourcesWriter class >> package: aPackage hasParts: someParts named: aPackageName [
+	"Whether the package record aPackage is what someParts (partsOfPackageText:) declare for the directory aPackageName: the same name, requirements, comment — none and the empty one alike — and policies. The #globals and other keys are no part of a record."
+	^ (someParts at: 1) asString = aPackageName asString
+		and: [ (someParts at: 2) asArray = (aPackage requires asArray collect: [ :each | each asSymbol ])
+		and: [ (someParts at: 3) = ((aPackage comment isNil or: [ aPackage comment isEmpty ]) ifTrue: [ nil ] ifFalse: [ aPackage comment ])
+		and: [ (someParts at: 4) == aPackage temporaries
+		and: [ (someParts at: 5) == aPackage classVariables ] ] ] ]
 ]
 
 

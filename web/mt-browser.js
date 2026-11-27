@@ -65,7 +65,17 @@
 // poll publishes every two seconds while a tab is connected — with Load from disk…, a dialog that
 // shows each target's difference from the image's version to the disk's and takes the disk's
 // versions in (code.diskChanges, code.loadFromDisk), a target changed in both kept as the image's
-// when ticked. A save of such a class is refused conflict until then.
+// when ticked. A save of such a class is refused conflict until then. Since slice WS-K45 a changed
+// package.st is taken in too, its requirements and comment as a redefinition — an unknown
+// requirement or a cycle refused with the manager's text and left as it is.
+//
+// Edit package… (slice WS-K45; ADR-035 K.3): in the packages' menu, the package pane opened on the
+// selected package's record (code.package) — the name fixed, the requirements and the comment
+// editable —, Save redefining it (code.definePackage with redefine and the base it read); a record
+// changed since opens the compare view, Keep mine, Take theirs (Put mine back) and Merge as for a
+// class; the manager's refusals (an unknown requirement, a cycle) show with their texts. Disabled
+// for (unpackaged) and, under a project, a package of the kernel, its reason the entry's title
+// (menuReason).
 //
 // The lists refresh on code.changed events — another tab's change; this tab's own class and package
 // changes refresh what they changed themselves —, refreshPlan deciding what; an editor with unsaved
@@ -82,7 +92,9 @@
 //   code.defineClass  { package, definition, comment, newVersion?, methods? } → { name, kind, version, epoch, change, package }
 //                     a refused header change carries its classification
 //   code.removeClass  { name }                                → { epoch }
+//   code.package      { name }                                → { name, requires, comment, temporaries, classVariables, classes, kernel, kernelText?, state }
 //   code.definePackage { name, requires, comment }            → { name, epoch }
+//                     { name, redefine: true, base, requires, comment } → { name, epoch, change }; errors stale { requires, comment, state, removed? }
 //   code.removePackage { name }                               → { name, epoch }
 //                     under manytalk serve --sources-dir every change's reply adds written, the Tonel
 //                     files rewritten, and a file not written — or to delete by hand — is a warning
@@ -143,7 +155,8 @@ const FIND_DELAY_MS = 120;
 // a separator; menuEnabled says which apply to a selection.
 const MENU_BUTTONS = { packages: 'Package ▾', classes: 'Class ▾', protocols: 'Protocol ▾', selectors: 'Method ▾' };
 const MENU_ENTRIES = {
-  packages: [['Find class…', 'findClass'], null, ['New package…', 'newPackage'], ['Remove package…', 'removePackage'], null,
+  packages: [['Find class…', 'findClass'], null,
+    ['New package…', 'newPackage'], ['Edit package…', 'editPackage'], ['Remove package…', 'removePackage'], null,
     ['Export as Tonel', 'exportPackage']],
   classes: [['Class references', 'classReferences'], null, ['New class…', 'newClass'], ['Remove class…', 'removeClass'], null,
     ['Export as Tonel', 'exportClass']],
@@ -151,7 +164,7 @@ const MENU_ENTRIES = {
   selectors: [['Implementors', 'implementors'], ['Senders', 'senders'], null, ['New method…', 'newMethod'], ['Remove method…', 'removeMethod']],
 };
 const MENU_TITLES = {
-  packages: 'The packages\' menu: Find class, New package, Remove package, Export as Tonel',
+  packages: 'The packages\' menu: Find class, New package, Edit package, Remove package, Export as Tonel',
   classes: 'The classes\' menu: Class references, New class, Remove class, Export as Tonel',
   protocols: 'The protocols\' menu: New protocol, Remove protocol',
   selectors: 'The selected method\'s menu: its implementors and its senders, New method, Remove method',
@@ -161,6 +174,8 @@ const SELECTION_KEY = 'manytalk.browser';
 const PROTOCOLS_KEY = 'manytalk.browser.protocols';
 const UNSAVED_KEY = 'manytalk.browser.unsaved';
 const UNDO_KEY = 'manytalk.browser.undo';
+// Edit package…'s unsaved requirements and comment, kept for the tab (the review of slice WS-K45, 5).
+const UNSAVED_PACKAGE_KEY = 'manytalk.browser.unsavedPackage';
 const VIEW_NAME = 'browser';
 const MARKS_INTERVAL_MS = 5000;
 const NOTICE_BURST = 16;
@@ -381,6 +396,10 @@ function forgetUnsaved() {
   storeObject(UNSAVED_KEY, null);
 }
 
+function forgetUnsavedPackage() {
+  storeObject(UNSAVED_PACKAGE_KEY, null);
+}
+
 /** The text Take theirs set aside (manytalk.browser.undo), or null. */
 function rememberedUndo() {
   return storedObject(UNDO_KEY);
@@ -591,8 +610,10 @@ export function referencesHeading(operation, answer, shown) {
 
 /**
  * Whether a pane menu's entry (its action, MENU_ENTRIES) applies to the selection (slice WS-E10.1):
- * `state` is { package, klass, classHash, protocol, selector, readOnly } — readOnly the method editor
- * showing a derived method or a retired version's. Find class and New package always; what reads a
+ * `state` is { package, klass, classHash, protocol, selector, readOnly, kernelPackage } — readOnly the
+ * method editor showing a derived method or a retired version's, kernelPackage whether the selected
+ * package is the kernel's under a project (code.packages' kernel; slice WS-K45), whose record Edit
+ * package… does not change (ADR-035 B.5). Find class and New package always; what reads a
  * class or a method (Export as Tonel, Class references, Implementors, Senders) the class bound to its
  * name, or a selector, for which the reading menus serve a retired version's method too; what changes
  * a class (New and Remove protocol, New method, Remove class) the class bound to its name — never a
@@ -610,6 +631,8 @@ export function menuEnabled(action, state) {
     case 'removePackage':
     case 'newClass':
       return realPackage;
+    case 'editPackage':
+      return realPackage && state.kernelPackage !== true;
     case 'exportPackage':
       return state.package !== null;
     case 'classReferences':
@@ -628,6 +651,38 @@ export function menuEnabled(action, state) {
     default:
       return false;
   }
+}
+
+/**
+ * Why a pane menu's entry is disabled for the selection, the entry's title, or null when it applies
+ * or says nothing more than its being disabled (slice WS-K45): Edit package… for no package,
+ * (unpackaged) and a package of the kernel under a project. Pure: mirrored and tested by
+ * tools/tests/test_browser_check.py.
+ */
+export function menuReason(action, state) {
+  if (action !== 'editPackage' || menuEnabled(action, state)) {
+    return null;
+  }
+  if (state.package === null) {
+    return 'Select a package to edit its requirements and comment';
+  }
+  if (state.package === UNPACKAGED) {
+    return `${UNPACKAGED} holds the classes declared at run time: it has no record to edit`;
+  }
+  return `${state.package} is a package of the kernel: under a project its record is the release's and is never changed (ADR-035 B.5)`;
+}
+
+/**
+ * A package's record as one text, for the compare view (slice WS-K45): its requirements on the first
+ * line, its comment after a blank line. Pure: mirrored by tools/browser_check.py.
+ */
+export function packageText(requires, comment) {
+  return `requires ${(requires ?? []).join(' ') || '(none)'}\n\n${comment ?? ''}`;
+}
+
+/** The requirements a package pane's field names, in order: names separated by spaces or commas. */
+function requiresOf(text) {
+  return String(text ?? '').split(/[\s,]+/).filter(Boolean);
 }
 
 /**
@@ -750,6 +805,12 @@ class MtBrowser extends HTMLElement {
   #packageName = null;
   #packageRequires = null;
   #packageComment = null;
+  #packageDefine = null;
+  // Edit package…'s form (slice WS-K45): { name, base: { requires, comment, state } } while the
+  // package pane edits a package's record, null while it defines a new one.
+  #packageForm = null;
+  // The packages code.packages marks the kernel's (under a project; slice WS-K45).
+  #kernelPackages = new Set();
   #marker = null;
   #warnings = null;
   #exportPane = null;
@@ -1023,6 +1084,8 @@ class MtBrowser extends HTMLElement {
     this.#loadFiles = files;
     if (files.length === 0) {
       this.#loadStatus.textContent = 'Nothing differs on disk: the files are what the image read or wrote.';
+      // The bar named files that differ no more (the review of slice WS-K45, 6): it goes too.
+      this.#refreshDisk();
       return;
     }
     for (const file of files) {
@@ -1544,11 +1607,14 @@ class MtBrowser extends HTMLElement {
   newPackage() {
     this.#editing = null;
     this.#classEditing = null;
+    this.closeCompare();
     this.#packageEditing = true;
+    this.#packageForm = null;
     this.#heading.textContent = '(new package)';
     delete this.#heading.dataset.changed;
     this.#hidePanes();
     this.#text.dataset.kind = 'package';
+    this.#showPackageMode();
     this.#packageName.value = '';
     this.#packageRequires.value = 'Kernel-Objects';
     this.#packageComment.value = '';
@@ -1562,8 +1628,12 @@ class MtBrowser extends HTMLElement {
     if (!this.#packageEditing) {
       return;
     }
+    if (this.#packageForm !== null) {
+      await this.savePackage();
+      return;
+    }
     const name = this.#packageName.value.trim();
-    const requires = this.#packageRequires.value.split(/[\s,]+/).filter(Boolean);
+    const requires = requiresOf(this.#packageRequires.value);
     const comment = this.#packageComment.value;
     if (!name) {
       this.#setStatus('A package needs a name.', 'error');
@@ -1573,6 +1643,10 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Defining ${name}`, 'busy');
     try {
       const result = await client.request('code.definePackage', { name, requires, comment: comment.trim() ? comment : null });
+      if (this.#conflict !== null && this.#conflict.kind === 'package') {
+        this.closeCompare();
+      }
+      forgetUnsavedPackage();
       this.#packageEditing = false;
       this.#selection = { package: result.name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
       await this.refresh();
@@ -1585,10 +1659,219 @@ class MtBrowser extends HTMLElement {
 
   /** Closes the package pane. */
   cancelPackage() {
+    const edited = this.#packageForm;
+    forgetUnsavedPackage();
     this.#packageEditing = false;
+    this.#packageForm = null;
+    this.closeCompare();
     this.#packagePane.hidden = true;
-    this.#showText('No package defined.', this.#selection.package ?? 'Browser');
+    this.#showText(edited === null ? 'No package defined.' : `${edited.name} left as it is.`, this.#selection.package ?? 'Browser');
     this.#updateTools();
+  }
+
+  /**
+   * Edit package… (slice WS-K45): the package pane on the selected package's record as the image
+   * holds it (code.package) — the name fixed, the requirements and the comment editable —, the
+   * record kept as the form's base; Save redefines the package on that base (savePackage). A package
+   * of the kernel under a project is not offered (menuReason says why).
+   */
+  async editPackage() {
+    const name = this.#selection.package;
+    if (!menuEnabled('editPackage', { ...this.#selection, kernelPackage: this.#kernelPackages.has(name) })) {
+      return;
+    }
+    this.#setStatus(`Reading ${name}`, 'busy');
+    let record;
+    try {
+      record = await client.request('code.package', { name });
+    } catch (error) {
+      this.#setStatus(refusalText('Not opened', error), 'error');
+      return;
+    }
+    if (this.#selection.package !== name) {
+      return;
+    }
+    if (record.kernel === true) {
+      this.#kernelPackages.add(name);
+      this.#setStatus(record.kernelText ?? menuReason('editPackage', { ...this.#selection, kernelPackage: true }), 'error');
+      return;
+    }
+    this.#editing = null;
+    this.#classEditing = null;
+    this.closeCompare();
+    this.#hidePanes();
+    this.#packageEditing = true;
+    this.#fillPackageForm(name, record);
+    this.#text.dataset.kind = 'package';
+    this.#packagePane.hidden = false;
+    this.#packageComment.focus();
+    this.#updateUndo();
+    if (!this.#restoreUnsavedPackage(name)) {
+      this.#setStatus(`Edit ${name}'s requirements and comment, then Save.`, 'idle');
+    }
+  }
+
+  /**
+   * The unsaved requirements and comment kept for `name` (the review of slice WS-K45, 5: a changed
+   * form left — another item chosen, the page reloaded — is not lost), back in the pane over the base
+   * they were typed on, so that a record changed since is compared at Save. Answers whether any came back.
+   */
+  #restoreUnsavedPackage(name) {
+    const kept = storedObject(UNSAVED_PACKAGE_KEY);
+    if (kept === null || kept.name !== name || kept.base === null || typeof kept.base !== 'object') {
+      return false;
+    }
+    this.#packageForm = { name, base: { requires: Array.isArray(kept.base.requires) ? kept.base.requires : [],
+      comment: typeof kept.base.comment === 'string' ? kept.base.comment : '', state: typeof kept.base.state === 'string' ? kept.base.state : null } };
+    this.#packageRequires.value = String(kept.requires ?? '');
+    this.#packageComment.value = String(kept.comment ?? '');
+    this.#setStatus(`Your unsaved requirements and comment of ${name} are back; Save compares them if the package changed since.`, 'changed');
+    return true;
+  }
+
+  /** Keeps the package form's unsaved text for the tab (or forgets it when there is none), at each keystroke. */
+  #noteUnsavedPackage() {
+    if (this.isPackageDirty) {
+      const { name, base } = this.#packageForm;
+      storeObject(UNSAVED_PACKAGE_KEY, { name, base, requires: this.#packageRequires.value, comment: this.#packageComment.value });
+    } else if (this.#packageEditing && this.#packageForm !== null) {
+      forgetUnsavedPackage();
+    }
+    if (this.#conflict !== null && this.#conflict.kind === 'package') {
+      this.#showCompare();
+    }
+  }
+
+  /** The package pane in edit mode on `record` (code.package's answer, or a stale refusal's theirs) as its base. */
+  #fillPackageForm(name, record) {
+    const requires = Array.isArray(record.requires) ? record.requires : [];
+    const comment = typeof record.comment === 'string' ? record.comment : '';
+    this.#packageForm = { name, base: { requires, comment, state: typeof record.state === 'string' ? record.state : null } };
+    this.#heading.textContent = `${name}  ·  package`;
+    delete this.#heading.dataset.changed;
+    this.#showPackageMode();
+    this.#packageName.value = name;
+    this.#packageRequires.value = requires.join(' ');
+    this.#packageComment.value = comment;
+  }
+
+  /** The package pane's name field and first button as its mode has them: Define for a new package, Save for Edit package…. */
+  #showPackageMode() {
+    const editing = this.#packageForm !== null;
+    this.#packagePane.dataset.mode = editing ? 'edit' : 'new';
+    this.#packageName.readOnly = editing;
+    this.#packageDefine.textContent = editing ? 'Save' : 'Define';
+    this.#packageDefine.title = editing
+      ? 'Save the package\'s requirements and comment in the image (code.definePackage, redefine)'
+      : 'Define the package in the image (code.definePackage)';
+  }
+
+  /** Whether the package pane's requirements or comment differ from the record Edit package… read. */
+  get isPackageDirty() {
+    const form = this.#packageForm;
+    if (!this.#packageEditing || form === null) {
+      return false;
+    }
+    return requiresOf(this.#packageRequires.value).join(' ') !== form.base.requires.join(' ') || this.#packageComment.value !== form.base.comment;
+  }
+
+  /**
+   * Save of Edit package… (slice WS-K45): code.definePackage with redefine, the requirements and the
+   * comment of the pane and the base it read. A record changed since is refused stale and compared
+   * (#openPackageConflict); the manager's refusals — an unknown requirement, a cycle — and a
+   * package.st changed on disk (conflict) show with their texts. Answers whether it saved.
+   */
+  async savePackage() {
+    const form = this.#packageForm;
+    if (!this.#packageEditing || form === null) {
+      return false;
+    }
+    const requires = requiresOf(this.#packageRequires.value);
+    const comment = this.#packageComment.value;
+    this.#setStatus(`Saving ${form.name}`, 'busy');
+    let result;
+    try {
+      result = await client.request('code.definePackage', { name: form.name, redefine: true, base: form.base, requires, comment: comment.trim() ? comment : null });
+    } catch (error) {
+      if (error && error.tag === 'stale') {
+        const details = error.details ?? {};
+        // Removed since the form read it (the review of slice WS-K45, 3): the pane keeps your text and
+        // the compare view shows theirs absent — Keep mine defines the package anew —, as a class
+        // pane's stale save of a removed class does.
+        this.#heading.dataset.changed = 'elsewhere';
+        this.#setStatus(`Not saved: ${error.message} [stale]`, 'error');
+        await this.#openPackageConflict(details.removed === true ? null : Array.isArray(details.requires) ? details : undefined);
+        return false;
+      }
+      this.#setStatus(refusalText('Not saved', error), 'error');
+      return false;
+    }
+    if (this.#packageForm !== form) {
+      return true;
+    }
+    const kept = this.#conflict !== null && this.#conflict.kind === 'package' ? this.#conflict : null;
+    forgetUnsavedPackage();
+    this.#packageForm = { name: form.name, base: { requires, comment: comment.trim() ? comment : '', state: null } };
+    if (kept !== null && kept.mode === 'merge') {
+      this.closeCompare();
+    }
+    await this.#reloadPackageBase(form.name);
+    this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+    this.#setStatus(result.change === 'noChange'
+      ? `${form.name} is as you saved it: no change`
+      : `Saved package ${form.name} (requires ${requires.join(' ') || 'nothing'})${writtenNote(result)}`, 'result');
+    this.#updateTools();
+    return true;
+  }
+
+  /** The form's base read again after its save (code.package), so that the next Save names the record it made. */
+  async #reloadPackageBase(name) {
+    try {
+      const record = await client.request('code.package', { name });
+      if (this.#packageForm !== null && this.#packageForm.name === name) {
+        this.#packageForm = { name, base: { requires: Array.isArray(record.requires) ? record.requires : [], comment: record.comment ?? '', state: record.state ?? null } };
+      }
+    } catch {
+      // The record is read again at the next Edit package…; a stale save then compares.
+    }
+  }
+
+  /**
+   * The package form's conflict (slice WS-K45; ADR-035 K.3): its save was refused stale — another
+   * writer changed the record since the form read it, or removed the package. Theirs is the
+   * refusal's record (`theirs`), read again (code.package) when the refusal came from the manager's
+   * turn without it, null for a package that is gone; the compare view shows the base, theirs and
+   * yours.
+   */
+  async #openPackageConflict(theirs) {
+    const form = this.#packageForm;
+    if (form === null) {
+      return;
+    }
+    let record = theirs;
+    if (record === undefined) {
+      try {
+        record = await client.request('code.package', { name: form.name });
+      } catch (error) {
+        if (!error || error.tag !== 'notFound') {
+          this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+          return;
+        }
+        record = null;
+      }
+    }
+    if (this.#packageForm !== form) {
+      return;
+    }
+    const latest = changeLog.latestOf(form.name, null, null);
+    this.#conflict = {
+      kind: 'package', mode: 'open', klass: null, name: form.name,
+      who: latest ? changedBy(latest, this.#ownSession) : 'another writer',
+      base: packageText(form.base.requires, form.base.comment),
+      theirs: record === null ? null : packageText(record.requires, record.comment ?? ''),
+      theirsRecord: record === null ? null : { requires: Array.isArray(record.requires) ? record.requires : [], comment: record.comment ?? '', state: record.state ?? null },
+    };
+    this.#showCompare();
   }
 
   /** Removes the selected package after a confirmation (code.removePackage); one with classes is refused. */
@@ -2169,6 +2452,44 @@ class MtBrowser extends HTMLElement {
     return false;
   }
 
+  /**
+   * Another writer's change of the package Edit package… shows (the review of slice WS-K45, 4; as a
+   * class pane's): under unsaved text the compare view opens — theirs read again, absent for a
+   * package removed —; an unmodified pane is read again, or closed with a sentence when the package
+   * was removed. Any other package's change leaves the pane alone.
+   */
+  async #afterPackageChange(data, who) {
+    const form = this.#packageForm;
+    if (!this.#packageEditing || form === null || this.#packagePane.hidden || data.class !== form.name) {
+      return;
+    }
+    if (this.isPackageDirty) {
+      this.#setStatus(`The package ${form.name} ${data.kind === 'packageRemoved' ? 'was removed' : 'changed'} by ${who} while you edited it: compare the two below.`, 'changed');
+      this.#heading.dataset.changed = 'elsewhere';
+      await this.#openPackageConflict(data.kind === 'packageRemoved' ? null : undefined);
+      return;
+    }
+    if (data.kind === 'packageRemoved') {
+      this.#packageEditing = false;
+      this.#packageForm = null;
+      this.#packagePane.hidden = true;
+      this.#showText(`${form.name} was removed by ${who}.`, 'Browser');
+      this.#setStatus(`${form.name} was removed by ${who}.`, 'changed');
+      return;
+    }
+    try {
+      const record = await client.request('code.package', { name: form.name });
+      if (this.#packageForm !== form || this.isPackageDirty) {
+        return;
+      }
+      this.#fillPackageForm(form.name, record);
+      this.#setStatus(`${form.name} changed — changed by ${who}: reloaded.`, 'changed');
+      this.#heading.dataset.changed = 'elsewhere';
+    } catch (error) {
+      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+    }
+  }
+
   /** This tab's session number, for "this tab" in the origins' words. */
   get #ownSession() {
     return client.session?.number ?? null;
@@ -2206,6 +2527,8 @@ class MtBrowser extends HTMLElement {
       await this.#openMethodConflict(data);
     } else if (plan.source === 'classMark' || plan.source === 'class' || plan.source === 'classRemoved') {
       await this.#afterClassChange(data, who);
+    } else if (PACKAGE_KINDS.includes(String(data.kind ?? ''))) {
+      await this.#afterPackageChange(data, who);
     } else if (plan.source === 'reload' && this.#selection.selector === data.selector) {
       await this.selectSelector(data.selector);
       this.#setStatus(`${data.class} >> ${data.selector} changed by ${who}: reloaded.`, 'changed');
@@ -2465,9 +2788,17 @@ class MtBrowser extends HTMLElement {
 
   /** The pane's entries enabled or disabled (aria-disabled) for the selection, as menuEnabled says. */
   #refreshMenu(pane) {
-    const state = { ...this.#selection, readOnly: this.#editing !== null && this.#editing.readOnly };
+    const state = { ...this.#selection, readOnly: this.#editing !== null && this.#editing.readOnly,
+      kernelPackage: this.#kernelPackages.has(this.#selection.package) };
     for (const item of this.#menus[pane].menu.querySelectorAll('[role="menuitem"]')) {
       item.setAttribute('aria-disabled', String(!menuEnabled(item.dataset.action, state)));
+      // Since slice WS-K45 a disabled entry may say why (menuReason): its title.
+      const reason = menuReason(item.dataset.action, state);
+      if (reason === null) {
+        item.removeAttribute('title');
+      } else {
+        item.title = reason;
+      }
     }
   }
 
@@ -2548,6 +2879,7 @@ class MtBrowser extends HTMLElement {
     switch (action) {
       case 'findClass': return this.findClass();
       case 'newPackage': return this.newPackage();
+      case 'editPackage': return this.editPackage();
       case 'removePackage': return this.removeSelectedPackage();
       case 'exportPackage': return this.exportSelected('package');
       case 'classReferences': return this.openReferences('code.references');
@@ -2608,7 +2940,7 @@ class MtBrowser extends HTMLElement {
         this.#fillList('classes', [], null);
         this.#fillList('protocols', [], null);
         this.#fillList('selectors', [], null);
-        if (!this.isDirty && !this.isClassDirty) {
+        if (!this.isDirty && !this.isClassDirty && !this.isPackageDirty) {
           this.#editing = null;
           this.#classEditing = null;
           this.#showText(`${pkg} was removed elsewhere.`, 'Browser');
@@ -2950,6 +3282,9 @@ class MtBrowser extends HTMLElement {
     if (conflict === null) {
       return '';
     }
+    if (conflict.kind === 'package') {
+      return packageText(requiresOf(this.#packageRequires.value), this.#packageComment.value);
+    }
     return conflict.kind === 'method' ? this.#editor.value : classText(this.#headerEditor.value, this.#commentEditor.value);
   }
 
@@ -2960,8 +3295,9 @@ class MtBrowser extends HTMLElement {
       this.#comparePane.hidden = true;
       return;
     }
-    const view = compareView(conflict.kind === 'method' ? `${conflict.klass}${conflict.side === 'class' ? ' class' : ''} >> ${conflict.selector}` : conflict.klass,
-      conflict.mode, conflict.who, conflict.base === null, conflict.theirs === null);
+    const subject = conflict.kind === 'method' ? `${conflict.klass}${conflict.side === 'class' ? ' class' : ''} >> ${conflict.selector}`
+      : conflict.kind === 'package' ? `the package ${conflict.name}` : conflict.klass;
+    const view = compareView(subject, conflict.mode, conflict.who, conflict.base === null, conflict.theirs === null);
     this.#compareHeading.textContent = view.heading;
     this.#compareNote.textContent = view.note;
     for (const [name, button] of Object.entries(this.#compareButtons)) {
@@ -3018,7 +3354,7 @@ class MtBrowser extends HTMLElement {
     if (conflict === null) {
       return null;
     }
-    return { kind: conflict.kind, mode: conflict.mode, klass: conflict.klass, side: conflict.side ?? null, selector: conflict.selector ?? null,
+    return { kind: conflict.kind, mode: conflict.mode, klass: conflict.klass, name: conflict.name ?? null, side: conflict.side ?? null, selector: conflict.selector ?? null,
       who: conflict.who, base: conflict.base, theirs: conflict.theirs, yours: this.#yoursText(),
       protocols: conflict.kind === 'method'
         ? [...this.#compareColumns.querySelectorAll('.mt-browser-compare-protocol')].map((each) => each.textContent)
@@ -3039,6 +3375,24 @@ class MtBrowser extends HTMLElement {
       this.#editing = { ...this.#editing, epoch: conflict.theirsEpoch, source: conflict.theirs ?? this.#editing.source,
         selector: conflict.theirs === null ? null : conflict.selector };
       const saved = await this.save();
+      if (saved && this.#conflict === conflict) {
+        this.#conflict = { ...conflict, mode: 'kept' };
+        this.#showCompare();
+      }
+      return;
+    }
+    if (conflict.kind === 'package') {
+      if (conflict.theirsRecord === null) {
+        // Theirs is the package's removal: yours defines it anew, as New package… would (the
+        // review of slice WS-K45, 3).
+        this.#packageForm = null;
+        this.#showPackageMode();
+        await this.definePackage();
+        return;
+      }
+      // Yours saved on theirs as the base (slice WS-K45).
+      this.#packageForm = { name: conflict.name, base: conflict.theirsRecord };
+      const saved = await this.savePackage();
       if (saved && this.#conflict === conflict) {
         this.#conflict = { ...conflict, mode: 'kept' };
         this.#showCompare();
@@ -3078,6 +3432,26 @@ class MtBrowser extends HTMLElement {
       this.#updateUndo();
       return;
     }
+    if (conflict.kind === 'package') {
+      // The form shows theirs, its base now; yours is kept for Put mine back (slice WS-K45).
+      rememberUndo({ kind: 'package', name: conflict.name, requires: this.#packageRequires.value, comment: this.#packageComment.value });
+      this.closeCompare();
+      forgetUnsavedPackage();
+      if (conflict.theirsRecord === null) {
+        // Theirs is the package's removal: the pane closes, the package gone from the lists.
+        this.#packageEditing = false;
+        this.#packageForm = null;
+        this.#packagePane.hidden = true;
+        this.#showText(`${conflict.name} was removed (${conflict.who}).`, 'Browser');
+        await this.refresh();
+        this.#setStatus(`Took theirs (${conflict.who}): the package is gone; New package… defines it again.`, 'result');
+        return;
+      }
+      this.#fillPackageForm(conflict.name, conflict.theirsRecord);
+      this.#setStatus(`Took theirs (${conflict.who}); Put mine back restores your requirements and comment.`, 'result');
+      this.#updateUndo();
+      return;
+    }
     rememberUndo({ kind: 'class', klass: conflict.klass, definition: this.#headerEditor.value, comment: this.#commentEditor.value });
     forgetUnsaved();
     this.closeCompare();
@@ -3109,6 +3483,10 @@ class MtBrowser extends HTMLElement {
       this.#editing = { ...this.#editing, epoch: conflict.theirsEpoch, source: conflict.theirs ?? this.#editing.source,
         category: conflict.theirs === null ? this.#editing.category : conflict.theirsCategory,
         selector: conflict.theirs === null ? null : conflict.selector };
+    } else if (conflict.kind === 'package') {
+      // Over a removed package the pane becomes New package…'s, yours in it: Define defines it anew.
+      this.#packageForm = conflict.theirsRecord === null ? null : { name: conflict.name, base: conflict.theirsRecord };
+      this.#showPackageMode();
     } else {
       this.#classEditing = conflict.theirs === null
         ? { ...this.#classEditing, mode: 'new', klass: null }
@@ -3117,7 +3495,7 @@ class MtBrowser extends HTMLElement {
     this.#conflict = { ...conflict, mode: 'merge' };
     this.#showCompare();
     this.#setStatus('Merging: edit your text against theirs; Save saves it over theirs.', 'changed');
-    (conflict.kind === 'method' ? this.#editor : this.#headerEditor).focus();
+    (conflict.kind === 'method' ? this.#editor : conflict.kind === 'package' ? this.#packageComment : this.#headerEditor).focus();
   }
 
   /** Put mine back: the text Take theirs set aside, back in the editor as unsaved text over the image's version. */
@@ -3133,6 +3511,9 @@ class MtBrowser extends HTMLElement {
     } else if (undo.kind === 'class' && this.#classEditing !== null && this.#classEditing.klass === undo.klass) {
       this.#headerEditor.value = undo.definition;
       this.#commentEditor.value = undo.comment;
+    } else if (undo.kind === 'package' && this.#packageEditing && this.#packageForm !== null && this.#packageForm.name === undo.name) {
+      this.#packageRequires.value = undo.requires;
+      this.#packageComment.value = undo.comment;
     } else {
       return;
     }
@@ -3147,7 +3528,9 @@ class MtBrowser extends HTMLElement {
     const undo = rememberedUndo();
     const applies = undo !== null && (undo.kind === 'method'
       ? this.#editing !== null && this.#editing.klass === undo.klass && this.#editing.side === undo.side && this.#editing.selector === undo.selector
-      : this.#classEditing !== null && this.#classEditing.klass === undo.klass);
+      : undo.kind === 'package'
+        ? this.#packageEditing && this.#packageForm !== null && this.#packageForm.name === undo.name
+        : this.#classEditing !== null && this.#classEditing.klass === undo.klass);
     for (const button of this.#undoButtons) {
       button.hidden = !applies;
     }
@@ -3437,6 +3820,7 @@ class MtBrowser extends HTMLElement {
   }
 
   #fillPackages(packages, selected) {
+    this.#kernelPackages = new Set(packages.filter((entry) => entry.kernel === true).map((entry) => entry.name));
     this.#fillList('packages', packages.map((entry) => ({
       value: entry.name,
       label: entry.name,
@@ -3600,6 +3984,11 @@ class MtBrowser extends HTMLElement {
 
   /** Hides every view of the source pane. */
   #hidePanes() {
+    if (this.isPackageDirty && !this.#packagePane.hidden) {
+      // Left with unsaved text (the review of slice WS-K45, 5): kept, and said so.
+      this.#noteUnsavedPackage();
+      this.#setStatus(`Your unsaved edit of ${this.#packageForm.name} is kept: Edit package… on it brings it back.`, 'changed');
+    }
     this.#text.hidden = true;
     this.#editor.hidden = true;
     this.#editBar.hidden = true;
@@ -4483,7 +4872,7 @@ class MtBrowser extends HTMLElement {
     return divider;
   }
 
-  /** The package pane of New package… (slice WS-E8.2): name, requirements, comment, Define and Cancel. */
+  /** The package pane of New package… (slice WS-E8.2) and, since slice WS-K45, Edit package…: name, requirements, comment, Define (Save) and Cancel, and Put mine back after Take theirs. */
   #buildPackagePane() {
     const pane = document.createElement('div');
     pane.className = 'mt-browser-packagepane';
@@ -4508,11 +4897,20 @@ class MtBrowser extends HTMLElement {
     this.#packageRequires.placeholder = 'Kernel-Objects Kernel-Collections';
     this.#packageComment = this.#textarea('mt-browser-package-comment', 'Package comment', 3);
     this.#packageComment.hidden = false;
+    for (const field of [this.#packageRequires, this.#packageComment]) {
+      field.addEventListener('input', () => this.#noteUnsavedPackage());
+    }
     const bar = document.createElement('div');
     bar.className = 'mt-toolbar';
+    // Define for New package…, Save for Edit package… (slice WS-K45; #showPackageMode).
+    this.#packageDefine = this.#button('Define', 'Define the package in the image (code.definePackage)', () => this.definePackage());
+    const packageUndo = this.#button('Put mine back', 'Put back the requirements and comment Take theirs set aside, unsaved, over the image\'s record', () => this.putMineBack());
+    packageUndo.hidden = true;
+    this.#undoButtons.push(packageUndo);
     bar.append(
-      this.#button('Define', 'Define the package in the image (code.definePackage)', () => this.definePackage()),
-      this.#button('Cancel', 'Close without defining a package', () => this.cancelPackage()),
+      this.#packageDefine,
+      this.#button('Cancel', 'Close the pane without changing the image', () => this.cancelPackage()),
+      packageUndo,
     );
     pane.append(field('Name', this.#packageName), field('Requires', this.#packageRequires), field('Comment', this.#packageComment), bar);
     return pane;

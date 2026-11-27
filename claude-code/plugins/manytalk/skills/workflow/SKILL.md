@@ -206,9 +206,11 @@ Which tool for what:
   `changed on disk by a file on disk` names each method or header that differs, `image_info`
   lists the files under `diverged`, and a write of such a class is refused (`conflict`, or
   `filesChanged` under the change journal). Change a loaded package through the tools; to take
-  what changed on disk into the image call `adopt_changes`, which asks the user (section 10).
-  After an edit of `project.st` or a package's `package.st`, reconnect the server in `/mcp` (an
-  attached server: ask the user to restart it).
+  what changed on disk into the image call `adopt_changes`, which asks the user (section 10); a
+  package's `package.st` is taken in too, its requirements and comment as `define_package` would
+  set them. After an edit of `project.st`, of a package's policies or `#globals`, or a package
+  added or removed on disk, reconnect the server in `/mcp` (an attached server: ask the user to
+  restart it); change a loaded package's record with `define_package` on its base.
 
 ## 5. Limits, cancelling and long work
 

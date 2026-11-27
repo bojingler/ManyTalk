@@ -24,6 +24,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   crate's version from the toolchain's `library/Cargo.lock`. ManyTalk links no crates.io crate;
   the archives of 0.6.0 and earlier stay as published.
 
+- **Edit package… in the browser** (slice WS-K45; ADR-035 K.3, K.4 item 3). The packages' menu
+  edits the selected package's requirements and comment in the package pane, read from the image
+  (`code.package`, new) and saved through `code.definePackage`'s redefinition with the record the
+  pane read as its base: a record another writer changed meanwhile opens the compare view — Keep
+  mine, Take theirs with Put mine back, Merge — as a class pane's stale save does, a requirement no
+  package meets and a requirement cycle are refused with the package manager's own text, and the
+  tab is the change's writer as for its other changes (`browser session N`). Disabled for
+  `(unpackaged)` and, under a project, for a package of the kernel, the reason in the entry's title
+  (`code.packages` marks those).
+
 ### Fixed
 
 - `manytalk mcp`'s supervisor no longer forgets an approval's question silently when its bound
@@ -34,6 +44,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   user having answered nothing, rather than at the client's own limit. The client's later answers
   to it are kept from the image that asked; after a restart one reaches the new image, which asked
   no question of that id and ignores it.
+
+- **A package's record is taken in from disk** (slice WS-K45; ADR-035 K.8; 0.6.0's known limit "a
+  package's record is not taken in from disk"). `adopt_changes`, on the user's yes, and the
+  browser's Load from disk… take a `package.st` changed on disk in as a redefinition of the package
+  — its requirements and its comment, under the writer `disk`, through the package manager's checks
+  —, so that one naming a package the image does not hold or making a cycle is reported and left
+  untaken, never half applied. The poll compares a `package.st` as the record it declares
+  (`ClassDefinitionReader readPackage:`, the mirror of `mt_syntax::tonel`'s reader), so that a
+  difference of formatting alone is no change. A package added or removed on disk, and a change of
+  a package's policies or `#globals`, are still taken in by a restart from the files alone.
+- **The browser's bar of files changed on disk clears when a file is back at its base** (the review
+  of slice WS-K45; since WS-MV5 it kept naming the file): the poll announces the return, and Load
+  from disk…'s "Nothing differs" reads the bar again.
 
 ## [0.6.0] - 2026-11-26
 

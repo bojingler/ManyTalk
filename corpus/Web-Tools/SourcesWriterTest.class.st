@@ -386,6 +386,88 @@ SourcesWriterTest >> testAFileTakenInIsItsBaseAgainAndAKeptTargetIsWritten [
 ]
 
 { #category : #tests }
+SourcesWriterTest >> testAPackageStIsComparedAsTheRecordItDeclares [
+	"Slice WS-K45 (ADR-035 K.8): a package.st is compared as the record it declares (ClassDefinitionReader readPackage:) — the requirements written as strings, the comment as #comment, the same record: no change, the file its base again —; a comment edited on disk is the target package <name> of state disk, announced once as #packageOnDisk with the disk's text and the image's rendering; the record changed in the image too makes it both; a text that does not read differs, as text."
+	| name path var record var seq var polled var target |
+	name := ('K45Probe', (Array new: 1) identityHash printString, 'x') asSymbol.
+	path := '/sources/', name, '/package.st'.
+	[ PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'The probe of SourcesWriterTest.') ifRefused: [ :refusal | self fail: refusal text ].
+	record := PackageManager packageNamed: name.
+	files at: path put: (writer tonelOfPackage: record).
+	files takeBases.
+	self assert: #() equals: writer poll.
+	files at: path put: 'Package { #name : ''', name, ''', #requires : [ ''Kernel-Objects'' ], #comment : ''The probe of SourcesWriterTest.'', #temporaries : #immutable }'.
+	self assert: #() equals: writer poll.
+	self assert: #() equals: writer poll.
+	files at: path put: '"Edited on disk."
+Package { #name : #', name, ', #requires : [ #''Kernel-Objects'' ] }'.
+	seq := SystemChangeNotifier latestSeq.
+	polled := writer poll.
+	self assert: 1 equals: polled size.
+	target := ((polled at: 1) at: 3) at: 1.
+	self assert: { 'package ', name. #package. name asString. #disk } equals: { target at: 1. target at: 2. target at: 3. target at: 6 }.
+	self assert: ((target at: 7) includesSubstring: 'Edited on disk.').
+	self assert: ((target at: 9) includesSubstring: 'The probe of SourcesWriterTest.').
+	SystemChangeNotifier flush.
+	self assert: 1 equals: (((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each kind == #packageOnDisk ]) size.
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Changed in the image.') ifRefused: [ :refusal | self fail: refusal text ].
+	target := ((writer poll at: 1) at: 3) at: 1.
+	self assert: #both equals: (target at: 6).
+	self assert: ((target at: 9) includesSubstring: 'Changed in the image.').
+	files at: path put: 'Package { #name : '.
+	target := ((writer poll at: 1) at: 3) at: 1.
+	self assert: #package equals: (target at: 2).
+	self assert: 'Package { #name : ' equals: (target at: 7) ]
+		ensure: [ PackageManager apply: (PackageRemoval name: name) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testADifferingPackageStStarvesNoLaterFile [
+	"The review of slice WS-K45 (2): a package.st that differs is compared again only once its package's record changed (comparisonKeyOf:epoch:, the record's state), not at every poll, so that under the host's bound of a few texts a poll (here one) a file after it is compared at the next poll, and the package.st again once the record changed in the image."
+	| name path b var first var second var third |
+	name := ('K45Starve', (Array new: 1) identityHash printString, 'x') asSymbol.
+	path := '/sources/', name, '/package.st'.
+	b := '/sources/Web-Tools/SourcesWriterProbeB.class.st'.
+	[ PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'The starving probe.') ifRefused: [ :refusal | self fail: refusal text ].
+	files at: path put: (writer tonelOfPackage: (PackageManager packageNamed: name)).
+	files at: b put: (self probeClassFile: 'SourcesWriterProbeB' methods: 2 changing: nil).
+	files takeBases.
+	files textFiles: 1.
+	files at: path put: '"Edited on disk."
+Package { #name : #', name, ', #requires : [ #''Kernel-Objects'' ] }'.
+	files at: b put: (self probeClassFile: 'SourcesWriterProbeB' methods: 2 changing: 2).
+	first := writer poll.
+	self assert: { name, '/package.st'. 'Web-Tools/SourcesWriterProbeB.class.st' } equals: (first collect: [ :entry | entry at: 1 ]) asArray.
+	self assert: #(1 0) equals: (first collect: [ :entry | (entry at: 3) size ]) asArray.
+	second := writer poll.
+	self assert: #(1 1) equals: (second collect: [ :entry | (entry at: 3) size ]) asArray.
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Changed in the image.') ifRefused: [ :refusal | self fail: refusal text ].
+	third := writer poll.
+	self assert: #both equals: ((((third at: 1) at: 3) at: 1) at: 6) ]
+		ensure: [ PackageManager apply: (PackageRemoval name: name) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAFileBackAtItsBaseIsAnnouncedAsGone [
+	"The review of slice WS-K45 (6; since WS-MV5 the return published nothing): a file changed on disk and announced, then put back as its base had it, is no longer listed and its target is published once more as a change on disk whose disk version is the base's — the image's here —, so that a page's bar and a workspace told of the change hear that it went; a poll after it publishes nothing."
+	self withProbe: [ | seq var records |
+		self editOnDisk: '^ #image' to: '^ #disk'.
+		self assert: 1 equals: writer poll size.
+		seq := SystemChangeNotifier latestSeq.
+		self editOnDisk: '^ #disk' to: '^ #image'.
+		self assert: #() equals: writer poll.
+		SystemChangeNotifier flush.
+		records := ((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ].
+		self assert: 1 equals: records size.
+		self assert: #methodOnDisk equals: records first kind.
+		self assert: #toolWriterDisk equals: records first selector.
+		self assert: (records first sourceText includesSubstring: '^ #image').
+		self assert: #() equals: writer poll.
+		SystemChangeNotifier flush.
+		self assert: 1 equals: (((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ]) size ]
+]
+
+{ #category : #tests }
 SourcesWriterTest >> testAReadOnlyProcessRefusesEveryChangeNamingTheWriter [
 	"ADR-035 K6 (b) (slice WS-MV5): where another process writes the project, the check before every change answers readOnly naming it, and a write is refused by the host with the same words."
 	self withProbe: [ | refusal answer |

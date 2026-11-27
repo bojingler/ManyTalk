@@ -2221,6 +2221,69 @@ ToolSessionTest >> testRedefinesAPackagesRequirementsAndComment [
 	self ask: session op: 'code.removePackage' args: (self args: { 'name'. package })
 ]
 
+{ #category : #'tests - class editing' }
+ToolSessionTest >> testAPackageFormReadsTheRecordAndAStaleBaseIsRefusedWithTheirs [
+	"Slice WS-K45 (the browser's Edit package…; ADR-035 K.3): code.package answers the record the form fills from — requires, comment, the policies, the classes, kernel false without a project — and its state; code.definePackage with redefine and that base redefines the package; a base the record no longer has — another writer's comment since — is refused stale with theirs, the record now, nothing changed; a base whose requirements and comment match but whose state the manager's turn finds changed is refused stale there; a package removed since is stale { removed: true }; a mistyped base is badRequest; a package the registry does not hold is notFound for code.package."
+	| files session package var record var base var reply var error |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	package := self scratchPackageIn: session.
+	[ record := (self ask: session op: 'code.package' args: (self args: { 'name'. package })) at: 'result'.
+	self assert: { package. #('Kernel-Objects'). 'A scratch package of ToolSessionTest.'. 'immutable'. 'immutable'. 0. false }
+		equals: { record at: 'name'. (record at: 'requires') asArray. record at: 'comment'. record at: 'temporaries'. record at: 'classVariables'. record at: 'classes'. record at: 'kernel' }.
+	self assert: (record at: 'state') equals: (PackageManager stateTextOf: 'package ', package).
+	self deny: (record includesKey: 'kernelText').
+	base := self args: { 'requires'. record at: 'requires'. 'comment'. record at: 'comment'. 'state'. record at: 'state' }.
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'base'. base. 'requires'. #('Kernel-Objects' 'Kernel-Collections'). 'comment'. 'Edited in the form.' })) at: 'result'.
+	self assert: { 'packageChanged'. { package, '/package.st' } } equals: { reply at: 'change'. reply at: 'written' }.
+	self assert: 'Edited in the form.' equals: (PackageManager packageNamed: package asSymbol) comment.
+	"The same base again: the record changed since — this tab's own save is another version now."
+	error := self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'base'. base. 'comment'. 'Over a stale base.' })).
+	self assert: 'stale' equals: (error at: 'tag').
+	self assert: #('Kernel-Objects' 'Kernel-Collections') equals: (error at: 'requires') asArray.
+	self assert: 'Edited in the form.' equals: (error at: 'comment').
+	self assert: (error at: 'state') equals: (PackageManager stateTextOf: 'package ', package).
+	self assert: ((error at: 'text') includesSubstring: 'changed in the image since the form loaded it').
+	self assert: 'Edited in the form.' equals: (PackageManager packageNamed: package asSymbol) comment.
+	"Theirs taken as the base: Keep mine saves."
+	base := self args: { 'requires'. error at: 'requires'. 'comment'. error at: 'comment'. 'state'. error at: 'state' }.
+	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'base'. base. 'comment'. 'Kept over theirs.' })) at: 'result'.
+	self assert: 'packageChanged' equals: (reply at: 'change').
+	"The record matches, the state does not: the manager's turn refuses it (a change between the session's comparison and the turn)."
+	record := (self ask: session op: 'code.package' args: (self args: { 'name'. package })) at: 'result'.
+	base := self args: { 'requires'. record at: 'requires'. 'comment'. record at: 'comment'. 'state'. 'state:(#package #Other)' }.
+	error := self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'base'. base. 'comment'. 'Not taken.' })).
+	self assert: 'stale' equals: (error at: 'tag').
+	self assert: 'Kept over theirs.' equals: (PackageManager packageNamed: package asSymbol) comment.
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'base'. 'yesterday' }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'base'. (self args: { 'requires'. 'Kernel-Objects' }) }))) at: 'tag').
+	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.package' args: (self args: { 'name'. (self freshName: 'K45Absent') asString }))) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.package' args: Dictionary new)) at: 'tag').
+	self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }).
+	error := self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'base'. base. 'comment'. 'Gone.' })).
+	self assert: { 'stale'. true } equals: { error at: 'tag'. error at: 'removed' }.
+	self assert: (PackageManager packageNamed: package asSymbol) isNil ]
+		ensure: [ PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - project' }
+ToolSessionTest >> testUnderAProjectTheKernelsPackagesAreMarkedForTheForm [
+	"Slice WS-K45 (B.5): under a project code.packages marks every package of the kernel (kernel true) and the application's not, and code.package says the same with the refusal a redefinition would meet, so that the page's Edit package… is disabled with its reason; without a project no entry carries the mark."
+	| files session var listed record |
+	files := RecordingFiles new.
+	session := self projectSessionOver: files.
+	listed := (self ask: session op: 'code.packages' args: Dictionary new) at: 'result'.
+	self assert: true equals: ((self entryNamed: 'Kernel-Objects' in: listed) at: 'kernel').
+	self assert: false equals: ((self entryNamed: 'Web-Tools' in: listed) at: 'kernel').
+	record := (self ask: session op: 'code.package' args: (self args: { 'name'. 'Kernel-Objects' })) at: 'result'.
+	self assert: true equals: (record at: 'kernel').
+	self assert: ((record at: 'kernelText') includesSubstring: 'ADR-035 B.5').
+	self assert: false equals: (((self ask: session op: 'code.package' args: (self args: { 'name'. 'Web-Tools' })) at: 'result') at: 'kernel').
+	listed := (self ask: (ToolSession on: connection) op: 'code.packages' args: Dictionary new) at: 'result'.
+	self deny: (listed anySatisfy: [ :each | each includesKey: 'kernel' ])
+]
+
 { #category : #'tests - project' }
 ToolSessionTest >> testUnderAProjectTheApplicationsPackagesFollowItsDefinitions [
 	"Slice WS-K42 (ADR-035 B.4, B.5): under a project a package defined at run time joins the application's names at its definition — the session and the test runs' default see it at once — and leaves them with its removal; redefined, its package.st is written; a package of the kernel is never redefined (refused, kernel) and never joins the names, and a name of the host's leaves them only once the registry no longer holds it."
@@ -4728,6 +4791,121 @@ ToolSessionTest >> testAChangeOnDiskRefusesASaveAndLoadFromDiskTakesItIn [
 	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (reply at: 'written').
 	self assert: ((files textAt: path) includesSubstring: '^ #mine') ]
 		ensure: [ self removeSelector: #toolOnDisk from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAPackageStChangedOnDiskIsTakenInAsARedefinition [
+	"Slice WS-K45 (ADR-035 K.8; WS-K42's point 6 changed): a package.st edited on disk — its comment and a requirement more — refuses the package's redefinition before effect (conflict, the file named) and is listed by code.diskChanges as the target package <name>; code.loadFromDisk takes its requirements and comment in as a redefinition under the writer disk, writing nothing, and the redefinition goes through after it. A package.st that differs in its formatting alone is no change. One naming a package the registry does not hold, or making a cycle, is refused with the manager's text and left untaken — the record as it was, the file still listed —; one removed on disk is not taken in either: the package stays."
+	| files session package other path dir var seq var listed var target var loaded var refused var record |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	package := self scratchPackageIn: session.
+	other := (self freshName: 'K45Other') asString.
+	path := '/sources/', package, '/package.st'.
+	dir := package, '/package.st'.
+	[ files takeBases.
+	files at: path put: '"Edited on disk."
+Package {
+	#name : #''', package, ''',
+	#requires : [ ''Kernel-Objects'', ''Kernel-Collections'' ]
+}
+'.
+	refused := self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'Not over the disk.' })).
+	self assert: 'conflict' equals: (refused at: 'tag').
+	self assert: { dir } equals: (refused at: 'files') asArray.
+	listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+	self assert: 1 equals: listed size.
+	target := ((listed at: 1) at: 'targets') at: 1.
+	self assert: { 'package ', package. 'package'. 'disk' } equals: { target at: 'key'. target at: 'kind'. target at: 'state' }.
+	self assert: ((target at: 'image') includesSubstring: 'A scratch package of ToolSessionTest.').
+	seq := SystemChangeNotifier latestSeq.
+	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: { Dictionary new at: 'path' put: dir; at: 'hash' put: ((listed at: 1) at: 'hash'); yourself }; yourself)) at: 'result'.
+	self assert: 'adopted' equals: (((loaded at: 'files') at: 1) at: 'state').
+	self assert: #() equals: (loaded at: 'refused').
+	self assert: #() equals: (loaded at: 'written').
+	record := PackageManager packageNamed: package asSymbol.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Edited on disk.' } equals: { record requires asArray. record comment }.
+	SystemChangeNotifier flush.
+	self assert: (((SystemChangeNotifier changesSince: seq) at: 2) anySatisfy: [ :each | each kind == #packageChanged and: [ each writer = 'disk' ] ]).
+	self assert: #() equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files').
+	self assert: 'packageChanged' equals: (((self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'Edited on disk.
+And in the image.' })) at: 'result') at: 'change').
+	"The same record in another formatting: no change on disk."
+	files takeBases.
+	files at: path put: 'Package { #name : #''', package, ''', #requires : [ #''Kernel-Objects'', #''Kernel-Collections'' ], #comment : ''Edited on disk.
+And in the image.'' }'.
+	self assert: #() equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files').
+	"An unknown requirement, then a cycle: refused with the manager's texts, nothing taken in, the file still listed."
+	self ask: session op: 'code.definePackage' args: (self args: { 'name'. other. 'requires'. { package } }).
+	#( #('No-Such-Package' 'No-Such-Package') #(nil ', which requires ') ) do: [ :case | | required |
+		required := (case at: 1) ifNil: [ other ].
+		files at: path put: 'Package { #name : #''', package, ''', #requires : [ #''Kernel-Objects'', #''', required, ''' ] }'.
+		listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+		loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: { Dictionary new at: 'path' put: dir; at: 'hash' put: ((listed at: 1) at: 'hash'); yourself }; yourself)) at: 'result'.
+		self assert: 'remaining' equals: (((loaded at: 'files') at: 1) at: 'state').
+		self assert: 1 equals: (loaded at: 'refused') size.
+		self assert: 'package ', package equals: (((loaded at: 'refused') at: 1) at: 'target').
+		self assert: ((((loaded at: 'refused') at: 1) at: 'text') includesSubstring: (case at: 2)) description: (((loaded at: 'refused') at: 1) at: 'text').
+		self assert: #(#'Kernel-Objects' #'Kernel-Collections') equals: (PackageManager packageNamed: package asSymbol) requires asArray.
+		self assert: 1 equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files') size ].
+	"Removed on disk: not taken in, the package stays."
+	files remove: path.
+	listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+	self assert: ((((listed at: 1) at: 'targets') at: 1) at: 'disk') isNil.
+	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: { Dictionary new at: 'path' put: dir; at: 'hash' put: nil; yourself }; yourself)) at: 'result'.
+	self assert: 'remaining' equals: (((loaded at: 'files') at: 1) at: 'state').
+	self assert: ((((loaded at: 'refused') at: 1) at: 'text') includesSubstring: 'stays in the image').
+	self assert: (PackageManager packageNamed: package asSymbol) notNil ]
+		ensure: [
+			PackageManager apply: (PackageRemoval name: other asSymbol) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testPackageStsOfOneLoadAreTakenInWhateverTheirOrder [
+	"The review of slice WS-K45 (1): two package.st files taken in by one code.loadFromDisk whose requirements turn round — on disk A requires B and B no longer requires A, where the image has B requiring A — are both taken in: A's, first in path order, meets a cycle with the registry of its moment and is tried again once B's is in. And a package.st with a class file of its package in one load: both taken in, the record and the class's header."
+	| files session a b klass var header var listed var loaded |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	a := (self freshName: 'K45PairA') asString.
+	b := (self freshName: 'K45PairB') asString.
+	klass := (self freshName: 'K45PairClass') asString.
+	[ self ask: session op: 'code.definePackage' args: (self args: { 'name'. a. 'requires'. #('Kernel-Objects'). 'comment'. 'A of the pair.' }).
+	self ask: session op: 'code.definePackage' args: (self args: { 'name'. b. 'requires'. { 'Kernel-Objects'. a }. 'comment'. 'B of the pair.' }).
+	header := self header: klass keys: ', #superclass : #IdentityObject, #category : ''', b, ''''.
+	self define: header in: b through: session.
+	files takeBases.
+	files at: '/sources/', a, '/package.st' put: '"A of the pair, now requiring B."
+Package { #name : #''', a, ''', #requires : [ #''Kernel-Objects'', #''', b, ''' ] }'.
+	files at: '/sources/', b, '/package.st' put: '"B of the pair, requiring A no more."
+Package { #name : #''', b, ''', #requires : [ #''Kernel-Objects'' ] }'.
+	listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+	self assert: 2 equals: listed size.
+	self assert: a, '/package.st' equals: ((listed at: 1) at: 'path').
+	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) asArray; yourself)) at: 'result'.
+	self assert: #() equals: (loaded at: 'refused').
+	self assert: #('adopted' 'adopted') equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: { #'Kernel-Objects'. b asSymbol } equals: (PackageManager packageNamed: a asSymbol) requires asArray.
+	self assert: #(#'Kernel-Objects') equals: (PackageManager packageNamed: b asSymbol) requires asArray.
+	"A package.st and a class file of its package in one load."
+	files takeBases.
+	files at: '/sources/', b, '/package.st' put: '"B, edited beside its class."
+Package { #name : #''', b, ''', #requires : [ #''Kernel-Objects'' ] }'.
+	files at: '/sources/', b, '/', klass, '.class.st' put: (self replace: 'Defined by ToolSessionTest.' with: 'Edited on disk beside its package.' in: (files textAt: '/sources/', b, '/', klass, '.class.st')).
+	listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+	self assert: 2 equals: listed size.
+	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) asArray; yourself)) at: 'result'.
+	self assert: #() equals: (loaded at: 'refused').
+	self assert: #('adopted' 'adopted') equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: 'B, edited beside its class.' equals: (PackageManager packageNamed: b asSymbol) comment.
+	self assert: 'Edited on disk beside its package.' equals: (Behavior commentOf: (Smalltalk at: klass asSymbol)) ]
+		ensure: [
+			PackageManager apply: (ClassRemoval className: klass) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: a asSymbol) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: b asSymbol) ifRefused: [ :each | each ].
+			PackageManager apply: (PackageRemoval name: a asSymbol) ifRefused: [ :each | each ] ]
 ]
 
 { #category : #tests }

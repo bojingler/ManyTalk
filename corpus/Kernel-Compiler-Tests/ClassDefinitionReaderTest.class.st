@@ -9,7 +9,8 @@ class-side declarations follow slice WS-B7.1's grammar exactly as tonel.rs reads
 rules of reads_the_forms_and_their_rules_in_class_side_declarations, its refusals with their words
 and positions inside the entry, the classic declaration string of
 reads_the_classic_variable_name_string, and #exportDescriber kept as data
-(reads_an_export_describer_as_data)."
+(reads_an_export_describer_as_data). Since slice WS-K45 a package.st's text too, readPackage:
+against reads_extensions_and_packages and package_header's refusals."
 Class {
 	#name : #ClassDefinitionReaderTest,
 	#superclass : #TestCase,
@@ -402,6 +403,46 @@ ClassDefinitionReaderTest >> testReadsHeadersOnly [
 	self assertError: 'Class { #name : #A, #superclass : nil }
 A >> foo [ ^ 1 ]' mentions: 'reads headers, not files'.
 	self assertError: 'Package { #name : #P }' mentions: '''Class'' or ''Extension'' expected, found "Package"'
+]
+
+{ #category : #tests }
+ClassDefinitionReaderTest >> testReadsAPackageStAsTheRustReaderDoes [
+	"readPackage: (slice WS-K45), tonel.rs's reads_extensions_and_packages and the policy tests: the leading comment, the requirements, the policies' default and #classic, #globals and an uninterpreted key kept as data; then package_header's refusals with its messages, and nothing after the header."
+	| var record var error |
+	record := ClassDefinitionReader readPackage: '"Values of the kernel; ""quoted"" once."
+Package { #name : #''Kernel-Values'', #requires : [ #''Kernel-Objects'', ''Kernel-Numbers'' ], #globals : [ #Transcript ], #author : ''ts'' }
+'.
+	self assert: record isReadOnly.
+	self assert: (record at: 1) equals: #'Kernel-Values'.
+	self assert: (record at: 2) equals: #(#'Kernel-Objects' #'Kernel-Numbers').
+	self assert: (record at: 2) isReadOnly.
+	self assert: (record at: 3) equals: 'Values of the kernel; "quoted" once.'.
+	self assert: (record at: 4) equals: #immutable.
+	self assert: (record at: 5) equals: #immutable.
+	self assert: ((record at: 6) collect: [ :each | each key ]) asArray equals: #(#globals #author).
+	record := ClassDefinitionReader readPackage: 'Package { #name : #P, #temporaries : #classic, #classVariables : ''classic'', #comment : ''c'' } "a trailing comment"'.
+	self assert: (record at: 2) equals: #().
+	self assert: (record at: 3) equals: 'c'.
+	self assert: (record at: 4) equals: #classic.
+	self assert: (record at: 5) equals: #classic.
+	self assert: (record at: 6) isEmpty.
+	self assert: ((ClassDefinitionReader readPackage: 'Package { #name : #P, #requires : nil }') at: 3) isNil.
+	#(
+		#('Package { #requires : [ ] }' 'missing header key #name')
+		#('Package { #name : #P, #requires : [ #P ] }' 'package P requires itself')
+		#('Package { #name : #P, #requires : #Q }' '#requires must be an array of names, found a symbol')
+		#('Package { #name : #P, #requires : [ 1 ] }' '#requires must contain symbols or strings, found an integer')
+		#('Package { #name : #P, #temporaries : #mutable }' '#temporaries must be #immutable or #classic, found #mutable')
+		#('Package { #name : #P, #classVariables : #sealed }' '#classVariables must be #immutable or #classic, found #sealed')
+		#('Package { #name : #P, #globals : 3 }' '#globals must be an array of names, found an integer')
+		#('"c" Package { #name : #P, #comment : ''d'' }' 'the comment is given both before the header and as #comment')
+		#('Package { #name : #P, #name : #Q }' 'header key #name is given twice')
+		#('Package { #name : #P } Package { #name : #Q }' 'unexpected text after the package header')
+		#('Class { #name : #P, #superclass : nil }' '''Package'' expected, found "Class"')
+		#('Package { #name : #P' '''}'' in STON dictionary expected')) do: [ :pair |
+			error := [ ClassDefinitionReader readPackage: pair first. nil ] on: ParseError do: [ :e | e return: e ].
+			self assert: error notNil description: pair first , ' read without error'.
+			self assert: (error problem includesSubstring: pair last) description: pair first , ' gave: ' , error problem ]
 ]
 
 { #category : #tests }
