@@ -41,7 +41,11 @@
 //!
 //! **One primitive, the whole range**, unpolled, as `sha384Digest` hashes a whole message
 //! (ADR-T01's implementation notes of slice tessera-hood-sha384): a copy of 1 MiB, the largest
-//! entry a turn hands the encoding, runs within the one step of its send.
+//! entry a turn hands the encoding, runs within the one step of its send — in a release build a
+//! replace of 1 MiB takes about 0.55 ms (the loop 0.50 s), `copyFrom:to:` about 0.85 ms (the
+//! inherited method 2.24 s), and inside an attempt a replace into a buffer older than it about
+//! 3.9 ms for its 131,072 undo entries (ADR-T01's implementation notes of slice
+//! tessera-hood-bytes).
 
 use std::borrow::Cow;
 

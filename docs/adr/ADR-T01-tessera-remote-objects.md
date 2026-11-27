@@ -867,7 +867,7 @@ D.10) every block request hashes a method's disassembly twice (3–13 KB, 45–2
   string through image loops, and the reference executor's test runner ends it at its step
   budget.
 
-## Implementation notes of slice tessera-hood-bytes (H11, bulk byte copies; 2026-11-26 08:00 to …)
+## Implementation notes of slice tessera-hood-bytes (H11, bulk byte copies; 2026-11-26 08:00 to 2026-11-27 16:27)
 
 Built on the slice's branch from `TESSERA` 66a42709, after the administrator's go-ahead of
 2026-11-26 07:4x ("Yes, build H11 now"): the kernel copied bytes through image loops, so
@@ -919,7 +919,10 @@ a build, and built and checked afterwards.
   restores the range, a buffer the attempt allocated takes no entry, and a unit the mode refuses
   (broader Level 0's full logs, a guard) leaves the buffer as it was. No load-bearing record
   changed, so no ADR is amended. One undo record for a whole range would log a 1 MiB replace as
-  one entry rather than 131,072, at the price of a new kind of entry (ADR-019 C.2): left open.
+  one entry rather than 131,072, at the price of a new kind of entry (ADR-019 C.2). The timing
+  below shows the per-unit records cost about 3.3 ms a mebibyte, and only for a buffer older
+  than the attempt — the encoder's is the attempt's own —, so they are kept (the TESSERA
+  session's word of 2026-11-26).
 - **Authority** as `ByteBuffer >> at:put:` has it: a ByteBuffer source read with Read
   (`read_bytes`, a shared one unit by unit through the mode), as the loop's first `at:` reads it,
   then the receiver authorized whole for Write (`resolve_object`) before the first store; bytes
@@ -936,7 +939,17 @@ a build, and built and checked afterwards.
   before its error, the inherited copies, a mebibyte each way, inside `Transaction atomic:` a
   replace kept and replaces rolled back by an abort, and a buffer an actor owns refused with
   `OwnershipError` as a write and as a source, with PrimitiveBarrierTest's keeper).
-- **The timing**: to be measured after the build, on a quiet machine.
+- **The timing** (2026-11-27 16:26, the machine quiet, 3.7 % busy; the release binary over the
+  slice's kernel image, `manytalk run --eval`, each run three times, the operands' own run of
+  0.04 to 0.05 s taken off): a replace of 1 MiB from a ByteArray takes **about 0.55 ms** (100 in
+  0.100 to 0.101 s), against 0.50 s for the loop's `at:put:` of the same bytes (0.53 to 0.55 s a
+  run), some 900 times faster; the receiver as its own overlapping source about 1.35 ms (the
+  repeated bytes built in a copy first); `copyFrom:to:` of 1 MiB **about 0.85 ms** (the copy, the
+  allocation and the completion's hash), against 2.24 s for the inherited method, some 2,600
+  times faster. Inside `Transaction atomic:` a replace into a buffer the attempt allocated takes
+  about 1.2 ms a mebibyte (the attempt's range test per unit) and one into an older buffer about
+  3.9 ms (131,072 undo entries). One call copies the whole range, unpolled, as `sha384Digest`
+  hashes a whole message (1.7 ms a mebibyte): an entry is at most 1 MiB, so nothing is chunked.
 - **Checks** (targeted, D137; 2026-11-27 14:08 to 14:25 on the merged tree, TESSERA's merge of
   main 0.6.0 under the slice, each run after the lock check): rustfmt; `cargo test -p
   mt-authority` (197), `-p mt-interp` (every test binary, 220), `-p mt-tx` (9),
