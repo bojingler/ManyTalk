@@ -2866,6 +2866,67 @@ McpEndpointTest >> retryTool: aTool arguments: someArguments state: aState decis
 ]
 
 { #category : #'tests - disk' }
+McpEndpointTest >> testAPackageStChangedOnDiskIsTakenInOnTheUsersYes [
+	"Slice WS-K45 (ADR-035 K.8; WS-K42's point 6 changed): a package.st edited on disk — its comment and a requirement more — refuses define_package's redefinition on the base list_packages answered (conflict, before effect); adopt_changes asks the user, the dialog naming the target package <name>, that its requirements and comment are taken, and the difference; on adopt the record is the file's, under the writer disk, and nothing differs. A package.st naming a package the image does not hold is reported and left untaken on adopt: the record as it was, the file still diverged."
+	| files writer w name path var arguments var id var adopted var refused var reply |
+	files := RecordingFiles new.
+	writer := SourcesWriter on: '/sources' files: files.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	w := self open: 'disk package'.
+	name := (self freshName: 'K45Package') asString.
+	path := '/sources/', name, '/package.st'.
+	[ | base asked message record |
+	reply := self call: 'define_package' arguments: (self packageArguments: name in: w base: 'absent' with: #(#('requires' #('Kernel-Objects')) #('comment' 'Defined through the tools.'))).
+	self assert: false equals: (reply at: 'isError').
+	self assert: ((files textAt: path) includesSubstring: 'Defined through the tools.').
+	files takeBases.
+	base := self packageBaseOf: name in: w.
+	files at: path put: '"Edited on disk."
+Package {
+	#name : #''', name, ''',
+	#requires : [ #''Kernel-Objects'', #''Kernel-Collections'' ]
+}
+'.
+	"The poll before the next call publishes the change on disk, whose notice a read delivers (the gate holds a write meanwhile)."
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	self assert: false equals: (reply at: 'isError').
+	refused := self call: 'define_package' arguments: (self packageArguments: name in: w base: base with: #(#('comment' 'Over the disk.'))).
+	self assert: 'conflict' equals: (self tagOf: refused).
+	self assert: 'Defined through the tools.' equals: (PackageManager packageNamed: name asSymbol) comment.
+	capabilities := self asking.
+	arguments := Dictionary new at: 'workspace' put: w; yourself.
+	id := self nextId.
+	self callAsync: 'adopt_changes' arguments: arguments id: id.
+	asked := (self awaitResponse: id) at: 'result'.
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	message := ((((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message').
+	self assert: (message includesSubstring: 'package ', name).
+	self assert: (message includesSubstring: 'its requirements and comment are taken').
+	self assert: (message includesSubstring: 'Edited on disk.').
+	adopted := self retryTool: 'adopt_changes' arguments: arguments state: (asked at: 'requestState') decision: 'adopt'.
+	self assert: false equals: (adopted at: 'isError').
+	self assert: 'adopted' equals: ((((self structured: adopted) at: 'files') at: 1) at: 'state').
+	record := PackageManager packageNamed: name asSymbol.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Edited on disk.' } equals: { record requires asArray. record comment }.
+	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged').
+	"A requirement the image does not hold: reported, nothing taken in."
+	files at: path put: 'Package { #name : #''', name, ''', #requires : [ #''Kernel-Objects'', #''No-Such-Package'' ] }'.
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	id := self nextId.
+	self callAsync: 'adopt_changes' arguments: arguments id: id.
+	adopted := self retryTool: 'adopt_changes' arguments: arguments state: (((self awaitResponse: id) at: 'result') at: 'requestState') decision: 'adopt'.
+	self assert: 'remaining' equals: ((((self structured: adopted) at: 'files') at: 1) at: 'state').
+	self assert: 'package ', name equals: ((((self structured: adopted) at: 'refused') at: 1) at: 'target').
+	self assert: ((self text: adopted) includesSubstring: 'package ', name, ' was not taken in').
+	self assert: #(#'Kernel-Objects' #'Kernel-Collections') equals: (PackageManager packageNamed: name asSymbol) requires asArray.
+	self assert: { name, '/package.st' } equals: ((((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged') collect: [ :each | each at: 'path' ]) asArray) ]
+		ensure: [
+			capabilities := nil.
+			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - disk' }
 McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsersYes [
 	"ADR-035 K.7, K.8 (the administrator's decision D140, K7 (a); slice WS-MV5): with a sources writer whose bases are taken (RecordingFiles), a method a workspace read and then edited on disk is polled before the next call and heads its reply as a notice — changed on disk, by a file on disk, its source on disk, the image unchanged —; a save of it is refused conflict before any effect; image_info lists the file under diverged; adopt_changes asks the user (input_required, the dialog naming the target and the difference), keep takes nothing in, adopt takes the disk's version — the image's method now the file's, nothing differing any more."
 	| files path |

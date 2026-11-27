@@ -2905,7 +2905,9 @@ mod tests {
             word(b"c {\"floor\":{\"writes\":false,\"readOnly\":\"process 9\"}}\nc {\"stop\":\"input\"}\n"),
             Some(Some("process 9".to_string()))
         );
-        let failsafe = word(b"c {\"floor\":{\"writes\":true,\"readOnly\":\"process 9\"}}\nc {\"stop\":\"input\"}\n");
+        let failsafe = word(
+            b"c {\"floor\":{\"writes\":true,\"readOnly\":\"process 9\"}}\nc {\"stop\":\"input\"}\n",
+        );
         assert_eq!(failsafe, Some(Some("process 9".to_string())));
         let unsaid = word(b"c {\"floor\":{}}\nc {\"stop\":\"input\"}\n");
         assert!(

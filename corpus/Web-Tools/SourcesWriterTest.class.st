@@ -386,6 +386,42 @@ SourcesWriterTest >> testAFileTakenInIsItsBaseAgainAndAKeptTargetIsWritten [
 ]
 
 { #category : #tests }
+SourcesWriterTest >> testAPackageStIsComparedAsTheRecordItDeclares [
+	"Slice WS-K45 (ADR-035 K.8): a package.st is compared as the record it declares (ClassDefinitionReader readPackage:) — the requirements written as strings, the comment as #comment, the same record: no change, the file its base again —; a comment edited on disk is the target package <name> of state disk, announced once as #packageOnDisk with the disk's text and the image's rendering; the record changed in the image too makes it both; a text that does not read differs, as text."
+	| name path var record var seq var polled var target |
+	name := ('K45Probe', (Array new: 1) identityHash printString, 'x') asSymbol.
+	path := '/sources/', name, '/package.st'.
+	[ PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'The probe of SourcesWriterTest.') ifRefused: [ :refusal | self fail: refusal text ].
+	record := PackageManager packageNamed: name.
+	files at: path put: (writer tonelOfPackage: record).
+	files takeBases.
+	self assert: #() equals: writer poll.
+	files at: path put: 'Package { #name : ''', name, ''', #requires : [ ''Kernel-Objects'' ], #comment : ''The probe of SourcesWriterTest.'', #temporaries : #immutable }'.
+	self assert: #() equals: writer poll.
+	self assert: #() equals: writer poll.
+	files at: path put: '"Edited on disk."
+Package { #name : #', name, ', #requires : [ #''Kernel-Objects'' ] }'.
+	seq := SystemChangeNotifier latestSeq.
+	polled := writer poll.
+	self assert: 1 equals: polled size.
+	target := ((polled at: 1) at: 3) at: 1.
+	self assert: { 'package ', name. #package. name asString. #disk } equals: { target at: 1. target at: 2. target at: 3. target at: 6 }.
+	self assert: ((target at: 7) includesSubstring: 'Edited on disk.').
+	self assert: ((target at: 9) includesSubstring: 'The probe of SourcesWriterTest.').
+	SystemChangeNotifier flush.
+	self assert: 1 equals: (((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each kind == #packageOnDisk ]) size.
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Changed in the image.') ifRefused: [ :refusal | self fail: refusal text ].
+	target := ((writer poll at: 1) at: 3) at: 1.
+	self assert: #both equals: (target at: 6).
+	self assert: ((target at: 9) includesSubstring: 'Changed in the image.').
+	files at: path put: 'Package { #name : '.
+	target := ((writer poll at: 1) at: 3) at: 1.
+	self assert: #package equals: (target at: 2).
+	self assert: 'Package { #name : ' equals: (target at: 7) ]
+		ensure: [ PackageManager apply: (PackageRemoval name: name) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #tests }
 SourcesWriterTest >> testAReadOnlyProcessRefusesEveryChangeNamingTheWriter [
 	"ADR-035 K6 (b) (slice WS-MV5): where another process writes the project, the check before every change answers readOnly naming it, and a write is refused by the host with the same words."
 	self withProbe: [ | refusal answer |

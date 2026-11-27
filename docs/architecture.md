@@ -2558,8 +2558,10 @@ with the image and publishes each change on disk as a record of the writer `disk
 registry delivers to the views and workspaces that registered the target; a session refuses a
 change of such a target before effect, and `code.loadFromDisk` (the page's Load from disk…, the
 endpoint's `adopt_changes` after the user's approval) takes the disk's versions in through the
-manager. The project's lock (C.3) is a marker: the process that takes it writes; another serves
-the project read-only (`Floor`: no journal, an image of its own, every write refused). Since slice
+manager — since slice WS-K45 a `package.st`'s too, read by `ClassDefinitionReader readPackage:`
+and taken in as the package's redefinition. The project's lock (C.3) is a marker: the process that
+takes it writes; another serves the project read-only (`Floor`: no journal, an image of its own,
+every write refused). Since slice
 WS-MV10 (K.7) the read-only process takes writing over when the writer ends
 (`crates/manytalk/src/takeover.rs`): the process that holds its floor — the supervisor's parent,
 or a browser-only server itself — tries the marker every two seconds; once it holds it, it

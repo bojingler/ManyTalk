@@ -4983,7 +4983,8 @@ as built, and ADR-021 D.6.
    path is WS-MV3b's to change. The page ticks them one by one.
 7. *Not taken in*: a package's record (no PackageManager change for an existing package's record)
    and a file the poll could not hand over (past 8 MiB, no UTF-8, no Tonel) — refused, "restart from
-   the files".
+   the files". Since slice WS-K45 a package's record is taken in, as a redefinition (WS-K42's
+   change); the file the poll could not hand over is still refused.
 8. *A class header's image version is its rendering*: a header the image never wrote may count as
    changed in both for its formatting alone; the choice shows both.
 9. *A read-only process may take files in* (it writes none), never `keep` there. It does not take
@@ -6298,10 +6299,12 @@ the writer's new methods only add or drop names under those guards.
    file is written for it (F.3), and the names follow what the tools wrote. It is the application's
    for B.5's rules all the same — and since the review (n2) a name of the host's it defines again
    joins them again, so that it is never the kernel's while it exists.
-6. *A package's record changed on disk is still not taken in* (WS-MV5's `adopt_changes` and the
-   page's Load from disk… leave `package.st` to a restart): a redefinition of a package whose
-   `package.st` differs on disk is refused `conflict` like any write of a target whose file changed.
-   Left as it was.
+6. *A package's record changed on disk is taken in since slice WS-K45* (until then WS-MV5's
+   `adopt_changes` and the page's Load from disk… left `package.st` to a restart): a redefinition
+   of a package whose `package.st` differs on disk is still refused `conflict` like any write of a
+   target whose file changed, until the file is taken in — its requirements and comment as a
+   redefinition, through the same `PackageManager apply:` and checks ("Implementation notes of
+   slice WS-K45", below).
 
 Checks (2026-11-25 08:52; targeted, the integrator's batch runs `scripts/check.sh`): `Mcp-Server`
 (109), `Web-Tools` (147) and `Web-Server` (103) under the reference and the parallel executor, 0
@@ -7803,6 +7806,180 @@ the new one fails with the old ids: `manytalk-approval-1` twice), `--test mcp` (
 serve` (40); clippy for `manytalk` with its tests, rustdoc, rustfmt; `manytalk lint corpus`;
 `tools/docs_check.py`; `tools/cli_doc_check.py`.
 
+## Implementation notes of slice WS-K45 (2026-11-27)
+
+Two halves of what WS-K42 left: the browser's protocol had `code.definePackage { …, redefine: true
+}`, which the page never sent, so a user could not edit a package on the page; and WS-MV5's
+`adopt_changes` and the page's Load from disk… took changed class and method files in but left a
+changed `package.st` to a restart (WS-K42's point 6, WS-MV5's reading 7), 0.6.0's known limit "a
+package's record is not taken in from disk". No decision of the administrator was needed. Briefed
+2026-11-25, begun 2026-11-27 11:50 on main 95ff2b6a; these notes 12:16.
+
+**The form: Edit package…** (`web/mt-browser.js`; ToolSession).
+
+- *The page.* The packages' menu has **Edit package…** after New package…. It opens the package
+  pane of New package… in an edit mode on the selected package's record, read by a new read
+  operation, `code.package { name }` — `{ name, requires, comment, temporaries, classVariables,
+  classes, kernel, kernelText?, state }` (`ToolSession >> packageRecord:id:`) —: the name read-only,
+  the requirements and the comment editable, **Save** in Define's place. Save sends
+  `code.definePackage { name, redefine: true, base, requires, comment }`, `base` the record the pane
+  read, `{ requires, comment, state }`; the status names the requirements and the files written,
+  `noChange` said as such. The pane's base is read again after a save (`code.package`), so that the
+  next Save names the record it made.
+- *The base.* `redefinePackage:args:id:` compares the record's requirements and comment with the
+  base's (`package:isAtBase:`, a missing comment the empty one, as a class pane's) and, where they
+  differ, answers `stale { requires, comment, state }` with theirs
+  (`replyPackageStale:name:record:`);
+  then it applies the redefinition expecting `{ 'package <name>'. state }` in the manager's turn
+  (`packageBaseOf:name:`, the expectation list's entry an MCP write carries), so that a change
+  between the session's comparison and the turn is refused `stale` too. A package removed since is
+  `stale { removed: true }`. Without a base nothing changed: the MCP endpoint sends none, its own
+  base checked and expected before (WS-K42), and a page that names none redefines as WS-K42 built.
+- *A stale base on the page* opens the compare view (`#openPackageConflict`), a third kind beside
+  the method and the class: base, theirs and yours as `packageText` writes a record (the
+  requirements on one line, the comment after a blank one); **Keep mine** saves on theirs as the
+  base, **Take theirs** fills the pane with theirs and keeps yours for **Put mine back** (the pane's
+  own button), **Merge** takes theirs as the base and leaves yours to edit. A package removed since
+  closes the pane with a sentence (New package… defines it again): there is nothing to compare.
+- *The refusals* are the manager's own texts, shown as every refusal is (`refusalText`): "the
+  package 'P' would require the unknown package 'Q'", the cycle named; under a project a package of
+  the kernel is refused `kernel` (B.5) — and the entry is disabled before that: under a project
+  `code.packages`' entries carry `kernel` (`ToolSession >> packages`; the MCP endpoint's
+  `list_packages` drops the key, its `origin` saying the same), the page keeps the kernel's names
+  (`#kernelPackages`) and `menuEnabled` refuses `editPackage` for one of them and for
+  `(unpackaged)`, `menuReason` giving the disabled entry its title ("… is a package of the kernel:
+  under a project its record is the release's and is never changed (ADR-035 B.5)"). A
+  `package.st` changed on disk refuses the save `conflict` until Load from disk… takes it in.
+- *The writer* is the tab's, `browser session N`, as for its other changes: the session's `writer`,
+  which WS-K42's n3 test (`testATabsPackageRedefinitionIsRecordedAsItsOtherChanges`) checks over a
+  durable session; nothing new was needed.
+
+**The disk path: a `package.st` taken in.**
+
+- *The reader.* `ClassDefinitionReader class >> readPackage:` reads a `package.st`'s text — the
+  mirror of `mt_syntax::tonel`'s `parse_package` and `package_header`, its checks in their order and
+  their messages (a missing `#name`, a package requiring itself, the `#requires` list's and the
+  policies' errors, `#globals` of the wrong shape, the comment given twice, a key given twice, text
+  after the header) — into `{ name. requires. comment. temporaries. classVariables. others }`,
+  `others` the `#globals` and every key the reader does not interpret, as data.
+- *The poll* (`SourcesWriter >> packageTargetsOf:base:disk:`) compares a `package.st` as the record
+  it declares where its texts read (`SourcesWriter class >> partsOfPackageText:`,
+  `package:hasParts:named:`): a disk version that differs from its base in its formatting alone is
+  no change, and the file its base again; one that declares the image's record — the name, the
+  requirements, the comment, the policies, its `#globals` and other keys its base's — is the image's
+  version; otherwise it is the target `package <name>`, of state `both` where the record changed in
+  the image since the base, published once as `packageOnDisk` as before. A text that does not read
+  is compared as text, as before WS-K45: it differs, and its adoption says why it is not taken in.
+- *The adoption* (`ToolSession >> adoptPackage:path:application:`, from `adoptTarget:path:` under
+  `code.loadFromDisk`'s writer `disk`): the disk's requirements and comment as one `PackageManager
+  apply:` of `PackageDefinition redefining:requires:comment:` — WS-K42's change, through the same
+  manager's checks — so that an unknown requirement and a cycle are refused before effect with the
+  manager's text, reported under `refused` and the file left `remaining`, never half applied;
+  `#noChange` counts as taken in. Packages come first in a load's order (`orderedForLoad:`), before
+  the classes. `adopt_changes`' dialog says what is taken for a package target
+  (`McpEndpoint >> wordsOfAdoptingPackage:`): "its requirements and comment are taken, a
+  redefinition of the package — left as it is, and said so, when they name a package the image
+  does not hold, make a cycle or change what only the build reads (the policies, `#globals`)"; its
+  description says a `package.st` is taken in too (`McpTools`, the plugin's generated files).
+- *Not taken in*, each with its sentence and the file left differing: a `package.st` that does not
+  read (the reader's message), one naming another package than its directory, one whose policies
+  differ from the record's or whose `#globals` and other keys differ from its base's (the build
+  reads those; a running image keeps them), under a project one of the kernel's (B.5), and a package
+  added or removed on disk (below).
+
+**A package added or removed on disk stays as it was before the slice.** Read from the code paths
+and stated in the refusals' texts:
+
+- *Added* — a package directory with its `package.st` new on disk, for a package the registry does
+  not hold. The poll lists the `package.st` as the target `package <name>` of state `disk` (no base,
+  no image record); its adoption is refused ("no package named … in the image: a package added on
+  disk is not defined from disk …"); its class files are refused at their adoption by the manager
+  (`notFound`: "a class is created into a package the image has"); and while the `package.st`
+  differs, a definition of the package through the tools — New package…, `define_package` — is
+  refused `conflict` like any write of a file changed on disk (`refusalForTargets:`). A restart from
+  the files builds it.
+- *Removed* — the `package.st` gone (its directory removed, say). The poll lists the target with no
+  disk version; its adoption is refused ("… stays in the image, its record's writes refused while
+  the file is gone …"), the package staying in the registry; class files removed with it are taken
+  in as the classes' removals; the package's redefinition and removal through the tools are refused
+  `conflict` while the file is gone. Putting the file back, or a restart from the files, ends it.
+
+**For WS-MV10** (a read-only process taking writing over, K.7), which calls the disk path: the entry
+points are unchanged. The browser's Load from disk… sends `code.loadFromDisk { files: [{ path, hash,
+keep? }] }` with each file's `path` and `hash` as `code.diskChanges` answered them (`hash` null for
+a file gone) and `keep` the keys of targets changed in both whose image versions stay;
+`adopt_changes { workspace, paths?, keep? }` asks the user and then sends the same `code.loadFromDisk`
+(`McpEndpoint >> adoptChanges:`). A `package.st` among the files needs nothing more from a caller:
+its target's key is `package <name>`, and `keep` may name it (the image's record is then written
+over the file, `SourcesWriter >> syncTarget:`, as before).
+
+**Readings, each with its reason.**
+
+1. *The stale base answers `stale`, not `conflict`.* The brief's "a stale base answers `conflict`"
+   reads as K.3's conflict, the compare view's case: the class pane's stale save is `stale` with
+   theirs, and `conflict` is K.7's tag for a file changed on disk, which the form meets too and
+   shows as such.
+2. *A read operation of its own* (`code.package`), not the record in `code.packages`' entries: the
+   form's base is what it read when it opened, and the list is read at other times; `code.packages`
+   gained `kernel` alone, under a project, for the menu, which must know before the form opens.
+3. *The compare view, not a reload,* for the form's stale save: the form holds unsaved text, which a
+   reload would lose; the compare view's three buttons and the undo work on the record's text as on
+   a class's header and comment.
+4. *The base's state as text* (`PackageManager stateTextOf:`) goes to the page and back, as a class
+   pane's `state` does, so that the manager's turn compares exactly the state the form read; the
+   requirements and the comment beside it are compared by the session first, so that a refusal there
+   carries theirs.
+5. *Formatting is no change.* Comparing `package.st` texts as before WS-K45 counted a hand-formatted
+   file as changed in both whenever its formatting differed from the image's rendering; read as
+   records, only a changed record counts. A class header keeps WS-MV5's reading 8 (its rendering).
+6. *The policies and `#globals` are the build's*: a redefinition keeps the record's policies
+   (WS-K42), and the image holds no `#globals` in a record, so a `package.st` changing them is not
+   taken in rather than half taken in.
+7. *A `package.st` is compared at every poll that finds it differing* (`SourcesWriter >>
+   pollPaths:`), found by the slice's first run: WS-MV5's review keyed a file's comparison by its
+   hash, its base's and the code-modification epoch, and a package's record changes advance no
+   epoch, so the cached targets outlived the record's redefinition — the adoption found its target
+   still remaining, and a record changed in the image stayed `disk` rather than `both`. The file is
+   small; a class or extension file keeps the key.
+
+**Tests.** `ClassDefinitionReaderTest >> testReadsAPackageStAsTheRustReaderDoes` (tonel.rs's
+`reads_extensions_and_packages` and the policy tests' reads, package_header's twelve refusals with
+their messages); `SourcesWriterTest >> testAPackageStIsComparedAsTheRecordItDeclares` (another
+formatting no change and the file its base again, a comment edited on disk the target of state
+`disk`, announced once as `packageOnDisk`, the record changed in the image too `both`, a text that
+does not read differing as text); `ToolSessionTest >>
+testAPackageFormReadsTheRecordAndAStaleBaseIsRefusedWithTheirs` (`code.package`, a redefinition on
+the base, the same base again refused `stale` with theirs, Keep mine on theirs, a state the turn
+refuses, a mistyped base, `notFound`, a removed package `stale { removed }`),
+`testUnderAProjectTheKernelsPackagesAreMarkedForTheForm` (`kernel` in `code.packages` and
+`code.package` under a project, none without) and
+`testAPackageStChangedOnDiskIsTakenInAsARedefinition`
+(the redefinition refused `conflict`, `code.diskChanges`' target, the adoption under the writer
+`disk` writing nothing, another formatting no change, an unknown requirement and a cycle refused
+with the manager's texts and the file still listed, a removal on disk not taken in);
+`McpEndpointTest >> testAPackageStChangedOnDiskIsTakenInOnTheUsersYes` (`define_package`'s
+redefinition refused `conflict`, `adopt_changes`' dialog naming the target and what is taken, the
+record the file's on adopt and nothing diverged, an unknown requirement reported and left untaken);
+`tools/tests/test_browser_check.py`'s `MenusMirrorTest` (`editPackage` enabled and its reasons,
+`packageText`, the page's lines) and the browser check's `--edit` step 1b (`edit_package_steps`:
+the pane on the record, a save read back, an unknown requirement refused with the manager's text,
+the second tab's change under the first tab's edit compared, Take theirs, Put mine back and the save
+over theirs) and the `--disk` leg's package step (`disk_package_steps`: a package defined, its
+`package.st` edited in the scratch directory, the bar naming its target, Load from disk… taking it
+in, one naming an unknown requirement refused with the manager's text, the dialog left open and the
+record as it was, the file put back and nothing differing).
+
+Checks (the Mac, 2026-11-27 14:14; targeted, no timed runs, every build and test started only while no
+`MEASURING` or `QUIET-WANTED` was held; the integrator's batch runs `scripts/check.sh`):
+`Web-Tools`, `Web-Server`, `Mcp-Server`, `Kernel-Tests`' `PackageManagerTest`, `PackageTest`,
+`SystemChangeNotifierTest`, `CodeRegistryTest` and `ClassDefinitionTest` and
+`Kernel-Compiler-Tests`' `ClassDefinitionReaderTest` under the reference and the parallel
+executor (521 each, 0 failed); `manytalk lint corpus`; `web/embed.py --check`;
+`tools/tests/test_browser_check.py` (105); the browser legs `--edit`, `--menus` and `--disk` on
+throw-away servers (`--port 0`), each stopped by its stop line; `cargo test -p manytalk --test
+mcp` (18); `tools/plugin_check.py` (10 of 10, its generated files written); `tools/docs_check.py`.
+No Rust changed.
+
 ## Implementation notes of slice WS-MV10 (2026-11-27)
 
 K.7's take-over under K6 (b) (the administrator's decision D140, as recommended): a read-only
@@ -7892,6 +8069,7 @@ departure 9 is marked.
 7. *The writer's floor is read whenever it is asked* (`SourcesWriter >> readOnly` reads the host
    each time, a call that lists no file), so that a browser-only server whose tabs are not
    connected sees the take-over at its next check, not only at a poll.
-8. *`adopt_changes` and Load from disk… are called as they are*: WS-K45 extends that path to a
-   changed `package.st`; once merged, a take-over offers package records through it too.
+8. *`adopt_changes` and Load from disk… are called as they are*: WS-K45 extended that path to a
+   changed `package.st` (merged into this branch at 03123ba3, not yet reviewed), so a take-over
+   offers the writer's package records through it too, as its test shows.
 

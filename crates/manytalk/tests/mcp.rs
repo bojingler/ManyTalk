@@ -1757,8 +1757,9 @@ fn save_on(id: u32, handle: &str, class: &str, source: &str, category: &str) -> 
 /// ADR-035 K.7, K6 (b) (slice WS-MV5; since slice WS-MV10 the take-over): a second `manytalk mcp
 /// --project` serves the project read-only — `readOnly` in `image_info` and in a save's refusal,
 /// an evaluation running, the writer's write seen as `diverged` —; the writer killed, the reader
-/// takes writing over — its reply says so once, naming the file the writer before changed, which
-/// it refuses to write over until taken in; its other writes are written and its new journal
+/// takes writing over — its reply says so once, naming the files the writer before changed: a
+/// class's, which it refuses to write over until taken in, and its `package.st`, which it takes in
+/// on the user's yes through `adopt_changes` (slice WS-K45) —; its other writes are written and its new journal
 /// records them, the killed writer's session kept as the previous one, not recovered —; a third
 /// start reads only, naming the new writer; the reader's own image goes with its stop.
 #[test]
@@ -1809,11 +1810,39 @@ fn a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads
         ),
     );
     assert!(evaluated.contains("\"printString\":\"7\""), "{evaluated}");
-    // The writer writes; the reader sees its write as a file changed on disk.
+    // The writer writes a method and redefines its package (its `package.st`, slice WS-K45); the
+    // reader sees both writes as files changed on disk.
     let saved = writer.ask(2, &save_on(2, &w, "Integer", "mcpWritten ^ 2", "*Shapes"));
     assert!(saved.contains("\"isError\":false"), "{saved}");
+    let listed = writer.ask(
+        3,
+        &modern_call(3, "list_packages", &format!(r#"{{"workspace":"{w}"}}"#)),
+    );
+    let at = listed
+        .find("\"name\":\"Shapes\"")
+        .expect("the package listed");
+    let record = &listed[listed[..at].rfind('{').unwrap()..at + listed[at..].find('}').unwrap()];
+    let redefined = writer.ask(
+        4,
+        &modern_call(
+            4,
+            "define_package",
+            &format!(
+                r#"{{"workspace":"{w}","name":"Shapes","base":"{}","requires":["Kernel-Objects","Kernel-Numbers","Kernel-Processes"],"comment":"Redefined by the writer before."}}"#,
+                base_of(record)
+            ),
+        ),
+    );
+    assert!(redefined.contains("\"isError\":false"), "{redefined}");
+    let manifest = project.join("src/Shapes/package.st");
+    let their_manifest = std::fs::read_to_string(&manifest).unwrap();
+    assert!(
+        their_manifest.contains("Redefined by the writer before."),
+        "{their_manifest}"
+    );
     let seen = reader.ask(5, &modern_call(5, "image_info", "{}"));
     assert!(seen.contains("Shapes/Integer.extension.st"), "{seen}");
+    assert!(seen.contains("Shapes/package.st"), "{seen}");
     // The writer killed: the system frees its lock, and the reader takes writing over.
     let gone = writer.pid();
     writer.child.kill().unwrap();
@@ -1829,7 +1858,7 @@ fn a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads
         "{info}"
     );
     assert!(
-        info.contains("\"diverged\":[\"Shapes/Integer.extension.st\"]"),
+        info.contains("\"diverged\":[\"Shapes/Integer.extension.st\",\"Shapes/package.st\"]"),
         "{info}"
     );
     assert!(info.contains("adopt_changes"), "{info}");
@@ -1844,6 +1873,46 @@ fn a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads
     id += 1;
     assert!(guarded.contains("\"isError\":true"), "{guarded}");
     assert_eq!(std::fs::read_to_string(&extension).unwrap(), theirs);
+    // The writer's package record is taken in on the user's yes (`adopt_changes`, WS-K45's path),
+    // the file left as the writer wrote it.
+    let arguments = format!(r#"{{"workspace":"{r}","paths":["Shapes/package.st"]}}"#);
+    let asked = reader.ask(id, &call_with(id, "adopt_changes", &arguments, ASKING, ""));
+    id += 1;
+    assert!(
+        asked.contains("\"resultType\":\"input_required\""),
+        "{asked}"
+    );
+    let state = json_string(&asked, "requestState").expect("a requestState");
+    let adopted = reader.ask(
+        id,
+        &call_with(
+            id,
+            "adopt_changes",
+            &arguments,
+            ASKING,
+            &format!(
+                r#""requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"adopt"}}}}}}"#
+            ),
+        ),
+    );
+    id += 1;
+    assert!(adopted.contains("\"state\":\"adopted\""), "{adopted}");
+    let comment = reader.ask(
+        id,
+        &modern_call(
+            id,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{r}","source":"(PackageManager packageNamed: #Shapes) comment"}}"#
+            ),
+        ),
+    );
+    id += 1;
+    assert!(
+        comment.contains("Redefined by the writer before."),
+        "{comment}"
+    );
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), their_manifest);
     // Its other writes are written, and its journal records them.
     let written = reader.ask(id, &save_on(id, &r, "Square", "mcpTaken ^ 4", "accessing"));
     id += 1;

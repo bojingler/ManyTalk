@@ -714,7 +714,9 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
   requirement no package meets and a requirement cycle, and asking you first when another writer
   changed the package last. A package defined so is the application's at once: `image_info` lists
   it among the project's packages and `run_tests` runs its tests by default; `remove_package`
-  takes it out again (slice WS-K42).
+  takes it out again (slice WS-K42). A `package.st` edited by hand while the image runs is taken in
+  by `adopt_changes` (section 12), and the browser's **Edit package…** changes a package's
+  requirements and comment on your click (slice WS-K45).
 - **Kernel code is read-only** under a project: a change to a kernel method, class or package is
   refused before effect, with the fix in its text; a new method on a kernel class is filed under
   an extension category of an application package (`*Greetings`) and lands in
@@ -1302,9 +1304,19 @@ headers on disk are applied through the package manager, nothing written; on **k
 A method changed both on disk and in the image takes the file's version unless Claude names it in
 `keep`, which keeps the image's version and writes it over the file — the dialog shows which. After
 it, Claude's next write over what came from disk asks you again, as over any other writer's work.
-In the browser, a bar names the files and **Load from disk…** does the same on your click. Not taken
-in: a package's record (`package.st`) and a file too large for a poll — **Reconnect** or restart the
-server for those. Claude Code's `/rewind` of files is still section 11's `rewind_image`.
+In the browser, a bar names the files and **Load from disk…** does the same on your click. A
+package's `package.st` is taken in too (since slice WS-K45): its requirements and its comment
+redefine the package, as `define_package` would, so that a requirement no package meets or a
+requirement cycle is refused with the image's own words and the file left as it is, nothing half
+applied; a `package.st` that differs in its formatting alone is no change. Not taken in, each said
+in the reply: a package added or removed on disk (while its `package.st` differs, the package's
+definition, change and removal are refused `conflict`), a change of a package's `#temporaries`,
+`#classVariables` or `#globals`, which the build reads, and a file too large for a poll —
+**Reconnect** or restart the server for those. In the browser,
+**Edit package…** in the packages' menu edits the selected package's requirements and comment, a
+change another writer made meanwhile opening the compare view as for a class (disabled for a package
+of the kernel under a project).
+Claude Code's `/rewind` of files is still section 11's `rewind_image`.
 
 ## 13. Kept true to the release: the check
 

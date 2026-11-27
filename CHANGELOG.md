@@ -9,6 +9,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **Edit package… in the browser** (slice WS-K45; ADR-035 K.3, K.4 item 3). The packages' menu
+  edits the selected package's requirements and comment in the package pane, read from the image
+  (`code.package`, new) and saved through `code.definePackage`'s redefinition with the record the
+  pane read as its base: a record another writer changed meanwhile opens the compare view — Keep
+  mine, Take theirs with Put mine back, Merge — as a class pane's stale save does, a requirement no
+  package meets and a requirement cycle are refused with the package manager's own text, and the
+  tab is the change's writer as for its other changes (`browser session N`). Disabled for
+  `(unpackaged)` and, under a project, for a package of the kernel, the reason in the entry's title
+  (`code.packages` marks those).
 - **A read-only process takes writing over when the writer ends** (ADR-035 K.7, K6 (b); the
   administrator's decision D140; slice WS-MV10), the known limit 0.6.0 stated. A second `manytalk
   mcp --project` or `serve --project`, which serves the project read-only while another process
@@ -24,6 +33,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   before changed stays refused by the compare until it is taken in (`adopt_changes` on the user's
   yes, Load from disk…) or the server restarts from the files. Of two read-only processes the
   system's lock lets one win; the other goes on reading and names it, as a later start does.
+
+### Fixed
+
+- **A package's record is taken in from disk** (slice WS-K45; ADR-035 K.8; 0.6.0's known limit "a
+  package's record is not taken in from disk"). `adopt_changes`, on the user's yes, and the
+  browser's Load from disk… take a `package.st` changed on disk in as a redefinition of the package
+  — its requirements and its comment, under the writer `disk`, through the package manager's checks
+  —, so that one naming a package the image does not hold or making a cycle is reported and left
+  untaken, never half applied. The poll compares a `package.st` as the record it declares
+  (`ClassDefinitionReader readPackage:`, the mirror of `mt_syntax::tonel`'s reader), so that a
+  difference of formatting alone is no change. A package added or removed on disk, and a change of
+  a package's policies or `#globals`, are still taken in by a restart from the files alone.
 
 ## [0.6.0] - 2026-11-26
 
