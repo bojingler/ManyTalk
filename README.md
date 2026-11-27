@@ -245,4 +245,8 @@ not trust.
 
 ## License
 
-MIT; see [LICENSE](LICENSE).
+MIT; see [LICENSE](LICENSE). From 0.7.0 on, both release archives also carry
+`THIRD-PARTY-NOTICES.txt` beside `LICENSE`: the licences and copyright notices of the Rust standard
+library, the crates built into it and core's Unicode data, which the `manytalk` executable contains
+(the administrator's decision D154). ManyTalk itself links no crates.io crate; the third-party
+crates in `Cargo.lock` serve the conformance tests and benches alone and are never shipped.

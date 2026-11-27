@@ -161,11 +161,14 @@ H.3 as the administrator's decisions D136 and D148 took it, with the MCP command
    bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
    and the archive `manytalk-<version>-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`,
-   `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, `spec/` and this
-   file, the tracked files of a clean checkout and nothing else, every relative link of its
-   Markdown resolving inside it — with its SHA-256 beside it, and smoke-tests it in a scratch
-   directory (unpack, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found
-   next to the executable, `./manytalk verify corpus kernel.mtimage`; G.1, J.1 step 9;
+   `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, `spec/`,
+   `claude-code/` and this file, the tracked files of a clean checkout, and since 0.7.0
+   `THIRD-PARTY-NOTICES.txt`, generated for the binary from the toolchain's copyright records by
+   `tools/third_party_notices.py`, which refuses a binary that links a crate the notice would not
+   cover (D154), and nothing else, every relative link of its Markdown resolving inside it — with
+   its SHA-256 beside it, and smoke-tests it in a scratch directory (unpack, `./manytalk
+   --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable,
+   `./manytalk verify corpus kernel.mtimage`, the notice beside `LICENSE`; G.1, J.1 step 9;
    `docs/development.md`). The archive is unsigned and not notarised (D37, question 15): the
    README's Gatekeeper note tells its user what to do.
 4. **The tag.** After the administrator accepts the release's record as built, the integrator tags

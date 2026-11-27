@@ -7,6 +7,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **A third-party notice in both release archives** (the administrator's decision D154; ADR-021
+  G.1 as amended; slice WS-K48). `THIRD-PARTY-NOTICES.txt` travels beside `LICENSE` from 0.7.0 on:
+  the licences and copyright notices of what the `manytalk` executable contains besides ManyTalk —
+  the Rust standard library (MIT, elected from Apache-2.0 OR MIT), the crates built into it (ten on
+  macOS, three on Windows, MIT elected for each), `compiler_builtins` with LLVM's compiler-rt and
+  the LLVM exception, core's Unicode data (Unicode-3.0) and, on Windows, a line on the statically
+  linked C runtime. `scripts/package.sh` generates it with `tools/third_party_notices.py` from the
+  toolchain's own copyright records and a list of the linked crates per toolchain and target
+  (`tools/third_party_notices.toml`, with the texts the records lack), and refuses to package a
+  binary that links a crate, a version or a toolchain the notice would not cover. ManyTalk links
+  no crates.io crate; the archives of 0.6.0 and earlier stay as published.
+
 ## [0.6.0] - 2026-11-26
 
 ManyTalk 0.6 (ADR-033's stage C, the engine plan's step RZB): the frozen code region — the image's

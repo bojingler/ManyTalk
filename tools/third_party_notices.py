@@ -3,7 +3,7 @@
 amends it; slice WS-K48). Standard library only, on every platform.
 
 The ``manytalk`` executable links no crates.io crate of its own: ``cargo tree -p manytalk -e normal``
-lists ManyTalk's crates alone, and the 47 third-party crates of ``Cargo.lock`` come in through
+lists ManyTalk's crates alone, and the third-party crates of ``Cargo.lock`` come in through
 ``mt-conformance``'s tests and benches, which are never packaged. It does carry the Rust standard
 library, the crates the standard library is built from and core's Unicode data, and those ask for
 their notices to travel with copies. This tool writes that notice, ``THIRD-PARTY-NOTICES.txt``,
@@ -136,7 +136,8 @@ class Target:
 
 
 @dataclass
-class List:
+class Listing:
+    """tools/third_party_notices.toml: the toolchain, the targets' crates, the supplement."""
     rustc: str
     commit: str
     not_linked: list[str]
@@ -147,7 +148,7 @@ class List:
     compiler_builtins: dict[str, str]
 
 
-def load_list(path: Path) -> List:
+def load_list(path: Path) -> Listing:
     with path.open("rb") as handle:
         data = tomllib.load(handle)
     targets = {}
@@ -166,7 +167,7 @@ def load_list(path: Path) -> List:
                                 SUPPLEMENT)
     toolchain = data["toolchain"]
     in_tree = data.get("in_tree", {})
-    return List(toolchain["rustc"], toolchain["commit"], list(data.get("not_linked", [])),
+    return Listing(toolchain["rustc"], toolchain["commit"], list(data.get("not_linked", [])),
                 list(in_tree.get("carried", [])), dict(in_tree.get("left_out", {})), targets, supplement,
                 dict(data.get("compiler_builtins", {})))
 
@@ -325,7 +326,7 @@ def rlib_name(crate: str) -> str:
     return crate.replace("-", "_")
 
 
-def check_sysroot(listing: List, target: Target, sysroot: Path, problems: list[str]) -> int:
+def check_sysroot(listing: Listing, target: Target, sysroot: Path, problems: list[str]) -> int:
     """The target's standard library in the toolchain against the list; the number of rlibs."""
     libdir = sysroot / "lib" / "rustlib" / target.triple / "lib"
     if not libdir.is_dir():
@@ -359,7 +360,7 @@ def check_sysroot(listing: List, target: Target, sysroot: Path, problems: list[s
     return len(runtime)
 
 
-def check_binary(listing: List, target: Target, data: bytes, problems: list[str]) -> set[tuple[str, str]]:
+def check_binary(listing: Listing, target: Target, data: bytes, problems: list[str]) -> set[tuple[str, str]]:
     found = binary_format(data)
     if found != expected_format(target.triple):
         problems.append(f"the binary is {'no executable' if found == 'unknown' else 'a ' + found + ' file'}, "
@@ -403,7 +404,7 @@ def check_cargo_tree(target: Target, output: str, problems: list[str]) -> int:
 
 # --- the entries -------------------------------------------------------------------------------
 
-def entries(listing: List, target: Target, records: Records, problems: list[str]) -> list[tuple[Crate, str, str]]:
+def entries(listing: Listing, target: Target, records: Records, problems: list[str]) -> list[tuple[Crate, str, str]]:
     """Each crate of the target with its elected MIT text: (crate, file, text)."""
     if not records.has_library_record():
         problems.append(f"the toolchain has no {LIBRARY_RECORD} (share/doc/rust beside its sysroot)")
@@ -428,7 +429,7 @@ def entries(listing: List, target: Target, records: Records, problems: list[str]
     return chosen
 
 
-def in_tree_parts(listing: List, records: Records, problems: list[str]) -> tuple[InTree | None, list[InTree], list[InTree]]:
+def in_tree_parts(listing: Listing, records: Records, problems: list[str]) -> tuple[InTree | None, list[InTree], list[InTree]]:
     """The library record's in-tree entries the notice carries: the root, the parts under the
     standard library's licence with copyrights of their own, and those under a licence of their own."""
     recorded = {entry.path: entry for entry in records.in_tree()}
@@ -483,7 +484,7 @@ def heading(lines: list[str], title: str) -> None:
     lines += ["", RULE, title, RULE, ""]
 
 
-def render(listing: List, target: Target, records: Records, version: str, problems: list[str]) -> str:
+def render(listing: Listing, target: Target, records: Records, version: str, problems: list[str]) -> str:
     chosen = entries(listing, target, records, problems)
     root, same, own = in_tree_parts(listing, records, problems)
     mit = mit_body(records, problems)
@@ -597,7 +598,7 @@ def run_cargo_tree(workspace: Path, triple: str) -> str:
     return result.stdout
 
 
-def target_of(listing: List, triple: str) -> Target:
+def target_of(listing: Listing, triple: str) -> Target:
     if triple not in listing.targets:
         raise Failure(f"the list has no target {triple} (it has {', '.join(sorted(listing.targets))})")
     return listing.targets[triple]
