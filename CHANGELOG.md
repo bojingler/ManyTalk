@@ -109,7 +109,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   and on the release machine it runs at 0.88 to 0.91 of 0.6.0's time at `on` and at 0.995 to 1.010
   of its own time at `off`, where 0.6.0 read 1.12 to 1.14 (ADR-026's notes of slice WS-SC1). Where
   0.6.0 had no collision the identity hash's load reads 1.001 to 1.029 of 0.6.0's time on that loop
-  and 0.999 to 1.019 on `send`, within the rows' spread; on x86-64 the price is not read yet.
+  and 0.999 to 1.019 on `send`, within the rows' spread. On the administrator's Windows machine
+  (x86-64, read at a floor near its 1 % quiet limit) the loop runs at 0.86 to 0.89 of 0.6.0's time
+  at `on` and the suites at 0.93 to 0.99; at `off` the loop and `send` lie within the rows' spread,
+  while `level0_costs`' idle rows read 1.00 to 1.04, three of ten cells above it (ADR-026's notes).
 
 ### Security
 
