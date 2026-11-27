@@ -216,7 +216,13 @@ hold refused with the manager's text, nothing changed; the second tab's redefini
 under the first tab's edit, the first tab's Save then opening the compare view of kind package — base,
 theirs and yours as packageText writes them, Keep mine, Take theirs, Merge and Close —; Take theirs
 filling the pane with theirs and offering Put mine back, which puts the first tab's text back, and
-Save then saving it over theirs. (2) New
+Save then saving it over theirs. (1c) Since slice WS-K45b (edit_package_followups) the review's
+points 3 to 5: a clean pane read again when the second tab changes the comment (reloaded); text typed
+and the package left for Kernel-Objects, then Edit package… again bringing it back (are back); and
+three rounds on a package BrowserGone<Round><n> the second tab defines and, under the first tab's
+typed text, removes — the pane keeping the text and the compare view showing theirs absent, then
+Keep mine defining it again with the text, Take theirs closing the pane (the package gone), and
+Merge making the pane New package…'s with the text, Define defining it. (2) New
 class…: the class pane opens on the package's header template (new_class_template), and a value
 class BrowserPoint<n> with the field x and a comment is saved (code.defineClass); the second tab's
 class list gains it from the event. The class pane's divider (slice WS-K9, divider_steps), with the

@@ -2959,7 +2959,10 @@ requirements prefilled), which the second tab's list gains from its view's notic
 `code.changed` event before slice WS-MV2); since slice WS-K45 Edit package… opens the pane on its
 record, saves a requirement and a comment, shows the manager's refusal of an unknown requirement,
 and compares a save over the second tab's change of the comment (the compare view of kind
-`package`; Take theirs, Put mine back and the save over theirs);
+`package`; Take theirs, Put mine back and the save over theirs), and since slice WS-K45b reads a
+clean pane again on the second tab's change, brings typed text back after the package was left, and
+keeps the text of a stale save over a package the second tab removed (Keep mine, Take theirs and
+Merge, a round each);
 New class… opens the package's header template, and a
 value class `BrowserPoint<n>` with the field `x` and a comment is saved, which the second tab's list
 gains too; the class pane's divider (slice WS-K9), with the viewport 1000 pixels high so that every
