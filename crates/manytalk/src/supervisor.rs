@@ -2886,6 +2886,39 @@ fn exit_code_of(status: Option<ExitStatus>) -> ExitCode {
 mod tests {
     use super::*;
 
+    /// ADR-035 K.7 (slice WS-MV10): the parent's `{"floor": …}` reaches the body through the
+    /// child's demultiplexer, read as fail-safe as the start line — writes only on an explicit
+    /// `"writes": true` with no writer named.
+    #[test]
+    fn a_floor_line_reaches_the_body_read_as_the_start_line_is() {
+        let (started, _start) = mpsc::channel();
+        let word = |lines: &[u8]| {
+            let control = ChildControl::default();
+            demultiplex(lines, None, &started, &control);
+            control.floor.take()
+        };
+        assert_eq!(
+            word(b"c {\"floor\":{\"writes\":true}}\nc {\"stop\":\"input\"}\n"),
+            Some(None)
+        );
+        assert_eq!(
+            word(b"c {\"floor\":{\"writes\":false,\"readOnly\":\"process 9\"}}\nc {\"stop\":\"input\"}\n"),
+            Some(Some("process 9".to_string()))
+        );
+        let failsafe = word(b"c {\"floor\":{\"writes\":true,\"readOnly\":\"process 9\"}}\nc {\"stop\":\"input\"}\n");
+        assert_eq!(failsafe, Some(Some("process 9".to_string())));
+        let unsaid = word(b"c {\"floor\":{}}\nc {\"stop\":\"input\"}\n");
+        assert!(
+            unsaid.is_some_and(|word| word.is_some_and(|w| w.contains("did not say"))),
+            "a floor line that does not say it writes is read-only"
+        );
+        assert_eq!(word(b"c {\"stop\":\"input\"}\n"), None);
+        assert_eq!(
+            crate::takeover::floor_line(None),
+            Value::object([("floor", Value::object([("writes", Value::Bool(true))]))])
+        );
+    }
+
     #[test]
     fn frames_read_their_prefixes() {
         assert_eq!(

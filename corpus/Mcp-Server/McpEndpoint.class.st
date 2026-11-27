@@ -2618,7 +2618,7 @@ McpEndpoint >> checkFloorIfDue [
 { #category : #floor }
 McpEndpoint >> checkFloor [
 	"K.7's take-over as I see it (ADR-035 K.7, K6 (b); slice WS-MV10), before every call and from my slices, while this process serves the project read-only: the host's floor (SourcesWriter >> hostFloor). When the writer ended and this process took writing over, the host opened the project's change journal first and says takingOver until I start it: I start it (startJournal: the recorder installed, the start unit closed over the files as they are), the host then says this process writes, the sources writer reads its floor again (refloor) — from then on the code-changing tools and the tabs write —, and the next reply says so (reportFloorInto:text:), as image_info does. When another process took writing over, the floor names it. Nothing once I write: a writer never becomes a reader."
-	| now words |
+	| var now words |
 	(sourcesWriter isNil or: [ floorWords isNil ]) ifTrue: [ ^ self ].
 	now := self askWriter: #hostFloor.
 	(now isKindOf: Array) ifFalse: [ ^ self ].

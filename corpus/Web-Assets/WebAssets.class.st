@@ -223,7 +223,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 22247 bytes, in 3 literals of at most 8192 bytes."
+	"web/app.js, 23633 bytes, in 3 literals of at most 8192 bytes."
 	^ (self join: {
 		'// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
@@ -707,6 +707,52 @@ const input = document.getElementById(''token'');
 const status = document.getElementById(''status'');
 const notice = document.getElementById(''session-notice'');
 
+/** How long the notice of a take-over stays (slice WS-MV10). */
+const FLOOR_NOTICE_MS = 60000;
+let floorTimer = null;
+
+/**
+ * The banner of the project''s floor (ADR-035 K6 (b), K.7): read-only, naming the process that writes
+ * the project; gone once this server writes — after a take-over (slice WS-MV10) it says so for a
+ * while, naming the writer that ended and where the files that writer changed are taken in.
+ */
+function showFloor(writer, before) {
+  const floor = document.getElementById(''floor-notice'');
+  if (!floor) {
+    return;
+  }
+  const text = floor.querySelector(''.mt-floor-notice-text'');
+  clearTimeout(floorTimer);
+  floor.dataset.state = writer === null ? ''writes'' : ''readOnly'';
+  if (writer !== null) {
+    floor.hidden = false;
+    if (text) {
+      text.textContent = before === null
+        ? `Read-only: ${writer}. This server browses, evaluates and tests; every save is refused.`
+        : `Read-only: the writer changed, ${writer} writes the project now. Every save here is still refused.`;
+    }
+    return;
+  }
+  if (before === null) {
+    floor.hidden = true;
+    if (text) {
+      text.textContent = '''';
+    }
+    return;
+  }
+  floor.hidden = false;
+  if (text) {
+    text.textContent = `This server writes the project now: ${before} ended. Saves are written; a file the writer before changed is listed above the browser — Load from disk… takes it in.`;
+  }
+  floorTimer = setTimeout(() => { floor.hidden = true; }, FLOOR_NOTICE_MS);
+}
+
+// Slice WS-MV10 (ADR-035 K.7): the floor changed while this tab was attached.
+client.events.on(''session.floor'', (data) => {
+  showFloor(typeof data?.readOnly === ''string'' ? data.readOnly : null,
+    typeof data?.before === ''string'' ? data.before : null);
+});
+
 if (form && input && status) {
   form.addEventListener(''submit'', (event) => {
     event.preventDefault();
@@ -736,15 +782,7 @@ if (form && input && status) {
 
   client.events.on(''session.attached'', (session) => {
     // ADR-035 K6 (b) (slice WS-MV5): a server on a project another process writes serves it read-only.
-    const floor = document.getElementById(''floor-notice'');
-    if (floor) {
-      const writer = typeof session.readOnly === ''string'' ? session.readOnly : null;
-      floor.hidden = writer === null;
-      const text = floor.querySelector(''.mt-floor-notice-text'');
-      if (text) {
-        text.textContent = writer === null ? '''' : `Read-only: ${writer}. This server browses, evaluates and tests; every save is refused.`;
-      }
-    }
+    showFloor(typeof session.readOnly === ''string'' ? session.readOnly : null, null);
     if (client.isConnected && Number.isInteger(session.number)) {
       status.textContent = `Connected, session ${session.number}`;
       status.title = session.resumed
@@ -1304,7 +1342,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 214706 bytes, in 27 literals of at most 8192 bytes."
+	"web/mt-browser.js, 214937 bytes, in 27 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -2168,10 +2206,13 @@ class MtBrowser extends HTMLElement {
         }
       }),
       changeLog.events.on(''change'', (data) => this.#onStreamChange(data)),
+      // The project''s floor changed (ADR-035 K.7; slice WS-MV10): what the writer before changed is
+      // listed in the bar of Load from disk…, read again.
+'.
+		'      client.events.on(''session.floor'', () => this.#scheduleDisk()),
       // A file changed on disk (ADR-035 K.8; slice WS-MV5): the bar of Load from disk… is read again.
       changeLog.events.on(''change'', (data) => {
-'.
-		'        if (data && DISK_KINDS.includes(String(data.kind ?? ''''))) {
+        if (data && DISK_KINDS.includes(String(data.kind ?? ''''))) {
           this.#scheduleDisk();
         }
       }),
@@ -2351,11 +2392,11 @@ class MtBrowser extends HTMLElement {
         const label = document.createElement(''p'');
         label.className = ''mt-browser-load-key'';
         const what = target.state === ''both'' ? ''changed on disk and in the image'' : ''changed on disk'';
-        label.textContent = `${target.key}: ${what}${target.disk === null ? '' — removed on disk'' : ''''}`;
+'.
+		'        label.textContent = `${target.key}: ${what}${target.disk === null ? '' — removed on disk'' : ''''}`;
         row.append(label);
         if (target.state === ''both'') {
-'.
-		'          const keep = document.createElement(''label'');
+          const keep = document.createElement(''label'');
           keep.className = ''mt-browser-load-keep'';
           const box = document.createElement(''input'');
           box.type = ''checkbox'';
@@ -2514,12 +2555,12 @@ class MtBrowser extends HTMLElement {
   async selectClass(name, restore = null, classHash = null) {
     this.#selection = { ...this.#selection, klass: name, protocol: null, selector: null, classHash };
     this.#protocolEntries = [];
-    this.#markSelected(''classes'', classKey(name, classHash));
+'.
+		'    this.#markSelected(''classes'', classKey(name, classHash));
     this.#fillList(''protocols'', [], null);
     this.#fillList(''selectors'', [], null);
     this.#updateTools();
-'.
-		'    this.#setStatus(`Loading ${name}`, ''busy'');
+    this.#setStatus(`Loading ${name}`, ''busy'');
     try {
       const [info, protocols] = await Promise.all([
         client.request(''code.class'', classArgs(name, classHash)),
@@ -2717,12 +2758,12 @@ class MtBrowser extends HTMLElement {
     if (pkg === null || pkg === UNPACKAGED) {
       return;
     }
-    this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
+'.
+		'    this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
     this.#markSelected(''classes'', null);
     this.#fillList(''protocols'', [], null);
     this.#fillList(''selectors'', [], null);
-'.
-		'    this.#classInfo = null;
+    this.#classInfo = null;
     const template = newClassTemplate(pkg);
     this.#heading.textContent = `${pkg}  ·  (new class)`;
     delete this.#heading.dataset.changed;
@@ -2913,14 +2954,14 @@ class MtBrowser extends HTMLElement {
     if (pkg === null || pkg === UNPACKAGED) {
       return;
     }
-    if (!window.confirm(`Remove the package ${pkg} from the image''s registry? A package with classes is refused: remove them first.`)) {
+'.
+		'    if (!window.confirm(`Remove the package ${pkg} from the image''s registry? A package with classes is refused: remove them first.`)) {
       return;
     }
     this.#setStatus(`Removing ${pkg}`, ''busy'');
     try {
       const result = await client.request(''code.removePackage'', { name: pkg });
-'.
-		'      this.#selection = { package: null, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
+      this.#selection = { package: null, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
       this.#classEditing = null;
       await this.refresh();
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
@@ -3101,7 +3142,8 @@ class MtBrowser extends HTMLElement {
     const generation = ++this.#referencesGeneration;
     try {
       const answer = await client.request(shown.operation, { ...shown.args, from: Math.max(shown.rows.length, shown.retired.length) + 1 });
-      if (generation !== this.#referencesGeneration || this.#references !== shown) {
+'.
+		'      if (generation !== this.#referencesGeneration || this.#references !== shown) {
         return;
       }
       shown.rows.push(...answer.methods);
@@ -3109,8 +3151,7 @@ class MtBrowser extends HTMLElement {
       shown.answer = answer;
       this.#showReferences();
     } catch (error) {
-'.
-		'      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
     }
   }
 
@@ -3282,12 +3323,12 @@ class MtBrowser extends HTMLElement {
 
   /**
    * What the view registers (changes.watch; ADR-035 K.2): the list of packages; the selected
-   * package''s classes; the shown class''s definition, comment and the protocols of the side; the
+'.
+		'   * package''s classes; the shown class''s definition, comment and the protocols of the side; the
    * shown method; the open Implementors, Senders or Class references list. A retired version shown
    * registers nothing of its own, its name finding another class. Pure on the state.
    */
-'.
-		'  #watchItems() {
+  #watchItems() {
     const items = [{ kind: ''packages'' }];
     const { package: pkg, klass, side, selector, classHash } = this.#selection;
     if (pkg !== null && pkg !== UNPACKAGED) {
@@ -3480,7 +3521,8 @@ class MtBrowser extends HTMLElement {
       } else {
         this.#classInfo = info;
         this.#showClass(info);
-        this.#setStatus(`${classEditing.klass} changed${latest ? ` — changed by ${changedBy(latest, this.#ownSession)}` : '' meanwhile''}: reloaded.`, ''changed'');
+'.
+		'        this.#setStatus(`${classEditing.klass} changed${latest ? ` — changed by ${changedBy(latest, this.#ownSession)}` : '' meanwhile''}: reloaded.`, ''changed'');
         this.#heading.dataset.changed = ''elsewhere'';
       }
       return true;
@@ -3488,8 +3530,7 @@ class MtBrowser extends HTMLElement {
     return false;
   }
 
-'.
-		'  /** This tab''s session number, for "this tab" in the origins'' words. */
+  /** This tab''s session number, for "this tab" in the origins'' words. */
   get #ownSession() {
     return client.session?.number ?? null;
   }
@@ -3643,11 +3684,11 @@ class MtBrowser extends HTMLElement {
     this.#referencesHeading.textContent = referencesHeading(operation, answer, rows.length);
     this.#referencesNote.textContent = note ?? '''';
     this.#referencesNote.hidden = note === null;
-    this.#referencesList.replaceChildren(...[...rows, ...retired].map((row, index) => {
+'.
+		'    this.#referencesList.replaceChildren(...[...rows, ...retired].map((row, index) => {
       const isRetired = index >= rows.length;
       const { label, detail: plain } = referenceLabel(row);
-'.
-		'      const detail = isRetired ? [plain, `bound to a removed ${row.retiredVersion?.name ?? ''class''}`].filter((part) => part).join('' · '') : plain;
+      const detail = isRetired ? [plain, `bound to a removed ${row.retiredVersion?.name ?? ''class''}`].filter((part) => part).join('' · '') : plain;
       const li = document.createElement(''li'');
       li.className = ''mt-list-item'';
       li.setAttribute(''role'', ''option'');
@@ -3836,13 +3877,13 @@ class MtBrowser extends HTMLElement {
    */
   #onListContextMenu(pane, event) {
     const list = this.#lists[pane];
-    const area = this.#menus[pane].menu.parentElement.getBoundingClientRect();
+'.
+		'    const area = this.#menus[pane].menu.parentElement.getBoundingClientRect();
     event.preventDefault();
     const item = event.target.closest(''.mt-list-item'');
     const pointer = event.clientX !== 0 || event.clientY !== 0;
     if (item && list.contains(item)) {
-'.
-		'      if (item.getAttribute(''aria-selected'') !== ''true'' && item.getAttribute(''aria-disabled'') !== ''true'') {
+      if (item.getAttribute(''aria-selected'') !== ''true'' && item.getAttribute(''aria-disabled'') !== ''true'') {
         this.#activate(pane, item);
       }
       const box = item.getBoundingClientRect();
@@ -4014,14 +4055,14 @@ class MtBrowser extends HTMLElement {
       }
       this.#updateTools();
     } catch (error) {
-      this.#showError(error);
+'.
+		'      this.#showError(error);
     }
   }
 
   /** After a save: the protocols reloaded, the saved method''s protocol and selector selected, its source re-read. */
   async #reloadMethod(klass, side, selector, category) {
-'.
-		'    if (this.#selection.klass !== klass || this.#selection.side !== side) {
+    if (this.#selection.klass !== klass || this.#selection.side !== side) {
       return;
     }
     const protocols = await client.request(''code.protocols'', { class: klass, side });
@@ -4196,14 +4237,14 @@ class MtBrowser extends HTMLElement {
       }
     }
     if (theirs !== null && theirs.retired === true) {
-      theirs = null; // the name finds a retired version only: the class was removed
+'.
+		'      theirs = null; // the name finds a retired version only: the class was removed
     }
     if (this.#editing !== editing) {
       return;
     }
     const latest = data ?? changeLog.latestOf(editing.klass, editing.side, selector);
-'.
-		'    if (theirs !== null && theirs.source === this.#editor.value && protocolOf(theirs.category) === protocolOf(this.#protocolInput.value)) {
+    if (theirs !== null && theirs.source === this.#editor.value && protocolOf(theirs.category) === protocolOf(this.#protocolInput.value)) {
       // Theirs is yours already: nothing to compare, theirs becomes the base.
       this.#editing = { ...editing, selector, epoch: Number.isInteger(theirs.epoch) ? theirs.epoch : null, source: theirs.source, category: theirs.category ?? null };
       this.#setStatus(`${methodName(this.#editing)} was changed by ${latest ? changedBy(latest, this.#ownSession) : ''another writer''} to your text: nothing to save.`, ''changed'');
@@ -4370,10 +4411,10 @@ class MtBrowser extends HTMLElement {
       return;
     }
     const editing = this.#classEditing;
-    this.#classEditing = conflict.theirs === null
-      ? { ...editing, mode: ''new'', klass: null }
 '.
-		'      : { ...editing, mode: ''edit'', klass: conflict.klass, definition: conflict.theirsDefinition, comment: conflict.theirsComment, state: conflict.theirsState };
+		'    this.#classEditing = conflict.theirs === null
+      ? { ...editing, mode: ''new'', klass: null }
+      : { ...editing, mode: ''edit'', klass: conflict.klass, definition: conflict.theirsDefinition, comment: conflict.theirsComment, state: conflict.theirsState };
     const saved = await this.saveClass();
     if (saved && this.#conflict === conflict) {
       this.#conflict = { ...conflict, mode: ''kept'' };
@@ -4524,10 +4565,10 @@ class MtBrowser extends HTMLElement {
     this.#editor.value = kept.text;
     this.#protocolInput.value = kept.category;
     if (!same) {
-      this.#openMethodConflict(null, method);
-    } else {
 '.
-		'      this.#setStatus(`Your unsaved text of ${methodName(editing)} is back from before the reload.`, ''changed'');
+		'      this.#openMethodConflict(null, method);
+    } else {
+      this.#setStatus(`Your unsaved text of ${methodName(editing)} is back from before the reload.`, ''changed'');
     }
   }
 
@@ -4728,13 +4769,13 @@ class MtBrowser extends HTMLElement {
       if (error && error.tag === ''unknownOperation'') {
         this.#stopMarks();
       }
-      return;
+'.
+		'      return;
     }
     this.#applyMarks();
   }
 
-'.
-		'  /** Marks the listed packages, classes and selectors a workspace depends on (markOf), with who in the item''s title. */
+  /** Marks the listed packages, classes and selectors a workspace depends on (markOf), with who in the item''s title. */
   #applyMarks() {
     const { package: pkg, klass, side } = this.#selection;
     for (const name of LISTS) {
@@ -11654,7 +11695,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 39971 bytes, in 5 literals of at most 8192 bytes."
+	"web/style.css, 40142 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -11785,6 +11826,11 @@ body {
 
 .mt-floor-notice[hidden] {
   display: none;
+}
+
+/* After a take-over (ADR-035 K.7; slice WS-MV10) the banner says that this server writes now. */
+.mt-floor-notice[data-state="writes"] {
+  border-color: var(--mt-ok);
 }
 
 .mt-token {
@@ -12064,7 +12110,8 @@ mt-inspector[data-busy="true"] * {
   justify-content: space-between;
   gap: 6px;
   padding: 4px 8px;
-  border-bottom: 1px solid var(--mt-border);
+'.
+		'  border-bottom: 1px solid var(--mt-border);
   background: var(--mt-bg);
 }
 
@@ -12073,8 +12120,7 @@ mt-inspector[data-busy="true"] * {
   font-size: 12px;
   font-weight: 600;
   color: var(--mt-muted);
-'.
-		'  text-transform: uppercase;
+  text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 
@@ -12446,7 +12492,8 @@ mt-inspector[data-busy="true"] * {
 
 .mt-browser-pane-label {
   padding: 2px 12px;
-  border-top: 1px solid var(--mt-border);
+'.
+		'  border-top: 1px solid var(--mt-border);
   font-size: 11px;
   font-weight: 600;
   color: var(--mt-muted);
@@ -12454,8 +12501,7 @@ mt-inspector[data-busy="true"] * {
   letter-spacing: 0.06em;
 }
 
-'.
-		'.mt-browser-classbar {
+.mt-browser-classbar {
   border-top: 1px solid var(--mt-border);
   border-bottom: 0;
   align-items: center;
@@ -12837,7 +12883,8 @@ mt-inspector[data-busy="true"] * {
 
 .mt-processes-ledger {
   display: grid;
-  grid-template-columns: max-content max-content;
+'.
+		'  grid-template-columns: max-content max-content;
   gap: 2px 16px;
   margin: 0;
   font: 13px/1.5 var(--mt-mono);
@@ -12847,8 +12894,7 @@ mt-inspector[data-busy="true"] * {
   color: var(--mt-muted);
 }
 
-'.
-		'.mt-processes-ledger dd {
+.mt-processes-ledger dd {
   margin: 0;
   text-align: right;
 }
@@ -13262,7 +13308,8 @@ mt-inspector[data-busy="true"] * {
 .mt-system-collect-line {
   margin: 0;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--mt-border);
+'.
+		'  border-bottom: 1px solid var(--mt-border);
   font-family: var(--mt-mono);
 }
 
@@ -13271,8 +13318,7 @@ mt-inspector[data-busy="true"] * {
   color: var(--mt-error);
 }
 
-'.
-		'.mt-system-list dd {
+.mt-system-list dd {
   text-align: left;
   white-space: normal;
 }

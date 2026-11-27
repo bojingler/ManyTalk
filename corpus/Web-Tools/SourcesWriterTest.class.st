@@ -401,7 +401,7 @@ SourcesWriterTest >> testAReadOnlyProcessRefusesEveryChangeNamingTheWriter [
 { #category : #tests }
 SourcesWriterTest >> testTheFloorFollowsTheHostAndWaitsForATakeOversJournal [
 	"ADR-035 K.7 (slice WS-MV10): every poll reads the floor again — a new writer named, then this process writing once it took writing over —, but while the host says takingOver (the take-over's change journal waits for the image) every write is still refused; refloor reads it at once, and a file the writer before changed stays refused by its conflict, never written over."
-	self withProbe: [ | refusal floorNow answer |
+	self withProbe: [ | var refusal floorNow answer |
 		files readOnly: 'process 7 (manytalk mcp, over stdio)'.
 		self assert: 'process 7 (manytalk mcp, over stdio)' equals: writer readOnly.
 		files readOnly: 'process 8 (manytalk serve on port 8799)'.

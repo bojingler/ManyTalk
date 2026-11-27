@@ -2930,7 +2930,7 @@ McpEndpointTest >> testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds [
 	files := RecordingFiles new.
 	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
 	self removeFixtureSelector: #mcpTakeOver.
-	[ | writer w base refused info reply floor theirs written |
+	[ | writer w base var refused var info reply floor theirs written |
 	McpEndpointFixture addSelector: #mcpTakeOver withMethod: (Compiler compile: 'mcpTakeOver
 	^ #image' in: McpEndpointFixture classified: #checks).
 	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).

@@ -122,8 +122,10 @@ fn a_browser_only_reader_takes_writing_over_when_the_writer_is_killed() {
         .unwrap();
     let lock = project.join("build/mcp.lock");
     let deadline = Instant::now() + PATIENCE;
-    while std::fs::read_to_string(&lock).map(|text| text.trim().to_string())
-        != Ok(writer.id().to_string())
+    while std::fs::read_to_string(&lock)
+        .ok()
+        .map(|text| text.trim().to_string())
+        != Some(writer.id().to_string())
     {
         assert!(Instant::now() < deadline, "the writer never took the lock");
         std::thread::sleep(Duration::from_millis(20));

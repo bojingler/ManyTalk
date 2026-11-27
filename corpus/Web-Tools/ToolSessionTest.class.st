@@ -4754,7 +4754,7 @@ ToolSessionTest >> testAReadOnlyProcessRefusesEveryCodeChangeAndSaysSo [
 { #category : #tests }
 ToolSessionTest >> testATabLearnsOfATakeOverAndItsSavesAreWrittenThen [
 	"ADR-035 K.7 (slice WS-MV10): a tab attached to a read-only process is told when the floor changes — session.floor { readOnly, before } once, after its pump's poll —, a new writer named first, then this process writing once it took writing over; then its save is written."
-	| files writer session pushes floor reply |
+	| files writer session pushes var floor var reply |
 	files := RecordingFiles new.
 	files at: '/sources/Web-Tools/ToolSessionEditFixture.class.st' put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
 	files takeBases.

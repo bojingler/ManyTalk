@@ -7802,3 +7802,96 @@ executor (116 each, 0 failed); `manytalk`'s supervisor unit tests (14), `--test 
 the new one fails with the old ids: `manytalk-approval-1` twice), `--test mcp` (18) and `--test
 serve` (40); clippy for `manytalk` with its tests, rustdoc, rustfmt; `manytalk lint corpus`;
 `tools/docs_check.py`; `tools/cli_doc_check.py`.
+
+## Implementation notes of slice WS-MV10 (2026-11-27)
+
+K.7's take-over under K6 (b) (the administrator's decision D140, as recommended): a read-only
+process takes writing over when the writer ends, after offering what the writer wrote through
+K.8's approval, and opens the project's journal as it does so. Begun 2026-11-27 11:50 on main
+95ff2b6a; the design 12:05, these notes 12:20. C.3 and K.7 are amended above as built, and WS-MV5's
+departure 9 is marked.
+
+**What was built.**
+
+- **Noticing the end** (`crates/manytalk/src/takeover.rs`, new). The writer's end is its lock
+  coming free: the operating system releases it with the process, killed or not, so a writer that
+  stops and one that crashes look the same. The process that holds the floor tries the lock every
+  two seconds, K.8's poll period (`FloorWatch::poll`, `POLL`), in the loop it runs anyway: the
+  supervisor's parent under `manytalk mcp` and `serve --project --mcp` (its 100 ms loop; it holds
+  the marker across restarts, WS-RJ2) and a browser-only `serve --project` in its serving loop.
+  The try is `ProjectLock::take_or_mark`, WS-MV5's, unchanged: `flock` on POSIX, `LockFileEx` on
+  `mcp.held` on Windows (WS-K35's arm). No new loop, no file watcher.
+- **The take-over, all or nothing.** When the try succeeds the process holds the lock; then, in
+  order: it says what it is in `mcp.writer` (the words a writer's start writes), removes the
+  temporaries an interrupted write left and the images of read-only processes that are gone
+  (`FloorWatch::took`), and its body — under a supervisor told by a control line, `{"floor":
+  {"writes": true}}`, read as fail-safe as the start line (`supervisor::read_only_word`), the start
+  line of every later child saying `"writes": true` — opens the project's change journal
+  (`journal::open_taking_over`) and grants it to every worker's host, and only then opens the
+  host's floor (`takeover::apply`, `Sources::take_over`). The poll's answer says `takingOver` while
+  the image has not read the journal's start record (`journalRecovery`, which clears it), and the
+  image's sources writer keeps refusing every write meanwhile (`SourcesWriter >> floorFrom:`); the
+  MCP endpoint, which looks at the host's floor before every call and every two seconds in its
+  slices (`checkFloor`, `checkFloorIfDue`), starts the journal (`startJournal`: the recorder, the
+  start unit closed over the files as they are, the writers of the session before restored), has
+  the writer read its floor again (`refloor`), and from then on the code-changing tools and the
+  tabs write. A browser-only server keeps no journal, as at its start: its floor opens at once.
+- **The race.** Of two read-only processes trying at once the system's lock lets exactly one win;
+  the other's try fails, and the words it names the writer by — read from `mcp.lock` and
+  `mcp.writer`, as at a start — changed: its floor names the new writer (`FloorChange::Writer`,
+  `Sources::set_writer`; under a supervisor the control line `{"floor": {"writes": false,
+  "readOnly": …}}` and the start line), and its endpoint's next reply says so once. A start after
+  the take-over reads only, naming the new writer, as any second start does.
+- **What the writer wrote.** The take-over writes no file. What the writer changed since this
+  process read it differs from its base and has been listed all along (`diverged`, K.8); every
+  write of such a file is refused by the compare before effect, as before, until the file is taken
+  in — `adopt_changes`, after the user's approval, or **Load from disk…** — or the process restarts
+  from the files. The take-over's notice names those files, `adopt_changes` and the restart.
+- **What everyone is told.** The first reply after the take-over carries `floor` — `writes`, the
+  writer `before`, whether the journal is `recording`, the `writer` name the endpoint's changes are
+  written as (D146; null for a writer per Claude Code session, D144) and the `diverged` paths — and
+  its sentence ("This process writes the project now: … ended …"), once, as the recovery's report
+  is carried once (`reportFloorInto:text:`). `image_info` reads the floor live: `readOnly` null,
+  `tookOverFrom` the writer before, `writeGrantHolder` this endpoint and the tabs. Each connected
+  tab's session reads the writer's floor after its pump's poll and pushes `session.floor {
+  readOnly, before }` when it changed (`ToolSession >> pushFloorIfChanged`); the page's banner then
+  says that this server writes, naming the writer before, for a minute, and the bar of Load from
+  disk… is read again.
+
+**Readings of K.7 and departures, each with its reason.**
+
+1. *The process that holds the floor notices, not the image's poll.* K.7 asks for the end "within a
+   poll period of the existing poll": the try runs at that period in the loops that exist — the
+   supervisor's parent holds the marker, so its child cannot take it (a child's lock would go with
+   a restart, and another process could take writing over meanwhile, WS-RJ2's reason) —, and the
+   image learns of it at its own poll and its endpoint's look before every call.
+2. *A killed writer's journal is ended, not recovered.* WS-RJ1's start continues a session that
+   ended without its `stop` and recovers it: it restores the files to the last closed unit and
+   rebuilds the image. A take-over has a running image that was never that session's, and the
+   restoration would write files over the writer's changes the process has not taken in — what
+   the brief forbids. So the take-over opens the journal as a start does but with
+   `journal::Start::TakeOver`: such a session is kept as the previous one (`previous/1`), and a new
+   session begins, carrying the writers of the session before (WS-MV7's first line). What the
+   killed writer wrote is in the files, which the take-over offers (K.8); what it installed by
+   evaluation, unwritten, was in its image alone and is gone, as a restart from the files would
+   lose it too. A later restart of the new writer's image continues *its* session as WS-RJ1 says.
+3. *The start unit closes over the files as they are.* WS-RJ1 closes no unit over files the image
+   does not hold (its departure 10); the take-over's start unit is the files as the writer left
+   them, the state a fresh start would build from, while K.8's bases still guard every file the
+   image does not hold. A rewind to that unit rebuilds the image from the writer's files.
+4. *The notice is carried once, by the next reply*, as the recovery's report is: it is a state
+   change of the process, not a change of a target any workspace registered (K.2), and the gate
+   (K.4 item 2) does not hold for it — every write that could go wrong is held by the compare.
+   `image_info` says the role at any time.
+5. *The writer's own words* (D144, D146) are the writer the endpoint's changes are written as —
+   `Claude Code <name>`, or each Claude Code session's own —; the process says what it is in
+   `mcp.writer`, for the others.
+6. *The supervisor's parent holds the lock it took over* in its own state and releases it when it
+   ends (`impl Drop for Parent`), after its child ended, as the front releases the lock it took at
+   the start; a browser-only server puts it in the cell its stop releases.
+7. *The writer's floor is read whenever it is asked* (`SourcesWriter >> readOnly` reads the host
+   each time, a call that lists no file), so that a browser-only server whose tabs are not
+   connected sees the take-over at its next check, not only at a poll.
+8. *`adopt_changes` and Load from disk… are called as they are*: WS-K45 extends that path to a
+   changed `package.st`; once merged, a take-over offers package records through it too.
+
