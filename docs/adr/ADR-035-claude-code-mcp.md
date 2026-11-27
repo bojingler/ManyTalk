@@ -8006,3 +8006,10 @@ older than the slice; all six are made.
    the bar again. A file taken in is forgotten without a record, as before. `SourcesWriterTest >>
    testAFileBackAtItsBaseIsAnnouncedAsGone`; the `--disk` leg's put-back checks the bar hidden
    beside `code.diskChanges`.
+
+Checks of the fixes (the Mac, 2026-11-27 15:39; no timed runs, each started only while no `MEASURING` or
+`QUIET-WANTED` was held): the same packages under the reference and the parallel executor (524
+each, 0 failed); `manytalk lint corpus`; `web/embed.py --check`;
+`tools/tests/test_browser_check.py` (105); the browser legs `--edit`, `--menus` and `--disk` on
+throw-away servers, each stopped by its stop line; `tools/plugin_check.py` (10 of 10);
+`tools/docs_check.py`.
