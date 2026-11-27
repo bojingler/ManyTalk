@@ -46706,9 +46706,11 @@ the same eight configurations, ten rounds, 40 rows kept, 4 marked):
 
 At the quieter hold the `Plain` loop at `off` reads 1.015 / 1.012 under the reference executor,
 within 1 + σ; H1's 1.029 did not repeat. What the candidate costs where the base had no
-collision: about 1 % on the `Plain` loop under the reference executor and 0 to 1 % on one worker,
-0 to 1.3 % on `send` — the identity hash's dependent load of the selector's header in every
-lookup, about 1 to 2 ns a send on the 66 ns a send costs there.
+collision, as read in H1 and H3: the `Plain` loop at `off` 1.008 to 1.029 under the reference
+executor and 1.001 to 1.013 on one worker; `send` 0.999 to 1.019 at both settings (H1's 1.016 and
+1.019 at L1 its highest) — the identity hash's load in every lookup (`locate`'s loads and checks,
+then the selector's `H1`), up to about 3 ns (13 ms over 4 million sends) of the 66 ns a send
+costs there.
 
 **The idle rows, A.2's price** (`lever-cache`'s `cache.level0-idle-0`: `level0_costs --only idle
 --pads 0`, the five rows, the flag off against `--level0` under the reference executor; four
@@ -46727,8 +46729,11 @@ configuration under `MANYTALK_GC_FROZEN_CODE=off`; 120 runs, 42 repeated, 40 kep
 
 `keep`'s rule (ii) holds on both: no row above 1 + σ. At `on` every row reads about 0.9 of the
 base, the base's collision gone from the loop; at `off`, where the base has none, the flag-on rows
-read 0.994 to 1.007 of the base's — 0.2.1's loss of 1.6 to 4.9 % on the flag-on rows (ADR-026's
-outcome, finding 5, the administrator's Windows machine) is not there. The idle cost itself, on −
+read 0.994 to 1.007 of the base's. 0.2.1's loss of 1.6 to 4.9 % on the flag-on rows was read on
+the administrator's Windows machine alone (ADR-026's outcome, finding 5): these are the release
+machine's readings, where it does not appear; on x86-64 the candidate's asm keeps the structure
+the trace rests on (`send_at::<Level0>` calls `lookup_cached_at` out of line, as on aarch64), and
+the x86 price is not read (ADR-026's notes of slice WS-SC1). The idle cost itself, on −
 off over off, medians of three (the base's, then the candidate's, at L0 / L1):
 
 | row | `on`: base | `on`: candidate | `off`: base | `off`: candidate |
@@ -46739,8 +46744,9 @@ off over off, medians of three (the base's, then the candidate's, at L0 / L1):
 | over a suppressed candidate | +3.29 / +3.43 % | +2.92 / +2.98 % | +3.78 / +3.17 % | +3.33 / +3.68 % |
 | over a candidate from the loop's frame | +3.70 / +4.22 % | +4.38 / +4.28 % | +2.99 / +4.25 % | +3.09 / +2.00 % |
 
-On the `Plain` row the candidate's idle cost reads about one point above the base's at both
-settings and both layouts (G.5 (ii)'s row; D82: reported, not a condition of a release); on the
+On the `Plain` row the candidate's idle cost reads above the base's at both settings and both
+layouts, by 1.95 and 1.23 points at `on` (L0, L1) and 0.92 and 1.29 at `off` (G.5 (ii)'s row; D82:
+reported, not a condition of a release); on the
 other rows it lies on either side of the base's. In milliseconds at `off` the candidate's flag-on
 loop is the base's within 0.5 % (3 029 / 3 038 against 3 015 / 3 025) and its flag-off loop 0.4 to
 0.8 % faster (2 963 / 2 919 against 2 976 / 2 943).
@@ -46768,9 +46774,13 @@ executor and on 15 workers; 2 029 passed under `--level0`, 2 064 under `--level0
 and `tx_costs`' `Plain` path within 1 + σ of the base at `on` and at `off` (one cell of H1 above,
 1.029 against 1.025, read again within in H3), the `Plain` loop at `on` within 1 + σ of `off`
 (0.995 to 1.010, where 0.6.0 read 1.12 to 1.14), the idle rows within 1 + σ at both settings, the
-suites not above 1 + σ in H2's one round. What it costs where 0.6.0 had no collision: about 1 % on
-the `Plain` loop under the reference executor and up to 1.3 % on `send`, the identity hash's load,
-and about one point more idle cost on the `Plain` row. The suites' σ rests on one round.
+suites not above 1 + σ in H2's one round. What it costs where 0.6.0 had no collision: the `Plain`
+loop at `off` 1.001 to 1.029 of the base's and `send` 0.999 to 1.019, the identity hash's load, and
+0.92 to 1.95 points more idle cost on the `Plain` row. The suites' σ rests on one round. The
+review's fix of the x86-64 hit path (`SharedHeap::ident_hash_inline`, after b61b203e) leaves the
+release build's code sections as they were (`b93a00b3ccdd5a5d…` both), so these readings stand
+for it. **Open for 0.7.0's Windows window: the x86 price is not read; the asm shows the hit path's
+shape** (ADR-026's notes of slice WS-SC1).
 
 ## Commands
 

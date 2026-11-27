@@ -34,8 +34,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   evict each other: the loop misses 68 times at both settings and at every virtual layout counted,
   and on the release machine it runs at 0.88 to 0.91 of 0.6.0's time at `on` and at 0.995 to 1.010
   of its own time at `off`, where 0.6.0 read 1.12 to 1.14 (ADR-026's notes of slice WS-SC1). Where
-  0.6.0 had no collision the identity hash's load costs about 1 % on that loop under the reference
-  executor and 0 to 1.3 % on `send`, within the rows' spread.
+  0.6.0 had no collision the identity hash's load reads 1.001 to 1.029 of 0.6.0's time on that loop
+  and 0.999 to 1.019 on `send`, within the rows' spread; on x86-64 the price is not read yet.
 
 ## [0.6.0] - 2026-11-26
 

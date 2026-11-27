@@ -2354,7 +2354,8 @@ million under either index.
   `set_of(class, key)` is `(h >> 40) & 1023` of 0.6.0's mix with the key in place of the address,
   the simulation's bit for bit. `get` compares the first way's tags (class, selector, epoch), then
   the second's, and answers the method, the resolved primitive and the slot; on a hit `touch`
-  writes the set's bit only when it named the way hit, so a loop's hits write nothing. `put` takes
+  writes the set's bit only when it named the way hit, so a loop whose keys keep to one way of each
+  set writes nothing (two keys of one set used in turn write it at every hit). `put` takes
   the first empty way — never filled since the last clear, or another epoch's entry — else the way
   the bit names, and answers the slot. The epoch, `clear` and the emptying at every collection are
   0.6.0's; a clear leaves the bits, which matter only once both ways hold the epoch's entries again.
@@ -2404,9 +2405,11 @@ where the flag-on path differed from the flag-off one: in 0.2.1 `send_at::<Level
 bit — grew the Level 0 send itself, from 3 712 to 3 904 bytes, while the flag-off send called
 `lookup_cached` out of line (620 bytes, 896 with A13.1) and stayed 1 344 bytes. On main today both
 lookups are out of line in both builds, `send_at::<Level0>` 2 232 bytes in the base and the
-candidate alike, so the flag-on send pays what the flag-off send pays. Not proven a cause (no 0.2.1
-binary was timed here), but the structure that set the flag-on rows apart is absent; the readings
-below show the idle rows within 1 + σ at both settings.
+candidate alike, so the flag-on send pays what the flag-off send pays; the x86-64 asm
+(`x86_64-pc-windows-msvc`, the review's and the fix's) shows the same, `send_at::<Level0>` calling
+`lookup_cached_at` out of line. Not proven a cause (no 0.2.1 binary was timed here, and the loss was
+read on Windows alone), but the structure that set the flag-on rows apart is absent on both
+targets; the release machine's readings below show the idle rows within 1 + σ at both settings.
 
 **The readings** (the release machine; `crates/mt-conformance/benches/RESULTS.md`'s section "The
 method cache for 0.7.0" has every row, each binary's SHA-256 and the marked runs). The base is main
@@ -2433,18 +2436,23 @@ The prices, read against the base:
   within 1 + σ but the `Plain` loop at `off` under the reference executor at L1 (1.029 against
   1.025, ρ₀ 1.008); H3 read that row again at 1.015 / 1.012 (σ 0.064), within, in a quieter hold.
   The geometric means of the eight rows 0.992 / 0.995 (reference) and 0.985 / 0.990 (one worker)
-  at `on`, 1.008 / 1.012 and 1.001 / 1.006 at `off`. `send` reads 0.999 to 1.019 in both holds —
-  the identity hash's dependent load, about 1 to 2 ns of a send's 66 ns there.
+  at `on`, 1.008 / 1.012 and 1.001 / 1.006 at `off`. `send` reads 0.999 to 1.019 in both holds
+  (H1's 1.016 and 1.019 at L1 its highest) — the identity hash's load, `locate`'s and the
+  selector's `H1`, up to about 3 ns (13 ms over 4 million sends) of a send's 66 ns there.
 - *`tx_costs`' `Plain` path* (the `interp` row `Plain`): at `on` 0.881 to 0.905 of the base in both
   holds, the collision gone; at `off` 1.001 to 1.015 in H3, within 1 + σ.
 - *The `Plain` loop at `on` against `off`*: the candidate 0.995 to 1.010 (H1 and H3, both
   executors, both layouts), within its σ of 0.021 to 0.088; the base 1.120 to 1.143, D152's known
   limit.
 - *`level0_costs --only idle`*: within 1 + σ at both settings (`keep`'s rule (ii)), every row
-  0.89 to 0.92 of the base at `on` and the flag-on rows 0.994 to 1.007 at `off`: 0.2.1's loss is
-  not there. The idle cost (on − off) on the `Plain` row reads +2.23 / +4.08 % against the base's
-  +1.31 / +2.79 % at `off` (+3.28 / +4.48 against +1.33 / +3.25 % at `on`), about a point above;
-  on the other four rows it lies on either side of the base's.
+  0.89 to 0.92 of the base at `on` and the flag-on rows 0.994 to 1.007 at `off`. That is the
+  release machine's reading: 0.2.1's loss was read on the administrator's Windows machine alone;
+  there the x86-64 asm of the candidate keeps the structure the trace above rests on
+  (`send_at::<Level0>` calls `lookup_cached_at` out of line), which supports the argument but is
+  no reading — the x86 price is not read. The idle cost (on − off) on the `Plain` row reads +2.23 /
+  +4.08 % against the base's +1.31 / +2.79 % at `off` and +3.28 / +4.48 against +1.33 / +3.25 % at
+  `on`: 0.92 to 1.95 points above (1.95 at L0, `on`); on the other four rows it lies on either side
+  of the base's.
 - *64 KiB of entries a worker*, restricted Level 0's arrays 6 KiB beside them (the test above).
 - *The reference suite at the reference executor and at 15 workers* (H2, one round): 0.985 / 0.984
   (σ 0.009) and 0.984 / 0.985 (σ 0.006), not above 1 + σ — σ the layout moves alone, since one
@@ -2488,5 +2496,27 @@ The prices, read against the base:
    repeats at every copy thread count was not measured here.
 4. *J0* (ADR-033 H.7): the cache is still emptied at every collection; entries whose selector and
    method lie in the frozen code region could be kept.
-5. *The idle cost on the `Plain` row* reads about one point above the base's at both settings
-   (G.5 (ii)'s row, reported since D82); the rows' times lie within 1 + σ.
+5. *The idle cost on the `Plain` row* reads 0.92 to 1.95 points above the base's (1.95 at L0,
+   `on`; G.5 (ii)'s row, reported since D82); the rows' times lie within 1 + σ.
+
+**After the review** (2026-11-27, 16:0x to 16:4x; the independent review found no correctness
+blocker and asked for three fixes):
+
+- *S1, the Windows hit path.* In the `x86_64-pc-windows-msvc` asm of b61b203e, `lookup_cached` and
+  `lookup_cached_at` called `SharedHeap::header1` out of line at every lookup, which aarch64
+  inlined and the base never made. `mt-heap` gains `SharedHeap::ident_hash_inline`,
+  `#[inline(always)]`, `locate` and the load of H1 alone, and `selector_key` calls it. In the
+  x86-64 asm both lookups now call only what the base's call on the hit path (the class index's
+  `barrier::slot_ok` and `SharedHeap::slot`), `lookup_fill` on a miss and the panics of failed
+  asserts; on aarch64 only the base's `slot_ok` and `SharedHeap::oop_body`, `lookup_fill` and the
+  panics. On the Mac the fix changes no instruction: the release build's code sections hash
+  alike at b61b203e and after the fix (`b93a00b3ccdd5a5d…`, 4 255 836 bytes), and
+  `lookup_cached`, `lookup_cached_at`, `lookup_fill`, `level0_byte` and `send_at` in every mode are
+  byte for byte the same, so the release machine's readings stand for the fixed commit. On
+  x86-64 `send_at::<Level0>` calls `lookup_cached_at` out of line, as on aarch64. **Open for
+  0.7.0's Windows window: the x86 price is not read; the asm shows the hit path's shape.**
+- *S2, the prices as read*: `send`'s range (0.999 to 1.019, H1's 1.016 and 1.019 its highest),
+  the `Plain` row's idle cost (0.92 to 1.95 points above the base's) and the idle rows as the
+  release machine's reading, not Windows', stated above and in RESULTS.md and the CHANGELOG.
+- *S3, stale documents*: `docs/development.md`'s `gc-census` row and the comments of
+  `crates/manytalk/tests/gc_census.rs` now say that 0.6.0's cache was direct-mapped by address.
