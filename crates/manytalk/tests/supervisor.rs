@@ -440,6 +440,63 @@ fn a_child_killed_mid_call_is_restarted_and_the_call_answered() {
     );
 }
 
+/// `manytalk mcp`'s legacy session that declares elicitation, so that a write over another
+/// writer's version asks by `elicitation/create`.
+fn initialize_with_elicitation(mcp: &mut Mcp) {
+    let answer = mcp.ask(
+        0,
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{}},"clientInfo":{"name":"supervisor.rs","version":"1"}}}"#,
+    );
+    assert!(answer.contains("\"protocolVersion\""), "{answer}");
+    mcp.send(INITIALIZED);
+}
+
+/// The fixture class the questions' saves write to.
+const FIXTURE: &str = r#""class":"McpEndpointFixture","side":"instance""#;
+
+/// Two fresh workspaces, A (`theirs`) and B (`mine`), on calls `first` to `first + 4`: A writes
+/// `mv9Asked ^ 1`, B reads it and saves `mv9Asked ^ 2` over A's version, so that the user is
+/// asked. Answers the question's id and the two workspaces' handles; B's save, call `first + 4`,
+/// waits for the answer.
+fn ask_in_a_fresh_pair(mcp: &mut Mcp, first: u32) -> (String, String, String) {
+    let opened = mcp.ask(
+        first,
+        &call(first, "open_workspace", r#"{"name":"theirs"}"#),
+    );
+    let a = json_string(&opened, "workspace").expect("a handle");
+    let opened = mcp.ask(
+        first + 1,
+        &call(first + 1, "open_workspace", r#"{"name":"mine"}"#),
+    );
+    let b = json_string(&opened, "workspace").expect("a handle");
+    let saved = mcp.ask(
+        first + 2,
+        &call(
+            first + 2,
+            "save_method",
+            &format!(r#"{{"workspace":"{a}",{FIXTURE},"source":"mv9Asked ^ 1","base":"absent"}}"#),
+        ),
+    );
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    let read = mcp.ask(
+        first + 3,
+        &call(
+            first + 3,
+            "method_source",
+            &format!(r#"{{"workspace":"{b}",{FIXTURE},"selector":"mv9Asked"}}"#),
+        ),
+    );
+    let base = json_string(&read, "base").expect("a base");
+    mcp.send(&call(
+        first + 4,
+        "save_method",
+        &format!(r#"{{"workspace":"{b}",{FIXTURE},"source":"mv9Asked ^ 2","base":"{base}"}}"#),
+    ));
+    let asked = mcp.line_with("elicitation/create");
+    let id = json_string(&asked, "id").expect("the question's id");
+    (id, a, b)
+}
+
 /// Slice WS-MV9 (the review's m1): a child killed while its approval's question waits for the
 /// client. The parent withdraws the question toward the client (`notifications/cancelled`), and
 /// the new child's questions are named afresh, so that a late answer to the dead child's dialog —
@@ -452,54 +509,8 @@ fn a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_
         return;
     };
     let mut mcp = Mcp::start(&["--image".to_string(), image.to_str().unwrap().to_string()]);
-    let answer = mcp.ask(
-        0,
-        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{}},"clientInfo":{"name":"supervisor.rs","version":"1"}}}"#,
-    );
-    assert!(answer.contains("\"protocolVersion\""), "{answer}");
-    mcp.send(INITIALIZED);
-    let fixture = r#""class":"McpEndpointFixture","side":"instance""#;
-    // A's method, which B's save replaces: the user is asked; returns the question's id.
-    let ask_in_a_fresh_pair = |mcp: &mut Mcp, first: u32| -> String {
-        let opened = mcp.ask(
-            first,
-            &call(first, "open_workspace", r#"{"name":"theirs"}"#),
-        );
-        let a = json_string(&opened, "workspace").expect("a handle");
-        let opened = mcp.ask(
-            first + 1,
-            &call(first + 1, "open_workspace", r#"{"name":"mine"}"#),
-        );
-        let b = json_string(&opened, "workspace").expect("a handle");
-        let saved = mcp.ask(
-            first + 2,
-            &call(
-                first + 2,
-                "save_method",
-                &format!(
-                    r#"{{"workspace":"{a}",{fixture},"source":"mv9Asked ^ 1","base":"absent"}}"#
-                ),
-            ),
-        );
-        assert!(saved.contains("\"isError\":false"), "{saved}");
-        let read = mcp.ask(
-            first + 3,
-            &call(
-                first + 3,
-                "method_source",
-                &format!(r#"{{"workspace":"{b}",{fixture},"selector":"mv9Asked"}}"#),
-            ),
-        );
-        let base = json_string(&read, "base").expect("a base");
-        mcp.send(&call(
-            first + 4,
-            "save_method",
-            &format!(r#"{{"workspace":"{b}",{fixture},"source":"mv9Asked ^ 2","base":"{base}"}}"#),
-        ));
-        let asked = mcp.line_with("elicitation/create");
-        json_string(&asked, "id").expect("the question's id")
-    };
-    let old = ask_in_a_fresh_pair(&mut mcp, 1);
+    initialize_with_elicitation(&mut mcp);
+    let (old, ..) = ask_in_a_fresh_pair(&mut mcp, 1);
     kill(mcp.child_pid(1));
     let answer = mcp.response(5);
     assert!(answer.contains("\"tag\":\"restarted\""), "{answer}");
@@ -513,7 +524,7 @@ fn a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_
         "no withdrawal of {old}: {:?}",
         mcp.stdout.lock().unwrap()
     );
-    let new = ask_in_a_fresh_pair(&mut mcp, 11);
+    let (new, ..) = ask_in_a_fresh_pair(&mut mcp, 11);
     assert_ne!(old, new, "the new child names its questions afresh");
     // The dead child's dialog answered late, then the new one's own answer.
     mcp.send(&format!(
@@ -524,6 +535,91 @@ fn a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_
     ));
     let decided = mcp.response(15);
     assert!(decided.contains("\"tag\":\"declined\""), "{decided}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+}
+
+/// Slice WS-K47 (WS-MV9's re-check, n3, the slice's review and its re-check): a question nobody
+/// answers or withdraws within the bound — `hold=3` here, ten minutes and a minute by default — is
+/// withdrawn toward the client with the reason the parent writes, and answered to the image with
+/// the supervisor's mark, so that the save it held is answered `approvalTimedOut` then, naming the
+/// supervisor, not after the approval's ten minutes and never as the user's `declined`; the
+/// client's late answers to it — `replace`, twice — are taken for no question, and the method
+/// stays as A wrote it.
+#[test]
+fn a_question_past_the_hold_is_withdrawn_its_call_timed_out_and_its_late_answers_taken_for_none() {
+    let Some(image) = kernel("hold") else {
+        return;
+    };
+    let mut command = manytalk();
+    command.env("MANYTALK_SUPERVISOR_LIMITS", "hold=3");
+    let mut mcp = Mcp::spawn_with(
+        command,
+        &["--image".to_string(), image.to_str().unwrap().to_string()],
+    );
+    initialize_with_elicitation(&mut mcp);
+    // The parent sees the question after this instant and drops it no sooner than 3 s after it saw
+    // it: the save's answer comes 3 s after this instant at the earliest, however late the test
+    // reads the question.
+    let before = Instant::now();
+    let (asked, a, _) = ask_in_a_fresh_pair(&mut mcp, 1);
+    let answer = mcp.response(5);
+    let after = before.elapsed();
+    assert!(answer.contains("\"tag\":\"approvalTimedOut\""), "{answer}");
+    assert!(
+        answer.contains("supervisor withdrew its question"),
+        "{answer}"
+    );
+    assert!(
+        after >= Duration::from_secs(3),
+        "answered {after:?} after the question's call, before the bound: {answer}"
+    );
+    let withdrawn = format!(r#""requestId":"{asked}""#);
+    let reason = r#""reason":"the image kept this question open for 3 s: nothing was written""#;
+    assert!(
+        mcp.stdout.lock().unwrap().iter().any(|line| {
+            line.contains("notifications/cancelled")
+                && line.contains(&withdrawn)
+                && line.contains(reason)
+        }),
+        "no withdrawal of {asked}: {:?}",
+        mcp.stdout.lock().unwrap()
+    );
+    mcp.stderr_until(&format!(
+        "manytalk mcp: the image's request \"{asked}\" to the client got no answer and no withdrawal within 3 s; withdrawing it toward the client"
+    ));
+    // The dialog answered late, twice: neither reaches the image, which would replace A's method
+    // were it still asking.
+    let late = format!(
+        r#"{{"jsonrpc":"2.0","id":"{asked}","result":{{"action":"accept","content":{{"decision":"replace"}}}}}}"#
+    );
+    mcp.send(&late);
+    mcp.send(&late);
+    let read = mcp.ask(
+        6,
+        &call(
+            6,
+            "method_source",
+            &format!(r#"{{"workspace":"{a}",{FIXTURE},"selector":"mv9Asked"}}"#),
+        ),
+    );
+    assert!(
+        read.contains("mv9Asked ^ 1") && !read.contains("mv9Asked ^ 2"),
+        "{read}"
+    );
+    let taken = format!(
+        "manytalk mcp: the client's answer to the image's request \"{asked}\", which was withdrawn, is taken for no question"
+    );
+    let deadline = Instant::now() + PATIENCE;
+    while mcp.stderr.lock().unwrap().matches(&taken).count() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "standard error never said {taken:?} twice:\n{}",
+            mcp.stderr.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     mcp.close();
     let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
     assert!(status.success(), "{status:?}\n{errors}");

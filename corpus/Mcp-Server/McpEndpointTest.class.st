@@ -1876,6 +1876,41 @@ McpEndpointTest >> testALegacyQuestionNobodyAnswersIsCancelledWithItsApproval [
 ]
 
 { #category : #'tests - approval' }
+McpEndpointTest >> testTheSupervisorsWithdrawalOfAQuestionTimesItsApprovalOut [
+	"Slice WS-K47 (its re-check, 1): manytalk mcp's supervisor withdraws a question of the legacy era that nobody answered or withdrew within its bound and answers it to me as an error response marked as its own — code -32099, data withdrawnBy supervisor —: the approval is forgotten as unanswered, its call answered approvalTimedOut with the supervisor named, nothing written, the page's list empty, no cancel of mine; never declined as by the user's dialog. Any other error response of the client's, the same code without the mark among them, is still a no: declined."
+	| a b |
+	self withPage.
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpWithdrawn.
+	self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-11-25'; at: 'capabilities' put: self asking; at: 'clientInfo' put: (Dictionary new at: 'name' put: 'legacy'; at: 'version' put: '1'; yourself); yourself) id: 9501 session: 'legacy-w'.
+	self awaitResponse: 9501.
+	[ | errorOf var request var answer |
+	errorOf := [ :anId :someDataOrNil | | error |
+		error := Dictionary new at: 'code' put: -32099; at: 'message' put: 'withdrawn'; yourself.
+		someDataOrNil ifNotNil: [ :data | error at: 'data' put: data ].
+		Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: anId; at: 'error' put: error; yourself) ].
+	"The supervisor's withdrawal: timed out."
+	self browserChange: 'mcpWithdrawn ^ 1'.
+	request := self legacySave: 'mcpWithdrawn ^ 2' in: b base: (self baseOf: #mcpWithdrawn in: b) id: 9502 session: 'legacy-w'.
+	self deny: self board isEmpty description: 'the page lists the approval'.
+	endpoint receive: (errorOf value: (request at: 'id') value: (Dictionary new at: 'withdrawnBy' put: 'supervisor'; yourself)) exchange: nil session: 'legacy-w'.
+	answer := (self awaitResponse: 9502) at: 'result'.
+	self assert: 'approvalTimedOut' equals: (self tagOf: answer).
+	self assert: ((self text: answer) includesSubstring: 'supervisor withdrew its question') description: (self text: answer).
+	self assert: 1 equals: McpEndpointFixture new mcpWithdrawn.
+	self assert: self board isEmpty description: 'the page lists nothing'.
+	self assert: ((transport notifications: 'notifications/cancelled') noneSatisfy: [ :each | ((each at: 'params') at: 'requestId') = (request at: 'id') ]) description: 'the supervisor withdrew the dialog: no cancel of mine'.
+	"The same code without the mark: the client's own error, a no."
+	request := self legacySave: 'mcpWithdrawn ^ 3' in: b base: (self baseOf: #mcpWithdrawn in: b) id: 9503 session: 'legacy-w'.
+	endpoint receive: (errorOf value: (request at: 'id') value: nil) exchange: nil session: 'legacy-w'.
+	answer := (self awaitResponse: 9503) at: 'result'.
+	self assert: 'declined' equals: (self tagOf: answer).
+	self assert: 1 equals: McpEndpointFixture new mcpWithdrawn ]
+		ensure: [ self removeFixtureSelector: #mcpWithdrawn ]
+]
+
+{ #category : #'tests - approval' }
 McpEndpointTest >> testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall [
 	"Slice WS-MV9 (the TESSERA session's observation 5): a 2026-07-28 retry is the same call when its arguments are the same members in another order — a JSON object is unordered —; before, an approval kept its arguments as Json render: wrote them, in the table order of a Dictionary, which hangs on the order its keys were added in where two collide, as define_class's base and definition do, so that the retry of B's define_class with newVersion over A's class, its arguments sent base first, was refused approvalExpired at once and nothing was written."
 	| a b package name |
