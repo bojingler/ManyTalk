@@ -2876,7 +2876,7 @@ McpEndpointTest >> testAPackageStChangedOnDiskIsTakenInOnTheUsersYes [
 	w := self open: 'disk package'.
 	name := (self freshName: 'K45Package') asString.
 	path := '/sources/', name, '/package.st'.
-	[ | base message record |
+	[ | base asked message record |
 	reply := self call: 'define_package' arguments: (self packageArguments: name in: w base: 'absent' with: #(#('requires' #('Kernel-Objects')) #('comment' 'Defined through the tools.'))).
 	self assert: false equals: (reply at: 'isError').
 	self assert: ((files textAt: path) includesSubstring: 'Defined through the tools.').
@@ -2888,6 +2888,9 @@ Package {
 	#requires : [ #''Kernel-Objects'', #''Kernel-Collections'' ]
 }
 '.
+	"The poll before the next call publishes the change on disk, whose notice a read delivers (the gate holds a write meanwhile)."
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	self assert: false equals: (reply at: 'isError').
 	refused := self call: 'define_package' arguments: (self packageArguments: name in: w base: base with: #(#('comment' 'Over the disk.'))).
 	self assert: 'conflict' equals: (self tagOf: refused).
 	self assert: 'Defined through the tools.' equals: (PackageManager packageNamed: name asSymbol) comment.
@@ -2895,13 +2898,13 @@ Package {
 	arguments := Dictionary new at: 'workspace' put: w; yourself.
 	id := self nextId.
 	self callAsync: 'adopt_changes' arguments: arguments id: id.
-	message := (((((self awaitResponse: id) at: 'result') at: 'inputRequests') at: 'approval') at: 'params') at: 'message'.
+	asked := (self awaitResponse: id) at: 'result'.
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	message := ((((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message').
 	self assert: (message includesSubstring: 'package ', name).
 	self assert: (message includesSubstring: 'its requirements and comment are taken').
 	self assert: (message includesSubstring: 'Edited on disk.').
-	id := self nextId.
-	self callAsync: 'adopt_changes' arguments: arguments id: id.
-	adopted := self retryTool: 'adopt_changes' arguments: arguments state: (((self awaitResponse: id) at: 'result') at: 'requestState') decision: 'adopt'.
+	adopted := self retryTool: 'adopt_changes' arguments: arguments state: (asked at: 'requestState') decision: 'adopt'.
 	self assert: false equals: (adopted at: 'isError').
 	self assert: 'adopted' equals: ((((self structured: adopted) at: 'files') at: 1) at: 'state').
 	record := PackageManager packageNamed: name asSymbol.
@@ -2909,6 +2912,7 @@ Package {
 	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged').
 	"A requirement the image does not hold: reported, nothing taken in."
 	files at: path put: 'Package { #name : #''', name, ''', #requires : [ #''Kernel-Objects'', #''No-Such-Package'' ] }'.
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
 	id := self nextId.
 	self callAsync: 'adopt_changes' arguments: arguments id: id.
 	adopted := self retryTool: 'adopt_changes' arguments: arguments state: (((self awaitResponse: id) at: 'result') at: 'requestState') decision: 'adopt'.

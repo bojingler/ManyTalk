@@ -388,7 +388,7 @@ SourcesWriterTest >> testAFileTakenInIsItsBaseAgainAndAKeptTargetIsWritten [
 { #category : #tests }
 SourcesWriterTest >> testAPackageStIsComparedAsTheRecordItDeclares [
 	"Slice WS-K45 (ADR-035 K.8): a package.st is compared as the record it declares (ClassDefinitionReader readPackage:) — the requirements written as strings, the comment as #comment, the same record: no change, the file its base again —; a comment edited on disk is the target package <name> of state disk, announced once as #packageOnDisk with the disk's text and the image's rendering; the record changed in the image too makes it both; a text that does not read differs, as text."
-	| name record path seq polled target |
+	| name record path seq polled var target |
 	name := ('K45Probe', (Array new: 1) identityHash printString, 'x') asSymbol.
 	path := '/sources/', name, '/package.st'.
 	[ PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'The probe of SourcesWriterTest.') ifRefused: [ :refusal | self fail: refusal text ].
