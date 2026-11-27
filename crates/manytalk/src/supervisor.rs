@@ -110,14 +110,15 @@ const EVALUATE_DEFAULT: Duration = Duration::from_secs(60);
 /// How long a request of the image's to the client holds the deadlines at most (slice WS-MV9,
 /// the review's m2): an approval's question lives ten minutes (`McpApproval lifetimeMillis`) and is
 /// withdrawn then, so one still open a minute later is one nobody will answer or withdraw. Since
-/// slice WS-K47 the parent withdraws such a question toward the client itself ([`Tracker::hold`]).
+/// slice WS-K47 the parent withdraws such a question itself ([`Tracker::hold`]), and the limit
+/// `hold` ([`Limits::hold`]) shortens the bound for the tests.
 const SERVER_REQUEST_HOLD: Duration = Duration::from_secs(600 + 60);
 
 /// The watchdog's limits (J.6, J.11: judgements, each default with its reason), set by
 /// [`LIMITS_ENV`] as `name=seconds` pairs separated by commas — `silence`, `slice`, `round`,
-/// `call`, `margin`, `probe`, `accept`, `window`, and `restarts` a count —, the defaults otherwise;
-/// a debug build, which the tests run under load and Claude Code does not, triples every default
-/// time, never a time the variable sets.
+/// `call`, `margin`, `probe`, `accept`, `window`, `hold` (for the tests), and `restarts` a count —,
+/// the defaults otherwise; a debug build, which the tests run under load and Claude Code does not,
+/// triples every default time but `hold`'s, never a time the variable sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Limits {
     /// No line at all from the child for this long: hung (5 s: the reporter writes five lines a
@@ -145,6 +146,11 @@ pub(crate) struct Limits {
     pub restarts: usize,
     /// The window `restarts` counts in (600 s, J.6's ten minutes).
     pub window: Duration,
+    /// How long a request of the image's to the client holds the deadlines at most before the
+    /// parent withdraws it ([`SERVER_REQUEST_HOLD`], never tripled: an approval's question lives
+    /// its ten minutes in every build). For the tests (slice WS-K47), which set it short; nothing
+    /// else should.
+    pub hold: Duration,
 }
 
 impl Default for Limits {
@@ -161,6 +167,7 @@ impl Default for Limits {
             accept: seconds(30),
             restarts: 3,
             window: Duration::from_secs(600),
+            hold: SERVER_REQUEST_HOLD,
         }
     }
 }
@@ -201,6 +208,7 @@ impl Limits {
                 "probe" => limits.probe = time,
                 "accept" => limits.accept = time,
                 "window" => limits.window = time,
+                "hold" => limits.hold = time,
                 "restarts" if number.fract() == 0.0 => limits.restarts = number as usize,
                 other => return Err(format!("`{other}` names no limit")),
             }
@@ -1000,6 +1008,16 @@ pub(crate) enum Check {
     Hung(String),
 }
 
+/// What becomes of a line of the client's ([`Tracker::client_line`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ClientLine {
+    /// It goes on to the child.
+    Child,
+    /// The client's answer to a request of the image's that the parent withdrew (its id, as JSON
+    /// text; slice WS-K47): taken for no question, kept from the child.
+    Withdrawn(String),
+}
+
 /// The requests in flight and what the client's session needs carried to a new child (the
 /// module documentation). A request past its deadline does not kill the image by itself: the
 /// parent asks the endpoint whether it is alive — a `ping` it answers whatever a call waits for,
@@ -1015,14 +1033,12 @@ pub(crate) struct Tracker {
     /// The ids, as JSON text, of the server's requests to the client not yet answered — nor
     /// withdrawn by the image's `notifications/cancelled` (an approval's question that expired or
     /// was answered elsewhere; slice WS-MV9).
-    /// Each with when it was sent: one older than [`SERVER_REQUEST_HOLD`] holds nothing.
+    /// Each with when it was sent: one open for [`Limits::hold`] leaves for `withdrawn`, the
+    /// parent withdrawing it from the client and answering it to the image ([`Tracker::hold`]).
     server_requests: BTreeMap<String, Instant>,
-    /// How long a request of the server's holds the deadlines at most when not
-    /// [`SERVER_REQUEST_HOLD`]: a test's shorter bound.
-    question_hold: Option<Duration>,
-    /// The ids, as JSON text, of the server's requests that bound withdrew toward the client (slice
-    /// WS-K47): the client's late answer to one is taken for no question, never handed to the
-    /// child. Cleared when the child is gone.
+    /// The ids, as JSON text, of the server's requests the bound withdrew (slice WS-K47): every
+    /// answer of the client's to one is taken for no question, never handed to the child that
+    /// asked, until that child sends a request of the id again or is gone.
     withdrawn: BTreeSet<String>,
     /// The client's `initialize` line, and its `notifications/initialized`.
     initialize: Option<Vec<u8>>,
@@ -1086,11 +1102,11 @@ impl Tracker {
         }
     }
 
-    /// A line of the client's for child `generation`: whether it goes on to the child (the late
-    /// answer to a question the parent withdrew does not; slice WS-K47).
-    fn client_line(&mut self, line: &[u8], generation: u64, now: Instant) -> bool {
+    /// A line of the client's for child `generation`, and whether it goes on to the child: an
+    /// answer to a question the parent withdrew does not (slice WS-K47).
+    fn client_line(&mut self, line: &[u8], generation: u64, now: Instant) -> ClientLine {
         let Ok(value) = json::parse(line) else {
-            return true;
+            return ClientLine::Child;
         };
         match (value.get("method").and_then(Value::as_str), value.get("id")) {
             (Some("initialize"), Some(_)) => self.initialize = Some(line.to_vec()),
@@ -1101,25 +1117,26 @@ impl Tracker {
                 if let Some(id) = value.get("params").and_then(|p| p.get("requestId")) {
                     self.finish(&json::render(id), now);
                 }
-                return true;
+                return ClientLine::Child;
             }
             (None, Some(id)) => {
-                // The client's answer to a request of the server's (an elicitation). One to a
-                // question the parent withdrew is taken for none: whoever cancels a request
-                // ignores its later response (the cancellation page of revision 2025-11-25).
+                // The client's answer to a request of the server's (an elicitation). Every one to
+                // a question the parent withdrew is taken for none: whoever cancels a request
+                // ignores its later response (the cancellation page of revision 2025-11-25), and
+                // the image may still hold the approval it asked for.
                 let key = json::render(id);
-                if self.withdrawn.remove(&key) {
-                    return false;
+                if self.withdrawn.contains(&key) {
+                    return ClientLine::Withdrawn(key);
                 }
                 self.server_requests.remove(&key);
-                return true;
+                return ClientLine::Child;
             }
             _ => {}
         }
         if let Some(request) = Request::of(line, generation, &self.limits, self.cap) {
             self.add(request, now);
         }
-        true
+        ClientLine::Child
     }
 
     /// A message of the child's for the client: whether it goes on to the client (a response to the
@@ -1176,13 +1193,14 @@ impl Tracker {
 
     /// Holds or releases the deadlines: held while the child does not serve or a request of the
     /// server's waits for the client, the time held added back when they run again. A request of
-    /// the server's open for [`SERVER_REQUEST_HOLD`], neither answered nor withdrawn by the image,
-    /// holds nothing from then on: answers the ids, as JSON text, of those it dropped now, which
-    /// the parent withdraws toward the client as at a restart ([`withdrawal_line`]; slice WS-K47,
-    /// WS-MV9's re-check n3), and the client's late answer to one is taken for no question
+    /// the server's open for [`Limits::hold`], neither answered nor withdrawn by the image, holds
+    /// nothing from then on: answers the ids, as JSON text, of those it dropped now, which the
+    /// parent withdraws toward the client as at a restart ([`withdrawal_line`]) and answers to the
+    /// image as a client that could not ask ([`withdrawn_answer_line`]; slice WS-K47, WS-MV9's
+    /// re-check n3); the client's every later answer to one is taken for no question
     /// ([`Tracker::client_line`]).
     fn hold(&mut self, serving: bool, now: Instant) -> Vec<String> {
-        let bound = self.question_bound();
+        let bound = self.limits.hold;
         let dropped: Vec<String> = self
             .server_requests
             .iter()
@@ -1208,11 +1226,6 @@ impl Tracker {
             _ => {}
         }
         dropped
-    }
-
-    /// How long a request of the server's holds the deadlines at most ([`Tracker::hold`]).
-    fn question_bound(&self) -> Duration {
-        self.question_hold.unwrap_or(SERVER_REQUEST_HOLD)
     }
 
     /// The request past its deadline, if one is.
@@ -1323,9 +1336,12 @@ impl Tracker {
     }
 }
 
-/// The parent's `notifications/cancelled` of a request a dead child sent the client and left open
-/// (`id` its JSON text; slice WS-MV9, the review's m1): the client's dialog for it answers no image
-/// now, and its late answer would reach the new child, whose questions are numbered afresh.
+/// The parent's `notifications/cancelled` toward the client of a request of the image's that is
+/// left open (`id` its JSON text), the reason "the image `what`: nothing was written": one a dead
+/// child sent (slice WS-MV9, the review's m1), whose dialog answers no image now and whose late
+/// answer reaches the new child, which numbers its questions afresh and takes it for none; or one
+/// open past [`Limits::hold`] (slice WS-K47), whose late answers the parent keeps from the child
+/// ([`Tracker::client_line`]) and which it answers to the image itself ([`withdrawn_answer_line`]).
 pub(crate) fn withdrawal_line(id: &str, what: &str) -> Vec<u8> {
     let id = json::parse(id.as_bytes()).unwrap_or(Value::Null);
     let message = Value::object([
@@ -1340,6 +1356,26 @@ pub(crate) fn withdrawal_line(id: &str, what: &str) -> Vec<u8> {
                     Value::str(format!("the image {what}: nothing was written")),
                 ),
             ]),
+        ),
+    ]);
+    json::render(&message).into_bytes()
+}
+
+/// The parent's answer to the image for a request of its own that the parent withdrew from the
+/// client past [`Limits::hold`] (`id` its JSON text; slice WS-K47): a JSON-RPC error response,
+/// code -32000 (implementation-defined), message `text` — what a client that could not ask
+/// answers. The image takes any error response to its `elicitation/create` for a no
+/// (`McpEndpoint >> takeClientResponse:session:`): the approval is settled declined and the call
+/// it held answered, as an expired approval's call is answered, rather than waiting for the
+/// client's own limit.
+pub(crate) fn withdrawn_answer_line(id: &str, text: &str) -> Vec<u8> {
+    let id = json::parse(id.as_bytes()).unwrap_or(Value::Null);
+    let message = Value::object([
+        ("jsonrpc", Value::str("2.0")),
+        ("id", id),
+        (
+            "error",
+            Value::object([("code", Value::Int(-32000)), ("message", Value::str(text))]),
         ),
     ]);
     json::render(&message).into_bytes()
@@ -1667,10 +1703,13 @@ impl Parent {
             }
             match event {
                 Ok(Event::Client(Read1::Line(line))) => {
-                    if stopping.is_none()
-                        && self.tracker.client_line(&line, running.generation, now)
-                    {
-                        running.send(MESSAGE, &line);
+                    if stopping.is_none() {
+                        match self.tracker.client_line(&line, running.generation, now) {
+                            ClientLine::Child => running.send(MESSAGE, &line),
+                            ClientLine::Withdrawn(id) => errln!(
+                                "manytalk mcp: the client's answer to the image's request {id}, which was withdrawn, is taken for no question"
+                            ),
+                        }
                     }
                 }
                 Ok(Event::Client(Read1::TooLong(length))) => {
@@ -1769,16 +1808,21 @@ impl Parent {
                 }
                 continue;
             }
-            let bound = self.tracker.question_bound().as_secs();
+            let bound = self.limits.hold.as_secs_f64();
             for id in self.tracker.hold(self.watch.serving(), now) {
                 // Slice WS-K47 (WS-MV9's re-check, n3): a question of the image's that nobody
                 // answered or withdrew within the bound is withdrawn toward the client, as at a
-                // restart, so that the client's dialog for it may close.
+                // restart, so that the client's dialog for it may close, and answered to the image
+                // as by a client that could not ask, so that a call it holds ends (declined).
                 errln!(
                     "manytalk mcp: the image's request {id} to the client got no answer and no withdrawal within {bound} s; withdrawing it toward the client"
                 );
                 let what = format!("kept this question open for {bound} s");
                 let _ = client.output.write_line(&withdrawal_line(&id, &what));
+                let text = format!(
+                    "the client gave no answer within {bound} s: the supervisor withdrew the request"
+                );
+                running.send(MESSAGE, &withdrawn_answer_line(&id, &text));
             }
             let hung = match self.watch.verdict(now) {
                 Some(why) => Some(why),
@@ -3108,22 +3152,27 @@ mod tests {
     }
 
     /// Slice WS-K47 (WS-MV9's re-check, n3): a question the bound drops is answered once, for the
-    /// parent to withdraw toward the client as at a restart, and the client's late answer to it is
-    /// taken for no question — never handed to the child —; before, the bound forgot it without a
-    /// word and the late answer reached the image. The bound is made short here: no real wait.
+    /// parent to withdraw toward the client as at a restart and to answer to the image, and every
+    /// later answer of the client's to it is taken for no question — never handed to the child
+    /// —; before, the bound forgot it without a word and the late answer reached the image. The
+    /// bound is made short here (`hold=2`): no real wait. `tests/supervisor.rs` runs the parent's
+    /// side through the binary.
     #[test]
     fn a_question_past_the_bound_is_withdrawn_and_its_late_answer_taken_for_none() {
         let t0 = Instant::now();
-        let limits = limits();
+        assert_eq!(Limits::default().hold, SERVER_REQUEST_HOLD);
+        let limits = Limits::parse("hold=2").unwrap();
+        assert_eq!(limits.hold, Duration::from_secs(2));
         let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
-        assert_eq!(tracker.question_bound(), SERVER_REQUEST_HOLD);
-        tracker.question_hold = Some(Duration::from_secs(2));
         let second = Duration::from_secs(1);
-        assert!(tracker.client_line(
-            &line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#),
-            1,
-            t0
-        ));
+        assert_eq!(
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#),
+                1,
+                t0
+            ),
+            ClientLine::Child
+        );
         let first = r#""manytalk-approval-ab-1""#;
         let other = r#""manytalk-approval-ab-2""#;
         assert!(tracker.child_message(
@@ -3142,15 +3191,17 @@ mod tests {
         assert_eq!(tracker.hold(true, t0 + second * 2), vec![first.to_string()]);
         assert!(tracker.hold(true, t0 + second * 2).is_empty());
         assert_eq!(tracker.overdue(t0 + second * 2 + limits.call * 2), None);
-        // Then the second: the deadlines run again, the time held added back.
+        // Then the second: the deadlines run again, the 3 s held added back to the browsing call.
         let past = t0 + second * 3;
         assert_eq!(tracker.hold(true, past), vec![other.to_string()]);
+        assert_eq!(tracker.overdue(past + limits.call - second), None);
         assert!(
             tracker
                 .overdue(past + limits.call + second)
                 .is_some_and(|why| why.contains("tools/list"))
         );
-        // The parent's withdrawal names the question and why.
+        // The parent's withdrawal names the question and why; its answer to the image is an
+        // error response to the question's id.
         let text =
             String::from_utf8(withdrawal_line(first, "kept this question open for 2 s")).unwrap();
         let value = json::parse(text.as_bytes()).unwrap();
@@ -3167,38 +3218,74 @@ mod tests {
             params.get("reason").and_then(Value::as_str),
             Some("the image kept this question open for 2 s: nothing was written")
         );
-        // The client's late answer to the first is taken for none, once; an answer to an id never
-        // withdrawn goes on to the child, which ignores one it did not ask.
+        let answer = String::from_utf8(withdrawn_answer_line(first, "withdrawn")).unwrap();
+        let value = json::parse(answer.as_bytes()).unwrap();
+        assert_eq!(
+            value.get("id").and_then(Value::as_str),
+            Some("manytalk-approval-ab-1")
+        );
+        assert_eq!(value.get("method"), None);
+        assert_eq!(value.get("result"), None);
+        let error = value.get("error").unwrap();
+        assert_eq!(error.get("code").and_then(Value::as_int), Some(-32000));
+        assert_eq!(
+            error.get("message").and_then(Value::as_str),
+            Some("withdrawn")
+        );
+        // Every answer of the client's to the first is taken for none, a copy as well (the
+        // review's n2); an answer to an id never withdrawn goes on to the child, which ignores
+        // one it did not ask.
         let late = r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-1","result":{"action":"accept","content":{"decision":"replace"}}}"#;
-        assert!(!tracker.client_line(&line(late), 1, past + second));
-        assert!(tracker.client_line(&line(late), 1, past + second));
-        assert!(tracker.client_line(
-            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-9","result":{}}"#),
-            1,
-            past + second
-        ));
+        for _ in 0..2 {
+            assert_eq!(
+                tracker.client_line(&line(late), 1, past + second),
+                ClientLine::Withdrawn(first.to_string())
+            );
+        }
+        assert_eq!(
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-9","result":{}}"#),
+                1,
+                past + second
+            ),
+            ClientLine::Child
+        );
         // An id the child asks again is the new request's: its answer reaches the child.
         assert!(tracker.child_message(
             &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-2","method":"elicitation/create","params":{}}"#),
             past + second
         ));
-        assert!(tracker.client_line(
-            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-2","result":{}}"#),
-            1,
-            past + second
-        ));
+        assert_eq!(
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-2","result":{}}"#),
+                1,
+                past + second
+            ),
+            ClientLine::Child
+        );
         // A dead child's withdrawn ids are forgotten: the next child's requests are its own.
         assert!(tracker.child_message(
             &line(r#"{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{}}"#),
             past + second
         ));
         assert_eq!(tracker.hold(true, past + second * 3), vec!["7".to_string()]);
+        assert_eq!(
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":7,"result":{}}"#),
+                1,
+                past + second * 3
+            ),
+            ClientLine::Withdrawn("7".to_string())
+        );
         assert_eq!(tracker.child_gone(1), Vec::<String>::new());
-        assert!(tracker.client_line(
-            &line(r#"{"jsonrpc":"2.0","id":7,"result":{}}"#),
-            2,
-            past + second * 4
-        ));
+        assert_eq!(
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":7,"result":{}}"#),
+                2,
+                past + second * 4
+            ),
+            ClientLine::Child
+        );
     }
 
     /// The review's M2: a cancelled request leaves the tracker — no deadline, no answer at a crash.
