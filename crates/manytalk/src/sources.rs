@@ -349,10 +349,20 @@ impl Sources {
         match fs::symlink_metadata(&path) {
             Ok(meta) => {
                 let bytes = read_limited(&path)?;
+                let stamp = Stamp::of(&meta);
+                // The stamp read again after the bytes (the review of slice WS-W2, n2): one that
+                // moved meanwhile stands for no bytes read, so whatever it renews stays distrusted
+                // (`checked` before every time a file can have) until a look reads it unmoved.
+                let after = fs::symlink_metadata(&path).map(|meta| Stamp::of(&meta));
+                let (stamp, checked) = match after {
+                    Ok(after) if after == stamp => (stamp, checked),
+                    Ok(after) => (after, SystemTime::UNIX_EPOCH),
+                    Err(_) => (stamp, SystemTime::UNIX_EPOCH),
+                };
                 Ok(Now {
                     hash: Some(hex(&sha256(&bytes))),
                     bytes: Some(bytes),
-                    stamp: Some(Stamp::of(&meta)),
+                    stamp: Some(stamp),
                     checked,
                 })
             }

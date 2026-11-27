@@ -8558,7 +8558,18 @@ no identity — was missed for good once two seconds had passed without a poll o
   its first two seconds, and once more at the first look after them.
 - **What stays**: a file rewritten with its time set back on purpose, the same size, after a base
   read late enough is not seen on Windows until its next change (WS-MV5's n2); a clock set back
-  meanwhile can make a stamp look settled too soon.
+  meanwhile can make a stamp look settled too soon, and so, as before, does a file system whose
+  clock runs two seconds or more behind the process's (a network share), whose files' times then
+  look older than they are.
+- **After the review** (no blocker, three nits, fixed): a write's end counts its stamp as read at
+  the write's start, since its bytes are not read again then (`PendingWrite::started`; a write
+  reported two seconds late had its stamp trusted at once); `Sources::now` reads the stamp again
+  after the bytes, and one that moved meanwhile renews nothing as settled; and the network share's
+  clock above. Test: `a_write_that_ends_late_leaves_a_rewrite_within_its_tick_to_the_compare`
+  (it fails with the end's time). Checks on the Mac (22:08): clippy for both targets, rustdoc;
+  `manytalk`'s unit tests 148, `tests/journal.rs` 12. On the administrator's Windows machine
+  (22:33, between WS-SC1's holds, a debug build at `-j 8`): the sources' and the journal's unit
+  tests five times in a row, 33 of 33 each time, the three tick tests and the ACL's among them.
 - **Tests** (both on every system, Windows' stamp made by setting the file's time back ten
   seconds and the base's read a millisecond after it): `sources.rs`'
   `a_same_size_rewrite_within_a_tick_of_the_bases_write_is_noticed_later_too` (the rewrite seen ten

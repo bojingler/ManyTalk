@@ -420,6 +420,10 @@ struct Expected {
 struct PendingWrite {
     rel: String,
     hash: String,
+    /// When the write started: the time its stamp counts as read at its end, since the bytes are
+    /// not read again then (the review of slice WS-W2, n1) — a write that ends late is no proof
+    /// that nothing else wrote within its tick.
+    started: SystemTime,
 }
 
 /// What the host keeps of an open journal, behind one lock.
@@ -1495,6 +1499,7 @@ impl Journal {
             PendingWrite {
                 rel,
                 hash: hex(&sha256(bytes)),
+                started: SystemTime::now(),
             },
         );
     }
@@ -1528,7 +1533,8 @@ impl Journal {
         for part in write.rel.split('/') {
             path.push(part);
         }
-        let checked = SystemTime::now();
+        // The stamp counts as read at the write's start (the review of slice WS-W2, n1): the
+        // bytes are taken for the written ones unread, so the next compare reads them.
         if let Ok(meta) = fs::symlink_metadata(&path) {
             state.expected.insert(
                 write.rel.clone(),
@@ -1536,7 +1542,7 @@ impl Journal {
                     size: meta.len(),
                     modified: meta.modified().ok(),
                     hash: write.hash.clone(),
-                    checked,
+                    checked: write.started,
                 },
             );
         }
@@ -2208,6 +2214,49 @@ mod tests {
             compare(&journal).get("matches"),
             Some(&Value::Bool(true)),
             "a settled stamp stands for its bytes"
+        );
+    }
+
+    /// The review of slice WS-W2, n1: a write of the image's whose end is reported long after it
+    /// ran — its stamp counted as read at its start, not at its end — leaves a same-size rewrite
+    /// another process made within the write's tick to the next compare, which reads it. The
+    /// delay is made here: the write's start and the file's time set back ten seconds.
+    #[test]
+    fn a_write_that_ends_late_leaves_a_rewrite_within_its_tick_to_the_compare() {
+        let scratch = Scratch::new("late");
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        journal.snapshot(0).unwrap();
+        let rel = "Shapes/Square.class.st";
+        let path = scratch.file(rel);
+        let started = SystemTime::now() - std::time::Duration::from_secs(10);
+        let token = journal.write_token();
+        journal.write_starting(token, &path, b"square v2\n");
+        lock(&journal.state)
+            .pending
+            .get_mut(&token)
+            .unwrap()
+            .started = started;
+        // The image's write, then another process's of the same size within its tick.
+        fs::write(&path, "square v2\n").unwrap();
+        fs::write(&path, "square vX\n").unwrap();
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(started + std::time::Duration::from_millis(1))
+            .unwrap();
+        drop(file);
+        journal.write_ended(token, true);
+        let expected = lock(&journal.state).expected.get(rel).unwrap().clone();
+        assert_eq!(expected.checked, started);
+        assert!(!crate::sources::settled_at(
+            expected.modified,
+            expected.checked
+        ));
+        let answer = json::parse(journal.compare().unwrap().as_bytes()).unwrap();
+        assert_eq!(
+            answer.get("matches"),
+            Some(&Value::Bool(false)),
+            "{answer:?}"
         );
     }
 
