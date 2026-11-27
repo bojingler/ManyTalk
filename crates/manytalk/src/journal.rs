@@ -57,7 +57,9 @@
 //! The host follows every `fileWrite` into the sources root — its new hash noted before the write
 //! starts, kept once it succeeded —, so that `sourcesCompare` knows what the root should hold: the
 //! last snapshot and the writer's writes since. Sizes and modification times first; a file whose
-//! differ is hashed. A root that no longer matches is compared with every unit's manifest, the
+//! differ is hashed, and so is one whose expected stamp was read within
+//! `crate::sources::SETTLED_AFTER` of the file's last write (slice WS-W2, git's "racily clean"
+//! rule). A root that no longer matches is compared with every unit's manifest, the
 //! latest first, to name the unit the files are.
 //!
 //! # What relies on the lock
@@ -408,6 +410,9 @@ struct Expected {
     size: u64,
     modified: Option<SystemTime>,
     hash: String,
+    /// When `size` and `modified` were read (the moment before the metadata was): whether they
+    /// stand for `hash` is `crate::sources::settled_at` that time (slice WS-W2).
+    checked: SystemTime,
 }
 
 /// A `fileWrite` into the sources root in progress.
@@ -415,6 +420,10 @@ struct Expected {
 struct PendingWrite {
     rel: String,
     hash: String,
+    /// When the write started: the time its stamp counts as read at its end, since the bytes are
+    /// not read again then (the review of slice WS-W2, n1) — a write that ends late is no proof
+    /// that nothing else wrote within its tick.
+    started: SystemTime,
 }
 
 /// What the host keeps of an open journal, behind one lock.
@@ -1204,6 +1213,7 @@ impl Journal {
         if fs::symlink_metadata(&target).is_ok() {
             return Err(format!("unit {unit} has a manifest already"));
         }
+        let checked = SystemTime::now();
         let listed = list_sources(&self.sources)?;
         let mut manifest = Manifest::default();
         let mut sizes = BTreeMap::new();
@@ -1226,6 +1236,7 @@ impl Journal {
                     size: file.size,
                     modified: file.modified,
                     hash: hash.clone(),
+                    checked,
                 },
             );
             manifest.files.insert(file.rel.clone(), hash);
@@ -1244,6 +1255,7 @@ impl Journal {
 
     /// `sourcesCompare`: the sources root against the last snapshot and the writes since (J.7).
     pub fn compare(&self) -> Result<String, String> {
+        let checked = SystemTime::now();
         let listed = list_sources(&self.sources)?;
         let mut changed = Vec::new();
         let mut added = Vec::new();
@@ -1263,13 +1275,14 @@ impl Journal {
         for file in &listed {
             seen.insert(file.rel.clone());
             let known = state.expected.get(&file.rel).cloned();
-            // A file modified within the last moments is read whatever its stamp (slice WS-MC4:
-            // `crate::sources::SETTLED_AFTER`).
+            // A file whose stamp was read within moments of its last write is read whatever its
+            // stamp (slice WS-MC4: `crate::sources::SETTLED_AFTER`; since slice WS-W2 measured
+            // against when the expected stamp was read, not against now).
             if let Some(known) = &known
                 && known.size == file.size
                 && known.modified.is_some()
                 && known.modified == file.modified
-                && crate::sources::settled(file.modified)
+                && crate::sources::settled_at(known.modified, known.checked)
             {
                 current.insert(file.rel.clone(), known.hash.clone());
                 continue;
@@ -1289,6 +1302,7 @@ impl Journal {
                             size: file.size,
                             modified: file.modified,
                             hash,
+                            checked,
                         },
                     );
                 }
@@ -1401,6 +1415,7 @@ impl Journal {
             }
             return;
         }
+        let checked = SystemTime::now();
         let (Ok(meta), Ok(bytes)) = (fs::symlink_metadata(&path), read_limited(&path)) else {
             return;
         };
@@ -1411,6 +1426,7 @@ impl Journal {
                     size: meta.len(),
                     modified: meta.modified().ok(),
                     hash: hash.to_string(),
+                    checked,
                 },
             );
         }
@@ -1483,6 +1499,7 @@ impl Journal {
             PendingWrite {
                 rel,
                 hash: hex(&sha256(bytes)),
+                started: SystemTime::now(),
             },
         );
     }
@@ -1516,6 +1533,8 @@ impl Journal {
         for part in write.rel.split('/') {
             path.push(part);
         }
+        // The stamp counts as read at the write's start (the review of slice WS-W2, n1): the
+        // bytes are taken for the written ones unread, so the next compare reads them.
         if let Ok(meta) = fs::symlink_metadata(&path) {
             state.expected.insert(
                 write.rel.clone(),
@@ -1523,6 +1542,7 @@ impl Journal {
                     size: meta.len(),
                     modified: meta.modified().ok(),
                     hash: write.hash.clone(),
+                    checked: write.started,
                 },
             );
         }
@@ -2135,6 +2155,109 @@ mod tests {
         let error = Journal::open(&scratch.build(), &scratch.src()).unwrap_err();
         assert!(error.contains("not a regular file"), "{error}");
         assert!(!elsewhere.join("j").exists());
+    }
+
+    /// Slice WS-W2 (WS-MC4's m2): a same-size rewrite within one tick of the expected stamp's own
+    /// write — the same size and time, which is all the journal's stamp holds — is noticed however
+    /// long after it the comparison runs, since that stamp was read too soon after its write to
+    /// stand for the bytes; a comparison that finds the same bytes later renews it, and from then
+    /// on the stamp stands for them. The tick is made here on every system: the file's time set
+    /// back ten seconds, the expected stamp read a millisecond after it.
+    #[test]
+    fn a_same_size_rewrite_within_a_tick_of_the_snapshot_is_noticed_later_too() {
+        let scratch = Scratch::new("tick");
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        let compare =
+            |journal: &Journal| json::parse(journal.compare().unwrap().as_bytes()).unwrap();
+        let rel = "Shapes/Square.class.st";
+        let path = scratch.file(rel);
+        let written = SystemTime::now() - std::time::Duration::from_secs(10);
+        let set_back = |path: &Path| {
+            let file = File::options().write(true).open(path).unwrap();
+            file.set_modified(written).unwrap();
+        };
+        set_back(&path);
+        journal.snapshot(0).unwrap();
+        lock(&journal.state).expected.get_mut(rel).unwrap().checked =
+            written + std::time::Duration::from_millis(1);
+        // The rewrite of the same size within the tick: the same stamp.
+        fs::write(&path, "square v2\n").unwrap();
+        set_back(&path);
+        let answer = compare(&journal);
+        assert_eq!(
+            answer.get("matches"),
+            Some(&Value::Bool(false)),
+            "{answer:?}"
+        );
+        assert_eq!(
+            answer
+                .get("changed")
+                .and_then(Value::as_array)
+                .map(<[Value]>::len),
+            Some(1),
+            "{answer:?}"
+        );
+        // The file put back, a comparison reads it now and renews the stamp, which is settled
+        // from then on: the comparison trusts it without a read.
+        fs::write(&path, "square v1\n").unwrap();
+        set_back(&path);
+        assert_eq!(compare(&journal).get("matches"), Some(&Value::Bool(true)));
+        let renewed = lock(&journal.state).expected.get(rel).unwrap().clone();
+        assert!(crate::sources::settled_at(
+            renewed.modified,
+            renewed.checked
+        ));
+        lock(&journal.state).expected.get_mut(rel).unwrap().hash = "0".repeat(64);
+        assert_eq!(
+            compare(&journal).get("matches"),
+            Some(&Value::Bool(true)),
+            "a settled stamp stands for its bytes"
+        );
+    }
+
+    /// The review of slice WS-W2, n1: a write of the image's whose end is reported long after it
+    /// ran — its stamp counted as read at its start, not at its end — leaves a same-size rewrite
+    /// another process made within the write's tick to the next compare, which reads it. The
+    /// delay is made here: the write's start and the file's time set back ten seconds.
+    #[test]
+    fn a_write_that_ends_late_leaves_a_rewrite_within_its_tick_to_the_compare() {
+        let scratch = Scratch::new("late");
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        journal.snapshot(0).unwrap();
+        let rel = "Shapes/Square.class.st";
+        let path = scratch.file(rel);
+        let started = SystemTime::now() - std::time::Duration::from_secs(10);
+        let token = journal.write_token();
+        journal.write_starting(token, &path, b"square v2\n");
+        lock(&journal.state)
+            .pending
+            .get_mut(&token)
+            .unwrap()
+            .started = started;
+        // The image's write, then another process's of the same size within its tick.
+        fs::write(&path, "square v2\n").unwrap();
+        fs::write(&path, "square vX\n").unwrap();
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(started + std::time::Duration::from_millis(1))
+            .unwrap();
+        drop(file);
+        journal.write_ended(token, true);
+        let expected = lock(&journal.state).expected.get(rel).unwrap().clone();
+        assert_eq!(expected.checked, started);
+        assert!(!crate::sources::settled_at(
+            expected.modified,
+            expected.checked
+        ));
+        let answer = json::parse(journal.compare().unwrap().as_bytes()).unwrap();
+        assert_eq!(
+            answer.get("matches"),
+            Some(&Value::Bool(false)),
+            "{answer:?}"
+        );
     }
 
     #[test]

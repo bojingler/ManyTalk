@@ -25,7 +25,11 @@
 //! modification time and, on POSIX, its inode and its change time, which `cp -p`, `rsync -t` and
 //! `touch -r` cannot set back —, a file whose stamp differs read and hashed. On Windows std gives
 //! the size and the modification time alone: a file rewritten to the same size with its time set
-//! back is not seen there until its next change. Asked without texts it answers each differing
+//! back is not seen there until its next change. A stamp stands for its base's bytes only when it
+//! was read [`SETTLED_AFTER`] or more after the file's last write ([`settled_at`]; slice WS-W2):
+//! a write within one tick of the file system's clock of the base's own shares its stamp on
+//! Windows, so a base read sooner is read and hashed at every poll until one finds the same bytes
+//! late enough. Asked without texts it answers each differing
 //! file's hash and its base's; asked with them, at most [`POLL_TEXT_FILES`] files and
 //! [`POLL_TEXT_LIMIT`] bytes of texts a poll — the first file whole, whatever its size up to the
 //! read limit —, the rest `deferred` to a later poll, so that a poll's work is bounded: the image
@@ -112,25 +116,26 @@ impl Stamp {
     fn trusted(&self) -> bool {
         self.modified.is_some()
     }
-
-    /// Whether the file was last modified long enough ago that a later write within the same tick
-    /// of the file system's clock cannot share this stamp ([`settled`]).
-    fn settled(&self) -> bool {
-        settled(self.modified)
-    }
 }
 
-/// How old a file's modification time must be before equal stamps are taken for equal bytes (slice
-/// WS-MC4): Windows gives a stamp no identity, and NTFS takes its time from a clock that ticks
-/// every few milliseconds, so two writes of the same size within one tick shared a stamp there and
-/// the second was missed. A file modified more recently is read and hashed — git's "racily clean"
-/// rule.
+/// How long a file must have been left alone, when its stamp is read, before an equal stamp later
+/// is taken for equal bytes (slice WS-MC4; since slice WS-W2 measured against that read, WS-MC4's
+/// m2): Windows gives a stamp no identity, and NTFS takes its time from a clock that ticks every
+/// few milliseconds — FAT's every two seconds —, so two writes of the same size within one tick
+/// share a stamp there. Git's "racily clean" rule, its index's time the base's own.
 pub(crate) const SETTLED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Whether a file modified at `modified` has been left alone [`SETTLED_AFTER`] by now.
-pub(crate) fn settled(modified: Option<SystemTime>) -> bool {
+/// Whether a stamp whose modification time is `modified`, read at `checked` — the moment before
+/// its metadata was read, and its bytes after it —, may stand for those bytes from now on: the
+/// file had been left alone [`SETTLED_AFTER`] by then, so that any later write, even of the same
+/// size, gives it a later time. A stamp read within that time of its file's last write is no
+/// proof: the file is read and hashed at every look until a look that finds the same bytes reads
+/// its stamp late enough (slice WS-W2, WS-MC4's m2: measured against now, a same-size rewrite
+/// within one tick of the base's own write was missed for good once two seconds had passed
+/// without a look).
+pub(crate) fn settled_at(modified: Option<SystemTime>, checked: SystemTime) -> bool {
     modified
-        .and_then(|time| SystemTime::now().duration_since(time).ok())
+        .and_then(|time| checked.duration_since(time).ok())
         .is_some_and(|age| age >= SETTLED_AFTER)
 }
 
@@ -140,6 +145,9 @@ struct Base {
     hash: String,
     bytes: Arc<Vec<u8>>,
     stamp: Stamp,
+    /// When `stamp` was read (the moment before its metadata was): whether it may stand for
+    /// `bytes` is [`settled_at`] that time.
+    checked: SystemTime,
 }
 
 /// Who writes the project, as this process's host has it (K6 (b); slices WS-MV5 and WS-MV10).
@@ -181,11 +189,13 @@ impl std::fmt::Debug for Sources {
     }
 }
 
-/// A file's state now: its bytes, hash and stamp, or none when it is not there.
+/// A file's state now: its bytes, hash and stamp, or none when it is not there, and when the
+/// stamp was read.
 struct Now {
     bytes: Option<Vec<u8>>,
     hash: Option<String>,
     stamp: Option<Stamp>,
+    checked: SystemTime,
 }
 
 /// A Tonel file a listing found, with its stamp.
@@ -279,6 +289,7 @@ impl Sources {
             .canonicalize()
             .map_err(|error| format!("cannot use the sources root: {error}"))?;
         let mut bases = BTreeMap::new();
+        let checked = SystemTime::now();
         for file in list_stamped(&root)? {
             let path = path_under(&root, &file.rel);
             let bytes = read_limited(&path).map_err(|reason| format!("{}: {reason}", file.rel))?;
@@ -288,6 +299,7 @@ impl Sources {
                     hash: hex(&sha256(&bytes)),
                     bytes: Arc::new(bytes),
                     stamp: file.stamp,
+                    checked,
                 },
             );
         }
@@ -333,19 +345,32 @@ impl Sources {
     /// The file `rel` as it is now.
     fn now(&self, rel: &str) -> Result<Now, String> {
         let path = path_under(&self.root, rel);
+        let checked = SystemTime::now();
         match fs::symlink_metadata(&path) {
             Ok(meta) => {
                 let bytes = read_limited(&path)?;
+                let stamp = Stamp::of(&meta);
+                // The stamp read again after the bytes (the review of slice WS-W2, n2): one that
+                // moved meanwhile stands for no bytes read, so whatever it renews stays distrusted
+                // (`checked` before every time a file can have) until a look reads it unmoved.
+                let after = fs::symlink_metadata(&path).map(|meta| Stamp::of(&meta));
+                let (stamp, checked) = match after {
+                    Ok(after) if after == stamp => (stamp, checked),
+                    Ok(after) => (after, SystemTime::UNIX_EPOCH),
+                    Err(_) => (stamp, SystemTime::UNIX_EPOCH),
+                };
                 Ok(Now {
                     hash: Some(hex(&sha256(&bytes))),
                     bytes: Some(bytes),
-                    stamp: Some(Stamp::of(&meta)),
+                    stamp: Some(stamp),
+                    checked,
                 })
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Now {
                 bytes: None,
                 hash: None,
                 stamp: None,
+                checked,
             }),
             Err(error) => Err(format!("cannot read: {error}")),
         }
@@ -409,13 +434,14 @@ impl Sources {
         let written = self.write_and_rename(&key, &target, parent, name, bytes);
         let mut state = lock(&self.state);
         state.writing.remove(&key);
-        let stamp = written?;
+        let (stamp, checked) = written?;
         state.bases.insert(
             key,
             Base {
                 hash,
                 bytes: Arc::new(bytes.to_vec()),
                 stamp,
+                checked,
             },
         );
         Ok(bytes.len())
@@ -424,7 +450,8 @@ impl Sources {
     /// The write itself (write_checked): the temporary written and synced, the target compared
     /// again with its base and kept open, the rename, the replaced bytes read again through the
     /// kept handle — put back over the file when they changed meanwhile. Answers the new file's
-    /// stamp, read through the temporary's own handle.
+    /// stamp, read through the temporary's own handle, and when it was read: right after the
+    /// write, so that the base is hashed at every look until a later one renews it (slice WS-W2).
     fn write_and_rename(
         &self,
         key: &str,
@@ -432,7 +459,7 @@ impl Sources {
         parent: &Path,
         name: &std::ffi::OsStr,
         bytes: &[u8],
-    ) -> Result<Stamp, String> {
+    ) -> Result<(Stamp, SystemTime), String> {
         let temporary = temporary_beside(parent, name);
         let mut file = File::options()
             .write(true)
@@ -465,6 +492,7 @@ impl Sources {
         self.conflict(key, before.as_ref().map(|seen| hex(&sha256(seen))).as_ref())
             .map_err(removed)?;
         fs::rename(&temporary, target).map_err(|error| removed(error.to_string()))?;
+        let checked = SystemTime::now();
         let stamp = file
             .metadata()
             .map(|meta| Stamp::of(&meta))
@@ -492,7 +520,7 @@ impl Sources {
                 ));
             }
         }
-        Ok(stamp)
+        Ok((stamp, checked))
     }
 
     /// `sourcesDiverged` (K.8): the files that differ from their bases — every file of the root
@@ -520,8 +548,12 @@ impl Sources {
                 let mut all = Vec::new();
                 for file in &listed {
                     let key = self.key(&state, &file.rel);
+                    // Slice WS-W2: the stamp stands for the base's bytes only when it was read
+                    // long enough after the file's last write (`settled_at`).
                     let same = state.bases.get(&key).is_some_and(|base| {
-                        base.stamp.trusted() && base.stamp == file.stamp && file.stamp.settled()
+                        base.stamp.trusted()
+                            && base.stamp == file.stamp
+                            && settled_at(base.stamp.modified, base.checked)
                     });
                     if !same {
                         all.push(key.clone());
@@ -564,9 +596,11 @@ impl Sources {
             }
             let base = state.bases.get(&key).cloned();
             if base.as_ref().map(|base| &base.hash) == now.hash.as_ref() {
-                // The same bytes under a new stamp: the fast path's stamp is renewed.
+                // The same bytes, under a new stamp or one not yet settled: the fast path's stamp
+                // and the time it was read are renewed (slice WS-W2).
                 if let (Some(base), Some(stamp)) = (state.bases.get_mut(&key), now.stamp) {
                     base.stamp = stamp;
+                    base.checked = now.checked;
                 }
                 continue;
             }
@@ -680,6 +714,7 @@ impl Sources {
         let key = self.key(&lock(&self.state), rel);
         let now = self.now(&key)?;
         let mut state = lock(&self.state);
+        let checked = now.checked;
         match (now.bytes, now.hash, now.stamp) {
             (None, None, _) if hash == ABSENT => {
                 state.bases.remove(&key);
@@ -692,6 +727,7 @@ impl Sources {
                         hash: now_hash,
                         bytes: Arc::new(bytes),
                         stamp,
+                        checked,
                     },
                 );
                 Ok(true)
@@ -723,6 +759,7 @@ fn temporary_beside(parent: &Path, name: &std::ffi::OsStr) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     struct Scratch(PathBuf);
 
@@ -823,9 +860,72 @@ mod tests {
         fs::write(&shape, "two\n").unwrap();
         let files = files_of(&parse(&sources.diverged(None, false).unwrap()));
         assert_eq!(files.len(), 1, "the rewrite is seen");
-        assert!(!settled(Some(SystemTime::now())));
-        assert!(settled(Some(SystemTime::now() - SETTLED_AFTER)));
-        assert!(!settled(None));
+        let now = SystemTime::now();
+        assert!(!settled_at(Some(now), now));
+        assert!(settled_at(Some(now - SETTLED_AFTER), now));
+        assert!(!settled_at(
+            Some(now - SETTLED_AFTER),
+            now - Duration::from_millis(1)
+        ));
+        assert!(!settled_at(Some(now + Duration::from_secs(1)), now));
+        assert!(!settled_at(None, now));
+    }
+
+    /// Slice WS-W2 (WS-MC4's m2): a same-size rewrite within one tick of the base's own write —
+    /// which on Windows shares the base's stamp, no identity telling them apart — is noticed
+    /// however long after it the poll looks, since the base's stamp was read too soon after that
+    /// write to stand for its bytes; once a look has read the file late enough, its stamp does.
+    /// Windows' stamp is made here on every system: the file's time set back to the base's, two
+    /// seconds and more ago, and the base's stamp made equal to the file's.
+    #[test]
+    fn a_same_size_rewrite_within_a_tick_of_the_bases_write_is_noticed_later_too() {
+        let scratch = Scratch::new("tick");
+        let shape = scratch.file("Shapes/Shape.class.st");
+        fs::write(&shape, "one\n").unwrap();
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        write(&sources, &shape, "uno\n").unwrap();
+        // The base's own write ten seconds ago, its stamp read a millisecond after it; then a
+        // rewrite of the same size within the same tick.
+        let written = SystemTime::now() - Duration::from_secs(10);
+        fs::write(&shape, "dos\n").unwrap();
+        let file = File::options().write(true).open(&shape).unwrap();
+        file.set_modified(written).unwrap();
+        drop(file);
+        let stamp = Stamp::of(&fs::metadata(&shape).unwrap());
+        let key = "Shapes/Shape.class.st";
+        {
+            let mut state = lock(&sources.state);
+            let base = state.bases.get_mut(key).unwrap();
+            base.stamp = stamp.clone();
+            base.checked = written + Duration::from_millis(1);
+        }
+        let files = files_of(&parse(&sources.diverged(None, false).unwrap()));
+        assert_eq!(
+            files.len(),
+            1,
+            "the rewrite within the tick is seen ten seconds on"
+        );
+        // Taken in, read now: its stamp stands for its bytes from now on, so a look reads it no
+        // more — a change that keeps the stamp, which no write after this read can, goes unread.
+        let hash = files[0]
+            .get("hash")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
+        assert!(sources.rebase(key, &hash).unwrap());
+        assert!(files_of(&parse(&sources.diverged(None, false).unwrap())).is_empty());
+        {
+            let mut state = lock(&sources.state);
+            let base = state.bases.get_mut(key).unwrap();
+            assert!(settled_at(base.stamp.modified, base.checked));
+            base.bytes = Arc::new(b"tres\n".to_vec());
+            base.hash = hex(&sha256(b"tres\n"));
+            base.stamp = stamp;
+        }
+        assert!(
+            files_of(&parse(&sources.diverged(None, false).unwrap())).is_empty(),
+            "a settled stamp is trusted without a read"
+        );
     }
 
     /// Slice WS-MC4: a file saved again with a UTF-8 byte-order mark differs on disk, and its text
