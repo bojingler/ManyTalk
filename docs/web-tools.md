@@ -2608,7 +2608,12 @@ never overwritten, and the writer's warning says so and how to go on.
 - **A file back at its base** on its own (a hand edit undone; since the review of slice WS-K45, a
   bug since WS-MV5) is listed no more, and each of its targets announced is published once more,
   its disk version the base's, so that the bar goes and a workspace told of the change hears it
-  went.
+  went. Since slice WS-K45b such a record carries `returned: true` (`changes.changed`), and one of a
+  file the poll could not read `unread: true`; the Changes view shows the mark beside the kind.
+  `code.loadFromDisk` answers `returned` for a file back at its base since it differed, `inSync`
+  for one that never differed or whose differences the image caught up with. The Load from disk…
+  dialog says a file that does not read as Tonel cannot be loaded (fix it, or restart from the
+  files) and leaves it out of Load.
 - **The page.** A bar above the browser's status line names the files changed on disk and their
   targets, read again whenever a change of the writer `disk` arrives; **Load from disk…** opens a
   dialog with each target's difference from the image's version to the disk's, a target changed in

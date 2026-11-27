@@ -8572,3 +8572,42 @@ Checks (the Mac, 2026-11-27 18:30; targeted, no timed runs, each started only wh
 `web/embed.py --check`; `tools/tests/test_browser_check.py` (106); the browser legs `--edit` and
 `--disk` on throw-away servers, each stopped by its stop line; `tools/plugin_check.py` (10 of 10,
 its generated files written); `tools/docs_check.py`.
+
+### After the review (2026-11-27 19:52)
+
+The review found the record's shape sound — an old record reads as not returned, the plain copy
+keeps the mark one of its words, and a record of a file on disk never enters the journal — and asked
+for one fix and four nits; all are made.
+
+1. *A file that does not read as Tonel got the wrong words* (older than the slice, but the slice
+   made such records far more frequent): the notice said "changed on disk … adopt_changes takes it
+   in … removed on disk, or too long", the approval dialog "removed from the image, as on disk",
+   and the page "— removed on disk", while the load refuses such a target. The record now carries
+   a mark of its own: `SystemChange`'s field is `mark`, `#returned` or `#unread` (`diskMarks`,
+   `onDisk:…mark:`, `isReturned`, `isUnread`), the sources writer marking the record of a file
+   the poll could not read `#unread`. The notice carries `unread: true` and reads "… changed on
+   disk … — the file does not read as Tonel (or is too large for a poll): fix the file, or restart
+   from the files; nothing of it is taken in …"; `adopt_changes` never asks the user for such a
+   file — it is left out of the dialog and of the load, and named apart (`unread` in the reply,
+   `textOfUnread:`), the call answering at once when nothing else differs; the page's Load from
+   disk… says the same and does not load it. `McpEndpointTest >>
+   testAFileThatDoesNotReadAsTonelIsNoticedSoAndNeverOffered`.
+2. *`inSync` named two cases* (nit): `code.loadFromDisk` now answers `returned` for a file back
+   at its base on its own since it differed (`SourcesWriter >> returnedOf:`, the paths
+   `forgetReturned:` forgot until they differ again) and `inSync` for one that never differed or
+   whose differences the image caught up with; `adopt_changes` marks only `returned`.
+   `ToolSessionTest >> testALoadNamesAFileBackAtItsBaseReturned`.
+3. *The workflow skill* (nit) now uses the notice's own words, "what the image last read or wrote
+   there" — a change an evaluation made and no tool wrote still differs from the file —, and names
+   the `unread` mark.
+4. *The Changes view* (nit) shows the mark: a record's kind reads "…OnDisk, returned on disk" or
+   "…OnDisk, does not read as Tonel" (`kindLabel` in `web/mt-changes.js`; the stream's records
+   carry `returned` or `unread` when they have one, `ToolSession >> describeStreamChange:`). It
+   is shown, not left out: a page that heard of the change on disk should see that it went.
+5. *The 1c mirror test* (nit) is left as it is: the leg itself asserts each step.
+
+Checks of the fixes (2026-11-27 19:52; each started only while no `MEASURING` or `QUIET-WANTED` was held):
+`Web-Tools`, `Web-Server`, `Mcp-Server` and the notifier's and registry's tests under both
+executors (450 each, 0 failed); `cargo test -p mt-boot --test temporaries`; the browser legs
+`--edit` and `--disk`; `web/embed.py --check`; `tools/plugin_check.py` (its generated files
+written); `tools/docs_check.py`.

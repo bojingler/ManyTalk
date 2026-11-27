@@ -1298,7 +1298,9 @@ class is refused (`conflict`, or under the change journal `filesChanged`) before
 file is never overwritten. A file put back as the image last read or wrote it — your edit undone, a
 checkout back — is told by a notice marked `returned` (`returned on disk by a file on disk … back
 to what the image last read or wrote there`; since slice WS-K45b): the change on disk is gone,
-nothing is left to take in, and writes of it go through again. **`adopt_changes`** takes the
+nothing is left to take in, and writes of it go through again; a file that no longer reads as
+Tonel is told by a notice marked `unread` (fix the file, or restart from the files), which
+`adopt_changes` never offers you. **`adopt_changes`** takes the
 files' changes into the image: the image
 asks you in the dialog of section 12, with each change's difference; on **adopt** the methods and
 headers on disk are applied through the package manager, nothing written; on **keep** nothing.
