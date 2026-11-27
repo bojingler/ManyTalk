@@ -40,14 +40,14 @@ The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the ad
 
 The page's views and several writers (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2). changes.watch { view, items } registers what one view of the page shows — the browser's lists and panes are the view 'browser' — as CodeAspects (aspectOf:), replacing what it registered before (watchView:id:): each view is a dependent of its own, my writer and the view (dependentOfView:queue:, CodeDependent tab:view:notifying:'s form), with a queue of its own (a ToolView), which run drains into changes.changed { view, aspect, … } and changes.gap { view, lost, dropped? } (viewOutput:of:); my tab's own changes reach none of its views (the registry re-bases them), and the page applies its own evaluations' from the stream. The editor's base: code.save { absent: true } of a New method pane and code.defineClass { absent: true } of a New class pane are applied expecting the target's absence in PackageManager's turn (applyExpectingAbsent:change:, the replay's check of WS-RJ1) and refused stale { exists: true } once another writer made it (replyExists:text:); code.defineClass { base: { definition, comment, state } } of the class pane over an existing class is refused stale { definition, comment, state } — theirs — when the class's header or comment is no longer what the pane loaded (replyClassStale:class:; the header compared in my process, the deciding parts and the comment again in PackageManager's turn, classBaseOf:class:), and stale { removed: true } when the class was removed since; code.class answers state for it, and code.source answers retired, which the page takes for a method gone with its class; since the slice's review a new version of a class, its removal and its definition under the name stale every method's epoch (SystemChangeNotifier class >> replacesMethods:); a method's stale refusal no longer invites a second save: the page compares. changes.list { limit? } answers the ring's latest records newest first and changes.versions { seq } a record's two sources (the Changes view); changes.marks answers what the MCP workspaces' registrations name (SystemChangeNotifier aspectsWithOwnersBeginning:), the browser's marks. activity.subscribe subscribes my activity queue with the listener actor (HttpServer >> subscribeActivity:), whose records of sessions and workspaces opened and closed and of evaluations started, ended and cancelled (noteActivity:, from forward:op:args:id: and deliver:) run pushes as activity events; activity.unsubscribe and the end of the session withdraw it. The end of the session releases every view's registrations with mine.
 
-Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); classes first, then the methods saved, then those removed, then the classes removed; a package's record and a file past the poll's limit are not taken in (refused: restart from the files). session.attached carries readOnly.
+Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); classes first, then the methods saved, then those removed, then the classes removed; a package's record and a file past the poll's limit are not taken in (refused: restart from the files). session.attached carries readOnly. Since slice WS-MV10 (K.7's take-over) a connected tab's pump also reads the writer's floor after each poll and pushes session.floor { readOnly, before } when it changed (pushFloorIfChanged): readOnly null once this process took writing over from a writer that ended, else the process that writes now.
 
 The standing grants (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a Claude Code session carries a third choice — replace, and don't ask again for this session —, which approvals.answer takes as #grant; approvals.list and approvals.subscribe answer the grants in force beside the approvals (standingGrants, describeGrant:), the approval events add granted and grantEnded, and approvals.revoke { grant } hands the listener the user's Revoke with my session's id (revokeGrant:id:, HttpServer >> revokeGrant:presenting:), taken from a live tab alone."
 
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord' ],
 	#category : 'Web-Tools'
 }
 
@@ -724,7 +724,7 @@ ToolSession >> announce: resumed [
 		at: 'evaluator' put: self evaluatorName;
 		at: 'graceMillis' put: graceMillis;
 		at: 'role' put: self role asString;
-		at: 'readOnly' put: self readOnlyWord;
+		at: 'readOnly' put: (floorWord := self readOnlyWord);
 		yourself)
 ]
 
@@ -5272,7 +5272,24 @@ ToolSession >> pollDiskIfDue [
 	now := SystemClock monotonicMillis.
 	(diskPolled notNil and: [ now - diskPolled < SourcesWriter pollIntervalMillis ]) ifTrue: [ ^ self ].
 	diskPolled := now.
-	[ sourcesWriter send: #pollIfDue ] on: Error do: [ :error | error return: nil ]
+	[ sourcesWriter send: #pollIfDue ] on: Error do: [ :error | error return: nil ].
+	self pushFloorIfChanged
+]
+
+{ #category : #'disk changes' }
+ToolSession >> pushFloorIfChanged [
+	"K.7's take-over as a tab learns it (ADR-035 K.7; slice WS-MV10), after each of its pump's polls: the sources writer's floor — read after the poll it was just sent, so as the poll left it —, and when it differs from what this tab was told last (session.attached, or the last push), the push session.floor { readOnly, before }: readOnly null when this process writes now — the writer before ended and this process took writing over, so the page's banner of read-only goes and its saves are written —, else the process that writes now; before what the tab was told. Answers whether it pushed."
+	| word |
+	(sourcesWriter isNil or: [ connection isNil ]) ifTrue: [ ^ false ].
+	word := self readOnlyWord.
+	(word isNil or: [ word isKindOf: String ]) ifFalse: [ ^ false ].
+	word = floorWord ifTrue: [ ^ false ].
+	self pushEvent: 'session.floor' data: (Dictionary new
+		at: 'readOnly' put: word;
+		at: 'before' put: floorWord;
+		yourself).
+	floorWord := word.
+	^ true
 ]
 
 { #category : #'operations - disk' }

@@ -2923,6 +2923,61 @@ McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsers
 			self removeFixtureSelector: #mcpDisk ]
 ]
 
+{ #category : #tests }
+McpEndpointTest >> testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds [
+	"ADR-035 K.7 (slice WS-MV10): an endpoint whose process serves the project read-only refuses a save readOnly and names the writer in image_info; when the host says this process took writing over but its change journal waits for the image (takingOver), a save is still refused; once it records, the next reply says once that this process writes now — the writer before, the file it changed that this image has not taken in, adopt_changes —, image_info answers the new role, a save of that file's class is refused conflict and the file left as it is, and once the file is the image's again the save is written."
+	| files path |
+	files := RecordingFiles new.
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	self removeFixtureSelector: #mcpTakeOver.
+	[ | writer w base refused info reply floor theirs written |
+	McpEndpointFixture addSelector: #mcpTakeOver withMethod: (Compiler compile: 'mcpTakeOver
+	^ #image' in: McpEndpointFixture classified: #checks).
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	files takeBases.
+	files readOnly: 'process 7 (manytalk mcp, over stdio)'.
+	writer := SourcesWriter on: '/sources' files: files.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	w := self open: 'takeover'.
+	base := self baseOf: #mcpTakeOver in: w.
+	refused := self save: 'mcpTakeOver ^ #mine' in: w base: base.
+	self assert: 'readOnly' equals: (self tagOf: refused).
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (info at: 'readOnly' ifAbsent: [ nil ]).
+	"The writer ended and this process took writing over; its change journal waits for the image: still refused."
+	files takeOver: true.
+	refused := self save: 'mcpTakeOver ^ #mine' in: w base: base.
+	self assert: 'readOnly' equals: (self tagOf: refused).
+	"What the writer before wrote, which this image never took in; then the journal records."
+	theirs := self replace: '^ #image' with: '^ #theirs' in: (files textAt: path).
+	files at: path put: theirs.
+	files journalStarted.
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	floor := (self structured: reply) at: 'floor' ifAbsent: [ self fail: 'no floor in the reply' ].
+	self assert: true equals: (floor at: 'writes').
+	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (floor at: 'before').
+	self assert: #('Mcp-Server/McpEndpointFixture.class.st') equals: (floor at: 'diverged') asArray.
+	self assert: ((self text: reply) includesSubstring: 'This process writes the project now').
+	self assert: ((self text: reply) includesSubstring: 'adopt_changes').
+	self deny: ((self structured: (self call: 'list_packages' arguments: Dictionary new)) includesKey: 'floor').
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: nil equals: (info at: 'readOnly' ifAbsent: [ nil ]).
+	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (info at: 'tookOverFrom' ifAbsent: [ nil ]).
+	refused := self save: 'mcpTakeOver ^ #mine' in: w base: base.
+	self assert: 'conflict' equals: (self tagOf: refused).
+	self assert: theirs equals: (files textAt: path).
+	self assert: #image equals: McpEndpointFixture new mcpTakeOver.
+	"The file is the image's again: the save is written."
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	written := self save: 'mcpTakeOver ^ #mine' in: w base: base.
+	self assert: false equals: (written at: 'isError').
+	self assert: ((files textAt: path) includesSubstring: '^ #mine').
+	self assert: #mine equals: McpEndpointFixture new mcpTakeOver ]
+		ensure: [ self removeFixtureSelector: #mcpTakeOver ]
+]
+
 { #category : #'support - writers' }
 McpEndpointTest >> open: aName client: aClientOrNil [
 	"Open a workspace named aName for the Claude Code session aClientOrNil (open_workspace's client; slice WS-MV7); its handle."

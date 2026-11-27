@@ -397,6 +397,9 @@ pub(crate) static CHILD_STOP: AtomicBool = AtomicBool::new(false);
 pub(crate) struct ChildControl {
     /// Set by `{"stop":…}`.
     pub stop: Arc<AtomicBool>,
+    /// The parent's word on the floor, `{"floor":…}` (ADR-035 K.7; slice WS-MV10): the writer
+    /// ended and this child writes now, or another process writes, named so.
+    pub floor: crate::takeover::FloorFeed,
 }
 
 /// A child's link to its parent: its framed standard output, the start line, its controls.
@@ -425,10 +428,10 @@ pub(crate) fn child_start(feeder: Option<Feeder>) -> Result<ChildLink, String> {
     let out = FramedOut::stdout();
     let control = ChildControl::default();
     let (started, start) = mpsc::channel::<Value>();
-    let stop = Arc::clone(&control.stop);
+    let controls = control.clone();
     let spawned = std::thread::Builder::new()
         .name("supervised-input".to_string())
-        .spawn(move || demultiplex(std::io::stdin(), feeder.as_ref(), &started, &stop));
+        .spawn(move || demultiplex(std::io::stdin(), feeder.as_ref(), &started, &controls));
     if spawned.is_err() {
         return Err("cannot read the parent's pipe".to_string());
     }
@@ -448,8 +451,9 @@ fn demultiplex<R: Read>(
     reader: R,
     feeder: Option<&Feeder>,
     started: &Sender<Value>,
-    stop: &AtomicBool,
+    control: &ChildControl,
 ) {
+    let stop = &control.stop;
     let mut reader = BufReader::new(reader);
     let mut told = false;
     loop {
@@ -479,6 +483,10 @@ fn demultiplex<R: Read>(
                         if let Some(feeder) = feeder {
                             feeder.end();
                         }
+                    } else if let Some(floor) = value.get("floor") {
+                        // ADR-035 K.7 (slice WS-MV10): the parent took writing over, or names a
+                        // new writer; read as fail-safe as the start line.
+                        control.floor.put(read_only_word(floor));
                     }
                 }
                 Some(Frame::Health(_)) | None => {}
@@ -604,13 +612,15 @@ pub(crate) fn mcp_child(
             return ExitCode::from(1);
         }
     };
-    let body = match config(&link.start) {
+    let mut body = match config(&link.start) {
         Ok(body) => body,
         Err(message) => {
             errln!("manytalk mcp: {message}");
             return ExitCode::from(1);
         }
     };
+    // The parent's word on the floor while the body serves (ADR-035 K.7; slice WS-MV10).
+    body.floor = link.control.floor.clone();
     let progress = Arc::new(HostProgress::default());
     report_health(&link.out, &progress, ReadyExtra::default());
     let code = crate::mcp::body(&body, &channel, &progress);
@@ -1443,6 +1453,9 @@ pub(crate) struct McpParent {
     /// What the start line carries beside the restart — WS-MV5's `readOnly`, the parent's word on
     /// whether the child writes.
     pub start: Vec<(String, Value)>,
+    /// A read-only parent's watch on the project's marker (ADR-035 K.7; slice WS-MV10), to take
+    /// writing over when the writer ends.
+    pub floor: Option<crate::takeover::FloorWatch>,
 }
 
 /// How the parent's loop ends.
@@ -1453,7 +1466,7 @@ enum Ending {
 
 /// The parent of `manytalk mcp` (the module documentation): the client's channel over standard
 /// input and output, the child started and restarted. Answers the command's exit code.
-pub(crate) fn mcp(parent: &McpParent) -> ExitCode {
+pub(crate) fn mcp(parent: McpParent) -> ExitCode {
     let limits = Limits::from_env();
     let (events, inbox) = mpsc::channel::<Event>();
     // The client's output: a writer thread, as the unsupervised command's.
@@ -1482,6 +1495,8 @@ pub(crate) fn mcp(parent: &McpParent) -> ExitCode {
         ever_ready: false,
         watch: Watch::new(limits, Instant::now()),
         restarting: None,
+        floor: parent.floor,
+        taken: None,
     };
     let mut running = match state.spawn(None) {
         Ok(running) => running,
@@ -1542,6 +1557,22 @@ struct Parent {
     watch: Watch,
     /// What the last restart was for, until its child is ready.
     restarting: Option<String>,
+    /// While the parent serves the project read-only, its watch on the marker (ADR-035 K.7; slice
+    /// WS-MV10).
+    floor: Option<crate::takeover::FloorWatch>,
+    /// The marker this parent took over when the writer ended, held across every restart as a
+    /// writer's start holds it, and released when the parent ends.
+    taken: Option<crate::mcp::ProjectLock>,
+}
+
+impl Drop for Parent {
+    /// The marker a take-over took is released with the parent, after its child ended — as the
+    /// front releases the one it took at the start.
+    fn drop(&mut self) {
+        if let Some(lock) = self.taken.take() {
+            lock.release();
+        }
+    }
 }
 
 /// How long the parent waits for its child's stop after the client went away: the child's own
@@ -1560,6 +1591,38 @@ fn fresh_secret() -> Result<String, String> {
 }
 
 impl Parent {
+    /// While the project is served read-only: the marker tried, at most every
+    /// [`crate::takeover::POLL`] (ADR-035 K.7; slice WS-MV10). Taken — the writer ended —, this
+    /// parent writes: it says so in `mcp.writer`, removes what a writer's start removes, holds the
+    /// marker, starts every later child writing and tells this one (`{"floor": …}`), whose body
+    /// opens the journal before its floor. Held under new words — another reader won, or a new
+    /// start —, the floor names the new writer, in the start line and to the child.
+    fn poll_floor(&mut self, running: &Running, now: Instant) {
+        let Some(watch) = self.floor.as_mut() else {
+            return;
+        };
+        let read_only = match watch.poll(now) {
+            None => return,
+            Some(crate::takeover::FloorChange::Took(lock)) => {
+                watch.took(&lock);
+                self.taken = Some(lock);
+                self.floor = None;
+                None
+            }
+            Some(crate::takeover::FloorChange::Writer(words)) => {
+                errln!(
+                    "manytalk {}: {words} writes this project now; this process still serves it read-only",
+                    self.role.name()
+                );
+                Some(words)
+            }
+        };
+        self.start
+            .retain(|(key, _)| key != "writes" && key != "readOnly");
+        self.start.extend(floor_fields(read_only.as_deref()));
+        running.control(&crate::takeover::floor_line(read_only.as_deref()));
+    }
+
     /// Starts the next child, after `restarted` (why) for a restart.
     fn spawn(&mut self, restarted: Option<&str>) -> Result<Running, String> {
         self.generation += 1;
@@ -1727,6 +1790,7 @@ impl Parent {
                 }
                 continue;
             }
+            self.poll_floor(running, now);
             self.tracker.hold(self.watch.serving(), now);
             let hung = match self.watch.verdict(now) {
                 Some(why) => Some(why),
@@ -1954,6 +2018,7 @@ pub(crate) fn serve_http(
     build: Option<std::path::PathBuf>,
     token: Option<String>,
     rule: mt_net::AdmissionRule,
+    floor: Option<crate::takeover::FloorWatch>,
     mut announce: impl FnMut() -> Result<Announced, String>,
 ) -> Result<ExitCode, String> {
     let limits = Limits::from_env();
@@ -1980,6 +2045,8 @@ pub(crate) fn serve_http(
         ever_ready: false,
         watch: Watch::new(limits, Instant::now()),
         restarting: None,
+        floor,
+        taken: None,
     };
     let mut running = parent.spawn(None)?;
     {
@@ -2175,6 +2242,8 @@ pub(crate) fn serve_http(
             if let Some(code) = parent.restart_http(&mut running, &what, &proxy)? {
                 break Ok(code);
             }
+        } else if !stop_sent {
+            parent.poll_floor(&running, now);
         }
     };
     proxy.update(|state| {

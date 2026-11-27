@@ -1716,8 +1716,53 @@ fn a_file_changed_on_disk_is_noticed_refuses_writes_and_is_adopted_only_on_the_u
 /// (`diverged`), and its image is a file of its own. The writer killed, the operating system
 /// releases its lock: the marker is free, and the next start writes, taking it over naming the
 /// gone pid; the read-only process goes on reading only.
+/// How long a take-over may take (ADR-035 K.7; slice WS-MV10): the reader's try of the marker
+/// every two seconds, then its image's look at the floor — every two seconds, and before a call —,
+/// in a debug build under a test run's load.
+const TAKE_OVER: Duration = Duration::from_secs(60);
+
+impl Mcp {
+    /// `image_info` asked, ids from `id` on, until its reply holds every one of `needles` within
+    /// [`TAKE_OVER`]: that reply and the next free id.
+    fn info_until(&mut self, mut id: u32, needles: &[&str]) -> (String, u32) {
+        let deadline = Instant::now() + TAKE_OVER;
+        loop {
+            let info = self.ask(id, &modern_call(id, "image_info", "{}"));
+            id += 1;
+            if needles.iter().all(|needle| info.contains(needle)) {
+                return (info, id);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "image_info never held {needles:?}: {info}\nstandard error:\n{}",
+                self.stderr.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+}
+
+/// A `save_method` of `source` on `class`'s instance side in the workspace `handle`, a new
+/// method (`base` absent).
+fn save_on(id: u32, handle: &str, class: &str, source: &str, category: &str) -> String {
+    modern_call(
+        id,
+        "save_method",
+        &format!(
+            r#"{{"workspace":"{handle}","class":"{class}","side":"instance","source":"{source}","category":"{category}","base":"absent"}}"#
+        ),
+    )
+}
+
+/// ADR-035 K.7, K6 (b) (slice WS-MV5; since slice WS-MV10 the take-over): a second `manytalk mcp
+/// --project` serves the project read-only — `readOnly` in `image_info` and in a save's refusal,
+/// an evaluation running, the writer's write seen as `diverged` —; the writer killed, the reader
+/// takes writing over — its reply says so once, naming the file the writer before changed, which
+/// it refuses to write over until taken in; its other writes are written and its new journal
+/// records them, the killed writer's session kept as the previous one, not recovered —; a third
+/// start reads only, naming the new writer; the reader's own image goes with its stop.
 #[test]
-fn two_processes_one_writes_one_reads_and_a_killed_writer_frees_the_lock() {
+fn a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads() {
     let Some(project) = shapes("two") else {
         return;
     };
@@ -1749,16 +1794,7 @@ fn two_processes_one_writes_one_reads_and_a_killed_writer_frees_the_lock() {
         "the read-only process loads an image of its own"
     );
     let r = handle_of(&reader.ask(2, &modern_call(2, "open_workspace", "{}")));
-    let save = |id: u32, handle: &str, source: &str| {
-        modern_call(
-            id,
-            "save_method",
-            &format!(
-                r#"{{"workspace":"{handle}","class":"Integer","side":"instance","source":"{source}","category":"*Shapes","base":"absent"}}"#
-            ),
-        )
-    };
-    let refused = reader.ask(3, &save(3, &r, "mcpReadOnly ^ 1"));
+    let refused = reader.ask(3, &save_on(3, &r, "Integer", "mcpReadOnly ^ 1", "*Shapes"));
     assert!(refused.contains("\"tag\":\"readOnly\""), "{refused}");
     assert!(
         refused.contains(&format!("process {}", writer.pid())),
@@ -1774,30 +1810,177 @@ fn two_processes_one_writes_one_reads_and_a_killed_writer_frees_the_lock() {
     );
     assert!(evaluated.contains("\"printString\":\"7\""), "{evaluated}");
     // The writer writes; the reader sees its write as a file changed on disk.
-    let saved = writer.ask(2, &save(2, &w, "mcpWritten ^ 2"));
+    let saved = writer.ask(2, &save_on(2, &w, "Integer", "mcpWritten ^ 2", "*Shapes"));
     assert!(saved.contains("\"isError\":false"), "{saved}");
     let seen = reader.ask(5, &modern_call(5, "image_info", "{}"));
     assert!(seen.contains("Shapes/Integer.extension.st"), "{seen}");
-    // The writer killed: the lock is the system's, freed with the process; the next start writes.
+    // The writer killed: the system frees its lock, and the reader takes writing over.
     let gone = writer.pid();
     writer.child.kill().unwrap();
     writer.child.wait().unwrap();
+    let (info, mut id) = reader.info_until(6, &["\"readOnly\":null"]);
+    assert!(
+        info.contains(&format!("\"tookOverFrom\":\"process {gone}")),
+        "{info}"
+    );
+    // The first reply after the take-over says so: the writer before's file, not taken in.
+    assert!(
+        info.contains("This process writes the project now"),
+        "{info}"
+    );
+    assert!(
+        info.contains("\"diverged\":[\"Shapes/Integer.extension.st\"]"),
+        "{info}"
+    );
+    assert!(info.contains("adopt_changes"), "{info}");
+    let errors = reader.stderr_until("took writing the project over");
+    assert!(errors.contains(&format!("process {gone}")), "{errors}");
+    assert!(errors.contains("not recovered"), "{errors}");
+    // A write over the file the writer before changed is refused, the file left as it wrote it.
+    let extension = project.join("src/Shapes/Integer.extension.st");
+    let theirs = std::fs::read_to_string(&extension).unwrap();
+    assert!(theirs.contains("mcpWritten"), "{theirs}");
+    let guarded = reader.ask(id, &save_on(id, &r, "Integer", "mcpMine ^ 3", "*Shapes"));
+    id += 1;
+    assert!(guarded.contains("\"isError\":true"), "{guarded}");
+    assert_eq!(std::fs::read_to_string(&extension).unwrap(), theirs);
+    // Its other writes are written, and its journal records them.
+    let written = reader.ask(id, &save_on(id, &r, "Square", "mcpTaken ^ 4", "accessing"));
+    id += 1;
+    assert!(written.contains("\"isError\":false"), "{written}");
+    assert!(
+        std::fs::read_to_string(project.join("src/Shapes/Square.class.st"))
+            .unwrap()
+            .contains("mcpTaken"),
+        "the reader writes the project now"
+    );
+    let info = reader.ask(id, &modern_call(id, "image_info", "{}"));
+    assert!(info.contains("\"recording\":true"), "{info}");
+    let journal = std::fs::read_to_string(project.join("build/journal/journal.jsonl")).unwrap();
+    assert!(journal.contains("mcpTaken"), "{journal}");
+    assert!(journal.contains("\"kind\":\"unitClosed\""), "{journal}");
+    let before =
+        std::fs::read_to_string(project.join("build/journal/previous/1/journal.jsonl")).unwrap();
+    assert!(before.contains("mcpWritten"), "{before}");
+    // A third start reads only, naming the new writer.
     let mut third = Mcp::start(&args);
     let info = third.ask(1, &modern_call(1, "image_info", "{}"));
-    assert!(info.contains("\"readOnly\":null"), "{info}");
-    let errors = third.stderr_until("took over");
-    assert!(errors.contains(&format!("process {gone}")), "{errors}");
+    assert!(
+        info.contains(&format!("\"readOnly\":\"process {}", reader.pid())),
+        "{info}"
+    );
     let t = handle_of(&third.ask(2, &modern_call(2, "open_workspace", "{}")));
-    let written = third.ask(3, &save(3, &t, "mcpThird ^ 3"));
-    assert!(written.contains("\"isError\":false"), "{written}");
-    // The reader still reads only.
-    let still = reader.ask(6, &save(6, &r, "mcpReadOnly ^ 1"));
+    let still = third.ask(3, &save_on(3, &t, "Square", "mcpThird ^ 5", "accessing"));
     assert!(still.contains("\"tag\":\"readOnly\""), "{still}");
+    assert!(
+        still.contains(&format!("process {}", reader.pid())),
+        "{still}"
+    );
+    third.close();
+    let (status, _, errors) = third.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
     reader.close();
     let (status, _, errors) = reader.exit_within(Duration::from_secs(30));
     assert!(status.success(), "{errors}");
     assert!(!own.exists(), "the read-only image goes with its stop");
-    third.close();
-    let (status, _, errors) = third.exit_within(Duration::from_secs(30));
+}
+
+/// ADR-035 K.7 (slice WS-MV10): the writer stops cleanly with two readers on the project; they
+/// race for the marker and exactly one takes writing over — it writes, its journal begins a new
+/// session after the writer's, which ended with its stop —, the other stays read-only, naming the
+/// winner in `image_info` and in a save's refusal.
+#[test]
+fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
+    let Some(project) = shapes("race") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let args = [
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ];
+    let mut writer = Mcp::start(&args);
+    let w = handle_of(&writer.ask(1, &modern_call(1, "open_workspace", "{}")));
+    let saved = writer.ask(2, &save_on(2, &w, "Square", "mcpBefore ^ 1", "accessing"));
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    let mut readers = [Mcp::start(&args), Mcp::start(&args)];
+    for reader in &mut readers {
+        let info = reader.ask(1, &modern_call(1, "image_info", "{}"));
+        assert!(
+            info.contains(&format!("\"readOnly\":\"process {}", writer.pid())),
+            "{info}"
+        );
+    }
+    let gone = writer.pid();
+    writer.close();
+    let (status, _, errors) = writer.exit_within(Duration::from_secs(30));
     assert!(status.success(), "{errors}");
+    // Asked in turn until one of them writes.
+    let deadline = Instant::now() + TAKE_OVER;
+    let mut id = 2;
+    let winner = 'race: loop {
+        for (n, reader) in readers.iter_mut().enumerate() {
+            let info = reader.ask(id, &modern_call(id, "image_info", "{}"));
+            if info.contains("\"readOnly\":null") {
+                assert!(
+                    info.contains(&format!("\"tookOverFrom\":\"process {gone}")),
+                    "{info}"
+                );
+                break 'race n;
+            }
+        }
+        id += 1;
+        assert!(
+            Instant::now() < deadline,
+            "neither reader took writing over"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    id += 1;
+    let [first, second] = &mut readers;
+    let (winner, loser) = if winner == 0 {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let named = format!("\"readOnly\":\"process {}", winner.pid());
+    let (_, next) = loser.info_until(id, &[&named, "over stdio"]);
+    let l = handle_of(&loser.ask(next, &modern_call(next, "open_workspace", "{}")));
+    let refused = loser.ask(
+        next + 1,
+        &save_on(next + 1, &l, "Square", "mcpLost ^ 2", "accessing"),
+    );
+    assert!(refused.contains("\"tag\":\"readOnly\""), "{refused}");
+    assert!(
+        refused.contains(&format!("process {}", winner.pid())),
+        "{refused}"
+    );
+    let v = handle_of(&winner.ask(next, &modern_call(next, "open_workspace", "{}")));
+    let written = winner.ask(
+        next + 1,
+        &save_on(next + 1, &v, "Square", "mcpWon ^ 3", "accessing"),
+    );
+    assert!(written.contains("\"isError\":false"), "{written}");
+    let square = std::fs::read_to_string(project.join("src/Shapes/Square.class.st")).unwrap();
+    assert!(
+        square.contains("mcpWon") && !square.contains("mcpLost"),
+        "{square}"
+    );
+    let journal = std::fs::read_to_string(project.join("build/journal/journal.jsonl")).unwrap();
+    assert!(journal.contains("mcpWon"), "{journal}");
+    let before =
+        std::fs::read_to_string(project.join("build/journal/previous/1/journal.jsonl")).unwrap();
+    assert!(
+        before.contains("mcpBefore") && before.contains("\"kind\":\"stop\""),
+        "{before}"
+    );
+    winner.stderr_until("took writing the project over");
+    for reader in readers {
+        let mut reader = reader;
+        reader.close();
+        let (status, _, errors) = reader.exit_within(Duration::from_secs(30));
+        assert!(status.success(), "{errors}");
+    }
 }

@@ -7,6 +7,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **A read-only process takes writing over when the writer ends** (ADR-035 K.7, K6 (b); the
+  administrator's decision D140; slice WS-MV10), the known limit 0.6.0 stated. A second `manytalk
+  mcp --project` or `serve --project`, which serves the project read-only while another process
+  holds the project's lock, tries the lock every two seconds — under a supervisor its parent does,
+  which holds it across restarts — and, once the writer ended, stopped or killed, takes it over:
+  it says what it is in `build/mcp.writer`, removes what a writer's start removes, opens the
+  project's change journal (a session the killed writer left without its stop is kept as the
+  previous one, not recovered under the running image), and only then writes. Its next MCP reply
+  says so once (`floor`: the writer before, whether the journal records, the writer the changes are
+  written as, the files the writer before changed that the image never took in), `image_info`
+  answers `readOnly` null and `tookOverFrom`, and each browser tab is pushed `session.floor`, its
+  read-only banner replaced by the notice and its Load from disk… bar read again. A file the writer
+  before changed stays refused by the compare until it is taken in (`adopt_changes` on the user's
+  yes, Load from disk…) or the server restarts from the files. Of two read-only processes the
+  system's lock lets one win; the other goes on reading and names it, as a later start does.
+
 ## [0.6.0] - 2026-11-26
 
 ManyTalk 0.6 (ADR-033's stage C, the engine plan's step RZB): the frozen code region — the image's

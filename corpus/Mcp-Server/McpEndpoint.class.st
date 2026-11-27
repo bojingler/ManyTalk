@@ -26,7 +26,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked' ],
 	#category : 'Mcp-Server'
 }
 
@@ -135,6 +135,12 @@ McpEndpoint class >> instructionsLimit [
 McpEndpoint class >> pollMillis [
 	"How long serve: parks when a slice found nothing to do."
 	^ 20
+]
+
+{ #category : #configuring }
+McpEndpoint class >> floorCheckMillis [
+	"How often my slices look at the host's floor while this process serves the project read-only (ADR-035 K.7; slice WS-MV10): K.8's poll period, as the host's try of the project's lock."
+	^ 2000
 ]
 
 { #category : #constants }
@@ -375,6 +381,8 @@ McpEndpoint >> start [
 	capture := McpReplyCapture new.
 	session := ToolSession on: capture.
 	session sourcesWriter: sourcesWriter; listener: listener.
+	"Slice WS-MV10 (ADR-035 K.7): the floor I start on, the sources writer's word — nil when this process writes —, watched while it names a writer (checkFloor)."
+	floorWords := session readOnlyWord.
 	listener isNil ifFalse: [
 		self adoptBrowserCancels.
 		self adoptBrowserApprovals ].
@@ -435,6 +443,7 @@ McpEndpoint >> serveSlice [
 	| var busy |
 	self drainTranscript.
 	self drainChanges.
+	self checkFloorIfDue.
 	self serveBrowserCancels.
 	busy := false.
 	self serveBrowserAnswers ifTrue: [ busy := true ].
@@ -854,6 +863,7 @@ McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion sc
 	problem := McpTools problemOf: arguments for: row.
 	problem isNil ifFalse: [ ^ self fail: call tag: 'badRequest' text: problem ].
 	self pollDisk.
+	self checkFloor.
 	(self refusesForFiles: call) ifTrue: [ ^ self ].
 	(self gate: call) ifTrue: [ ^ self ].
 	self runHandlerOf: call
@@ -904,6 +914,7 @@ Since slice WS-MV3 (ADR-035 K.4 item 1, the administrator's decision D140): a su
 	tail nextPutAll: aString.
 	self reportNotWrittenInto: structured text: tail.
 	self reportJournalOf: aCall into: structured text: tail.
+	self reportFloorInto: structured text: tail.
 	head := StringBuilder new.
 	delivered := (aCall workspace isNil or: [ aCall task notNil ])
 		ifTrue: [ nil ]
@@ -1328,10 +1339,11 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'applicationPackages' put: (application isNil ifTrue: [ nil ] ifFalse: [ (application collect: [ :each | each asString ]) asArray ]);
 		at: 'writeGrant' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [ host at: 'sourcesRoot' ifAbsent: [ 'granted' ] ]);
 		at: 'writeGrantHolder' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [
-			(host at: 'readOnly' ifAbsent: [ nil ])
+			floorWords
 				ifNil: [ profile == #read ifTrue: [ 'the browser tabs alone: this endpoint''s read-only profile changes no code' ] ifFalse: [ 'this endpoint and the browser tabs' ] ]
 				ifNotNil: [ :writer | 'nobody in this process: it serves the project read-only, and ', writer, ' writes it' ] ]);
-		at: 'readOnly' put: (host at: 'readOnly' ifAbsent: [ nil ]);
+		at: 'readOnly' put: floorWords;
+		at: 'tookOverFrom' put: (floorWords isNil ifTrue: [ floorBefore ] ifFalse: [ nil ]);
 		at: 'diverged' put: self divergedInformation;
 		at: 'watch' put: watchOn;
 		at: 'approval' put: approvalMode asString;
@@ -2590,6 +2602,97 @@ The change journal is closed ('; nextPutAll: (status at: 6) asString; nextPutAll
 		aBuilder nextPutAll: '
 '; nextPutAll: journalNote.
 		journalNote := nil ]
+]
+
+{ #category : #floor }
+McpEndpoint >> checkFloorIfDue [
+	"checkFloor from my slices, at most every floorCheckMillis (slice WS-MV10), so that a take-over completes while no call comes — a browser tab's writes wait for it as Claude's do."
+	| now |
+	floorWords isNil ifTrue: [ ^ self ].
+	now := SystemClock monotonicMillis.
+	(floorChecked notNil and: [ now - floorChecked < self class floorCheckMillis ]) ifTrue: [ ^ self ].
+	floorChecked := now.
+	self checkFloor
+]
+
+{ #category : #floor }
+McpEndpoint >> checkFloor [
+	"K.7's take-over as I see it (ADR-035 K.7, K6 (b); slice WS-MV10), before every call and from my slices, while this process serves the project read-only: the host's floor (SourcesWriter >> hostFloor). When the writer ended and this process took writing over, the host opened the project's change journal first and says takingOver until I start it: I start it (startJournal: the recorder installed, the start unit closed over the files as they are), the host then says this process writes, the sources writer reads its floor again (refloor) — from then on the code-changing tools and the tabs write —, and the next reply says so (reportFloorInto:text:), as image_info does. When another process took writing over, the floor names it. Nothing once I write: a writer never becomes a reader."
+	| now words |
+	(sourcesWriter isNil or: [ floorWords isNil ]) ifTrue: [ ^ self ].
+	now := self askWriter: #hostFloor.
+	(now isKindOf: Array) ifFalse: [ ^ self ].
+	words := now at: 1.
+	(words isNil and: [ now at: 2 ]) ifTrue: [
+		journal isNil ifTrue: [ self startJournal ].
+		now := self askWriter: #hostFloor.
+		((now isKindOf: Array) and: [ (now at: 1) isNil and: [ (now at: 2) not ] ]) ifFalse: [ ^ self ] ].
+	(words isNil or: [ words isKindOf: String ]) ifFalse: [ ^ self ].
+	words = floorWords ifTrue: [ ^ self ].
+	self askWriter: #refloor.
+	floorBefore := floorWords.
+	floorWords := words.
+	floorNote := words isNil
+		ifTrue: [ self tookOverNote ]
+		ifFalse: [ Dictionary new
+			at: 'writes' put: false;
+			at: 'readOnly' put: words;
+			at: 'before' put: floorBefore;
+			at: 'text' put: 'The project''s writer changed (ADR-035 K.7): ', words, ' writes it now, and this process still serves it read-only: every write is refused.';
+			yourself ]
+]
+
+{ #category : #floor }
+McpEndpoint >> tookOverNote [
+	"What the reply after the take-over says (slice WS-MV10): this process writes the project now, the writer before that ended, whether the change journal records, the writer this endpoint's changes are written as (D144, D146), and the files the writer before changed that this image has not taken in — each refused until it is taken in with adopt_changes, after the user's approval, or the server restarts from the files."
+	| diverged text |
+	diverged := self divergedInformation.
+	text := StringBuilder new.
+	text
+		nextPutAll: 'This process writes the project now (ADR-035 K.7): ';
+		nextPutAll: floorBefore;
+		nextPutAll: ' ended, and this process took writing over'.
+	journal notNil ifTrue: [ text nextPutAll: '; its change journal records from here on' ].
+	text
+		nextPutAll: '. Your changes are written as ';
+		nextPutAll: (writerName isNil
+			ifTrue: [ 'the Claude Code session that opened the workspace' ]
+			ifFalse: [ 'Claude Code ', writerName ]);
+		nextPutAll: '.'.
+	diverged isEmpty
+		ifTrue: [ text nextPutAll: ' The files are as this image has them.' ]
+		ifFalse: [
+			text
+				nextPutAll: ' ';
+				nextPutAll: diverged size printString;
+				nextPutAll: (diverged size = 1 ifTrue: [ ' file the writer before changed differs' ] ifFalse: [ ' files the writer before changed differ' ]);
+				nextPutAll: ' from this image: ';
+				nextPutAll: ((diverged collect: [ :each | each at: 'path' ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]);
+				nextPutAll: '. Their writes are refused until they are taken in: call adopt_changes (it asks the user), or restart the server to start from the files.' ].
+	^ Dictionary new
+		at: 'writes' put: true;
+		at: 'before' put: floorBefore;
+		at: 'recording' put: journal notNil;
+		at: 'writer' put: writerName;
+		at: 'diverged' put: (diverged collect: [ :each | each at: 'path' ]) asArray;
+		at: 'text' put: text contents;
+		yourself
+]
+
+{ #category : #floor }
+McpEndpoint >> reportFloorInto: aDictionary text: aBuilder [
+	"The floor's change, in the first reply after it (slice WS-MV10), as the recovery's report is: structured floor and its sentence."
+	floorNote isNil ifTrue: [ ^ self ].
+	aDictionary at: 'floor' put: floorNote.
+	aBuilder nextPutAll: '
+'; nextPutAll: (floorNote at: 'text').
+	floorNote := nil
+]
+
+{ #category : #floor }
+McpEndpoint >> askWriter: aSelector [
+	"The sources writer's answer to aSelector, a request without arguments; nil when it fails."
+	^ [ session askSourcesWriter: aSelector with: #() ] on: Error do: [ :error | error return: nil ]
 ]
 
 { #category : #journal }

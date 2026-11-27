@@ -1,10 +1,10 @@
 "A stand-in for SystemFile in the SourcesWriter tests (slice WS-E8.4): files kept in memory, path -> bytes, answering read: (a ByteArray, or an Error for a missing file) and write:contents: (the bytes of a String or ByteArray, or an Error for a path refused with refuse:), and recording every write in order. No file system, no host primitive: the tests drive the writer's editing exactly as manytalk serve --sources-dir drives it over the granted directory.
 
-Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once a test takes them (takeBases, as the host reads every file at the grant): a write over a file that differs from its base is refused with the host's conflict, diverged: answers the files that differ with both texts as the host's sourcesDiverged does — the hash my own token of the bytes, not a SHA-256 —, rebase:hash: makes a file its base again, and readOnly: names a writing process, which refuses every write. Without bases diverged: and readOnly fail, as the host refuses them where no sources root is granted."
+Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once a test takes them (takeBases, as the host reads every file at the grant): a write over a file that differs from its base is refused with the host's conflict, diverged: answers the files that differ with both texts as the host's sourcesDiverged does — the hash my own token of the bytes, not a SHA-256 —, rebase:hash: makes a file its base again, and readOnly: names a writing process, which refuses every write. Since slice WS-MV10 takeOver: stands in for K.7's take-over — no writer named any more, and while the take-over's change journal waits for the image the answer says takingOver, until journalStarted. Without bases diverged: and readOnly fail, as the host refuses them where no sources root is granted."
 Class {
 	#name : #RecordingFiles,
 	#superclass : #IdentityObject,
-	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions' ],
+	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver' ],
 	#category : 'Web-Tools'
 }
 
@@ -80,6 +80,19 @@ RecordingFiles >> readOnly: aWriterString [
 ]
 
 { #category : #bases }
+RecordingFiles >> takeOver: aBoolean [
+	"Write from now on (ADR-035 K.7's take-over; slice WS-MV10): no writer named; with aBoolean the take-over's change journal waits for the image to start it, which diverged:texts: says (takingOver) until journalStarted."
+	writer := nil.
+	takingOver := aBoolean
+]
+
+{ #category : #bases }
+RecordingFiles >> journalStarted [
+	"The image started the take-over's change journal, as the host learns when the image reads the journal's start record (slice WS-MV10)."
+	takingOver := false
+]
+
+{ #category : #bases }
 RecordingFiles >> readOnly [
 	"The writing process when I serve read-only, else nil; an Error without bases, as the host refuses where no sources root is granted."
 	bases isNil ifTrue: [ ^ self error: 'no sources root is granted' ].
@@ -144,7 +157,7 @@ RecordingFiles >> diverged: somePathsOrNil texts: aBoolean [
 							at: 'base' put: (base ifNotNil: [ :bytes | bytes utf8Decoded ]);
 							at: 'disk' put: (now ifNotNil: [ :bytes | bytes utf8Decoded ]) ] ].
 			files add: file ] ].
-	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'files' put: files asArray; at: 'more' put: 0; yourself)
+	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'takingOver' put: takingOver == true; at: 'files' put: files asArray; at: 'more' put: 0; yourself)
 ]
 
 { #category : #bases }

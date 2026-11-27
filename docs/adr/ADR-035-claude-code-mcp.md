@@ -370,8 +370,15 @@ cancellation rule.
   before any effect), keeps no journal, removes no temporary, and builds and loads an image of its
   own (`build/<name>.readonly-<pid>.mtimage`, removed at its stop). It browses, evaluates and tests,
   and sees the writer's writes as files changed on disk (K.8). When the writer ends — killed or
-  not, the system releases its lock — the next start writes, taking the lock over; a read-only
-  process does not take writing over while it runs (K.7's take-over is not built).
+  not, the system releases its lock — the next start writes, taking the lock over. *Amended as
+  built by WS-MV10 (K.7's take-over):* a read-only process takes writing over while it runs. The
+  process that holds its floor — the supervisor's parent, which holds the lock across restarts, or
+  a browser-only `serve --project` itself — tries the lock every two seconds; once it holds it, it
+  writes `mcp.writer`, removes what a writer's start removes and tells its body, which opens the
+  project's change journal and then the host's floor; the image's tools write once it started the
+  journal, and its next reply, `image_info` and the page say so. Of two read-only processes one
+  wins the lock and the other names it. The take-over writes no file: what the writer changed
+  stays refused by the compare until it is taken in (K.8) or the process restarts from the files.
 - *The channel* (amended as built by WS-MC1b). The host reads standard input in its watcher thread
   and queues each line; the endpoint's carrier (`McpStdio`) takes them one at a time between its
   slices through a read primitive, and writes each outgoing message through a write primitive,
@@ -1785,7 +1792,15 @@ C.3's lock prevents it by refusing the second start. Two ways (question K6):
   to attach to, so the reply says to work in that session or stop it. When the writer ends, the
   read-only process may take writing over, after taking in what the writer wrote through K.8's
   approval (or restarting from the files); it keeps no journal while read-only and opens the
-  project's journal as WS-RJ1's start does when it takes over. About M.
+  project's journal as WS-RJ1's start does when it takes over. About M. *Built by slice WS-MV10
+  (its notes):* the end noticed by the process that holds the floor trying the lock every two
+  seconds, K.8's period — the supervisor's parent's loop, a browser-only server's serving loop —;
+  the take-over all or nothing, the lock first, then `mcp.writer`, the leftovers, the journal and
+  only then the floor, the image's tools refusing `readOnly` until its endpoint started the
+  journal; the writer's files offered, never overwritten: they stay `diverged`, refused by the
+  compare, and the notice names `adopt_changes` and the restart from the files; a journal the
+  writer left without its `stop` is kept as the previous session, not recovered under the running
+  image (the notes' departure 2).
 - (a) **Both write.** Each write compares every file it changes with what its image last read or
   wrote there (a hash) and, where the file changed, the change's own targets chunk by chunk with the
   image's state before the change — equal, it replaces those chunks and keeps the other writer's;
@@ -4973,6 +4988,7 @@ as built, and ADR-021 D.6.
    changed in both for its formatting alone; the choice shows both.
 9. *A read-only process may take files in* (it writes none), never `keep` there. It does not take
    writing over when the writer ends — K.7's take-over is not built —: the next start writes.
+   *Changed by slice WS-MV10:* it takes writing over when the writer ends (its notes).
 10. *`mcp.lock` keeps the pid alone*; what the holder is goes to `mcp.writer` beside it, so that the
     lock's readers, WS-K35's Windows arm and the documents stay as they were.
 11. *A host primitive's failure carries no reason into the image*: the sources writer asks the floor

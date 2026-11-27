@@ -934,7 +934,7 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     let result = if project.is_some() && args.mcp {
         supervised(
             args,
-            project.as_ref().map(|p| p.project.dir.join("build")),
+            project.as_ref(),
             read_only.as_deref(),
             &tokens,
             &mut files,
@@ -946,7 +946,7 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
             read_only.as_deref(),
             &tokens,
             &mut files,
-            None,
+            Serving::Alone(&lock),
         )
     };
     // A start that failed leaves no token file behind; a clean stop removes them too, and so does
@@ -964,6 +964,18 @@ fn release(lock: &Mutex<Option<crate::mcp::ProjectLock>>) {
     let held = lock.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let Some(held) = held {
         held.release();
+    }
+}
+
+/// What a `manytalk serve` that writes a project on `port` says of itself in `mcp.writer` (slice
+/// WS-MV5), for a read-only process to name: with `mcp`, how to attach to its server.
+fn writer_description(mcp: bool, port: u16) -> String {
+    if mcp {
+        format!(
+            "manytalk serve --mcp on port {port}: attach to its server to write (http://127.0.0.1:{port}/mcp; manytalk mcp header --port {port} gives its MCP token)"
+        )
+    } else {
+        format!("manytalk serve on port {port}, the browser tools: write in its page, or stop it")
     }
 }
 
@@ -985,18 +997,7 @@ fn announce(
     // The writer says how to reach it, in `<build>/mcp.writer`, for a second process that serves
     // the project read-only (ADR-035 K6 (b); slice WS-MV5): attach to this server.
     if let Some(build) = writer {
-        crate::mcp::describe_writer(
-            build,
-            &if args.mcp {
-                format!(
-                    "manytalk serve --mcp on port {port}: attach to its server to write (http://127.0.0.1:{port}/mcp; manytalk mcp header --port {port} gives its MCP token)"
-                )
-            } else {
-                format!(
-                    "manytalk serve on port {port}, the browser tools: write in its page, or stop it"
-                )
-            },
-        );
+        crate::mcp::describe_writer(build, &writer_description(args.mcp, port));
     }
     if let Some(path) = &args.token_file {
         files.write(path, "--token-file", url)?;
@@ -1058,11 +1059,12 @@ fn announce(
 /// first child is ready, and a `stop` line or the end of a watched standard input stops the child.
 fn supervised(
     args: &ServeArgs,
-    build: Option<PathBuf>,
+    project: Option<&crate::project::ResolvedProject>,
     read_only: Option<&str>,
     tokens: &Tokens,
     files: &mut TokenFiles,
 ) -> Result<ExitCode, String> {
+    let build = project.map(|p| p.project.dir.join("build"));
     let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, args.port))
         .map_err(|error| {
             format!(
@@ -1096,12 +1098,24 @@ fn supervised(
     ];
     start.extend(crate::supervisor::floor_fields(read_only));
     let writer = build.clone().filter(|_| read_only.is_none());
+    // ADR-035 K.7 (slice WS-MV10): a read-only parent watches the marker, to take writing over
+    // when the writer ends; its child opens the journal as the take-over's.
+    let floor = project.zip(read_only).map(|(project, words)| {
+        crate::takeover::FloorWatch::new(
+            project.project.dir.join("build"),
+            project.project.sources_root(),
+            "serve",
+            words.to_string(),
+            writer_description(true, port),
+        )
+    });
     crate::supervisor::serve_http(
         listener,
         start,
         build,
         tokens.mcp.clone(),
         admission_rule(tokens),
+        floor,
         || {
             Ok(
                 match announce(args, tokens, port, &url, stdin, files, writer.as_deref())? {
@@ -1165,6 +1179,7 @@ fn child(args: &ServeArgs) -> ExitCode {
         out: link.out.clone(),
         progress: Arc::new(crate::mcp::HostProgress::default()),
         restarted: crate::supervisor::restarted_word(start),
+        floor: link.control.floor.clone(),
     };
     // Health from the child's first moment — the journal's recovery, the build and the load
     // included —, as `manytalk mcp`'s child reports it (the review's M3).
@@ -1180,7 +1195,7 @@ fn child(args: &ServeArgs) -> ExitCode {
         read_only.as_deref(),
         &tokens,
         &mut TokenFiles::default(),
-        Some(&context),
+        Serving::Child(&context),
     );
     context.progress.enter(crate::mcp::Phase::Stopped);
     let code = match result {
@@ -1220,6 +1235,19 @@ struct ServeChild {
     progress: Arc<crate::mcp::HostProgress>,
     /// The host's word `restarted`, after a restart.
     restarted: Option<String>,
+    /// The parent's word on the floor (ADR-035 K.7; slice WS-MV10).
+    floor: crate::takeover::FloorFeed,
+}
+
+/// How [`serve_with`] serves: alone — the command's own process, holding the project's lock in
+/// the cell it shares with the command's stop, into which a take-over puts the lock it took
+/// (slice WS-MV10) —, or as a supervised child.
+#[derive(Clone, Copy)]
+enum Serving<'a> {
+    /// The command's own process.
+    Alone(&'a Mutex<Option<crate::mcp::ProjectLock>>),
+    /// A supervised child.
+    Child(&'a ServeChild),
 }
 
 /// The body: builds or finds the image, loads it, runs the setup doit with `tokens`, writes the
@@ -1235,8 +1263,12 @@ fn serve_with(
     read_only: Option<&str>,
     tokens: &Tokens,
     files: &mut TokenFiles,
-    child: Option<&ServeChild>,
+    serving: Serving<'_>,
 ) -> Result<ExitCode, String> {
+    let (child, lock_cell) = match serving {
+        Serving::Alone(cell) => (None, Some(cell)),
+        Serving::Child(child) => (Some(child), None),
+    };
     let progress = child.map(|child| Arc::clone(&child.progress));
     let phase = |phase: crate::mcp::Phase| {
         if let Some(progress) = &progress {
@@ -1307,6 +1339,8 @@ fn serve_with(
     session.settings.discard_transcript.set(true);
     *session.settings.file_root.borrow_mut() = assets_root.clone();
     *session.settings.sources_root.borrow_mut() = sources_root.clone();
+    // The floor's word may change while the image serves (slice WS-MV10): the host's bases kept.
+    let floor_sources = sources.clone();
     *session.settings.sources.borrow_mut() = sources;
     *session.settings.journal.borrow_mut() = journal;
 
@@ -1453,9 +1487,21 @@ fn serve_with(
     // parent's pipe, and on Windows a query of a pipe's handle waits behind the synchronous read
     // pending on it — the child hung there before it served (slice WS-MC4).
     let stdin = child.is_none().then(stdin_kind);
+    // ADR-035 K.7 (slice WS-MV10): a read-only server of its own process watches the marker, to
+    // take writing over when the writer ends (a supervised child's parent watches it instead).
+    let mut floor_watch = None;
     if let Some(stdin) = stdin {
         let port = port_of(&url)
             .ok_or_else(|| "the server could not start: no port in its URL".to_string())?;
+        floor_watch = project.zip(read_only).map(|(project, words)| {
+            crate::takeover::FloorWatch::new(
+                project.project.dir.join("build"),
+                project.project.sources_root(),
+                "serve",
+                words.to_string(),
+                writer_description(args.mcp, port),
+            )
+        });
         // The writer says how to reach it, for a second process that serves the project
         // read-only (ADR-035 K6 (b); slice WS-MV5): attach to this server.
         let writes = project
@@ -1476,6 +1522,7 @@ fn serve_with(
 
     let mut stop_sent = false;
     let mut deliveries = Vec::new();
+    let mut writes = read_only.is_none();
     let ended = loop {
         let state = session.interp.ledger.with_actor(listener, |record| {
             (
@@ -1510,6 +1557,20 @@ fn serve_with(
             .run_all_until(None, Some(Instant::now() + SLICE));
         if let Some(progress) = &progress {
             progress.slice_ended(session.heap.collections());
+        }
+        // ADR-035 K.7 (slice WS-MV10): the floor's word, between two slices — the parent's, or
+        // this process's own try of the marker.
+        if !stop_sent {
+            take_floor(
+                args,
+                project,
+                &mut writes,
+                floor_sources.as_ref(),
+                &session,
+                child,
+                lock_cell,
+                &mut floor_watch,
+            );
         }
         match ran {
             Run::Timeout | Run::Done(_) => {}
@@ -1581,6 +1642,70 @@ fn serve_with(
     };
     session.stop_workers();
     Ok(code)
+}
+
+/// The floor's word applied by a serving body (ADR-035 K.7; slice WS-MV10): a supervised child's
+/// from its parent, or a process of its own's try of the marker (`floor_watch`), whose lock goes
+/// into `lock_cell`, released at the command's stop. Told that it writes, a read-only body opens
+/// the project's journal under `--mcp` as a take-over opens it (a browser-only server keeps none,
+/// as at its start) and then the host's floor; told of a new writer, it names it.
+#[allow(clippy::too_many_arguments)]
+fn take_floor(
+    args: &ServeArgs,
+    project: Option<&crate::project::ResolvedProject>,
+    writes: &mut bool,
+    sources: Option<&Arc<crate::sources::Sources>>,
+    session: &Session,
+    child: Option<&ServeChild>,
+    lock_cell: Option<&Mutex<Option<crate::mcp::ProjectLock>>>,
+    floor_watch: &mut Option<crate::takeover::FloorWatch>,
+) {
+    let Some(project) = project else {
+        return;
+    };
+    let word = match (child, floor_watch.as_mut()) {
+        (Some(child), _) => child.floor.take(),
+        (None, Some(watch)) => match watch.poll(Instant::now()) {
+            None => None,
+            Some(crate::takeover::FloorChange::Took(lock)) => {
+                watch.took(&lock);
+                if let Some(cell) = lock_cell {
+                    *cell.lock().unwrap_or_else(PoisonError::into_inner) = Some(lock);
+                }
+                *floor_watch = None;
+                Some(None)
+            }
+            Some(crate::takeover::FloorChange::Writer(words)) => {
+                errln!(
+                    "manytalk serve: {words} writes this project now; this process still serves it read-only"
+                );
+                Some(Some(words))
+            }
+        },
+        (None, None) => None,
+    };
+    let Some(word) = word else {
+        return;
+    };
+    if word.is_none() {
+        if *writes {
+            return;
+        }
+        *writes = true;
+        errln!(
+            "manytalk serve: this process writes the project now{} (ADR-035 K.7)",
+            if args.mcp {
+                "; its change journal opens first"
+            } else {
+                ""
+            }
+        );
+    }
+    let mcp = args.mcp;
+    crate::takeover::apply(word, sources, &session.settings, || {
+        mcp.then(|| crate::journal::open_taking_over(project, "serve"))
+            .flatten()
+    });
 }
 
 /// A short description of an outcome that was not the expected `Done`.

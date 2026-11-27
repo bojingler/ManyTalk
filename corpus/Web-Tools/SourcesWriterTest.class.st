@@ -399,6 +399,34 @@ SourcesWriterTest >> testAReadOnlyProcessRefusesEveryChangeNamingTheWriter [
 ]
 
 { #category : #tests }
+SourcesWriterTest >> testTheFloorFollowsTheHostAndWaitsForATakeOversJournal [
+	"ADR-035 K.7 (slice WS-MV10): every poll reads the floor again — a new writer named, then this process writing once it took writing over —, but while the host says takingOver (the take-over's change journal waits for the image) every write is still refused; refloor reads it at once, and a file the writer before changed stays refused by its conflict, never written over."
+	self withProbe: [ | refusal floorNow answer |
+		files readOnly: 'process 7 (manytalk mcp, over stdio)'.
+		self assert: 'process 7 (manytalk mcp, over stdio)' equals: writer readOnly.
+		files readOnly: 'process 8 (manytalk serve on port 8799)'.
+		writer poll.
+		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
+		self assert: #readOnly equals: (refusal at: 1).
+		self assert: ((refusal at: 2) includesSubstring: 'process 8').
+		files takeOver: true.
+		writer poll.
+		floorNow := writer hostFloor.
+		self assert: nil equals: (floorNow at: 1).
+		self assert: true equals: (floorNow at: 2).
+		self assert: #readOnly equals: ((writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }) at: 1).
+		files journalStarted.
+		self assert: nil equals: writer refloor.
+		self assert: nil equals: (writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }).
+		"The writer before changed the class's file: the compare refuses it until it is taken in."
+		files at: self classFile put: (self probeFile copyReplaceAll: '^ #image' with: '^ #theirs').
+		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
+		self assert: #conflict equals: (refusal at: 1).
+		answer := writer syncPackage: 'Web-Tools'.
+		self assert: ((files textAt: self classFile) includesSubstring: '^ #theirs') ]
+]
+
+{ #category : #tests }
 SourcesWriterTest >> testAHeaderAndAMetadataReadAsTheyAreWritten [
 	"The pieces code.loadFromDisk takes from a file: a header cut into its comment, the doubled quotes made single, and its definition; a chunk's category from its metadata, quoted or not; its source as the Tonel reader keeps it."
 	| parts bytes split |

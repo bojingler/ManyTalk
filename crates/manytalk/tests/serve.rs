@@ -93,6 +93,99 @@ fn kernel(name: &str) -> Option<PathBuf> {
 }
 
 /// A running `manytalk serve`, killed when dropped.
+/// ADR-035 K.7 (slice WS-MV10): a browser-only `serve --project` that serves the project read-only
+/// takes writing over when the writer — a `manytalk mcp --project` — is killed: its tab is told
+/// (`session.floor`, no writer named any more, the writer before named), its save is written, the
+/// server says what it is in `build/mcp.writer`, and a later start reads only, naming it.
+#[test]
+fn a_browser_only_reader_takes_writing_over_when_the_writer_is_killed() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let corpus = corpus.canonicalize().unwrap();
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-takeover-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("shapes");
+    copy_tree(&repo_root().join("examples/shapes"), &project);
+    let _ = std::fs::remove_dir_all(project.join("build"));
+    let project = project.canonicalize().unwrap();
+    let (p, k) = (project.to_str().unwrap(), corpus.to_str().unwrap());
+    // The writer: a manytalk mcp whose standard input the test holds, its lock taken first.
+    let mut writer = manytalk()
+        .args(["mcp", "--project", p, "--kernel", k])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let lock = project.join("build/mcp.lock");
+    let deadline = Instant::now() + PATIENCE;
+    while std::fs::read_to_string(&lock).map(|text| text.trim().to_string())
+        != Ok(writer.id().to_string())
+    {
+        assert!(Instant::now() < deadline, "the writer never took the lock");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let reader = Server::start_args(&["--project", p, "--kernel", k], false);
+    let (mut socket, attached) = upgrade_presenting(reader.port, &reader.token, None);
+    let gone = writer.id();
+    assert!(
+        attached.contains(&format!("\"readOnly\":\"process {gone}")),
+        "{attached}"
+    );
+    writer.kill().unwrap();
+    writer.wait().unwrap();
+    // The tab is told within the take-over's polls.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let floor = loop {
+        match read_text_by(&mut socket, deadline) {
+            Some(frame) if frame.contains("\"session.floor\"") => break frame,
+            Some(_) => {}
+            None => panic!("the tab was never told of the take-over"),
+        }
+    };
+    assert!(floor.contains("\"readOnly\":null"), "{floor}");
+    assert!(
+        floor.contains(&format!("\"before\":\"process {gone}")),
+        "{floor}"
+    );
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "code.save", "args": {"class": "Square", "side": "instance", "source": "takenOver\n\t^ true", "category": "testing"}}"#,
+    );
+    let saved = reply_to(&mut socket, 1);
+    assert!(saved.contains("\"result\""), "{saved}");
+    assert!(
+        std::fs::read_to_string(project.join("src/Shapes/Square.class.st"))
+            .unwrap()
+            .contains("takenOver"),
+        "the reader writes the project now"
+    );
+    let holder = reader.child.id().to_string();
+    assert_eq!(std::fs::read_to_string(&lock).unwrap().trim(), holder);
+    let described = std::fs::read_to_string(project.join("build/mcp.writer")).unwrap();
+    assert!(
+        described.contains(&format!("manytalk serve on port {}", reader.port)),
+        "{described}"
+    );
+    // A later start reads only, naming the new writer (standard input empty: it stops).
+    let mut stdio = manytalk();
+    stdio.args(["mcp", "--project", p, "--kernel", k]);
+    let output = output_within(stdio, PATIENCE);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{err}");
+    assert!(
+        err.contains(&format!("process {holder} ")) && err.contains("serves it read-only"),
+        "{err}"
+    );
+    drop(socket);
+    let (_, err) = reader.finish();
+    assert!(err.contains("took writing the project over"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 struct Server {
     child: Child,
     stdin: Option<ChildStdin>,
