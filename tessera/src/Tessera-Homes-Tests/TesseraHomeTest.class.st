@@ -395,3 +395,30 @@ TesseraHomeTest >> testTheImmutableFlagIsLoggedAndRebuilt [
 	answer := self ask: replica to: #query: with: (TesseraTce encode: (TesseraRecords queryReceiver: rootRef operation: (TesseraRecords sendOperation: #isImmutable:) arguments: { item } declared: #())).
 	self assert: answer value description: 'the rebuilt home holds the flag'
 ]
+
+{ #category : #helpers }
+TesseraHomeTest >> chargeOfLastTransition [
+	"The transition charge of R5.5, recomputed from the log's last entry, a transition of no effects: its binding, the dependency charge of what the binding declares, its outcome and each version it records."
+	| last transition binding |
+	last := (self ask: log to: #entriesFrom: with: self entries) last.
+	self assert: last type equals: #mutationCompletion.
+	transition := TesseraTce decode: last payload.
+	self assert: (transition at: 6) isEmpty.
+	binding := transition at: 3.
+	^ TesseraRecords chargeOfBinding: binding dependencies: (binding at: 6) size objects: (transition at: 5) outcome: (transition at: 4) effects: #()
+]
+
+{ #category : #'tests - receipts' }
+TesseraHomeTest >> testATransitionAtTheBoundCommits [
+	"§7.2's receipt cases, what the transition charge counts: a transition charged exactly the transition bound (R5.5; 960 KiB, TesseraProfile transitionBound) commits, so its entry fits too; one byte more is not admitted and records nothing. A growth of 64 KiB commits first; its charge, recomputed from its entry, fixes the size whose charge is the bound, since from 64 KiB on the size and the argument each have a head of five bytes and the charge grows by one with each byte."
+	| probe size committed refused |
+	probe := self submit: #grow: with: { 65536 } token: 'probe'.
+	self assert: probe isCommitted.
+	size := 65536 + (TesseraProfile transitionBound - self chargeOfLastTransition).
+	committed := self submit: #grow: with: { size } token: 't1'.
+	self assert: committed isCommitted.
+	refused := self submit: #grow: with: { size + 1 } token: 't2'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(transitionBytes)'.
+	self assert: (self lookUp: #grow: with: { size + 1 } token: 't2') kind equals: #unrecorded
+]

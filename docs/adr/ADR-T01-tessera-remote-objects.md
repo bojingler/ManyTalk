@@ -863,9 +863,10 @@ D.10) every block request hashes a method's disassembly twice (3–13 KB, 45–2
   `TESSERA` after the merge (66a42709): `digestOf:` answers `Sha384 digest:`, `computedDigestOf:`
   the computation, which `TesseraSha384Test` compares with the primitive around every padding
   boundary up to three blocks. A transition charged exactly the transition bound (960 KiB, R5.5)
-  commits in the image, but its test waits on H11: the canonical encoding still copies a byte
-  string through image loops, and the reference executor's test runner ends it at its step
-  budget.
+  commits, and one byte more is not admitted (`TesseraHomeTest >>
+  testATransitionAtTheBoundCommits`): its test waited on H11, since the canonical encoding copied
+  byte strings through image loops and the reference executor's test runner ended it at its step
+  budget; with H11 it takes about 50 ms in the image, against 7.3 s before.
 
 ## Implementation notes of slice tessera-hood-bytes (H11, bulk byte copies; 2026-11-26 08:00 to 2026-11-27 16:27)
 

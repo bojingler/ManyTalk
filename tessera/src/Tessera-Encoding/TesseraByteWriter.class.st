@@ -1,4 +1,4 @@
-"I am the byte stream TesseraTce encodes into: nextPut: a byte, nextPutAll: a ByteArray copied in one replaceFrom:to:with:startingAt: — a byte string of an object version or an entry is copied once, not a byte at a time through a stream —, and contents, the bytes written as a ByteArray by one primitive (byteArrayFrom:to:). My buffer doubles as it fills. The kernel has no bulk copy primitive for bytes yet, so a copy is still a loop of the image's; a candidate for the hood list (ADR-T01 F) once entries of a mebibyte matter."
+"I am the byte stream TesseraTce encodes into: nextPut: a byte, nextPutAll: a ByteArray copied in one replaceFrom:to:with:startingAt: — the kernel's primitive byteBufferReplaceFrom (ADR-T01 F row H11), so a byte string of an object version or an entry is copied in one step, a mebibyte in about half a millisecond —, and contents, the bytes written as a ByteArray by one primitive (byteArrayFrom:to:). My buffer doubles as it fills, the old bytes moved by the same primitive."
 Class {
 	#name : #TesseraByteWriter,
 	#superclass : #IdentityObject,
