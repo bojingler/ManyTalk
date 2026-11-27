@@ -84,7 +84,7 @@ pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
 ///
 /// - **The index**: the set of `(ClassIndex, selector)` is `(h >> 40) mod 1 024` of the wrapping
 ///   `h = (class × 0x9E37_79B9_7F4A_7C15 + k) × 0xD6E8_FEB8_6659_FD93`, `k` the selector's
-///   identity hash ([`selector_key`]): one dependent load of the selector's `H1`, where the
+///   identity hash (`selector_key`): one dependent load of the selector's `H1`, where the
 ///   address index of 0.6.0 and before (`k = selector.raw() >> 3`) loaded nothing. A Symbol's hash
 ///   is its content's, so which keys share a set no longer follows where the image, the collector
 ///   or the frozen code region (ADR-033 stage C) places the selectors: 0.6.0's `Plain` loop lost

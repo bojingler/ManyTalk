@@ -9,7 +9,7 @@
 //! `shift=00,offset=none,pad=0000`, every field's default, is a set's default.
 //!
 //! - `shift=K`, the virtual layout: the image is opened at `HeapConfig::default().base` plus 8 × K
-//!   bytes ([`open_image`]), which resampled the method cache's slots while it indexed by the
+//!   bytes ([`open_image_with`]), which resampled the method cache's slots while it indexed by the
 //!   selector's virtual address, until 0.6.0 (Found 1; K = 0, 1, 2, 3, 5 and 8 words were one
 //!   pattern on every machine), and since slice WS-SC1, the cache indexed by the selector's
 //!   identity hash (ADR-026 B.5 as amended for 0.7.0), moves nothing the cache sees: only B.5's
@@ -47,7 +47,7 @@
 //! # Why the shadows
 //!
 //! The default build is S's byte for byte (ADR-025 H.7's D.1): `session.rs` names [`Executor`] and
-//! [`open_image`] through imports at the end of the file, which the feature points here and the
+//! [`open_image_with`] through imports at the end of the file, which the feature points here and the
 //! default build at `mt_interp` and `mt_boot`, so that no line of the default build moves (a panic's
 //! location carries its line).
 

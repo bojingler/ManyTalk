@@ -25,16 +25,17 @@
 //! `put`) —, so that `ident-1024x2-lru` counts what the cache counts, hit for hit, since slice
 //! WS-SC1 (`addr-1024x1` before; `the_shipped_geometry_counts_what_the_cache_counts`).
 //!
-//! The index functions, as WS-SC1 built them: the key's hash `h = (class × 0x9E37_79B9_7F4A_7C15
-//! + k) × 0xD6E8_FEB8_6659_FD93` (wrapping), `k` the selector's address over 8 (the address index,
-//! 0.6.0's and before) or its identity hash (`Header1::ident_hash`, a Symbol's semantic hash,
-//! ADR-001; the identity index, ADR-026 Found 4, the cache's since slice WS-SC1: the key the
-//! real cache's caller computes, [`super::selector_key`]), and the set `(h >> 40) mod sets` — for
-//! 1 024 sets [`MethodCache::set_of`] bit for bit. A way is empty when it was never filled
-//! since the last clear or holds another epoch's entry (which can never hit again); a fill takes
-//! the first empty way, else the way the replacement names: the least recently used (a stamp
-//! written on every hit and fill) or the least recently filled (a stamp written on the fill alone,
-//! nothing on the hit path).
+//! The index functions, as WS-SC1 built them: the key's hash
+//! `h = (class × 0x9E37_79B9_7F4A_7C15 + k) × 0xD6E8_FEB8_6659_FD93` (wrapping), `k` the
+//! selector's address over 8 (the address index, 0.6.0's and before) or its identity hash
+//! (`Header1::ident_hash`, a Symbol's semantic hash, ADR-001; the identity index, ADR-026 Found 4,
+//! the cache's since slice WS-SC1: the key the real cache's caller computes,
+//! `send::selector_key`), and the set `(h >> 40) mod sets` — for 1 024 sets
+//! `MethodCache::set_of` bit for bit. A way is empty when it was never filled since the last
+//! clear or holds another epoch's entry (which can never hit again); a fill takes the first empty
+//! way, else the way the replacement names: the least recently used (a stamp written on every hit
+//! and fill) or the least recently filled (a stamp written on the fill alone, nothing on the hit
+//! path).
 
 use std::sync::OnceLock;
 
@@ -275,7 +276,7 @@ impl Sims {
         }
     }
 
-    /// The selector's identity hash from the real cache's key (`key`, [`super::selector_key`]:
+    /// The selector's identity hash from the real cache's key (`key`, `send::selector_key`:
     /// since slice WS-SC1 the caller reads the hash for the real cache, so the simulations attach
     /// no heap); a selector that is no reference keys by its address over 8, counted as unhashed.
     fn ident(&mut self, selector: Oop, key: u64) -> u32 {
@@ -349,7 +350,7 @@ impl CountingCache {
         }
     }
 
-    /// [`MethodCache`]'s lookup, `key` the selector's key ([`super::selector_key`]), fed to the
+    /// [`MethodCache`]'s lookup, `key` the selector's key (`send::selector_key`), fed to the
     /// simulations.
     pub(crate) fn get(
         &mut self,
