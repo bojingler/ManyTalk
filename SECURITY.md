@@ -189,11 +189,14 @@ The baseline protections, as implemented in milestones M1 to M9:
   strings — whatever an agent typed or an evaluation printed, secrets included** —, every code
   change with the source it replaced, the test runs' selections, and copies of the sources root's
   Tonel files at each unit's close (`store/`). The directory is created owner-only (0700, its files
-  0600, on POSIX; on Windows, wherever the project lies, it is given at every start the access a
-  directory under the user's profile inherits — the user, `SYSTEM` and the Administrators, protected
-  from its parent's and inherited by its files —, since a project elsewhere inherits its drive's,
-  which lets every authenticated user modify what is made there; slice WS-W2), a symbolic link
-  where it or the journal is expected is refused, and
+  0600, on POSIX; on Windows, wherever the project lies, every start checks and repairs it —
+  exactly the three entries a directory under the user's profile inherits, the user, `SYSTEM` and
+  the Administrators, protected from its parent's; the user the owner of it and of all it holds;
+  everything in it inheriting those entries alone —, since a project elsewhere inherits its
+  drive's, which lets every authenticated user modify what is made there, and a step that fails
+  leaves the session without a journal; on a file system without ACLs (FAT, exFAT) the journal is
+  every user's to read, as standard error says at the start; slice WS-W2), a symbolic link or a
+  junction where it or the journal is expected is refused, and
   the journal is appended through one handle opened at the start, capped at 256 MiB. No prompt
   text reaches it unless the administrator opts in through the plugin's configuration, and then a
   unit's label is the first line, cut at 80 characters. `build/` is git-ignored; remove

@@ -503,8 +503,8 @@ impl Journal {
         {
             notes.push(format!(
                 "the change journal's directory {} is on a file system without access control \
-                 ({file_system}): every user of this machine can read and change it, the sources of \
-                 evaluations and their print strings among it",
+                 ({file_system}): every user of this machine can read and change it, the \
+                 sources of evaluations and their print strings among it",
                 layout.dir().display()
             ));
         }

@@ -14,9 +14,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   instance, gave `build/journal/` its drive's access, which on the administrator's Windows machine
   let every authenticated user modify the journal and every member of `Users` read it — the
   sources of evaluations and their print strings, secrets included. Every start of
-  `manytalk mcp --project` and `serve --project --mcp` now gives the directory the access a
-  directory under the profile inherits — the user, `SYSTEM` and the Administrators —, protected
-  from its parent's and inherited by every file in it, those an earlier start left there too.
+  `manytalk mcp --project` and `serve --project --mcp` now checks and repairs it: the directory
+  holds exactly the three entries a directory under the profile inherits — the user, `SYSTEM` and
+  the Administrators, full control each, protected from its parent's —, the user owns it and all
+  it holds, and everything in it inherits those entries alone, what an earlier start or another
+  account left there included; a link or junction there, or any step that fails, leaves the
+  session without a journal, said on standard error. On a file system without ACLs (FAT, exFAT)
+  the journal is kept as before, every user's to read, and standard error says so (untested: no
+  such volume was at hand). The guarantee is the journal's own: a project folder other accounts
+  may write — its sources, its image, the `build/` that holds the journal — is theirs to change.
 
 ## [0.6.0] - 2026-11-26
 

@@ -1229,10 +1229,13 @@ through the plugin's configuration (a `userConfig` option, off by default); then
 alone, cut at 80 characters, is a unit's label for the eye, never its identifier. The journal, the
 store and the manifests are created owner-only (mode 0600, their directory 0700, on POSIX; on
 Windows a project outside the user's profile does not inherit its owner-only ACL, which WS-MC4
-verifies and the guide addresses; *as built by WS-W2:* outside the profile the journal inherited
-its drive's ACL, every authenticated user's to modify, so `build/journal/` is given at every start
-the ACL a directory under the profile inherits — the user, `SYSTEM` and the Administrators, full
-control each, protected and inherited by what it holds —, by `icacls` run as a process).
+verifies and the guide addresses; *as built by WS-W2 and its review:* outside the profile the
+journal inherited its drive's ACL, every authenticated user's to modify, so every start checks and
+repairs `build/journal/` by `icacls` run as a process — exactly the ACL a directory under the
+profile inherits, the user, `SYSTEM` and the Administrators, full control each, protected; the
+user the owner of it and of all it holds; everything inside inheriting the three alone —, a link or
+a junction there or any step that fails leaving the session without a journal, and a file system
+without ACLs keeping one with a warning; the project folder's own access is the user's to choose).
 `SECURITY.md` says that the journal keeps the sources of
 evaluations and their print strings — whatever an agent typed or an evaluation printed, secrets
 included — for the last five sessions under `build/`, and that recovery reads it as untrusted data
@@ -7813,19 +7816,32 @@ end of its input, then every directory's and file's ACL (`Get-Acl`, the SIDs and
 | the outside project the earlier start had made, opened by the fixed binary | — | the same: the journal rotated to `previous/1/`, an earlier start's stored file and unit manifest carry the three alone (the system carries a parent's new ACL down) |
 
 The journal of a project elsewhere was not its user's alone, as WS-K35 and WS-RJ1 meant: the
-sources of evaluations and their print strings were every local user's to read. Built:
+sources of evaluations and their print strings were every local user's to read. Built (as the
+review below left it):
 
-- **`mt_platform::make_owner_only_dir`** (new module `owner_only.rs`): mode 0700 on POSIX; on
-  Windows the directory's ACL protected from its parent's with the three entries a directory under
-  the profile inherits (WS-MC4's reading of the token files' directory, and the table's second
-  row), each `(OI)(CI)F`, set by `icacls <dir> /inheritance:r /grant:r *<user>:(OI)(CI)F
-  *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F`, the user's SID from `whoami /user /fo csv /nh`,
-  both from `%SystemRoot%\System32` with `CREATE_NO_WINDOW` (a console program started by a
-  process without a console would open a window). `sid_of_whoami` and `icacls_arguments` are pure
-  and tested on every system; `dacl_of` reads a DACL back in SDDL through `icacls /save`, whatever
-  the system's language (the machine's names are German), for the tests.
-- **`Journal::open`** makes `build/journal/` so at every start on Windows, before it makes
-  `units/`, `store/` and `previous/` inside it, which inherit it.
+- **`mt_platform::make_owner_only_dir`** (new module `owner_only.rs`): mode 0700 on POSIX, which
+  fails for a directory another user owns; on Windows, at every start, a check and a repair: the
+  directory a real one, no link or junction, before and again at the end; the user's SID from
+  `whoami /user /fo csv /nh`; the directory's DACL read through `icacls /save` (SDDL, whatever the
+  system's language — the machine's names are German) and, unless it is exactly the three
+  entries a directory under the profile inherits (WS-MC4's reading of the token files' directory,
+  the table's second row) — `(A;OICI;FA;;;<user>)`, `SY`'s and `BA`'s, protected —, the
+  inherited entries dropped and the three granted (`/inheritance:r /grant:r`), every other SID's
+  entry removed (`/remove`) and a deny entry of the three (`/remove:d`), each step only narrowing
+  what others may do, then read again; the user made the owner of the directory and of all it holds
+  (`/setowner /T`); every entry inside read (`/save /T`) and, where one holds an entry of its own
+  or another SID's, everything inside reset to inherit alone (`/reset /T`) and read again. The
+  programs run from `%SystemRoot%\System32` with `CREATE_NO_WINDOW` (a console program started by
+  a process without a console would open a window) under a limit of 120 s, every path verbatim
+  (`\\?\`, past 260 characters), links as links (`/L`); their messages are decoded from code
+  page 850, the console code page of a German system. `Dacl` (SDDL's DACL: the directory's own
+  form, the inherited form, the foreign SIDs), `owner_of_sddl`, `saved_entries` and
+  `decode_console` are pure and tested on every system; `dacl_of` and `security_of` (`Get-Acl`,
+  the owner too, which `/save` leaves out) read them back for the tests.
+- **`Journal::open`** checks and repairs `build/journal/` so at every start on Windows, before it
+  makes `units/`, `store/` and `previous/` inside it, which inherit it; a failure leaves the
+  session without a journal (`open_for`, standard error), and a file system without ACLs keeps
+  one with a note on standard error and in the start's record.
 
 Departures and decisions, each with its reason:
 
@@ -7833,32 +7849,46 @@ Departures and decisions, each with its reason:
    the profile's inheritance does, as WS-MC4 read it. The slice gives the journal's directory that
    same ACL explicitly, so a project inside the profile and one elsewhere end alike.
 2. *Processes, not a foreign function* (ADR-007's rule, as `descriptor_limit` runs `ulimit -n`):
-   `SetNamedSecurityInfoW` and the token's calls would be new foreign functions, the
-   administrator's to approve; `icacls` and `whoami` are the system's own programs. ADR-007's note.
-3. *The top directory alone, at every start*: what it holds inherits, and the system carries the
-   change down to what an earlier start left (the table's third row), so no walk is needed; inside
-   the profile too, so that the rule does not depend on where the profile lies.
-4. *An entry added to the directory itself by hand stays* (`/inheritance:r` removes the inherited
-   ones, `/grant:r` replaces the three SIDs' own), as an extended ACL entry stays under mode 0700 on
-   macOS.
+   `SetNamedSecurityInfoW`, `GetVolumeInformationW` and the token's calls would be new foreign
+   functions, the administrator's to approve; `icacls`, `whoami` and PowerShell are the system's
+   own programs. ADR-007's note.
+3. *At every start, the owners of everything inside set again*: the owner is no part of what
+   `icacls /save` writes, and nothing else the system ships reads it without PowerShell, whose
+   start alone costs more than setting it (readings below); a directory another account planted
+   keeps its owner's right to change its ACL unless the owner changes, and so does everything it
+   holds. The DACL of the directory itself is set only when it is not exact, since setting it
+   walks the tree.
+4. *Inside the profile too*, so that the rule does not depend on where the profile lies.
 5. *A failure leaves the session without a journal*, said on standard error (`open_for`), as a
-   POSIX `chmod` that fails does: a drive without ACLs (FAT, exFAT) or a system without `icacls`
-   keeps no journal rather than one every user reads.
+   POSIX `chmod` that fails does — except on a file system without ACLs (FAT, FAT32, exFAT, named
+   by `System.IO.DriveInfo` through PowerShell only when setting the ACL failed or did not take),
+   which keeps the journal as 0.6.0 did, every user's to read, and says so.
 
 The owner of what the ssh session made was the Administrators group (an administrator's ssh
 logon runs elevated, and such a token's default owner is the group), inside the profile and out;
-the owner keeps the right to change the ACL, which the three entries grant anyway.
+the files a start makes after its check are so owned until the next start makes them the user's.
 
-Tests: `owner_only`'s unit tests (the SID read from `whoami`'s line, `icacls`' arguments, mode
-0700 on POSIX; on Windows `on_windows_a_directory_outside_the_profile_is_made_its_users_alone`: a
-scratch directory whose parent lets `Users` read and `Everyone` modify, with a directory and a
-file inside it made before, keeps neither SID anywhere, protected, and stays so when made again;
-a missing directory is an error naming it) and `journal.rs`'
-`on_windows_the_journal_outside_the_profile_is_its_users_alone` (the same parent; an earlier
-session's stored file left with both SIDs; after `Journal::open` and a snapshot the directory, the
-journal, `units/` and its manifest, `store/` and the earlier file, `previous/` carry neither, and
-the user's SID). On Windows (f9ce03e5, debug): `mt-platform` 55 passed, `manytalk`'s journal unit
-tests 19 passed. On the Mac: `mt-platform` 40, the journal's 19.
+Tests: `owner_only`'s unit tests (the SID read from `whoami`'s line, `icacls`' arguments, the DACL
+forms read on the machine — the drive root's, the directory's own, the inherited, with another
+SID's entry, a deny, an entry of its own, rights short of full control, a null DACL, `LA` —, the
+owner in SDDL, `/save`'s pairs, code page 850, mode 0700 on POSIX) and three on Windows:
+`on_windows_a_directory_outside_the_profile_is_made_its_users_alone` (a scratch directory whose
+parent lets `Users` read and `Everyone` modify, an entry of `Everyone`'s of its own, a directory and
+a file inside made before, the file with an entry of `Users`' of its own: afterwards the directory
+owned by the user, protected, exactly the three entries, everything inside owned by the user,
+`SYSTEM` or the Administrators and inheriting the three alone, the same when made again; a
+missing directory an error naming it),
+`on_windows_a_junction_is_refused_and_a_long_path_is_made_its_users_alone` (a junction made by
+`mklink /J` refused, its target's DACL unchanged; a path of 340 characters made so) and
+`on_windows_a_directory_another_account_planted_is_taken_over` (a directory and one inside owned
+by `LOCAL SERVICE`, letting `Everyone` do everything: afterwards the user's, exact; a token
+that cannot give a file another owner skips it, saying so — the ssh session's could, and it
+ran); `journal.rs`' `on_windows_the_journal_outside_the_profile_is_its_users_alone` (the same
+parent; an earlier session's stored file with its own entry: after `Journal::open` and a snapshot
+the directory exact and the user's, the journal, `units/` and its manifest, `store/` and the
+earlier file, `previous/` inheriting the three alone; the next start making the user the owner of
+what the last one made) and `on_windows_a_junction_where_the_journal_lives_is_refused` (its target
+untouched and empty).
 
 **WS-RJ3 on Windows** (its "For WS-MC4's Windows visit"). WS-MC4's visit ran its legs and its
 probe there (above); WS-RJ3's review then changed the flood legs (M1: the test lets go of what the
@@ -7874,3 +7904,52 @@ port of `serve --project --mcp`, 1 318 silent connections opened, none refused, 
 requests answered, at most 1.15 s, the parent's handles flat at 157 and the child's at 88; an
 unsupervised `serve --mcp --image`, 1 320, 7 of 7, at most 0.91 s, flat at 146 — as WS-MC4 read
 them (1.04 and 0.85 s), on a machine the gate kept busy.
+
+### After the review (2026-11-27 15:44)
+
+The review of f9ce03e5 and f9f060b2: merge after should-fix 1.
+
+- **Should-fix 1, the owner and the exact DACL.** `/inheritance:r /grant:r` kept other SIDs'
+  explicit entries and never set the owner: on the drive root's ACL any user may rename `build/`
+  and plant a `build\journal` of their own with `Everyone` full control, which the first version
+  restricted and left them owning, their right to change its ACL intact. Now the DACL is set
+  exactly and read back, the user owns the directory and all it holds, everything inside inherits
+  alone, a link or a junction is refused before and after, and any failure refuses the journal
+  (above). Not closed, and stated in `make_owner_only_dir`'s documentation: a process that opened
+  the directory before the change keeps what it opened, and whoever may rename `build/` may put
+  another directory in its place after a start's check — the journal's access is guaranteed, not
+  the project folder's, which the CHANGELOG, `SECURITY.md` and the guide now say.
+- **Should-fix 2, the tests**: they assert the owner, the protection and the three entries alone,
+  and a junction (`mklink /J`, no elevation needed) and a planted directory of another owner are
+  tested (above). Planting needs a token that may give a file another owner: the ssh session's,
+  an administrator's elevated logon, could; elsewhere the test skips, saying so.
+- **FAT and exFAT** keep the journal, every user's to read, with a note on standard error and in
+  the start's record (`notes`); `image_info` does not show the record's notes, so it says nothing
+  (a corpus change for a case nobody could test here). *Untested*: the machine has no FAT or exFAT
+  volume with a letter (its one FAT32 partition has none), and making one needs elevation and a
+  changed setting.
+- **The messages** carry both outputs of the program, decoded from code page 850 (`icacls` wrote
+  `Ungültiger Parameter` with 0x81 for `ü` to a pipe there); another OEM code page shows other
+  letters.
+- **Robustness**: every program under a limit of 120 s; the cost of a start's check, read on the
+  administrator's Windows machine while the gate ran (data, not a measurement): over a journal of
+  5 200 entries (5 000 stored files) `whoami` 12 ms, reading the directory's DACL 9 ms, the owners
+  set 326 to 353 ms, every entry read 151 ms — about half a second —, and the first time the
+  directory's DACL set 398 ms more; over 700 entries about 100 ms. The owners are set at every
+  start (departure 3).
+- **Long paths**: every path in its verbatim form, a path of 340 characters tested.
+- **`mcp.rs`'s doc comment** of `create_private_file` no longer ties the token files to the
+  journal.
+- **f9f060b2's `as_chunks`** had run on Windows already (14:40, `mt-platform` 55, the journal's
+  19, clippy there), after the first hand-back's text was written.
+
+The fixes on Windows ran while the gate was in its phase B — the stage runs and step 1d's lanes,
+the machine at 80 % —, at low load beside it (`cargo -j 2`, one test thread, about two of its
+128 logical processors), judged unable to fail a limit of the gate's: its steps' limits are wall
+times of hours and the soaks' budgets per test, against which two processors are within the
+gate's own lanes' swing; the integration tests with `MANYTALK_GC_THREADS=2` as well. At the fix
+(3822679e's code, debug, 15:46 to 16:05): `mt-platform` 61 passed, the three Windows tests among
+them, the planted one run; `manytalk`'s unit tests 140 (the journal's 20), `tests/journal.rs` 12,
+`tests/mcp.rs` 13, `tests/project.rs` 6, all passed; clippy there clean. On the Mac: `mt-platform`
+44, `manytalk`'s unit tests 138, `tests/journal.rs` 12, `tests/mcp.rs` 18, `tests/project.rs` 6;
+clippy and rustdoc for macOS and `x86_64-pc-windows-msvc`; `tools/docs_check.py`.

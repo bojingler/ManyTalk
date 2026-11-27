@@ -12,11 +12,11 @@
 //!   everything inside it holds the inherited entries alone. Each start checks and repairs:
 //!   1. the directory is a real one, no symbolic link or junction (again at the end);
 //!   2. the user is the SID `whoami /user` prints;
-//!   3. the directory's DACL is read (`icacls /save`, its SDDL whatever the system's language); when
-//!      it is not exactly the three entries, protected, `icacls /inheritance:r /grant:r` drops the
-//!      inherited entries and grants the three, and `/remove` takes away every other SID's entry
-//!      and a deny entry of the three — each step only narrows what others may do —, and it is read
-//!      again;
+//!   3. the directory's DACL is read (`icacls /save`, its SDDL whatever the system's language);
+//!      when it is not exactly the three entries, protected, `icacls /inheritance:r /grant:r`
+//!      drops the inherited entries and grants the three, and `/remove` takes away every other
+//!      SID's entry and a deny entry of the three — each step only narrows what others may do —,
+//!      and it is read again;
 //!   4. `icacls /setowner /T` makes the user the owner of the directory and of all it holds (a
 //!      planted directory's owner keeps the right to change its ACL);
 //!   5. every entry inside is read (`icacls /save /T`): one that holds an entry of its own, or
@@ -111,7 +111,8 @@ impl Dacl {
         ace.split(';').collect()
     }
 
-    /// The SIDs that are none of the three (`user`, `SYSTEM`, the Administrators) and hold an entry.
+    /// The SIDs that hold an entry and are none of the three (`user`, `SYSTEM`, the
+    /// Administrators).
     pub fn foreign_sids(&self, user: &str) -> Vec<String> {
         let mut sids: Vec<String> = self
             .aces
