@@ -2868,7 +2868,7 @@ McpEndpointTest >> retryTool: aTool arguments: someArguments state: aState decis
 { #category : #'tests - disk' }
 McpEndpointTest >> testAPackageStChangedOnDiskIsTakenInOnTheUsersYes [
 	"Slice WS-K45 (ADR-035 K.8; WS-K42's point 6 changed): a package.st edited on disk — its comment and a requirement more — refuses define_package's redefinition on the base list_packages answered (conflict, before effect); adopt_changes asks the user, the dialog naming the target package <name>, that its requirements and comment are taken, and the difference; on adopt the record is the file's, under the writer disk, and nothing differs. A package.st naming a package the image does not hold is reported and left untaken on adopt: the record as it was, the file still diverged."
-	| files writer w name path arguments var id var adopted var refused var reply |
+	| files writer w name path var arguments var id var adopted var refused var reply |
 	files := RecordingFiles new.
 	writer := SourcesWriter on: '/sources' files: files.
 	endpoint stop.

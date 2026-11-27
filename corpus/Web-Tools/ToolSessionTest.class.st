@@ -2270,7 +2270,7 @@ ToolSessionTest >> testAPackageFormReadsTheRecordAndAStaleBaseIsRefusedWithTheir
 { #category : #'tests - project' }
 ToolSessionTest >> testUnderAProjectTheKernelsPackagesAreMarkedForTheForm [
 	"Slice WS-K45 (B.5): under a project code.packages marks every package of the kernel (kernel true) and the application's not, and code.package says the same with the refusal a redefinition would meet, so that the page's Edit package… is disabled with its reason; without a project no entry carries the mark."
-	| files session listed record |
+	| files session var listed record |
 	files := RecordingFiles new.
 	session := self projectSessionOver: files.
 	listed := (self ask: session op: 'code.packages' args: Dictionary new) at: 'result'.
@@ -4796,7 +4796,7 @@ ToolSessionTest >> testAChangeOnDiskRefusesASaveAndLoadFromDiskTakesItIn [
 { #category : #tests }
 ToolSessionTest >> testAPackageStChangedOnDiskIsTakenInAsARedefinition [
 	"Slice WS-K45 (ADR-035 K.8; WS-K42's point 6 changed): a package.st edited on disk — its comment and a requirement more — refuses the package's redefinition before effect (conflict, the file named) and is listed by code.diskChanges as the target package <name>; code.loadFromDisk takes its requirements and comment in as a redefinition under the writer disk, writing nothing, and the redefinition goes through after it. A package.st that differs in its formatting alone is no change. One naming a package the registry does not hold, or making a cycle, is refused with the manager's text and left untaken — the record as it was, the file still listed —; one removed on disk is not taken in either: the package stays."
-	| files session package other path dir seq var listed var target var loaded var refused var record |
+	| files session package other path dir var seq var listed var target var loaded var refused var record |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
 	session sourcesWriter: (SourcesWriter on: '/sources' files: files).

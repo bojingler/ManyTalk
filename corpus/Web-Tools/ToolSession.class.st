@@ -4101,7 +4101,7 @@ ToolSession >> package: aPackage isAtBase: aBase [
 { #category : #'operations - conflicts' }
 ToolSession >> packageBaseOf: aBase name: aName [
 	"What PackageManager's turn expects of the package a form's save redefines (slice WS-K45; PackageManager >> apply:…expecting:): the expectation list's entry { 'package <name>'. state } — the state the form loaded (aBase's, which code.package answered) or, from a page that sent none, the record's now —, so that a change between my comparison and the turn is refused stale too, as classBaseOf:class: does for a class pane."
-	| state |
+	| var state |
 	state := aBase at: 'state' ifAbsent: [ nil ].
 	(state isKindOf: String) ifFalse: [ state := [ PackageManager stateTextOf: 'package ', aName ] on: Error do: [ :e | e return: 'absent' ] ].
 	^ { { 'package ', aName. state } asReadOnlyCopy } asReadOnlyCopy
@@ -5607,7 +5607,7 @@ ToolSession >> adoptPackage: aTarget path: aPath application: someApplicationPac
 		^ aPath, ' was removed on disk, and a package is not removed from disk: ', name, ' stays in the image, its record''s writes refused while the file is gone — put the file back, or restart from the files (Reconnect, or start the server again) to build the image without it' ].
 	record isNil ifTrue: [
 		^ 'no package named ', name, ' in the image: a package added on disk is not defined from disk, and its definition through the tools is refused while its package.st differs — restart from the files (Reconnect, or start the server again), which builds it, or remove the file' ].
-	read := [ ClassDefinitionReader readPackage: disk ] on: ParseError do: [ :e | e return: e messageText asString ].
+	read := [ ClassDefinitionReader readPackage: disk ] on: Error do: [ :e | e return: (e messageText ifNil: [ (Behavior nameOf: (Behavior classOf: e)) ]) asString ].
 	read isString ifTrue: [ ^ aPath, ' does not read as a package.st (', read, '): nothing was taken in' ].
 	(read at: 1) asString = name ifFalse: [
 		^ aPath, ' names the package ', (read at: 1) asString, ', not ', name, ', whose directory it is in: nothing was taken in (a package is renamed by defining the new one and removing the old)' ].
