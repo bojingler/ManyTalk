@@ -4292,13 +4292,18 @@ ToolSession >> streamOutput: anItem [
 { #category : #'operations - changes' }
 ToolSession >> describeStreamChange: aSystemChange [
 	"A record as the changes.changed event's data (ADR-035 K.3; slice WS-MV1): code.changed's { kind, class, side, selector, epoch } with seq, its number in the notifier's stream, package, the package it concerns, origin, who made it in the change journal's words ('workspace w…', 'browser session 3', 'evaluation in browser session 3', 'recovery', null when nobody said), workspace, the MCP workspace's handle it was made for, or null, and time, when it was made (wall-clock milliseconds, SystemChange >> time; the review's m3)."
-	^ (self describeChange: aSystemChange)
+	| data |
+	data := (self describeChange: aSystemChange)
 		at: 'seq' put: aSystemChange seq;
 		at: 'package' put: (aSystemChange package ifNotNil: [ :each | each asString ]);
 		at: 'origin' put: aSystemChange writer;
 		at: 'workspace' put: aSystemChange origin;
 		at: 'time' put: aSystemChange time;
-		yourself
+		yourself.
+	"Since slice WS-K45b a record of a file on disk says its mark — returned, unread — when it has one, which the Changes view shows."
+	aSystemChange isReturned ifTrue: [ data at: 'returned' put: true ].
+	aSystemChange isUnread ifTrue: [ data at: 'unread' put: true ].
+	^ data
 ]
 
 { #category : #'operations - changes' }
@@ -5457,8 +5462,8 @@ ToolSession >> loadRequestsOf: args id: id [
 
 { #category : #'operations - disk' }
 ToolSession >> loadFromDisk: args id: id [
-	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — since slice WS-K45 a package's record first (adoptPackage:path:application:: its package.st's requirements and comment, a redefinition), then classes defined or changed, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining. In a process that serves the project read-only nothing can be written, so keep is refused there."
-	| requested readOnly entries states toApply refused saved moved taken written warnings remaining |
+	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — since slice WS-K45 a package's record first (adoptPackage:path:application:: its package.st's requirements and comment, a redefinition), then classes defined or changed, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining — since slice WS-K45b returned for a file back at its base on its own since it differed (SourcesWriter >> returnedOf:), inSync then one that differs no more otherwise. In a process that serves the project read-only nothing can be written, so keep is refused there."
+	| requested readOnly entries states insync toApply refused saved moved taken written warnings remaining |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.loadFromDisk takes files in from a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	requested := self loadRequestsOf: args id: id.
 	requested isNil ifTrue: [ ^ self ].
@@ -5478,6 +5483,11 @@ ToolSession >> loadFromDisk: args id: id [
 					ifTrue: [
 						(entry at: 3) do: [ :target |
 							((each at: 3) includes: (target at: 1)) ifFalse: [ toApply add: { each at: 1. target } ] ] ] ] ].
+	"The review of slice WS-K45b (2): a file back at its base on its own since the caller saw it differ is returned, apart from one that never differed or whose differences the image caught up with (inSync)."
+	insync := (states keys select: [ :path | (states at: path) = 'inSync' ]) asArray.
+	insync isEmpty ifFalse: [
+		([ self askSourcesWriter: #returnedOf: with: { insync asReadOnlyCopy } ] on: Error do: [ :error | error return: #() ])
+			do: [ :path | states at: path put: 'returned' ] ].
 	refused := OrderedCollection new.
 	saved := Set new.
 	moved := self movesIn: toApply.

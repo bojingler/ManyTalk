@@ -2962,6 +2962,37 @@ Package {
 ]
 
 { #category : #'tests - disk' }
+McpEndpointTest >> testAFileThatDoesNotReadAsTonelIsNoticedSoAndNeverOffered [
+	"The review of slice WS-K45b (1): a class file edited on disk so that it no longer reads as Tonel is a notice marked unread — does not read as Tonel, fix the file or restart, no removal and no adopt_changes offered —, and adopt_changes, which nothing it could take in is left for, answers at once, naming the file, without asking the user."
+	| files path |
+	files := RecordingFiles new.
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	[ | writer w original var reply notice |
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	files takeBases.
+	original := files textAt: path.
+	writer := SourcesWriter on: '/sources' files: files.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	w := self open: 'unread'.
+	self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: 'McpEndpointFixture'; yourself).
+	files at: path put: (self replace: 'Class {' with: 'Class (' in: original).
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	notice := ((self structured: reply) at: 'notices' ifAbsent: [ #() ]) detect: [ :each | (each at: 'unread' ifAbsent: [ false ]) == true ] ifNone: [ nil ].
+	self assert: notice notNil description: 'no unread notice: ', (self text: reply).
+	self assert: ((self text: reply) includesSubstring: 'does not read as Tonel') description: (self text: reply).
+	self deny: ((self text: reply) includesSubstring: 'removed on disk') description: (self text: reply).
+	self deny: ((self text: reply) includesSubstring: 'adopt_changes takes it in') description: (self text: reply).
+	capabilities := self asking.
+	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	self assert: false equals: (reply at: 'isError').
+	self deny: ((reply at: 'resultType' ifAbsent: [ nil ]) = 'input_required').
+	self assert: #('Mcp-Server/McpEndpointFixture.class.st') equals: ((self structured: reply) at: 'unread' ifAbsent: [ #() ]) asArray.
+	self assert: ((self text: reply) includesSubstring: 'does not read as Tonel') ]
+		ensure: [ capabilities := nil ]
+]
+
+{ #category : #'tests - disk' }
 McpEndpointTest >> testAFileBackAtItsBaseIsANoticeMarkedReturned [
 	"Slice WS-K45b (the re-check of WS-K45): a method a workspace read, edited on disk and noticed as changed on disk, then put back as the image had it, heads the next reply as a notice marked returned — returned on disk, back to what the image last read or wrote there, no source repeated —; adopt_changes then holds for that notice (its reply heads it) and, called again, says nothing differs and what the mark means."
 	| files path |
