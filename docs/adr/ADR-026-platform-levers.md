@@ -2499,7 +2499,7 @@ The prices, read against the base:
 5. *The idle cost on the `Plain` row* reads 0.92 to 1.95 points above the base's (1.95 at L0,
    `on`; G.5 (ii)'s row, reported since D82); the rows' times lie within 1 + σ.
 
-**After the review** (2026-11-27, 16:0x to 16:4x; the independent review found no correctness
+**After the review** (2026-11-27, 16:04 to 16:27; the independent review found no correctness
 blocker and asked for three fixes):
 
 - *S1, the Windows hit path.* In the `x86_64-pc-windows-msvc` asm of b61b203e, `lookup_cached` and
