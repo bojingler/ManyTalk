@@ -205,7 +205,11 @@ Which tool for what:
   Tonel file, another process — are noticed before your next call, never overwritten: a notice
   `changed on disk by a file on disk` names each method or header that differs, `image_info`
   lists the files under `diverged`, and a write of such a class is refused (`conflict`, or
-  `filesChanged` under the change journal). Change a loaded package through the tools; to take
+  `filesChanged` under the change journal). A notice marked `returned` (`returned on disk`) says
+  the file is back to what the image last read or wrote there: nothing to take in, and the writes
+  go through again (a change an evaluation made and no tool wrote still differs from the file). A
+  notice marked `unread` says the file does not read as Tonel: ask the user to fix it, or restart.
+  Change a loaded package through the tools; to take
   what changed on disk into the image call `adopt_changes`, which asks the user (section 10); a
   package's `package.st` is taken in too, its requirements and comment as `define_package` would
   set them. After an edit of `project.st`, of a package's policies or `#globals`, or a package

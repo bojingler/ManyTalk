@@ -8792,3 +8792,101 @@ build jobs and one test thread beside another slice's gate; data): `cargo test -
 legs of `tests/mcp.rs` (the killed writer, the race with the restart's attribution) and the lock
 legs, 4 passed; `tests/serve.rs`' browser-only and supervised readers' legs and the lock's leg, 3
 passed. The work directory was removed afterwards.
+
+## Implementation notes of slice WS-K45b (2026-11-27)
+
+The re-check of WS-K45's fix round asked for three follow-ups; none needed a decision of the
+administrator. Begun 18:15 on main e6e625be (batch N, which also marked `retryPackagesIn:refused:`'s
+loop temporary `var`, as mt-boot's `tests/temporaries.rs` asks; that test is among the slice's
+checks since); these notes 18:26.
+
+1. **Browser legs for the review's points 3 to 5** (`tools/browser_check.py`, `--edit`'s step 1c,
+   `edit_package_followups`): a clean pane read again when the second tab changes the comment; text
+   typed with its input event, the package left for Kernel-Objects and Edit package… again bringing
+   it back; and three rounds on a package of their own (`edit_removed_package_name`) that the second
+   tab defines and, under the first tab's typed text, removes — the pane keeping the text, the
+   compare view showing theirs absent, then Keep mine defining the package again with the text, Take
+   theirs closing the pane with the package gone, Merge making the pane New package…'s with the
+   text and Define defining it. The mirror test checks that the leg's verdict includes the step and
+   that the leg removes its packages again.
+2. **A `returned` mark.** A file back at its base reached Claude as "changed on disk" with a source
+   the image's, and a method added on disk and removed again as "removed on disk". A record of such
+   a return now says so: `SystemChange` has a field `returned` (`onDisk:…returned:`, `isReturned`;
+   a field at the end, every copy of a record keeping it), which the sources writer's
+   `forgetReturned:` sets (`changeOfTarget:in:returned:`). The endpoint's notice of it carries
+   `returned: true` and `onDisk: true`, no source, and reads "… returned on disk by a file on disk
+   at … — back to what the image last read or wrote there: the change on disk is gone, nothing to
+   take in, and its writes go through again" (`addNewVersionOf:to:`, `textOfNotice:`).
+   `adopt_changes`' listing: a file `code.loadFromDisk` found differing no more (`inSync`) carries
+   `returned: true` and reads "returned: back to what the image last read or wrote there, nothing to
+   take in" (`markReturnedIn:`, `textOfAdopting:`); its reply when nothing differs says what the
+   mark means. *Reading:* a returned file is not in the dialog's listing, which lists what differs;
+   the notice that heads the call's reply is where the model meets it — the gate holds a write
+   until it is delivered, `adopt_changes` included. The tool's description says it too (`McpTools`;
+   the plugin's generated files written by `plugin_check --write`), as do the guide and the
+   workflow skill.
+3. **An unread file back at its base: announced.** The decision: yes. A workspace or a page told
+   that a file changed on disk — even one the poll could not read — should hear that the change
+   went, or its bar and its notices keep naming a file that is the image's again; the record says nothing
+   of the file's content (no version), only that it returned. On the way: a class or extension file
+   that does not read as Tonel was cut into a target of its own with no hash (`unreadTargetOf:hash:`
+   from `classTargetsOf:…`), whose version — the hash — was nil like no announcement's, so that it
+   was listed but never announced; `take:epoch:` now gives such a target the file's hash, so that it
+   is announced once per version, and its return too.
+
+**Tests.** `SourcesWriterTest >> testAFileBackAtItsBaseIsAnnouncedAsGone` (the return record marked
+returned) and `testAnUnreadFileBackAtItsBaseIsAnnouncedReturned` (a class file whose keyword is
+followed by no dictionary announced as a change on disk, not returned, then back at its base
+announced returned with no version); `McpEndpointTest >>
+testAFileBackAtItsBaseIsANoticeMarkedReturned` (the notice's mark, text and missing source;
+`adopt_changes` held for the returned notice, then saying nothing differs and what the mark means);
+`tools/tests/test_browser_check.py >> test_the_edit_leg_requires_edit_packages_follow_ups`, and the
+`--edit` leg's step 1c.
+
+Checks (the Mac, 2026-11-27 18:30; targeted, no timed runs, each started only while no `MEASURING` or
+`QUIET-WANTED` was held): `Web-Tools`, `Web-Server`, `Mcp-Server` and `Kernel-Tests`'
+`SystemChangeNotifierTest` and `CodeRegistryTest` under the reference and the parallel executor
+(448 each, 0 failed); `cargo test -p mt-boot --test temporaries`; `manytalk lint corpus`;
+`web/embed.py --check`; `tools/tests/test_browser_check.py` (106); the browser legs `--edit` and
+`--disk` on throw-away servers, each stopped by its stop line; `tools/plugin_check.py` (10 of 10,
+its generated files written); `tools/docs_check.py`.
+
+### After the review (2026-11-27 19:52)
+
+The review found the record's shape sound — an old record reads as not returned, the plain copy
+keeps the mark one of its words, and a record of a file on disk never enters the journal — and asked
+for one fix and four nits; all are made.
+
+1. *A file that does not read as Tonel got the wrong words* (older than the slice, but the slice
+   made such records far more frequent): the notice said "changed on disk … adopt_changes takes it
+   in … removed on disk, or too long", the approval dialog "removed from the image, as on disk",
+   and the page "— removed on disk", while the load refuses such a target. The record now carries
+   a mark of its own: `SystemChange`'s field is `mark`, `#returned` or `#unread` (`diskMarks`,
+   `onDisk:…mark:`, `isReturned`, `isUnread`), the sources writer marking the record of a file
+   the poll could not read `#unread`. The notice carries `unread: true` and reads "… changed on
+   disk … — the file does not read as Tonel (or is too large for a poll): fix the file, or restart
+   from the files; nothing of it is taken in …"; `adopt_changes` never asks the user for such a
+   file — it is left out of the dialog and of the load, and named apart (`unread` in the reply,
+   `textOfUnread:`), the call answering at once when nothing else differs; the page's Load from
+   disk… says the same and does not load it. `McpEndpointTest >>
+   testAFileThatDoesNotReadAsTonelIsNoticedSoAndNeverOffered`.
+2. *`inSync` named two cases* (nit): `code.loadFromDisk` now answers `returned` for a file back
+   at its base on its own since it differed (`SourcesWriter >> returnedOf:`, the paths
+   `forgetReturned:` forgot until they differ again) and `inSync` for one that never differed or
+   whose differences the image caught up with; `adopt_changes` marks only `returned`.
+   `ToolSessionTest >> testALoadNamesAFileBackAtItsBaseReturned`.
+3. *The workflow skill* (nit) now uses the notice's own words, "what the image last read or wrote
+   there" — a change an evaluation made and no tool wrote still differs from the file —, and names
+   the `unread` mark.
+4. *The Changes view* (nit) shows the mark: a record's kind reads "…OnDisk, returned on disk" or
+   "…OnDisk, does not read as Tonel" (`kindLabel` in `web/mt-changes.js`; the stream's records
+   carry `returned` or `unread` when they have one, `ToolSession >> describeStreamChange:`). It
+   is shown, not left out: a page that heard of the change on disk should see that it went.
+5. *The 1c mirror test* (nit) is left as it is: the leg itself asserts each step.
+
+Checks of the fixes (2026-11-27 19:52; each started only while no `MEASURING` or
+`QUIET-WANTED` was held):
+`Web-Tools`, `Web-Server`, `Mcp-Server` and the notifier's and registry's tests under both
+executors (450 each, 0 failed); `cargo test -p mt-boot --test temporaries`; the browser legs
+`--edit` and `--disk`; `web/embed.py --check`; `tools/plugin_check.py` (its generated files
+written); `tools/docs_check.py`.

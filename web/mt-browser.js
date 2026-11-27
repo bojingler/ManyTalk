@@ -123,6 +123,11 @@
 import { client, selectView } from './app.js';
 import { changeLog, changedBy, diffElement, lineDiff, originLabel, writerOf } from './mt-changes.js';
 
+/** Whether a file code.diskChanges listed is one the poll could not read (slice WS-K45b): its target is the whole file. */
+function unreadFile(file) {
+  return (file.targets ?? []).some((target) => target.kind === 'file');
+}
+
 /** " — wrote a, b" for a reply's written files (manytalk serve --sources-dir), or nothing. */
 function writtenNote(result) {
   const written = result && Array.isArray(result.written) ? result.written : [];
@@ -1104,7 +1109,10 @@ class MtBrowser extends HTMLElement {
         const label = document.createElement('p');
         label.className = 'mt-browser-load-key';
         const what = target.state === 'both' ? 'changed on disk and in the image' : 'changed on disk';
-        label.textContent = `${target.key}: ${what}${target.disk === null ? ' — removed on disk' : ''}`;
+        // A file the poll could not read (kind file; the review of slice WS-K45b, 1): nothing takes it in.
+        label.textContent = target.kind === 'file'
+          ? `${target.key}: does not read as Tonel (or is too large for a poll) — fix the file, or restart from the files; it is not loaded`
+          : `${target.key}: ${what}${target.disk === null ? ' — removed on disk' : ''}`;
         row.append(label);
         if (target.state === 'both') {
           const keep = document.createElement('label');
@@ -1123,14 +1131,17 @@ class MtBrowser extends HTMLElement {
       }
       this.#loadList.append(item);
     }
-    this.#loadStatus.textContent = 'The image takes the files\' versions above; nothing is written but what you keep.';
-    this.#loadApply.disabled = false;
+    const loadable = files.filter((file) => !unreadFile(file));
+    this.#loadStatus.textContent = loadable.length === 0
+      ? 'Nothing here can be loaded: fix the files, or restart from the files.'
+      : 'The image takes the files\' versions above; nothing is written but what you keep.';
+    this.#loadApply.disabled = loadable.length === 0;
   }
 
   /** Load from disk's Load: code.loadFromDisk of the files as the dialog read them, then the lists and the bar read again. */
   async #applyLoad() {
     const keeps = [...this.#loadList.querySelectorAll('input[type="checkbox"]')];
-    const files = this.#loadFiles.map((file) => ({ path: file.path, hash: file.hash ?? null,
+    const files = this.#loadFiles.filter((file) => !unreadFile(file)).map((file) => ({ path: file.path, hash: file.hash ?? null,
       keep: keeps.filter((box) => box.dataset.path === file.path && box.checked).map((box) => box.dataset.key) }));
     if (files.length === 0) {
       return;
@@ -1148,7 +1159,7 @@ class MtBrowser extends HTMLElement {
     const states = (result?.files ?? []).map((file) => `${file.path}: ${file.state === 'adopted' ? 'taken in' : file.state === 'changedAgain' ? 'changed again — read it again' : file.state}`);
     const refused = (result?.refused ?? []).map((each) => `${each.target}: ${each.text}`);
     this.#loadStatus.textContent = [...states, ...refused].join('; ');
-    if (refused.length === 0 && (result?.files ?? []).every((file) => file.state === 'adopted' || file.state === 'inSync')) {
+    if (refused.length === 0 && (result?.files ?? []).every((file) => file.state === 'adopted' || file.state === 'inSync' || file.state === 'returned')) {
       this.#loadDialog.close();
     }
     this.#refreshDisk();

@@ -1481,6 +1481,19 @@ class SeveralWritersTest(unittest.TestCase):
         self.assertIn("CodeDependent workspace: 'wcheck1'", bc.marks_doit("K", "m", "wcheck1"))
         self.assertEqual(bc.marks_doit("K", "m", "wcheck1", register=False), "SystemChangeNotifier releaseDependent: 'workspace wcheck1'. true")
 
+    def test_the_edit_leg_requires_edit_packages_follow_ups(self):
+        # slice WS-K45b: the follow-ups are a part of the leg's verdict, each removed-package round a
+        # package of its own, which the leg removes again
+        source = (Path(__file__).resolve().parents[2] / "tools" / "browser_check.py").read_text(encoding="utf-8")
+        self.assertIn('"package", "edit_package", "edit_package_more", "define_class"', source)
+        names = {bc.edit_removed_package_name("7", each) for each in ("Keep", "Take", "Merge")}
+        self.assertEqual(names, {"BrowserGoneKeep7", "BrowserGoneTake7", "BrowserGoneMerge7"})
+        for each in ("Keep", "Take", "Merge"):
+            self.assertIn(f'{{"name": edit_removed_package_name(suffix, "{each}")}}', source)
+        for line in ("if (conflict.theirsRecord === null) {", "async #afterPackageChange(data, who) {",
+                     "#restoreUnsavedPackage(name) {", "const UNSAVED_PACKAGE_KEY = 'manytalk.browser.unsavedPackage';"):
+            self.assertIn(line, BROWSER_JS)
+
     def test_the_edit_leg_requires_the_several_writers(self):
         source = (Path(__file__).resolve().parents[2] / "tools" / "browser_check.py").read_text(encoding="utf-8")
         self.assertIn('"changed_elsewhere", "references", "writers", "remove_method"', source)

@@ -108,6 +108,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The browser's bar of files changed on disk clears when a file is back at its base** (the review
   of slice WS-K45; since WS-MV5 it kept naming the file): the poll announces the return, and Load
   from disk…'s "Nothing differs" reads the bar again.
+- **A file back at its base reaches Claude as such** (slice WS-K45b, the re-check of WS-K45): the
+  notice is marked `returned` (`returned on disk … back to what the image last read or wrote
+  there`), its source not repeated, so that a file put back reads as nothing to take in rather than
+  as another change on disk, and `adopt_changes` marks a file it finds back since it differed
+  `returned` too (`code.loadFromDisk`'s state `returned`, apart from `inSync`). A file that does not
+  read as Tonel is announced when it changes — before, it was listed but never announced — and when
+  it is back, its notice marked `unread` ("does not read as Tonel: fix the file, or restart"), and
+  neither `adopt_changes` nor Load from disk… offers it any more, where the dialog called it a
+  removal that never happened. The Changes view shows both marks.
 
 - A record of a package kind (`#packageDefined`, `#packageChanged`, `#packageRemoved`) is taken
   only from `PackageManager`'s own turn: `SystemChangeNotifier notify:` refuses one any other

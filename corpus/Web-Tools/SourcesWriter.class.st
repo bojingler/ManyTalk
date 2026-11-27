@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned' ],
 	#category : 'Web-Tools'
 }
 
@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #hostFloor #refloor #yourself)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -77,7 +77,8 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 	floor := #unknown.
 	published := 0.
 	compareSteps := 0.
-	directories := Set new
+	directories := Set new.
+	returned := Set new
 ]
 
 { #category : #initialization }
@@ -973,20 +974,29 @@ SourcesWriter >> forget: aPath [
 
 { #category : #'disk changes' }
 SourcesWriter >> forgetReturned: aPath [
-	"aPath is its base's bytes again on its own — a hand edit undone, a checkout back (the review of slice WS-K45, 6; since WS-MV5 such a return published nothing, so that a page's bar of files changed on disk kept naming the file): forgotten, and each target I had announced published once more as a change on disk, its disk version now the base's, so that the views and workspaces told of the change hear that it went. A file taken in is forgotten by forget: alone (adopted:hash:keep:taken:), its versions the image's."
+	"aPath is its base's bytes again on its own — a hand edit undone, a checkout back (the review of slice WS-K45, 6; since WS-MV5 such a return published nothing, so that a page's bar of files changed on disk kept naming the file): forgotten, and each target I had announced published once more as a change on disk, its disk version now the base's, so that the views and workspaces told of the change hear that it went — since slice WS-K45b marked returned (SystemChange >> isReturned), so that a notice reads back to what the image last read or wrote rather than another change on disk, and a file the poll could not read (a #file target) announced too, its version unknown. A file taken in is forgotten by forget: alone (adopted:hash:keep:taken:), its versions the image's."
 	| entry |
 	entry := diverged at: aPath ifAbsent: [ nil ].
 	(entry notNil and: [ announced includesKey: aPath ]) ifTrue: [
 		(entry at: 2) do: [ :target |
-			(target at: 2) == #file ifFalse: [
-				published := published + 1.
-				SystemChangeNotifier notify: (self changeOfTarget: (self returnOf: target) in: aPath) ] ] ].
+			published := published + 1.
+			SystemChangeNotifier notify: (self changeOfTarget: (self returnOf: target) in: aPath returned: true) ] ].
+	"Kept until the file differs again, so that a load naming it says it came back (returnedOf:; the review of slice WS-K45b, 2)."
+	entry isNil ifFalse: [ returned add: aPath ].
 	self forget: aPath
+]
+
+{ #category : #requests }
+SourcesWriter >> returnedOf: somePaths [
+	"Of somePaths, those back at their bases on their own since they last differed (forgetReturned:; the review of slice WS-K45b, 2), a read-only Array: what code.loadFromDisk answers returned rather than inSync — a file that never differed, or whose differences the image took in or caught up with, is not among them."
+	(self isPlain: somePaths) ifFalse: [ ^ #() ].
+	^ (somePaths select: [ :each | returned includes: each ]) asArray asReadOnlyCopy
 ]
 
 { #category : #'disk changes' }
 SourcesWriter >> returnOf: aTarget [
-	"aTarget as its file holds it once returned to its base: the base's version on disk, its category unknown."
+	"aTarget as its file holds it once returned to its base: the base's version on disk, its category unknown; for a file the poll could not read (#file, whose tenth part is the file's hash) no version."
+	(aTarget at: 2) == #file ifTrue: [ ^ ((aTarget copyFrom: 1 to: 6), { nil. nil. nil. aTarget at: 10 }) asReadOnlyCopy ].
 	^ ((aTarget copyFrom: 1 to: 6), { aTarget at: 10. nil }, (aTarget copyFrom: 9 to: 10)) asReadOnlyCopy
 ]
 
@@ -1003,11 +1013,15 @@ SourcesWriter >> take: aFile epoch: anEpoch [
 		^ self ].
 	targets := (aFile at: 'unread' ifAbsent: [ false ]) == true
 		ifTrue: [ { self unreadTargetOf: path hash: hash } ]
-		ifFalse: [ self targetsOfFile: path base: (aFile at: 'base' ifAbsent: [ nil ]) disk: (aFile at: 'disk' ifAbsent: [ nil ]) ].
+		ifFalse: [
+			"A text that does not read as Tonel is the whole file's target with the file's hash (slice WS-K45b): without it the target's version was nil, as no announcement's, and it was never announced."
+			(self targetsOfFile: path base: (aFile at: 'base' ifAbsent: [ nil ]) disk: (aFile at: 'disk' ifAbsent: [ nil ])) collect: [ :target |
+				((target at: 2) == #file and: [ (target at: 10) isNil ]) ifTrue: [ self unreadTargetOf: path hash: hash ] ifFalse: [ target ] ] ].
 	targets isEmpty ifTrue: [
 		(self rebase: path hash: hash) ifTrue: [ self forget: path ].
 		^ self ].
 	diverged at: path put: { hash. targets asArray asReadOnlyCopy. baseHash. anEpoch } asReadOnlyCopy.
+	returned remove: path ifAbsent: [ nil ].
 	self announce: targets in: path
 ]
 
@@ -1044,6 +1058,12 @@ SourcesWriter >> announce: someTargets in: aPath [
 { #category : #'disk changes' }
 SourcesWriter >> changeOfTarget: aTarget in: aPath [
 	"The record of a change on disk of aTarget (SystemChange onDisk:…, the writer disk): its kind, class, side, selector, package, the disk's text and category, and the image's text."
+	^ self changeOfTarget: aTarget in: aPath returned: false
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> changeOfTarget: aTarget in: aPath returned: aBoolean [
+	"As changeOfTarget:in:, the record marked #returned when aBoolean (slice WS-K45b; forgetReturned:), else #unread for a file the poll could not read (the review of slice WS-K45b, 1)."
 	| kind diskKind |
 	kind := aTarget at: 2.
 	diskKind := kind == #method
@@ -1061,6 +1081,7 @@ SourcesWriter >> changeOfTarget: aTarget in: aPath [
 		source: (aTarget at: 7)
 		category: (aTarget at: 8)
 		imageSource: (aTarget at: 9)
+		mark: (aBoolean ifTrue: [ #returned ] ifFalse: [ kind == #file ifTrue: [ #unread ] ifFalse: [ nil ] ])
 ]
 
 { #category : #'disk changes' }

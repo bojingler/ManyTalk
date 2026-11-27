@@ -3237,6 +3237,14 @@ McpEndpoint >> addNewVersionOf: aChange to: aNotice [
 	"A notice's new version: a method added or changed its source (within noticeSourceLimit) and the method's base now; a class defined, changed or versioned its definition and base. A removal has none. Since slice WS-MV5 (ADR-035 K.8) a change on disk carries the disk's version — the image's unchanged, its base too — and onDisk: true; none for a target removed on disk."
 	aChange isOnDisk ifTrue: [
 		aNotice at: 'onDisk' put: true.
+		"Since slice WS-K45b a file back at its base: marked returned, its version the image's, which the notice does not repeat."
+		aChange isReturned ifTrue: [
+			aNotice at: 'returned' put: true.
+			^ self ].
+		"The review of slice WS-K45b (1): a file the poll could not read has no version to show."
+		aChange isUnread ifTrue: [
+			aNotice at: 'unread' put: true.
+			^ self ].
 		(aChange sourceText notNil and: [ aChange sourceText size <= self class noticeSourceLimit ]) ifTrue: [
 			aNotice at: (aChange kind == #methodOnDisk ifTrue: [ 'source' ] ifFalse: [ 'definition' ]) put: aChange sourceText ].
 		^ self ].
@@ -3334,8 +3342,15 @@ McpEndpoint >> textOfNotice: aNotice [
 	| text |
 	(aNotice at: 'kind') = 'changed' ifFalse: [ ^ '  ', (aNotice at: 'text') ].
 	text := StringBuilder new.
-	text nextPutAll: '  '; nextPutAll: (self wordsOfNoticeTarget: aNotice); nextPutAll: ' '; nextPutAll: (self wordsOfChange: (aNotice at: 'change')); nextPutAll: ' by '; nextPutAll: (aNotice at: 'by'); nextPutAll: ' at '; nextPutAll: (McpTask clockOf: (aNotice at: 'at')); nextPutAll: ' (seq '; nextPutAll: (aNotice at: 'seq') printString; nextPutAll: ')'.
+	text nextPutAll: '  '; nextPutAll: (self wordsOfNoticeTarget: aNotice); nextPutAll: ' '; nextPutAll: ((aNotice at: 'returned' ifAbsent: [ false ]) == true ifTrue: [ 'returned on disk' ] ifFalse: [ self wordsOfChange: (aNotice at: 'change') ]); nextPutAll: ' by '; nextPutAll: (aNotice at: 'by'); nextPutAll: ' at '; nextPutAll: (McpTask clockOf: (aNotice at: 'at')); nextPutAll: ' (seq '; nextPutAll: (aNotice at: 'seq') printString; nextPutAll: ')'.
 	(aNotice at: 'base' ifAbsent: [ nil ]) ifNotNil: [ :base | text nextPutAll: ', base now '; nextPutAll: base asString ].
+	(aNotice at: 'returned' ifAbsent: [ false ]) == true ifTrue: [
+		"Slice WS-K45b: the change on disk announced before is gone."
+		text nextPutAll: ' — back to what the image last read or wrote there: the change on disk is gone, nothing to take in, and its writes go through again'.
+		^ text contents ].
+	(aNotice at: 'unread' ifAbsent: [ false ]) == true ifTrue: [
+		text nextPutAll: ' — the file does not read as Tonel (or is too large for a poll): fix the file, or restart from the files; nothing of it is taken in, adopt_changes offers it no one, and writes of it are refused conflict until then'.
+		^ text contents ].
 	(aNotice at: 'onDisk' ifAbsent: [ false ]) == true ifTrue: [
 		text nextPutAll: ' — the image is unchanged: adopt_changes takes it in (the user approves), and a write of it is refused conflict until then'.
 		(aNotice at: 'source' ifAbsent: [ nil ]) ifNotNil: [ :source | text nextPutAll: '; its source on disk:'; nextPutAll: (self indented: source) ].
@@ -4740,7 +4755,7 @@ McpEndpoint >> divergedInformation [
 { #category : #'disk changes' }
 McpEndpoint >> adoptChanges: aCall [
 	"adopt_changes { workspace, paths?, keep? } (ADR-035 K.8; the administrator's decision D140, K7 (a); slice WS-MV5): take into the image what changed on disk in the project's files — those paths names, or every file that differs —, after the user's approval by elicitation, the answer reaching the image, never the model (K4 (a); WS-MV3's path, ask:for: and settle:decision:answer:for:). The dialog shows each target, what of it is taken and the difference from the image's version to the disk's, cut to the dialog's lines, and binds the answer to the files' hashes as shown: a file changed after it asks again. A target changed in both takes the file's version unless keep names its key, whose image version is then written over the file. On yes my session's code.loadFromDisk applies the disk's versions under the writer disk — so that a later write over them asks the user again, as over any other writer's version — and the reply heads the notices they make. Held by the notice gate (K.4 item 2)."
-	| workspace var reply files keep digest joined approval request |
+	| workspace var reply var files unread keep digest joined approval request result |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	workspace := self workspaceOf: aCall required: true.
 	workspace isNil ifTrue: [ ^ self ].
@@ -4748,9 +4763,14 @@ McpEndpoint >> adoptChanges: aCall [
 	reply := self ask: 'code.diskChanges' args: (Dictionary new at: 'paths' put: (aCall argument: 'paths'); yourself) for: aCall.
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 	files := (reply at: 'result') at: 'files'.
+	"The review of slice WS-K45b (1): a file the poll could not read — no Tonel, too large — is never offered for the user's approval, since nothing takes it in; it is named apart (unread)."
+	unread := (files select: [ :file | self isUnreadFile: file ]) collect: [ :file | file at: 'path' ].
+	files := files reject: [ :file | self isUnreadFile: file ].
+	(files isEmpty and: [ unread notEmpty ]) ifTrue: [
+		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); at: 'unread' put: unread asArray; yourself) text: (self textOfUnread: unread) ].
 	files isEmpty ifTrue: [
 		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); yourself) text: (filesState isNil
-			ifTrue: [ 'Nothing differs on disk: the files are what the image read or wrote (adopt_changes took nothing).' ]
+			ifTrue: [ 'Nothing differs on disk: the files are what the image read or wrote (adopt_changes took nothing); a notice marked returned says a file came back to that.' ]
 			ifFalse: [ 'No code differs on disk, but the files'' bytes differ from the last unit''s snapshot (blank lines, comments outside methods, a rewind of no code): adopt_changes took nothing. checkpoint { accept: true } asks the user to close the unit over the files as they are.' ]) ].
 	keep := (aCall argument: 'keep') ifNil: [ #() ].
 	joined := (files collect: [ :file | file at: 'path' ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].
@@ -4781,7 +4801,26 @@ McpEndpoint >> adoptChanges: aCall [
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 	"The adoption's change records — the writer disk — head this reply, which delivers them."
 	self settleNoticesOf: workspace.
-	self finish: aCall structured: (reply at: 'result') text: (self textOfAdopting: (reply at: 'result'))
+	result := reply at: 'result'.
+	self markReturnedIn: result.
+	unread isEmpty ifTrue: [ ^ self finish: aCall structured: result text: (self textOfAdopting: result) ].
+	result at: 'unread' put: unread asArray.
+	self finish: aCall structured: result text: (self textOfAdopting: result), '
+', (self textOfUnread: unread)
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> isUnreadFile: aFile [
+	"Whether a file code.diskChanges listed is one the poll could not read (slice WS-K45b): its target is the whole file, kind file."
+	^ (aFile at: 'targets' ifAbsent: [ #() ]) anySatisfy: [ :target | (target at: 'kind' ifAbsent: [ nil ]) = 'file' ]
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> textOfUnread: somePaths [
+	"adopt_changes' words for the files it does not offer (the review of slice WS-K45b, 1)."
+	| joined |
+	joined := somePaths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].
+	^ joined, (somePaths size = 1 ifTrue: [ ' does' ] ifFalse: [ ' do' ]), ' not read as Tonel (or is too large for a poll): fix the file, or restart from the files — nothing takes it in, so the user is not asked for it, and writes of it are refused conflict until then.'
 ]
 
 { #category : #'disk changes' }
@@ -4818,8 +4857,15 @@ McpEndpoint >> wordsOfAdoptingPackage: aTarget [
 ]
 
 { #category : #'disk changes' }
+McpEndpoint >> markReturnedIn: aResult [
+	"adopt_changes' listing (slice WS-K45b): a file code.loadFromDisk found back at its base on its own since the dialog asked (state returned; since the review, one that never differed or whose differences the image caught up with is inSync, unmarked) carries returned true, as its notice does, so that it reads as back to what the image last read or wrote there rather than as taken in."
+	(aResult at: 'files' ifAbsent: [ #() ]) do: [ :file |
+		(file at: 'state') = 'returned' ifTrue: [ file at: 'returned' put: true ] ]
+]
+
+{ #category : #'disk changes' }
 McpEndpoint >> textOfAdopting: aResult [
-	"adopt_changes' reply as text: each file's state, what was refused and what remains."
+	"adopt_changes' reply as text: each file's state, what was refused and what remains. Since slice WS-K45b a file that differs no more is marked returned: back at what the image last read or wrote there, nothing taken (markReturnedIn:)."
 	| text |
 	text := StringBuilder new.
 	(aResult at: 'files') do: [ :file |
@@ -4828,7 +4874,9 @@ McpEndpoint >> textOfAdopting: aResult [
 			ifTrue: [ 'taken into the image' ]
 			ifFalse: [ (file at: 'state') = 'changedAgain'
 				ifTrue: [ 'changed again after it was read: nothing taken — call adopt_changes again' ]
-				ifFalse: [ (file at: 'state') = 'inSync' ifTrue: [ 'differs no more' ] ifFalse: [ 'partly taken in: some of it could not be (below)' ] ] ]).
+				ifFalse: [ (file at: 'state') = 'returned'
+					ifTrue: [ 'returned: back to what the image last read or wrote there, nothing to take in' ]
+					ifFalse: [ (file at: 'state') = 'inSync' ifTrue: [ 'differs no more' ] ifFalse: [ 'partly taken in: some of it could not be (below)' ] ] ] ]).
 		text lf ].
 	(aResult at: 'refused') do: [ :each |
 		text nextPutAll: (each at: 'target'); nextPutAll: ' was not taken in: '; nextPutAll: (each at: 'text'); lf ].

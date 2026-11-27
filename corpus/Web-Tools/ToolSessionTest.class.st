@@ -5088,6 +5088,32 @@ Package { #name : #''', b, ''', #requires : [ #''Kernel-Objects'' ] }'.
 ]
 
 { #category : #tests }
+ToolSessionTest >> testALoadNamesAFileBackAtItsBaseReturned [
+	"The review of slice WS-K45b (2): code.loadFromDisk answers returned for a file back at its base on its own since the caller saw it differ, and inSync for one that never differed — the two apart."
+	| files path |
+	files := RecordingFiles new.
+	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
+	[ | session original listed loaded |
+	self install: 'toolBack
+	^ #image' in: ToolSessionEditFixture.
+	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
+	files at: '/sources/Web-Tools/ToolSessionValueFixture.class.st' put: ((ToolSession on: nil) tonelOfClass: ToolSessionValueFixture).
+	files takeBases.
+	original := files textAt: path.
+	files at: path put: (self replace: '^ #image' with: '^ #disk' in: original).
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+	self assert: 1 equals: listed size.
+	files at: path put: original.
+	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: {
+		Dictionary new at: 'path' put: ((listed at: 1) at: 'path'); at: 'hash' put: ((listed at: 1) at: 'hash'); yourself.
+		Dictionary new at: 'path' put: 'Web-Tools/ToolSessionValueFixture.class.st'; at: 'hash' put: nil; yourself }; yourself)) at: 'result'.
+	self assert: #('returned' 'inSync') equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray ]
+		ensure: [ self removeSelector: #toolBack from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
 ToolSessionTest >> testAReadOnlyProcessRefusesEveryCodeChangeAndSaysSo [
 	"ADR-035 K6 (b) (slice WS-MV5): where another process writes the project, every code change is refused readOnly before any effect, naming that process, and session.attached says it."
 	| files session error |
