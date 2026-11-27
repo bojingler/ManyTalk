@@ -8228,6 +8228,21 @@ WS-K45 was merged again at e799741c, after its own review. What changed:
   while the reader starts now, and the leg takes about 44 s where it took 61 s — the take-over's
   own poll costs two seconds at most, so no shorter period was added for the tests.
 
+The batch branch's fix e6e625be (WS-K45's `retryPackagesIn:refused:`, its loop temporary marked
+`var`, which mt-boot's `tests/temporaries.rs` checks) is made here too.
+
+Checks after the review (the Mac, 2026-11-27 16:41 to 18:16, every step started by a script that
+tests both locks right before it — two of this round's commands had started before a hold began
+and ran on into it, one stopped after a minute —; no timed run): `cargo test -p manytalk` — the
+unit tests 144, `tests/mcp.rs` 19, `tests/serve.rs` 44, `tests/supervisor.rs` 20,
+`tests/journal.rs` 12, `tests/project.rs` 6, `tests/cli.rs` 4 —; `cargo test -p mt-boot --test
+temporaries`; `Mcp-Server`, `Web-Tools`, `Web-Server` and `ClassDefinitionReaderTest` under the
+reference and the parallel executor on the release binary over a fresh image (418 passed each);
+`manytalk lint corpus`; clippy (`-D warnings`, all targets) and rustdoc (`-D warnings`) of
+`manytalk` for macOS and `x86_64-pc-windows-msvc`; rustfmt; `tools/docs_check.py`,
+`tools/cli_doc_check.py`, `tools/plugin_check.py` (all ten), `web/embed.py --check`; the browser
+legs default and `--disk`.
+
 The administrator's Windows machine again (2026-11-27 17:25 to 17:28, the branch at 1a7d1c2f, two
 build jobs and one test thread beside another slice's gate; data): `cargo test -p manytalk --bins`
 144 passed, the take-over's, the set-aside's and the lock's unit tests among them; the take-over
