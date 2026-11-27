@@ -1840,7 +1840,11 @@ registrations of the targets that differ, the views show it, and `image_info` li
 targets; **Load from disk…** in the browser) takes the differences in through PackageManager
 under the session's rules (B.5's refusals), after the user's approval through elicitation when
 Claude asks for it; a target that changed in both is chosen one by one. A difference that is an
-earlier unit's snapshot keeps J.7's `rewind_image`.
+earlier unit's snapshot keeps J.7's `rewind_image`. *The stamps, as built by WS-MV5, WS-MC4 and
+WS-W2:* the poll and J.7's comparison read a file only when its stamp — size and time, and on
+POSIX its inode and change time — differs from its base's, or when the base's stamp was read
+within two seconds of the file's last write (git's "racily clean" rule, measured against the
+base's own read), since a same-size write within one tick of Windows' file clock shares a stamp.
 
 **K.9 The slices, the order and the machines.**
 
@@ -8531,6 +8535,43 @@ at the gate's low load as before (16:15 to 16:40): `mt-platform` 63 passed with
 WMI job and from an ssh session; `manytalk`'s unit tests 140 (the journal's 20), `tests/journal.rs`
 12, `tests/mcp.rs` 13, `tests/project.rs` 6; clippy there clean. On the Mac: `mt-platform` 44, the
 journal's 19; clippy for macOS and `x86_64-pc-windows-msvc`.
+
+### The NTFS tick (item 3; WS-MC4's m2; 2026-11-27 21:25)
+
+On branch `ws-w2b` from batch O's `ws-bo` (668402d0: main e6e625be and WS-MV10), so that it writes
+on WS-MV10's `sources.rs` and `journal.rs`. WS-MC4's settled rule trusted a stamp once its file
+had been left alone `sources::SETTLED_AFTER` (2 s) *by now*: a same-size rewrite within one NTFS
+tick of the image's own write — the base's stamp then the rewrite's on Windows, which gives a stamp
+no identity — was missed for good once two seconds had passed without a poll or a compare.
+
+- **Built**: every base (`sources::Base`) and every file the journal expects (`journal::Expected`)
+  records `checked`, the moment before the metadata its stamp came from was read — at the grant's
+  listing, a `now()` read, the checked write's stamp read through the temporary's handle right
+  after the rename, the poll's renewal, a rebase; the snapshot's and the compare's listing, the
+  journal's rebase and a write's end —, and `sources::settled_at(modified, checked)` replaces
+  `settled(modified)`: an equal stamp stands for the bytes only when it was read two seconds or
+  more after the file's last write, so that any later write, even of the same size, has a later
+  time (FAT's two-second times included). A stamp read sooner is no proof: the file is read and
+  hashed at every look, and a look that finds the same bytes renews the stamp and its time, after
+  which it stands. Git's "racily clean" rule, the index's time the base's own read.
+- **The cost** is WS-MC4's: a file the image wrote, or that changed, is read at each look within
+  its first two seconds, and once more at the first look after them.
+- **What stays**: a file rewritten with its time set back on purpose, the same size, after a base
+  read late enough is not seen on Windows until its next change (WS-MV5's n2); a clock set back
+  meanwhile can make a stamp look settled too soon.
+- **Tests** (both on every system, Windows' stamp made by setting the file's time back ten
+  seconds and the base's read a millisecond after it): `sources.rs`'
+  `a_same_size_rewrite_within_a_tick_of_the_bases_write_is_noticed_later_too` (the rewrite seen ten
+  seconds on, a rebase reading it late enough after which the stamp stands without a read) and
+  `journal.rs`' `a_same_size_rewrite_within_a_tick_of_the_snapshot_is_noticed_later_too` (the
+  compare names it changed; the file put back, the compare renews the stamp, which then stands);
+  both fail with the rule measured against now (`settled_at` patched to read the clock, run on
+  the Mac and put back). `a_same_size_rewrite_at_once_is_noticed` reads `settled_at`'s edges.
+- **Checks** on the Mac (21:52 to 21:58): clippy for macOS and `x86_64-pc-windows-msvc`, rustdoc
+  for both; `manytalk`'s unit tests 147, `tests/journal.rs` 12, `tests/mcp.rs` 19,
+  `tests/project.rs` 6 and `tests/serve.rs` 44, all passed; `tools/docs_check.py`. The Windows
+  leg — the sources' and the journal's unit tests, five times — waits for a gap between WS-SC1's
+  holds.
 
 ## Implementation notes of slice WS-MV10 (2026-11-27)
 

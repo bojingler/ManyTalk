@@ -128,6 +128,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   0.6.0 had no collision the identity hash's load reads 1.001 to 1.029 of 0.6.0's time on that loop
   and 0.999 to 1.019 on `send`, within the rows' spread; on x86-64 the price is not read yet.
 
+- **On Windows a same-size rewrite within one clock tick of the image's own write is no longer
+  missed** (ADR-035 K.8, J.7; slice WS-W2; 0.6.0's known limit). Windows gives a file's stamp its
+  size and time alone, and NTFS's clock ticks every few milliseconds, so a file rewritten to the
+  same size within one tick of a write of the image's shared that write's stamp; once two seconds
+  had passed without a poll or a compare, the stamp was trusted and the change missed for good.
+  The poll and the change journal's compare now remember when each base's stamp was read, and
+  trust it only when it was read two seconds or more after the file's last write — git's "racily
+  clean" rule, measured against the base's own read, not against now —; a file read sooner is read
+  and hashed at every look until one finds the same bytes late enough.
+
 ### Security
 
 - **On Windows the change journal is its user's alone wherever the project lies** (ADR-035 J.8;

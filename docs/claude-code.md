@@ -399,9 +399,9 @@ New-Item -ItemType Junction -Path $HOME\manytalk\current -Target $HOME\manytalk\
   ([the README](../README.md#the-release-archive)).
 - **The project**: the files of section 3.3, saved as UTF-8 by an editor — with or without a
   byte-order mark, with CRLF or LF line ends: the build, the poll and the image's saves read them
-  alike, a save keeping the mark (slice WS-MC4) —, then `manytalk test --project .`. A known limit:
-  a file rewritten with the same size within a few milliseconds of the image's own write of it can
-  go unnoticed when nothing polls within two seconds (ADR-035's notes of slice WS-MC4).
+  alike, a save keeping the mark (slice WS-MC4) —, then `manytalk test --project .`. A file
+  rewritten with the same size within a few milliseconds of the image's own write of it is noticed
+  too, however late the next poll comes (slice WS-W2; 0.6.0 could miss it).
 - **Claude Code**: `claude plugin marketplace add $HOME\manytalk\current\claude-code` once, and
   `claude plugin install manytalk@manytalk --scope project` in the project, as on macOS. Whether
   Claude Code starts the option's default, `manytalk`, as `manytalk.exe` from `PATH` is for
