@@ -271,15 +271,15 @@ SystemChangeNotifierTest >> testOnlyARecordOfTheNotifiersOwnIsTaken [
 	self should: [ SystemChangeNotifier notify: odd ] raise: InvalidArgument.
 	self should: [ SystemChangeNotifier notify: (SystemChange kind: #methodAdded className: 1.5 side: #instance selector: #original epoch: 0) ] raise: InvalidArgument.
 	self should: [ SystemChangeNotifier notify: (SystemChange kind: #notAKind className: #SystemChangeFixture side: #instance selector: #original epoch: 0) ] raise: InvalidArgument.
-	forged := ChangeJournal writer: 'browser session 9' during: [ SystemChange kind: #packageDefined package: (self freshName: 'MV3bForged') ].
+	"Since slice WS-K46 a package's record is PackageManager's alone: one forged elsewhere is refused and names no package (testAPackagesNameComesFromTheManagersRecordsAlone). The forged record here binds no global and covers no advance of the epoch, under one name every seed."
+	self should: [ SystemChangeNotifier notify: (SystemChange kind: #packageDefined package: (self freshName: 'MV3bForged')) ] raise: InvalidArgument.
+	forged := ChangeJournal writer: 'browser session 9' during: [ SystemChange kind: #globalBound className: #SystemChangeNotifierTestForged side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch method: nil replacing: nil package: nil since: nil advances: 0 ].
 	self assert: 'browser session 9' equals: forged writer.
 	changes := self changesDuring: [ SystemChangeNotifier notify: forged ].
 	self assert: 1 equals: changes size.
 	self assert: (SystemChange classOf: changes first) == SystemChange.
 	self assert: forged className equals: changes first className.
 	self assert: ChangeJournal writer equals: changes first writer.
-	"The forged package is no package: its name leaves the registry's again (CodeRegistry >> notePackagesOf:), so that a soak's seeds do not pile names up for packageOfCategory: to walk."
-	SystemChangeNotifier notify: (SystemChange kind: #packageRemoved package: forged className).
 	[ ChangeJournal writer: 'browser session 7' during: [
 		SystemChangeFixture addSelector: #claimed withMethod: (Compiler compile: 'claimed ^ 1' in: SystemChangeFixture classified: #probes) ].
 	  "Since slice WS-MV6 a workspace's evaluation notifies nothing itself: only the kernel's
@@ -291,6 +291,32 @@ SystemChangeNotifierTest >> testOnlyARecordOfTheNotifiersOwnIsTaken [
 	  SystemChangeNotifier flush.
 	  self assert: 'browser session 7' equals: (SystemChangeNotifier lastWriterOf: #SystemChangeFixture side: #instance selector: #claimed) ]
 		ensure: [ (SystemChangeFixture includesSelector: #claimed) ifTrue: [ SystemChangeFixture removeSelector: #claimed ] ]
+]
+
+{ #category : #tests }
+SystemChangeNotifierTest >> testAPackagesNameComesFromTheManagersRecordsAlone [
+	"Slice WS-K46 (WS-SL1c's finding: a test that forged a #packageDefined under a fresh name each seed made the registry keep every name, and every extension category's lookup walked them all, a soak slower seed by seed): notify: takes a record of a package kind — #packageDefined, #packageChanged, #packageRemoved — from PackageManager's own turn alone, so that the registry (CodeRegistry >> notePackagesOf:) names the packages the manager holds and no other. A forged definition is refused with InvalidArgument, and a method filed under its name's extension category belongs to its class's package; a forged removal or change of a real package is refused too, the package still known. A real definition through the manager names its package for such a method, and a real removal names it no more."
+	| forged real changes |
+	forged := self freshName: 'K46Forged'.
+	real := self freshName: 'K46Real'.
+	self should: [ SystemChangeNotifier notify: (SystemChange kind: #packageDefined package: forged) ] raise: InvalidArgument.
+	self should: [ SystemChangeNotifier notify: (SystemChange kind: #packageRemoved package: #SUnit) ] raise: InvalidArgument.
+	self should: [ SystemChangeNotifier notify: (SystemChange kind: #packageChanged package: #SUnit) ] raise: InvalidArgument.
+	[ changes := self changesDuring: [
+		SystemChangeFixture addSelector: #k46Packaged withMethod: (Compiler compile: 'k46Packaged ^ 1' in: SystemChangeFixture classified: ('*' , forged , '-probes') asSymbol).
+		SystemChangeFixture addSelector: #k46Packaged withMethod: (Compiler compile: 'k46Packaged ^ 2' in: SystemChangeFixture classified: #'*SUnit-probes') ].
+	self assert: #(#'Kernel-Tests' #SUnit) equals: (changes collect: [ :each | each package ]) asArray.
+	PackageManager apply: (PackageDefinition name: real requires: #() comment: nil).
+	changes := self changesDuring: [
+		SystemChangeFixture addSelector: #k46Packaged withMethod: (Compiler compile: 'k46Packaged ^ 3' in: SystemChangeFixture classified: ('*' , real , '-probes') asSymbol) ].
+	self assert: { real } equals: (changes collect: [ :each | each package ]) asArray.
+	PackageManager apply: (PackageRemoval name: real).
+	changes := self changesDuring: [
+		SystemChangeFixture addSelector: #k46Packaged withMethod: (Compiler compile: 'k46Packaged ^ 4' in: SystemChangeFixture classified: ('*' , real) asSymbol) ].
+	self assert: #(#'Kernel-Tests') equals: (changes collect: [ :each | each package ]) asArray ]
+		ensure: [
+			(SystemChangeFixture includesSelector: #k46Packaged) ifTrue: [ SystemChangeFixture removeSelector: #k46Packaged ].
+			PackageManager apply: (PackageRemoval name: real) ifRefused: [ :refusal | nil ] ]
 ]
 
 { #category : #'tests - plain data' }
