@@ -7952,3 +7952,14 @@ over theirs) and the `--disk` leg's package step (`disk_package_steps`: a packag
 `package.st` edited in the scratch directory, the bar naming its target, Load from disk… taking it
 in, one naming an unknown requirement refused with the manager's text, the dialog left open and the
 record as it was, the file put back and nothing differing).
+
+Checks (the Mac, 2026-11-27 14:14; targeted, no timed runs, every build and test started only while no
+`MEASURING` or `QUIET-WANTED` was held; the integrator's batch runs `scripts/check.sh`):
+`Web-Tools`, `Web-Server`, `Mcp-Server`, `Kernel-Tests`' `PackageManagerTest`, `PackageTest`,
+`SystemChangeNotifierTest`, `CodeRegistryTest` and `ClassDefinitionTest` and
+`Kernel-Compiler-Tests`' `ClassDefinitionReaderTest` under the reference and the parallel
+executor (521 each, 0 failed); `manytalk lint corpus`; `web/embed.py --check`;
+`tools/tests/test_browser_check.py` (105); the browser legs `--edit`, `--menus` and `--disk` on
+throw-away servers (`--port 0`), each stopped by its stop line; `cargo test -p manytalk --test
+mcp` (18); `tools/plugin_check.py` (10 of 10, its generated files written); `tools/docs_check.py`.
+No Rust changed.
