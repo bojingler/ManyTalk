@@ -46,10 +46,10 @@
 //!
 //! # Why the shadows
 //!
-//! The default build is S's byte for byte (ADR-025 H.7's D.1): `session.rs` names [`Executor`] and
-//! [`open_image_with`] through imports at the end of the file, which the feature points here and the
-//! default build at `mt_interp` and `mt_boot`, so that no line of the default build moves (a panic's
-//! location carries its line).
+//! The default build is S's byte for byte (ADR-025 H.7's D.1): `session.rs` names [`Executor`]
+//! and [`open_image_with`] through imports at the end of the file, which the feature points here
+//! and the default build at `mt_interp` and `mt_boot`, so that no line of the default build moves
+//! (a panic's location carries its line).
 
 use std::collections::BTreeMap;
 use std::io::Write;

@@ -12,9 +12,10 @@
 //! frames (ADR-031's notes of slice WS-P8.1a, where the count is derived instruction by
 //! instruction). Neither count is high enough to collect, so the method cache is never emptied.
 //! Since slice WS-R1P.1 the census counts the method lookups that fill the cache apart, with their
-//! loads (ADR-032 A.1 item 1: a copy's layout decides which sends share an entry of the
-//! direct-mapped cache, indexed by the selector's address): every rung is asserted exactly on the
-//! counts of execution, its lookups per iteration reported, and rungs 1 and 2 have none.
+//! loads (ADR-032 A.1 item 1: a copy's layout decided which sends shared an entry of 0.6.0's
+//! cache, direct-mapped by the selector's address; two ways by its identity hash since 0.7.0):
+//! every rung is asserted exactly on the counts of execution, its lookups per iteration reported,
+//! and rungs 1 and 2 have none.
 
 #![cfg(feature = "gc-census")]
 
@@ -59,8 +60,8 @@ fn rung1(n: u64) -> String {
 }
 
 /// The sends of rung 1's loop body per iteration: `ByteBuffer new:`, `at:put:`, `bitAnd:`, `at:` and
-/// `+` — the bound of its method lookups per iteration (one per send at most: a direct-mapped
-/// cache's collision, never a storm).
+/// `+` — the bound of its method lookups per iteration (one per send at most: a cache
+/// collision, never a storm).
 const RUNG1_SENDS: i64 = 5;
 
 /// The sends of rung 2's loop body per iteration: rung 1's five and the store's `at:put:` into the
@@ -247,10 +248,10 @@ fn is_lookup(key: &str) -> bool {
 
 /// The census per iteration against the hand count, exactly, on execution's counters — the steps,
 /// the loads and stores, the byte accesses and the allocations —; the method lookups per iteration
-/// are reported and not asserted (slice WS-R1P.1; ADR-032 A.1 item 1): the method cache is
-/// direct-mapped and indexed by the selector's address, so a copy's layout decides whether two of a
-/// loop's sends share an entry and miss at every send, which the hand counts, assuming every send
-/// hits, do not count. Answers the lookups' counters.
+/// are reported and not asserted (slice WS-R1P.1; ADR-032 A.1 item 1): until 0.6.0 the method
+/// cache was direct-mapped by the selector's address, so a copy's layout decided whether two of a
+/// loop's sends shared an entry and missed at every send, which the hand counts, assuming every
+/// send hits, do not count (two ways by the identity hash since 0.7.0). Answers the counters.
 fn expect(d: &HashMap<String, i64>, tag: &str, wanted: &[(&str, i64)]) -> HashMap<String, i64> {
     let (lookups, execution): (HashMap<String, i64>, HashMap<String, i64>) = d
         .iter()
@@ -366,11 +367,12 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
         ],
     );
     // Rung 1's method lookups are bounded, not forbidden (the integrator's ruling, 2026-11-20, in
-    // line with D75: layout-dependent interpreter costs are reported, not chased). The method cache
-    // is direct-mapped and indexed by (ClassIndex, selector oop address), so a change of the
-    // corpus's layout can make two of the loop's sends share an entry and miss at every send:
-    // slice WS-MC1a's corpus did, 2 lookups an iteration and 87 lookup loads. At most one lookup
-    // per send of the loop is a collision; more would be a lookup storm.
+    // line with D75: layout-dependent interpreter costs are reported, not chased). 0.6.0's method
+    // cache was direct-mapped by (ClassIndex, selector oop address), so a change of the corpus's
+    // layout could make two of the loop's sends share an entry and miss at every send: slice
+    // WS-MC1a's corpus did, 2 lookups an iteration and 87 lookup loads. 0.7.0's two ways by the
+    // identity hash keep two such sends; the bound stays. At most one lookup per send of the loop
+    // is a collision; more would be a lookup storm.
     let lookups_per_iteration = lookups1.get("lookups").copied().unwrap_or(0);
     if lookups_per_iteration > 0 {
         eprintln!(

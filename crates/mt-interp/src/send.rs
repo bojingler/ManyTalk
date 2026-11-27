@@ -63,15 +63,19 @@ struct CacheSet([Option<CacheEntry>; CACHE_WAYS]);
 
 /// The selector's key `k` in the method cache's index (ADR-026 B.5; slice WS-SC1): its identity
 /// hash — for a Symbol its semantic hash, held in `H1` from its completion (ADR-001; ADR-026
-/// Found 4), the same in every image, at every base, at `--gc-frozen-code on` and `off` and after
-/// every collection or re-form —, one load of its header. A selector that is no heap reference,
-/// which a send can be handed (an actor message's selector slot is read as it is), keys by its
-/// bits over 8, as the address index did, since it has no header to read. Always inlined: x86-64's
-/// inliner left it a call of every lookup in 0.2.1, where aarch64's inlined it (slice WS-A13.1).
+/// Found 4), computed from its bytes and the image's hash salt, so the same in every image built
+/// with one salt, at every base, at `--gc-frozen-code on` and `off` and after every collection or
+/// re-form —: `SharedHeap::ident_hash_inline`, `locate`'s loads of the heap's base and of the
+/// space's bump pointer and its two release asserts, then the load of the selector's `H1`. A
+/// selector that is no heap reference, which a send can be handed (an actor message's selector
+/// slot is read as it is), keys by its bits over 8, as the address index did, since it has no
+/// header to read. Always inlined, and the accessor too: x86-64's inliner left this a call of
+/// every lookup in 0.2.1 (slice WS-A13.1) and `SharedHeap::header1` one in 0.7.0's first build
+/// (WS-SC1's review), where aarch64's inlined both.
 #[inline(always)]
 pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
     if selector.is_reference() {
-        u64::from(heap.ident_hash(selector))
+        u64::from(heap.ident_hash_inline(selector))
     } else {
         selector.raw() >> 3
     }
@@ -92,9 +96,10 @@ pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
 /// - **The replacement**: a lookup compares the set's first way's tags (class, selector, epoch),
 ///   then the second's; a fill takes the first empty way — never filled since the last clear, or
 ///   holding another epoch's entry, which can never hit again — else the least recently used,
-///   which one bit per set names, written on a hit only when it changes, so that a loop's hits
-///   write nothing. Two keys of one set therefore never evict each other; a third evicts the one
-///   used longest ago.
+///   which one bit per set names, written on a hit only when it changes: a loop whose keys keep
+///   to one way of each set writes nothing, while two keys of one set used in turn — the `Plain`
+///   loop's `removeFirst` and `isEmpty` where they share a set — write it at every hit. Two keys
+///   of one set therefore never evict each other; a third evicts the one used longest ago.
 /// - **Why** (ADR-026 B.5's counts, WS-P4.1 in 0.2.1 and WS-SC1 on 0.6.0's image): the reference
 ///   suite's misses fall about fivefold against the 1 024 direct-mapped entries, the identity index
 ///   within 10 % of the address index's at this geometry, the least recently filled way more than
@@ -526,7 +531,8 @@ impl Interpreter {
     /// index `key`, selector key `k` ([`selector_key`]) —, with the slot it took; `None` when no
     /// class defines the selector, nothing filled. Out of line and cold, so that the hit path of
     /// [`lookup_cached`](Self::lookup_cached) and [`lookup_cached_at`](Self::lookup_cached_at),
-    /// which `send_at::<Level0>` inlines, is the key, the set's line and its tags alone.
+    /// which `send_at::<Plain>` and `send_at::<Level0>` call out of line, is the key, the set's
+    /// line and its tags alone.
     #[cold]
     #[inline(never)]
     fn lookup_fill(
