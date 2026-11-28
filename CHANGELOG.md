@@ -124,8 +124,12 @@ both platforms; the archives `manytalk-0.7.0-macos-arm64.tar.gz` and
   not by a walk of every name the registry knows.
 - Tests: three of the Windows timer thread's tests no longer race the thread they test (ADR-026's
   notes of WS-N3.2), one of which failed once in a Windows release gate; the class-side override
-  table's short check also checks the source written, the journal's record and a new version. The
-  product is unchanged.
+  table's short check also checks the source written, the journal's record and a new version;
+  Example 20's harness starts broader Level 0's predictor afresh instead of recompiling the
+  example's two computations, whose compile under the flag could leave `interestOn:` without a
+  predictor record at some layouts of the image, so that the release gate's stage-8 step failed it
+  (slice WS-K50), and `scripts/check.sh` runs the example under `--level0=broad`. The product is
+  unchanged.
 
 ### Security
 

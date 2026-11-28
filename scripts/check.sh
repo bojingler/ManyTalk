@@ -212,9 +212,11 @@ lane_i() {
     ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 \
         --filter Conformance-LevelZero
 
-    step "Conformance-LevelZero under --level0=broad, the reference executor (ADR-028 N.5; slice WS-D9.1)"
+    # Since slice WS-K50 with Example 20 (E-33.6-20), broader Level 0's suffix recovery, which only
+    # the release gate's stage-8 step ran under the flag until a change elsewhere broke it there.
+    step "Conformance-LevelZero and Example 20 under --level0=broad, the reference executor (ADR-028 N.5; slices WS-D9.1, WS-K50)"
     ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad \
-        --filter Conformance-LevelZero
+        --filter Conformance-LevelZero --filter Example20Level0SuffixRecovery
 
     # The quiet tail's verifying binary, in a target directory of its own (no lock shared with the
     # lanes' cargo runs), under nice as lane L's builds are.
@@ -278,9 +280,9 @@ step "Conformance-LevelZero under --level0, the parallel executor (ADR-022 K.5)"
 ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 --parallel \
     --filter Conformance-LevelZero
 
-step "Conformance-LevelZero under --level0=broad, the parallel executor (ADR-028 N.5; slice WS-D9.1)"
+step "Conformance-LevelZero and Example 20 under --level0=broad, the parallel executor (ADR-028 N.5; slices WS-D9.1, WS-K50)"
 ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad --parallel \
-    --filter Conformance-LevelZero
+    --filter Conformance-LevelZero --filter Example20Level0SuffixRecovery
 
 step "the whole image suite, the parallel executor, on the release binary (WS-K14)"
 ./target/release/manytalk test --image target/check-level0/kernel.mtimage --parallel

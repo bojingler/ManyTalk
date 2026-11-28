@@ -8333,6 +8333,54 @@ the reference and the parallel executor alike: `System` 28 passed; `Kernel-Tests
 passed, 17 skipped); `Web-Tools` 168 passed; `Web-Server` 103 passed; `Mcp-Server` 124 passed —
 0 failed anywhere —; `manytalk lint corpus`; `tools/docs_check.py`.
 
+### After the release gate (2026-11-28 07:09; slice WS-K50)
+
+0.7.0's release gate (main 5cdf4452) failed its step 1c on Windows and on the Mac:
+`Example20Level0SuffixRecovery>>testTheSuffixIsRecoveredAfterThePublishedBalance`, "schedule
+#depositAfterPublishedBalance incomplete: #(#level0Recovered)", under `--level0=broad` in every
+leg; the bisect put it at the merge of this slice. The cause is no change of this slice's product
+code, and Level 0's rules are unchanged:
+
+- *Not the code.* Onto the corpus before the merge, the slice's `System` changes alone (the
+  retired index, the notifier's refusal, the category's lookup) pass; its two counting fixtures
+  alone, `CodeRegistryCountingFixture` and `ToolSessionCountingFixture`, with no test using them,
+  fail — and so do three empty classes in `Kernel-Tests`, or the unchanged corpus of 5cdf4452
+  unpacked at one path rather than another, while two empty classes pass. A layout of the image,
+  not a behaviour.
+- *The mechanism* (`level0-stats`'s table of one failing run): `interestOn:` has no record, so it
+  ran inline; `feeFor:` was the one candidate, its segment read the deposits after the deposit and
+  no recovery could follow. A method finds its predictor record in a set of two ways chosen by its
+  class index and its selector's identity hash, both of which every other class and object of the
+  image shifts, and it is no candidate on a worker whose set holds two other methods' histories
+  (ADR-022 H.2, `Interpreter::level0_classify`: "a method the predictor cannot follow is not
+  tried"; a history is never evicted, so a suppression is never forgotten by a collision). The
+  example's harness, `forgetLedgerPredictions`, installed the two computations again from their
+  sources right before the program, so the in-image compiler ran under broader Level 0 there and
+  left some 160 records with a history: at some layouts one of them, with another, filled
+  `interestOn:`'s set.
+- *The fix*, the example's harness alone: `forgetLedgerPredictions` resets the predictor on every
+  worker once the actors are idle (`RuntimeDiagnostics resetLevelZeroPredictor`, as `Level0Case >>
+  forgetPredictions` does) instead of recompiling, so the program starts with no record but its
+  own (18 in the same run, both computations among them). The example's program, its orders and
+  its assertions are as they were.
+- *The proof*, each over seeds 1..30 under `--level0=broad`: the six layouts found failing — 5cdf4452
+  unpacked, and the parent of the merge with three empty classes, with the two fixtures, with the
+  fixtures and their tests, with every test file of the slice — fail as the example was and pass
+  with the fix; with the old harness and a reset after it they pass too (the predictor's state
+  decides, not the layout). Nine further layouts (zero to eight empty classes) pass both ways.
+- *So that it cannot slip again*, `scripts/check.sh`'s two `--level0=broad` steps run
+  `Example20Level0SuffixRecovery` beside `Conformance-LevelZero`, under both executors (some
+  0.05 s): until now only the release gate's stage-8 step ran the example under the flag.
+- *What the slice keeps.* Nothing of WS-K46 or of its review changes.
+
+Checks (the Mac, each step behind the lock, 07:09): the example over seeds 1..30 under
+`--level0=broad` (both executors, one worker, `MANYTALK_GC_STRESS=1000`), `--level0` and without
+the flag (both executors), every run 0 failed; `Conformance-LevelZero` under `--level0=broad`
+under both executors (82 passed), and with the example as `scripts/check.sh` now runs it (84);
+`System`, `Kernel-Tests`, `Web-Tools` and `Mcp-Server` under both executors (28, 1 047 with 17
+skipped, 179, 129; 0 failed); `mt-boot`'s `--test temporaries`; `manytalk lint corpus`;
+`tools/docs_check.py`.
+
 ## Implementation notes of slice WS-W2 (2026-11-27)
 
 0.7.0's Windows half, a first visit to the administrator's Windows machine, which the
