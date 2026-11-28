@@ -48274,6 +48274,149 @@ above:
    0.6.0's slot collision at `on` gone (D152) 2. Where no slice's reading gives a cause, the row is
    named "not traced" (D75: no per-row digging).
 
+### The moved rows, read against 0.6.0 interleaved (WS-P13b)
+
+A bounded look after the holds (D75, in D131's form; slice WS-P13b) asked one question: are the
+upward moves that the lists above name "not traced" real, or effects of the session and the layout?
+The rows: the stack band's `send`, `object` and `Array`; `family_costs`' establishment with 16 / 256
+undo entries (+42.6 %); `tx_costs`' class-variable rows (+9.8 to +29.9 % of their added ns);
+`tm_costs`' read-version extension (+16.4 %); and `classSide`'s dynamic binding's default (+4.7 %).
+The holds above read this candidate against 0.6.0's rows from another session (WS-P12.1's). This
+look reads both versions in one session, interleaved.
+
+- **Hold B1, 0.6.0 against the candidate.** The configurations: 0.6.0's candidate d3c22e8e, built
+  again from a `git archive` (its `manytalk` at L0 and L1 and its image byte for byte WS-P12.1's),
+  and this section's own L0 and L1 binaries and image. The commands:
+  - the `interp` doits of `platform_costs`, verbatim, each with the baseline's 300 ms warm wait,
+    timed through `manytalk run` over each configuration's own binary and image, six rounds;
+  - `tx_costs --only rollback,detection --runs 5`, one invocation over the four builds (`--build`);
+  - `family_costs --only acceptor,witness,heap`, `tm_costs --only transactional` and `sched_costs
+    --only classSide`, each `--runs 5` with each configuration's own bench, three rounds.
+
+  The configurations alternate run by run, the order reversed every other round. 2026-11-28
+  22:54:05 to 23:40:42, after 528 s of waiting for 60 s below 5 % (Time Machine's `backupd` at up
+  to 398 % of a core, Spotlight's `corespotlightd`: macOS's own, not touched). The floor was
+  2.14 %; the driver's 90 readings median 2.25 % (1.3 to 22.0 %), 9 of them at 5 % or more; 7 of
+  45 bench tries were marked and repeated. Of the `interp` rows' 73 tries, 25 were marked, and the
+  12 whose second try was marked too were kept marked. `tx_costs`' kept try followed a settle
+  guard without a quiet reading (`mediaanalysisd` at 284 %); its rollback section read 1.9 / 2.8 %,
+  and its first try, marked, agrees within 1.3 %. The bound deferred the benches' fourth round.
+- **A first attempt of B1**, 21:55:46, ended at 22:04, when the release machine was restarted. It
+  is void, and its four `interp` rounds stand below as data, not as a reading.
+- **σ**, ADR-026 A.1's: the larger of each version's layout move (|L1 / L0 − 1|) and the four
+  configurations' ranges over their medians. `tx_costs` prints medians only: for it σ is the layout
+  move and the two tries' difference. A row is **really slower** when the candidate over 0.6.0 lies
+  above 1 + σ at both layouts.
+
+B1's medians, `L0 (L1)`:
+
+| table | row | the baseline: the candidate's against 0.6.0's | 0.6.0 (d3c22e8e) | 88b60ca9 | 88b60ca9 over 0.6.0 | σ | B1's verdict |
+|---|---|---:|---:|---:|---:|---:|---|
+| stack band | `send`, reference executor, ms | 1.125 (1.143) | 693.0 (697.0) | 698.0 (693.5) | 1.007 (0.995) | 0.016 | within σ |
+| stack band | `send`, one worker, ms | 0.979 (0.980) | 690.0 (691.0) | 695.5 (693.5) | 1.008 (1.004) | 0.037 | within σ |
+| stack band | `object`, one worker, ms | 1.089 (1.072) | 384.5 (365.5) | 344.5 (341.5) | 0.896 (0.934) | 0.138 | within σ |
+| stack band | `Array`, reference executor, ms | 1.075 (1.024) | 571.5 (574.5) | 548.0 (539.5) | 0.959 (0.939) | 0.016 | faster beyond σ |
+| family_costs | an establishment, 16 undo entries, ns | +42.6 % | 25.60 (25.50) | 46.70 (44.10) | 1.824 (1.729) | 0.980 | within σ (two modes) |
+| family_costs | an establishment, 256 undo entries, ns | — | 563.0 (556.1) | 571.2 (562.7) | 1.015 (1.012) | 0.119 | within σ |
+| tm_costs | a read-version extension at a read set of 8, cell, ns | +16.4 % | 26.56 (25.94) | 26.14 (25.73) | 0.984 (0.992) | 0.160 | within σ |
+| tm_costs | a read-version extension at a read set of 1, stripe, ns | +7.9 % | 4.07 (4.71) | 5.22 (4.77) | 1.283 (1.012) | 0.597 | within σ |
+| classSide | a dynamic binding's default, ns per read beyond the loop's | +4.7 % | 127.0 (127.0) | 152.0 (156.0) | **1.197 (1.228)** | 0.039 | **slower** |
+| tx_costs | a `var` class variable write, inside, ms (added ns) | +29.9 % (added) | 617 (617) (3.69 (6.19)) | 669 (674) (29.66 (35.16)) | **1.084 (1.092)** | 0.008 | **slower** |
+| tx_costs | a class-side `var` slot read, a stripe, inside, ms (added ns) | +19.1 % (added) | 604 (611) (12.19 (14.19)) | 656 (662) (36.66 (40.16)) | **1.086 (1.083)** | 0.012 | **slower** |
+| tx_costs | a class-side `var` slot write, inside, ms (added ns) | +9.8 % (added) | 719 (730) (2.19 (8.69)) | 775 (787) (28.16 (35.66)) | **1.078 (1.078)** | 0.015 | **slower** |
+
+`tx_costs`' other rows inside one transaction moved with them: the `var` class variable read 1.084
+(1.090), the owned rows 1.050 to 1.081, the empty transaction 1.024 (1.027). Their outside rows
+and the `SharedStorage` rows, inside and out, read 0.991 to 1.012.
+
+**Across the restart.** The void attempt read the same files with the same driver, 21:57 to 22:02:
+`send` 1.113 (1.118) of 0.6.0's under the reference executor and 1.160 (1.167) on one worker,
+`Array` 1.084 (1.074). After the restart B1 reads 1.007 (0.995), 1.008 (1.004) and 0.959 (0.939).
+The candidate's L0 binary read `send` at 770.5 and 802.0 ms before the restart and 698.0 and 695.5
+after; 0.6.0's L0 read 692.5 and 691.5 before, 693.0 and 690.0 after. One file, one command line,
+moved by 10 to 15 % between two boots of the machine. That is the session's effect (not traced,
+D75), and so the baseline's `send` row is too.
+
+**Hold B2, the bisection** of the rows B1 found slower, at L0, over main's commits in order:
+- 95ff2b6a, whose `manytalk` is d3c22e8e's byte for byte;
+- 8857314c, WS-SC1's method cache alone on 0.6.0's image; its code sections are those of b61b203e,
+  WS-SC1's measured candidate, byte for byte;
+- e6e625be (batch N), 2480581d (batch O) and 106469ab (batch P, whose `manytalk` is b0c525d9's);
+- e2f8c3a1, the cut: its `manytalk` is 88b60ca9's, its image is not;
+- 88b60ca9;
+- two crossed configurations: 88b60ca9's `manytalk` on 0.6.0's image (`x88i06`), and 0.6.0's on
+  88b60ca9's image (`x06i88`).
+
+`tx_costs` ran once over the nine builds, unmarked. `sched_costs --only classSide` ran three
+rounds, alternating, the order reversed every other round. 2026-11-28 23:43:41 to 2026-11-29
+00:30:03, after 62 s of waiting. The floor was 2.41 %; the driver's 92 readings median 2.38 % (1.2
+to 19.3 %), 9 of them at 5 % or more; 11 of 46 tries were marked and repeated. A third command,
+`family_costs` (one round, data only), came last; the bound deferred its second round. The medians:
+
+| row | 95ff2b6a | 8857314c | e6e625be | 2480581d | 106469ab | e2f8c3a1 | 88b60ca9 | `x88i06` | `x06i88` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| classSide: a dynamic binding's default, ns beyond the loop's | 124 | **162** | 160 | 152 | 156 | 154 | 154 | 155 | 127 |
+| classSide: a bound write-once cell, ns beyond the loop's | 257 | **311** | 309 | 288 | 283 | 286 | 287 | 286 | 260 |
+| classSide: a process-local value, ns beyond the loop's | 261 | 260 | 260 | **282** | 281 | 281 | 280 | 281 | 262 |
+| classSide: the loop, ms | 125 | 124 | 125 | 125 | 124 | 125 | 124 | 124 | 125 |
+| tx_costs: a `var` class variable write, outside / inside, ms | 609 / 611 | **660 / 645** | 657 / 642 | **608 / 669** | 608 / 672 | 609 / 669 | 604 / 668 | 609 / 667 | 609 / 617 |
+| tx_costs: a class-side `var` slot read, outside / inside, ms | 576 / 599 | **632 / 631** | 629 / 630 | **590 / 663** | 583 / 652 | 578 / 661 | 580 / 653 | 580 / 660 | 579 / 603 |
+| tx_costs: an owned read, outside / inside, ms | 776 / 804 | 841 / 791 | 838 / **872** | 774 / **795** | 794 / 802 | 776 / **858** | 780 / 857 | 777 / 858 | 777 / 799 |
+| `step::<InAttempt>`, the transaction's dispatch loop (7 524 bytes in every build): its offset in a 16 KiB page | 15 440 | 15 632 | 1 936 | 272 | 2 512 | 2 576 | 2 576 | — | — |
+
+From 8857314c on, no source line of the interpreter's crates changed. Only these did: the
+`manytalk` crate (serve, MCP, the journal, the supervisor, takeover), mt-platform's owner-only
+directories (WS-W2) and, at 106469ab, mt-sched's scheduler; e2f8c3a1's Rust changed only the
+version. In those builds no function of `mt-interp` changed its size. Only the `manytalk` crate's
+implementations of its traits did, and at e2f8c3a1 nine functions changed by the version bump's
+inlining. `send_at::<InAttempt>` has 1 472 bytes in every build, 95ff2b6a's included.
+`x06i88` reads 0.6.0's values and `x88i06` the candidate's, so the image moves none of these
+rows.
+
+**The verdicts:**
+
+1. **`send`**: not real. Interleaved in one session it reads 1.007 (0.995) under the reference
+   executor and 1.008 (1.004) on one worker, within σ, as WS-SC1 read it (1.001 to 1.019). The
+   baseline's 1.125 (1.143) is a session effect: the same file read 1.113 (1.118) before the
+   machine's restart and 1.007 (0.995) after.
+2. **`object` on one worker**: not real. It reads 0.896 (0.934), within σ 0.138: 0.6.0's binaries
+   read it at about 340 or 384 to 394 ms, by run, as the candidate's did in the baseline (376 to
+   434).
+3. **`Array` under the reference executor**: not real. It reads faster beyond σ, 0.959 (0.939),
+   where the void attempt read 1.084 (1.074): the session's.
+4. **`family_costs`' establishment with 16 undo entries**: not real by A.1's rule (σ 0.98). The row
+   has two modes, about 25 and 45 ns, and both versions reach both: 0.6.0's L1 read 48.5 ns once in
+   B1, 95ff2b6a 42.8 and 8857314c 22.1 in B2. In B1 all six of the candidate's runs read the upper
+   mode. With 256 entries the row reads 1.015 (1.012).
+5. **`tm_costs`' read-version extension**: not real, 0.984 (0.992) at a read set of 8. The outlier
+   was 0.6.0's baseline reading, measured under load (D150). Quiet, its binary reads 26.56
+   (25.94) ns, and 0.5.0's read 26.56 (27.01).
+6. **`classSide`'s dynamic binding's default**: **real**, and larger read interleaved: 1.197
+   (1.228), 127 → 152 (156) ns. **It first moves at 8857314c**, WS-SC1's method cache alone (D153),
+   on 0.6.0's own image: 124 → 162 ns. The bound write-once cell's read moves with it (257 → 311
+   ns). The move is the binary's, not the image's. At 2480581d, where no interpreter source changed,
+   the row eased to 152 ns: part of it follows the code's placement. The cache misses nothing in the
+   loop: for 1 000 000 reads on one worker, 2 000 056 hits and 78 misses, the same under its
+   simulation of 0.6.0's cache (the measuring build `placement` of 88b60ca9, `MT_CACHE_SIMS=on`,
+   untimed). So the move is no conflict; it lies in the hit path or in the code's placement, and is
+   not traced further (D75). The process-local value's read moves at 2480581d instead (+8 %), with
+   the code's placement.
+7. **`tx_costs`' class-variable rows**: **real in this session at both layouts**: inside one
+   transaction 1.078 to 1.092 of 0.6.0's time, while the rows outside it read 0.6.0's. **But they
+   follow the build's code placement, not a code change**. They first move at 8857314c, outside and
+   inside the transaction alike (+5 to +10 %), and take their present reading **at 2480581d**,
+   inside alone (+9 to +11 %), where no interpreter source changed. The owned rows inside a
+   transaction move up and down between commits that change no interpreter source; the version bump
+   alone, at e2f8c3a1, moves the owned read from 802 to 858 ms. Meanwhile the dispatch loop's code
+   is the same size in every build, and only its page offset moves. This is ADR-027's finding P5.5-1
+   (the one-unit build re-laid out by a change elsewhere), reproduced in one session and on both of
+   this candidate's layouts.
+
+So one row moved with code: `classSide`'s dynamic binding's default, at WS-SC1's method cache,
+about 30 ns a read. Of the others, the `tx_costs` rows follow the code's placement. The `send`,
+`object` and `Array` rows, `family_costs`' 16 undo entries and the read-version extension are
+effects of the session or the run, not of the code.
+
 ### `tools/baseline_check.py` on this section (J.1 step 5)
 
 Without `--with-benches`: "the §34.4 baseline is present, measured on this tree, every check holds"
