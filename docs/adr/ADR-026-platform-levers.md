@@ -2428,7 +2428,9 @@ after 60 s of readings below 5 %, the configurations alternating run by run.
 - *H2* (lock 14:38 to 15:38; quiet only from 15:17, after 39.6 minutes): `lever-cache`'s
   `G.suite-reference` and `G.suite-15-default` at `on`, planned at three rounds, at least 20
   minutes after H3 with the lock free (the coordinator's request, for the TESSERA session's merge
-  checks); stopped at the hold's 60 minutes by the coordinator's ruling after **one round**.
+  checks); stopped at the hold's 60 minutes by the coordinator's ruling after one round. *H2n*
+  (2026-11-27 23:30 to 00:05, an unattended chain at the coordinator's ruling, quiet after 63 s):
+  the same command's two remaining rounds.
 
 The prices, read against the base:
 
@@ -2454,9 +2456,8 @@ The prices, read against the base:
   `on`: 0.92 to 1.95 points above (1.95 at L0, `on`); on the other four rows it lies on either side
   of the base's.
 - *64 KiB of entries a worker*, restricted Level 0's arrays 6 KiB beside them (the test above).
-- *The reference suite at the reference executor and at 15 workers* (H2, one round): 0.985 / 0.984
-  (σ 0.009) and 0.984 / 0.985 (σ 0.006), not above 1 + σ — σ the layout moves alone, since one
-  round gives no run-to-run range; a slot for more rounds is the coordinator's to give.
+- *The reference suite at the reference executor and at 15 workers* (H2 and H2n, three rounds):
+  0.979 / 0.983 (σ 0.019) and 0.984 / 0.988 (σ 0.014), not above 1 + σ.
 
 **Departures**, each small:
 
@@ -2583,3 +2584,10 @@ checks for the region and the semispaces, or kept beside the entry — a change 
 path to measure in a later window; (3) the least recently filled way, no read on the hit path, at
 2.8 % more misses on the suite; (4) the address index at two ways (0.2.1's `ws-a13.1-addr`), no
 load, which D153's second clause excludes: its hits follow placement again.
+
+**The administrator's decision D159** (after Part X): option (1), ship as built. The cost at `off`
+on x86-64 — `level0_costs`' idle rows at 1.00 to 1.04 of 0.6.0's, three of ten cells above 1 + σ,
+the loop itself costing with the flag off as with it on — is a known limit of 0.7.0, stated in the
+CHANGELOG's `[Unreleased]` for the release cut to carry. A cheaper key path, the hash read without
+`locate`'s general checks (option 2), is the tuning round's, after the JIT, which changes the
+send's path in any case (D75).

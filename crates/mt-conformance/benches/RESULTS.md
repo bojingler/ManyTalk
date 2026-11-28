@@ -46755,18 +46755,21 @@ loop is the base's within 0.5 % (3 029 / 3 038 against 3 015 / 3 025) and its fl
 default `on`; the lock taken at 14:38:14, at least 20 minutes after H3 with the lock left free for
 the TESSERA session's merge checks; the quiet rule met only at 15:17:48, after 2 374 s of readings
 mostly 4.5 to 16 %, system daemons among them; stopped at the hold's 60 minutes by the
-coordinator's ruling, after its first round). **One round** of each suite, the four configurations
-once each — the planned three rounds not reached, so σ here is the layout moves alone, without a
-run-to-run range; 11 runs, 3 of them repeated after a reading at 5 % or more, one kept marked
-(`G.suite-15-default` at the candidate's L1). Wall time, s (the second try where there were two):
+coordinator's ruling, after its first round: 11 runs, 3 of them repeated after a reading at 5 % or
+more, one kept marked). **Hold H2n, the suites' two remaining rounds** (the same command and
+binaries, `--runs 2`, an unattended chain at the coordinator's ruling: the lock 2026-11-27 23:30:20
+to 2026-11-28 00:05:06, D55's rule met at 23:31:23 after 63 s, the floor 2.26 %; 19 runs, 3 of them
+repeated, one kept marked). Wall time, s, the medians of the three rounds (the second try where
+there were two), `keep` over both holds' records:
 
 | suite | base L0 | base L1 | candidate L0 | candidate L1 | ρ₀ / ρ₁ | σ |
 |---|---:|---:|---:|---:|---:|---:|
-| the reference suite (`manytalk test`) | 97.2 | 96.5 | 95.7 | 94.9 | **0.985 / 0.984** | 0.009 |
-| 15 workers (`manytalk test --workers 15`) | 104.6 | 104.0 | 102.9 | 102.4 (marked) | **0.984 / 0.985** | 0.006 |
+| the reference suite (`manytalk test`) | 96.4 | 95.6 | 94.4 | 94.0 | **0.979 / 0.983** | 0.019 |
+| 15 workers (`manytalk test --workers 15`) | 103.6 | 103.0 | 102.0 | 101.8 | **0.984 / 0.988** | 0.014 |
 
-Neither lies above 1 + σ (`keep`'s rule (ii)); both read 1.5 to 1.6 % faster, as the counts'
-misses would have them, in one round. The candidate's suites in the slice's checks (its L0 binary,
+Neither lies above 1 + σ (`keep`'s rule (ii)); both read 1.2 to 2.1 % faster, as the counts' misses
+would have them (H2n's two rounds alone: 0.984 / 0.983 and 0.986 / 0.988, σ 0.011 and 0.006). The
+candidate's suites in the slice's checks (its L0 binary,
 outside the holds): 2 111 tests, 1 981 passed, 130 skipped and none failed under the reference
 executor and on 15 workers; 2 029 passed under `--level0`, 2 064 under `--level0=broad`.
 
@@ -46774,9 +46777,9 @@ executor and on 15 workers; 2 029 passed under `--level0`, 2 064 under `--level0
 and `tx_costs`' `Plain` path within 1 + σ of the base at `on` and at `off` (one cell of H1 above,
 1.029 against 1.025, read again within in H3), the `Plain` loop at `on` within 1 + σ of `off`
 (0.995 to 1.010, where 0.6.0 read 1.12 to 1.14), the idle rows within 1 + σ at both settings, the
-suites not above 1 + σ in H2's one round. What it costs where 0.6.0 had no collision: the `Plain`
+suites not above 1 + σ over three rounds. What it costs where 0.6.0 had no collision: the `Plain`
 loop at `off` 1.001 to 1.029 of the base's and `send` 0.999 to 1.019, the identity hash's load, and
-0.92 to 1.95 points more idle cost on the `Plain` row. The suites' σ rests on one round. The
+0.92 to 1.95 points more idle cost on the `Plain` row. The
 review's fix of the x86-64 hit path (`SharedHeap::ident_hash_inline`, after b61b203e) leaves the
 release build's code sections as they were (`b93a00b3ccdd5a5d…` both), so these readings stand
 for it. **Open for 0.7.0's Windows window: the x86 price is not read; the asm shows the hit path's
@@ -46927,7 +46930,9 @@ At `off`, where the base has no collision, the `interp` rows and the `Plain` pat
 with the flag off as much as with it on; the idle cost (on − off) is not above the base's on any
 row. 0.2.1's loss on this machine (flag-on rows 1.6 to 4.9 %, flag-off rows within) is not what
 is read here: the flag-on rows read 0.997 to 1.023 at `off`. ADR-026's notes of slice WS-SC1 trace
-the cost and give the administrator's options (D153).
+the cost and give the administrator's options (D153). **The administrator chose to ship as built
+(D159): the idle rows' cost at `off` on x86-64 is a known limit of 0.7.0**, and a cheaper key path
+is the tuning round's, after the JIT.
 
 ## Commands
 

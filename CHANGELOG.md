@@ -64,7 +64,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   0.6.0's image the reference suite's misses fall from 6.5 to 12.7 million, varying with where the
   collector and the region place selectors, to 1.90 to 1.91 million at every placement measured
   (ADR-026's notes of slice WS-SC1); on the release machine the reference suite and the suite on
-  15 workers ran at 0.984 to 0.985 of 0.6.0's time (one round, RESULTS.md). The epoch, the clear
+  15 workers ran at 0.979 to 0.988 of 0.6.0's time (three rounds, RESULTS.md). The epoch, the clear
   and the emptying at every collection are as before. The measuring build `placement` counts the
   new geometry, and B.5's simulations take the identity hash from the cache's key.
 
@@ -130,6 +130,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the journal is kept as before, every user's to read, and standard error says so (untested: no
   such volume was at hand). The guarantee is the journal's own: a project folder other accounts
   may write — its sources, its image, the `build/` that holds the journal — is theirs to change.
+
+### Known limits
+
+- **On x86-64 at `--gc-frozen-code off` the method cache's key costs up to about 4 % on loops of
+  hits** (ADR-026's notes of slice WS-SC1, part X; the administrator's decision D159): on the
+  administrator's Windows machine `level0_costs`' idle rows read 1.00 to 1.04 of 0.6.0's time at
+  `off`, three of ten cells above the rows' spread, with the flag off as much as with it on, where
+  0.6.0 had no collision; at `on`, the default, the same loops run at 0.86 to 0.90 of 0.6.0's. A
+  cheaper path for the key, the selector's hash read without `locate`'s general checks, is the
+  tuning round's, after the JIT.
 
 ## [0.6.0] - 2026-11-26
 
