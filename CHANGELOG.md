@@ -122,8 +122,6 @@ both platforms; the archives `manytalk-0.7.0-macos-arm64.tar.gz` and
   refused with `InvalidArgument` from any other process. A forged name each seed had made a soak
   slower seed by seed; an extension category's package is now found by a lookup of its candidates,
   not by a walk of every name the registry knows.
-- The browser's bar of files changed on disk clears when a file is back at its base, and Load from
-  disk…'s "Nothing differs" reads the bar again, where 0.6.0 kept naming the file.
 - Tests: three of the Windows timer thread's tests no longer race the thread they test (ADR-026's
   notes of WS-N3.2), one of which failed once in a Windows release gate; the class-side override
   table's short check also checks the source written, the journal's record and a new version. The

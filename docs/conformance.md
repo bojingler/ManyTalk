@@ -3327,7 +3327,8 @@ machine).
 ADR-021 A.2 as ADR-022 A.3 and ADR-028 A.4 change it (§21.1, §21.4, §21.6, §34.1, §34.2; slices
 WS-D7.1, WS-D8.1, WS-D8.2, WS-H2.2, WS-D9.1, WS-H5.2, WS-H6.1, WS-RCH, WS-FCH and WS-MCH).
 ManyTalk 0.7 is a conforming implementation of the reference language; every execution without
-`--level0` is a reference execution, as 0.1's to 0.6's were. With `--level0` (`--level0=restricted`) it runs
+`--level0` is a reference execution, as 0.1's to 0.6's were. With `--level0`
+(`--level0=restricted`) it runs
 **restricted Level 0** (stage 7): speculative pure prefetch with deferred references, off by
 default, under which the committed projection of an execution refines the reference language
 (§21.4), checked by the differential oracle over seeds (ADR-022 F) and by the stage-7 rows. With
