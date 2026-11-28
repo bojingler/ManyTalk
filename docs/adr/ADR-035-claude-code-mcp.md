@@ -8997,3 +8997,64 @@ Checks of the fixes (2026-11-27 19:52; each started only while no `MEASURING` or
 executors (450 each, 0 failed); `cargo test -p mt-boot --test temporaries`; the browser legs
 `--edit` and `--disk`; `web/embed.py --check`; `tools/plugin_check.py` (its generated files
 written); `tools/docs_check.py`.
+
+## WS-K51's note (2026-11-28)
+
+The Windows release gate on the 0.7.0 candidate (main e2f8c3a1) failed once at step 1d
+(`gc-verify-compact`: the verifying binary, `MANYTALK_GC_STRESS=10000`, 63 workers, `--gc-compact
+always`, the region formed): `McpEndpointTest >> testABrowserTabsCancelReachesTheWorkspacesSession`,
+"schedule #mcpTabCancelHeld incomplete: #(#mcpTabCancelHeld)" — the test's evaluation never
+arrived at its checkpoint. The verifiers found nothing, and the step, the test alone over 20 seeds
+under the verifier and over 100 on the release binary passed again. ADR-033's notes of WS-FC2 had
+met the same failure once (63 workers, `--gc-compact always`, the region at `off`).
+
+**The race is the test's.** `runSchedule:during:` fails unless every checkpoint of its script was
+arrived at (ADR-011 A.1). The evaluator records its turn's pid in the control cell
+(`ToolEvaluator >> recordingTurn:`) before `ToolSession >> evaluate:id:` checks the arguments,
+parses the source for its warnings, compiles and runs it; the test cancelled as soon as
+`evaluationPid` answered the pid. A cancel that reached the session in between cancelled the
+evaluation before `Checkpoint reach: #mcpTabCancelHeld`, and the script reported the checkpoint
+never arrived at. The product did what it should: the cancel was taken, the reply was
+`evaluationCancelled` and the workspace went on (the test got past both waits that follow).
+`ToolSessionTest`'s cancel tests had the same window closed already: they cancel once the
+evaluator waits on `#checkpoint`.
+
+**The fix** (`McpEndpointTest >> serveUntilHeldAt:`): the endpoint is served, with `serveUntil:`'s
+bound, until the installed script's remaining no longer names the checkpoint — a process arrived
+there and is held, the script ordering the release before it —, and only then is the cancel sent.
+The test still proves what it proved: a tab's cancel of a held evaluation reaches the workspace's
+session, the reply is `evaluationCancelled`, the workspace goes on. The two other tests that cancel
+a held evaluation once its pid was recorded had the same window and wait the same way:
+`testTheClientsCancelEndsTheEvaluationAndNothingIsSent` and
+`testLegacySessionsKeepTheirRequestIdsApart`. The tests that release a held evaluation instead of
+cancelling it have no such window (the evaluation arrives at its checkpoint later, and still
+counts), and those whose cancel is the endpoint's own timeout
+(`testATimeoutCancelsTheEvaluationAndProgressIsReported`,
+`testAnInspectionThatNeverAnswersIsCancelledAtItsLimit`) count their limit from the request's
+send, 140 ms and 1.2 s at their 20 ms a second, a wider margin than a poll: left as they are.
+
+**Before and after** (the Mac, 2026-11-28; no timed run, each started only while no `MEASURING` or
+`QUIET-WANTED` was held):
+
+- *Before, as the test was.* Not met on the Mac: the gate's leg (the image suite under the
+  verifying binary, `MANYTALK_GC_STRESS=10000`, `MANYTALK_GC_EAGER=1`, 63 workers, 15 copy
+  threads — the Mac's cores less one —, `--gc-compact always`, `--gc-frozen-code on`) three times,
+  2 003 passed and 0 failed each; the test alone under the same settings over seeds 1..1000, and
+  over 200 seeds on the release binary under `--parallel`, passed. The window is narrow: a cancel
+  goes from the test's process through the session's front process to the evaluator's turn, and
+  the evaluator only has to parse and compile one line meanwhile.
+- *Before, the window widened.* A scratch copy of the test (never committed) with a loop of 300 000
+  additions before the checkpoint failed every seed, 20 of 20 run one by one on the release binary
+  under `--parallel`, with the gate's text, "schedule #mcpTabCancelHeld incomplete:
+  #(#mcpTabCancelHeld)"; its twin without the completeness assertion showed over 100 seeds what
+  such a cancel does: the reply `evaluationCancelled`, the script's remaining
+  `#(#mcpTabCancelHeld)`, the workspace's next evaluation 7. The same widened test with
+  `serveUntilHeldAt:` passed 100 of 100 seeds.
+- *After.* The three tests over seeds 1..1000 at 63 workers under the verifying binary (the gate's
+  settings above) and on the release binary under `--parallel`, and over seeds 1..100 under the
+  reference executor: all passed. `Mcp-Server` under both executors, 129 of 129 each; the gate's
+  leg on the fixed tree once, 2 003 passed and 0 failed.
+
+Checks (the Mac, 2026-11-28, 11:47 to 12:08): `Mcp-Server` under both executors; the three tests
+over the seeds above; `cargo test -p mt-boot --test temporaries`; `manytalk lint corpus`;
+`tools/docs_check.py`.
