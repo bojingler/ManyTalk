@@ -8363,11 +8363,12 @@ code, and Level 0's rules are unchanged:
   forgetPredictions` does) instead of recompiling, so the program starts with no record but its
   own (18 in the same run, both computations among them). The example's program, its orders and
   its assertions are as they were.
-- *The proof*, each over seeds 1..30 under `--level0=broad`: the six layouts found failing — 5cdf4452
-  unpacked, and the parent of the merge with three empty classes, with the two fixtures, with the
-  fixtures and their tests, with every test file of the slice — fail as the example was and pass
-  with the fix; with the old harness and a reset after it they pass too (the predictor's state
-  decides, not the layout). Nine further layouts (zero to eight empty classes) pass both ways.
+- *The proof*, each over seeds 1..30 under `--level0=broad`: the six layouts found failing —
+  5cdf4452 unpacked, and the parent of the merge with three empty classes, with the two fixtures,
+  with the fixtures and their tests, with every test file of the slice — fail as the example was
+  and pass with the fix; with the old harness and a reset after it they pass too (the predictor's
+  state decides, not the layout). Nine further layouts (zero to eight empty classes) pass both
+  ways.
 - *So that it cannot slip again*, `scripts/check.sh`'s two `--level0=broad` steps run
   `Example20Level0SuffixRecovery` beside `Conformance-LevelZero`, under both executors (some
   0.05 s): until now only the release gate's stage-8 step ran the example under the flag.
