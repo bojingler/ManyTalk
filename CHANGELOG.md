@@ -129,8 +129,10 @@ both platforms; the archives `manytalk-0.7.0-macos-arm64.tar.gz` and
   example's two computations: the in-image compiler's own records, made under the flag, could fill
   `interestOn:`'s predictor set at some layouts of the image, so that it ran inline and the release
   gate's stage-8 step failed the example (slice WS-K50); `scripts/check.sh` runs the example under
-  `--level0=broad`. The product is
-  unchanged.
+  `--level0=broad`; the MCP endpoint's three cancel tests, a browser tab's among them, cancel an
+  evaluation once it is held at its checkpoint, not as soon as its pid is recorded: a cancel in
+  between ended it before the checkpoint, and the test's schedule was incomplete, once in a Windows
+  release gate (slice WS-K51). The product is unchanged.
 
 ### Security
 

@@ -1,6 +1,6 @@
 "The MCP endpoint over a recording channel, in both eras (ADR-035 C.2, C.4, D.5, E, J.9; slice WS-MC1a): each test builds an McpEndpoint over an McpRecordingTransport, hands it JSON-RPC texts as a carrier would (receive:, receive:exchange:session:) and serves it slice by slice (serveSlice) until the replies it waits for are sent, the workspaces' front processes and evaluators running meanwhile; tearDown stops the endpoint, closing every workspace.
 
-Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools on their bases and with their workspace (toolset 2), the changes of other writers to what a workspace read heading its next reply as notices and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Since slice WS-MC1b: a transcript text longer than a page read to its end, image_info counting the gap its own reply reports, and a browser tab's cancel handed to the workspace's session. Since slice WS-K31: run_tests' progress naming the test that runs next, never one that already ended, over McpRunTestsFixture's slow names. Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140): the notice gate holding a code call until the notices are delivered; watch and unwatch; the approval of a write that replaces another writer's version in both eras — 2026-07-28's input_required with its single-use requestState, the legacy era's elicitation/create request and the client's response, a client that cannot be asked — and as a task (tasks/get, tasks/update, tasks/cancel) holding the workspace's other writes; the watch task completing with the notices it does not deliver, cancelled, refused without the extension; the hook's notices tool; image_info's write grant under the read-only profile; the dialog's difference. Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
+Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools on their bases and with their workspace (toolset 2), the changes of other writers to what a workspace read heading its next reply as notices and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Since slice WS-MC1b: a transcript text longer than a page read to its end, image_info counting the gap its own reply reports, and a browser tab's cancel handed to the workspace's session. Since slice WS-K31: run_tests' progress naming the test that runs next, never one that already ended, over McpRunTestsFixture's slow names. Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140): the notice gate holding a code call until the notices are delivered; watch and unwatch; the approval of a write that replaces another writer's version in both eras — 2026-07-28's input_required with its single-use requestState, the legacy era's elicitation/create request and the client's response, a client that cannot be asked — and as a task (tasks/get, tasks/update, tasks/cancel) holding the workspace's other writes; the watch task completing with the notices it does not deliver, cancelled, refused without the extension; the hook's notices tool; image_info's write grant under the read-only profile; the dialog's difference. Since slice WS-K51 the cancel tests cancel an evaluation held at its checkpoint (serveUntilHeldAt:), not one whose pid is only recorded, which a cancel could end before the checkpoint. Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
 Class {
 	#name : #McpEndpointTest,
 	#superclass : #TestCase,
@@ -107,6 +107,12 @@ McpEndpointTest >> serveUntil: aBlock [
 		aBlock value ifTrue: [ ^ self ].
 		endpoint serveSlice ifFalse: [ SystemClock sleepMillis: 1 ] ].
 	self fail: 'the awaited condition never held: ', self state
+]
+
+{ #category : #support }
+McpEndpointTest >> serveUntilHeldAt: aCheckpointName [
+	"Serve the endpoint (serveUntil:, bounded as it is) until some process has arrived at the checkpoint aCheckpointName of the installed schedule script — held there, where the script orders a release before it (holding:until:) —: an evaluation at its checkpoint, not only in its turn (slice WS-K51). The evaluator records its turn's pid before it compiles and runs the source (ToolEvaluator >> recordingTurn:), so a cancel sent as soon as evaluationPid answers it can end the evaluation before the checkpoint, which the script then reports never arrived at; sent once the evaluation is held, it cancels a held evaluation, as the cancel tests mean."
+	self serveUntil: [ ((ScheduleScript status at: 2) includes: aCheckpointName) not ]
 ]
 
 { #category : #support }
@@ -500,12 +506,12 @@ McpEndpointTest >> testTheBoundClosesTheLeastRecentlyUsedIdleWorkspace [
 
 { #category : #'tests - cancellation' }
 McpEndpointTest >> testTheClientsCancelEndsTheEvaluationAndNothingIsSent [
-	"notifications/cancelled (stdio; E.4, C.5): the held evaluation is cancelled through the session's own request, nothing is sent for the request, and the workspace goes on: its next evaluation answers."
+	"notifications/cancelled (stdio; E.4, C.5): the held evaluation is cancelled through the session's own request, nothing is sent for the request, and the workspace goes on: its next evaluation answers. The cancel is sent once the evaluation is held at its checkpoint (serveUntilHeldAt:; slice WS-K51)."
 	| handle var sent var next |
 	handle := self open: 'cancel'.
 	self runSchedule: (self holding: #mcpCancelHeld until: #mcpCancelReleased) during: [
 		self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'Checkpoint reach: #mcpCancelHeld. 1'; yourself) id: 903.
-		self serveUntil: [ (endpoint workspaceAt: handle) evaluationPid notNil ].
+		self serveUntilHeldAt: #mcpCancelHeld.
 		self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: 903; at: 'reason' put: 'the test'; yourself); yourself).
 		self serveUntil: [ endpoint isQuiet ].
 		sent := transport sent size.
@@ -518,7 +524,7 @@ McpEndpointTest >> testTheClientsCancelEndsTheEvaluationAndNothingIsSent [
 
 { #category : #'tests - cancellation' }
 McpEndpointTest >> testLegacySessionsKeepTheirRequestIdsApart [
-	"The legacy session id scopes request ids (C.2): two legacy sessions evaluate under the same id; session a's notifications/cancelled cancels a's call alone, and b's answers."
+	"The legacy session id scopes request ids (C.2): two legacy sessions evaluate under the same id; session a's notifications/cancelled cancels a's call alone, and b's answers. The cancel is sent once a's evaluation is held at its checkpoint (serveUntilHeldAt:; slice WS-K51)."
 	| left right |
 	#('a' 'b') do: [ :each |
 		self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-11-25'; at: 'capabilities' put: Dictionary new; yourself) id: 0 session: each ].
@@ -527,7 +533,8 @@ McpEndpointTest >> testLegacySessionsKeepTheirRequestIdsApart [
 	self runSchedule: (self holding: #mcpLegacyHeld until: #mcpLegacyReleased) during: [
 		self legacy: 'tools/call' params: (Dictionary new at: 'name' put: 'evaluate'; at: 'arguments' put: (Dictionary new at: 'workspace' put: left; at: 'source' put: 'Checkpoint reach: #mcpLegacyHeld. 1'; yourself); yourself) id: 7 session: 'a'.
 		self legacy: 'tools/call' params: (Dictionary new at: 'name' put: 'evaluate'; at: 'arguments' put: (Dictionary new at: 'workspace' put: right; at: 'source' put: '6 * 7'; yourself); yourself) id: 7 session: 'b'.
-		self serveUntil: [ (endpoint workspaceAt: left) evaluationPid notNil and: [ (transport sentObjects anySatisfy: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 7 ]) ] ].
+		self serveUntilHeldAt: #mcpLegacyHeld.
+		self serveUntil: [ transport sentObjects anySatisfy: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 7 ] ].
 		endpoint receive: '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}' exchange: nil session: 'a'.
 		self serveUntil: [ endpoint isQuiet ].
 		Checkpoint reach: #mcpLegacyReleased ].
@@ -1037,14 +1044,15 @@ McpEndpointTest >> testImageInfoCountsTheGapItsOwnReplyReports [
 
 { #category : #'tests - cancellation' }
 McpEndpointTest >> testABrowserTabsCancelReachesTheWorkspacesSession [
-	"m5 of WS-MC1a's review (slice WS-MC1b): a tab's Cancel… of a workspace's evaluation, which the listener puts on the endpoint's queue (HttpServer >> cancelMcpEvaluation:), is handed to the workspace's session, which cancels its own evaluation: the call's reply is the tool error evaluationCancelled, and the workspace goes on. A pid no workspace runs is not taken."
+	"m5 of WS-MC1a's review (slice WS-MC1b): a tab's Cancel… of a workspace's evaluation, which the listener puts on the endpoint's queue (HttpServer >> cancelMcpEvaluation:), is handed to the workspace's session, which cancels its own evaluation: the call's reply is the tool error evaluationCancelled, and the workspace goes on. A pid no workspace runs is not taken. The cancel is sent once the evaluation is held at its checkpoint (serveUntilHeldAt:; slice WS-K51), not as soon as its pid is recorded."
 	| handle var pid var reply var next |
 	handle := self open: 'tab-cancel'.
 	self deny: (endpoint takeBrowserCancel: 0).
 	self runSchedule: (self holding: #mcpTabCancelHeld until: #mcpTabCancelReleased) during: [
 		self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'Checkpoint reach: #mcpTabCancelHeld. 1'; yourself) id: 907.
-		self serveUntil: [ (endpoint workspaceAt: handle) evaluationPid notNil ].
+		self serveUntilHeldAt: #mcpTabCancelHeld.
 		pid := (endpoint workspaceAt: handle) evaluationPid.
+		self assert: pid notNil.
 		self assert: (endpoint takeBrowserCancel: pid).
 		reply := (self awaitResponse: 907) at: 'result'.
 		next := self evaluate: '3 + 4' in: handle.
