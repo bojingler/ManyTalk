@@ -7,180 +7,268 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-XX
+
+ManyTalk 0.7, MCP's own release (ADR-035; the administrator's decisions D136, question 4, and D148):
+the MCP commands with which Claude Code — or any MCP client — develops an application in a live
+image, a preview in 0.6, are released: `manytalk mcp` and `serve --mcp`, the Claude Code plugin
+`manytalk` and its guide, recovery, supervision, and Claude Code beside the browser and other
+writers on one image. New beside them: a second process takes writing over when the writer ends, a
+package is edited in the browser and its `package.st` taken in from disk, and on Windows the change
+journal is its user's alone wherever the project lies. The method cache chooses its sets by the
+selector's identity hash, two ways a set (D153), which ends the `Plain` loop's cost with the frozen
+code region, and both archives carry a third-party notice (D154). The language, Level 0's two forms
+and the collector are 0.6's. For macOS on Apple Silicon and Windows 11 on x86_64, with image format
+1, bytecode 2 and runtime layout 10 as in 0.6. Built with rustc 1.99.1 (58cf8f9c3 2026-10-13) on
+both platforms; the archives `manytalk-0.7.0-macos-arm64.tar.gz` and
+`manytalk-0.7.0-windows-x86_64.zip`, which replace 0.6.0's as the supported series' (D45), hold
+`manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`,
+`THIRD-PARTY-NOTICES.txt` and the documents, each with its SHA-256 beside it.
+
 ### Added
 
-- **A third-party notice in both release archives** (the administrator's decision D154; ADR-021
-  G.1 as amended; slice WS-K48). `THIRD-PARTY-NOTICES.txt` travels beside `LICENSE` from 0.7.0 on:
-  the licences and copyright notices of what the `manytalk` executable contains besides ManyTalk —
-  the Rust standard library (MIT, elected from Apache-2.0 OR MIT), the crates built into it (ten on
-  macOS, three on Windows, MIT elected for each), `compiler_builtins` with LLVM's compiler-rt and
-  the LLVM exception, core's Unicode data (Unicode-3.0) and, on Windows, a line on the statically
-  linked C runtime. `scripts/package.sh` generates it with `tools/third_party_notices.py` from the
-  toolchain's own copyright records and a list of the linked crates per toolchain and target
-  (`tools/third_party_notices.toml`, with the texts the records lack), and refuses to package a
-  binary that links a crate, a version or a toolchain the notice would not cover. A toolchain the
-  list is not for is named early — `scripts/check.sh` prints a warning line, the release gate's
-  step 0 fails — and taken in with `tools/third_party_notices.py refresh`, which reads every
-  crate's version from the toolchain's `library/Cargo.lock`. ManyTalk links no crates.io crate;
-  the archives of 0.6.0 and earlier stay as published.
-
-- **Edit package… in the browser** (slice WS-K45; ADR-035 K.3, K.4 item 3). The packages' menu
-  edits the selected package's requirements and comment in the package pane, read from the image
-  (`code.package`, new) and saved through `code.definePackage`'s redefinition with the record the
-  pane read as its base: a record another writer changed meanwhile opens the compare view — Keep
-  mine, Take theirs with Put mine back, Merge — as a class pane's stale save does, a requirement no
-  package meets and a requirement cycle are refused with the package manager's own text, and the
-  tab is the change's writer as for its other changes (`browser session N`). Disabled for
-  `(unpackaged)` and, under a project, for a package of the kernel, the reason in the entry's title
-  (`code.packages` marks those).
-- **A read-only process takes writing over when the writer ends** (ADR-035 K.7, K6 (b); the
-  administrator's decision D140; slice WS-MV10), the known limit 0.6.0 stated. A second `manytalk
-  mcp --project` or `serve --project`, which serves the project read-only while another process
-  holds the project's lock, tries the lock every two seconds — under a supervisor its parent does,
-  which holds it across restarts — and, once the writer ended, stopped or killed, takes it over:
-  it says what it is in `build/mcp.writer`, removes what a writer's start removes, opens the
-  project's change journal, and only then writes. A session the killed writer left without its
-  stop is set aside as `build/journal/previous/1` and never recovered, by a browser-only server
-  too: what the writer installed by evaluation and never wrote is not installed again. Its next
-  MCP reply says so once (`floor`: the writer before, whether the journal records, the writer the
-  changes are written as, the files the writer before changed that the image never took in, the
-  session set aside), `image_info` answers `readOnly` null and `tookOverFrom`, and each browser
-  tab is pushed `session.floor`, its read-only banner replaced by the notice and its Load from
-  disk… bar read again. A file the writer
-  before changed stays refused by the compare until it is taken in (`adopt_changes` on the user's
-  yes, Load from disk…) or the server restarts from the files. Of two read-only processes the
-  system's lock lets one win; the other goes on reading and names it, as a later start does.
+- **A read-only process takes writing over when the writer ends** (ADR-035 K.7; the administrator's
+  decision D140; 0.6.0's known limit). A second `manytalk mcp --project` or `serve --project`, which
+  serves the project read-only while another process writes it, tries the project's lock every two
+  seconds and, once the writer stopped, crashed or was killed, takes it: it opens the project's
+  change journal, and only then writes. A write over a file the writer changed that this image never
+  took in stays refused until the file is taken in — `adopt_changes` on the user's yes, Load from
+  disk… — or the server restarts from the files. Claude Code hears of it once, in its next reply
+  (`floor`), `image_info` names the writer before (`tookOverFrom`), and each browser tab's banner
+  says so. Of two read-only processes one takes over and the other names it.
+- **Edit package… in the browser** (ADR-035 K.3, K.4): the packages' menu edits the selected
+  package's requirements and comment, saved against the record the pane read — another writer's
+  change meanwhile opens the compare view, as a class's does —, the package manager's refusals in
+  its own words, the tab the change's writer. Disabled for `(unpackaged)` and, under a project, for
+  the kernel's packages.
+- **A `package.st` changed on disk is taken in** (ADR-035 K.8; 0.6.0's known limit):
+  `adopt_changes`, on the user's yes, and Load from disk… take its requirements and comment in as a
+  redefinition of the package under the writer `disk`, through the package manager's checks, so that
+  one naming a package the image does not hold or making a cycle is reported and left untaken, never
+  half applied. A difference of formatting alone is no change.
+- **The notices of files on disk say when a change went** (ADR-035 K.8): a file back at what the
+  image last read or wrote there is announced `returned`, nothing to take in, and the browser's bar
+  of changed files clears; a file that does not read as Tonel is announced `unread` and is offered
+  neither to `adopt_changes` nor to Load from disk…. The Changes view shows both marks.
+- **`manytalk mcp`'s supervisor withdraws a question nobody answered** (ADR-035 J.6): an approval
+  the client neither answered nor withdrew within 660 s is withdrawn toward the client
+  (`notifications/cancelled`) and said on standard error, the call held on it ends
+  `approvalTimedOut`, nothing written, and the client's later answers to it reach no question.
+- **A third-party notice in both release archives** (the administrator's decision D154; ADR-021 G.1
+  as amended): `THIRD-PARTY-NOTICES.txt` beside `LICENSE` gives the licences and copyright notices
+  of what the executable contains besides ManyTalk — the Rust standard library and the crates built
+  into it, `compiler_builtins` with LLVM's compiler-rt, core's Unicode data and, on Windows, a line
+  on the statically linked C runtime. `scripts/package.sh` generates it from the toolchain's own
+  records (`tools/third_party_notices.py`) and refuses a binary that links a crate, a version or a
+  toolchain the notice does not cover; `scripts/check.sh` warns, and the release gate's step 0
+  fails, on a toolchain the list is not for. ManyTalk links no crates.io crate; the archives of
+  0.6.0 and earlier stay as published.
+- The readings, numbers only, in `crates/mt-conformance/benches/RESULTS.md` (nothing of them ships):
+  stage C at both settings on the release machine (WS-P12.1, read after 0.6.0's tag) and the method
+  cache's prices on the release machine and the administrator's Windows machine (WS-SC1). The design
+  records since 0.6.0: ADR-026 B.5 as amended for 0.7.0 (D153, D159), ADR-021's amendments of C.5
+  and G.1, and ADR-035's notes of its slices.
 
 ### Changed
 
-- A package's listing no longer grows slower with the retired versions a session left there
-  (ADR-021 C.5's amendment; slice WS-K46). `code.classes` — the browser's classes pane,
-  MCP's `list_classes` — walked every linked class of the image and asked `PackageManager` the
-  version of every class of a name redefined, so that WS-SL1 timed it at 39 ms for Web-Tools and
-  at 120 ms once 32 retired versions were linked there. `PackageManager` now keeps the retired
-  versions apart, by package, each as a row read once (the retired index, built by one walk a
-  session and kept in place at every change it applies): a listing walks the global table (every
-  bound name, some 630 in the kernel image, none of them a retired version), reads the package's
-  live classes and copies its retired rows; `code.packages` counts from the index and
-  `code.findClass` walks the global table. The answers are unchanged: a retired version is listed
-  with its mark, version and `identityHash`, stays linked and keeps the methods bound to it
-  findable.
-- The class-side override table's short check (WS-K44b) also checks the three paths it skipped
-  (the fx review's m2; slice WS-K46): every row's source written to its file, and for each short
-  test's rows at once, in one class, the journal's record and a new version.
-
+- **The MCP commands are no longer a preview** (ADR-035; D136, question 4): `manytalk mcp`,
+  `serve --mcp`, their tools (toolset 2, as in 0.6.0), the plugin `manytalk` with its options
+  `manytalk`, `watch`, `browser` and `writer`, recovery, supervision and the several writers are
+  released as 0.6.0 brought them, with the additions above, and the guide [Developing applications
+  with Claude Code](docs/claude-code.md) is the release's.
 - **The method cache: 1 024 sets of two ways, chosen by the selector's identity hash** (ADR-026 B.5
-  as amended for 0.7.0; the administrator's decision D153; slice WS-SC1). It was 1 024 entries,
-  direct-mapped by a hash of the receiver's class and the selector's address. A send's set now
-  comes from the class and the selector's identity hash — a Symbol's semantic hash, the same
-  wherever the image, the collector or the frozen code region places it —, and a fill takes the
-  set's empty way, else its least recently used; the first way is compared first and the bit
-  that names the least recently used way is written only when it changes. 64 KiB of entries a
-  worker, each set one 64-byte line; restricted Level 0's summary bytes and record indices follow
-  the entries per slot (6 KiB a worker, allocated only under the flag; ADR-022 B.1 as amended). On
-  0.6.0's image the reference suite's misses fall from 6.5 to 12.7 million, varying with where the
-  collector and the region place selectors, to 1.90 to 1.91 million at every placement measured
-  (ADR-026's notes of slice WS-SC1); on the release machine the reference suite and the suite on
-  15 workers ran at 0.979 to 0.988 of 0.6.0's time (three rounds, RESULTS.md). The epoch, the clear
-  and the emptying at every collection are as before. The measuring build `placement` counts the
-  new geometry, and B.5's simulations take the identity hash from the cache's key.
+  as amended for 0.7.0; the administrator's decisions D153 and D159). It was 1 024 entries
+  direct-mapped by a hash of the receiver's class and the selector's address, so that which sends
+  shared an entry followed where the collector and the frozen code region placed selectors. A send's
+  set now comes from the class and the selector's identity hash, the same wherever the selector
+  lies, and a fill takes the set's empty way, else its least recently used: 64 KiB of entries a
+  worker, restricted Level 0's bytes 6 KiB beside them under the flag alone. On 0.6.0's image the
+  reference suite's misses fall from 6.5 to 12.7 million, varying with the placement, to 1.90 to
+  1.91 million at every placement counted. On the release machine the reference suite and the suite
+  on 15 workers run at 0.979 to 0.988 of 0.6.0's time (three rounds) and the `Plain` loop at
+  `--gc-frozen-code on`, the default, at 0.88 to 0.91; on the administrator's Windows machine
+  (x86-64) the `Plain` loop at `on` runs at 0.86 to 0.89, `level0_costs`' idle rows at 0.86 to 0.90
+  and the suites at 0.93 to 0.99 (at `off`, the known limits).
+- A package's listing no longer grows slower with the retired versions a session left there (ADR-021
+  C.5's amendment): `list_classes` and the browser's classes pane read the package manager's retired
+  versions, kept apart by package, instead of walking every linked class of the image, which WS-SL1
+  timed at 39 ms for Web-Tools and 120 ms with 32 retired versions linked; the answers are
+  unchanged.
+- The staged-conformance statement is ManyTalk 0.7's, its scope 0.6's: `StagedConformance current`
+  answers the version `'0.7.0'`.
+
+### Removed
+
+- Support for 0.6.x: only the current series, 0.7.x, is supported (the administrator's decision
+  D45).
 
 ### Fixed
 
-- `manytalk mcp`'s supervisor no longer forgets an approval's question silently when its bound
-  passes (ADR-035 J.6; slice WS-K47, WS-MV9's re-check n3): a request of the image's to the client
-  that nobody answered or withdrew within ten minutes and a minute is withdrawn toward the client
-  (`notifications/cancelled`, as at a restart) and said on standard error, and answered to the
-  image with a mark of the supervisor's, so that a call held on it ends `approvalTimedOut`, the
-  user having answered nothing, rather than at the client's own limit. The client's later answers
-  to it are kept from the image that asked; after a restart one reaches the new image, which asked
-  no question of that id and ignores it.
-
-- **A package's record is taken in from disk** (slice WS-K45; ADR-035 K.8; 0.6.0's known limit "a
-  package's record is not taken in from disk"). `adopt_changes`, on the user's yes, and the
-  browser's Load from disk… take a `package.st` changed on disk in as a redefinition of the package
-  — its requirements and its comment, under the writer `disk`, through the package manager's checks
-  —, so that one naming a package the image does not hold or making a cycle is reported and left
-  untaken, never half applied. The poll compares a `package.st` as the record it declares
-  (`ClassDefinitionReader readPackage:`, the mirror of `mt_syntax::tonel`'s reader), so that a
-  difference of formatting alone is no change. A package added or removed on disk, and a change of
-  a package's policies or `#globals`, are still taken in by a restart from the files alone.
-- **The browser's bar of files changed on disk clears when a file is back at its base** (the review
-  of slice WS-K45; since WS-MV5 it kept naming the file): the poll announces the return, and Load
-  from disk…'s "Nothing differs" reads the bar again.
-- **A file back at its base reaches Claude as such** (slice WS-K45b, the re-check of WS-K45): the
-  notice is marked `returned` (`returned on disk … back to what the image last read or wrote
-  there`), its source not repeated, so that a file put back reads as nothing to take in rather than
-  as another change on disk, and `adopt_changes` marks a file it finds back since it differed
-  `returned` too (`code.loadFromDisk`'s state `returned`, apart from `inSync`). A file that does not
-  read as Tonel is announced when it changes — before, it was listed but never announced — and when
-  it is back, its notice marked `unread` ("does not read as Tonel: fix the file, or restart"), and
-  neither `adopt_changes` nor Load from disk… offers it any more, where the dialog called it a
-  removal that never happened. The Changes view shows both marks.
-
-- A record of a package kind (`#packageDefined`, `#packageChanged`, `#packageRemoved`) is taken
-  only from `PackageManager`'s own turn: `SystemChangeNotifier notify:` refuses one any other
-  process notifies with `InvalidArgument`, so that a test's or an evaluation's forged record adds
-  no name to the notifier's registry (slice WS-K46; WS-SL1c's finding, where a test's forged record
-  a seed made a soak slower seed by seed; code run in the manager's turn, a class-side
-  `initialize`, still passes, ADR-035's notes). An extension category's package is found
-  by a lookup of its candidates — the text after the star, then each prefix of it before a hyphen,
-  longest first —, not by a walk over every name the registry knows.
-
-- **The `Plain` loop's cost with the frozen code region** (0.6.0's known limit; D152, D153): two of
-  its keys, `OrderedCollection>>removeFirst` and the `isEmpty` it sends, shared a slot of the
-  direct-mapped cache at `--gc-frozen-code on` and evicted each other once an iteration, 2 000 046
-  misses against 70 at `off` (ADR-033's notes of WS-PL1). In one set of two ways they no longer
-  evict each other: the loop misses 68 times at both settings and at every virtual layout counted,
-  and on the release machine it runs at 0.88 to 0.91 of 0.6.0's time at `on` and at 0.995 to 1.010
-  of its own time at `off`, where 0.6.0 read 1.12 to 1.14 (ADR-026's notes of slice WS-SC1). Where
-  0.6.0 had no collision the identity hash's load reads 1.001 to 1.029 of 0.6.0's time on that loop
-  and 0.999 to 1.019 on `send`, within the rows' spread. On the administrator's Windows machine
-  (x86-64, read at a floor near its 1 % quiet limit) the loop runs at 0.86 to 0.89 of 0.6.0's time
-  at `on` and the suites at 0.93 to 0.99; at `off` the loop and `send` lie within the rows' spread,
-  while `level0_costs`' idle rows read 1.00 to 1.04, three of ten cells above it (ADR-026's notes).
-
-- Three of the Windows timer thread's tests no longer race the thread they test (slice WS-K49;
-  ADR-026's notes of WS-N3.2): the join test that failed once in the Windows release gate of
-  2026-11-27 drops the scheduler's last reference itself, and a new test pins the drop that runs
-  on the thread itself; the product is unchanged.
-
+- **The `Plain` loop's cost with the frozen code region** (0.6.0's known limit; D152, D153):
+  `OrderedCollection>>removeFirst` and the `isEmpty` it sends shared a slot of the direct-mapped
+  cache at `--gc-frozen-code on` and evicted each other at every iteration, 2 000 046 misses against
+  70 at `off`. In one set of two ways they no longer do: the loop misses 68 times at both settings
+  and at every layout counted, and runs at `on` at 0.995 to 1.010 of its time at `off` on the
+  release machine, where 0.6.0 read 1.12 to 1.14.
 - **On Windows a same-size rewrite within one clock tick of the image's own write is no longer
-  missed** (ADR-035 K.8, J.7; slice WS-W2; 0.6.0's known limit). Windows gives a file's stamp its
-  size and time alone, and NTFS's clock ticks every few milliseconds, so a file rewritten to the
-  same size within one tick of a write of the image's shared that write's stamp; once two seconds
-  had passed without a poll or a compare, the stamp was trusted and the change missed for good.
-  The poll and the change journal's compare now remember when each base's stamp was read, and
-  trust it only when it was read two seconds or more after the file's last write — git's "racily
-  clean" rule, measured against the base's own read, not against now —; a file read sooner is read
-  and hashed at every look until one finds the same bytes late enough.
+  missed** (ADR-035 K.8, J.7; 0.6.0's known limit): Windows gives a file's stamp its size and time
+  alone and NTFS's clock ticks every few milliseconds, so such a rewrite kept the write's stamp and,
+  once two seconds had passed without a poll or a compare, was missed for good. The poll and the
+  change journal's compare now trust a stamp only when it was read two seconds or more after the
+  file's last write — git's "racily clean" rule —, and read and hash a file read sooner at every
+  look until one finds the same bytes late enough.
+- A test or an evaluation can no longer add a package's name to the change notifier's registry with
+  a forged record: a record of a package kind is taken only from the package manager's own turn, and
+  refused with `InvalidArgument` from any other process. A forged name each seed had made a soak
+  slower seed by seed; an extension category's package is now found by a lookup of its candidates,
+  not by a walk of every name the registry knows.
+- The browser's bar of files changed on disk clears when a file is back at its base, and Load from
+  disk…'s "Nothing differs" reads the bar again, where 0.6.0 kept naming the file.
+- Tests: three of the Windows timer thread's tests no longer race the thread they test (ADR-026's
+  notes of WS-N3.2), one of which failed once in a Windows release gate; the class-side override
+  table's short check also checks the source written, the journal's record and a new version. The
+  product is unchanged.
 
 ### Security
 
 - **On Windows the change journal is its user's alone wherever the project lies** (ADR-035 J.8;
-  slice WS-W2; 0.6.0's known limit). A project outside the user's profile, on a second drive for
-  instance, gave `build/journal/` its drive's access, which on the administrator's Windows machine
-  let every authenticated user modify the journal and every member of `Users` read it — the
-  sources of evaluations and their print strings, secrets included. Every start of
-  `manytalk mcp --project` and `serve --project --mcp` now checks and repairs it: the directory
-  holds exactly the three entries a directory under the profile inherits — the user, `SYSTEM` and
-  the Administrators, full control each, protected from its parent's —, the user owns it and all
-  it holds, and everything in it inherits those entries alone, what an earlier start or another
-  account left there included; a link or junction there, or any step that fails, leaves the
-  session without a journal, said on standard error. On a file system without ACLs (FAT, exFAT)
-  the journal is kept as before, every user's to read, and standard error says so (untested: no
-  such volume was at hand). The guarantee is the journal's own: a project folder other accounts
-  may write — its sources, its image, the `build/` that holds the journal — is theirs to change.
+  0.6.0's known limit). A project outside the user's profile, on a second drive for instance, gave
+  `build/journal/` its drive's access, which on the administrator's Windows machine let every
+  authenticated user modify the journal and every member of `Users` read it — the sources of
+  evaluations and their print strings, secrets included. Every start of `manytalk mcp --project` and
+  `serve --project --mcp` now checks and repairs it: the directory holds exactly three entries — the
+  user, `SYSTEM` and the Administrators, full control each —, protected from its parent's, the user
+  owns it and all it holds, and everything in it inherits those entries alone, what an earlier start
+  or another account left there included; a link or junction there, or any step that fails, leaves
+  the session without a journal, said on standard error. The guarantee is the journal's own, not the
+  project folder's (known limits).
+
+### Specification
+
+- None consumed since 0.6.0; the specification and the matrix's 311 rows are 0.6.0's. Pending as
+  then: F-34.3-194's reference to "§3.1 item 3", which does not exist, waits for the administrator's
+  next revision of the Foundation (D35, D36); the row is tested unconditionally.
 
 ### Known limits
 
 - **On x86-64 at `--gc-frozen-code off` the method cache's key costs up to about 4 % on loops of
   hits** (ADR-026's notes of slice WS-SC1, part X; the administrator's decision D159): on the
-  administrator's Windows machine `level0_costs`' idle rows read 1.00 to 1.04 of 0.6.0's time at
-  `off`, three of ten cells above the rows' spread, with the flag off as much as with it on, where
-  0.6.0 had no collision; at `on`, the default, the same loops run at 0.86 to 0.90 of 0.6.0's. A
-  cheaper path for the key, the selector's hash read without `locate`'s general checks, is the
-  tuning round's, after the JIT.
+  administrator's Windows machine three of ten cells of `level0_costs`' idle rows read 1.014 to
+  1.040 of 0.6.0's time at `off`, just above the rows' spread, with the flag off as much as with it
+  on, where 0.6.0 had no collision; the key's chain of dependent loads costs on every lookup. At
+  `on`, the default, the same loops run at 0.86 to 0.90 of 0.6.0's. A cheaper path for the key, the
+  selector's hash read without `locate`'s general checks, is the tuning round's, after the JIT.
+- **What the method cache leaves open** (ADR-026's notes of WS-SC1): under the reference executor
+  with a Level 0 form every collection still copies at one thread, a rule made for the old cache's
+  dependence on addresses, which the new cache may make needless (not yet measured); the cache is
+  still emptied at every collection, whether to spare the entries whose selector and method lie in
+  the frozen code region being J0's to weigh (ADR-033 H.7); and on the release machine `--level0`'s
+  idle cost on the `Plain` row reads 0.92 to 1.95 points above 0.6.0's, the rows' times within their
+  spread.
+- **The MCP commands' guards are a mistake guard, not a sandbox** (D143; `SECURITY.md`): the
+  notices, the gate and the approvals protect against the model acting on stale knowledge or
+  overwriting the user's work by mistake; an evaluation runs arbitrary code in the image, and the
+  approval dialog holds only where no Claude Code `Elicitation` hook or SDK callback answers it —
+  the browser page's approval, whose token the user's deny rules keep from the model, is the answer
+  no hook can give (D142). What an evaluation keeps after WS-MV6 is stated (D149): a message of a
+  service's own protocol sent past its class side carries whatever words its sender writes — a
+  change record naming the tools, `mcp`, a recovery or no writer makes the image's own code
+  replaceable without an approval —, an evaluation may add methods to the kernel classes trusted by
+  their class, and a class-side `initialize` the package manager runs may still notify a forged
+  package record. Under one writer name two sessions working at once replace each other's code
+  unasked, by the user's choice of the setting (D146; the notices still tell each of the other's
+  changes).
+- **What the MCP commands leave to a restart or to the user**: `run_tests` is the application's
+  quick check, following a test class's own `isAbstract` and `testSelectors`; kernel tests need
+  `manytalk test`'s fresh process. A package added or removed on disk, and a change of a package's
+  policies or `#globals`, are taken in by a restart from the files alone. A take-over sets the
+  killed writer's unfinished session aside in `build/journal/previous/1` and recovers nothing of it:
+  what that writer installed by evaluation and never wrote is not installed again, and its entries
+  after its last unit are not offered. A crash, `SIGKILL` and a console host that ends without its
+  close event leave `serve`'s token files.
+- **On Windows, what the journal's access and the files' stamps leave** (ADR-035 J.8, K.8; WS-W2's
+  notes): a process that opened `build/journal/` before a start's check keeps what it opened, and
+  whoever may rename `build/` may put another directory in its place after the check: a project
+  folder other accounts may write, its sources, its image and `build/` among it, stays theirs to
+  change. On a file system without ACLs (FAT, exFAT) the journal stays every user's to read, said on
+  standard error (untested: no such volume was at hand); the messages of the system's programs are
+  decoded from code page 850, so under another console code page their accented letters come out
+  wrong, what is decided reading SDDL and exit statuses alone. A file rewritten to the same size
+  with its time set back on purpose, after a stamp read late enough, is not seen until its next
+  change, and a clock set back, or a file system whose clock runs two seconds or more behind the
+  process's (a network share), can make a stamp look settled too soon.
+- **The frozen code region, as in 0.6** (ADR-033 H.5; D138): rung 10's churn may make one collection
+  more with the region — at 15 workers at 512 MiB and 1 GiB live on the release machine, once or
+  twice at 16 copy threads over 512 MiB on the administrator's Windows machine —, each pause shorter
+  but its share of the time higher where the extra collection falls; on the administrator's Linux
+  machine the same churn's longest pause passes 50 ms at `on` in runs whose count-up chose 8 copy
+  threads (51.23 and 53.15 ms, `off` at 47.17 to 49.18), at 16 threads both below; on the Windows
+  machine under the reference executor the churn commits 0.9 to 2.1 GiB more than at `off` that it
+  never touches, within the ceiling (D124). New code is folded in only at a re-form —
+  `collectCodeGarbage`, a ceiling's pressure, or the next build —, so a session that installs code
+  and never meets one copies it at every collection (about 1.6 KiB a method), and a removed global's
+  value or a class that only replaced region code named stays reached until then. On the release
+  machine two single collections in the prototype's holds were slower within D92's numbers and the
+  load is about 5 ms longer; on Windows under `--zeroed-semispaces` the region's words lie above the
+  ceiling's commit, as the side tables do (D126). `--gc-frozen-code off` is the way back for such a
+  workload.
+- **Where the heap compacts, its pauses are longer than a copy's** (ADR-034's consequences; as in
+  0.6): at the same collection points a compaction paused 2.0 to 2.9 times the copy at the
+  count-up's threads on the release machine and about 1.6 times at one thread, 1.0 to 3.0 times on
+  the x86-64 machines; at the default ceiling no counted sample compacts, and below about twice the
+  live words memory is paid with pause (D104). Since the shadow slides only a run of objects larger
+  than two regions each still waits in one chain.
+- **On Windows** (as in 0.6): the switch's decommit of 45 to 59 M words takes 16.5 to 30.6 ms of its
+  pause on the administrator's Windows machine, and the commit cap's give-backs pay that rate inside
+  their pauses; the commit charge may pass the ceiling inside a copy by at most the words it copies
+  and a 16 MiB step, inside a compaction that `auto` chose without a switch by the side tables'
+  share (about 2.2 % of the carved words) and inside a re-form's stop by the region's growth, the
+  stop's end holding it within the ceiling again (ADR-034 C.6).
+- **A copy chunk for every open attempt's label** (ADR-032 A.4; as in 0.6): each label open at a
+  collection gets a copy chunk of its own, 512 KiB at a 1 GiB ceiling, so a thousand open attempts
+  carve about 500 MiB for 28 MiB live and make `auto` compact where the copy would fit (D118).
+- **Every collection stops the world**, its pause growing with the live heap: a copy of 1 GiB at the
+  cores less one paused 18 to 44 ms on the machines read. Zoning's stages I and T are not built, for
+  now (D135); the concurrent collector stays parked (D93).
+- **The count-up's choice on large heaps and its cost** (D107 to D109; as in 0.6): from about half a
+  GiB live give `--gc-threads` the cores less one (15 on the release machine, 63 on a 64-core
+  Threadripper), an advice from three machines' readings; a start on a busy machine counts up short.
+  Every start of `run`, `test`, `serve`, `verify --fixpoint` and `mcp` pays about 11 ms for it on
+  the release machine and 27 and 34 ms on the administrator's Windows and Linux machines;
+  `--gc-threads` skips it. On the x86-64 machines a live set that grows after a requested collection
+  pays its new pages' first touch in the next full pause, about 180 to 210 µs a MiB against the
+  release machine's 50. Waiting workers beside the copy paused it 11 to 46 % longer on the
+  administrator's Linux machine, 0 to 13 % on the Windows machine: a reading, nothing built.
+- **Memory.** A session's heap may grow to its ceiling, a quarter of physical memory by default,
+  before an allocation fails; `--heap-limit` bounds it. The reference executor sizes its heap for
+  one thread's pause, so it holds more than the parallel executor for the same program.
+- **What 0.7 leaves out** (the staged-conformance statement, `docs/conformance.md`), as 0.6, each
+  refused before effect with its test: replay, public `become:`, unrestricted native integration,
+  describers, persisted non-quiescent images, parcels, a debugger, platforms other than macOS on
+  Apple Silicon and Windows on x86_64, and remote access. Stage 9's row stays `missing`. An
+  application project overrides nothing of the kernel (D119, D121).
+- **What Level 0 gains and costs**, as in 0.6: broader Level 0 gains on several independent pure
+  sends separated by stores inside one method (3.05× for four and 4.84× for eight of 100 µs on 15
+  workers, as measured for 0.3), not on loops, collections or work inside a transaction (ADR-028
+  G.4; D81); `--level0`'s idle cost on the `Plain` loop read +2.98 % on 0.5.0's release candidate
+  against ADR-022 G.5's 2 %, which no longer binds a release (D82). The chain's bounds are
+  constants: eight segments, 4 096 log entries, 65 536 owner steps with a buffered write.
+- On Windows a write blocked on a peer that stopped reading ends at its send timeout, at most 30 s;
+  the x86_64 archive under ARM64 Windows' emulation is not supported. The tag budget: about 1.3
+  hours of allocating parallel callbacks on 15 workers without a full collection exhausts it. Weak
+  structures hold every entry strongly in class-side state and globals, shared regions, lent storage
+  and inside a transaction; nothing is finalized.
+- The browser's edits live in the running image unless `serve --sources-dir` or `--project` writes
+  them back; a new version of a class with subclasses is refused (D37, question 12); an actor an
+  earlier evaluation spawned is listed but closed only by that evaluation or by itself (D50).
+- The archives are unsigned, the macOS one not notarised (D37, question 15) and the Windows one
+  subject to SmartScreen and Smart App Control (D52): the README says what to do.
+- `SECURITY.md`'s known limits: whoever holds the session token — or, for `/mcp`, the MCP token —
+  controls the image; an authenticated user can spawn tasks and actors until the ledger and the
+  actor table are full; an actor something still reaches, a busy actor and two actors in a request
+  cycle stay; any code of the image may change the collector's settings at run time (D120); no TLS.
+- The regression check of 10 µs bodies inside one transaction is checked at 5× on the release
+  machine; the administrator's 8× target is closed (D46).
 
 ## [0.6.0] - 2026-11-26
 
