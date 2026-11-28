@@ -30,26 +30,28 @@ coverage in a conformance matrix.
 | The Level 0 levers | — | closed, not built (2026-11-10; D81, [ADR-029](docs/adr/ADR-029-level0-levers.md)): a two-stage study of what would open the corpus's loops and collections to Level 0. No lever was built and nothing shipped. In a model of the levers, long independent pure work inside `collect:` or a `to:do:` loop storing its results gained 2.6× to 4.6× over `--level0=broad`; the corpus has almost none of that, and its suite and soak showed no gain. The model's own calibration failed, reading below the speed-ups measured on real runs, so these numbers are information and not verdicts. The levers stay deferred to a re-measurement on a larger corpus. |
 | The parallel copying collector: ManyTalk 0.4 | — | done (2026-11-17): ManyTalk 0.4 for macOS and Windows — the language, the tools, Level 0's two forms and the formats 0.3.0's — with ADR-032's collector, after the concurrent collector's evidence round (ADR-030, ADR-030A, ADR-031), which parked it (D93): one stop-the-world collector whose copy the stopped workers and the heap's copy threads make together, the serial copy its one-thread setting and kept in the tests as the oracle; the reference executor copying with threads, its collection points repeating per seed by exact counts; a count-up at every start choosing the threads per collection (about 11 ms of a start on the release machine, 27 and 34 ms on the administrator's 64-core machines), `--gc-threads` and `--gc-placement` its overrides; a heap rule keeping pauses near 2.5 % of the time under a ceiling of a quarter of physical memory, `--heap-limit` the ceiling and `--heap-fixed` the hold; foreign functions on macOS and Linux for the copy threads' placement, the memory and the pages given back (D.8). On every counted sample but one the default meets the administrator's 50 ms and 5 % on the three machines read (rung 11's eight programs at most 8.03 ms and 1.00 %; rung 10's churn over 128 and 512 MiB at most 32.87 ms, where 0.3 paused 232.67 ms over 512 MiB on the release machine); the churn over 1 GiB passes at the cores less one (18.83 to 44.31 ms) and not at the count-up's choice (74.52 to 96.43 ms), for which the documents advise `--gc-threads` (D108, D109); zoning and sliding compaction designed (ADR-033, ADR-034), not built; the §34.4 baseline on the release candidate over two code layouts, D39's checks 9.66×, 8.84× and 5.27× cold at L0 (every reading of the third, 4.96× to 5.62×, published: D110); the archives `manytalk-0.4.0-macos-arm64.tar.gz` and `manytalk-0.4.0-windows-x86_64.zip`, which replace 0.3.0's; the corpus's 1 858 tests: 1 728 passed and 130 skipped without the flag under both executors, `Conformance-LevelZero`'s 82 at 48 passed under `--level0` and all 82 under `--level0=broad`; the release gate over 1000 seeds passing every step on the release machine, step 1d the collector's checks, and every step but one seed of a broad Level 0 test's ordering check on the administrator's Windows machine (the test's assumption, which 0.3 shares; WS-K19); ADR-031 and ADR-032 accepted as built (D111). Tagged `v0.4.0` with both archives |
 | Sliding compaction: ManyTalk 0.5 | — | done (2026-11-21): ManyTalk 0.5 for macOS and Windows — the language, the tools, Level 0's two forms and the formats 0.4.0's — with [ADR-034](docs/adr/ADR-034-sliding-compaction.md)'s sliding compaction beside ADR-032's parallel copy: a full collection compacts the heap in place where its copy would not fit under the ceiling (`--gc-compact auto`, the default; `never` the copy alone, `always` every collection), a parallel mark into a bitmap of live words, new addresses from prefix sums over regions and blocks, the regions slid in dependency order with every reference rewritten in the same pass, one layout at any thread count, so that `--heap-limit` holds a live set up to about 98 % of itself where 0.4 held half; `RuntimeDiagnostics collectGarbageCompacting` and `compactions`; the collector's settings changed at run time, open to the image's code (D120), and the web tools' System reporter; on Windows the ceiling bounding the commit charge too and `--zeroed-semispaces` halved (D124 to D126); the browser's pane menus; application projects (D119, D121); [the command line](docs/cli.md); at the default ceiling no counted sample compacts and D92's passes and fails are 0.4.0's; where the heap compacts a pause 2.0 to 2.9 times the copy's on the release machine and 1.0 to 3.0 times on the x86-64 machines; the archives `manytalk-0.5.0-macos-arm64.tar.gz` and `manytalk-0.5.0-windows-x86_64.zip`, which replace 0.4.0's; the corpus's 1 904 tests: 1 774 passed and 130 skipped without the flag under both executors, `Conformance-LevelZero`'s 82 at 48 passed under `--level0` and all 82 under `--level0=broad`; 0.5.0's §34.4 baseline on the release candidate over two code layouts, D39's checks 9.90×, 8.87× and 6.12× cold at L0; the release gate over 1000 seeds on the release candidate on the release machine and the administrator's Windows machine, step 1d the collector's and the compaction's checks, every step passing on the final candidate's code once the baseline was measured (step 5's rerun 10.50×, 8.97× and 5.78×) and three checks the tools had left stale were fixed (WS-K27: the inspector leg's tab count, a time-dependent test the aligned comparison now leaves out, a test stub Windows could not start), but one seed of 1000 on the Windows machine of a scripted test passing its checkpoint by a leftover wake, a bug of the scheduler's scripted checkpoints, which only tests install, that 0.4 shares, shipped as a known limit (D128) and passing when rerun; ADR-034 accepted as built (D129). Tagged `v0.5.0` with both archives |
-| The frozen code region (zoning's stage C): ManyTalk 0.6 | — | done (2026-11-26, released as ManyTalk 0.6.0; [ADR-033](docs/adr/ADR-033-zoning.md)'s stage C, D133, D135, D136, D151): zoning's evidence round (the store site shipped in 0.5 as a no-op; the counts, the barrier's costs, an image zone and tenuring prototyped and read on a branch that never merges) ended in stage C alone, built to production (D135): at the load the image's code — its methods and blocks, their literals, the Symbols and the completed values, 2 038 557 words (15.55 MiB) for the kernel image in a reservation of 64 MiB — lies in a region no collection copies or traces, its outward slots listed at the load, no store barrier, on by default (`--gc-frozen-code off` the opt-out), on macOS and Windows, where it is a reservation of its own counted once in the commit charge; small programs copy 5 to 22 % of the MiB they copy without it and the `serve` soak 5.7 %, no D92 number failing where the copy alone passes on the release machine, one on the administrator's Linux machine (rung 10's churn over 512 MiB, its longest pause 51 to 53 ms against 47 to 49 without the region, set by runs whose count-up chose 8 copy threads), beside a set-aside count-up run (128 MiB at 127 workers, 151.40 against 20.74 ms, one `noBreakEven` run on one copy thread); the re-form, `RuntimeDiagnostics collectCodeGarbage`, reclaiming replaced code and folding new code in (D136); the region's verifiers as gates in `scripts/check.sh` and the release gate; rung 10's extra collection at 15 workers a known limit (D138); read on the release machine (WS-Z5r, WS-FC3, WS-FC5, and the release's own readings at both settings, WS-P12.1) and on both x86-64 machines (WS-P12.2), the `Plain` loop about 14 % longer at `on` on the release machine a known limit found after the release (D152); each slice reviewed independently. With it, main's MCP commands as a preview (D136, question 4; the row below). The release gate over 1000 seeds on the release candidate d3c22e8e passed every step on the release machine but step 5, whose baseline WS-P12.1 then measured on it under the machine's working load (D150), every check of it passing; on the administrator's Windows machine the first candidate's gate found five failures, each fixed since (the quickstart's test lines, a time-dependent test class left out of the aligned comparison, the fixed heap below the grown image, a soak test's growing registry, the plugin check's file order on Windows), and the fixes passed there in a partial rerun, the stage soaks not run again; the administrator accepted the release as gated (D151) |
-| Claude Code with a running image | — | under way (2026-11-19; [ADR-035](docs/adr/ADR-035-claude-code-mcp.md), D119, D122): application projects (`--project`) and the MCP endpoint in the image released in 0.5, the endpoint not yet reachable there; in ManyTalk 0.6 as a preview (D136, question 4), MCP's own release 0.7.0 after it: `manytalk mcp`, which serves it to Claude Code or another MCP client over standard input and output ([the command line](docs/cli.md#mcp)), `serve --mcp` over HTTP, tests in the running image, and the Claude Code plugin `manytalk` with its six skills, its check and its evals, with the guide to developing applications with it ([Claude Code](docs/claude-code.md)); recovery — snapshots, the change journal and the rewind (WS-RJ1), and supervision, `manytalk mcp` restarting a crashed or hung image inside and `serve --project --mcp` holding its port and tokens across a restart (WS-RJ2) —, and Claude Code beside the browser on one image (D140): the numbered stream of code changes and the dependency registry first (WS-MV1), then the browser following it — its views registering, conflicts compared side by side, a Changes view, Follow (WS-MV2) —, and Claude Code's notices with their gate and the user's approval of a write over another's work (WS-MV3; [Claude Code](docs/claude-code.md#12-claude-the-browser-and-other-writers)), then files changed on disk noticed and taken in on the user's word, never overwritten, and a second process on a project served read-only instead of refused (WS-MV5), taking writing over when the writer ends (WS-MV10), and every workspace of one Claude Code session one writer, which overwrites its own code unasked, with the user's grant for a session to replace others' work unasked (WS-MV7; D144, D145), and one writer name for all of one's sessions, the plugin's `writer` option (WS-MV8; D146); the browser tools opened beside Claude from the plugin's own server (its `browser` option, `manytalk mcp --open`), a checkout's binary finding its corpus, and the hooks for a server entry of one's own (WS-CC3) |
+| The frozen code region (zoning's stage C): ManyTalk 0.6 | — | done (2026-11-26, released as ManyTalk 0.6.0; [ADR-033](docs/adr/ADR-033-zoning.md)'s stage C, D133, D135, D136, D151): zoning's evidence round (the store site shipped in 0.5 as a no-op; the counts, the barrier's costs, an image zone and tenuring prototyped and read on a branch that never merges) ended in stage C alone, built to production (D135): at the load the image's code — its methods and blocks, their literals, the Symbols and the completed values, 2 038 557 words (15.55 MiB) for the kernel image in a reservation of 64 MiB — lies in a region no collection copies or traces, its outward slots listed at the load, no store barrier, on by default (`--gc-frozen-code off` the opt-out), on macOS and Windows, where it is a reservation of its own counted once in the commit charge; small programs copy 5 to 22 % of the MiB they copy without it and the `serve` soak 5.7 %, no D92 number failing where the copy alone passes on the release machine, one on the administrator's Linux machine (rung 10's churn over 512 MiB, its longest pause 51 to 53 ms against 47 to 49 without the region, set by runs whose count-up chose 8 copy threads), beside a set-aside count-up run (128 MiB at 127 workers, 151.40 against 20.74 ms, one `noBreakEven` run on one copy thread); the re-form, `RuntimeDiagnostics collectCodeGarbage`, reclaiming replaced code and folding new code in (D136); the region's verifiers as gates in `scripts/check.sh` and the release gate; rung 10's extra collection at 15 workers a known limit (D138); read on the release machine (WS-Z5r, WS-FC3, WS-FC5, and the release's own readings at both settings, WS-P12.1) and on both x86-64 machines (WS-P12.2), the `Plain` loop about 14 % longer at `on` on the release machine a known limit found after the release (D152), closed in 0.7.0 (D153); each slice reviewed independently. With it, main's MCP commands as a preview (D136, question 4; the row below). The release gate over 1000 seeds on the release candidate d3c22e8e passed every step on the release machine but step 5, whose baseline WS-P12.1 then measured on it under the machine's working load (D150), every check of it passing; on the administrator's Windows machine the first candidate's gate found five failures, each fixed since (the quickstart's test lines, a time-dependent test class left out of the aligned comparison, the fixed heap below the grown image, a soak test's growing registry, the plugin check's file order on Windows), and the fixes passed there in a partial rerun, the stage soaks not run again; the administrator accepted the release as gated (D151) |
+| Claude Code with a running image: ManyTalk 0.7 | — | released in ManyTalk 0.7.0, MCP's own release (cut 2026-11-28; [ADR-035](docs/adr/ADR-035-claude-code-mcp.md), D119, D122, D136 question 4, D140; next: the §34.4 baseline on a quiet night, the release gates on both machines, the administrator's walkthrough and acceptance, D155 to D158): application projects (`--project`) and the MCP endpoint in the image released in 0.5, its commands a preview in 0.6 and released in 0.7 — `manytalk mcp`, which serves the image to Claude Code or another MCP client over standard input and output ([the command line](docs/cli.md#mcp)), `serve --mcp` over HTTP, tests in the running image, and the Claude Code plugin `manytalk` with its six skills, its check and its evals, with the guide to developing applications with it ([Claude Code](docs/claude-code.md)); recovery — snapshots, the change journal and the rewind — and supervision, `manytalk mcp` restarting a crashed or hung image inside and `serve --project --mcp` holding its port and tokens across a restart; and Claude Code beside the browser and other writers on one image (D140): a numbered stream of code changes and a dependency registry, the browser's views following it with conflicts compared side by side, a Changes view and Follow, Claude Code's notices with their gate and the user's approval of a write over another's work in the dialog or the browser page (D142; [Claude Code](docs/claude-code.md#12-claude-the-browser-and-other-writers)), every workspace of one Claude Code session one writer that replaces its own code unasked, one writer name for all of one's sessions by default (D144 to D146), files changed on disk — a package's `package.st` among them since 0.7 — noticed and taken in on the user's word, never overwritten, packages edited in the browser, and a second process on a project served read-only, which since 0.7 takes writing over when the writer ends; on Windows since 0.7 the change journal its user's alone wherever the project lies. With it, the method cache of two ways a set chosen by the selector's identity hash (D153; ADR-026 B.5 as amended), with which the `Plain` loop's cost with the frozen code region is gone, and a third-party notice in both archives (D154) |
 
-ManyTalk 0.6 implements the reference language — stages 1 to 6 under both executors, Level 0
+ManyTalk 0.7 implements the reference language — stages 1 to 6 under both executors, Level 0
 disabled — in every execution without `--level0`, with restricted Level 0 (stage 7) behind
-`--level0` and broader Level 0 (stage 8) behind `--level0=broad`, each off by default, as in 0.5.
-Its collector is 0.5's — collections stop the world, the stopped workers and the heap's own copy
-threads copy the survivors together, a count-up at every start choosing how many (ADR-032), and
-where a copy would not fit under the heap's ceiling the heap is compacted in place instead, so that
-`--heap-limit` holds a live set up to about 98 % of itself (ADR-034) —, and what 0.6 adds is the
-frozen code region (ADR-033's stage C): at the load the image's code, 15.55 MiB of the kernel
-image, is laid out in a region no collection copies or traces, so that small programs copy 5 to
-22 % of what they copied before at every collection; it is on by default, `--gc-frozen-code off`
-the opt-out, and `RuntimeDiagnostics collectCodeGarbage` re-forms it, reclaiming replaced code and
-folding new code in ([Getting started](docs/getting-started.md), section 13). As a preview, 0.6
-carries the MCP commands with which Claude Code develops an application in a live image —
-`manytalk mcp`, `serve --mcp`, the Claude Code plugin `manytalk` in `claude-code/` with its guide,
-recovery, supervision, and Claude Code beside the browser and other writers, each change noticed
-and an overwrite asked of the user ([Developing applications with Claude
-Code](docs/claude-code.md)) —, MCP's own release, 0.7.0, following it. It leaves out replay, public
+`--level0` and broader Level 0 (stage 8) behind `--level0=broad`, each off by default, as in 0.6.
+Its collector is 0.6's — collections stop the world, the stopped workers and the heap's own copy
+threads copy the survivors together, a count-up at every start choosing how many (ADR-032); where
+a copy would not fit under the heap's ceiling the heap is compacted in place instead, so that
+`--heap-limit` holds a live set up to about 98 % of itself (ADR-034); and from the load the
+image's code, 15.55 MiB of the kernel image, lies in the frozen code region, which no collection
+copies or traces (ADR-033's stage C; on by default, `--gc-frozen-code off` the opt-out,
+`RuntimeDiagnostics collectCodeGarbage` its re-form; [Getting started](docs/getting-started.md),
+section 13). What 0.7 adds is MCP's own release: the MCP commands with which Claude Code develops
+an application in a live image, a preview in 0.6, are released — `manytalk mcp`, `serve --mcp`,
+the Claude Code plugin `manytalk` in `claude-code/` with its guide, recovery, supervision, and
+Claude Code beside the browser and other writers, each change noticed and an overwrite asked of
+the user ([Developing applications with Claude Code](docs/claude-code.md)) —, with a second
+process that takes writing over when the writer ends and packages edited in the browser and taken
+in from disk; and a method cache of two ways a set, chosen by the selector's identity hash, with
+which the `Plain` loop's cost with the frozen code region is gone (ADR-026 B.5 as amended, D153).
+It leaves out replay, public
 `become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels, a
 debugger, platforms other than macOS on Apple Silicon and Windows on x86_64, and remote access,
 each refused before effect with a test: see the staged-conformance statement in
@@ -65,15 +67,19 @@ the section "ManyTalk 0.3: broader Level 0 behind `--level0=broad`" of
 measured with the flag off — every category, with the release gate's three checks — in the last
 of that file's sections naming it, "ManyTalk 0.6: the §34.4 baseline (release candidate
 d3c22e8e)", over two code layouts (ADR-026 C.2), measured under the release machine's working load
-by the administrator's decision (D150); the flags' numbers are in sibling sections whose headings
+by the administrator's decision (D150), 0.7.0's to be measured on its release candidate on a quiet
+night (D156); the flags' numbers are in sibling sections whose headings
 do not name the baseline, "ManyTalk 0.6: restricted's and broad's idle rows on the release
 candidate (d3c22e8e)", "ManyTalk 0.3: the go/no-go rows on the release candidate" and those of
 restricted Level 0 kept from 0.2 (ADR-022 G.1; ADR-028 L.1), the collector's in "The collector's
 build on the release machine" and its two siblings for the administrator's Windows and Linux
 machines, the compaction's in "Sliding compaction: the release machine's readings" and "Sliding
-compaction on x86-64", and the frozen code region's in "Zoning: the frozen code region's timed
-readings (WS-Z5r; D133)" and "The frozen code region on x86-64 (ADR-033 stage C, H.3; D136;
-WS-P12.2)". See [docs/roadmap.md](docs/roadmap.md) for what comes next and what is done, and
+compaction on x86-64", the frozen code region's in "Zoning: the frozen code region's timed
+readings (WS-Z5r; D133)", "The frozen code region on the release machine (ADR-033 stage C, H.3;
+D136, D138; WS-P12.1)" and "The frozen code region on x86-64 (ADR-033 stage C, H.3; D136;
+WS-P12.2)", and the method cache's in "The method cache for 0.7.0: two ways by the selector's
+identity hash (D153; WS-SC1)" and "The method cache on the administrator's Windows machine (D153;
+WS-SC1 part X)". See [docs/roadmap.md](docs/roadmap.md) for what comes next and what is done, and
 [docs/decisions.md](docs/decisions.md) for the administrator's decisions.
 
 ## What is different
@@ -101,8 +107,8 @@ WS-P12.2)". See [docs/roadmap.md](docs/roadmap.md) for what comes next and what 
   image's code lies in a region no collection copies or traces (since 0.6; ADR-033's stage C);
   under the seeded reference executor a collection falls at the same point of a run at any thread
   count, so a seed repeats.
-- **Headless by default.** The image serves its own browser-based tools and, as a preview since
-  0.6, an MCP server through which Claude Code works in the live image beside you (ADR-035).
+- **Headless by default.** The image serves its own browser-based tools and, since 0.7 (a preview
+  in 0.6), an MCP server through which Claude Code works in the live image beside you (ADR-035).
 
 ## Quickstart
 
@@ -139,27 +145,27 @@ come back. `run`, `test` and `serve` take `--level0` to run restricted Level 0 a
 `--heap-fixed`, `--gc-compact` and `--gc-frozen-code` for the collector ([Getting
 started](docs/getting-started.md), sections 11 to 13); every command takes `--project <dir>` for an
 application project of your own (section 7), and `manytalk mcp --project <dir>` serves its image to
-Claude Code, a preview ([Developing applications with Claude Code](docs/claude-code.md)); [the
-command line](docs/cli.md) lists every command, option and environment variable.
+Claude Code ([Developing applications with Claude Code](docs/claude-code.md)); [the command
+line](docs/cli.md) lists every command, option and environment variable.
 `scripts/check.sh` runs the build, test, lint and documentation gates.
 
 ## The release archive
 
-ManyTalk 0.6 for macOS on Apple Silicon also comes as `manytalk-0.6.0-macos-arm64.tar.gz`, built by
-`scripts/package.sh` with its SHA-256 beside it and attached to the repository's release `v0.6.0`
+ManyTalk 0.7 for macOS on Apple Silicon also comes as `manytalk-0.7.0-macos-arm64.tar.gz`, built by
+`scripts/package.sh` with its SHA-256 beside it and attached to the repository's release `v0.7.0`
 (ADR-021 G.1): the `manytalk` binary, a `kernel.mtimage` built from the `corpus/` it also carries,
-and this documentation — no installer, nothing to build. Its runtime layout is 10 (ADR-023 D.2;
-unchanged in 0.3 to 0.6, ADR-028 P.2, ADR-032 E.9, ADR-034's and ADR-033 H.8's consequences):
-`verify` refuses an image of 0.1, and `run`, `test` and `serve` do not compare the layout, so
-rebuild such an image — a checkout's `build/kernel.mtimage` among them — with `manytalk build`
-before a 0.6 binary runs it.
+this documentation and, since 0.7, the third-party notice — no installer, nothing to build. Its
+runtime layout is 10 (ADR-023 D.2; unchanged in 0.3 to 0.7, ADR-028 P.2, ADR-032 E.9, ADR-034's
+and ADR-033 H.8's consequences, ADR-035 I): `verify` refuses an image of 0.1, and `run`, `test` and
+`serve` do not compare the layout, so rebuild such an image — a checkout's `build/kernel.mtimage`
+among them — with `manytalk build` before a 0.7 binary runs it.
 
 ```sh
-shasum -a 256 -c manytalk-0.6.0-macos-arm64.tar.gz.sha256   # "manytalk-0.6.0-macos-arm64.tar.gz: OK"
-tar xzf manytalk-0.6.0-macos-arm64.tar.gz                   # unpacks into manytalk-0.6.0-macos-arm64/
-cd manytalk-0.6.0-macos-arm64
+shasum -a 256 -c manytalk-0.7.0-macos-arm64.tar.gz.sha256   # "manytalk-0.7.0-macos-arm64.tar.gz: OK"
+tar xzf manytalk-0.7.0-macos-arm64.tar.gz                   # unpacks into manytalk-0.7.0-macos-arm64/
+cd manytalk-0.7.0-macos-arm64
 xattr -dr com.apple.quarantine .                            # only if a browser downloaded the archive: see the Gatekeeper note
-./manytalk --version                                        # manytalk 0.6.0 (image format 1, bytecode 2, runtime layout 10)
+./manytalk --version                                        # manytalk 0.7.0 (image format 1, bytecode 2, runtime layout 10)
 ./manytalk run --eval '3 + 4'                               # 7 — the image is found next to the executable, no --image needed
 ./manytalk verify corpus kernel.mtimage                     # "ok: kernel.mtimage matches corpus": the image was built from these sources
 ./manytalk serve                                            # the browser tools, as above
@@ -169,21 +175,21 @@ xattr -dr com.apple.quarantine .                            # only if a browser 
 question 15). A copy that a browser downloaded carries macOS's quarantine attribute, and Gatekeeper
 then refuses to run `manytalk` ("cannot be opened because the developer cannot be verified" or
 "Apple could not verify …"). Either remove the attribute from the unpacked directory after checking
-the digest — `xattr -dr com.apple.quarantine manytalk-0.6.0-macos-arm64`, the line above — or, after
+the digest — `xattr -dr com.apple.quarantine manytalk-0.7.0-macos-arm64`, the line above — or, after
 the first refusal, allow it under System Settings › Privacy & Security ("Open Anyway") and run the
 command again. A copy fetched with `curl` or `git`, or built from source as above, carries no
 quarantine attribute.
 
-For Windows 11 on x86_64 it comes as `manytalk-0.6.0-windows-x86_64.zip`, built by the same
+For Windows 11 on x86_64 it comes as `manytalk-0.7.0-windows-x86_64.zip`, built by the same
 script on Windows with the same contents (`manytalk.exe` in place of `manytalk`) and its SHA-256
 beside it (ADR-024 E.1). The executable needs no Visual C++ Redistributable. In PowerShell:
 
 ```powershell
-(Get-FileHash .\manytalk-0.6.0-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.6.0-windows-x86_64.zip.sha256).Split(' ')[0]   # True
-Unblock-File .\manytalk-0.6.0-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
-Expand-Archive .\manytalk-0.6.0-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.6.0-windows-x86_64\
-cd manytalk-0.6.0-windows-x86_64
-.\manytalk.exe --version                                                   # manytalk 0.6.0 (image format 1, bytecode 2, runtime layout 10)
+(Get-FileHash .\manytalk-0.7.0-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.7.0-windows-x86_64.zip.sha256).Split(' ')[0]   # True
+Unblock-File .\manytalk-0.7.0-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
+Expand-Archive .\manytalk-0.7.0-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.7.0-windows-x86_64\
+cd manytalk-0.7.0-windows-x86_64
+.\manytalk.exe --version                                                   # manytalk 0.7.0 (image format 1, bytecode 2, runtime layout 10)
 .\manytalk.exe run --eval '3 + 4'                                          # 7
 .\manytalk.exe verify corpus kernel.mtimage                                # "ok: kernel.mtimage matches corpus"
 .\manytalk.exe serve                                                       # the browser tools, as above; type stop to stop
@@ -221,8 +227,8 @@ not trust.
   with `--sources-dir`
 - [The command line](docs/cli.md) — every `manytalk` command, option and environment variable,
   with its default and the decision behind it
-- [Developing applications with Claude Code](docs/claude-code.md) — the guide (a preview in 0.6):
-  Claude Code in a live image of an application project through the plugin `manytalk`
+- [Developing applications with Claude Code](docs/claude-code.md) — the guide (since 0.7; a preview
+  in 0.6): Claude Code in a live image of an application project through the plugin `manytalk`
   in `claude-code/` — setup on macOS and Windows, attaching to a running image, the workflow, the
   tools, security and permissions, troubleshooting, recovery —, and the plugin's check and evals
 - [Development guide](docs/development.md) — build, test, repository map, work streams
@@ -232,7 +238,7 @@ not trust.
   done
 - [Decisions](docs/decisions.md) — the administrator's decisions, which the records cite by number
 - [Conformance](docs/conformance.md) — how the specification is turned into tests; the
-  staged-conformance statement of ManyTalk 0.6, the stage-7 and stage-8 gates and the release
+  staged-conformance statement of ManyTalk 0.7, the stage-7 and stage-8 gates and the release
   gate with the collector's checks
 - [Programming-model examples](docs/programming-model/README.md) — the §33.6 examples, each an
   executable class with its narrative

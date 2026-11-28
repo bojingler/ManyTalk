@@ -3591,6 +3591,10 @@ and WS-FC3 for question 2, WS-P12.2 for question 5 —, and the options stay as 
     at M10, thaws the region (G.5);
   - *the release*: 0.6.0's gates run main's MCP tests as they stand (D136), and the MCP release,
     0.7.0, follows beside J0.
+    *Note 2026-11-28 02:22 (slice WS-MCH; the administrator's decisions D153 and D155 to D158):*
+    0.7.0, MCP's own release, came before J0, which has not started: cut on main b0c525d9 with
+    WS-SC1's method cache (D153) and gated as D155 to D158 say; this record is marked Accepted as
+    built at 0.7.0's acceptance (D157), its stages I and T not built.
 
 **H.8 Amendments to earlier records (applied by the slices named).**
 

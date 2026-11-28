@@ -12,8 +12,8 @@ attaching to a running image, the workflow, the tools, security and permissions,
 recovery, Claude beside the browser and other writers, and how the plugin is kept true to the
 release (slices WS-CC1, WS-CC2, WS-RJ1 and WS-MV3).
 
-A preview: the plugin and this guide ship with ManyTalk 0.6 (the administrator's decision D136,
-question 4), and may change in MCP's own release, 0.7.0, which follows it.
+The plugin and this guide are released with ManyTalk 0.7, MCP's own release (the administrator's
+decision D136, question 4); ManyTalk 0.6 carried them as a preview.
 
 1. [What it is and what it is not](#1-what-it-is-and-what-it-is-not)
 2. [The plugin](#2-the-plugin)
@@ -172,7 +172,7 @@ binary serves the `kernel.mtimage` beside it. Unpack the archive once under `~/m
 `~/.local/bin`:
 
 ```sh
-version=0.6.0                                   # the version in the archive's name
+version=0.7.0                                   # the version in the archive's name
 cd ~/Downloads                                  # where the archive and its .sha256 are
 shasum -a 256 -c manytalk-$version-macos-arm64.tar.gz.sha256
 mkdir -p ~/manytalk
@@ -182,7 +182,7 @@ mkdir -p ~/.local/bin
 ln -sf ~/manytalk/current/manytalk ~/.local/bin/manytalk
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
-manytalk --version                              # manytalk 0.6.0 (image format …)
+manytalk --version                              # manytalk 0.7.0 (image format …)
 ```
 
 The binary finds the kernel's corpus and image next to itself through the links. If a browser
@@ -380,7 +380,7 @@ commands below but the `PATH` line (a user setting the visit changes nothing of)
 steps, the administrator's own. The same steps as on macOS, in PowerShell with `manytalk.exe`:
 
 ```powershell
-$version = '0.6.0'                              # the version in the archive's name
+$version = '0.7.0'                              # the version in the archive's name
 cd $HOME\Downloads
 (Get-FileHash .\manytalk-$version-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-$version-windows-x86_64.zip.sha256).Split(' ')[0]   # True
 Unblock-File .\manytalk-$version-windows-x86_64.zip
