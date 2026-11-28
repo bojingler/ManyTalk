@@ -176,6 +176,13 @@ both platforms; the archives `manytalk-0.7.0-macos-arm64.tar.gz` and
   the frozen code region being J0's to weigh (ADR-033 H.7); and on the release machine `--level0`'s
   idle cost on the `Plain` row reads 0.92 to 1.95 points above 0.6.0's, the rows' times within their
   spread.
+- **Two rows the baseline moved and a bounded look kept** (RESULTS.md's "The moved rows, read
+  against 0.6.0 interleaved"; D75): read interleaved with 0.6.0, the class side's dynamic binding
+  read with its default costs about 25 to 30 ns more (1.197 and 1.228 of 0.6.0's at the two
+  layouts), moved by the method cache's binary and not by a miss, not traced further; and
+  `tx_costs`' class-variable rows inside a transaction read 8 to 9 % above 0.6.0's, from the code's
+  placement, with no interpreter function changed. The baseline's other upward moves were the
+  session's, not the release's.
 - **The MCP commands' guards are a mistake guard, not a sandbox** (D143; `SECURITY.md`): the
   notices, the gate and the approvals protect against the model acting on stale knowledge or
   overwriting the user's work by mistake; an evaluation runs arbitrary code in the image, and the
