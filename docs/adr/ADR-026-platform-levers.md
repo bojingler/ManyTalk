@@ -2462,7 +2462,9 @@ after 60 s of readings below 5 %, the configurations alternating run by run.
 - *H2* (lock 14:38 to 15:38; quiet only from 15:17, after 39.6 minutes): `lever-cache`'s
   `G.suite-reference` and `G.suite-15-default` at `on`, planned at three rounds, at least 20
   minutes after H3 with the lock free (the coordinator's request, for the TESSERA session's merge
-  checks); stopped at the hold's 60 minutes by the coordinator's ruling after **one round**.
+  checks); stopped at the hold's 60 minutes by the coordinator's ruling after one round. *H2n*
+  (2026-11-27 23:30 to 00:05, an unattended chain at the coordinator's ruling, quiet after 63 s):
+  the same command's two remaining rounds.
 
 The prices, read against the base:
 
@@ -2488,9 +2490,8 @@ The prices, read against the base:
   `on`: 0.92 to 1.95 points above (1.95 at L0, `on`); on the other four rows it lies on either side
   of the base's.
 - *64 KiB of entries a worker*, restricted Level 0's arrays 6 KiB beside them (the test above).
-- *The reference suite at the reference executor and at 15 workers* (H2, one round): 0.985 / 0.984
-  (σ 0.009) and 0.984 / 0.985 (σ 0.006), not above 1 + σ — σ the layout moves alone, since one
-  round gives no run-to-run range; a slot for more rounds is the coordinator's to give.
+- *The reference suite at the reference executor and at 15 workers* (H2 and H2n, three rounds):
+  0.979 / 0.983 (σ 0.019) and 0.984 / 0.988 (σ 0.014), not above 1 + σ.
 
 **Departures**, each small:
 
@@ -2548,9 +2549,79 @@ blocker and asked for three fixes):
   `lookup_cached`, `lookup_cached_at`, `lookup_fill`, `level0_byte` and `send_at` in every mode are
   byte for byte the same, so the release machine's readings stand for the fixed commit. On
   x86-64 `send_at::<Level0>` calls `lookup_cached_at` out of line, as on aarch64. **Open for
-  0.7.0's Windows window: the x86 price is not read; the asm shows the hit path's shape.**
+  0.7.0's Windows window: the x86 price is not read; the asm shows the hit path's shape.** Read
+  since: Part X below.
 - *S2, the prices as read*: `send`'s range (0.999 to 1.019, H1's 1.016 and 1.019 its highest),
   the `Plain` row's idle cost (0.92 to 1.95 points above the base's) and the idle rows as the
   release machine's reading, not Windows', stated above and in RESULTS.md and the CHANGELOG.
 - *S3, stale documents*: `docs/development.md`'s `gc-census` row and the comments of
   `crates/manytalk/tests/gc_census.rs` now say that 0.6.0's cache was direct-mapped by address.
+
+**Part X: the price on x86-64** (2026-11-27, 19:38 to 23:30; the administrator's decision D158
+made their Windows machine available, and the open item above could be read).
+RESULTS.md's section "The method cache on the administrator's Windows machine (D153; WS-SC1 part
+X)" has every row, each binary's SHA-256 and the marked runs.
+
+- *What was compared*: the base 95ff2b6a against 8857314c, ws-sc1's head of code (the cache
+  and `ident_hash_inline` on the base, nothing else), at L0 and L1, built on the machine from
+  `git archive`s by `tools/platform_study.py`; one image, 0.6.0's kernel. Main e6e625be, which
+  ships, has the cache's files as 8857314c has them, and batch N's other changes besides (seven
+  crate files, nineteen corpus files, another image), which would have set different test sets
+  against each other (the coordinator's agreement).
+- *The quiet rule as applied*: the machine idled at about 0.93 % (the median of 92 readings, the
+  administrator's own services and applications among the busiest), so D55's 60 s all below 1 %
+  was not met in half an hour; by the coordinator's ruling (b) each hold began under
+  `platform_study.py`'s floor rule, as WS-P4.3 measured there — ten readings, their median below
+  1 % —, a run read at 1 % or more marked and repeated once. Most runs were marked: the readings
+  sat at the limit. ProBalance was off before each hold.
+- *The holds*: X1 (20:24 to 21:19) the `interp` rows at `on` and `off` by the slice's driver and the
+  idle rows at `on`; a gap of 25 minutes for two other slices' runs; X2 (21:44 to 22:33) `send` and
+  `Plain` again and the idle rows at `off`; X3 (22:35 to 23:25) the suites at the reference executor and
+  at 63 workers, two rounds (three would have passed 60 minutes with most runs repeated).
+
+The prices on x86-64, read against the base (ρ₀ / ρ₁, σ A.1's):
+
+- *The `interp` rows under both executors, at `on` and at `off`* (X1, four rounds): every row but
+  one within 1 + σ; `send` at `off` under the reference executor at L1 read 1.039 against 1.036,
+  and 0.988 in X2's six rounds; X1 and X2 together put `send` at 0.983 to 1.008 and every cell
+  within 1 + σ. Geometric means of the eight rows 0.985 / 0.985 and 0.980 / 0.980 at `on`, 1.012 /
+  1.006 and 1.020 / 0.984 at `off`.
+- *`tx_costs`' `Plain` path* (the `interp` row `Plain`): at `on` 0.863 to 0.887 of the base — the
+  base's collision is on this machine too, its loop at `on` 1.144 to 1.157 of its `off` —; at `off`
+  1.002 to 1.018 over both holds, within 1 + σ.
+- *The `Plain` loop at `on` against `off`*: the candidate 0.987 to 1.010 (both holds, executors and
+  layouts), within its σ.
+- *`level0_costs --only idle`*: at `on` every row 0.857 to 0.902 of the base (rule (ii) true). At
+  `off` rule (ii) is **false**: three of ten cells lie above 1 + σ — the suppressed candidate's
+  flag-off row at L1, 1.040 against 1.036; the loop's-frame row flag off at L1, 1.029 against
+  1.020; the `MAY_SPECULATE` row flag on at L0, 1.014 against 1.014 —, the rows at 0.997 to 1.040.
+  The idle cost (on − off) is not above the base's on any row: what costs is the loop itself, with
+  the flag off as with it on. **0.2.1's loss on this machine** (the flag-on rows 1.6 to 4.9 % at
+  both layouts, the flag-off rows within 1 + σ) **is not what is read here**: the flag-on rows read
+  0.997 to 1.023 and the flag-off rows as much or more, the structure the trace above names
+  (`send_at::<Level0>` calling `lookup_cached_at` out of line) holding in the x86-64 asm.
+- *The suites* (X3, two rounds): the reference suite 0.990 / 0.932 (σ 0.056), at 63 workers
+  0.962 / 0.952 (σ 0.009), not above 1 + σ.
+
+**A price not met, traced (D75).** Where the base has no collision (`off`), the candidate's lookup
+simply does more: in the x86-64 asm `lookup_cached` has 215 instructions, 89 of them with a memory
+operand, against the base's 178 and 68 — the key's chain of dependent loads (the heap's base, the
+space's record and its reservation's words, the selector's `H1`), the second way's tags and the
+set's LRU word. The loops the idle rows time are the `Plain` loop's, about twenty lookups an
+iteration, every one a hit (the counts): about 0 to 4 % there, 0 to 2 % on `interp`'s `Plain` row
+and nothing measurable on `send`. Readings at a floor of 0.93 % with most runs marked carry a
+run-to-run range of 2 to 4 %, so the three cells lie at the edge of σ, not past it by a margin.
+*Options for the administrator* (D153): (1) ship as built — at `on`, the default, the candidate is
+10 to 14 % faster on these loops on both machines, and `off`'s cost is that of a setting chosen by
+hand; (2) a cheaper key on x86-64 — the hash read through a path that skips `locate`'s general
+checks for the region and the semispaces, or kept beside the entry — a change to `mt-heap`'s access
+path to measure in a later window; (3) the least recently filled way, no read on the hit path, at
+2.8 % more misses on the suite; (4) the address index at two ways (0.2.1's `ws-a13.1-addr`), no
+load, which D153's second clause excludes: its hits follow placement again.
+
+**The administrator's decision D159** (after Part X): option (1), ship as built. The cost at `off`
+on x86-64 — `level0_costs`' idle rows at 1.00 to 1.04 of 0.6.0's, three of ten cells above 1 + σ,
+the loop itself costing with the flag off as with it on — is a known limit of 0.7.0, stated in the
+CHANGELOG's `[Unreleased]` for the release cut to carry. A cheaper key path, the hash read without
+`locate`'s general checks (option 2), is the tuning round's, after the JIT, which changes the
+send's path in any case (D75).

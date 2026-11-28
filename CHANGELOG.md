@@ -81,7 +81,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   0.6.0's image the reference suite's misses fall from 6.5 to 12.7 million, varying with where the
   collector and the region place selectors, to 1.90 to 1.91 million at every placement measured
   (ADR-026's notes of slice WS-SC1); on the release machine the reference suite and the suite on
-  15 workers ran at 0.984 to 0.985 of 0.6.0's time (one round, RESULTS.md). The epoch, the clear
+  15 workers ran at 0.979 to 0.988 of 0.6.0's time (three rounds, RESULTS.md). The epoch, the clear
   and the emptying at every collection are as before. The measuring build `placement` counts the
   new geometry, and B.5's simulations take the identity hash from the cache's key.
 
@@ -135,7 +135,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   and on the release machine it runs at 0.88 to 0.91 of 0.6.0's time at `on` and at 0.995 to 1.010
   of its own time at `off`, where 0.6.0 read 1.12 to 1.14 (ADR-026's notes of slice WS-SC1). Where
   0.6.0 had no collision the identity hash's load reads 1.001 to 1.029 of 0.6.0's time on that loop
-  and 0.999 to 1.019 on `send`, within the rows' spread; on x86-64 the price is not read yet.
+  and 0.999 to 1.019 on `send`, within the rows' spread. On the administrator's Windows machine
+  (x86-64, read at a floor near its 1 % quiet limit) the loop runs at 0.86 to 0.89 of 0.6.0's time
+  at `on` and the suites at 0.93 to 0.99; at `off` the loop and `send` lie within the rows' spread,
+  while `level0_costs`' idle rows read 1.00 to 1.04, three of ten cells above it (ADR-026's notes).
 
 - Three of the Windows timer thread's tests no longer race the thread they test (slice WS-K49;
   ADR-026's notes of WS-N3.2): the join test that failed once in the Windows release gate of
@@ -168,6 +171,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the journal is kept as before, every user's to read, and standard error says so (untested: no
   such volume was at hand). The guarantee is the journal's own: a project folder other accounts
   may write — its sources, its image, the `build/` that holds the journal — is theirs to change.
+
+### Known limits
+
+- **On x86-64 at `--gc-frozen-code off` the method cache's key costs up to about 4 % on loops of
+  hits** (ADR-026's notes of slice WS-SC1, part X; the administrator's decision D159): on the
+  administrator's Windows machine `level0_costs`' idle rows read 1.00 to 1.04 of 0.6.0's time at
+  `off`, three of ten cells above the rows' spread, with the flag off as much as with it on, where
+  0.6.0 had no collision; at `on`, the default, the same loops run at 0.86 to 0.90 of 0.6.0's. A
+  cheaper path for the key, the selector's hash read without `locate`'s general checks, is the
+  tuning round's, after the JIT.
 
 ## [0.6.0] - 2026-11-26
 
