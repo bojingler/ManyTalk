@@ -40,7 +40,7 @@
    "peak_bytes": 228261888
   },
   "manytalk/test/gc_census": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 2473984
   },
   "manytalk/test/heap_limit": {
@@ -56,7 +56,7 @@
    "peak_bytes": 226557952
   },
   "manytalk/test/level0_bound": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 2473984
   },
   "manytalk/test/lookup": {
@@ -124,7 +124,7 @@
    "peak_bytes": 6258688
   },
   "mt-compiler/test/forms": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 4259840
   },
   "mt-compiler/test/golden": {
@@ -132,7 +132,7 @@
    "peak_bytes": 4636672
   },
   "mt-compiler/test/pharo_sources": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 2736128
   },
   "mt-compiler/test/policy": {
@@ -144,15 +144,15 @@
    "peak_bytes": 4964352
   },
   "mt-conformance/lib/mt_conformance": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 3391488
   },
   "mt-conformance/test/bench_clock": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 3080192
   },
   "mt-conformance/test/bench_support": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 2932736
   },
   "mt-conformance/test/compact_model": {
@@ -168,7 +168,7 @@
    "peak_bytes": 1105035264
   },
   "mt-conformance/test/lease_rows": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 5947392
   },
   "mt-conformance/test/ledger_rows": {
@@ -212,7 +212,7 @@
    "peak_bytes": 3833856
   },
   "mt-facilities/lib/mt_facilities": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 6766592
   },
   "mt-facilities/test/abort_export": {
@@ -320,11 +320,11 @@
    "peak_bytes": 7536640
   },
   "mt-syntax/test/pharo_sources": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 2588672
   },
   "mt-tx/lib/mt_tx": {
-   "seconds": 0.0,
+   "seconds": 0.01,
    "peak_bytes": 6733824
   },
   "mt-tx/test/hooks": {

@@ -446,7 +446,9 @@ def report(outcome: Outcome, root: Path, out) -> None:
 
 def save_record(path: Path, record: dict, outcomes) -> None:
     for o in outcomes:
-        entry = {"seconds": round(o.seconds, 2)}
+        # At least 0.01 s: a binary of no test or of ignored ones runs in milliseconds, and a time
+        # rounded to 0.0 would read as unmeasured in the table its measured pass saves.
+        entry = {"seconds": max(round(o.seconds, 2), 0.01)}
         if o.peak is not None:
             entry["peak_bytes"] = o.peak
         record[o.binary.key] = entry
