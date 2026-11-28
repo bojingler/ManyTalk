@@ -126,9 +126,10 @@ both platforms; the archives `manytalk-0.7.0-macos-arm64.tar.gz` and
   notes of WS-N3.2), one of which failed once in a Windows release gate; the class-side override
   table's short check also checks the source written, the journal's record and a new version;
   Example 20's harness starts broader Level 0's predictor afresh instead of recompiling the
-  example's two computations, whose compile under the flag could leave `interestOn:` without a
-  predictor record at some layouts of the image, so that the release gate's stage-8 step failed it
-  (slice WS-K50), and `scripts/check.sh` runs the example under `--level0=broad`. The product is
+  example's two computations: the in-image compiler's own records, made under the flag, could fill
+  `interestOn:`'s predictor set at some layouts of the image, so that it ran inline and the release
+  gate's stage-8 step failed the example (slice WS-K50); `scripts/check.sh` runs the example under
+  `--level0=broad`. The product is
   unchanged.
 
 ### Security
@@ -153,6 +154,12 @@ both platforms; the archives `manytalk-0.7.0-macos-arm64.tar.gz` and
 
 ### Known limits
 
+- **Which sends Level 0 tries follows the image's layout** (both forms; ADR-022 H.2, H.3; slice
+  WS-K50): a method is tried only where its worker's predictor holds a record of it, in one of 512
+  sets of two ways chosen by class index and selector, and a lesson lasts until its method changes,
+  so a set holding two other methods' lessons leaves the method inline until one of them changes or
+  `RuntimeDiagnostics resetLevelZeroPredictor` runs; the answers are unchanged, only the speed-up
+  and the diagnostic counts differ.
 - **On x86-64 at `--gc-frozen-code off` the method cache's key costs up to about 4 % on loops of
   hits** (ADR-026's notes of slice WS-SC1, part X; the administrator's decision D159): on the
   administrator's Windows machine three of ten cells of `level0_costs`' idle rows read 1.014 to

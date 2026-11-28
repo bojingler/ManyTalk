@@ -29,12 +29,13 @@ other form to show and nothing to desugar.
 
 ## What broader Level 0 does with it
 
-Under `--level0=broad` both computations are candidate sends. Each runs ahead as a speculative
+Under `--level0=broad` both computations are candidate sends — where the bookkeeper's worker keeps
+a predictor record of each, which the known limit below qualifies. Each runs ahead as a speculative
 attempt on a helper worker, and the bookkeeper does not wait for it: it runs on as a **segment** of
 its continuation (§23.1), the first from `interestOn:`'s send to `feeFor:`'s, the second after it.
 A segment's stores into shared storage wait in a buffer and its reads are recorded, so nothing it
-does is visible yet (ADR-028 C.2). The first use of an attempt's result — the statement's sum
-needs the interest — resolves the chain of segments in order:
+does is visible yet (ADR-028 C.2). The first use of an attempt's result — the statement's sum needs
+the interest — resolves the chain of segments in order:
 
 1. The whole chain is validated, which publishes nothing (§23.7.1).
 2. The first segment is **released**: the balance, 1200, is written — an ordinary write, from now
@@ -74,8 +75,18 @@ or retracts a write that was already published (§23.7.3).
 The Level 0 test holds the bookkeeper after the first release (`#level0Published`, bound to its
 role) while the teller deposits; the teller starts by a note the script orders after that release,
 never by `Checkpoint await:` of a Level 0 name, which under `--level0=broad` any process's
-resolution arrives at. Before each run the test installs the two computations again from their
-sources, so that what an earlier seed taught Level 0's predictor does not keep them from being
-candidate sends; the bookkeeper's task allocates before the program, since a process issues
-attempts only once its first allocation has created its home region (ADR-022 C.1). None of this is
-the program's.
+resolution arrives at. Before each run the test starts Level 0's predictor afresh on every worker
+once the actors are idle (`RuntimeDiagnostics resetLevelZeroPredictor`), so that neither what an
+earlier seed taught it nor another method's record keeps the two computations from being candidate
+sends (until slice WS-K50 it installed them again from their sources, a compile under the flag
+whose own records could fill a computation's set, below); the bookkeeper's task allocates before
+the program, since a process issues attempts only once its first allocation has created its home
+region (ADR-022 C.1). None of this is the program's.
+
+**A known limit: which sends are tried follows the image's layout.** A method is tried only where
+its worker's predictor holds a record of it, in one of 512 sets of two ways chosen by the class
+index and the selector (ADR-022 H.2, H.3). A lesson lasts until its method changes, so a set that
+holds two other methods' lessons leaves the method inline until one of those methods changes or
+`RuntimeDiagnostics resetLevelZeroPredictor` runs; which methods that hits depends on how the image
+is laid out. The answers are the same either way — only the speed-up and the diagnostic counts
+differ —, which is why the test resets the predictor before its program.

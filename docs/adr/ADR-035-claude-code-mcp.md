@@ -8349,9 +8349,10 @@ code, and Level 0's rules are unchanged:
   not a behaviour.
 - *The mechanism* (`level0-stats`'s table of one failing run): `interestOn:` has no record, so it
   ran inline; `feeFor:` was the one candidate, its segment read the deposits after the deposit and
-  no recovery could follow. A method finds its predictor record in a set of two ways chosen by its
-  class index and its selector's identity hash, both of which every other class and object of the
-  image shifts, and it is no candidate on a worker whose set holds two other methods' histories
+  no recovery could follow. A method finds its predictor record in one of the predictor's 512 sets
+  of two ways, chosen by its class index and its selector's identity hash — which methods share a
+  set follows the image's layout: a class more before this one moves the example's class index —,
+  and it is no candidate on a worker whose set holds two other methods' histories
   (ADR-022 H.2, `Interpreter::level0_classify`: "a method the predictor cannot follow is not
   tried"; a history is never evicted, so a suppression is never forgotten by a collision). The
   example's harness, `forgetLedgerPredictions`, installed the two computations again from their
@@ -8369,9 +8370,14 @@ code, and Level 0's rules are unchanged:
   and pass with the fix; with the old harness and a reset after it they pass too (the predictor's
   state decides, not the layout). Nine further layouts (zero to eight empty classes) pass both
   ways.
-- *So that it cannot slip again*, `scripts/check.sh`'s two `--level0=broad` steps run
-  `Example20Level0SuffixRecovery` beside `Conformance-LevelZero`, under both executors (some
-  0.05 s): until now only the release gate's stage-8 step ran the example under the flag.
+- *What `scripts/check.sh` now guards*: its two `--level0=broad` steps run
+  `Example20Level0SuffixRecovery` beside `Conformance-LevelZero`, under both executors (some 0.05
+  s), at one seed and at the check's own image — so a change that breaks the example under the
+  flag at that layout fails the check, where until now only the release gate's stage-8 step ran it
+  under the flag; other layouts and the gate's seeds stay the gate's. Since the harness's reset
+  the example's two computations meet only the records made after it (some 18), so a layout that
+  leaves one of them inline is much rarer than before, not impossible (the known limit the
+  CHANGELOG states).
 - *What the slice keeps.* Nothing of WS-K46 or of its review changes.
 
 Checks (the Mac, each step behind the lock, 07:09): the example over seeds 1..30 under
