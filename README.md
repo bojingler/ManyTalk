@@ -65,12 +65,12 @@ nothing speculates; the corpus's own tests ran 8 to 9 % longer under `--level0=b
 the section "ManyTalk 0.3: broader Level 0 behind `--level0=broad`" of
 `crates/mt-conformance/benches/RESULTS.md` in the repository). The §34.4 performance baseline is
 measured with the flag off — every category, with the release gate's three checks — in the last
-of that file's sections naming it, "ManyTalk 0.6: the §34.4 baseline (release candidate
-d3c22e8e)", over two code layouts (ADR-026 C.2), measured under the release machine's working load
-by the administrator's decision (D150), 0.7.0's to be measured on its release candidate on a quiet
-night (D156); the flags' numbers are in sibling sections whose headings
-do not name the baseline, "ManyTalk 0.6: restricted's and broad's idle rows on the release
-candidate (d3c22e8e)", "ManyTalk 0.3: the go/no-go rows on the release candidate" and those of
+of that file's sections naming it, "ManyTalk 0.7: the §34.4 baseline (release candidate
+88b60ca9)", over two code layouts (ADR-026 C.2), measured on a quiet night with the release machine
+otherwise idle (D156), 0.6.0's numbers beside it (measured under the working load, D150) and 0.5.0's
+where 0.6.0's moved; the flags' numbers are in sibling sections whose headings do not name the
+baseline, "ManyTalk 0.7: restricted's and broad's idle rows on the release candidate (88b60ca9)",
+"ManyTalk 0.3: the go/no-go rows on the release candidate" and those of
 restricted Level 0 kept from 0.2 (ADR-022 G.1; ADR-028 L.1), the collector's in "The collector's
 build on the release machine" and its two siblings for the administrator's Windows and Linux
 machines, the compaction's in "Sliding compaction: the release machine's readings" and "Sliding
