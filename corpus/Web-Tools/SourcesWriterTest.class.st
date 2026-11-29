@@ -144,6 +144,92 @@ SourcesWriterTest >> testAddsReplacesAndRemovesOneMethodsChunk [
 ]
 
 { #category : #tests }
+SourcesWriterTest >> testASourceBeginningWithACommentIsWrittenAsAFileThatReadsBack [
+	"Slice WS-MC5 (0.7.0's walkthrough, D160): a method whose source begins with a comment — the browser's save of a comment above the pattern, one holding a [ and a line break here — and one with a comment between its keyword parts are rendered with the pattern alone on the definition line and the comments heading the body, in order; the file cuts as the reader cuts it, each chunk under its selector, its source (the pattern, a space, the body) parsing as the method with its comments; saved again, the method's chunk is the method's already, so nothing is written. Until 0.7.0 the pattern was the first two words, the comment's, and the next build could not read the file."
+	| original |
+	original := self fixtureFile.
+	files at: self classFile put: original.
+	[ | var answer text bytes split chunks |
+	self install: '"Edited in [
+	the browser."
+toolWriterCommented: aName
+	^ aName' in: ToolSessionEditFixture classified: #checks.
+	self install: 'toolWriterAt: i "the index" put: v ^ v' in: ToolSessionEditFixture classified: #checks.
+	writer syncMethod: #toolWriterCommented: side: #instance className: 'ToolSessionEditFixture' categories: #().
+	answer := writer syncMethod: #toolWriterAt:put: side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: #() equals: (answer at: 2).
+	text := files textAt: self classFile.
+	self assert: (text includesSubstring: (self tonel: 'ToolSessionEditFixture >> toolWriterCommented: aName [
+%"Edited in [
+%the browser."
+%^ aName
+]')).
+	self assert: (text includesSubstring: (self tonel: 'ToolSessionEditFixture >> toolWriterAt: i put: v [
+%"the index"
+%^ v
+]')).
+	bytes := text utf8Encoded.
+	split := writer chunksOf: bytes.
+	chunks := (split at: 2) select: [ :each | #(#toolWriterCommented: #toolWriterAt:put:) includes: (each at: 5) ].
+	self assert: 2 equals: chunks size.
+	chunks do: [ :each | | node |
+		node := Parser parseMethod: (writer sourceOfChunk: each of: bytes).
+		self assert: (each at: 5) equals: node selector.
+		self assert: 1 equals: node comments size ].
+	answer := writer syncMethod: #toolWriterCommented: side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: #() equals: (answer at: 1).
+	self assert: 2 equals: files writes size ]
+		ensure: [
+			self removeSelector: #toolWriterCommented:.
+			self removeSelector: #toolWriterAt:put: ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testACommentInAHandWrittenPatternIsNoSelector [
+	"Slice WS-MC5: mt_syntax's reader takes everything between >> and the first [ as the pattern, so a hand-written definition line may hold a comment before the pattern or between its parts; the cut names the selectors the reader parses, never the comment (until 0.7.0 a save into such a file added the method a second time, which the next build refused)."
+	| bytes split |
+	bytes := (self tonel: 'Class { #name : #X }
+
+X >> "a comment" unary [ ^ 1 ]
+
+X >> at: i "the index" put: v [ ^ v ]
+
+X >> "an operator" + other [ ^ other ]
+') utf8Encoded.
+	split := writer chunksOf: bytes.
+	self assert: #(#unary #at:put: #+) equals: ((split at: 2) collect: [ :each | each at: 5 ]).
+	self assert: nil equals: (writer selectorOfPattern: '"unterminated ').
+	self assert: #at:put: equals: (writer selectorOfPattern: 'at:i put:v')
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testATextThatWouldNotReadBackIsNotWritten [
+	"Slice WS-MC5's guard: before a file is written its new text is cut as the reader cuts it, and the changed method's chunk parsed: 0.7.0's rendering of a source that began with a comment — 'Farewell >> ""Edited in [' — does not read back, so the writer would refuse it, the image keeping the change, where the rendering of today reads back; a text holding a method twice does not read back either."
+	[ | method good broken |
+	self install: '"Edited in [
+	the browser."
+toolWriterCommented: aName
+	^ aName' in: ToolSessionEditFixture classified: #checks.
+	method := ToolSessionEditFixture compiledMethodAt: #toolWriterCommented:.
+	good := self fixtureFile, (String with: Character lf), (self rendering: #toolWriterCommented:).
+	broken := self fixtureFile, (self tonel: '
+{ #category : #checks }
+ToolSessionEditFixture >> "Edited in [
+%the browser."
+toolWriterCommented: aName
+%^ aName
+]
+').
+	self assert: (writer text: good readsBackAs: { method } only: { #instance. #toolWriterCommented: }).
+	self assert: (writer text: good readsBackAs: { method } only: nil).
+	self deny: (writer text: broken readsBackAs: { method } only: { #instance. #toolWriterCommented: }).
+	self deny: (writer text: broken readsBackAs: { method } only: nil).
+	"A method twice in a file, which the reader refuses (the review of slice WS-MC5, N6)."
+	self deny: (writer text: good, (String with: Character lf), (self rendering: #toolWriterCommented:) readsBackAs: { method } only: nil) ]
+		ensure: [ self removeSelector: #toolWriterCommented: ]
+]
+
+{ #category : #tests }
 SourcesWriterTest >> testAFileWithAByteOrderMarkIsEditedAndKeepsIt [
 	"Slice WS-MC4, its review's m1: a class file an editor saved with UTF-8's byte-order mark reads as without it (the build reads past it), so a method's sync edits it in place, as any file, and a header's sync too; the mark stays the file's first character, every other byte kept."
 	| mark original |

@@ -123,6 +123,11 @@ pub const SESSIONS_KEPT: usize = 5;
 pub const MAX_FILE: u64 = 16 << 20;
 /// How many offered entries the start's record lists (the rest counted).
 pub const OFFERED_LISTED: usize = 2000;
+
+/// How many of the session's closed units a recovery's record lists, newest first (slice WS-MC5):
+/// `image_info`'s journal names them with their labels and times, so that the unit a rewind goes
+/// back to is chosen by what it holds, not by its number alone.
+pub const UNITS_LISTED: usize = 8;
 /// How many differing files a comparison attributes to a unit.
 const LISTED_FILES: usize = 200;
 
@@ -933,6 +938,7 @@ impl Journal {
             ("notRecovered", Value::Array(not_recovered)),
             ("offered", Value::Array(offered)),
             ("offeredMore", Value::count(offered_more)),
+            ("units", units_listed(reading)),
             (
                 "untracked",
                 Value::Array(walk.untracked.iter().map(|s| Value::count(*s)).collect()),
@@ -1619,6 +1625,30 @@ pub fn open_taking_over(
             (None, false)
         }
     }
+}
+
+/// The last [`UNITS_LISTED`] units the session closed, newest first (slice WS-MC5): each its number,
+/// the wall-clock milliseconds of its close, its label and its end intents, as its `unitClosed`
+/// line has them, for `image_info`'s journal.
+fn units_listed(reading: &Reading) -> Value {
+    Value::Array(
+        reading
+            .lines
+            .iter()
+            .rev()
+            .filter(|line| line.kind == Kind::UnitClosed)
+            .take(UNITS_LISTED)
+            .map(|line| {
+                let field = |key: &str| line.value.get(key).cloned().unwrap_or(Value::Null);
+                Value::object([
+                    ("unit", Value::count(line.unit)),
+                    ("time", field("time")),
+                    ("label", field("label")),
+                    ("intents", field("intents")),
+                ])
+            })
+            .collect(),
+    )
 }
 
 /// A restart request of the image's (`McpEndpoint >> restartRequest`, ADR-035 J.7):

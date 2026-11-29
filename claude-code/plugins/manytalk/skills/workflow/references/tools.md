@@ -35,7 +35,7 @@ annotations; none reaches beyond the image (`openWorldHint` false everywhere).
 | `diagnostics` | `view`, `limit`?, `workspace`? | read-only, idempotent | Diagnostics |
 | `cancel_evaluation` | `pid` | idempotent | Cancel an evaluation |
 | `collect_garbage` | `compacting`? | idempotent | Collect garbage |
-| `checkpoint` | `accept`?, `backgroundTasks`?, `intent`?, `label`? | idempotent | Checkpoint |
+| `checkpoint` | `accept`?, `backgroundTasks`?, `intent`?, `label`? | — | Checkpoint |
 | `replay_entry` | `seq`, `workspace`? | destructive | Replay an offered entry |
 | `replay_unit` | `unit`, `workspace`? | destructive | Replay an offered unit |
 | `rewind_image` | `force`?, `unit`? | destructive | Rewind the image |
@@ -51,7 +51,7 @@ annotations; none reaches beyond the image (`openWorldHint` false everywhere).
 
 ### `image_info`
 
-What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant and whose it is (under the read-only profile the browser tabs' alone), the changes made by evaluation that no file holds, the open workspaces with their notices, whether the watch task is on, the toolset and the protocol revision. Call it first.
+What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant and whose it is (under the read-only profile the browser tabs' alone), the changes made by evaluation that no file holds, the open workspaces with their notices, whether the watch task is on, the change journal with the last units closed (each with its label and time), the toolset and the protocol revision. Call it first.
 
 No arguments.
 
@@ -184,13 +184,13 @@ The dry run of a class header edit: whether it changes nothing, is ordinary, cha
 
 ### `save_method`
 
-Compile and install a method and write it to the project's files. base is the base method_source answered, absent for a new method: a method changed since is refused as stale, never replaced unseen, and one another writer changed last is replaced only when the user approves it in a dialog the image shows (never on your word). Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package). Answers the method's new base.
+Compile and install a method and write it to the project's files. base is the base method_source answered, or the string "absent" for a new method (never left out): a method changed since is refused as stale, never replaced unseen, and one another writer changed last is replaced only when the user approves it in a dialog the image shows (never on your word). Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package). Answers the method's new base.
 
 - `workspace` (string; required): The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.
 - `class` (string; required): The class name.
 - `side` (one of `instance`, `class`; required): instance for the class's own methods, class for its class side.
 - `source` (string; required): The method's source.
-- `base` (string; required): The base method_source answered, or absent for a new method.
+- `base` (string; required): The base method_source answered, or the string "absent" for a new method.
 - `category` (string; optional): Optional: the protocol.
 
 ### `remove_method`
@@ -215,12 +215,12 @@ Remove every method of a protocol and rewrite the files. bases names each method
 
 ### `define_class`
 
-Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. base is the class's base describe_class answered, absent for a new class; a method of methods that exists carries the base method_source answered. Answers the class's new base.
+Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. base is the class's base describe_class answered, or the string "absent" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class's new base.
 
 - `workspace` (string; required): The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.
 - `package` (string; required): The package.
 - `definition` (string; required): The Tonel class header.
-- `base` (string; required): The base describe_class answered, or absent for a new class.
+- `base` (string; required): The base describe_class answered, or the string "absent" for a new class.
 - `comment` (string; optional): Optional: the class comment.
 - `methods` (array of object; optional): Optional: the methods, each { side, source, category, base }, base for a method that exists.
 - `newVersion` (boolean; optional): Optional: true for a new version of an existing class.
@@ -235,11 +235,11 @@ Remove a class; the reply names its file to delete by hand and how many methods 
 
 ### `define_package`
 
-Define a package, or redefine one that exists, and write its package.st. base is absent for a new package, or the base list_packages answered for one that exists, whose requirements and comment the call replaces, an argument left out keeping the package's own: a package changed since is refused as stale, and one another writer changed last is replaced only when the user approves it. Under a project a kernel package is never redefined. Answers the package's new base.
+Define a package, or redefine one that exists, and write its package.st. base is the string "absent" for a new package (never left out), or the base list_packages answered for one that exists, whose requirements and comment the call replaces, an argument left out keeping the package's own: a package changed since is refused as stale, and one another writer changed last is replaced only when the user approves it. Under a project a kernel package is never redefined. Answers the package's new base.
 
 - `workspace` (string; required): The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.
 - `name` (string; required): The package name.
-- `base` (string; required): absent for a new package, or the base list_packages answered.
+- `base` (string; required): The string "absent" for a new package, or the base list_packages answered.
 - `comment` (string; optional): Optional: the package comment; left out, a redefinition keeps it, null removes it.
 - `requires` (array of string; optional): Optional: the packages it requires; left out, a redefinition keeps them.
 
@@ -289,7 +289,7 @@ Mark the end of a piece of work: the image closes its unit at the next moment no
 - `accept` (boolean; optional): Optional: true asks the user, in a dialog the image shows, whether the unit may close with the project's files as they are while they differ from the image; only the user's answer accepts them, never this argument.
 - `backgroundTasks` (['integer', 'array', 'string']; optional): Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.
 - `intent` (one of `checkpoint`, `stop`, `prompt`; optional): Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin's hooks).
-- `label` (string; optional): Optional: a label for the eye; its first line is kept, cut at 80 characters.
+- `label` (string; optional): Optional: a label for the eye, kept with the unit this checkpoint closes (one closes even when nothing changed since the last); its first line is kept, cut at 80 characters.
 
 ### `replay_entry`
 
@@ -310,7 +310,7 @@ Apply every entry a recovery offered of one unit, in their order, each checked a
 Rebuild the image from the project's files as they were at a unit's close: by default the unit the files now match (after Claude Code's rewind or a git checkout), else the last closed unit. The image's own writes after the unit are taken back, hand edits kept unless force (kept in the journal's store either way), the methods evaluations installed are installed again, and every change after the unit is offered for replay_entry and replay_unit. Every workspace closes; the image restarts and answers with the report.
 
 - `force` (boolean; optional): Optional: true to restore files edited by hand too.
-- `unit` (integer; optional): Optional: the unit to rebuild from.
+- `unit` (integer; optional): Optional: the unit to rebuild from; image_info's journal lists the last ones with their labels and times.
 
 ### `watch`
 

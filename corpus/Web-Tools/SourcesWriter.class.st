@@ -1,6 +1,6 @@
 "I rewrite the Tonel files of the image's packages after the browser's edits, under manytalk serve --sources-dir <dir> (ADR-021 D.6, D.8; slice WS-E8.4): the command grants one directory — a working copy of corpus/ —, spawns me as an actor over it (spawnOn:, the actor named sources writer; WebTools spawnListenerOn:assetsDir:sourcesDir:) and every connection task hands my reference to its ToolSession, which asks me after every successful code.save and code.removeMethod. My turns are the one writer of the files, so two tabs' changes of one class never write over each other; and each turn renders what the image holds at that moment, so a file always ends with the image's latest state whatever the order of the requests.
 
-What I write. The class's own file, <Package>/<Class>.class.st (its package the class's own, Behavior packageOf:, <Class> the name it was defined under, Behavior nameOf: — since slice WS-K43 and its review never what a class-side package or name answers), and the files of the packages that extend it, <Package>/<Class>.extension.st (a method filed under *Package, the Tonel convention) — only for a package PackageManager knows, loaded or defined (ADR-021 C.6); a class of no package has no file. A file is edited, not regenerated: I read it (fileRead, granted under the same directory), cut it into its header and its methods' chunks as mt_syntax's Tonel reader does (chunksOf:, over the bytes, never character by character: a String's at: is not constant-time once it holds non-ASCII text), and replace, add or remove the chunk of the method that changed, in place, keeping every other byte — the header (the comment, #type, #exportDescriber, the class-side forms, the file's own formatting), the order and the text of the other methods —, so a save shows in a diff as that method's change alone; a method new to the file goes after its last method, one that left it goes with the blank lines before it. The chunk is rendered by code.export's rendering (ToolSession >> tonelOfMethod:of:). A file that does not exist yet is rendered whole (ToolSession >> tonelOfClass:, tonelOfExtensionsOf:inPackage:) — a class or package the image defined —, and an extension file whose last method left keeps its Extension header. Every write replaces the whole file at once (fileWrite: a temporary file renamed over it), so a reader never sees half of one.
+What I write. The class's own file, <Package>/<Class>.class.st (its package the class's own, Behavior packageOf:, <Class> the name it was defined under, Behavior nameOf: — since slice WS-K43 and its review never what a class-side package or name answers), and the files of the packages that extend it, <Package>/<Class>.extension.st (a method filed under *Package, the Tonel convention) — only for a package PackageManager knows, loaded or defined (ADR-021 C.6); a class of no package has no file. A file is edited, not regenerated: I read it (fileRead, granted under the same directory), cut it into its header and its methods' chunks as mt_syntax's Tonel reader does (chunksOf:, over the bytes, never character by character: a String's at: is not constant-time once it holds non-ASCII text), and replace, add or remove the chunk of the method that changed, in place, keeping every other byte — the header (the comment, #type, #exportDescriber, the class-side forms, the file's own formatting), the order and the text of the other methods —, so a save shows in a diff as that method's change alone; a method new to the file goes after its last method, one that left it goes with the blank lines before it. The chunk is rendered by code.export's rendering (ToolSession >> tonelOfMethod:of:). Since slice WS-MC5 a comment on a hand-written definition line is no selector to the cut (selectorOfPattern:, as mt_syntax's reader parses the pattern), and a file's new text is read back before it is written — cut as the reader cuts it, every method's chunk under its key, the changed method's chunk parsing as its selector (text:readsBackAs:only:) —, so that the writer never writes a file the next build could not read; the image keeps a change so refused, and the warning says so. A file that does not exist yet is rendered whole (ToolSession >> tonelOfClass:, tonelOfExtensionsOf:inPackage:) — a class or package the image defined —, and an extension file whose last method left keeps its Extension header. Every write replaces the whole file at once (fileWrite: a temporary file renamed over it), so a reader never sees half of one.
 
 The requests (my actor protocol; a ToolSession asks them with request:withArguments: and waits for the reply): syncMethod:side:className:categories: after a method save or removal — the categories are the extension categories the class's methods had before the change (*Package), so that a method that moved out of an extension file leaves it —; syncClass:categories: the whole class's files, the header rendered from the image (definitionOf:, keeping the file's #type and #exportDescriber where the image cannot answer them) and every method chunk made the image's; syncPackage: a package's package.st from PackageManager's record. Each answers a read-only { written. warnings }: the paths written, relative to the directory, and one sentence per file that could not be written or read; a failure never undoes the image's change (the session reports the sentences as the reply's warnings). syncClass: and syncPackage: are the hooks slice WS-E8.2 calls after code.defineClass, a new version and the package operations; a removed class or package cannot be written — fileWrite replaces files and deletes none —, so classRemoved:package: and packageRemoved: answer the sentence naming what to delete by hand.
 
@@ -267,7 +267,7 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 
 { #category : #syncing }
 SourcesWriter >> update: aClass kind: aKind package: aPackageName only: aKeyOrNil header: aBoolean written: written warnings: warnings [
-	"Make the file of aClass of aKind (#class, its own file; #extension, aPackageName's extension file of it) hold the image's methods that belong to it — only the chunk aKeyOrNil names, or all —, the header too when aBoolean; add its path to written when it was written, a sentence to warnings when it could not be read or written. A file that would not change is not written."
+	"Make the file of aClass of aKind (#class, its own file; #extension, aPackageName's extension file of it) hold the image's methods that belong to it — only the chunk aKeyOrNil names, or all —, the header too when aBoolean; add its path to written when it was written, a sentence to warnings when it could not be read or written. A file that would not change is not written, nor one whose new text would not read back (text:readsBackAs:only:, slice WS-MC5)."
 	| path methods bytes var text |
 	path := aPackageName, '/', (Behavior nameOf: aClass) asString, (aKind == #class ifTrue: [ '.class.st' ] ifFalse: [ '.extension.st' ]).
 	methods := self methodsOf: aClass kind: aKind package: aPackageName.
@@ -284,9 +284,31 @@ SourcesWriter >> update: aClass kind: aKind package: aPackageName only: aKeyOrNi
 			text := self edit: bytes class: aClass methods: methods only: aKeyOrNil header: aBoolean.
 			text isNil ifTrue: [ ^ warnings add: path, ' was not written: it does not read as a Tonel class or extension file' ].
 			text = (bytes decodeUtf8From: 1 to: bytes size) ifTrue: [ ^ self ] ].
+	(self text: text readsBackAs: methods only: aKeyOrNil) ifFalse: [
+		^ warnings add: path, ' was not written: its new text would not read back as the image''s methods, a file the next build could not read; the image keeps the change — report it with the method''s source' ].
 	(self write: text to: path)
 		ifTrue: [ written add: path ]
 		ifFalse: [ warnings add: (self notWritten: path) ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> text: aString readsBackAs: someMethods only: aKeyOrNil [
+	"Whether the file text aString, about to be written, reads back as the image's methods (slice WS-MC5): cut as mt_syntax's reader cuts it (chunksOf:), it holds every chunk's side and selector once — the reader refuses a method defined twice in a file (since the slice's review) —, a chunk under the side and selector of each method of someMethods — of the one aKeyOrNil names, when it names one —, and the chunk of the method aKeyOrNil names parses (Parser, the mirror of mt_syntax::parse_method) as that method's selector. So a rendering the next build could not read — until 0.7.0 one of a source that began with a comment — is never written: the image keeps the change and the warning says so. One parse at most; a whole file's chunks are checked by their keys."
+	| bytes split keys method chunk |
+	bytes := aString utf8Encoded.
+	split := self chunksOf: bytes.
+	split isNil ifTrue: [ ^ false ].
+	keys := Dictionary new.
+	(split at: 2) do: [ :each | | word |
+		word := self wordOfKey: { each at: 4. each at: 5 }.
+		(keys includesKey: word) ifTrue: [ ^ false ].
+		keys at: word put: each ].
+	aKeyOrNil isNil ifTrue: [ ^ someMethods allSatisfy: [ :each | keys includesKey: (self wordOfKey: (self keyOf: each)) ] ].
+	method := self method: aKeyOrNil in: someMethods.
+	method isNil ifTrue: [ ^ true ].
+	chunk := keys at: (self wordOfKey: aKeyOrNil) ifAbsent: [ nil ].
+	chunk isNil ifTrue: [ ^ false ].
+	^ ([ (Parser parseMethod: (self sourceOfChunk: chunk of: bytes)) selector ] on: Error do: [ :error | error return: nil ]) = method selector
 ]
 
 { #category : #reading }
@@ -727,29 +749,17 @@ SourcesWriter >> isNameByte: aByte [
 
 { #category : #reading }
 SourcesWriter >> selectorOfPattern: aPattern [
-	"The selector a method pattern declares (ASCII): a unary selector, a binary operator, or the keywords of a keyword pattern joined; nil for a pattern that is none of these."
-	| size var pos var start var word keywords |
-	size := aPattern size.
-	pos := 1.
-	[ pos <= size and: [ (aPattern at: pos) isSeparator ] ] whileTrue: [ pos := pos + 1 ].
-	pos > size ifTrue: [ ^ nil ].
-	(self isNameByte: (aPattern at: pos) codePoint) ifFalse: [
-		start := pos.
-		[ pos <= size and: [ ((aPattern at: pos) isSeparator or: [ self isNameByte: (aPattern at: pos) codePoint ]) not ] ] whileTrue: [ pos := pos + 1 ].
-		^ (aPattern copyFrom: start to: pos - 1) asSymbol ].
+	"The selector a method pattern declares — a unary selector, a binary operator, or the keywords of a keyword pattern joined —, read by the compiler's Scanner, which skips the comments mt_syntax's reader lets a hand-written definition line hold before the pattern and between its parts (slice WS-MC5; until 0.7.0 a comment was taken for the selector, so that a save into such a file added the method again, a file the next build refused); nil for a pattern that is none of these."
+	| scanner var kind keywords |
+	scanner := Scanner on: aPattern.
+	kind := scanner next.
+	(kind == #identifier or: [ kind == #binary ]) ifTrue: [ ^ scanner tokenText asSymbol ].
+	kind == #keyword ifFalse: [ ^ nil ].
 	keywords := StringBuilder new.
-	[ pos <= size ] whileTrue: [
-		start := pos.
-		[ pos <= size and: [ self isNameByte: (aPattern at: pos) codePoint ] ] whileTrue: [ pos := pos + 1 ].
-		word := aPattern copyFrom: start to: pos - 1.
-		(pos <= size and: [ (aPattern at: pos) = $: ]) ifFalse: [
-			^ keywords size = 0 ifTrue: [ word asSymbol ] ifFalse: [ keywords contents asSymbol ] ].
-		keywords nextPutAll: word; nextPut: $:.
-		pos := pos + 1.
-		"The argument's name."
-		[ pos <= size and: [ (aPattern at: pos) isSeparator ] ] whileTrue: [ pos := pos + 1 ].
-		[ pos <= size and: [ self isNameByte: (aPattern at: pos) codePoint ] ] whileTrue: [ pos := pos + 1 ].
-		[ pos <= size and: [ (aPattern at: pos) isSeparator ] ] whileTrue: [ pos := pos + 1 ] ].
+	[ kind == #keyword ] whileTrue: [
+		keywords nextPutAll: scanner tokenText.
+		scanner next == #identifier ifFalse: [ ^ keywords contents asSymbol ].
+		kind := scanner next ].
 	^ keywords contents asSymbol
 ]
 

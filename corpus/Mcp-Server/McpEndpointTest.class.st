@@ -3777,3 +3777,48 @@ McpEndpointTest >> testTheBindingMovesWithTheSessionTheHookNames [
 			capabilities := nil.
 			self removeFixtureSelector: #mcpMoved ]
 ]
+
+{ #category : #'tests - browser tools' }
+McpEndpointTest >> testTheBrowserToolsKeepTheirPortAndTokenAndGiveWayToAFreePortWhenTheirsIsTaken [
+	"Slice WS-MC5 (0.7.0's walkthrough, D160) and its review (S1): manytalk mcp's browser tools start on the port and under the page's token the host keeps across the image's restarts (McpStdio browserToolsOn:token:writer:fallBack:), so that a tab opened before reconnects to the next image by itself — a port freed is bound again under the kept token —; a kept port another listener holds gives way to a free one under a fresh token (the tab's reconnection, its token among it, may have reached that listener), whose URL the host then opens the browser on; a port the command named at the first start, held, fails the start (NetError), as it always did."
+	| token holder var port |
+	token := '00112233445566778899aabbccddeeff'.
+	holder := McpStdio browserToolsOn: 0 token: nil writer: nil fallBack: false.
+	port := holder port.
+	[ | moved |
+	self should: [ McpStdio browserToolsOn: port token: token writer: nil fallBack: false ] raise: NetError.
+	moved := McpStdio browserToolsOn: port token: token writer: nil fallBack: true.
+	[ self deny: port = moved port.
+	self deny: token = moved token text.
+	self assert: 32 equals: moved token text size ]
+		ensure: [ moved shutDown ] ]
+		ensure: [ holder shutDown ].
+	[ | again |
+	again := McpStdio browserToolsOn: port token: token writer: nil fallBack: true.
+	[ self assert: port equals: again port.
+	self assert: ('http://127.0.0.1:', port printString, '/?token=', token) equals: again url ]
+		ensure: [ again shutDown ] ] value
+]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testAWriteWithoutItsBaseIsToldTheStringAbsent [
+	"Slice WS-MC5 (0.7.0's walkthrough, D160): without the plugin's skills a session read save_method's 'absent for a new method' as leave base out and met badRequest. The texts of the writes that make their target — save_method, define_class, define_package — name the string ""absent"", in quotes; a write that leaves base out is refused before any effect, naming the reader whose base it takes and, where the target may be new, the string ""absent""; remove_method's refusal names its reader alone. Nothing is saved."
+	| tools handle var refused |
+	tools := ((self respond: 'tools/list' params: Dictionary new) at: 'result') at: 'tools'.
+	#('save_method' 'define_class' 'define_package') do: [ :name | | tool |
+		tool := tools detect: [ :each | (each at: 'name') = name ].
+		self assert: ((tool at: 'description') includesSubstring: 'the string "absent"').
+		self assert: (((((tool at: 'inputSchema') at: 'properties') at: 'base') at: 'description') includesSubstring: '"absent"') ].
+	handle := self open: 'base'.
+	[ refused := self call: 'save_method' arguments: ((self saveArguments: 'mcpNoBase ^ 1' in: handle base: nil) removeKey: 'base'; yourself).
+	self assert: true equals: (refused at: 'isError').
+	self assert: 'badRequest' equals: (self tagOf: refused).
+	self assert: ((self text: refused) includesSubstring: 'save_method needs the argument base: the base method_source answered, or the string "absent"').
+	self deny: (McpEndpointFixture includesSelector: #mcpNoBase).
+	refused := self call: 'define_package' arguments: (Dictionary new at: 'workspace' put: handle; at: 'name' put: 'Mcp-NoBase'; yourself).
+	self assert: ((self text: refused) includesSubstring: 'the base list_packages answered, or the string "absent"').
+	refused := self call: 'remove_method' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'mcpNoBase'; yourself).
+	self assert: ((self text: refused) includesSubstring: 'remove_method needs the argument base: the base method_source answered').
+	self deny: ((self text: refused) includesSubstring: 'absent') ]
+		ensure: [ self removeFixtureSelector: #mcpNoBase ]
+]

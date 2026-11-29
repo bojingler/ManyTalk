@@ -713,6 +713,12 @@ inspected objects, the oldest released first: a released handle answers `notFoun
 evaluates again. The code tools take `workspace` optionally, to report the changes made elsewhere
 since the workspace's last call (C.4).
 
+*Since slice WS-MC5 (D160; its notes):* the texts of `save_method`, `define_class` and
+`define_package` name a new target's base as the string `"absent"`, in quotes, and a write that
+leaves `base` out is refused naming its reader and that string; `checkpoint`'s `label` closes a unit
+even when nothing changed since the last; `image_info`'s journal lists the last units closed with
+their labels and times, and `rewind_image`'s `unit` says where to find them.
+
 **E.3 Tests in the running image** — a new operation,
 `test.run { package?, class?, selector?, kernel?, timeoutMillis? }`, in a turn of the workspace's
 evaluator, so that it is cancelled as an evaluation is.
@@ -1830,7 +1836,10 @@ loads the image it built, not the path `<dir>/build/<name>.mtimage`, which anoth
 safe (each name carries its writer's pid; only a gone writer's is removed), and the token files are
 a process's and a port's (D.3, WS-MC3's m2), as today.
 
-**K.8 Files changed under a running image** (question K7). *(Built by slice WS-MV5: see its notes.)* F.4 says the image does not see them, and
+**K.8 Files changed under a running image** (question K7). *(Built by slice WS-MV5: see its notes;
+slice WS-MC5 made the sources writer's cut read a comment on a definition line as mt_syntax's
+reader does, and guards every write by reading the new text back: its notes.)* F.4 says the image
+does not see them, and
 question 7 of D119 decided "not now" for a tool that takes edited files in; this reverses both, and
 J6's option (b) (D122). By polling: before every MCP call (J.7's comparison per file) and every 2
 seconds while a tab is connected — std alone; a file watcher (FSEvents, inotify,
@@ -9200,3 +9209,180 @@ measuring lock `tmp/locks/MEASURING`, no other slice on the machine; 2026-11-29 
 No log that left a machine held a session token. Nothing is left on the Windows machine: each
 work directory removed after its run, no process of ours running. D157 marks this record and
 ADR-033 Accepted as built at the acceptance; the integrator applies it with the release commit.
+
+## Implementation notes of slice WS-MC5 (D160; 2026-11-29)
+
+The MCP problems the administrator's Claude Code walkthrough of 0.7.0 found (D155's session,
+stopped in its part 5; the administrator's decision D160: 0.7.0 released with them as a known
+limit, "still problems with MCP that will be fixed in the next release"). Branch `ws-mc5` from
+main 649ec2cf (v0.7.0), 2026-11-29 10:42 to 11:3x, on the release machine alone.
+
+**1. A source beginning with a comment, written to a file the next start could not read** (since
+0.1.0, slice WS-E8.1). `ToolSession >> patternAndBodyOf:selector:` took the pattern as the source's
+first whitespace-separated words, one for a unary selector, two per keyword part: the browser's save
+of `"Edited in the browser."` above `bid: aName` wrote `Farewell >> "Edited in [`, the reader took
+everything up to that `[` as the pattern and scanned the body from inside the comment, and the next
+start failed ("unterminated string in method body", at a line of the next method).
+
+- *The split* goes by Kernel-Compiler's `Scanner` (the mirror of `mt_syntax::lexer`, which skips
+  comments): the pattern's tokens — an identifier, an operator and an identifier, or a keyword and
+  an identifier per part —, the source's own text from the first to the last when no comment lies
+  between them (so every file 0.7.0 wrote renders the same), else the tokens joined by spaces. The
+  comments before the pattern and between its parts head the body, each on an indented line of its
+  own, in order (`movedComments:of:into:`; two the scanner reads for a doubled quote stay on one
+  line). The method in the image keeps the source as typed; the file's — and the next build's —
+  has the comment after the pattern: the same method, which a definition line holding the pattern
+  alone requires. `+aNumber` and `at:i put:v`, which the word count also split wrongly, are split
+  right.
+- *The sweep for the same assumption.* mt_syntax's reader takes everything between `>>` and the
+  first `[` as the pattern and parses it with the body, so a hand-written definition line may hold
+  a comment without a `[`; `SourcesWriter >> selectorOfPattern:`, the cut's, read such a comment as
+  the selector, so that a save into the file added the method a second time ("defined twice" at
+  the next build): it now goes by the scanner too. `ClassDefinitionReader` reads class headers
+  alone and `code.export` renders through `tonelOfMethod:of:`: nothing else splits a method.
+- *A guard before every write* (`SourcesWriter >> text:readsBackAs:only:`): the file's new text is
+  cut as the reader cuts it, every method it should hold must have its chunk under its side and
+  selector, and the changed method's chunk must parse (Kernel-Compiler's `Parser`) as its
+  selector; a text that does not read back is not written, the image keeping the change, the
+  warning saying so. One parse a save; a whole file's chunks are checked by their keys.
+- *The start that meets an unreadable file* — the decision the brief asked for: it still fails. A
+  project's image is built from every file of its sources or from none (B.3, D2): serving the rest
+  would leave the class out of the image while its file stays, and a later `define_class` of it
+  would render the file afresh over the hand edit the user means to keep. Writer-made files can no
+  longer be unreadable (the guard), so what remains is a hand edit or a merge, for which a failed
+  start naming the file is the right answer. The reader's message now names the definition whose
+  body did not end — `…/Farewell.class.st:25:12: unterminated string in method body, in the body
+  of the method defined at line 18 (``Farewell >> "Edited in [``)` —, where 0.7.0 named only the
+  later line where the scan gave up (`mt_syntax::tonel`'s `in_the_body_of`).
+- *Tests*: `SourcesWriterTest` — a comment-first source and one with a comment between its keyword
+  parts saved, cut back, each chunk parsing as its method with its comment, a second save writing
+  nothing; a hand-written definition line's comments no selector; the guard refusing 0.7.0's
+  rendering and taking today's —; `mcp.rs`'s save of both through `save_method` into a project's
+  file, `manytalk build --project` reading it and `run --project` answering both sources with
+  their comments (it fails on 0.7.0's corpus with the walkthrough's `Shape >> "Edited in [`);
+  `mt-syntax`'s message test.
+
+**2. The browser tab after a rewind or a restart.** Under the plugin's `browser` option
+(`--web-port 0 --open`) every image drew its own page token and, at port 0, its own port; the
+browser opened for the first image alone (WS-CC3), so after a rewind or a crash the tab opened
+before stopped answering, no new one opened, and `/mcp` offers no **Reconnect** for a server that
+stays connected. Of the brief's three ways the third is built — the old tab picks the new image up
+—, since the page reconnects by itself with the URL it has (`web/app.js`, durable sessions): the
+front draws the page's token once (16 bytes of entropy, as `serve`'s) and the start line hands it
+to every child through the pipe (`pageToken`); a child names the port its listener bound and the
+token (`pagePort`, `pageToken`) after every bind — its `ready` line at first, since the review
+(S2) a line of its own, `{"page": …}`, a rewind's bind's too —, which the parent puts in every
+later child's start line; a rewound image in the same child binds that port again. `McpStdio
+browserToolsOn:token:writer:fallBack:` gives way to a free port when a kept one is taken — a port
+the host kept alone, since the review (S1): a `--web-port` the command names fails the first start
+as before —, under a fresh token — the tab's reconnection, its token among it, may have reached
+the process that took the port —, and the host then opens the browser on the new URL
+(`open_once`'s `kept`);
+otherwise it opens nothing and says `… serve the page on port <n> again, under the same token`.
+`--token-file` is written again with the same line. The token lives as long as the command, as
+`serve --project --mcp`'s held tokens do (J5 (b)); unlike them, a port given up for a moment: a
+local process that took it and gave it back before the new image bound it would hold a token that
+still opens the page, which `SECURITY.md` states (the `browser` option is for a machine of one's
+own, its launcher's argument showing the token anyway). *Tests*: the debug
+supervisor test, renamed `the_browser_opens_once_and_its_page_outlives_a_rewind_and_a_restart`: the
+page answers on the first URL after the rewind and after the crash's restart, the browser opened
+once; `McpEndpointTest`'s fallback test (a held port gives way under a fresh token; a freed port
+bound again under the kept one); the URL's unit test.
+
+**3. A command-line plugin install** sets only the options its `--config` names; Claude Code said
+"3 userConfig options not yet set" and an unset option's placeholder reaches the server's command
+line unexpanded — for `manytalk`, the command itself. The documented `default` is "the value used
+when the user provides nothing" in the configuration dialog; nothing in the documentation applies
+it to an option a command-line install left unset, and the plugin's server cannot avoid its
+command option without a launcher of its own, which Windows would need in another form: not built.
+The guide's section 3.5 gives the install with all four options and `claude plugin configure`
+(which lists `set` and `not set`, by Claude Code's documentation: not yet walked, a step of the
+slice's session for the administrator) or `/plugin configure`; the troubleshooting table has the
+row.
+
+**4. `base` "absent".** Without the plugin's skills, over HTTP, Claude read "absent for a new
+method" as "leave it out". The texts of `save_method`, `define_class` and `define_package` say the
+string `"absent"`, in quotes, "never left out"; a write that leaves `base` out is refused
+`badRequest` naming the reader whose base it takes and, where the target may be new, the string
+(`McpTools baseHintOf:`), as `refusesBase:of:for:`'s refusals now do. `base` stays required
+(K.4 item 3): a missing base is not taken for absent. *Test*: `McpEndpointTest
+testAWriteWithoutItsBaseIsToldTheStringAbsent`.
+
+**5. A checkpoint's label.** The walkthrough's session kept no trace, so whether Claude passed the
+label cannot be read back; its journal shows why the label was lost either way: unit 1 closed at
+09:26:49 with the intent `stop` (the turn's `Stop` hook), and nothing was journaled until 09:33:03
+— the 4.1 prompt's checkpoint came in between, found nothing to close, and its intent was spent
+with its label (J.5's "else the intents are spent with nothing to close"). A checkpoint that
+carries a label now closes a unit even when nothing changed since the last, a point named on
+request; one without a label closes nothing, as before (`closeUnitIfDue`), and the label's
+argument text says so. *Test*: `journal.rs`'s
+`a_labelled_checkpoint_names_a_unit_even_with_nothing_new_in_it`.
+
+**6. The smaller ones.** The rewind's unit was chosen by number alone: `image_info`'s journal now
+lists the session's last 8 closed units, newest first, each with its label, its time (`closedAt`,
+UTC: a time of day as the notices' times at first, since the review the date too, ISO 8601) and its
+intents — the host's recovery record carries the session's units (`journal.rs`'s `units_listed`,
+`UNITS_LISTED`), and the endpoint adds each unit it closes (`noteClosedUnit:intents:label:`) —, and
+`/manytalk:rewind-image [unit, or its label]` takes a label, reports the unit with its label and
+time, and asks when the number given is not the unit described (since the review also when two
+listed units carry the label, or none does). What Claude Code's own suggestion list shows is
+Claude Code's. The script's terminals and 3.5's expected refusal are the script's (D155's), not
+the product's.
+
+**Found on the way: the page's answer and the model's repeated call.** `serve.rs`'s
+`an_approval_is_answered_in_the_browser_page` and
+`a_grant_is_given_listed_and_revoked_in_the_browser_page` failed in three of four full runs of the
+suite on v0.7.0 itself on the release machine this morning (alone, and at the gates, they passed):
+the repeated `save_method` after the tab's `approvals.answer` was asked again, `approvalPending`.
+The listener queues the page's answer for the endpoint before it tells the tab
+(`answerApproval:decision:presenting:`), but the carrier's round took the inbox's messages before
+the endpoint's slice drained that queue, so a call that came in the same round met the approval
+still unanswered. `McpHttp >> serveRound` and `McpEndpoint >> serveFrom:` (stdio, `--web-port`) now
+take the queued answers before each message: an answer the user gave before the model's call decides
+it. After it the suite passed five runs of five (four at the default threads, one at four threads,
+where v0.7.0 failed both tests).
+
+**After the review** (2026-11-29 11:5x to 12:15; no blocker, two should-fixes, six nits; the
+reviewer split all 9 223 corpus sources byte for byte as 0.7.0 did and 20 cases of their own):
+
+- *S1, a named port.* The fallback took any port that would not bind, the first start's included:
+  a `--web-port 8796` another process held served on a free port, and a script dialling 8796 with
+  the token of `--token-file` would hand a fresh valid token to the holder. Only a port the host
+  kept gives way now — an earlier child's `pagePort`, or this child's own after its first image
+  (`Body::port_kept`, the setup's `kept:`, `browserToolsOn:token:writer:fallBack:`); a named port
+  held at the first start fails the start, as until 0.7.0, and `cli.md`'s `--web-port` row holds.
+  Tests: `mcp.rs`'s `a_named_web_port_another_process_holds_fails_the_start`, `McpEndpointTest`'s
+  `NetError` case.
+- *S2, a rewind that gave way.* The ready line is a child's once, so a rewind that moved to a free
+  port under a fresh token told the parent nothing: a later crash's child bound the first port
+  under the first token — the one the fallback takes for learnt — and said the tab reconnects,
+  while the tab was on the new port. The child now names the port and the token after every bind,
+  a rewind's too, in a control line of its own (`{"page": …}`, `supervisor::PageLine`), which
+  replaces the ready line's extras. Test (debug, `supervisor.rs`'s
+  `a_rewind_that_gives_way_to_a_free_port_tells_the_next_child`): another process takes the port
+  the moment the rewound image lets it go, the image gives way and opens the browser there, then
+  a crash, and the new child serves the moved port under its token and opens nothing.
+- *N1*: the rewind command asks the user when two listed units carry the label given, or none does
+  (one older than the 8 listed: ask for its number); `closedAt` is ISO 8601, the date with the
+  time. *N2*: `checkpoint` no longer claims `idempotentHint` — a labelled call closes a unit each
+  time — (`McpJournalTest`'s hint row with it). *N3*: `units_listed` moved out of
+  `parse_restart`'s doc comment. *N4*: K.8's long line wrapped. *N5*: that `claude plugin
+  configure` labels options `set` and `not set` is Claude Code's documentation, not walked: the
+  guide says so, and the administrator's session checks it. *N6*: the read-back guard refuses a
+  text that holds a method twice, as the reader does, with a test.
+- *Checks after the fixes* (each started under the lock test of `guarded.sh`, inside the same
+  command): Web-Tools and Mcp-Server under both executors (313 tests each; the hint row fixed and
+  McpJournalTest run again under both); `--test mcp` 21, `supervisor` 20 (2 debug-only, both
+  passing in a debug build), `serve` 44, `journal` 13, the binary's unit tests 148; temporaries;
+  `manytalk lint corpus`; clippy for macOS and Windows; rustdoc; rustfmt; `docs_check`,
+  `cli_doc_check`, `embed.py --check`, `plugin_check` and its unit tests.
+
+**The walkthrough's rest** — parts 5.5 to 6: the take-over's notice to a session attached before
+the writer ends, 5.7's third start and kill, part 6's unanswered approval — is written for the
+administrator's next session with these fixes in place (the slice's `claude-code-session.md`,
+outside the repository).
+
+**Documents**: the guide (3.5, section 2's option text, section 5, section 11's supervisor, the
+troubleshooting table), `docs/cli.md` (`--token-file`, `--open`, the supervisor), the plugin's
+`browser` option and the rewind command, the workflow skill's tool texts (`tools/plugin_check.py
+--write`), ADR-021's notes of the slice, the CHANGELOG's `[Unreleased]`, the roadmap.

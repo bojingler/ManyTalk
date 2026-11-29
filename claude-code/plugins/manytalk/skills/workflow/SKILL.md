@@ -304,7 +304,7 @@ project's files. Recovery goes back to a unit, never to a single message.
   restart of the server). Calls of other classes go on meanwhile; never write the image's version
   over a file the user changed without asking.
 - **A file a removal's reply asked you to delete** is expected: deleting it changes nothing here.
-- The user has `/manytalk:rewind-image [unit]` for the same rewind by hand.
+- The user has `/manytalk:rewind-image [unit, or its label]` for the same rewind by hand.
 
 ## 10. Other writers: notices, the gate, the user's approval
 

@@ -914,6 +914,20 @@ compares it again right before the rename, the replaced file kept open and read 
 (put back when it changed in place); a file another process replaces by its own rename in the
 moment between that last compare and this rename is overwritten (the review of slice WS-MV5, m1).
 
+*Amendment (ADR-035's notes of slice WS-MC5; the administrator's decision D160, 2026-11-29): the
+method's split and the read-back.* D.1's rendering of a method (`ToolSession >> tonelOfMethod:of:`,
+`code.export`'s and the writer's) put the pattern on the definition line as the source's first
+whitespace-separated words since slice WS-E8.1, so a source that began with a comment was written
+as a file the next build could not read. The split now goes by Kernel-Compiler's `Scanner`: the
+pattern's tokens alone on the definition line — its own text when no comment lies between them —,
+and a comment before the pattern or between its parts at the head of the body. The writer's cut
+(`SourcesWriter >> chunksOf:`) reads a hand-written definition line's comment as mt_syntax's reader
+does, never as the selector; and before every `fileWrite` the writer reads its new text back — cut
+as the reader cuts it, every method's chunk under its key, the changed method's chunk parsing as
+its selector — and writes nothing it could not read back, the image keeping the change
+(`SourcesWriter >> text:readsBackAs:only:`). A build that meets an unreadable file still fails,
+naming the file and now the definition whose body did not end.
+
 **D.7 Completeness of the process, actor and region inspectors**, against their documents
 (`docs/web-tools.md`, ADR-017 F, ADR-018 K, ADR-019 N, ADR-020 N): "complete" means the
 documents' "Planned for milestone M7" paragraph is empty. Concretely: `lifecycle.actors` — the

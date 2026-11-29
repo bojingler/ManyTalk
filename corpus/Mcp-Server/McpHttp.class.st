@@ -98,12 +98,14 @@ McpHttp >> startEndpoint [
 
 { #category : #serving }
 McpHttp >> serveRound [
-	"One round: the inbox's items taken, a slice of the endpoint served, a park when there was nothing to do. False at the end of serving."
+	"One round: the inbox's items taken, a slice of the endpoint served, a park when there was nothing to do. False at the end of serving. The browser page's answers to the endpoint's approvals queued before an item are taken before it (slice WS-MC5): the listener queues an answer before the tab is told it was taken, so the model's repeated call after the user answered finds the answer (McpEndpoint >> matchingApprovalOf:), where until 0.7.0 a call that came in the same round was asked again, approvalPending."
 	| var any |
 	any := false.
-	[ inbox isEmpty ] whileFalse: [
+	[ inbox isEmpty ] whileFalse: [ | item |
 		any := true.
-		(self take: inbox next) ifFalse: [ ^ false ] ].
+		item := inbox next.
+		endpoint serveBrowserAnswers.
+		(self take: item) ifFalse: [ ^ false ] ].
 	(endpoint serveSlice or: [ any ]) ifFalse: [ SystemClock sleepMillis: McpEndpoint pollMillis ].
 	^ true
 ]

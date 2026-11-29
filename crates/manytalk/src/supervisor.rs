@@ -632,6 +632,7 @@ pub(crate) fn mcp_child(
     };
     // The parent's word on the floor while the body serves (ADR-035 K.7; slice WS-MV10).
     body.floor = link.control.floor.clone();
+    body.page = PageLine(Some(link.out.clone()));
     let progress = Arc::new(HostProgress::default());
     report_health(&link.out, &progress, ReadyExtra::default());
     let code = crate::mcp::body(&body, &channel, &progress);
@@ -668,6 +669,57 @@ pub(crate) fn read_only_word(start: &Value) -> Option<String> {
         || "the supervisor did not say that this process writes the project".to_string(),
         str::to_string,
     ))
+}
+
+/// The port the browser tools of an earlier child bound, which a start line carries as `pagePort`
+/// once a child's `ready` line named it (slice WS-MC5): the next child binds it again, so that a
+/// tab opened before reconnects to it.
+pub(crate) fn page_port(start: &Value) -> Option<u16> {
+    start
+        .get("pagePort")
+        .and_then(Value::as_int)
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|&port| port != 0)
+}
+
+/// Where a supervised child tells its parent the port and the token the browser tools' page is
+/// served under, after every bind (slice WS-MC5's review, S2): `c {"page": {"port": …, "token":
+/// …}}` on the pipe to the parent, the children's alone. The first image's line and a rewind's
+/// alike, so that the parent's start line for a later child names the page where the tab is —
+/// after a rewind that gave way to a free port too. Silent outside a supervised child.
+#[derive(Clone, Default)]
+pub(crate) struct PageLine(Option<FramedOut>);
+
+impl std::fmt::Debug for PageLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "PageLine(to the parent)"
+        } else {
+            "PageLine(none)"
+        })
+    }
+}
+
+impl PageLine {
+    /// Tells the parent the page's port and token.
+    pub(crate) fn tell(&self, port: u16, token: &str) {
+        if let Some(out) = &self.0 {
+            out.control(&Value::object([(
+                "page",
+                Value::object([("port", Value::count(port)), ("token", Value::str(token))]),
+            )]));
+        }
+    }
+}
+
+/// The page's token a start line carries as `pageToken` (slice WS-MC5): the front's, or the one an
+/// earlier child's page line named, so that a tab opened before is admitted by the next image.
+pub(crate) fn page_token(start: &Value) -> Option<String> {
+    start
+        .get("pageToken")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty() && token.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_string)
 }
 
 /// The `restarted` word a start line carries for the host's words (`image_info`), if any.
@@ -1716,6 +1768,30 @@ impl Parent {
         running.control(&crate::takeover::floor_line(read_only.as_deref()));
     }
 
+    /// The port a child's browser tools bound and the page's token, as its `{"page": …}` line
+    /// names them after every bind — its first image's and every rewind's (slice WS-MC5 and its
+    /// review, S2) —, kept in the start line of every later child (`pagePort`, `pageToken`),
+    /// which serves the page under them again: a token fresh when the port before was taken.
+    fn keep_page(&mut self, page: &Value) {
+        let port = page
+            .get("port")
+            .and_then(Value::as_int)
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|&port| port != 0);
+        let token = page
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty() && token.bytes().all(|b| b.is_ascii_hexdigit()));
+        if let (Some(port), Some(token)) = (port, token) {
+            self.start
+                .retain(|(key, _)| key != "pagePort" && key != "pageToken");
+            self.start
+                .push(("pagePort".to_string(), Value::count(port)));
+            self.start
+                .push(("pageToken".to_string(), Value::str(token)));
+        }
+    }
+
     /// Starts the next child, after `restarted` (why) for a restart.
     fn spawn(&mut self, restarted: Option<&str>) -> Result<Running, String> {
         self.generation += 1;
@@ -1831,6 +1907,8 @@ impl Parent {
                                             client.output.write_line(&answer_line(&request, &text));
                                     }
                                 }
+                            } else if let Some(page) = control.get("page") {
+                                self.keep_page(page);
                             } else if let Some(stopped) = control.get("stopped") {
                                 // A body that failed (its endpoint stopped serving) is a crash.
                                 running.stopped_cleanly =

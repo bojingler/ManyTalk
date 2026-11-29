@@ -12,7 +12,7 @@ Changes made by evaluation (F.3, the administrator's decision D119 question 6 (b
 
 The change journal's seam (J.9; ChangeJournal). Every such record is recorded through ChangeJournal record: as an #installed entry (the method from the record itself), and a gap mark of the feed — records it had no room for — as a #gap entry, which every workspace's next report and the next reply's notWritten tell, so that no record is lost silently (takeGap:); PackageManager's turn records the tools' code changes, my session the files written and the evaluations. Before I answer a call, the feed is drained, SystemChangeNotifier flushed — so every record published before, or its gap mark, is on the feed —, the feed drained again and the journal settled (ChangeJournal settle): every tool reply waits for its journal entries. What an evaluation changes through a code-modification primitive's own selector announces itself since slice WS-MV1 and is an #installed entry like any record (takeChange:); a private primitive method's change announces nothing, and reaches the journal as the notifier's gap mark, a #gap entry (ChangeJournal's class comment). I count my calls in flight (callsInFlight) and know my quiet points: each moment the count falls to none (quietPoints, lastQuietMillis, isQuiet).
 
-Recovery (ADR-035 J.3 to J.7; the administrator's decision D122; slice WS-RJ1). Under a project whose host keeps a change journal (SystemJournal recovery answers its record), my start spawns the recorder (McpJournal) and installs it, and closes the start unit — after a recovery, once the #recovered entry is recorded and the methods evaluations installed are installed again (reinstall:), their records journaled. checkpoint arms an end intent (one with background tasks is held) and a quiet point after one closes the unit when anything was journaled since (closeUnitIfDue: the snapshot in the sources writer's turn, then a #unitClosed entry); its answer carries no content. Before every tool call the sources root is compared with the last snapshot and my writes since (refusesForFiles:): a file that no longer matches refuses the calls that write its target alone — a class's file or extension files, a package's directory (targetsOf:; J.7 per target, ADR-035 K.6, D140) — naming the unit the files match, and every other reply reports it; a file a removal's reply asked to delete is expected absent (expectDeletion:), and no unit closes over a difference: the model is told to ask the user, and accepting the files as they are waits for WS-MV3's approval by MCP elicitation (D140, K4). rewind_image ends my serving with a restart request (restartRequest, which McpStdio >> serve answers): the host recovers the files and serves a new image, which answers the call with the report (adoptPending:). replay_entry and replay_unit make an offered entry again (replay:for:): a code change through my session expecting its target's prior state, an installed method unwritten, an evaluation never. The report goes into the next reply and image_info; a journal closed at its cap is said in every reply. Under the supervisor (ADR-035 J.6; slice WS-RJ2) an image the supervisor started after a crash or a hang knows why (restarted, the host's word, which image_info shows): every handle of the image before is closed with it (failUnknown:for:); and a stop whose recovery's offer no reply carried, with nothing journaled since, keeps the session for the next start (keepsOffer), so that the offer survives until a reply carries it.
+Recovery (ADR-035 J.3 to J.7; the administrator's decision D122; slice WS-RJ1). Under a project whose host keeps a change journal (SystemJournal recovery answers its record), my start spawns the recorder (McpJournal) and installs it, and closes the start unit — after a recovery, once the #recovered entry is recorded and the methods evaluations installed are installed again (reinstall:), their records journaled. checkpoint arms an end intent (one with background tasks is held) and a quiet point after one closes the unit when anything was journaled since — or, since slice WS-MC5, when an intent carries a label, a point named on request — (closeUnitIfDue: the snapshot in the sources writer's turn, then a #unitClosed entry); its answer carries no content. image_info's journal lists the session's last closed units with their labels and times (closedUnitsListed: the host's record of a recovery names the units before, noteClosedUnit:intents:label: each one I close). Before every tool call the sources root is compared with the last snapshot and my writes since (refusesForFiles:): a file that no longer matches refuses the calls that write its target alone — a class's file or extension files, a package's directory (targetsOf:; J.7 per target, ADR-035 K.6, D140) — naming the unit the files match, and every other reply reports it; a file a removal's reply asked to delete is expected absent (expectDeletion:), and no unit closes over a difference: the model is told to ask the user, and accepting the files as they are waits for WS-MV3's approval by MCP elicitation (D140, K4). rewind_image ends my serving with a restart request (restartRequest, which McpStdio >> serve answers): the host recovers the files and serves a new image, which answers the call with the report (adoptPending:). replay_entry and replay_unit make an offered entry again (replay:for:): a code change through my session expecting its target's prior state, an installed method unwritten, an evaluation never. The report goes into the next reply and image_info; a journal closed at its cap is said in every reply. Under the supervisor (ADR-035 J.6; slice WS-RJ2) an image the supervisor started after a crash or a hang knows why (restarted, the host's word, which image_info shows): every handle of the image before is closed with it (failUnknown:for:); and a stop whose recovery's offer no reply carried, with nothing journaled since, keeps the session for the next start (keepsOffer), so that the offer survives until a reply carries it.
 
 Browser tabs on the same image (manytalk mcp --web-port; slice WS-MC1b, m5 of WS-MC1a's review): with a listener I give it a queue for my workspaces' cancels and announce each workspace — its session number and control cell — and withdraw it at its close; a tab's Cancel… of a workspace's evaluation goes on that queue, and serveSlice hands it to the workspace's session (takeBrowserCancel:), which cancels its own evaluation.
 
@@ -28,7 +28,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits' ],
 	#category : 'Mcp-Server'
 }
 
@@ -143,6 +143,12 @@ McpEndpoint class >> pollMillis [
 McpEndpoint class >> floorCheckMillis [
 	"How often my slices look at the host's floor while this process serves the project read-only (ADR-035 K.7; slice WS-MV10): K.8's poll period, as the host's try of the project's lock."
 	^ 2000
+]
+
+{ #category : #constants }
+McpEndpoint class >> unitsListed [
+	"How many of the session's closed units image_info's journal lists, newest first (slice WS-MC5): journal.rs's UNITS_LISTED, the host's record of a recovery."
+	^ 8
 ]
 
 { #category : #constants }
@@ -425,13 +431,14 @@ McpEndpoint >> serveInbox: anInbox [
 
 { #category : #serving }
 McpEndpoint >> serveFrom: anInbox [
-	"One round of serve:: false at the end of the input."
+	"One round of serve:: false at the end of the input. The browser page's answers queued before a message are taken before it (slice WS-MC5), as McpHttp >> serveRound takes them: a repeated call after the user answered finds the answer."
 	| var any |
 	any := false.
 	[ anInbox isEmpty ] whileFalse: [ | item |
 		item := anInbox next.
 		(item isKindOf: String) ifFalse: [ ^ false ].
 		any := true.
+		self serveBrowserAnswers.
 		self receive: item.
 		"A rewind_image ends this image's serving (slice WS-RJ1): the lines not taken stay with the host for the next image."
 		restartRequest isNil ifFalse: [ ^ false ] ].
@@ -2356,19 +2363,48 @@ McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil accepted: somePaths
 		note at: 'accepted' put: somePaths asArray.
 		journalNote := 'unit ', unit printString, ' closed with the files as they are, which the image does not hold: ', (somePaths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) ].
 	ChangeJournal record: (ChangeJournalEntry unitClosed: (Json render: note)).
+	self noteClosedUnit: unit intents: someIntents label: aLabelOrNil.
 	unit := unit + 1.
 	^ snapshot
 ]
 
 { #category : #journal }
+McpEndpoint >> noteClosedUnit: aUnit intents: someIntents label: aLabelOrNil [
+	"Keep the unit just closed at the head of the units image_info's journal lists (slice WS-MC5), the last unitsListed of the session: its number, the wall-clock milliseconds of its close, its label and its end intents."
+	closedUnits isNil ifTrue: [ closedUnits := OrderedCollection new ].
+	closedUnits addFirst: (Dictionary new
+		at: 'unit' put: aUnit;
+		at: 'time' put: SystemClock wallMillis;
+		at: 'label' put: aLabelOrNil;
+		at: 'intents' put: someIntents asArray;
+		yourself).
+	[ closedUnits size > self class unitsListed ] whileTrue: [ closedUnits removeLast ]
+]
+
+{ #category : #journal }
+McpEndpoint >> closedUnitsListed [
+	"The session's last closed units, newest first, as image_info's journal lists them (slice WS-MC5; 0.7.0's walkthrough, where the user chose a rewind's unit by its number alone): each { unit, closedAt — the close's date and time, ISO 8601 in UTC (2026-11-29T10:11:09Z; since the review of slice WS-MC5, which found a time of day alone ambiguous across days) —, label, intents }, so that the unit is chosen by its label and its time."
+	closedUnits isNil ifTrue: [ ^ #() ].
+	^ (closedUnits asArray copyFrom: 1 to: (closedUnits size min: self class unitsListed)) collect: [ :each |
+		Dictionary new
+			at: 'unit' put: (each at: 'unit' ifAbsent: [ nil ]);
+			at: 'closedAt' put: ((each at: 'time' ifAbsent: [ nil ]) ifNotNil: [ :time | time isInteger ifTrue: [ McpTask isoOf: time ] ifFalse: [ nil ] ]);
+			at: 'label' put: (each at: 'label' ifAbsent: [ nil ]);
+			at: 'intents' put: (each at: 'intents' ifAbsent: [ nil ]);
+			yourself ]
+]
+
+{ #category : #journal }
 McpEndpoint >> closeUnitIfDue [
-	"At a quiet point (J.5): an end intent armed since the last close closes the unit — when anything was journaled since, else the intents are spent with nothing to close. Never while the image stops for a restart, and never over files that no longer match the image (J.7): a snapshot then would make a hand edit or a rewind the unit's state while the image does not hold it; the next reply says so, and rewind_image is the way on."
-	| status accepted state labels |
+	"At a quiet point (J.5): an end intent armed since the last close closes the unit — when anything was journaled since, or (slice WS-MC5) when an intent carries a label, a point named on request even with nothing new in it; else the intents are spent with nothing to close. Never while the image stops for a restart, and never over files that no longer match the image (J.7): a snapshot then would make a hand edit or a rewind the unit's state while the image does not hold it; the next reply says so, and rewind_image is the way on."
+	| status accepted labels state |
 	(journal isNil or: [ intents isEmpty or: [ restartRequest notNil ] ]) ifTrue: [ ^ self ].
 	status := self journalStatus.
 	"An accept is the digest of the files' contents the user accepted (approvesAccept:; the review of slice WS-MV3, m2)."
 	accepted := (intents detect: [ :each | (each at: 3) isKindOf: String ] ifNone: [ nil ]) ifNotNil: [ :each | each at: 3 ].
-	(status notNil and: [ (status at: 4) == false and: [ (status at: 3) == true or: [ accepted notNil ] ] ]) ifFalse: [
+	"0.7.0's walkthrough (D160): a checkpoint asked for with a label right after a turn's end, whose hook had closed the unit, was spent with nothing to close, and its label lost."
+	labels := (intents collect: [ :each | each at: 2 ]) reject: [ :each | each isNil ].
+	(status notNil and: [ (status at: 4) == false and: [ (status at: 3) == true or: [ accepted notNil or: [ labels notEmpty ] ] ] ]) ifFalse: [
 		intents := OrderedCollection new.
 		^ self ].
 	state := self compareFiles.
@@ -2379,7 +2415,6 @@ McpEndpoint >> closeUnitIfDue [
 			ifTrue: [ 'unit ', unit printString, ' was not closed: the project''s files no longer match the image — tell the user which files differ and ask how to go on (rewind_image rebuilds the image from them; under manytalk serve --mcp a restart of the server does)' ]
 			ifFalse: [ 'unit ', unit printString, ' was not closed: the files differ from what the user accepted — ask again (checkpoint with accept)' ].
 		^ self ].
-	labels := (intents collect: [ :each | each at: 2 ]) reject: [ :each | each isNil ].
 	self
 		closeUnitWith: (intents collect: [ :each | each at: 1 ]) asSet asArray
 		label: (labels isEmpty ifTrue: [ nil ] ifFalse: [ labels last ])
@@ -2407,6 +2442,8 @@ McpEndpoint >> takeRecovery: aReport [
 	self drainChanges.
 	SystemChangeNotifier flush.
 	self drainChanges.
+	"Slice WS-MC5: the session's units the host read, newest first, for image_info's journal."
+	closedUnits := ((aReport at: 'units' ifAbsent: [ #() ]) ifNil: [ #() ]) asOrderedCollection.
 	self closeUnitWith: #('recovered') label: nil
 ]
 
@@ -2573,7 +2610,7 @@ McpEndpoint >> textOfOffer: anOffer [
 
 { #category : #journal }
 McpEndpoint >> journalInformation [
-	"image_info's journal: whether one is kept, the open unit, its size and whether it closed at its cap, the entries still offered, and a note (a unit that could not close, a rewind that could not recover)."
+	"image_info's journal: whether one is kept, the open unit, its size and whether it closed at its cap, the entries still offered, since slice WS-MC5 the session's last closed units with their labels and times (closedUnitsListed), and a note (a unit that could not close, a rewind that could not recover)."
 	| status |
 	status := self journalStatus.
 	^ Dictionary new
@@ -2582,6 +2619,7 @@ McpEndpoint >> journalInformation [
 		at: 'size' put: (status ifNotNil: [ :each | each at: 5 ]);
 		at: 'closed' put: (status ifNotNil: [ :each | each at: 6 ]);
 		at: 'offered' put: (offered keys reject: [ :each | replayed includes: each ]) size;
+		at: 'units' put: self closedUnitsListed;
 		at: 'note' put: journalNote;
 		yourself
 ]
@@ -2849,7 +2887,7 @@ McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
 
 { #category : #journal }
 McpEndpoint >> checkpoint: aCall [
-	"checkpoint { backgroundTasks?, intent?, label?, accept? } (J.5): an end intent, listed in the read-only profile too (it writes the journal, never code). One with background tasks still running is held — the unit spans them —, any other is armed, and the unit closes at the next quiet point (closeUnitIfDue), right after this reply when no other call is in flight. The label's first line, cut at 80 characters, is kept for the eye (J.8: the plugin passes one only where the administrator opted in). Answers no content (J.5), structuredContent { recording, unit, held }. Since slice WS-MV3 accept: true asks the user by elicitation — the answer reaching the image, never the model (D140, K4) — whether the unit closes with the project's files as they are while they differ from the image (WS-RJ1's held accept): only on the user's yes does the next quiet point close it over them."
+	"checkpoint { backgroundTasks?, intent?, label?, accept? } (J.5): an end intent, listed in the read-only profile too (it writes the journal, never code). One with background tasks still running is held — the unit spans them —, any other is armed, and the unit closes at the next quiet point (closeUnitIfDue), right after this reply when no other call is in flight. The label's first line, cut at 80 characters, is kept for the eye (J.8: the plugin passes one only where the administrator opted in); since slice WS-MC5 a labelled checkpoint closes a unit even when nothing was journaled since the last close, so that the point asked for is named. Answers no content (J.5), structuredContent { recording, unit, held }. Since slice WS-MV3 accept: true asks the user by elicitation — the answer reaching the image, never the model (D140, K4) — whether the unit closes with the project's files as they are while they differ from the image (WS-RJ1's held accept): only on the user's yes does the next quiet point close it over them."
 	| background count label accept structured |
 	journal isNil ifTrue: [ ^ self finishQuietly: aCall structured: (Dictionary new at: 'recording' put: false; yourself) ].
 	background := self backgroundTasksOf: (aCall argument: 'backgroundTasks').
@@ -3719,11 +3757,11 @@ McpEndpoint >> refusesBase: aTokenOrNil of: aTarget for: aCall [
 	| what parsed state entry |
 	what := self wordsOfTarget: aTarget.
 	aTokenOrNil isNil ifTrue: [
-		self fail: aCall tag: 'baseRequired' text: aCall toolName, ' needs the base of ', what, ': the base ', (self readerOf: aTarget), ' answered, or absent for one that does not exist'.
+		self fail: aCall tag: 'baseRequired' text: aCall toolName, ' needs the base of ', what, ': the base ', (self readerOf: aTarget), ' answered, or the string "absent" for one that does not exist'.
 		^ true ].
 	parsed := self parseToken: aTokenOrNil.
 	(parsed isNil or: [ (parsed at: 'absent') not and: [ (parsed at: 'letter') ~= (self letterOf: aTarget) ] ]) ifTrue: [
-		self fail: aCall tag: 'badRequest' text: 'base ', aTokenOrNil printString, ' is no base of ', what, ': pass the one ', (self readerOf: aTarget), ' answered, or absent'.
+		self fail: aCall tag: 'badRequest' text: 'base ', aTokenOrNil printString, ' is no base of ', what, ': pass the one ', (self readerOf: aTarget), ' answered, or the string "absent" for one that does not exist'.
 		^ true ].
 	state := self stateOf: aTarget.
 	(parsed at: 'absent') ifTrue: [

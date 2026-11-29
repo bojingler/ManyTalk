@@ -4483,7 +4483,7 @@ ToolSession >> extensionMethodsOf: aBehavior forPackage: aPackageName [
 
 { #category : #'operations - export' }
 ToolSession >> tonelOfMethod: aMethod of: aBehavior [
-	"One method in Tonel form — '{ #category : #protocol }', then 'Class >> pattern [' (or 'Class class >> pattern ['), the body and ']' —, the inverse of what the reader stores as the source (the pattern, the bracket as a space, the body; mt-syntax's tonel reader): the pattern is the source's first tokens (patternAndBodyOf:selector:), the body what follows, kept as it is when it starts on a new line, else put on an indented line of its own."
+	"One method in Tonel form — '{ #category : #protocol }', then 'Class >> pattern [' (or 'Class class >> pattern ['), the body and ']' —, the inverse of what the reader stores as the source (the pattern, the bracket as a space, the body; mt-syntax's tonel reader): the pattern is the source's first tokens (patternAndBodyOf:selector:), the body what follows, kept as it is when it starts on a new line, else put on an indented line of its own; a comment before the pattern or between its parts heads the body (since slice WS-MC5), so the definition line holds the pattern alone."
 	| split body out |
 	split := self patternAndBodyOf: aMethod sourceCode selector: aMethod selector.
 	body := split at: 2.
@@ -4505,22 +4505,39 @@ ToolSession >> categoryLiteralOf: aMethod [
 
 { #category : #'operations - export' }
 ToolSession >> patternAndBodyOf: aString selector: aSelector [
-	"{ pattern. body } of a method's source: the pattern is its first tokens — one for a unary selector, two for a binary one, two per argument for a keyword selector —, the body everything after them with the spaces and tabs before its first line break removed, or, when the body shares the pattern's line, on a fresh indented line."
-	| tokens size var index var end pattern var body |
-	tokens := aSelector numArgs = 0 ifTrue: [ 1 ] ifFalse: [ 2 * aSelector numArgs ].
-	size := aString size.
-	index := 1.
-	end := 0.
-	1 to: tokens do: [ :each |
-		[ index <= size and: [ (aString at: index) isSeparator ] ] whileTrue: [ index := index + 1 ].
-		[ index <= size and: [ (aString at: index) isSeparator not ] ] whileTrue: [ index := index + 1 ].
-		end := index ].
-	pattern := (aString copyFrom: 1 to: (end - 1 min: size)) trimmed.
-	[ index <= size and: [ (aString at: index) = Character space or: [ (aString at: index) = Character tab ] ] ] whileTrue: [ index := index + 1 ].
-	body := aString copyFrom: (index min: size + 1) to: size.
-	(body isEmpty or: [ body first = Character lf or: [ body first = Character cr ] ])
-		ifFalse: [ body := (String with: Character lf), (String with: Character tab), body ].
-	^ { pattern. body }
+	"{ pattern. body } of a method's source, split by the compiler's Scanner (slice WS-MC5): the pattern is its first tokens — an identifier for a unary selector, an operator and an identifier for a binary one, a keyword and an identifier per argument —, the source's own text from the first to the last when no comment lies between them, else the tokens joined by single spaces; the body is everything after them with the spaces and tabs before its first line break removed, or, when it shares the pattern's line, on a fresh indented line. A comment before the pattern or between its parts goes to the head of the body, each on an indented line of its own and in source order: a Tonel file's definition line holds the pattern alone — mt_syntax's reader takes everything between >> and the first [ as the pattern, and a comment may hold a [ —, so a source that begins with a comment (the browser's save of a comment above the pattern) is written as a file the next build reads, the comment kept. Until 0.7.0 the pattern was the source's first whitespace-separated words, a comment's among them. A source that does not scan as the selector's pattern — never one a compiled method holds — is split where its tokens end."
+	| scanner count tokens first last var index rest body pattern |
+	scanner := Scanner on: aString.
+	count := aSelector numArgs = 0 ifTrue: [ 1 ] ifFalse: [ 2 * aSelector numArgs ].
+	tokens := OrderedCollection new.
+	[ tokens size < count and: [ (#(#eof #error) includes: scanner next) not ] ]
+		whileTrue: [ tokens add: scanner tokenStart -> scanner tokenEnd ].
+	tokens isEmpty ifTrue: [ ^ { aString trimmed. String new } ].
+	first := tokens first key.
+	last := tokens last value.
+	index := last.
+	[ index < scanner size and: [ #(32 9) includes: (scanner bytes at: index + 1) ] ] whileTrue: [ index := index + 1 ].
+	rest := scanner textFrom: index to: scanner size.
+	body := StringBuilder new.
+	self movedComments: scanner comments of: scanner into: body.
+	(rest isEmpty or: [ rest first = Character lf or: [ rest first = Character cr ] ])
+		ifFalse: [ body lf; tab ].
+	body nextPutAll: rest.
+	(scanner comments anySatisfy: [ :each | each key > first ]) ifFalse: [ ^ { scanner textFrom: first to: last. body contents } ].
+	pattern := StringBuilder new.
+	tokens do: [ :each | pattern nextPutAll: (scanner textFrom: each key to: each value) ] separatedBy: [ pattern space ].
+	^ { pattern contents. body contents }
+]
+
+{ #category : #'operations - export' }
+ToolSession >> movedComments: someSpans of: aScanner into: aStringBuilder [
+	"Put the comments someSpans name — the scanner's spans of the comments before a method's pattern and between its parts (patternAndBodyOf:selector:) — on aStringBuilder, each on a fresh indented line; a comment that begins where the one before ends (a doubled quote inside a comment, which the scanner reads as two) continues its line."
+	| var previous |
+	previous := nil.
+	someSpans do: [ :each |
+		(previous notNil and: [ previous = each key ]) ifFalse: [ aStringBuilder lf; tab ].
+		aStringBuilder nextPutAll: (aScanner textFrom: each key to: each value).
+		previous := each value ]
 ]
 
 { #category : #'operations - export' }
