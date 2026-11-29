@@ -7,6 +7,36 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the
+administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by slice WS-MC5:
+
+- **A method whose source begins with a comment is written to a Tonel file the next start reads**
+  (since 0.1.0). The writer took the pattern as the source's first words, so the browser's save of
+  a comment above `bid: aName` wrote `Farewell >> "Edited in [`, and the image's next start failed
+  until the file was repaired by hand. The pattern is now split by the compiler's scanner: the
+  definition line holds the pattern alone, and a comment before it or between its keyword parts
+  heads the body. A save into a hand-written file with a comment on its definition line no longer
+  adds the method twice, and the writer refuses to write a file whose new text would not read
+  back, the image keeping the change. A start that meets an unreadable file still fails — it
+  builds from every file or from none —, and its message now names the definition whose body did
+  not end ([ADR-021](docs/adr/ADR-021-m7-first-outcome.md) D.6's amendment,
+  [ADR-035](docs/adr/ADR-035-claude-code-mcp.md)'s notes of the slice).
+- **The browser tab of the plugin's `browser` option outlives a rewind and a restart.** The image
+  serves the page again on the same port under the same token, so the tab reconnects by itself;
+  only when another program took the port meanwhile does the browser open on the new address.
+- **A command-line plugin install**: the guide's section 3.5 names all four options
+  (`claude plugin install … --config` sets only those it names, and an unset `manytalk` leaves
+  the server without its command) and `claude plugin configure`.
+- **`base` "absent"**: `save_method`, `define_class` and `define_package` say the string
+  `"absent"` in quotes for a new target, and a write that leaves `base` out is told so.
+- **A checkpoint's label**: a `checkpoint` with a label right after a turn's end, whose hook had
+  already closed the unit, was spent with nothing to close and its label lost; it now closes a
+  unit of its own under the label. `image_info`'s journal lists the last units closed, newest
+  first, with their labels and times, and `/manytalk:rewind-image` takes a unit's label as well as
+  its number.
+
 ## [0.7.0] - 2026-11-29
 
 ManyTalk 0.7, MCP's own release (ADR-035; the administrator's decisions D136, question 4, and D148):
