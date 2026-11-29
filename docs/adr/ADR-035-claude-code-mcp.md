@@ -9342,6 +9342,41 @@ take the queued answers before each message: an answer the user gave before the 
 it. After it the suite passed five runs of five (four at the default threads, one at four threads,
 where v0.7.0 failed both tests).
 
+**After the review** (2026-11-29 11:5x to 12:15; no blocker, two should-fixes, six nits; the
+reviewer split all 9 223 corpus sources byte for byte as 0.7.0 did and 20 cases of their own):
+
+- *S1, a named port.* The fallback took any port that would not bind, the first start's included:
+  a `--web-port 8796` another process held served on a free port, and a script dialling 8796 with
+  the token of `--token-file` would hand a fresh valid token to the holder. Only a port the host
+  kept gives way now — an earlier child's `pagePort`, or this child's own after its first image
+  (`Body::port_kept`, the setup's `kept:`, `browserToolsOn:token:writer:fallBack:`); a named port
+  held at the first start fails the start, as until 0.7.0, and `cli.md`'s `--web-port` row holds.
+  Tests: `mcp.rs`'s `a_named_web_port_another_process_holds_fails_the_start`, `McpEndpointTest`'s
+  `NetError` case.
+- *S2, a rewind that gave way.* The ready line is a child's once, so a rewind that moved to a free
+  port under a fresh token told the parent nothing: a later crash's child bound the first port
+  under the first token — the one the fallback takes for learnt — and said the tab reconnects,
+  while the tab was on the new port. The child now names the port and the token after every bind,
+  a rewind's too, in a control line of its own (`{"page": …}`, `supervisor::PageLine`), which
+  replaces the ready line's extras. Test (debug, `supervisor.rs`'s
+  `a_rewind_that_gives_way_to_a_free_port_tells_the_next_child`): another process takes the port
+  the moment the rewound image lets it go, the image gives way and opens the browser there, then
+  a crash, and the new child serves the moved port under its token and opens nothing.
+- *N1*: the rewind command asks the user when two listed units carry the label given, or none does
+  (one older than the 8 listed: ask for its number); `closedAt` is ISO 8601, the date with the
+  time. *N2*: `checkpoint` no longer claims `idempotentHint` — a labelled call closes a unit each
+  time — (`McpJournalTest`'s hint row with it). *N3*: `units_listed` moved out of
+  `parse_restart`'s doc comment. *N4*: K.8's long line wrapped. *N5*: that `claude plugin
+  configure` labels options `set` and `not set` is Claude Code's documentation, not walked: the
+  guide says so, and the administrator's session checks it. *N6*: the read-back guard refuses a
+  text that holds a method twice, as the reader does, with a test.
+- *Checks after the fixes* (each started under the lock test of `guarded.sh`, inside the same
+  command): Web-Tools and Mcp-Server under both executors (313 tests each; the hint row fixed and
+  McpJournalTest run again under both); `--test mcp` 21, `supervisor` 20 (2 debug-only, both
+  passing in a debug build), `serve` 44, `journal` 13, the binary's unit tests 148; temporaries;
+  `manytalk lint corpus`; clippy for macOS and Windows; rustdoc; rustfmt; `docs_check`,
+  `cli_doc_check`, `embed.py --check`, `plugin_check` and its unit tests.
+
 **The walkthrough's rest** — parts 5.5 to 6: the take-over's notice to a session attached before
 the writer ends, 5.7's third start and kill, part 6's unanswered approval — is written for the
 administrator's next session with these fixes in place (the slice's `claude-code-session.md`,
