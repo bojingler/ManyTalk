@@ -1,6 +1,6 @@
 "The MCP endpoint's carrier under manytalk mcp (ADR-035 C.1, C.3, J.9; slice WS-MC1b): standard input and standard output, one JSON-RPC message a line, through the host's line channel (SystemStdio: the primitives stdioReadLine and stdioWriteLine, which the host grants under manytalk mcp alone). Rust moves the lines; I hand each to the endpoint and put each message it sends on the output — standard output carries nothing else. The Transcript does not pass me: the host copies it to standard error itself, and the endpoint keeps its buffer.
 
-The host evaluates sourcesDir:applicationPackages:webPort:host: first, in a fresh process: the sources writer over the granted sources root (none without a project), with a web port the listener of the browser tools on 127.0.0.1 sharing that writer, so that the developer watches the agent's image, and a carrier holding them, answered as { the carrier. the browser tools' URL with its token, or nil. the listener's reference, or nil }. The host writes the URL to --token-file, hands it to the default browser with --open (manytalk mcp --open or --browser on, the first image alone; slice WS-CC3), never to an output, and re-arms the same process with my serve: the endpoint and its workspaces are that process's, as an endpoint is process-owned. serve runs the endpoint over me as its inbox (isEmpty and next, McpEndpoint >> serveInbox:) until the input ends — the client closed standard input, or SIGINT or SIGTERM arrived (the host's channel then answers the end mark) —, then the endpoint stops, closing every workspace, and I stop the listener. toolListing answers the tool table, one definition a line (manytalk mcp --list-tools; H.5). Process-owned."
+The host evaluates sourcesDir:applicationPackages:webPort:token:profile:host: first, in a fresh process: the sources writer over the granted sources root (none without a project), with a web port the listener of the browser tools on 127.0.0.1 sharing that writer — since slice WS-MC5 on the port and with the page's token the host keeps across the image's restarts, so that an open tab reconnects to the new image by itself (browserToolsOn:token:writer:) —, so that the developer watches the agent's image, and a carrier holding them, answered as { the carrier. the browser tools' URL with its token, or nil. the listener's reference, or nil }. The host writes the URL to --token-file, hands it to the default browser with --open (manytalk mcp --open or --browser on, the first image alone; slice WS-CC3), never to an output, and re-arms the same process with my serve: the endpoint and its workspaces are that process's, as an endpoint is process-owned. serve runs the endpoint over me as its inbox (isEmpty and next, McpEndpoint >> serveInbox:) until the input ends — the client closed standard input, or SIGINT or SIGTERM arrived (the host's channel then answers the end mark) —, then the endpoint stops, closing every workspace, and I stop the listener. toolListing answers the tool table, one definition a line (manytalk mcp --list-tools; H.5). Process-owned."
 Class {
 	#name : #McpStdio,
 	#superclass : #IdentityObject,
@@ -10,25 +10,35 @@ Class {
 
 { #category : #'instance creation' }
 McpStdio class >> sourcesDir: aPathOrNil applicationPackages: someNamesOrNil webPort: aPortOrNil profile: aProfile host: somePairs [
-	"As sourcesDir:applicationPackages:webPort:host:, the endpoint's profile aProfile (#all, or #read for manytalk mcp --mcp-tools read: D.5's read-only profile, which over stdio is a profile, not a boundary; slice WS-MC3)."
+	"As sourcesDir:applicationPackages:webPort:token:profile:host:, the page's token a fresh one."
+	^ self sourcesDir: aPathOrNil applicationPackages: someNamesOrNil webPort: aPortOrNil token: nil profile: aProfile host: somePairs
+]
+
+{ #category : #'instance creation' }
+McpStdio class >> sourcesDir: aPathOrNil applicationPackages: someNamesOrNil webPort: aPortOrNil token: aTokenTextOrNil profile: aProfile host: somePairs [
+	"As sourcesDir:applicationPackages:webPort:token:host:, the endpoint's profile aProfile (#all, or #read for manytalk mcp --mcp-tools read: D.5's read-only profile, which over stdio is a profile, not a boundary; slice WS-MC3)."
 	| answer |
-	answer := self sourcesDir: aPathOrNil applicationPackages: someNamesOrNil webPort: aPortOrNil host: somePairs.
+	answer := self sourcesDir: aPathOrNil applicationPackages: someNamesOrNil webPort: aPortOrNil token: aTokenTextOrNil host: somePairs.
 	(answer at: 1) profile: aProfile.
 	^ answer
 ]
 
 { #category : #'instance creation' }
 McpStdio class >> sourcesDir: aPathOrNil applicationPackages: someNamesOrNil webPort: aPortOrNil host: somePairs [
-	"The setup of manytalk mcp, in the process that then serves: the sources writer over aPathOrNil — the project's sources root, absolute as the host resolved it, confined to someNamesOrNil, the application's packages (ADR-035 B.4, B.5) —, with aPortOrNil the browser tools' listener on 127.0.0.1 (0 picks a free port) sharing that writer, and a carrier over them; somePairs are the host's words for image_info, { key. value } each. Answers { the carrier. the URL or nil. the listener's reference or nil }."
+	"As sourcesDir:applicationPackages:webPort:token:host:, the page's token a fresh one."
+	^ self sourcesDir: aPathOrNil applicationPackages: someNamesOrNil webPort: aPortOrNil token: nil host: somePairs
+]
+
+{ #category : #'instance creation' }
+McpStdio class >> sourcesDir: aPathOrNil applicationPackages: someNamesOrNil webPort: aPortOrNil token: aTokenTextOrNil host: somePairs [
+	"The setup of manytalk mcp, in the process that then serves: the sources writer over aPathOrNil — the project's sources root, absolute as the host resolved it, confined to someNamesOrNil, the application's packages (ADR-035 B.4, B.5) —, with aPortOrNil the browser tools' listener on 127.0.0.1 (0 picks a free port; browserToolsOn:token:writer:) sharing that writer, the page's token aTokenTextOrNil (the host's, nil for a fresh one), and a carrier over them; somePairs are the host's words for image_info, { key. value } each. Answers { the carrier. the URL or nil. the listener's reference or nil }."
 	| writer var server var reference carrier |
 	SystemChangeNotifier applicationPackages: someNamesOrNil.
 	writer := aPathOrNil isNil ifTrue: [ nil ] ifFalse: [ SourcesWriter spawnOn: aPathOrNil applicationPackages: someNamesOrNil ].
 	server := nil.
 	reference := nil.
 	aPortOrNil isNil ifFalse: [
-		server := WebTools serverOn: aPortOrNil assetsDir: nil.
-		server sourcesWriter: writer.
-		server start.
+		server := self browserToolsOn: aPortOrNil token: aTokenTextOrNil writer: writer.
 		reference := server spawnListener ].
 	carrier := self basicNew
 		setSourcesWriter: writer
@@ -36,6 +46,27 @@ McpStdio class >> sourcesDir: aPathOrNil applicationPackages: someNamesOrNil web
 		url: (server isNil ifTrue: [ nil ] ifFalse: [ server url ])
 		host: somePairs.
 	^ { carrier. carrier url. reference }
+]
+
+{ #category : #'instance creation' }
+McpStdio class >> browserToolsOn: aPort token: aTokenTextOrNil writer: aWriterOrNil [
+	"The browser tools' server, started — bound on 127.0.0.1 at aPort, 0 picking a free port —, with the page's token aTokenTextOrNil, or a fresh one for nil, and the sources writer aWriterOrNil. Since slice WS-MC5 the host keeps the port and the token across the image's restarts — a crash's, a hang's, a rewind's —, so that a tab opened before reconnects by itself to the new image (the page reconnects with the URL it has); a port that cannot be bound again, another process having taken it meanwhile, gives way to a free one, the token kept, and the host opens the browser on the new URL."
+	^ [ (self browserToolsServerOn: aPort token: aTokenTextOrNil writer: aWriterOrNil) start; yourself ]
+		on: NetError
+		do: [ :error |
+			aPort = 0 ifTrue: [ error pass ].
+			error return: ((self browserToolsServerOn: 0 token: aTokenTextOrNil writer: aWriterOrNil) start; yourself) ]
+]
+
+{ #category : #'instance creation' }
+McpStdio class >> browserToolsServerOn: aPort token: aTokenTextOrNil writer: aWriterOrNil [
+	"The browser tools' server for aPort, not yet started (WebTools serverOn:assetsDir:), with the page's token aTokenTextOrNil or a fresh one, and the sources writer aWriterOrNil."
+	| server |
+	server := aTokenTextOrNil isNil
+		ifTrue: [ WebTools serverOn: aPort assetsDir: nil ]
+		ifFalse: [ (HttpServer on: aPort token: (SessionToken withText: aTokenTextOrNil)) assetsDir: nil; sessionClass: ToolSession; yourself ].
+	server sourcesWriter: aWriterOrNil.
+	^ server
 ]
 
 { #category : #listing }

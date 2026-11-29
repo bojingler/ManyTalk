@@ -728,16 +728,17 @@ fn opened_until(stub: &Path, count: usize) -> Vec<String> {
 /// Slice WS-CC3: `manytalk mcp --browser on` (the plugin's `browser` option: `--web-port 0
 /// --open`, no token file) opens the browser once — a stub opener, never a browser — on the
 /// browser tools' URL, which serves the page; neither the image a `rewind_image` restarts nor the
-/// child restarted after a crash opens it again, and standard error says each time that the new
-/// URL is in no file. No token file is written, and the token reaches no line of standard error.
-/// Ignored in a release build: the stub is a debug build's (its review's m2), and without it the
-/// test would open a real browser.
+/// child restarted after a crash opens it again. Since slice WS-MC5 (0.7.0's walkthrough, D160)
+/// both serve the page on the same port under the same token, so that the tab opened first
+/// reconnects to them by itself, and standard error says so each time. No token file is written,
+/// and the token reaches no line of standard error. Ignored in a release build: the stub is a
+/// debug build's (its review's m2), and without it the test would open a real browser.
 #[test]
 #[cfg_attr(
     not(debug_assertions),
     ignore = "MANYTALK_OPEN_STUB is read by a debug build alone; a release build would open a real browser"
 )]
-fn the_browser_opens_once_across_a_rewind_and_a_restart() {
+fn the_browser_opens_once_and_its_page_outlives_a_rewind_and_a_restart() {
     let Some(project) = shapes("open") else {
         return;
     };
@@ -761,25 +762,30 @@ fn the_browser_opens_once_across_a_rewind_and_a_restart() {
     let (status, page) = http(port, "GET", &format!("/?token={token}"), &[], "");
     assert_eq!(status, 200, "{page}");
     mcp.stderr_until("the default browser was opened on them");
-    // A rewind restarts the image in the same child: a new listener, nothing opened.
+    // A rewind restarts the image in the same child: a new listener on the same port under the
+    // same token, which the page opened first reaches, nothing opened.
     let rewound = mcp.ask(1, &call(1, "rewind_image", "{}"));
     assert!(rewound.contains("recovered to unit"), "{rewound}");
-    mcp.stderr_until("serve a new URL on port");
+    let again = format!("serve the page on port {port} again, under the same token");
+    mcp.stderr_until(&again);
     let info = mcp.ask(2, &call(2, "image_info", "{}"));
     assert!(info.contains("\"isError\":false"), "{info}");
+    let (status, page) = http(port, "GET", &format!("/?token={token}"), &[], "");
+    assert_eq!(status, 200, "after the rewind: {page}");
     assert_eq!(opened(&stub).len(), 1, "a rewind opened the browser again");
-    // A crash restarts the child: nothing opened either.
+    // A crash restarts the child: the parent hands it the port and the token, nothing opened.
     let first = mcp.child_pid(1);
     kill(first);
     mcp.stderr_until("restarting it (restart 1 of at most 3");
     let info = mcp.ask(3, &call(3, "image_info", "{}"));
     assert!(info.contains("after the image crashed"), "{info}");
-    let errors = mcp.stderr_until("in no file (no --token-file)");
-    assert_eq!(
-        errors.matches("serve a new URL on port").count(),
-        2,
-        "{errors}"
-    );
+    let deadline = Instant::now() + PATIENCE;
+    while mcp.stderr_until(&again).matches(&again).count() < 2 {
+        assert!(Instant::now() < deadline, "the restarted child's page");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (status, page) = http(port, "GET", &format!("/?token={token}"), &[], "");
+    assert_eq!(status, 200, "after the restart: {page}");
     assert_eq!(
         opened(&stub),
         lines,

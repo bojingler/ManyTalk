@@ -3777,3 +3777,24 @@ McpEndpointTest >> testTheBindingMovesWithTheSessionTheHookNames [
 			capabilities := nil.
 			self removeFixtureSelector: #mcpMoved ]
 ]
+
+{ #category : #'tests - browser tools' }
+McpEndpointTest >> testTheBrowserToolsKeepTheirTokenAndGiveWayToAFreePortWhenTheirsIsTaken [
+	"Slice WS-MC5 (0.7.0's walkthrough, D160): manytalk mcp's browser tools start on the port and under the page's token the host keeps across the image's restarts (McpStdio browserToolsOn:token:writer:), so that a tab opened before reconnects to the next image by itself — a port freed is bound again —; a port another listener holds gives way to a free one, the token kept, whose URL the host then opens the browser on."
+	| token holder var port |
+	token := '00112233445566778899aabbccddeeff'.
+	holder := McpStdio browserToolsOn: 0 token: nil writer: nil.
+	port := holder port.
+	[ | moved |
+	moved := McpStdio browserToolsOn: port token: token writer: nil.
+	[ self deny: port = moved port.
+	self assert: token equals: moved token text.
+	self assert: (moved url endsWith: '/?token=', token) ]
+		ensure: [ moved shutDown ] ]
+		ensure: [ holder shutDown ].
+	[ | again |
+	again := McpStdio browserToolsOn: port token: token writer: nil.
+	[ self assert: port equals: again port.
+	self assert: ('http://127.0.0.1:', port printString, '/?token=', token) equals: again url ]
+		ensure: [ again shutDown ] ] value
+]
