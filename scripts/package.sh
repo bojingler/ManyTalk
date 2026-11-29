@@ -27,7 +27,9 @@
 #      target — the Rust standard library, the crates built into it, compiler_builtins and core's
 #      Unicode data, from the toolchain's copyright records and tools/third_party_notices.toml —,
 #      generated, never tracked, and its refusal (the binary links a crate, a version or a commit the
-#      notice would not cover) ends the script before an archive is written;
+#      notice would not cover) ends the script before an archive is written. The repository's own
+#      THIRD-PARTY-NOTICES.txt beside LICENSE, every target's (D161; slice WS-K52), is no source of
+#      the archive: the archive carries its target's notice under the same name;
 #   6. the links (slice WS-K7): every relative link of the staged Markdown resolves inside the
 #      staged directory — python3 tools/docs_check.py --root <it> with the repository's allow-list,
 #      tools/docs_check_allow.txt —, so a document the archive lacks fails here, before the archive

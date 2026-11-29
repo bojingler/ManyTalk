@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The release archive's third-party notice (ADR-021 G.1 as the administrator's decision D154
-amends it; slice WS-K48). Standard library only, on every platform.
+amends it; slice WS-K48) and, since slice WS-K52 (D161), the repository's. Standard library only,
+on every platform.
 
 The ``manytalk`` executable links no crates.io crate of its own: ``cargo tree -p manytalk -e normal``
 lists ManyTalk's crates alone, and the third-party crates of ``Cargo.lock`` come in through
@@ -40,6 +41,14 @@ every crate's version from ``library/Cargo.lock`` at its commit, then ``check --
 every target's list with the toolchain. ``scripts/check.sh`` runs ``check --warn``, one warning
 line and never a failure, and the release gate's step 0 runs ``check`` before its builds.
 
+``combined`` writes the repository's ``THIRD-PARTY-NOTICES.txt`` beside ``LICENSE`` (the
+administrator's decision D161; slice WS-K52): one notice for every target of the list, the texts
+they share once, each crate naming the targets that link it and an overview naming what each
+target links. ``combined --check`` is ``scripts/check.sh``'s: the tracked file must be what the
+generator writes, a failure otherwise, and a toolchain the list is not for is a warning that names
+the refresh (D154's rule). ``refresh`` regenerates it as well. The archives keep their own
+target's notice, written by ``write`` at packaging.
+
 The notice is plain UTF-8 text with LF line ends, its own lines within 78 columns, the same bytes
 for the same toolchain, list, target and version, and it holds no path of the machine.
 
@@ -48,14 +57,18 @@ Usage:
         [--sysroot DIR] [--list FILE] [--cargo-tree FILE] [--workspace DIR]
     tools/third_party_notices.py check [--target TRIPLE]... [--all] [--warn] [--sysroot DIR]
         [--list FILE]
+    tools/third_party_notices.py combined [--out FILE] [--check] [--sysroot DIR] [--list FILE]
+        [--workspace DIR]
     tools/third_party_notices.py refresh --cargo-lock FILE [--rustc-version LINE --commit HASH]
-        [--list FILE]
+        [--sysroot DIR] [--list FILE] [--workspace DIR]
 
     --target defaults to rustc's host (``check --all``: every target of the list), --sysroot to
     ``rustc --print sysroot`` and --workspace to the repository, where rustc and cargo run;
     --cargo-tree reads cargo tree's output (``--prefix none --format {p}``) from FILE instead of
     running it; ``check --warn`` prints one warning line for any problem and exits 0;
-    ``refresh``'s --rustc-version and --commit stand in for ``rustc --version`` and ``rustc -vV``.
+    ``refresh``'s --rustc-version and --commit stand in for ``rustc --version`` and ``rustc -vV``;
+    ``combined`` writes --out, by default THIRD-PARTY-NOTICES.txt in the workspace, as ``refresh``
+    does.
 
 Exit codes: 0 written (or every check holds, or the list refreshed); 1 a check failed; 2 a bad
 argument.
@@ -105,7 +118,7 @@ C_RUNTIME = {
         "libraries of the Visual Studio C++ build tools, linked by .cargo/config.toml's "
         "+crt-static), so it needs no Visual C++ Redistributable. That code is distributable code "
         "under the Visual Studio licence terms, which ask for no notice file. The Windows system "
-        "libraries it calls are Windows' own and are not part of this archive."),
+        "libraries it calls are Windows' own, and no archive of ManyTalk carries them."),
 }
 
 
@@ -116,6 +129,10 @@ REFRESH = ("refresh the list as tools/third_party_notices.toml's header says "
 
 class Failure(Exception):
     """Something the notice must cover is not covered; the message names every problem."""
+
+
+class ToolchainUnknown(Failure):
+    """No target of the list is installed, so the toolchain's commit cannot be told."""
 
 
 class ToolchainChanged(Failure):
@@ -571,20 +588,38 @@ def heading(lines: list[str], title: str) -> None:
     lines += ["", RULE, title, RULE, ""]
 
 
-def render(listing: Listing, target: Target, records: Records, version: str, problems: list[str]) -> str:
-    chosen = entries(listing, target, records, problems)
+def render(listing: Listing, targets: Target | list[Target], records: Records, version: str,
+           problems: list[str]) -> str:
+    """The notice for one target (an archive's) or for several (the repository's, D161): with
+    several, the texts the targets share stand once, each crate says which targets link it, and
+    an overview names what each target links."""
+    targets = [targets] if isinstance(targets, Target) else list(targets)
+    combined = len(targets) > 1
+    linked: dict[str, list] = {}  # crate key -> [crate, file, text, targets]
+    for target in targets:
+        for crate, file, text in entries(listing, target, records, problems):
+            linked.setdefault(crate.key, [crate, file, text, []])[3].append(target)
+    chosen = sorted(linked.values(), key=lambda entry: (entry[0].name, entry[0].version))
     root, same, own = in_tree_parts(listing, records, problems)
     mit = mit_body(records, problems)
-    builtins = "compiler_builtins" in target.in_tree
+    with_builtins = [target for target in targets if "compiler_builtins" in target.in_tree]
+    builtins = bool(with_builtins)
     exception = records.license_text("LLVM-exception") if builtins else ""
     if builtins and exception is None:
         problems.append("the toolchain has no share/doc/rust/licenses/LLVM-exception.txt")
     if builtins and not listing.compiler_builtins.get("statement"):
         problems.append("the list's [compiler_builtins] statement is missing")
-    if target.c_runtime and target.c_runtime not in C_RUNTIME:
-        problems.append(f"the list's c_runtime {target.c_runtime!r} for {target.triple} is unknown")
+    runtimes: dict[str, list[Target]] = {}
+    for target in targets:
+        if target.c_runtime and target.c_runtime not in C_RUNTIME:
+            problems.append(f"the list's c_runtime {target.c_runtime!r} for {target.triple} is unknown")
+        elif target.c_runtime:
+            runtimes.setdefault(target.c_runtime, []).append(target)
     if problems:
         return ""
+
+    def names(some: list[Target]) -> str:
+        return " and ".join(target.name for target in some)
 
     copyright_line = root.copyrights[0] if root and root.copyrights else "The Rust Project Developers"
     # The sections in order, numbered once: (key, title).
@@ -592,24 +627,47 @@ def render(listing: Listing, target: Target, records: Records, version: str, pro
     if builtins:
         sections.append(("builtins", "compiler_builtins and LLVM's compiler-rt"))
     sections += [(entry.path, f"{own_title(entry)} ({entry.license})") for entry in own]
-    if target.c_runtime:
+    if runtimes:
         sections.append(("crt", "The Microsoft C runtime"))
     number = {key: index for index, (key, _) in enumerate(sections, 1)}
     product = f"ManyTalk {version}" if version else "ManyTalk"
-    title = f"Third-party notices for {product}, {target.name}"
+    title = f"Third-party notices for {product}, {names(targets)}"
     lines = [title, "=" * len(title), ""]
-    lines += paragraph(f"Target {target.triple}, built by {listing.rustc}.") + [""]
+    if combined:
+        lines += paragraph("Targets " + ", ".join(f"{target.triple} ({target.name})" for target in targets)
+                           + f", built by {listing.rustc}.") + [""]
+    else:
+        lines += paragraph(f"Target {targets[0].triple}, built by {listing.rustc}.") + [""]
     lines += paragraph("ManyTalk is licensed under the MIT License: see LICENSE beside this file.") + [""]
     lines += paragraph("The manytalk executable also holds code that is not ManyTalk's own: the Rust standard "
                        "library and the crates it is built from, compiled in by the Rust toolchain that built "
                        "it. Their licences and copyright notices follow. Where a crate offers a choice of "
                        "licences, ManyTalk elects the MIT License. ManyTalk links no other crate.") + [""]
-    lines += paragraph("This file was generated from the toolchain's copyright records when the archive was "
-                       "packaged (tools/third_party_notices.py in ManyTalk's repository).") + ["", "Contents:"]
+    if combined:
+        lines += paragraph(f"This file covers the executables of the release archives, {names(targets)}; "
+                           "each archive carries beside its LICENSE, under this file's name, the notice for its "
+                           "own target alone. The texts the targets share stand here once. It is generated from "
+                           "the toolchain's copyright records by tools/third_party_notices.py combined, and "
+                           "scripts/check.sh keeps it equal to what the generator writes.") + ["", "Contents:"]
+    else:
+        lines += paragraph("This file was generated from the toolchain's copyright records when the archive "
+                           "was packaged (tools/third_party_notices.py in ManyTalk's repository).") + ["", "Contents:"]
     lines += [f"  {number[key]}. {name}" for key, name in sections]
+    if combined:
+        lines += ["", "What each target links:"]
+        for target in targets:
+            keys = ["std"] + (["crates"] if target.crates else [])
+            keys += (["builtins"] if target in with_builtins else []) + [entry.path for entry in own]
+            keys += ["crt"] if target.c_runtime else []
+            crates = ", ".join(f"{name} {crate_version}" for name, crate_version in sorted(target.crates))
+            lines += wrapped(f"  {target.name} ({target.triple}): sections "
+                             + ", ".join(str(number[key]) for key in keys)
+                             + (f"; the crates {crates}" if crates else "") + ".", "      ")
 
     heading(lines, f"{number['std']}. The Rust standard library")
-    lines += wrapped(f"Crates: {', '.join(sorted(target.in_tree))}")
+    for target in targets:
+        label = f"Crates ({target.name})" if combined else "Crates"
+        lines += wrapped(f"{label}: {', '.join(sorted(target.in_tree))}")
     lines += [f"License: MIT (elected from {root.license if root else 'Apache-2.0 OR MIT'})",
               f"Copyright: {copyright_line}"]
     if same:
@@ -625,10 +683,12 @@ def render(listing: Listing, target: Target, records: Records, version: str, pro
 
     heading(lines, f"{number['crates']}. Crates built into the standard library")
     lines += paragraph(f"{len(chosen)} crate(s), each under its own copyright, with its own licence text.")
-    for index, (crate, file, text) in enumerate(chosen, 1):
+    for index, (crate, file, text, users) in enumerate(chosen, 1):
         origin = (f"the toolchain's {crate.origin}" if crate.origin != SUPPLEMENT
                   else "its crates.io package (the records lack it)")
         lines += ["", f"{number['crates']}.{index} {crate.name} {crate.version}", f"  {crate.url}"]
+        if combined:
+            lines += wrapped(f"  Linked on: {names(users)}", "      ")
         lines += wrapped(f"  License: MIT (elected from {crate.license})", "      ")
         if crate.authors:
             lines += wrapped(f"  Authors: {crate.authors}", "      ")
@@ -640,6 +700,8 @@ def render(listing: Listing, target: Target, records: Records, version: str, pro
 
     if builtins:
         heading(lines, f"{number['builtins']}. compiler_builtins and LLVM's compiler-rt")
+        if combined and len(with_builtins) < len(targets):
+            lines += wrapped(f"Linked on: {names(with_builtins)}")
         lines += [f"License: {listing.compiler_builtins.get('license', '')}"]
         lines += wrapped(f"Source: {listing.compiler_builtins.get('source', '')}")
         lines += ["", _pre(listing.compiler_builtins["statement"]), ""]
@@ -655,9 +717,12 @@ def render(listing: Listing, target: Target, records: Records, version: str, pro
         lines += paragraph(f"{own_title(entry)} ({entry.path}) are under the {entry.license} licence.")
         lines += wrapped(f"Copyright: {'; '.join(entry.copyrights)}") + ["", records.license_text(entry.license)]
 
-    if target.c_runtime:
+    if runtimes:
         heading(lines, f"{number['crt']}. The Microsoft C runtime")
-        lines += paragraph(C_RUNTIME[target.c_runtime])
+        for runtime, users in runtimes.items():
+            if combined:
+                lines += wrapped(f"Linked on: {names(users)}") + [""]
+            lines += paragraph(C_RUNTIME[runtime])
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -786,6 +851,64 @@ def check(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- the repository's notice (D161) -------------------------------------------------------------
+
+def generate_combined(listing: Listing, sysroot: Path) -> str:
+    """The repository's THIRD-PARTY-NOTICES.txt for every target of the list. The toolchain must
+    be the list's: the rlibs of every target installed are checked first (ToolchainChanged), and
+    with none installed its commit cannot be told."""
+    targets = [listing.targets[triple] for triple in sorted(listing.targets)]
+    installed = [target for target in targets
+                 if (sysroot / "lib" / "rustlib" / target.triple / "lib").is_dir()]
+    if not installed:
+        raise ToolchainUnknown("no target of the list is installed, so the toolchain's commit cannot be told: "
+                               f"rustup target add {targets[0].triple}")
+    problems: list[str] = []
+    for target in installed:
+        check_sysroot(listing, target, sysroot, problems)
+    notice = render(listing, targets, Records(sysroot), "", problems)
+    if problems:
+        raise Failure("the repository's notice cannot be generated:\n  " + "\n  ".join(problems))
+    return notice
+
+
+def first_difference(old: str, new: str) -> int:
+    for number, (a, b) in enumerate(zip(old.splitlines(), new.splitlines()), 1):
+        if a != b:
+            return number
+    return min(len(old.splitlines()), len(new.splitlines())) + 1
+
+
+def combined(args: argparse.Namespace) -> int:
+    """Write the repository's notice, or with --check compare the tracked one with it: a
+    difference fails (scripts/check.sh), a toolchain the list is not for warns (D154's rule)."""
+    listing = load_list(args.list)
+    sysroot = args.sysroot or Path(rustc(args.workspace, "--print", "sysroot").strip())
+    out = args.out or args.workspace / NOTICE_NAME
+    try:
+        notice = generate_combined(listing, sysroot)
+    except (ToolchainChanged, ToolchainUnknown) as changed:
+        if not args.check:
+            raise
+        print(f"third_party_notices: WARNING: {out.name} is not checked: {changed}")
+        return 0
+    if args.check:
+        current = out.read_text(encoding="utf-8") if out.is_file() else ""
+        if current.replace("\r\n", "\n") == notice:
+            print(f"third_party_notices: {out.name} is what the generator writes for {listing.rustc} "
+                  f"({len(notice.encode('utf-8'))} bytes)")
+            return 0
+        where = f"line {first_difference(current, notice)} differs" if current else "it is missing"
+        raise Failure(f"{out.name} is not what the generator writes ({where}): regenerate it with "
+                      "python3 tools/third_party_notices.py combined and commit it")
+    partial = out.with_name(out.name + ".partial")
+    partial.write_text(notice, encoding="utf-8", newline="\n")
+    os.replace(partial, out)
+    print(f"third_party_notices: wrote {out.name} for {', '.join(sorted(listing.targets))}, {listing.rustc} "
+          f"({len(notice.encode('utf-8'))} bytes)")
+    return 0
+
+
 # --- the refresh -------------------------------------------------------------------------------
 
 def std_versions(lock: dict) -> dict[str, set[str]]:
@@ -875,6 +998,19 @@ def refresh(args: argparse.Namespace) -> int:
     for key in stale:
         print(f"third_party_notices: note: the supplement's {key} is for the old version: replace it if the "
               "records lack the new one")
+    # D161: the repository's notice follows the list.
+    out = args.workspace / NOTICE_NAME
+    try:
+        sysroot = args.sysroot or Path(rustc(args.workspace, "--print", "sysroot").strip())
+        notice = generate_combined(load_list(args.list), sysroot)
+    except Failure as failure:
+        print(f"third_party_notices: note: {out.name} is not regenerated yet: {failure}; complete the list, "
+              "then run python3 tools/third_party_notices.py combined")
+    else:
+        partial = out.with_name(out.name + ".partial")
+        partial.write_text(notice, encoding="utf-8", newline="\n")
+        os.replace(partial, out)
+        print(f"third_party_notices: regenerated {out.name} ({len(notice.encode('utf-8'))} bytes)")
     print("third_party_notices: now run python3 tools/third_party_notices.py check --all")
     return 0
 
@@ -883,13 +1019,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("write", "check", "refresh"):
+    for name in ("write", "check", "combined", "refresh"):
         sub = commands.add_parser(name)
         sub.add_argument("--list", type=Path, default=LIST)
         sub.add_argument("--workspace", type=Path, default=REPO)
-        if name != "refresh":
-            sub.add_argument("--sysroot", type=Path)
-        if name == "write":
+        sub.add_argument("--sysroot", type=Path)
+        if name == "combined":
+            sub.add_argument("--out", type=Path)
+            sub.add_argument("--check", action="store_true")
+        elif name == "write":
             sub.add_argument("--binary", type=Path, required=True)
             sub.add_argument("--out", type=Path, required=True)
             sub.add_argument("--target")
@@ -905,7 +1043,7 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--commit")
     args = parser.parse_args(argv)
     try:
-        return {"write": write, "check": check, "refresh": refresh}[args.command](args)
+        return {"write": write, "check": check, "combined": combined, "refresh": refresh}[args.command](args)
     except Failure as failure:
         print(f"third_party_notices: FAILED: {failure}", file=sys.stderr)
         return 1
