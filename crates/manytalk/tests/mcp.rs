@@ -756,6 +756,75 @@ fn a_project_is_locked_its_leftovers_removed_and_its_changes_written() {
     let _ = std::fs::remove_file(&live);
 }
 
+/// Slice WS-MC5 (0.7.0's walkthrough, the administrator's decision D160): a method whose source
+/// begins with a comment — the browser's save of a comment above the pattern, a `[` and a line
+/// break in it —, and one with a comment between its keyword parts, are saved through the tools
+/// into the project's class file with the pattern alone on the definition line; the next build
+/// reads the file, and the image built from it holds both methods with their comments. Until 0.7.0
+/// the pattern was the source's first words, the comment's, and the next start failed.
+#[test]
+fn a_source_beginning_with_a_comment_is_written_as_a_file_the_next_build_reads() {
+    let Some(project) = shapes("commented") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let args = [
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ];
+    let mut mcp = Mcp::start(&args);
+    let workspace = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", "{}")));
+    let commented = r#"\"Edited in [\n\tthe browser.\"\nmcpBid: aName\n\t^ 'Bye, ' , aName"#;
+    let between = r#"mcpAt: i \"the index\" put: v\n\t^ v"#;
+    for (id, source) in [(2, commented), (3, between)] {
+        let saved = mcp.ask(id, &save_on(id, &workspace, "Shape", source, "farewells"));
+        assert!(saved.contains("\"isError\":false"), "{saved}");
+    }
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    let file = std::fs::read_to_string(project.join("src/Shapes/Shape.class.st")).unwrap();
+    assert!(
+        file.contains("Shape >> mcpBid: aName [\n\t\"Edited in [\n\tthe browser.\"\n\t^ 'Bye, '"),
+        "{file}"
+    );
+    assert!(
+        file.contains("Shape >> mcpAt: i put: v [\n\t\"the index\"\n\t^ v\n]"),
+        "{file}"
+    );
+    let built = manytalk()
+        .args(["build"])
+        .args(args)
+        .output()
+        .expect("the manytalk binary runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let run = manytalk()
+        .args(["run"])
+        .args(args)
+        .args([
+            "--eval",
+            "{ (Shape compiledMethodAt: #mcpBid:) sourceCode. (Shape compiledMethodAt: #mcpAt:put:) sourceCode }",
+        ])
+        .output()
+        .expect("the manytalk binary runs");
+    let printed = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        printed.contains("\"Edited in [") && printed.contains("\"the index\""),
+        "{printed}"
+    );
+}
+
 #[test]
 fn a_lock_a_gone_process_left_is_taken_over() {
     let Some(project) = shapes("stale") else {
