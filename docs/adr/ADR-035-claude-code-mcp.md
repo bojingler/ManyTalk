@@ -1,7 +1,9 @@
 # ADR-035: Claude Code with a running image, for application development: an MCP endpoint in the image over stdio (`manytalk mcp`) and Streamable HTTP (`manytalk serve --mcp`), one handler mapped onto the web tools' operations; application projects with a sources root of their own, which write-back alone reaches; a Claude Code plugin with skills, its documentation and its evals
 
-Status: Proposed (2026-11-19; reviewed and revised the same day, the findings and their resolution
-at the end; its questions decided by the administrator the same day, D119: as recommended, except a
+Status: Accepted as built (2026-11-29, the administrator's decisions D157 and D160, at release
+0.7.0 of 2026-11-29; proposed 2026-11-19; reviewed and revised the same day, the findings and
+their resolution at the end; its questions decided by the administrator the same day, D119: as
+recommended, except a
 separate token for `/mcp`, question 9, and several workspaces by handle, question 10; section J,
 recovery, proposed the same day, its questions decided on 2026-11-20 by D122: every one as
 recommended; section K, Claude Code and the browser on one image and several writers of one

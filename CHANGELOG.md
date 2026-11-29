@@ -7,7 +7,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-## [0.7.0] - 2026-11-XX
+## [0.7.0] - 2026-11-29
 
 ManyTalk 0.7, MCP's own release (ADR-035; the administrator's decisions D136, question 4, and D148):
 the MCP commands with which Claude Code — or any MCP client — develops an application in a live
@@ -156,6 +156,17 @@ both platforms; the archives `manytalk-0.7.0-macos-arm64.tar.gz` and
 
 ### Known limits
 
+- **The MCP commands still have problems, to be fixed in the next release** (the administrator's
+  decision D160; their Claude Code walkthrough of 2026-11-29, D155, stopped in its part 5):
+  a method whose source begins with a comment before its pattern is written to a Tonel file the
+  next start cannot read (since 0.1.0: the writer counts the pattern's words without skipping a
+  comment), and the image's start then fails until the file is repaired by hand; after a
+  rewind the browser tab of the plugin's `browser` option stops answering and no new one opens,
+  while `/mcp` offers no **Reconnect** for a server that stays connected; a command-line
+  `claude plugin install … --config` sets only the options it names, so the server's command
+  `manytalk` must be given too; without the plugin's skills `save_method`'s description leaves
+  `base` `"absent"` for a new method unclear; a checkpoint's label was not found in the
+  journal. The follow-up slice WS-MC5 takes them up.
 - **Which sends Level 0 tries follows the image's layout** (both forms; ADR-022 H.2, H.3; slice
   WS-K50): a method is tried only where its worker's predictor holds a record of it, in one of 512
   sets of two ways chosen by class index and selector, and a lesson lasts until its method changes,

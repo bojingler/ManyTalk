@@ -1,6 +1,8 @@
 # ADR-033: Zoning before the JIT: an old zone the image seeds and a young zone with tenuring, read in an evidence round of ADR-031's form; the store barrier's contract fixed now and shipped as a no-op
 
-Status: Proposed (2026-11-13; reviewed and revised the same day, the findings and their resolution
+Status: Accepted as built for stage C (2026-11-29, the administrator's decisions D157 and D160,
+at release 0.7.0 of 2026-11-29; stage C released in 0.6.0; stages I and T not built, D135;
+proposed 2026-11-13; reviewed and revised the same day, the findings and their resolution
 at the end; its questions decided by the administrator the same day, D102 and D103; amended to
 match, "The administrator's decisions (D102, 2026-11-13)" at the end, D103 with them; its
 outcome stated on 2026-11-21 by slice WS-Z4, "Outcome (WS-Z4, 2026-11-21)" at the end, the
