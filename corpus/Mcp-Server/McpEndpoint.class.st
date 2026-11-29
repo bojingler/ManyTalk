@@ -2362,13 +2362,15 @@ McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil accepted: somePaths
 
 { #category : #journal }
 McpEndpoint >> closeUnitIfDue [
-	"At a quiet point (J.5): an end intent armed since the last close closes the unit — when anything was journaled since, else the intents are spent with nothing to close. Never while the image stops for a restart, and never over files that no longer match the image (J.7): a snapshot then would make a hand edit or a rewind the unit's state while the image does not hold it; the next reply says so, and rewind_image is the way on."
-	| status accepted state labels |
+	"At a quiet point (J.5): an end intent armed since the last close closes the unit — when anything was journaled since, or (slice WS-MC5) when an intent carries a label, a point named on request even with nothing new in it; else the intents are spent with nothing to close. Never while the image stops for a restart, and never over files that no longer match the image (J.7): a snapshot then would make a hand edit or a rewind the unit's state while the image does not hold it; the next reply says so, and rewind_image is the way on."
+	| status accepted labels state |
 	(journal isNil or: [ intents isEmpty or: [ restartRequest notNil ] ]) ifTrue: [ ^ self ].
 	status := self journalStatus.
 	"An accept is the digest of the files' contents the user accepted (approvesAccept:; the review of slice WS-MV3, m2)."
 	accepted := (intents detect: [ :each | (each at: 3) isKindOf: String ] ifNone: [ nil ]) ifNotNil: [ :each | each at: 3 ].
-	(status notNil and: [ (status at: 4) == false and: [ (status at: 3) == true or: [ accepted notNil ] ] ]) ifFalse: [
+	"0.7.0's walkthrough (D160): a checkpoint asked for with a label right after a turn's end, whose hook had closed the unit, was spent with nothing to close, and its label lost."
+	labels := (intents collect: [ :each | each at: 2 ]) reject: [ :each | each isNil ].
+	(status notNil and: [ (status at: 4) == false and: [ (status at: 3) == true or: [ accepted notNil or: [ labels notEmpty ] ] ] ]) ifFalse: [
 		intents := OrderedCollection new.
 		^ self ].
 	state := self compareFiles.
@@ -2379,7 +2381,6 @@ McpEndpoint >> closeUnitIfDue [
 			ifTrue: [ 'unit ', unit printString, ' was not closed: the project''s files no longer match the image — tell the user which files differ and ask how to go on (rewind_image rebuilds the image from them; under manytalk serve --mcp a restart of the server does)' ]
 			ifFalse: [ 'unit ', unit printString, ' was not closed: the files differ from what the user accepted — ask again (checkpoint with accept)' ].
 		^ self ].
-	labels := (intents collect: [ :each | each at: 2 ]) reject: [ :each | each isNil ].
 	self
 		closeUnitWith: (intents collect: [ :each | each at: 1 ]) asSet asArray
 		label: (labels isEmpty ifTrue: [ nil ] ifFalse: [ labels last ])
@@ -2849,7 +2850,7 @@ McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
 
 { #category : #journal }
 McpEndpoint >> checkpoint: aCall [
-	"checkpoint { backgroundTasks?, intent?, label?, accept? } (J.5): an end intent, listed in the read-only profile too (it writes the journal, never code). One with background tasks still running is held — the unit spans them —, any other is armed, and the unit closes at the next quiet point (closeUnitIfDue), right after this reply when no other call is in flight. The label's first line, cut at 80 characters, is kept for the eye (J.8: the plugin passes one only where the administrator opted in). Answers no content (J.5), structuredContent { recording, unit, held }. Since slice WS-MV3 accept: true asks the user by elicitation — the answer reaching the image, never the model (D140, K4) — whether the unit closes with the project's files as they are while they differ from the image (WS-RJ1's held accept): only on the user's yes does the next quiet point close it over them."
+	"checkpoint { backgroundTasks?, intent?, label?, accept? } (J.5): an end intent, listed in the read-only profile too (it writes the journal, never code). One with background tasks still running is held — the unit spans them —, any other is armed, and the unit closes at the next quiet point (closeUnitIfDue), right after this reply when no other call is in flight. The label's first line, cut at 80 characters, is kept for the eye (J.8: the plugin passes one only where the administrator opted in); since slice WS-MC5 a labelled checkpoint closes a unit even when nothing was journaled since the last close, so that the point asked for is named. Answers no content (J.5), structuredContent { recording, unit, held }. Since slice WS-MV3 accept: true asks the user by elicitation — the answer reaching the image, never the model (D140, K4) — whether the unit closes with the project's files as they are while they differ from the image (WS-RJ1's held accept): only on the user's yes does the next quiet point close it over them."
 	| background count label accept structured |
 	journal isNil ifTrue: [ ^ self finishQuietly: aCall structured: (Dictionary new at: 'recording' put: false; yourself) ].
 	background := self backgroundTasksOf: (aCall argument: 'backgroundTasks').
@@ -3719,11 +3720,11 @@ McpEndpoint >> refusesBase: aTokenOrNil of: aTarget for: aCall [
 	| what parsed state entry |
 	what := self wordsOfTarget: aTarget.
 	aTokenOrNil isNil ifTrue: [
-		self fail: aCall tag: 'baseRequired' text: aCall toolName, ' needs the base of ', what, ': the base ', (self readerOf: aTarget), ' answered, or absent for one that does not exist'.
+		self fail: aCall tag: 'baseRequired' text: aCall toolName, ' needs the base of ', what, ': the base ', (self readerOf: aTarget), ' answered, or the string "absent" for one that does not exist'.
 		^ true ].
 	parsed := self parseToken: aTokenOrNil.
 	(parsed isNil or: [ (parsed at: 'absent') not and: [ (parsed at: 'letter') ~= (self letterOf: aTarget) ] ]) ifTrue: [
-		self fail: aCall tag: 'badRequest' text: 'base ', aTokenOrNil printString, ' is no base of ', what, ': pass the one ', (self readerOf: aTarget), ' answered, or absent'.
+		self fail: aCall tag: 'badRequest' text: 'base ', aTokenOrNil printString, ' is no base of ', what, ': pass the one ', (self readerOf: aTarget), ' answered, or the string "absent" for one that does not exist'.
 		^ true ].
 	state := self stateOf: aTarget.
 	(parsed at: 'absent') ifTrue: [

@@ -103,8 +103,8 @@ McpTools class >> rows [
 			'The dry run of a class header edit: whether it changes nothing, is ordinary, changes the descriptor (a new version) or is refused, with the deciding properties. Changes nothing.'.
 			{ #('definition' #string 'The Tonel class header.'). #('package' #string 'Optional: the package the class would be in.'). #('class' #string 'Optional: the class the header edits.'). optionalWorkspace }. #('definition') }.
 		{ 'save_method'. 'Save a method'. #session. #(#destructive #idempotent). #all. #saveMethod:.
-			'Compile and install a method and write it to the project''s files. base is the base method_source answered, absent for a new method: a method changed since is refused as stale, never replaced unseen, and one another writer changed last is replaced only when the user approves it in a dialog the image shows (never on your word). Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package). Answers the method''s new base.'.
-			{ writingWorkspace. #('class' #string 'The class name.'). side. #('source' #string 'The method''s source.'). #('category' #string 'Optional: the protocol.'). #('base' #string 'The base method_source answered, or absent for a new method.') }. #('workspace' 'class' 'side' 'source' 'base') }.
+			'Compile and install a method and write it to the project''s files. base is the base method_source answered, or the string "absent" for a new method (never left out): a method changed since is refused as stale, never replaced unseen, and one another writer changed last is replaced only when the user approves it in a dialog the image shows (never on your word). Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package). Answers the method''s new base.'.
+			{ writingWorkspace. #('class' #string 'The class name.'). side. #('source' #string 'The method''s source.'). #('category' #string 'Optional: the protocol.'). #('base' #string 'The base method_source answered, or the string "absent" for a new method.') }. #('workspace' 'class' 'side' 'source' 'base') }.
 		{ 'remove_method'. 'Remove a method'. #session. #(#destructive #idempotent). #all. #removeMethod:.
 			'Remove a method and rewrite its files. base is the base method_source answered; another writer''s version is removed only on the user''s approval.'.
 			{ writingWorkspace. #('class' #string 'The class name.'). side. #('selector' #string 'The selector.'). #('base' #string 'The base method_source answered.') }. #('workspace' 'class' 'side' 'selector' 'base') }.
@@ -112,14 +112,14 @@ McpTools class >> rows [
 			'Remove every method of a protocol and rewrite the files. bases names each method of the protocol with the base method_source answered: another set of methods, or one changed since, is refused as stale.'.
 			{ writingWorkspace. #('class' #string 'The class name.'). side. #('protocol' #string 'The protocol.'). #('bases' #bases 'Each method of the protocol, its selector to its base.') }. #('workspace' 'class' 'side' 'protocol' 'bases') }.
 		{ 'define_class'. 'Define a class'. #session. #(#destructive). #all. #defineClass:.
-			'Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. base is the class''s base describe_class answered, absent for a new class; a method of methods that exists carries the base method_source answered. Answers the class''s new base.'.
-			{ writingWorkspace. #('package' #string 'The package.'). #('definition' #string 'The Tonel class header.'). #('base' #string 'The base describe_class answered, or absent for a new class.'). #('comment' #string 'Optional: the class comment.'). #('newVersion' #boolean 'Optional: true for a new version of an existing class.'). #('methods' #methods 'Optional: the methods, each { side, source, category, base }, base for a method that exists.') }. #('workspace' 'package' 'definition' 'base') }.
+			'Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. base is the class''s base describe_class answered, or the string "absent" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class''s new base.'.
+			{ writingWorkspace. #('package' #string 'The package.'). #('definition' #string 'The Tonel class header.'). #('base' #string 'The base describe_class answered, or the string "absent" for a new class.'). #('comment' #string 'Optional: the class comment.'). #('newVersion' #boolean 'Optional: true for a new version of an existing class.'). #('methods' #methods 'Optional: the methods, each { side, source, category, base }, base for a method that exists.') }. #('workspace' 'package' 'definition' 'base') }.
 		{ 'remove_class'. 'Remove a class'. #session. #(#destructive #idempotent). #all. #removeClass:.
 			'Remove a class; the reply names its file to delete by hand and how many methods still refer to the removed class. base is the base describe_class answered.'.
 			{ writingWorkspace. #('class' #string 'The class name.'). #('base' #string 'The base describe_class answered.') }. #('workspace' 'class' 'base') }.
 		{ 'define_package'. 'Define a package'. #session. #(#destructive). #all. #definePackage:.
-			'Define a package, or redefine one that exists, and write its package.st. base is absent for a new package, or the base list_packages answered for one that exists, whose requirements and comment the call replaces, an argument left out keeping the package''s own: a package changed since is refused as stale, and one another writer changed last is replaced only when the user approves it. Under a project a kernel package is never redefined. Answers the package''s new base.'.
-			{ writingWorkspace. #('name' #string 'The package name.'). #('base' #string 'absent for a new package, or the base list_packages answered.'). #('requires' #strings 'Optional: the packages it requires; left out, a redefinition keeps them.'). #('comment' #string 'Optional: the package comment; left out, a redefinition keeps it, null removes it.') }. #('workspace' 'name' 'base') }.
+			'Define a package, or redefine one that exists, and write its package.st. base is the string "absent" for a new package (never left out), or the base list_packages answered for one that exists, whose requirements and comment the call replaces, an argument left out keeping the package''s own: a package changed since is refused as stale, and one another writer changed last is replaced only when the user approves it. Under a project a kernel package is never redefined. Answers the package''s new base.'.
+			{ writingWorkspace. #('name' #string 'The package name.'). #('base' #string 'The string "absent" for a new package, or the base list_packages answered.'). #('requires' #strings 'Optional: the packages it requires; left out, a redefinition keeps them.'). #('comment' #string 'Optional: the package comment; left out, a redefinition keeps it, null removes it.') }. #('workspace' 'name' 'base') }.
 		{ 'remove_package'. 'Remove a package'. #session. #(#destructive). #all. #removePackage:.
 			'Remove a package without classes; the reply names its directory to delete by hand. base is the base list_packages answered.'.
 			{ writingWorkspace. #('name' #string 'The package name.'). #('base' #string 'The base list_packages answered.') }. #('workspace' 'name' 'base') }.
@@ -138,7 +138,7 @@ McpTools class >> rows [
 			#(#('compacting' #boolean 'Optional: true for a compacting collection.')). #() }.
 		{ 'checkpoint'. 'Checkpoint'. #endpoint. #(#idempotent). #read. #checkpoint:.
 			'Mark the end of a piece of work: the image closes its unit at the next moment no call is in flight, with a snapshot of the project''s files that recovery and rewind_image go back to. Call it when a task is done. With backgroundTasks (a count, the list or its JSON text) work still running in the background holds the close until a later checkpoint without it. Answers no content.'.
-			#(#('backgroundTasks' #tasks 'Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.') #('intent' #('checkpoint' 'stop' 'prompt') 'Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin''s hooks).') #('label' #string 'Optional: a label for the eye; its first line is kept, cut at 80 characters.') #('accept' #boolean 'Optional: true asks the user, in a dialog the image shows, whether the unit may close with the project''s files as they are while they differ from the image; only the user''s answer accepts them, never this argument.')). #() }.
+			#(#('backgroundTasks' #tasks 'Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.') #('intent' #('checkpoint' 'stop' 'prompt') 'Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin''s hooks).') #('label' #string 'Optional: a label for the eye, kept with the unit this checkpoint closes (one closes even when nothing changed since the last); its first line is kept, cut at 80 characters.') #('accept' #boolean 'Optional: true asks the user, in a dialog the image shows, whether the unit may close with the project''s files as they are while they differ from the image; only the user''s answer accepts them, never this argument.')). #() }.
 		{ 'replay_entry'. 'Replay an offered entry'. #endpoint. #(#destructive). #all. #replayEntry:.
 			'Apply one entry a recovery offered (image_info lists them under recovery, by seq): a code change through the package manager, written to the files, only if its target is as the entry found it — else refused, naming then and now; a method an evaluation installed, installed again, unwritten; an evaluation is answered with its source and never run again by itself: evaluate it again if it is needed.'.
 			{ #('seq' #integer 'The entry''s seq, as the recovery lists it.'). optionalWorkspace }. #('seq') }.
@@ -265,6 +265,7 @@ McpTools class >> problemOf: someArguments for: aRow [
 	(aRow at: 9) do: [ :name |
 		(someArguments includesKey: name) ifFalse: [
 			name = 'workspace' ifTrue: [ ^ (aRow at: 1), ' runs in a workspace: open a workspace (open_workspace) and pass its handle as workspace' ].
+			name = 'base' ifTrue: [ ^ (aRow at: 1), ' needs the argument base: ', (self baseHintOf: aRow) ].
 			^ (aRow at: 1), ' needs the argument ', name ] ].
 	someArguments keysAndValuesDo: [ :key :value | | property |
 		property := properties detect: [ :each | (each at: 1) = key ] ifNone: [ nil ].
@@ -272,6 +273,17 @@ McpTools class >> problemOf: someArguments for: aRow [
 		(value == nil or: [ self value: value fits: (property at: 2) ]) ifFalse: [
 			^ 'the argument ', key, ' of ', (aRow at: 1), ' must be ', (self wordOf: (property at: 2)) ] ].
 	^ nil
+]
+
+{ #category : #checking }
+McpTools class >> baseHintOf: aRow [
+	"What a write's base is, for the refusal of a call that left it out (slice WS-MC5; 0.7.0's walkthrough, where a session without the plugin's skills read 'absent for a new method' as leave it out): the token the tool's reader answered, or, for a tool that makes its target, the string ""absent""."
+	| reader makes |
+	reader := (#('save_method' 'remove_method') includes: (aRow at: 1))
+		ifTrue: [ 'method_source' ]
+		ifFalse: [ (#('define_class' 'remove_class') includes: (aRow at: 1)) ifTrue: [ 'describe_class' ] ifFalse: [ 'list_packages' ] ].
+	makes := #('save_method' 'define_class' 'define_package') includes: (aRow at: 1).
+	^ 'the base ', reader, ' answered', (makes ifTrue: [ ', or the string "absent" (base: "absent") for a target that does not exist yet' ] ifFalse: [ '' ])
 ]
 
 { #category : #checking }

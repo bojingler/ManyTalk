@@ -3798,3 +3798,26 @@ McpEndpointTest >> testTheBrowserToolsKeepTheirTokenAndGiveWayToAFreePortWhenThe
 	self assert: ('http://127.0.0.1:', port printString, '/?token=', token) equals: again url ]
 		ensure: [ again shutDown ] ] value
 ]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testAWriteWithoutItsBaseIsToldTheStringAbsent [
+	"Slice WS-MC5 (0.7.0's walkthrough, D160): without the plugin's skills a session read save_method's 'absent for a new method' as leave base out and met badRequest. The texts of the writes that make their target — save_method, define_class, define_package — name the string ""absent"", in quotes; a write that leaves base out is refused before any effect, naming the reader whose base it takes and, where the target may be new, the string ""absent""; remove_method's refusal names its reader alone. Nothing is saved."
+	| tools handle var refused |
+	tools := ((self respond: 'tools/list' params: Dictionary new) at: 'result') at: 'tools'.
+	#('save_method' 'define_class' 'define_package') do: [ :name | | tool |
+		tool := tools detect: [ :each | (each at: 'name') = name ].
+		self assert: ((tool at: 'description') includesSubstring: 'the string "absent"').
+		self assert: (((((tool at: 'inputSchema') at: 'properties') at: 'base') at: 'description') includesSubstring: '"absent"') ].
+	handle := self open: 'base'.
+	[ refused := self call: 'save_method' arguments: ((self saveArguments: 'mcpNoBase ^ 1' in: handle base: nil) removeKey: 'base'; yourself).
+	self assert: true equals: (refused at: 'isError').
+	self assert: 'badRequest' equals: (self tagOf: refused).
+	self assert: ((self text: refused) includesSubstring: 'save_method needs the argument base: the base method_source answered, or the string "absent"').
+	self deny: (McpEndpointFixture includesSelector: #mcpNoBase).
+	refused := self call: 'define_package' arguments: (Dictionary new at: 'workspace' put: handle; at: 'name' put: 'Mcp-NoBase'; yourself).
+	self assert: ((self text: refused) includesSubstring: 'the base list_packages answered, or the string "absent"').
+	refused := self call: 'remove_method' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'mcpNoBase'; yourself).
+	self assert: ((self text: refused) includesSubstring: 'remove_method needs the argument base: the base method_source answered').
+	self deny: ((self text: refused) includesSubstring: 'absent') ]
+		ensure: [ self removeFixtureSelector: #mcpNoBase ]
+]

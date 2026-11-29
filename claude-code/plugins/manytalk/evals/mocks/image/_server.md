@@ -20,7 +20,10 @@ the tool's reply text. A tool error is a text that begins with its tag (`evaluat
   `remove_class`, `define_package`, `remove_package`), `evaluate` and `run_tests` need
   `workspace`; a code tool without it answers `badRequest: <tool> runs in a workspace: open a
   workspace (open_workspace) and pass its handle as workspace`. Every write needs `base`: without
-  it `badRequest: <tool> needs the argument base`.
+  it `badRequest: <tool> needs the argument base: the base <reader> answered`, the reader
+  `method_source`, `describe_class` or `list_packages`, and for `save_method`, `define_class` and
+  `define_package` `, or the string "absent" (base: "absent") for a target that does not exist
+  yet` after it.
 - Bases: every method starts at epoch 0; each change through a code tool advances the image's
   epoch by one (the first change answers epoch 1). `method_source` answers a method's base,
   `m<epoch it was read at>.<a number of the source>` (`m0.2282386112`); `describe_class` a class's,
