@@ -4101,6 +4101,31 @@ and its tests, 8 and 9; the stage soaks were not run again there. The archives o
 `manytalk-0.6.0-windows-x86_64.zip` (13 828 964 bytes, SHA-256 `6d7bc629…f42f18`). No log held a
 session token. The details are in ADR-033's "Implementation notes of slice WS-FCH".
 
+**At 0.7.0's cut** (slice WS-MCH, 2026-11-28 and 29; the release tree ws-p13 7bf580be, the candidate
+88b60ca9 with 0.7.0's §34.4 baseline and its records, documents only).
+`scripts/release-gate.sh --seeds 1000 --with-benches` passed every step on the release machine in
+2 h 38 min: the stage-6 gate (runs 6 557 s; the soak's 1 055 tests over 1000 parallel seeds on 15
+workers; all 290 rows of stages 1 to 6), the stage-7 gate (6 553 s; the differential check of 3 792
+test outcomes, 65 traces and 400 workload runs, none disagreeing with the oracle; all 292 rows) and
+the stage-8 gate (6 587 s; 3 784 test outcomes, the trace check over 381 690 events; all 300 rows),
+side by side; all 47 parts of step 1d; the fixpoint (9 208 methods, 10 517 blocks, 0 differences),
+the statement in its six legs and the matrix, the 16 browser legs, the baseline of slice WS-P13 with
+its three checks rerun (10.70×, 9.10× and 5.95×), the quickstart on a fresh clone (256 s),
+`scripts/check.sh` (2 203 s), the version and the archive (13 491 255 bytes). On the administrator's
+Windows machine, at 63 workers and 47 test threads, its times data, the same command without
+`--with-benches` ran three times, each in a fresh work directory: on 5cdf4452 it failed beside step
+5's "re-measure" in step 1c, Example 20's suffix recovery failing under `--level0=broad` (E-33.6-20;
+its harness's recompile filled the predictor's sets at some layouts, slice WS-K50, which also runs
+it in `scripts/check.sh` under the flag); on e2f8c3a1 in one run of step 1d,
+`McpEndpointTest>>testABrowserTabsCancelReachesTheWorkspacesSession` (a race in the test, not seen
+when the step ran again; slice WS-K51); on 88b60ca9 every step passed but step 5, the baseline not
+yet measured (3 h 26 min: the stage gates' soaks over 1000 seeds at 63 workers, all 300 rows of
+stages 1 to 8, all 47 parts of 1d at 1, 4, 8, 63 and 127 copy threads). The archives of 7bf580be,
+whose documents alone differ from 88b60ca9: `manytalk-0.7.0-macos-arm64.tar.gz` (SHA-256
+`87525553…3cacc51`) and `manytalk-0.7.0-windows-x86_64.zip` (14 120 183 bytes, SHA-256
+`01794ea5…62601e3`, built by `scripts/package.sh` there). No log held a session token. The details
+are in ADR-035's "Implementation notes of slice WS-MCH".
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).

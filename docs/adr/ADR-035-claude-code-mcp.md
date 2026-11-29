@@ -9058,3 +9058,143 @@ send, 140 ms and 1.2 s at their 20 ms a second, a wider margin than a poll: left
 Checks (the Mac, 2026-11-28, 11:47 to 12:08): `Mcp-Server` under both executors; the three tests
 over the seeds above; `cargo test -p mt-boot --test temporaries`; `manytalk lint corpus`;
 `tools/docs_check.py`.
+
+## Implementation notes of slice WS-MCH (ADR-035 I; D136, D153, D155 to D158; 2026-11-28 and 29)
+
+MCP's own release, ManyTalk 0.7.0, a minor version (I: "The release is a minor version of its
+own"; the administrator's decision D136, question 4, and D148's next release), with the method
+cache of two ways the administrator put into it (D153, D159) and the third-party notice (D154). Its
+gates as D155 to D158 say: one consolidated Claude Code session of the administrator's before the
+acceptance (D155), the §34.4 baseline on a quiet night (D156, slice WS-P13), this record and
+ADR-033 marked Accepted as built at the acceptance (D157), the Windows machine quiet and the
+project's (D158).
+
+**The cut** (branch `ws-mch` from main b0c525d9, the code final for 0.7.0; 2026-11-28 02:05 to
+02:25; pushed with the review's 5cdf4452 as main 5cdf4452 once `scripts/check.sh` passed on it,
+02:33 to 03:09):
+
+- *The version 0.7.0* wherever 0.6.0's cut set it (1a5f7ef6): the workspace version and the lock
+  file's 18 members; `StagedConformance`'s record and its tests, the statement of ManyTalk 0.7
+  (`docs/conformance.md`, `tools/spec_matrix.py`'s heading, the README's and getting-started's
+  anchors); the tests that pin the version line and the archive names; the release gate's step 8,
+  its messages citing I, and its test; `docs/cli.md`'s help line; the plugin's manifests and the
+  evals' mocks. Step 8's rows in `docs/development.md` and `docs/conformance.md` followed
+  (8abf2ce7). The image format, the bytecode and the runtime layout stay 0.6.0's (1, 2 and 10).
+- *`CHANGELOG.md`'s `[0.7.0]`* (ffc3cdf3), in `[0.6.0]`'s structure under an empty `[Unreleased]`,
+  its date the placeholder until the tag: the MCP commands no longer a preview and what is new
+  since 0.6.0 (the take-over, Edit package… and `package.st` from disk, the `returned` and
+  `unread` marks, `approvalTimedOut`, the journal's ACL wherever the project lies, the NTFS tick,
+  the retired versions apart, the package records from the manager alone), the method cache with
+  its prices on both machines, the notice, the fixes; `[0.6.0]`'s known limits re-read against the
+  code — the take-over, the package record from disk, the journal's ACL, the NTFS tick and the
+  `Plain` loop's cost dropped as closed, the rest kept —, and the new ones the slices state
+  (D159's cost at `off` on x86-64, WS-SC1's open items, WS-W2's ACL gaps, the code page, the
+  stamp's residue, WS-K45's packages added or removed on disk, WS-MV10's set-aside session).
+- *The documents* (5147ff32): README (the Claude Code row released in 0.7.0, the paragraph under
+  the table, What is different, the quickstart, the archives), SECURITY (0.7.x alone, D45),
+  CONTRIBUTING (the ninth release; ADR-033 and ADR-035 at 0.7.0's acceptance, D157), the roadmap
+  (0.7.0 current, the ADR-035 row released, two smaller items, two Done rows), the guide,
+  getting-started and architecture without "preview", and ADR-033 H.7's note.
+
+**The release gate on 5cdf4452 on the administrator's Windows machine**
+(`scripts/release-gate.sh --seeds 1000` without `--with-benches`, step 5 being data there; a fresh
+work directory, the candidate from a full bundle sent by scp, never the share's mount, the gate
+started detached through WMI under a limit of six hours and waited on by its pid; 2026-11-28
+03:11:29 to 06:39:17, 3 h 28 min, exit 1, at 63 workers and 47 test threads, rustc 1.99.1
+(58cf8f9c3 2026-10-13); the machine quiet and ours (D158), but the gate's phases ran side by
+side, so its times are data, not measurements):
+
+- *Passed*: every step but two — step 0, the stage-6 and stage-7 gates, all 47 of step 1d's parts,
+  2, 3, 4, 6, 7, 8 and 9.
+- *Failed*: step 1c, every run of Example 20 under `--level0=broad` but the parallel executor's GC
+  stress:
+  `Example20Level0SuffixRecovery>>testTheSuffixIsRecoveredAfterThePublishedBalance`, "schedule
+  #depositAfterPublishedBalance incomplete: #(#level0Recovered)" (the reference run at seed 1,
+  the interleavings, GC stress, one worker, the soak at seed 30, the trace), so E-33.6-20 failing,
+  299 of 300 rows, five disagreements. It failed on the release machine too; bisected there, one
+  test over 30 seeds: passing at 95ff2b6a (WS-W2's passing gate), 24f95e8b (WS-SC1 alone),
+  1bf6c263 and ac206ebe, failing from 63169227 (WS-K46's merge) on, e6c37ffa, b0c525d9 and the
+  candidate among them. The cause (slice WS-K50), the test's harness, not the product: its
+  recompile of the two computations ran the in-image compiler under the flag right before the
+  program, whose predictor records filled `interestOn:`'s set of two ways at some layouts of the
+  image — WS-K46's counting fixtures moved it into one —, so that it ran inline and nothing was
+  recovered; the harness now resets the predictor, `check.sh` runs Example 20 under the flag, and
+  the predictor's sets are a known limit. And step 5, `baseline_check`'s "re-measure"
+  (no 0.7.0 baseline yet; known).
+- *Its archive*: `manytalk-0.7.0-windows-x86_64.zip`, 14 116 498 bytes, SHA-256
+  `f379fe90ef5dd3b9dbc64e9812f94f2541bf79d466520d05b42abeb6f3595572`, superseded.
+
+**The gate again on e2f8c3a1** (5cdf4452 with WS-K50; 07:56:01 to 11:22:32, exit 1). The whole
+gate, not steps 1c, 7 and 9 alone: the corpus change rebuilds the image every step reads — the
+failure it fixed followed the image's layout —, and step 1c's judge reads steps 1 and 1b's
+results, which a fresh work directory lacks, so that the whole gate cost about the wall time of
+those three. Step 1c passed in every mode. Step 1d's `gc-verify-compact` (the verifying binary,
+`MANYTALK_GC_STRESS=10000`, 63 workers, `--gc-compact always`, the region formed) failed once:
+`McpEndpointTest>>testABrowserTabsCancelReachesTheWorkspacesSession`, "schedule #mcpTabCancelHeld
+incomplete", the verifiers finding nothing; run again at once the step passed whole, and the test
+alone passed 20 seeds under the verifier and 100 on the release binary. The cause (slice WS-K51): a
+race in the test, whose cancel could arrive before the evaluation was held at its checkpoint; three
+MCP cancel tests now wait for the hold. Step 5 as before. Its archive: 14 117 420 bytes, SHA-256
+`5c0ae6e6625e816d848b53020992b073fed7b88fbf9c3586ce371a717410d2fb`, superseded.
+
+**The gate on 88b60ca9** (e2f8c3a1 with WS-K51; the whole gate again, for the same reasons;
+12:47:12 to 16:12:49, 3 h 26 min, exit 1):
+
+- *Passed*: step 0 (five builds, 43 s each side by side; the image); the stage-6 gate (runs 8 943
+  s; the soak's 1 055 tests over 1000 parallel seeds at 63 workers, 925 passed and 130 skipped; all
+  240 rows of stages 1 to 5 and all 290 of stages 1 to 6), the stage-7 gate (9 104 s; the
+  differential check of 3 792 test outcomes, 65 traces and 400 workload runs, none disagreeing with
+  the oracle; all 292 rows of stages 1 to 7) and the stage-8 gate (9 569 s; 3 784 test outcomes,
+  the trace check over 381 690 events; all 300 rows of stages 1 to 8), side by side; all 47 of step
+  1d's parts at 1, 4, 8, 63 and 127 copy threads (the heap's tests 276 passed; the
+  oversubscription soak 1 756 s); the fixpoint (9 208 methods, 10 517 blocks, 0 differences); the
+  statement in six legs and the matrix; the browser checks, 16 of 16 legs; the quickstart on a
+  fresh clone (309 s; the test lines 128.6 and 133.6 s of 300 for 2 133 tests); `scripts/check.sh`
+  (2 156 s); the version; the archive.
+- *Failed*: step 5 alone, "re-measure", and so again when run once more on the same tree.
+- *Its archive*: 14 119 920 bytes, SHA-256
+  `ab9cd33f9096d21dec1687cc05021fa52c70ec23fa4ab316055b9cc55355dd0d`, superseded by the release
+  tree's below.
+
+**The release tree, ws-p13 7bf580be**: 88b60ca9 with WS-P13's §34.4 baseline (020e3707, a quiet
+night, D156), WS-P13b's records of the moved rows (c8077624) and a CHANGELOG line for two of them
+(7bf580be) — documents alone, so the Windows gate's other steps hold for it. *The Windows archive
+of 7bf580be*, `scripts/package.sh` alone in a fresh work directory (2026-11-29 00:38 to 00:39): the
+release build, a fresh image, the archive and its smoke test (`--version`, `run --eval '3 + 4'`
+beside the executable and from an unrelated directory, `verify`) passed;
+`manytalk-0.7.0-windows-x86_64.zip`, 14 120 183 bytes, SHA-256
+`01794ea5dd44672959ab028b97304602fe072b5aa323bea0594e0c21162601e3` (local, not published).
+
+**The release gate on ws-p13 7bf580be on the release machine** (`scripts/release-gate.sh --seeds
+1000 --with-benches` in WS-P13's worktree, the tree clean before and after; started detached under
+a limit of five hours, `tmp/locks/QUIET-WANTED` held for its whole run and step 5's rerun under the
+measuring lock `tmp/locks/MEASURING`, no other slice on the machine; 2026-11-29 00:37:35 to
+03:16:01, 2 h 38 min, exit 0, at 15 workers and cargo's default test threads, rustc 1.99.1
+(58cf8f9c3 2026-10-13)): **every step passed.**
+
+- Step 0 (five builds, 31 s each side by side; the image); the stage-6 gate (runs 6 557 s; the
+  soak's 1 055 tests over 1000 parallel seeds on 15 workers, 925 passed and 130 skipped; all 240
+  rows of stages 1 to 5 and all 290 of stages 1 to 6), the stage-7 gate (6 553 s; the differential
+  check of 3 792 test outcomes, 65 traces and 400 workload runs, none disagreeing with the oracle;
+  the soak under `--level0`, 973 passed and 82 skipped; all 292 rows) and the stage-8 gate (6 587 s;
+  3 784 test outcomes, the trace check over 381 690 events; the soak under `--level0=broad`, 1 008
+  passed and 47 skipped; all 300 rows), side by side.
+- All 47 of step 1d's parts at 1, 4, 8 and 15 copy threads: the heap's tests (259 passed), the
+  suite under both executors at each count, GC stress copying and compacting, every comparison
+  with the oracle (the fixpoint's 4 080 collections equal at every count), every determinism leg,
+  the verifying binary's four runs and the oversubscription soak (303 s).
+- The fixpoint (9 208 methods, 10 517 blocks, 0 differences); the statement in six legs and the
+  matrix; the browser checks, 16 of 16 legs; the quickstart on a fresh clone (256 s; the test
+  lines 110.7 and 117.3 s of 300 for 2 133 tests); `scripts/check.sh` (2 203 s); the version.
+- Step 5: the baseline of WS-P13 present and measured on an ancestor with nothing measured
+  changed since, its recorded checks 10.19×, 9.00× and 5.83×, and the rerun of the regression rows
+  on a quiet machine (CPU usage 2.2 %, under the measuring lock) 10.70×, 9.10× and 5.95×, every
+  check holding (236 s).
+- Step 9, the archive and its smoke test (`--version`, `run --eval '3 + 4'` beside the executable
+  and from an unrelated directory, `verify`): `manytalk-0.7.0-macos-arm64.tar.gz` of 7bf580be,
+  13 491 255 bytes, SHA-256 `8752555337907a7dad54007a62393a20aa311fd2c5ecdaeaf763ea4f33cacc51`
+  (local, not published), with the Windows archive of 7bf580be above.
+
+No log that left a machine held a session token. Nothing is left on the Windows machine: each
+work directory removed after its run, no process of ours running. D157 marks this record and
+ADR-033 Accepted as built at the acceptance; the integrator applies it with the release commit.
