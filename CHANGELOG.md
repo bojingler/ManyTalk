@@ -7,6 +7,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **`THIRD-PARTY-NOTICES.txt` in the repository, beside `LICENSE`** (the administrator's decision
+  D161; ADR-021 G.1 as amended; slice WS-K52): the third-party notice for both release targets,
+  macOS arm64 and Windows x86_64, in one file — the texts the targets share once, each crate naming
+  the targets that link it —, written by `tools/third_party_notices.py combined` and regenerated
+  by its `refresh`; `scripts/check.sh` fails while the tracked file is not what the generator
+  writes for the toolchain, the list and the records, and warns, naming the refresh, while the
+  toolchain is not the list's (D154). The README's Documentation section names it. Each archive
+  still carries its own target's notice beside its `LICENSE`, written at packaging.
+
 ## [0.7.0] - 2026-11-29
 
 ManyTalk 0.7, MCP's own release (ADR-035; the administrator's decisions D136, question 4, and D148):

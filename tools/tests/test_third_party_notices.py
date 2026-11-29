@@ -11,7 +11,10 @@ a crate of ``cargo tree`` that is no path crate of the workspace; a toolchain of
 refused with one message, ``check --warn``'s one warning line, ``refresh`` from a
 ``library/Cargo.lock``; and, after the review, a holder's line where the MIT text names none and the
 notice's own lines within 78 columns. Last, the committed list itself, and against the installed
-toolchain when it is the list's, and the gates that run it."""
+toolchain when it is the list's, and the gates that run it. Since slice WS-K52 (D161) the
+repository's notice, ``combined``: every target in one notice, the shared texts once, and
+``combined --check``, which fails on a tracked file the generator would not write and warns for a
+toolchain the list is not for."""
 
 from __future__ import annotations
 
@@ -505,6 +508,80 @@ class NoticeTests(unittest.TestCase):
         self.assertIn("WARNING: scripts/package.sh will refuse to package: x86_64-unknown-linux-gnu: the list has "
                       "no target x86_64-unknown-linux-gnu", stdout)
 
+    def combined(self, *extra: str) -> tuple[int, str, str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            status = tpn.main(["combined", "--sysroot", str(self.toolchain.root), "--list", str(self.list),
+                               "--workspace", str(self.workspace), *extra])
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_the_repositorys_notice_covers_every_target_with_the_shared_texts_once(self):
+        # D161 (slice WS-K52): THIRD-PARTY-NOTICES.txt beside LICENSE in the repository.
+        status, stdout, stderr = self.combined()
+        self.assertEqual(status, 0, stderr)
+        tracked = self.workspace / tpn.NOTICE_NAME
+        notice = tracked.read_text(encoding="utf-8")
+        self.assertIn(f"wrote {tpn.NOTICE_NAME} for aarch64-apple-darwin, x86_64-pc-windows-msvc", stdout)
+        self.assertTrue(notice.startswith("Third-party notices for ManyTalk, macOS arm64 and Windows x86_64\n"))
+        self.assertNotIn("0.7.0", notice, "no release's version: the tracked file follows the toolchain alone")
+        self.assertIn("What each target links:", notice)
+        self.assertIn("  macOS arm64 (aarch64-apple-darwin): sections 1, 2, 3, 4; the crates", notice)
+        self.assertIn("  Windows x86_64 (x86_64-pc-windows-msvc): sections 1, 2, 3, 4, 5; the crates\n"
+                      "      cfg-if 1.0.4, hashbrown 0.17.1.", notice)
+        self.assertIn("Crates (macOS arm64): compiler_builtins, core, std", notice)
+        self.assertIn("Crates (Windows x86_64): compiler_builtins, core, std", notice)
+        self.assertIn("2.4 hashbrown 0.17.1\n  https://crates.io/crates/hashbrown/0.17.1\n"
+                      "  Linked on: macOS arm64 and Windows x86_64\n", notice)
+        self.assertIn("2.1 addr2line 0.27.1\n  https://crates.io/crates/addr2line/0.27.1\n"
+                      "  Linked on: macOS arm64\n", notice)
+        for shared in ("Permission is hereby granted for hashbrown", "Copyright (c) 2009-2016 by the contributors",
+                       "UNICODE LICENSE V3", "---- LLVM Exceptions", "links Microsoft's C runtime statically"):
+            self.assertEqual(notice.count(shared), 1, shared)
+        self.assertIn("5. The Microsoft C runtime", notice)
+        self.assertIn("Linked on: Windows x86_64\n\nThe Windows executable links", notice)
+        self.assertEqual([line for line in notice.splitlines() if len(line) > 78], [])
+        for path in (str(self.tmp), "/Users/", "C:\\"):
+            self.assertNotIn(path, notice)
+        # The same bytes again; an archive's notice is the one-target form, unchanged by it.
+        first = tracked.read_bytes()
+        self.assertEqual(self.combined()[0], 0)
+        self.assertEqual(tracked.read_bytes(), first)
+        self.assertEqual(self.write()[0], 0)
+        archive = self.out.read_text(encoding="utf-8")
+        self.assertNotIn("Linked on", archive)
+        self.assertNotIn("What each target links", archive)
+
+    def test_combined_check_fails_on_a_stale_tracked_file_and_warns_for_another_toolchain(self):
+        tracked = self.workspace / tpn.NOTICE_NAME
+        status, _, stderr = self.combined("--check")
+        self.assertEqual(status, 1)
+        self.assertIn(f"{tpn.NOTICE_NAME} is not what the generator writes (it is missing): regenerate it with "
+                      "python3 tools/third_party_notices.py combined and commit it", stderr)
+        self.assertEqual(self.combined()[0], 0)
+        status, stdout, _ = self.combined("--check")
+        self.assertEqual(status, 0)
+        self.assertIn(f"{tpn.NOTICE_NAME} is what the generator writes for rustc 1.99.1", stdout)
+        tracked.write_text(tracked.read_text(encoding="utf-8").replace("2.4 hashbrown", "2.4 hashbrowm"),
+                           encoding="utf-8")
+        status, _, stderr = self.combined("--check")
+        self.assertEqual(status, 1)
+        self.assertRegex(stderr, r"is not what the generator writes \(line \d+ differs\)")
+        # D154's rule: a toolchain the list is not for warns and names the refresh, never fails.
+        self.toolchain.rlib("aarch64-apple-darwin", "std", f"/rustc/{OTHER_COMMIT}/library/std/src/rt.rs")
+        status, stdout, stderr = self.combined("--check")
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertIn(f"third_party_notices: WARNING: {tpn.NOTICE_NAME} is not checked: the toolchain's "
+                      "aarch64-apple-darwin standard library is of rustc commit 012345678", stdout)
+        self.assertIn("refresh --cargo-lock", stdout)
+        self.assertEqual(self.combined()[0], 1, "nor written for it")
+        for triple in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+            for rlib in (self.toolchain.root / "lib" / "rustlib" / triple / "lib").iterdir():
+                rlib.unlink()
+            (self.toolchain.root / "lib" / "rustlib" / triple / "lib").rmdir()
+        status, stdout, _ = self.combined("--check")
+        self.assertEqual(status, 0)
+        self.assertIn("WARNING: THIRD-PARTY-NOTICES.txt is not checked: no target of the list is installed", stdout)
+
     def test_the_command_line(self):
         command = [sys.executable, "-B", str(TOOLS / "third_party_notices.py"), "write", "--binary", str(self.binary),
                    "--out", str(self.out), "--target", "aarch64-apple-darwin", "--sysroot", str(self.toolchain.root),
@@ -583,14 +660,36 @@ class RefreshTests(unittest.TestCase):
         self.list = self.tmp / "list.toml"
         self.list.write_text(LIST, encoding="utf-8")
         self.lock = self.tmp / "Cargo.lock"
+        self.toolchain = Toolchain(self.tmp / "sysroot")
+        self.notice = self.tmp / tpn.NOTICE_NAME  # the workspace's, never the repository's
 
-    def refresh(self, lock: str) -> tuple[int, str, str]:
+    def refresh(self, lock: str, rustc_version: str = "rustc 1.100.0 (abcdef012 2026-11-26)",
+                commit: str = OTHER_COMMIT) -> tuple[int, str, str]:
         self.lock.write_text(lock, encoding="utf-8")
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             status = tpn.main(["refresh", "--list", str(self.list), "--cargo-lock", str(self.lock),
-                               "--rustc-version", "rustc 1.100.0 (abcdef012 2026-11-26)", "--commit", OTHER_COMMIT])
+                               "--rustc-version", rustc_version, "--commit", commit,
+                               "--workspace", str(self.tmp), "--sysroot", str(self.toolchain.root)])
         return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_the_refresh_regenerates_the_repositorys_notice(self):
+        # D161: the tracked file follows the list; for a toolchain the list is not for yet, a note.
+        lock = (LOCK.replace('version = "0.28.0"', 'version = "0.27.1"').replace('"2.0.2"', '"2.0.1"')
+                .replace('hashbrown 0.18.0', 'hashbrown 0.17.1').replace('version = "0.18.0"', 'version = "0.17.1"')
+                .replace('version = "0.40.0"', 'version = "0.39.1"')
+                .replace('"core", "dlmalloc"]', '"core", "dlmalloc", "object"]'))
+        status, stdout, stderr = self.refresh(lock, "rustc 1.99.1 (58cf8f9c3 2026-10-13)", COMMIT)
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("every crate's version as it was", stdout)
+        self.assertIn(f"regenerated {tpn.NOTICE_NAME}", stdout)
+        self.assertTrue(self.notice.read_text(encoding="utf-8").startswith(
+            "Third-party notices for ManyTalk, macOS arm64 and Windows x86_64\n"))
+        self.notice.unlink()
+        status, stdout, _ = self.refresh(lock)
+        self.assertEqual(status, 0)
+        self.assertIn(f"note: {tpn.NOTICE_NAME} is not regenerated yet: the toolchain's", stdout)
+        self.assertFalse(self.notice.exists())
 
     def test_the_versions_come_from_stds_graph_in_the_lockfile(self):
         lock = LOCK.replace('dependencies = ["addr2line", "cfg-if", "hashbrown 0.18.0", "core", "dlmalloc"]',
@@ -689,6 +788,9 @@ class CommittedListTests(unittest.TestCase):
         # before its builds, so a toolchain update shows within minutes, not at step 9.
         check_sh = (REPO / "scripts" / "check.sh").read_text(encoding="utf-8")
         self.assertIn("python3 -B tools/third_party_notices.py check --warn\n", check_sh)
+        # D161 (slice WS-K52): the tracked notice checked against the generator in lane P.
+        lane_p = check_sh[check_sh.index("lane_p() {"):]
+        self.assertIn("python3 -B tools/third_party_notices.py combined --check\n", lane_p[:lane_p.index("\n}\n")])
         gate = (REPO / "scripts" / "release-gate.sh").read_text(encoding="utf-8")
         body = gate[gate.index("set -uo pipefail"):]
         self.assertLess(body.index("run_step 0 notices 120 python3 -B tools/third_party_notices.py check"),

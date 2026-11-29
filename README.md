@@ -248,11 +248,15 @@ not trust.
   record, what they must honour and in which order they come
 - [Glossary](docs/glossary.md) — the specification's vocabulary and ManyTalk's
 - [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), [Changelog](CHANGELOG.md)
+- [Third-party notices](THIRD-PARTY-NOTICES.txt) — the licences and copyright notices of the Rust
+  standard library, the crates built into it and core's Unicode data, which the `manytalk`
+  executable contains, for macOS arm64 and Windows x86_64 (beside [LICENSE](LICENSE); D161)
 
 ## License
 
-MIT; see [LICENSE](LICENSE). From 0.7.0 on, both release archives also carry
-`THIRD-PARTY-NOTICES.txt` beside `LICENSE`: the licences and copyright notices of the Rust standard
-library, the crates built into it and core's Unicode data, which the `manytalk` executable contains
-(the administrator's decision D154). ManyTalk itself links no crates.io crate; the third-party
+MIT; see [LICENSE](LICENSE). Beside it, [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) holds
+the licences and copyright notices of the Rust standard library, the crates built into it and
+core's Unicode data, which the `manytalk` executable contains, for both release targets (the
+administrator's decision D161); from 0.7.0 on, each release archive carries the same file beside
+its `LICENSE` for its own target (D154). ManyTalk itself links no crates.io crate; the third-party
 crates in `Cargo.lock` serve the conformance tests and benches alone and are never shipped.

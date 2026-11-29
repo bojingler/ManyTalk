@@ -19,6 +19,10 @@
 #      its target's list (its version from the lockfile), a crate both records lack into the
 #      supplement (its MIT text verbatim from its crates.io package, whose SHA-256 the lockfile
 #      pins), and a supplement entry the records now hold comes out.
+#   4. The repository's THIRD-PARTY-NOTICES.txt beside LICENSE (D161): `refresh` regenerates it
+#      when the list is complete, else `python3 tools/third_party_notices.py combined` does once
+#      it is; commit it with the list. scripts/check.sh fails while it is not what the generator
+#      writes (`combined --check`), and warns while the toolchain is not the list's.
 
 # The sysroot's crates that an executable does not link: the test harness (test, getopts and its
 # rustc_std_workspace_std), proc-macro support (proc_macro, rustc_literal_escaper), the profiler's

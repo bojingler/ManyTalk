@@ -109,6 +109,9 @@ NOTICES = textwrap.dedent('''
 ''').lstrip("\n")
 
 
+TRACKED_NOTICE = "Third-party notices for ManyTalk, macOS arm64 and Windows x86_64 (the repository's)\n"
+
+
 def architecture() -> str:
     """The archive name's architecture as the script reads it from ``uname -m``."""
     machine = subprocess.run([BASH, "-c", "uname -m"], capture_output=True, text=True).stdout.strip()
@@ -153,6 +156,9 @@ class StubRepository:
         self.write("CHANGELOG.md", "# Changelog\n")
         self.write("SECURITY.md", "# Security\n")
         self.write("LICENSE", "MIT\n")
+        # D161 (slice WS-K52): the repository tracks its own notice, every target's, beside LICENSE;
+        # the archive carries the target's, written at packaging, under the same name.
+        self.write("THIRD-PARTY-NOTICES.txt", TRACKED_NOTICE)
         # Slice WS-CC1: the Claude Code plugin's marketplace travels (ADR-035 H.1).
         self.write("claude-code/.claude-plugin/marketplace.json", '{"name": "manytalk"}\n')
         self.write("claude-code/plugins/manytalk/skills/workflow/SKILL.md",
@@ -237,6 +243,9 @@ class PackageScriptTests(unittest.TestCase):
                          "only the archive and its digest remain")
         with tarfile.open(archive) as tar:
             members = tar.getmembers()
+            notice = tar.extractfile(f"{name}/THIRD-PARTY-NOTICES.txt").read().decode("utf-8")
+        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.7.0, stub (stub)"),
+                        "the target's notice, not the repository's (D161)")
         names = [m.name for m in members]
         self.assertIn(name, names, "one top-level directory of the archive's name")
         self.assertTrue(all(n == name or n.startswith(name + "/") for n in names), names)
@@ -291,6 +300,9 @@ class PackageScriptTests(unittest.TestCase):
                          f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {name}.zip\n".encode())
         with zipfile.ZipFile(archive) as zipped:
             infos = zipped.infolist()
+            notice = zipped.read(f"{name}/THIRD-PARTY-NOTICES.txt").decode("utf-8")
+        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.7.0, stub (stub)"),
+                        "the target's notice, not the repository's (D161)")
         names = [info.filename for info in infos]
         self.assertEqual(names, sorted(names))
         self.assertEqual(names[0], f"{name}/")

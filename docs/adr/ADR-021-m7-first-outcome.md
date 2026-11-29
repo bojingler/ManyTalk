@@ -1370,7 +1370,8 @@ since slice WS-CC1, `claude-code/`, the Claude Code plugin's marketplace, its tr
 read in place from the unpacked release (ADR-035 H.1, H.3; ADR-035's amendments of earlier records);
 from 0.7.0 on, `THIRD-PARTY-NOTICES.txt` beside `LICENSE`, the notice for what the binary links,
 generated for it when it is packaged (the administrator's decision D154; the amendment of
-2026-11-27 below). `web/` is embedded in the image (`corpus/Web-Assets`) and travels in `corpus/`;
+2026-11-27 below), while the repository tracks the same file beside its `LICENSE` for every
+release target (D161; the amendment of 2026-11-29 below). `web/` is embedded in the image (`corpus/Web-Assets`) and travels in `corpus/`;
 nothing else. The image is located by `manytalk` in this order: `--image`, `$MANYTALK_IMAGE`,
 `build/kernel.mtimage` in the working directory, then `kernel.mtimage` **next to the executable**
 (the archive's layout);
@@ -8934,3 +8935,61 @@ index follows the selector index's rule (ADR-022 J row 7): one walk of the linke
 first query of a session, kept in place at every change the manager applies, built again by the
 next query after any change it did not make. The answer of every operation is unchanged.
 ADR-035's notes of slice WS-K46 say how it is tested.
+
+## Amendment (the administrator's decision D161: the third-party notice in the repository; slice WS-K52, 2026-11-29)
+
+The administrator asked where `THIRD-PARTY-NOTICES.txt` had landed — in both archives of 0.7.0,
+generated at packaging and not tracked (D154) — and decided (D161, 12:04): "The
+THIRD-PARTY-NOTICES.txt should be alongside the LICENSE file and mentioned in the Documentation
+section of the README." G.1 as D154 amended it is amended again:
+
+- **The repository's notice.** `THIRD-PARTY-NOTICES.txt` is tracked at the repository's root,
+  beside `LICENSE`, for both release targets, macOS arm64 and Windows x86_64, since the repository
+  serves both. `tools/third_party_notices.py combined` writes it from the toolchain's records and
+  `tools/third_party_notices.toml`, `refresh` regenerates it with the list, and the README's
+  Documentation section names it.
+- **Kept true.** `scripts/check.sh` (lane P, `combined --check`) fails when the tracked file is not
+  what the generator writes for the installed toolchain, the list and the records; for a toolchain
+  the list is not for it warns and names the refresh, as D154's rule has it.
+- **The archives** keep carrying their own target's notice beside `LICENSE`, written by `write` at
+  packaging, under the same name; the tracked file is no source of the archive.
+
+*Implemented in slice WS-K52 (2026-11-29; the notes below).*
+
+## Implementation notes of slice WS-K52 (the third-party notice in the repository, 2026-11-29)
+
+Slice WS-K52 on branch `ws-k52` from main 649ec2cf (`v0.7.0`), 12:04 to 12:12 by `date`, on the
+release machine (no Windows run: `scripts/package.sh`'s Windows branch is unchanged).
+
+1. **One file, the shared texts once.** The two targets' notices differ in their crates (ten on
+   macOS, three on Windows, the three Windows has among the ten) and in the C runtime's section;
+   every text they share — the standard library's, each common crate's, `compiler_builtins`', the
+   Unicode data's — is the same bytes from the same records. Two notices end to end would repeat
+   each of those, about 40 KB where one is 26 108 bytes, and leave the reader to compare them. So
+   `combined` renders one notice in the archives' form with three additions: an overview, "What
+   each target links", naming each target's sections and crates; the standard library's crates per
+   target; and a "Linked on" line under each crate and the C runtime's section. It names no
+   release's version, so a version's bump leaves it as it is; it changes with the toolchain, the
+   list or the records alone.
+2. **The archives' notices are unchanged in form.** The renderer takes one target or several, and
+   for one target writes what it wrote before, byte for byte (compared for both targets before
+   and after the change), but for the C runtime's last sentence, which now reads "and no archive
+   of ManyTalk carries them" in place of "are not part of this archive", so that it reads true in
+   the repository's file too.
+3. **The check.** `combined --check` checks the rlibs of every target of the list installed on the
+   machine against the list first, as `check` does: another commit is a warning naming the refresh
+   (D154), as is a machine with no target of the list installed, whose toolchain's commit cannot
+   be told; otherwise the tracked file must equal the generator's output (line endings aside),
+   and a difference fails with its first differing line. It runs in lane P, beside the
+   documentation's checks, so that a stale file shows within minutes of `scripts/check.sh`'s start.
+4. **Packaging.** `scripts/package.sh` takes the tracked files of its source list, which does not
+   name the root's notice, and writes the target's notice under the same name before the contents
+   check; the tracked file therefore never travels and never trips the check.
+   `tools/tests/test_package.py`'s stub repository tracks a notice of its own, and the archive's,
+   unpacked, is the target's on both branches.
+5. **Checks.** `tools/tests/test_third_party_notices.py` (37: the repository's notice, its check
+   against a stale or missing file and under another toolchain or none, the refresh regenerating
+   it), `tools/tests/test_package.py` (13) and `tools/tests/test_release_gate.py` (22),
+   `combined --check` on the committed file, `tools/docs_check.py` and `tools/cli_doc_check.py`;
+   `scripts/package.sh --out` into the slice's scratch, `package: ok`, the archive's notice the
+   macOS one (24 198 bytes), the README's link to the notice resolving inside the archive.

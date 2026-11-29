@@ -186,6 +186,12 @@ lane_p() {
     step "the command line's page names every command, option, variable and feature (docs/cli.md)"
     python3 -I tools/cli_doc_check.py
 
+    # D161 (slice WS-K52): the tracked THIRD-PARTY-NOTICES.txt is what the generator writes for the
+    # toolchain, the list and the records, a failure otherwise; for a toolchain the list is not
+    # for, a warning naming the refresh (D154).
+    step "the tracked third-party notice is the generator's (THIRD-PARTY-NOTICES.txt; D161)"
+    python3 -B tools/third_party_notices.py combined --check
+
     step "embedded web assets up to date (web/embed.py --check, ADR-021 J.2)"
     python3 web/embed.py --check
 

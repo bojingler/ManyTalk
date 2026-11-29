@@ -162,7 +162,11 @@ decisions D136, question 4, and D153 took it, with the method cache of two ways)
    `scripts/check.sh` warns, the release gate's step 0 fails, `scripts/package.sh` refuses —, the
    list is refreshed before the gate as its header says: `python3 tools/third_party_notices.py
    refresh --cargo-lock <library/Cargo.lock at the toolchain's commit>`, then `check --all`, and
-   the crates the toolchain's records lack go into its supplement (D154).
+   the crates the toolchain's records lack go into its supplement (D154); the refresh regenerates
+   the repository's `THIRD-PARTY-NOTICES.txt` beside `LICENSE` (or `python3
+   tools/third_party_notices.py combined` does, once the list is complete), which is committed with
+   the list, `scripts/check.sh` failing while the tracked file is not what the generator writes
+   (D161).
    `[workspace.package] version` is the version `manytalk --version` prints with the image format,
    bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
