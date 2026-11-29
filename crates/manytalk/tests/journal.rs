@@ -852,6 +852,7 @@ fn the_writers_after_rewind_image_are_the_units_and_a_replay_names_its_session()
 /// right after a unit closed — nothing journaled since, as after a turn whose `Stop` hook closed
 /// it — closes a unit of its own under the label's first line, a point named on request; one
 /// without a label then closes nothing, as before. In the walkthrough the label was lost so.
+/// `image_info`'s journal lists the units with their labels and times, after a crash too.
 #[test]
 fn a_labelled_checkpoint_names_a_unit_even_with_nothing_new_in_it() {
     let Some(project) = shapes("label") else {
@@ -883,6 +884,21 @@ fn a_labelled_checkpoint_names_a_unit_even_with_nothing_new_in_it() {
         before + 1,
         "an unlabelled one closed a unit"
     );
+    // image_info's journal lists the session's closed units, newest first, with their labels and
+    // times (the finding's small one: a rewind's unit chosen by what it holds); a start after a
+    // crash lists the units the host read, the recovery's own first.
+    let info = mcp.call("image_info", "{}");
+    assert!(
+        info.contains(r#""label":"before the crash""#) && info.contains(r#""closedAt":""#),
+        "{info}"
+    );
+    mcp.kill();
+    let mut mcp = Mcp::start(&project);
+    let info = mcp.call("image_info", "{}");
+    let structured = info.split("\"structuredContent\"").nth(1).unwrap_or("");
+    let recovered = structured.find(r#"["recovered"]"#).unwrap_or(usize::MAX);
+    let labelled = structured.find("before the crash").unwrap_or(0);
+    assert!(recovered < labelled, "{info}");
     mcp.stop();
     let _ = std::fs::remove_dir_all(&project);
 }

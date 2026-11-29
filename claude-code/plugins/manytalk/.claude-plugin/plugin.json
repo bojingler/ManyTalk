@@ -29,7 +29,7 @@
     "browser": {
       "type": "string",
       "title": "Open the browser tools beside Claude",
-      "description": "on or off (the default). On: the image also serves the browser tools (the system browser, workspaces, the Transcript, the processes) on a free port of 127.0.0.1 and opens your default browser on them once the session's image serves, so that you watch Claude's changes as it makes them and work beside it. The page's address carries its token, which the browser's launch shows other local processes for a moment: leave it off on a shared machine. After the image restarts (a crash, /manytalk:rewind-image) the page no longer answers; reconnect the server in /mcp to open it again.",
+      "description": "on or off (the default). On: the image also serves the browser tools (the system browser, workspaces, the Transcript, the processes) on a free port of 127.0.0.1 and opens your default browser on them once the session's image serves, so that you watch Claude's changes as it makes them and work beside it. The page's address carries its token, which the browser's launch shows other local processes for a moment: leave it off on a shared machine. After the image restarts (a crash, /manytalk:rewind-image) the tab opened before reconnects to the new image by itself, on the same address; should another program have taken the port meanwhile, your browser opens on the new one.",
       "default": "off"
     },
     "writer": {

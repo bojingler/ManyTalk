@@ -28,7 +28,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits' ],
 	#category : 'Mcp-Server'
 }
 
@@ -143,6 +143,12 @@ McpEndpoint class >> pollMillis [
 McpEndpoint class >> floorCheckMillis [
 	"How often my slices look at the host's floor while this process serves the project read-only (ADR-035 K.7; slice WS-MV10): K.8's poll period, as the host's try of the project's lock."
 	^ 2000
+]
+
+{ #category : #constants }
+McpEndpoint class >> unitsListed [
+	"How many of the session's closed units image_info's journal lists, newest first (slice WS-MC5): journal.rs's UNITS_LISTED, the host's record of a recovery."
+	^ 8
 ]
 
 { #category : #constants }
@@ -2356,8 +2362,35 @@ McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil accepted: somePaths
 		note at: 'accepted' put: somePaths asArray.
 		journalNote := 'unit ', unit printString, ' closed with the files as they are, which the image does not hold: ', (somePaths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) ].
 	ChangeJournal record: (ChangeJournalEntry unitClosed: (Json render: note)).
+	self noteClosedUnit: unit intents: someIntents label: aLabelOrNil.
 	unit := unit + 1.
 	^ snapshot
+]
+
+{ #category : #journal }
+McpEndpoint >> noteClosedUnit: aUnit intents: someIntents label: aLabelOrNil [
+	"Keep the unit just closed at the head of the units image_info's journal lists (slice WS-MC5), the last unitsListed of the session: its number, the wall-clock milliseconds of its close, its label and its end intents."
+	closedUnits isNil ifTrue: [ closedUnits := OrderedCollection new ].
+	closedUnits addFirst: (Dictionary new
+		at: 'unit' put: aUnit;
+		at: 'time' put: SystemClock wallMillis;
+		at: 'label' put: aLabelOrNil;
+		at: 'intents' put: someIntents asArray;
+		yourself).
+	[ closedUnits size > self class unitsListed ] whileTrue: [ closedUnits removeLast ]
+]
+
+{ #category : #journal }
+McpEndpoint >> closedUnitsListed [
+	"The session's last closed units, newest first, as image_info's journal lists them (slice WS-MC5; 0.7.0's walkthrough, where the user chose a rewind's unit by its number alone): each { unit, closedAt — the close's time of day, HH:MM:SS UTC —, label, intents }, so that the unit is chosen by its label and its time."
+	closedUnits isNil ifTrue: [ ^ #() ].
+	^ (closedUnits asArray copyFrom: 1 to: (closedUnits size min: self class unitsListed)) collect: [ :each |
+		Dictionary new
+			at: 'unit' put: (each at: 'unit' ifAbsent: [ nil ]);
+			at: 'closedAt' put: ((each at: 'time' ifAbsent: [ nil ]) ifNotNil: [ :time | time isInteger ifTrue: [ McpTask clockOf: time ] ifFalse: [ nil ] ]);
+			at: 'label' put: (each at: 'label' ifAbsent: [ nil ]);
+			at: 'intents' put: (each at: 'intents' ifAbsent: [ nil ]);
+			yourself ]
 ]
 
 { #category : #journal }
@@ -2408,6 +2441,8 @@ McpEndpoint >> takeRecovery: aReport [
 	self drainChanges.
 	SystemChangeNotifier flush.
 	self drainChanges.
+	"Slice WS-MC5: the session's units the host read, newest first, for image_info's journal."
+	closedUnits := ((aReport at: 'units' ifAbsent: [ #() ]) ifNil: [ #() ]) asOrderedCollection.
 	self closeUnitWith: #('recovered') label: nil
 ]
 
@@ -2574,7 +2609,7 @@ McpEndpoint >> textOfOffer: anOffer [
 
 { #category : #journal }
 McpEndpoint >> journalInformation [
-	"image_info's journal: whether one is kept, the open unit, its size and whether it closed at its cap, the entries still offered, and a note (a unit that could not close, a rewind that could not recover)."
+	"image_info's journal: whether one is kept, the open unit, its size and whether it closed at its cap, the entries still offered, since slice WS-MC5 the session's last closed units with their labels and times (closedUnitsListed), and a note (a unit that could not close, a rewind that could not recover)."
 	| status |
 	status := self journalStatus.
 	^ Dictionary new
@@ -2583,6 +2618,7 @@ McpEndpoint >> journalInformation [
 		at: 'size' put: (status ifNotNil: [ :each | each at: 5 ]);
 		at: 'closed' put: (status ifNotNil: [ :each | each at: 6 ]);
 		at: 'offered' put: (offered keys reject: [ :each | replayed includes: each ]) size;
+		at: 'units' put: self closedUnitsListed;
 		at: 'note' put: journalNote;
 		yourself
 ]

@@ -49,7 +49,7 @@ McpTools class >> rows [
 	side := { 'side'. #('instance' 'class'). 'instance for the class''s own methods, class for its class side.' }.
 	^ {
 		{ 'image_info'. 'Image information'. #endpoint. #(#readOnly #idempotent). #read. #imageInfo:.
-			'What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant and whose it is (under the read-only profile the browser tabs'' alone), the changes made by evaluation that no file holds, the open workspaces with their notices, whether the watch task is on, the toolset and the protocol revision. Call it first.'.
+			'What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant and whose it is (under the read-only profile the browser tabs'' alone), the changes made by evaluation that no file holds, the open workspaces with their notices, whether the watch task is on, the change journal with the last units closed (each with its label and time), the toolset and the protocol revision. Call it first.'.
 			#(). #() }.
 		{ 'open_workspace'. 'Open a workspace'. #endpoint. #(). #all. #openWorkspace:.
 			'Open a workspace: a session of its own that evaluates and holds the objects its evaluations answered, and that is told of other writers'' changes to what it reads. Answers the handle every evaluating, reading and writing tool takes. At most 8 are open; one idle for an hour is closed. Close it when done.'.
@@ -147,7 +147,7 @@ McpTools class >> rows [
 			{ #('unit' #integer 'The unit, as the recovery lists its entries.'). optionalWorkspace }. #('unit') }.
 		{ 'rewind_image'. 'Rewind the image'. #endpoint. #(#destructive). #all. #rewindImage:.
 			'Rebuild the image from the project''s files as they were at a unit''s close: by default the unit the files now match (after Claude Code''s rewind or a git checkout), else the last closed unit. The image''s own writes after the unit are taken back, hand edits kept unless force (kept in the journal''s store either way), the methods evaluations installed are installed again, and every change after the unit is offered for replay_entry and replay_unit. Every workspace closes; the image restarts and answers with the report.'.
-			#(#('unit' #integer 'Optional: the unit to rebuild from.') #('force' #boolean 'Optional: true to restore files edited by hand too.')). #() }.
+			#(#('unit' #integer 'Optional: the unit to rebuild from; image_info''s journal lists the last ones with their labels and times.') #('force' #boolean 'Optional: true to restore files edited by hand too.')). #() }.
 		{ 'watch'. 'Watch code'. #endpoint. #(#idempotent). #all. #watchTool:.
 			'Register methods, classes or packages you took into account without reading them through a tool (code seen in a test''s failure, a class an evaluation used): another writer''s change of them comes as a notice heading the workspace''s next reply. Reads register by themselves. Without items, the workspace''s registrations counted by kind.'.
 			{ workspace. #('items' #items 'Optional: each { class, side?, selector? } a method, { class } a whole class, { package } a whole package.') }. #('workspace') }.
