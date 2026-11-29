@@ -10,12 +10,15 @@ Tonel files as they were at the close of a unit — the unit the files now match
 user names — and every change after that unit is offered again, never lost.
 
 1. Call `image_info`. Its `filesChanged` names the files that no longer match the image and the
-   `unit` whose files they now are; its `journal` names the open unit and lists the last units
-   closed, newest first, each with its `label` and its time (`closedAt`, UTC). When the user asked
-   for a unit by what it holds (a label, a time) rather than by its number, take the number from
-   there; when the number they gave is not the one they describe, ask before going on.
+   `unit` whose files they now are; its `journal` names the open unit and lists the last 8 units
+   closed, newest first, each with its `label` and the date and time of its close (`closedAt`,
+   ISO 8601 in UTC). When the user asked for a unit by what it holds (a label, a time) rather than
+   by its number, take the number from there. Ask the user which unit they mean, naming the
+   candidates with their numbers, labels and times, and go on only with their answer, when two
+   listed units carry the label they gave, when no listed unit carries it (it may be older than
+   the 8 listed: ask for its number), or when the number they gave is not the unit they describe.
 2. Call `rewind_image`, with `unit` the number the user gave in `$ARGUMENTS`, or the number of the
-   unit whose label or time they gave there, else without it (the unit the files match, else the
+   one unit whose label or time they gave there, else without it (the unit the files match, else the
    last closed one). Pass `force: true` only when the user asked for their hand edits to be
    restored over too; they stay in the journal's store either way.
 3. Report from its answer: the unit, with its label and time, the files restored, kept as found and

@@ -293,13 +293,16 @@ SourcesWriter >> update: aClass kind: aKind package: aPackageName only: aKeyOrNi
 
 { #category : #syncing }
 SourcesWriter >> text: aString readsBackAs: someMethods only: aKeyOrNil [
-	"Whether the file text aString, about to be written, reads back as the image's methods (slice WS-MC5): cut as mt_syntax's reader cuts it (chunksOf:), it holds a chunk under the side and selector of each method of someMethods — of the one aKeyOrNil names, when it names one —, and the chunk of the method aKeyOrNil names parses (Parser, the mirror of mt_syntax::parse_method) as that method's selector. So a rendering the next build could not read — until 0.7.0 one of a source that began with a comment — is never written: the image keeps the change and the warning says so. One parse at most; a whole file's chunks are checked by their keys."
+	"Whether the file text aString, about to be written, reads back as the image's methods (slice WS-MC5): cut as mt_syntax's reader cuts it (chunksOf:), it holds every chunk's side and selector once — the reader refuses a method defined twice in a file (since the slice's review) —, a chunk under the side and selector of each method of someMethods — of the one aKeyOrNil names, when it names one —, and the chunk of the method aKeyOrNil names parses (Parser, the mirror of mt_syntax::parse_method) as that method's selector. So a rendering the next build could not read — until 0.7.0 one of a source that began with a comment — is never written: the image keeps the change and the warning says so. One parse at most; a whole file's chunks are checked by their keys."
 	| bytes split keys method chunk |
 	bytes := aString utf8Encoded.
 	split := self chunksOf: bytes.
 	split isNil ifTrue: [ ^ false ].
 	keys := Dictionary new.
-	(split at: 2) do: [ :each | keys at: (self wordOfKey: { each at: 4. each at: 5 }) put: each ].
+	(split at: 2) do: [ :each | | word |
+		word := self wordOfKey: { each at: 4. each at: 5 }.
+		(keys includesKey: word) ifTrue: [ ^ false ].
+		keys at: word put: each ].
 	aKeyOrNil isNil ifTrue: [ ^ someMethods allSatisfy: [ :each | keys includesKey: (self wordOfKey: (self keyOf: each)) ] ].
 	method := self method: aKeyOrNil in: someMethods.
 	method isNil ifTrue: [ ^ true ].

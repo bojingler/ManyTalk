@@ -1627,7 +1627,6 @@ pub fn open_taking_over(
     }
 }
 
-/// A restart request of the image's (`McpEndpoint >> restartRequest`, ADR-035 J.7):
 /// The last [`UNITS_LISTED`] units the session closed, newest first (slice WS-MC5): each its number,
 /// the wall-clock milliseconds of its close, its label and its end intents, as its `unitClosed`
 /// line has them, for `image_info`'s journal.
@@ -1652,6 +1651,7 @@ fn units_listed(reading: &Reading) -> Value {
     )
 }
 
+/// A restart request of the image's (`McpEndpoint >> restartRequest`, ADR-035 J.7):
 /// `{ "restart": "rewind", "unit": n or null, "force": bool, "pending": … }`, read as untrusted
 /// as any text of the image's. Answers the unit, whether forced, and the pending call.
 pub fn parse_restart(text: &str) -> Result<(Option<u64>, bool, Value), String> {

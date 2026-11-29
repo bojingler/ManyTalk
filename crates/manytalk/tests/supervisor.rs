@@ -798,6 +798,88 @@ fn the_browser_opens_once_and_its_page_outlives_a_rewind_and_a_restart() {
     assert_eq!(opened(&stub), lines);
 }
 
+/// Slice WS-MC5's review (S2): a rewind whose kept port another process took in the moment
+/// between gives way to a free port under a fresh token and opens the browser there; the child
+/// tells its parent so after that bind too (`{"page": …}`), so that the child a later crash starts
+/// serves the page on that port under that token — where the tab is — and opens nothing, never
+/// the first port under the first token, which the fallback takes for learnt. Ignored in a release
+/// build, as the test above.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "MANYTALK_OPEN_STUB is read by a debug build alone; a release build would open a real browser"
+)]
+fn a_rewind_that_gives_way_to_a_free_port_tells_the_next_child() {
+    let Some(project) = shapes("open-moved") else {
+        return;
+    };
+    let stub = project.parent().unwrap().join("opened");
+    let mut command = manytalk();
+    command.env("MANYTALK_OPEN_STUB", &stub);
+    let mut args = project_args(&project);
+    args.extend(["--browser".to_string(), "on".to_string()]);
+    let mut mcp = Mcp::spawn_with(command, &args);
+    mcp.initialize();
+    let parts = |url: &str| {
+        let rest = url
+            .strip_prefix("http://127.0.0.1:")
+            .unwrap_or_else(|| panic!("{url}"));
+        let (port, token) = rest.split_once("/?token=").expect("the page's URL");
+        (port.parse::<u16>().unwrap(), token.to_string())
+    };
+    let (first_port, first_token) = parts(&opened_until(&stub, 1)[0]);
+    // Another process takes the port the moment the rewound image's listener lets it go.
+    let grab = std::thread::spawn(move || {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", first_port)) {
+                return Some(listener);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let rewound = mcp.ask(1, &call(1, "rewind_image", "{}"));
+    assert!(rewound.contains("recovered to unit"), "{rewound}");
+    let holder = grab.join().unwrap().expect("the port was taken over");
+    let lines = opened_until(&stub, 2);
+    let (moved_port, moved_token) = parts(&lines[1]);
+    assert_ne!(moved_port, first_port);
+    assert_ne!(moved_token, first_token, "the token was not fresh");
+    mcp.stderr_until("the port before was taken");
+    // A crash: the next child serves the page where the tab is now, and opens nothing.
+    kill(mcp.child_pid(1));
+    mcp.stderr_until("restarting it (restart 1 of at most 3");
+    let info = mcp.ask(2, &call(2, "image_info", "{}"));
+    assert!(info.contains("after the image crashed"), "{info}");
+    mcp.stderr_until(&format!(
+        "serve the page on port {moved_port} again, under the same token"
+    ));
+    let (status, page) = http(
+        moved_port,
+        "GET",
+        &format!("/?token={moved_token}"),
+        &[],
+        "",
+    );
+    assert_eq!(status, 200, "the moved page after the restart: {page}");
+    assert_eq!(
+        opened(&stub),
+        lines,
+        "the restarted child opened the browser"
+    );
+    drop(holder);
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(
+        !errors.contains(&first_token) && !errors.contains(&moved_token),
+        "a token reached standard error"
+    );
+}
+
 /// The journal's lines of `project`'s session.
 fn journal_text(project: &Path) -> String {
     std::fs::read_to_string(project.join("build/journal/journal.jsonl")).unwrap_or_default()

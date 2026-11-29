@@ -204,7 +204,7 @@ X >> "an operator" + other [ ^ other ]
 
 { #category : #tests }
 SourcesWriterTest >> testATextThatWouldNotReadBackIsNotWritten [
-	"Slice WS-MC5's guard: before a file is written its new text is cut as the reader cuts it, and the changed method's chunk parsed: 0.7.0's rendering of a source that began with a comment — 'Farewell >> ""Edited in [' — does not read back, so the writer would refuse it, the image keeping the change, where the rendering of today reads back."
+	"Slice WS-MC5's guard: before a file is written its new text is cut as the reader cuts it, and the changed method's chunk parsed: 0.7.0's rendering of a source that began with a comment — 'Farewell >> ""Edited in [' — does not read back, so the writer would refuse it, the image keeping the change, where the rendering of today reads back; a text holding a method twice does not read back either."
 	[ | method good broken |
 	self install: '"Edited in [
 	the browser."
@@ -223,7 +223,9 @@ toolWriterCommented: aName
 	self assert: (writer text: good readsBackAs: { method } only: { #instance. #toolWriterCommented: }).
 	self assert: (writer text: good readsBackAs: { method } only: nil).
 	self deny: (writer text: broken readsBackAs: { method } only: { #instance. #toolWriterCommented: }).
-	self deny: (writer text: broken readsBackAs: { method } only: nil) ]
+	self deny: (writer text: broken readsBackAs: { method } only: nil).
+	"A method twice in a file, which the reader refuses (the review of slice WS-MC5, N6)."
+	self deny: (writer text: good, (String with: Character lf), (self rendering: #toolWriterCommented:) readsBackAs: { method } only: nil) ]
 		ensure: [ self removeSelector: #toolWriterCommented: ]
 ]
 

@@ -1253,6 +1253,39 @@ fn tab_reply(stream: &mut TcpStream, id: u32) -> String {
     }
 }
 
+/// Slice WS-MC5's review (S1): a `--web-port` the command names that another process holds fails
+/// the start, as it always did — only a port the host kept across a restart gives way to a free
+/// one —, so that a script dialling the named port with the token of `--token-file` never hands a
+/// valid token to whoever holds it. No token file is written.
+#[test]
+fn a_named_web_port_another_process_holds_fails_the_start() {
+    let Some(image) = kernel("web-held") else {
+        return;
+    };
+    let dir = scratch("web-held-token");
+    let token_file = dir.join("page.token");
+    let holder = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = holder.local_addr().unwrap().port().to_string();
+    let mut mcp = Mcp::start(&[
+        "--image",
+        image.to_str().unwrap(),
+        "--web-port",
+        &port,
+        "--token-file",
+        token_file.to_str().unwrap(),
+    ]);
+    let answer = mcp.ask(1, &modern_call(1, "image_info", "{}"));
+    assert!(answer.contains(r#""isError":true"#), "{answer}");
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(!status.success(), "{errors}");
+    assert!(
+        errors.contains("before it served") && errors.contains(&port),
+        "{errors}"
+    );
+    assert!(!token_file.exists(), "a token file was written");
+    drop(holder);
+}
+
 #[test]
 fn the_browser_tools_share_the_image_and_a_tab_cancels_a_workspaces_evaluation() {
     let Some(image) = kernel("web") else { return };

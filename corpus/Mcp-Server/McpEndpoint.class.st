@@ -2383,12 +2383,12 @@ McpEndpoint >> noteClosedUnit: aUnit intents: someIntents label: aLabelOrNil [
 
 { #category : #journal }
 McpEndpoint >> closedUnitsListed [
-	"The session's last closed units, newest first, as image_info's journal lists them (slice WS-MC5; 0.7.0's walkthrough, where the user chose a rewind's unit by its number alone): each { unit, closedAt — the close's time of day, HH:MM:SS UTC —, label, intents }, so that the unit is chosen by its label and its time."
+	"The session's last closed units, newest first, as image_info's journal lists them (slice WS-MC5; 0.7.0's walkthrough, where the user chose a rewind's unit by its number alone): each { unit, closedAt — the close's date and time, ISO 8601 in UTC (2026-11-29T10:11:09Z; since the review of slice WS-MC5, which found a time of day alone ambiguous across days) —, label, intents }, so that the unit is chosen by its label and its time."
 	closedUnits isNil ifTrue: [ ^ #() ].
 	^ (closedUnits asArray copyFrom: 1 to: (closedUnits size min: self class unitsListed)) collect: [ :each |
 		Dictionary new
 			at: 'unit' put: (each at: 'unit' ifAbsent: [ nil ]);
-			at: 'closedAt' put: ((each at: 'time' ifAbsent: [ nil ]) ifNotNil: [ :time | time isInteger ifTrue: [ McpTask clockOf: time ] ifFalse: [ nil ] ]);
+			at: 'closedAt' put: ((each at: 'time' ifAbsent: [ nil ]) ifNotNil: [ :time | time isInteger ifTrue: [ McpTask isoOf: time ] ifFalse: [ nil ] ]);
 			at: 'label' put: (each at: 'label' ifAbsent: [ nil ]);
 			at: 'intents' put: (each at: 'intents' ifAbsent: [ nil ]);
 			yourself ]

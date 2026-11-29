@@ -1026,14 +1026,15 @@ supervisor's: a signal or the end of standard input is passed to the child, whic
 within the same limits. A supervisor killed outright (`SIGKILL`) ends its child at once too, with
 no clean stop, as a killed `manytalk mcp` always ended. Under `--web-port` the browser tools'
 listener is the child's, and since slice WS-MC5 the page's token the parent's: the parent draws it
-once and hands it to every child through the pipe (`pageToken`), and the port the first child's
-listener bound (`pagePort`, from its ready line) to every later one, so that a restart — and a
-rewind in the same child — serves the page on the same URL and an open tab reconnects by itself;
-`--token-file` is written again with the same line. `--open` opens nothing again: the first
-child's first image alone had the browser opened (a restarted child's start line names the restart;
-slice WS-CC3), unless the port could not be bound again — another program took it meanwhile —, when
-the new image takes a free port under a fresh token, which its ready line hands the parent too,
-and the browser opens on the new URL.
+once and hands it to every child through the pipe (`pageToken`), and the port a child's listener
+bound (`pagePort`, from the line `{"page": …}` the child sends after every bind, a rewind's too) to
+every later one, so that a restart — and a rewind in the same child — serves the page on the same
+URL and an open tab reconnects by itself; `--token-file` is written again with the same line.
+`--open` opens nothing again: the first child's first image alone had the browser opened (a
+restarted child's start line names the restart; slice WS-CC3), unless a port so kept could not be
+bound again — another program took it meanwhile —, when the new image takes a free port under a
+fresh token, which its page line hands the parent, and the browser opens on the new URL. A
+`--web-port <n>` another program holds at the first start fails the start, as before.
 
 **The channel is the serving process's alone**: the endpoint's process reads and writes the lines,
 and every other process of the image — an evaluation, a browser tab's session, a test — is refused

@@ -626,10 +626,15 @@ pub struct Body {
     pub token_file: Option<PathBuf>,
     /// `--open` for this image (slice WS-CC3).
     pub open: OpenBrowser,
-    /// What the child's `ready` line carries beside its unit: the port the browser tools bound
-    /// and the page's token (`pagePort`, `pageToken`), which the parent hands the next child
-    /// (slice WS-MC5).
-    pub ready: crate::supervisor::ReadyExtra,
+    /// Whether `web_port` is a port the host kept — an earlier child's (`pagePort`) or, after
+    /// the first image, this child's own —, which may give way to a free one when another process
+    /// took it; an explicit `--web-port` at the first start never does, and fails as it always
+    /// did (slice WS-MC5's review, S1).
+    pub port_kept: bool,
+    /// Where the child tells its parent the port and the token the page is served under, after
+    /// every bind (`{"page": …}`; slice WS-MC5's review, S2), so that a later child serves the
+    /// page where the tab is.
+    pub page: crate::supervisor::PageLine,
     /// `--mcp-tools` (D.5).
     pub tools: ToolProfile,
     /// `--watch`, `--approval`, `--approve-in` and `--writer` (K.4 items 5 and 6; D142, D146).
@@ -943,8 +948,9 @@ fn child(args: &McpArgs) -> ExitCode {
                 .web_port
                 .map(|port| crate::supervisor::page_port(start).unwrap_or(port)),
             page_token: crate::supervisor::page_token(start),
+            port_kept: crate::supervisor::page_port(start).is_some(),
+            page: crate::supervisor::PageLine::default(),
             token_file: args.token_file.clone(),
-            ready: crate::supervisor::ReadyExtra::default(),
             // Slice WS-CC3: the browser opens for the first child alone; a restarted child's
             // start line names why it restarted.
             open: OpenBrowser::for_child(
@@ -1271,12 +1277,14 @@ fn literal(text: &str) -> String {
 }
 
 /// The setup doit (module documentation):
-/// `McpStdio sourcesDir:applicationPackages:webPort:token:profile:host:`, answering `{ carrier. url
-/// or nil. listener or nil }`; `token` the page's (slice WS-MC5), `nil` for a fresh one.
+/// `McpStdio sourcesDir:applicationPackages:webPort:kept:token:profile:host:`, answering
+/// `{ carrier. url or nil. listener or nil }`; `token` the page's (slice WS-MC5), `nil` for a fresh
+/// one; `kept` whether the port is one the host kept, which alone may give way to a free one.
 fn setup_source(
     sources: Option<&Path>,
     application: Option<&[String]>,
     web_port: Option<u16>,
+    port_kept: bool,
     token: Option<&str>,
     profile: ToolProfile,
     host: &[(&str, String)],
@@ -1292,7 +1300,7 @@ fn setup_source(
     let port = web_port.map_or_else(|| "nil".to_string(), |port| port.to_string());
     let token = token.map_or_else(|| "nil".to_string(), literal);
     Ok(format!(
-        "McpStdio sourcesDir: {sources} applicationPackages: {application} webPort: {port} token: {token} profile: {} host: {}",
+        "McpStdio sourcesDir: {sources} applicationPackages: {application} webPort: {port} kept: {port_kept} token: {token} profile: {} host: {}",
         profile.literal(),
         host_literal(host)
     ))
@@ -1684,6 +1692,7 @@ fn serve_body(
         sources_root.as_deref(),
         config.project.as_ref().map(|p| p.application.as_slice()),
         config.web_port,
+        config.port_kept,
         config.page_token.as_deref(),
         config.tools,
         &host,
@@ -1750,20 +1759,16 @@ fn serve_body(
         // parent), so that a tab opened before reconnects by itself.
         let (port, token) = url_parts(url)
             .ok_or_else(|| "the endpoint could not start: the URL is not the page's".to_string())?;
-        let kept = config.web_port.filter(|&kept| kept != 0) == Some(port);
+        let kept = config.port_kept && config.web_port == Some(port);
         open_once(config.open, url, token_file.is_some(), kept);
         config.web_port = Some(port);
+        config.port_kept = true;
         config.page_token = Some(token.to_string());
-        let mut ready = config
-            .ready
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // The token too: a port taken meanwhile gave way to a free one under a fresh token
-        // (`McpStdio browserToolsOn:token:writer:`), which every later image must take. The
-        // pipe to the parent is the children's alone, as the start line's.
-        ready.retain(|(key, _)| key != "pagePort" && key != "pageToken");
-        ready.push(("pagePort".to_string(), crate::journal::Value::count(port)));
-        ready.push(("pageToken".to_string(), crate::journal::Value::str(token)));
+        // After every bind, a rewind's too (slice WS-MC5's review, S2): a port taken meanwhile
+        // gave way to a free one under a fresh token (`McpStdio browserToolsOn:token:writer:
+        // fallBack:`), which every later child must serve the page under. The pipe to the parent
+        // is the children's alone, as the start line's.
+        config.page.tell(port, token);
     }
     // The same process, re-armed with the carrier's `serve`: the endpoint and its workspaces are
     // the process's that made the carrier.
@@ -2099,6 +2104,7 @@ mod tests {
                 None,
                 None,
                 None,
+                false,
                 None,
                 ToolProfile::All,
                 &[
@@ -2107,13 +2113,14 @@ mod tests {
                 ]
             )
             .unwrap(),
-            "McpStdio sourcesDir: nil applicationPackages: nil webPort: nil token: nil profile: #all host: #(#('transport' 'stdio') #('bytecode' 2))"
+            "McpStdio sourcesDir: nil applicationPackages: nil webPort: nil kept: false token: nil profile: #all host: #(#('transport' 'stdio') #('bytecode' 2))"
         );
         assert_eq!(
             setup_source(
                 Some(Path::new("/p/it's/src")),
                 Some(&["Shapes".to_string(), "Shapes-Tests".to_string()]),
                 Some(0),
+                true,
                 Some("00ff"),
                 ToolProfile::Read,
                 &[
@@ -2122,7 +2129,7 @@ mod tests {
                 ],
             )
             .unwrap(),
-            "McpStdio sourcesDir: '/p/it''s/src' applicationPackages: #(#'Shapes' #'Shapes-Tests') webPort: 0 token: '00ff' profile: #read host: #(#('project' 'Shapes') #('note' 'a ''note'''))"
+            "McpStdio sourcesDir: '/p/it''s/src' applicationPackages: #(#'Shapes' #'Shapes-Tests') webPort: 0 kept: true token: '00ff' profile: #read host: #(#('project' 'Shapes') #('note' 'a ''note'''))"
         );
     }
 

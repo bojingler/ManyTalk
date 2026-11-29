@@ -468,8 +468,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   a restart — or a rewind — binds the port again under it, so that an open tab reconnects; in
   between a local process could take the port and receive the tab's reconnection, its token among
   it. The new image then takes a free port under a fresh token, so that a token so learnt opens
-  nothing; a process that took the port and gave it back before the new image bound it would hold
-  a token that still opens the page (`serve --project --mcp` holds its port and has no such
+  nothing (a port the command named, `--web-port <n>`, is never given up at the first start: held,
+  it fails the start); a process that took the port and gave it back before the new image bound
+  it would hold a token that still opens the page (`serve --project --mcp` holds its port and has no such
   moment). The plugin's `browser` option is for a machine of one's own, as its launcher's argument
   already says (above).
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk

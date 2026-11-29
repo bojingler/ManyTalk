@@ -1031,7 +1031,7 @@
   {
    "annotations": {
     "destructiveHint": false,
-    "idempotentHint": true,
+    "idempotentHint": false,
     "openWorldHint": false,
     "readOnlyHint": false,
     "title": "Checkpoint"

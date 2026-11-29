@@ -136,7 +136,7 @@ McpTools class >> rows [
 		{ 'collect_garbage'. 'Collect garbage'. #session. #(#idempotent). #all. #collectGarbage:.
 			'Run one collection and answer its pause and the heap before and after.'.
 			#(#('compacting' #boolean 'Optional: true for a compacting collection.')). #() }.
-		{ 'checkpoint'. 'Checkpoint'. #endpoint. #(#idempotent). #read. #checkpoint:.
+		{ 'checkpoint'. 'Checkpoint'. #endpoint. #(). #read. #checkpoint:.
 			'Mark the end of a piece of work: the image closes its unit at the next moment no call is in flight, with a snapshot of the project''s files that recovery and rewind_image go back to. Call it when a task is done. With backgroundTasks (a count, the list or its JSON text) work still running in the background holds the close until a later checkpoint without it. Answers no content.'.
 			#(#('backgroundTasks' #tasks 'Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.') #('intent' #('checkpoint' 'stop' 'prompt') 'Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin''s hooks).') #('label' #string 'Optional: a label for the eye, kept with the unit this checkpoint closes (one closes even when nothing changed since the last); its first line is kept, cut at 80 characters.') #('accept' #boolean 'Optional: true asks the user, in a dialog the image shows, whether the unit may close with the project''s files as they are while they differ from the image; only the user''s answer accepts them, never this argument.')). #() }.
 		{ 'replay_entry'. 'Replay an offered entry'. #endpoint. #(#destructive). #all. #replayEntry:.

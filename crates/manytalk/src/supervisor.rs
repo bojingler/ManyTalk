@@ -632,8 +632,9 @@ pub(crate) fn mcp_child(
     };
     // The parent's word on the floor while the body serves (ADR-035 K.7; slice WS-MV10).
     body.floor = link.control.floor.clone();
+    body.page = PageLine(Some(link.out.clone()));
     let progress = Arc::new(HostProgress::default());
-    report_health(&link.out, &progress, Arc::clone(&body.ready));
+    report_health(&link.out, &progress, ReadyExtra::default());
     let code = crate::mcp::body(&body, &channel, &progress);
     link.out.control(&Value::object([(
         "stopped",
@@ -681,8 +682,38 @@ pub(crate) fn page_port(start: &Value) -> Option<u16> {
         .filter(|&port| port != 0)
 }
 
-/// The page's token a start line carries as `pageToken` (slice WS-MC5): the front's, the same for
-/// every child, so that a tab opened before is admitted by the next image.
+/// Where a supervised child tells its parent the port and the token the browser tools' page is
+/// served under, after every bind (slice WS-MC5's review, S2): `c {"page": {"port": …, "token":
+/// …}}` on the pipe to the parent, the children's alone. The first image's line and a rewind's
+/// alike, so that the parent's start line for a later child names the page where the tab is —
+/// after a rewind that gave way to a free port too. Silent outside a supervised child.
+#[derive(Clone, Default)]
+pub(crate) struct PageLine(Option<FramedOut>);
+
+impl std::fmt::Debug for PageLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "PageLine(to the parent)"
+        } else {
+            "PageLine(none)"
+        })
+    }
+}
+
+impl PageLine {
+    /// Tells the parent the page's port and token.
+    pub(crate) fn tell(&self, port: u16, token: &str) {
+        if let Some(out) = &self.0 {
+            out.control(&Value::object([(
+                "page",
+                Value::object([("port", Value::count(port)), ("token", Value::str(token))]),
+            )]));
+        }
+    }
+}
+
+/// The page's token a start line carries as `pageToken` (slice WS-MC5): the front's, or the one an
+/// earlier child's page line named, so that a tab opened before is admitted by the next image.
 pub(crate) fn page_token(start: &Value) -> Option<String> {
     start
         .get("pageToken")
@@ -1737,17 +1768,25 @@ impl Parent {
         running.control(&crate::takeover::floor_line(read_only.as_deref()));
     }
 
-    /// The port a ready child's browser tools bound and the page's token (`pagePort`,
-    /// `pageToken`, slice WS-MC5), kept in the start line of every later child, which serves the
-    /// page under them again — a token fresh when the port before was taken.
-    fn keep_page_port(&mut self, ready: &Value) {
-        if let Some(port) = page_port(ready) {
-            self.start.retain(|(key, _)| key != "pagePort");
+    /// The port a child's browser tools bound and the page's token, as its `{"page": …}` line
+    /// names them after every bind — its first image's and every rewind's (slice WS-MC5 and its
+    /// review, S2) —, kept in the start line of every later child (`pagePort`, `pageToken`),
+    /// which serves the page under them again: a token fresh when the port before was taken.
+    fn keep_page(&mut self, page: &Value) {
+        let port = page
+            .get("port")
+            .and_then(Value::as_int)
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|&port| port != 0);
+        let token = page
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty() && token.bytes().all(|b| b.is_ascii_hexdigit()));
+        if let (Some(port), Some(token)) = (port, token) {
+            self.start
+                .retain(|(key, _)| key != "pagePort" && key != "pageToken");
             self.start
                 .push(("pagePort".to_string(), Value::count(port)));
-        }
-        if let Some(token) = page_token(ready) {
-            self.start.retain(|(key, _)| key != "pageToken");
             self.start
                 .push(("pageToken".to_string(), Value::str(token)));
         }
@@ -1857,7 +1896,6 @@ impl Parent {
                             if let Some(ready) = control.get("ready") {
                                 running.ready = true;
                                 self.ever_ready = true;
-                                self.keep_page_port(ready);
                                 let unit = ready
                                     .get("unit")
                                     .and_then(Value::as_int)
@@ -1869,6 +1907,8 @@ impl Parent {
                                             client.output.write_line(&answer_line(&request, &text));
                                     }
                                 }
+                            } else if let Some(page) = control.get("page") {
+                                self.keep_page(page);
                             } else if let Some(stopped) = control.get("stopped") {
                                 // A body that failed (its endpoint stopped serving) is a crash.
                                 running.stopped_cleanly =

@@ -35,7 +35,7 @@ annotations; none reaches beyond the image (`openWorldHint` false everywhere).
 | `diagnostics` | `view`, `limit`?, `workspace`? | read-only, idempotent | Diagnostics |
 | `cancel_evaluation` | `pid` | idempotent | Cancel an evaluation |
 | `collect_garbage` | `compacting`? | idempotent | Collect garbage |
-| `checkpoint` | `accept`?, `backgroundTasks`?, `intent`?, `label`? | idempotent | Checkpoint |
+| `checkpoint` | `accept`?, `backgroundTasks`?, `intent`?, `label`? | — | Checkpoint |
 | `replay_entry` | `seq`, `workspace`? | destructive | Replay an offered entry |
 | `replay_unit` | `unit`, `workspace`? | destructive | Replay an offered unit |
 | `rewind_image` | `force`?, `unit`? | destructive | Rewind the image |

@@ -3780,20 +3780,21 @@ McpEndpointTest >> testTheBindingMovesWithTheSessionTheHookNames [
 
 { #category : #'tests - browser tools' }
 McpEndpointTest >> testTheBrowserToolsKeepTheirPortAndTokenAndGiveWayToAFreePortWhenTheirsIsTaken [
-	"Slice WS-MC5 (0.7.0's walkthrough, D160): manytalk mcp's browser tools start on the port and under the page's token the host keeps across the image's restarts (McpStdio browserToolsOn:token:writer:), so that a tab opened before reconnects to the next image by itself — a port freed is bound again —; a port another listener holds gives way to a free one under a fresh token (the tab's reconnection, its token among it, may have reached that listener), whose URL the host then opens the browser on."
+	"Slice WS-MC5 (0.7.0's walkthrough, D160) and its review (S1): manytalk mcp's browser tools start on the port and under the page's token the host keeps across the image's restarts (McpStdio browserToolsOn:token:writer:fallBack:), so that a tab opened before reconnects to the next image by itself — a port freed is bound again under the kept token —; a kept port another listener holds gives way to a free one under a fresh token (the tab's reconnection, its token among it, may have reached that listener), whose URL the host then opens the browser on; a port the command named at the first start, held, fails the start (NetError), as it always did."
 	| token holder var port |
 	token := '00112233445566778899aabbccddeeff'.
-	holder := McpStdio browserToolsOn: 0 token: nil writer: nil.
+	holder := McpStdio browserToolsOn: 0 token: nil writer: nil fallBack: false.
 	port := holder port.
 	[ | moved |
-	moved := McpStdio browserToolsOn: port token: token writer: nil.
+	self should: [ McpStdio browserToolsOn: port token: token writer: nil fallBack: false ] raise: NetError.
+	moved := McpStdio browserToolsOn: port token: token writer: nil fallBack: true.
 	[ self deny: port = moved port.
 	self deny: token = moved token text.
 	self assert: 32 equals: moved token text size ]
 		ensure: [ moved shutDown ] ]
 		ensure: [ holder shutDown ].
 	[ | again |
-	again := McpStdio browserToolsOn: port token: token writer: nil.
+	again := McpStdio browserToolsOn: port token: token writer: nil fallBack: true.
 	[ self assert: port equals: again port.
 	self assert: ('http://127.0.0.1:', port printString, '/?token=', token) equals: again url ]
 		ensure: [ again shutDown ] ] value

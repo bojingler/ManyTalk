@@ -1839,7 +1839,8 @@ a process's and a port's (D.3, WS-MC3's m2), as today.
 **K.8 Files changed under a running image** (question K7). *(Built by slice WS-MV5: see its notes;
 slice WS-MC5 made the sources writer's cut read a comment on a definition line as mt_syntax's
 reader does, and guards every write by reading the new text back: its notes.)* F.4 says the image
-does not see them, and question 7 of D119 decided "not now" for a tool that takes edited files in; this reverses both, and
+does not see them, and
+question 7 of D119 decided "not now" for a tool that takes edited files in; this reverses both, and
 J6's option (b) (D122). By polling: before every MCP call (J.7's comparison per file) and every 2
 seconds while a tab is connected — std alone; a file watcher (FSEvents, inotify,
 `ReadDirectoryChangesW`) would be three new foreign functions for ADR-007's list, or a dependency. A
@@ -9268,12 +9269,15 @@ before stopped answering, no new one opened, and `/mcp` offers no **Reconnect** 
 stays connected. Of the brief's three ways the third is built — the old tab picks the new image up
 —, since the page reconnects by itself with the URL it has (`web/app.js`, durable sessions): the
 front draws the page's token once (16 bytes of entropy, as `serve`'s) and the start line hands it
-to every child through the pipe (`pageToken`); a child's `ready` line names the port its listener
-bound (`pagePort`), which the parent puts in every later child's start line; a rewound image in the
-same child binds that port again. `McpStdio browserToolsOn:token:writer:` gives way to a free port
-when the kept one is taken, under a fresh token — the tab's reconnection, its token among it, may
-have reached the process that took the port —, which the ready line hands the parent beside the
-port (`pageToken`), and the host then opens the browser on the new URL (`open_once`'s `kept`);
+to every child through the pipe (`pageToken`); a child names the port its listener bound and the
+token (`pagePort`, `pageToken`) after every bind — its `ready` line at first, since the review
+(S2) a line of its own, `{"page": …}`, a rewind's bind's too —, which the parent puts in every
+later child's start line; a rewound image in the same child binds that port again. `McpStdio
+browserToolsOn:token:writer:fallBack:` gives way to a free port when a kept one is taken — a port
+the host kept alone, since the review (S1): a `--web-port` the command names fails the first start
+as before —, under a fresh token — the tab's reconnection, its token among it, may have reached
+the process that took the port —, and the host then opens the browser on the new URL
+(`open_once`'s `kept`);
 otherwise it opens nothing and says `… serve the page on port <n> again, under the same token`.
 `--token-file` is written again with the same line. The token lives as long as the command, as
 `serve --project --mcp`'s held tokens do (J5 (b)); unlike them, a port given up for a moment: a
@@ -9292,7 +9296,9 @@ when the user provides nothing" in the configuration dialog; nothing in the docu
 it to an option a command-line install left unset, and the plugin's server cannot avoid its
 command option without a launcher of its own, which Windows would need in another form: not built.
 The guide's section 3.5 gives the install with all four options and `claude plugin configure`
-(which lists `set` and `not set`) or `/plugin configure`; the troubleshooting table has the row.
+(which lists `set` and `not set`, by Claude Code's documentation: not yet walked, a step of the
+slice's session for the administrator) or `/plugin configure`; the troubleshooting table has the
+row.
 
 **4. `base` "absent".** Without the plugin's skills, over HTTP, Claude read "absent for a new
 method" as "leave it out". The texts of `save_method`, `define_class` and `define_package` say the
@@ -9314,12 +9320,14 @@ argument text says so. *Test*: `journal.rs`'s
 
 **6. The smaller ones.** The rewind's unit was chosen by number alone: `image_info`'s journal now
 lists the session's last 8 closed units, newest first, each with its label, its time (`closedAt`,
-UTC, as the notices' times) and its intents — the host's recovery record carries the session's
-units (`journal.rs`'s `units_listed`, `UNITS_LISTED`), and the endpoint adds each unit it closes
-(`noteClosedUnit:intents:label:`) —, and `/manytalk:rewind-image [unit, or its label]` takes a
-label, reports the unit with its label and time, and asks when the number given is not the unit
-described. What Claude Code's own suggestion list shows is Claude Code's. The script's terminals
-and 3.5's expected refusal are the script's (D155's), not the product's.
+UTC: a time of day as the notices' times at first, since the review the date too, ISO 8601) and its
+intents — the host's recovery record carries the session's units (`journal.rs`'s `units_listed`,
+`UNITS_LISTED`), and the endpoint adds each unit it closes (`noteClosedUnit:intents:label:`) —, and
+`/manytalk:rewind-image [unit, or its label]` takes a label, reports the unit with its label and
+time, and asks when the number given is not the unit described (since the review also when two
+listed units carry the label, or none does). What Claude Code's own suggestion list shows is
+Claude Code's. The script's terminals and 3.5's expected refusal are the script's (D155's), not
+the product's.
 
 **Found on the way: the page's answer and the model's repeated call.** `serve.rs`'s
 `an_approval_is_answered_in_the_browser_page` and
