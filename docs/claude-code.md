@@ -130,8 +130,8 @@ in on your word (section 12).
   token, which the browser's launch shows other local processes for a moment: leave it off on a
   shared machine. After the image restarts (a crash, /manytalk:rewind-image) the tab opened
   before reconnects to the new image by itself, on the same address; should another program have
-  taken the port meanwhile, your browser opens on the new one." `writer`, `ClaudeMCP` by default (slice
-  WS-MV8, the administrator's decision D146), is the one writer every Claude Code session the
+  taken the port meanwhile, your browser opens on the new one." `writer`, `ClaudeMCP` by default
+  (slice WS-MV8, the administrator's decision D146), is the one writer every Claude Code session the
   plugin serves writes under (`manytalk mcp --writer`), so that your sessions replace each
   other's code without asking, two at once included; the word `session`, each session is a writer
   of its own (section 12).
@@ -151,8 +151,8 @@ in on your word (section 12).
   the image rebuilt from the files as they were at a unit's close — the unit they now match after
   `/rewind`, a checkout or a hand edit, by default, or the one you name by its number or its label
   (`image_info`'s journal lists the last units with their labels and times, slice WS-MC5) — with
-  every later change offered for `replay_entry` and `replay_unit`. The workflow skill's section 9 is the agent's side of recovery, this guide's
-  section 11 the user's.
+  every later change offered for `replay_entry` and `replay_unit`. The workflow skill's section 9 is
+  the agent's side of recovery, this guide's section 11 the user's.
 
 ## 3. Setup on macOS
 
@@ -534,14 +534,16 @@ server.
   same port under the same token, so the tab opened before reconnects to the new image by itself
   ("Disconnected, reconnecting", then a new session of the page); standard error says `… serve the
   page on port <n> again, under the same token`. Should another program have taken the port in
-  the moment between, the new image takes a free one and your browser opens on it. (Until 0.7.0
+  the moment between, the new image takes a free one under a fresh token and your browser opens on
+  it. (Until 0.7.0
   the tab stopped answering, and `/mcp` offers no **Reconnect** for a server that stays
-  connected: there was no way back to the page inside the session.) No token file is written, so no file holds the page's token for
-  Claude's tools to read; the launcher's command line shows it to local processes for a moment, as
-  `serve --open` does ([SECURITY.md](../SECURITY.md)). By hand, `manytalk mcp --web-port <n>
-  [--token-file <file>] [--open]` ([the command line](cli.md#mcp)): a fixed port, the URL in a file
-  that a restart rewrites — in a `.mcp.json` entry of the project's own, which then needs the hooks
-  of section 5.1 and, for the session's own project, the plugin's server off (section 5.1).
+  connected: there was no way back to the page inside the session.) No token file is written, so no
+  file holds the page's token for Claude's tools to read; the launcher's command line shows it to
+  local processes for a moment, as `serve --open` does ([SECURITY.md](../SECURITY.md)). By hand,
+  `manytalk mcp --web-port <n> [--token-file <file>] [--open]` ([the command line](cli.md#mcp)): a
+  fixed port, the URL in a file that a restart rewrites — in a `.mcp.json` entry of the project's
+  own, which then needs the hooks of section 5.1 and, for the session's own project, the plugin's
+  server off (section 5.1).
 - **Read-only**: `manytalk serve --project . --mcp --mcp-tools read --port 8796` lists 14 tools —
   browsing, the transcript, `image_info`, the diagnostics and `checkpoint`, which writes the change
   journal alone — and no request on `/mcp` evaluates, changes code or cancels (section 8).
@@ -1035,9 +1037,9 @@ The workflow skill's section 9 tells Claude the same.
 - **The ways on are the user's.** Claude names the files and asks. `/manytalk:rewind-image [unit,
   or its label]`, a command only the user invokes, or `rewind_image` on the user's word, rebuilds
   the image from the files as they were at a unit's close — by default the unit the files match,
-  else the last closed one —, keeps hand edits as found unless `force` restores over them (they stay in the store
-  either way), and offers every later change for `replay_entry` and `replay_unit`, so that a
-  rewind that went too far is undone with `replay_unit`. The old workspaces' handles answer
+  else the last closed one —, keeps hand edits as found unless `force` restores over them (they stay
+  in the store either way), and offers every later change for `replay_entry` and `replay_unit`, so
+  that a rewind that went too far is undone with `replay_unit`. The old workspaces' handles answer
   `closed`, and calls in flight `restarted`: open a new workspace. Attached, the image cannot
   restart in place: `rewind_image` is refused with the fix, and a restart of the server recovers
   the same way (the supervisor holds the port across its child's restarts, but a rewind there is a

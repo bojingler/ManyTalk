@@ -1737,13 +1737,19 @@ impl Parent {
         running.control(&crate::takeover::floor_line(read_only.as_deref()));
     }
 
-    /// The port a ready child's browser tools bound (`pagePort`, slice WS-MC5), kept in the start
-    /// line of every later child, which binds it again.
+    /// The port a ready child's browser tools bound and the page's token (`pagePort`,
+    /// `pageToken`, slice WS-MC5), kept in the start line of every later child, which serves the
+    /// page under them again — a token fresh when the port before was taken.
     fn keep_page_port(&mut self, ready: &Value) {
         if let Some(port) = page_port(ready) {
             self.start.retain(|(key, _)| key != "pagePort");
             self.start
                 .push(("pagePort".to_string(), Value::count(port)));
+        }
+        if let Some(token) = page_token(ready) {
+            self.start.retain(|(key, _)| key != "pageToken");
+            self.start
+                .push(("pageToken".to_string(), Value::str(token)));
         }
     }
 

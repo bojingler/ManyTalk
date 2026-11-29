@@ -431,13 +431,14 @@ McpEndpoint >> serveInbox: anInbox [
 
 { #category : #serving }
 McpEndpoint >> serveFrom: anInbox [
-	"One round of serve:: false at the end of the input."
+	"One round of serve:: false at the end of the input. The browser page's answers queued before a message are taken before it (slice WS-MC5), as McpHttp >> serveRound takes them: a repeated call after the user answered finds the answer."
 	| var any |
 	any := false.
 	[ anInbox isEmpty ] whileFalse: [ | item |
 		item := anInbox next.
 		(item isKindOf: String) ifFalse: [ ^ false ].
 		any := true.
+		self serveBrowserAnswers.
 		self receive: item.
 		"A rewind_image ends this image's serving (slice WS-RJ1): the lines not taken stay with the host for the next image."
 		restartRequest isNil ifFalse: [ ^ false ] ].

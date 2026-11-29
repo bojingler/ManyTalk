@@ -627,7 +627,8 @@ pub struct Body {
     /// `--open` for this image (slice WS-CC3).
     pub open: OpenBrowser,
     /// What the child's `ready` line carries beside its unit: the port the browser tools bound
-    /// (`pagePort`), which the parent hands the next child (slice WS-MC5).
+    /// and the page's token (`pagePort`, `pageToken`), which the parent hands the next child
+    /// (slice WS-MC5).
     pub ready: crate::supervisor::ReadyExtra,
     /// `--mcp-tools` (D.5).
     pub tools: ToolProfile,
@@ -1757,8 +1758,12 @@ fn serve_body(
             .ready
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        ready.retain(|(key, _)| key != "pagePort");
+        // The token too: a port taken meanwhile gave way to a free one under a fresh token
+        // (`McpStdio browserToolsOn:token:writer:`), which every later image must take. The
+        // pipe to the parent is the children's alone, as the start line's.
+        ready.retain(|(key, _)| key != "pagePort" && key != "pageToken");
         ready.push(("pagePort".to_string(), crate::journal::Value::count(port)));
+        ready.push(("pageToken".to_string(), crate::journal::Value::str(token)));
     }
     // The same process, re-armed with the carrier's `serve`: the endpoint and its workspaces are
     // the process's that made the carrier.
@@ -1929,7 +1934,8 @@ fn take_floor(
 /// answered once the listener serves; with [`OpenBrowser::Opened`] — a restarted child, a rewound
 /// image — nothing opened when the image serves the page on the port and under the token of the
 /// image before (`kept`, slice WS-MC5), since a tab opened before reconnects to it by itself, and
-/// the browser opened on the new URL when the port could not be bound again. Standard error names
+/// the browser opened on the new URL, a fresh token in it, when the port could not be bound
+/// again. Standard error names
 /// the port alone, never the token; the launcher's argument carries it, visible to local `ps` for
 /// a moment (SECURITY.md). A launch that fails is a note, not an error.
 fn open_once(open: OpenBrowser, url: &str, with_file: bool, kept: bool) {

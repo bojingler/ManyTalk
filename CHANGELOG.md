@@ -25,7 +25,8 @@ administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by 
   [ADR-035](docs/adr/ADR-035-claude-code-mcp.md)'s notes of the slice).
 - **The browser tab of the plugin's `browser` option outlives a rewind and a restart.** The image
   serves the page again on the same port under the same token, so the tab reconnects by itself;
-  only when another program took the port meanwhile does the browser open on the new address.
+  only when another program took the port meanwhile does the browser open on a new address, under
+  a fresh token ([SECURITY.md](SECURITY.md) states the moment between).
 - **A command-line plugin install**: the guide's section 3.5 names all four options
   (`claude plugin install … --config` sets only those it names, and an unset `manytalk` leaves
   the server without its command) and `claude plugin configure`.
@@ -36,6 +37,9 @@ administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by 
   unit of its own under the label. `image_info`'s journal lists the last units closed, newest
   first, with their labels and times, and `/manytalk:rewind-image` takes a unit's label as well as
   its number.
+- **An answer in the browser page reaches the model's repeated call.** A `save_method` repeated
+  right after the user answered its approval in the page could be asked again (`approvalPending`):
+  the endpoint took the call before the answer queued ahead of it. Found as two flaky tests.
 
 ## [0.7.0] - 2026-11-29
 

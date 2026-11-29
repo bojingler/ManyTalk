@@ -50,12 +50,12 @@ McpStdio class >> sourcesDir: aPathOrNil applicationPackages: someNamesOrNil web
 
 { #category : #'instance creation' }
 McpStdio class >> browserToolsOn: aPort token: aTokenTextOrNil writer: aWriterOrNil [
-	"The browser tools' server, started — bound on 127.0.0.1 at aPort, 0 picking a free port —, with the page's token aTokenTextOrNil, or a fresh one for nil, and the sources writer aWriterOrNil. Since slice WS-MC5 the host keeps the port and the token across the image's restarts — a crash's, a hang's, a rewind's —, so that a tab opened before reconnects by itself to the new image (the page reconnects with the URL it has); a port that cannot be bound again, another process having taken it meanwhile, gives way to a free one, the token kept, and the host opens the browser on the new URL."
+	"The browser tools' server, started — bound on 127.0.0.1 at aPort, 0 picking a free port —, with the page's token aTokenTextOrNil, or a fresh one for nil, and the sources writer aWriterOrNil. Since slice WS-MC5 the host keeps the port and the token across the image's restarts — a crash's, a hang's, a rewind's —, so that a tab opened before reconnects by itself to the new image (the page reconnects with the URL it has). A port that cannot be bound again — another process took it meanwhile, and the tab's reconnection, its token among it, may reach that process — gives way to a free one under a fresh token, and the host opens the browser on the new URL."
 	^ [ (self browserToolsServerOn: aPort token: aTokenTextOrNil writer: aWriterOrNil) start; yourself ]
 		on: NetError
 		do: [ :error |
 			aPort = 0 ifTrue: [ error pass ].
-			error return: ((self browserToolsServerOn: 0 token: aTokenTextOrNil writer: aWriterOrNil) start; yourself) ]
+			error return: ((self browserToolsServerOn: 0 token: nil writer: aWriterOrNil) start; yourself) ]
 ]
 
 { #category : #'instance creation' }

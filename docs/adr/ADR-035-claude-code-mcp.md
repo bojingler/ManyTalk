@@ -1838,8 +1838,8 @@ a process's and a port's (D.3, WS-MC3's m2), as today.
 
 **K.8 Files changed under a running image** (question K7). *(Built by slice WS-MV5: see its notes;
 slice WS-MC5 made the sources writer's cut read a comment on a definition line as mt_syntax's
-reader does, and guards every write by reading the new text back: its notes.)* F.4 says the image does not see them, and
-question 7 of D119 decided "not now" for a tool that takes edited files in; this reverses both, and
+reader does, and guards every write by reading the new text back: its notes.)* F.4 says the image
+does not see them, and question 7 of D119 decided "not now" for a tool that takes edited files in; this reverses both, and
 J6's option (b) (D122). By polling: before every MCP call (J.7's comparison per file) and every 2
 seconds while a tab is connected — std alone; a file watcher (FSEvents, inotify,
 `ReadDirectoryChangesW`) would be three new foreign functions for ADR-007's list, or a dependency. A
@@ -9271,14 +9271,19 @@ front draws the page's token once (16 bytes of entropy, as `serve`'s) and the st
 to every child through the pipe (`pageToken`); a child's `ready` line names the port its listener
 bound (`pagePort`), which the parent puts in every later child's start line; a rewound image in the
 same child binds that port again. `McpStdio browserToolsOn:token:writer:` gives way to a free port
-when the kept one is taken, the token kept, and the host then opens the browser on the new URL
-(`open_once`'s `kept`); otherwise it opens nothing and says `… serve the page on port <n> again,
-under the same token`. `--token-file` is written again with the same line. The token lives as long
-as the command, as `serve --project --mcp`'s held tokens do (J5 (b)). *Tests*: the debug
+when the kept one is taken, under a fresh token — the tab's reconnection, its token among it, may
+have reached the process that took the port —, which the ready line hands the parent beside the
+port (`pageToken`), and the host then opens the browser on the new URL (`open_once`'s `kept`);
+otherwise it opens nothing and says `… serve the page on port <n> again, under the same token`.
+`--token-file` is written again with the same line. The token lives as long as the command, as
+`serve --project --mcp`'s held tokens do (J5 (b)); unlike them, a port given up for a moment: a
+local process that took it and gave it back before the new image bound it would hold a token that
+still opens the page, which `SECURITY.md` states (the `browser` option is for a machine of one's
+own, its launcher's argument showing the token anyway). *Tests*: the debug
 supervisor test, renamed `the_browser_opens_once_and_its_page_outlives_a_rewind_and_a_restart`: the
 page answers on the first URL after the rewind and after the crash's restart, the browser opened
-once; `McpEndpointTest`'s fallback test (a held port gives way, the token kept; a freed port bound
-again); the URL's unit test.
+once; `McpEndpointTest`'s fallback test (a held port gives way under a fresh token; a freed port
+bound again under the kept one); the URL's unit test.
 
 **3. A command-line plugin install** sets only the options its `--config` names; Claude Code said
 "3 userConfig options not yet set" and an unset option's placeholder reaches the server's command
@@ -9315,6 +9320,19 @@ units (`journal.rs`'s `units_listed`, `UNITS_LISTED`), and the endpoint adds eac
 label, reports the unit with its label and time, and asks when the number given is not the unit
 described. What Claude Code's own suggestion list shows is Claude Code's. The script's terminals
 and 3.5's expected refusal are the script's (D155's), not the product's.
+
+**Found on the way: the page's answer and the model's repeated call.** `serve.rs`'s
+`an_approval_is_answered_in_the_browser_page` and
+`a_grant_is_given_listed_and_revoked_in_the_browser_page` failed in three of four full runs of the
+suite on v0.7.0 itself on the release machine this morning (alone, and at the gates, they passed):
+the repeated `save_method` after the tab's `approvals.answer` was asked again, `approvalPending`.
+The listener queues the page's answer for the endpoint before it tells the tab
+(`answerApproval:decision:presenting:`), but the carrier's round took the inbox's messages before
+the endpoint's slice drained that queue, so a call that came in the same round met the approval
+still unanswered. `McpHttp >> serveRound` and `McpEndpoint >> serveFrom:` (stdio, `--web-port`) now
+take the queued answers before each message: an answer the user gave before the model's call decides
+it. After it the suite passed five runs of five (four at the default threads, one at four threads,
+where v0.7.0 failed both tests).
 
 **The walkthrough's rest** — parts 5.5 to 6: the take-over's notice to a session attached before
 the writer ends, 5.7's third start and kill, part 6's unanswered approval — is written for the
