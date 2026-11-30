@@ -1,0 +1,525 @@
+//! The holders of token files (ADR-035 D.3; slice WS-K53): which process a token file is of, told
+//! after that process ended however it ended.
+//!
+//! A clean stop, `SIGINT`, `SIGTERM`, `SIGHUP` and a Windows console's events remove the token
+//! files a server wrote (slices WS-MC3b, WS-K38 and WS-MC4). `SIGKILL`, a crash and a console host
+//! that ends without its close event left them, each holding a token no server accepts any more —
+//! `manytalk mcp header --port <n>` handed a client that dead token, for whatever then listened on
+//! the port. So every token file the commands write — `serve`'s `--token-file` and MCP token's
+//! file, `manytalk mcp --web-port`'s `--token-file` — gets a **holder record** in the default token
+//! directory (`~/.manytalk/tokens/`, [`crate::mcp::tokens_dir`]):
+//!
+//! - `<pid>-<nonce>.held`, which the writing process locks with the operating system's lock on the
+//!   file (`File::try_lock`: `flock` on POSIX, `LockFileEx` on Windows) and holds for as long as it
+//!   holds the token file. The system releases the lock with the process, whether it stopped,
+//!   crashed or was killed, so a lock that can be taken is a holder that is gone. A reused pid is
+//!   never taken for the holder: the lock, not the pid, says it, and a process that took the dead
+//!   one's pid holds no lock on its record. This is the project's lock's own means (C.3; slice
+//!   WS-K35), and needs no foreign function.
+//! - `<pid>-<nonce>.holder` beside it, a few lines of text: the pid (for the notes alone), the token
+//!   file's kind, its identity — device and inode on POSIX; on Windows its creation and last-write
+//!   times and its length — and its absolute path. On Windows the locked file cannot be read by
+//!   another process, hence the two files (as the project's lock's `mcp.held` beside `mcp.lock`).
+//!
+//! Both are created afresh for their user alone (mode 0600 in a directory made 0700 on POSIX; on
+//! Windows the profile's owner-only ACL, as the token files', slice WS-MC4). A record names no token.
+//!
+//! **The sweep** ([`sweep`]) runs at every `manytalk serve` start, every `manytalk mcp` start with
+//! `--web-port`, and in `manytalk mcp header`: each record whose lock it can take is a dead holder's,
+//! whose token file it removes — only while that file is still the one written (the same identity,
+//! a regular file holding what manytalk writes), so that a later server's file at the same path
+//! stays — and then the record. A live holder's lock refuses it, and its files stay. A token file of
+//! the directory that no live record names — written by manytalk 0.7.0 or earlier, or by a process
+//! that could not record itself — has a holder that cannot be told: it is left as it is, and the
+//! starts name it on standard error. A file is never removed for its pid alone.
+
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use crate::mcp::Written;
+
+/// The suffix of a holder's lock file.
+const HELD_SUFFIX: &str = ".held";
+
+/// The suffix of a holder's record.
+const RECORD_SUFFIX: &str = ".holder";
+
+/// A record's first line, its format's name and version.
+const RECORD_HEADER: &str = "manytalk token holder 1";
+
+/// The directory of the holder records: the default token directory, `~/.manytalk/tokens/`
+/// ([`crate::mcp::tokens_dir`]); `None` without a home directory, where no holder is recorded.
+pub(crate) fn records_dir() -> Option<PathBuf> {
+    crate::mcp::tokens_dir()
+}
+
+/// The word a record names a kind of token file by.
+fn kind_word(kind: Written) -> &'static str {
+    match kind {
+        Written::TokenFile => "page",
+        Written::McpToken => "mcp",
+        Written::Trace => "trace",
+    }
+}
+
+/// The kind a record's word names.
+fn kind_of(word: &str) -> Option<Written> {
+    match word {
+        "page" => Some(Written::TokenFile),
+        "mcp" => Some(Written::McpToken),
+        _ => None,
+    }
+}
+
+/// The identity of the regular file at `path` (not a link): its device, inode, modification time
+/// and length on POSIX — a file system may give a new file the inode a removed one had —; on
+/// Windows its creation and last-write times and its length (std offers no file index there yet,
+/// and NTFS may give a file made again under a removed one's name its creation time); `None` for
+/// anything else, or where it cannot be read.
+pub(crate) fn identity(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(format!(
+            "{}:{}:{}.{:09}:{}",
+            meta.dev(),
+            meta.ino(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.len()
+        ))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        Some(format!(
+            "{}:{}:{}",
+            meta.creation_time(),
+            meta.last_write_time(),
+            meta.file_size()
+        ))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        None
+    }
+}
+
+/// The record of this process as the holder of one token file: its lock file, locked for as long
+/// as this value lives, and its record (the module documentation). Dropped without
+/// [`remove`](Self::remove), its lock goes and its files stay, for the next sweep.
+#[derive(Debug)]
+pub(crate) struct Holder {
+    /// `<pid>-<nonce>.held`, open and locked.
+    held: File,
+    /// Its path.
+    held_path: PathBuf,
+    /// `<pid>-<nonce>.holder`.
+    record: PathBuf,
+}
+
+impl Holder {
+    /// Records this process in `dir` as the holder of the token file at `path`, written as `kind`
+    /// just before; `None` when it cannot — a path that is not UTF-8 or holds a line end, no
+    /// identity, no entropy, a directory or a file that cannot be made, a lock the file system
+    /// refuses —, and the file's holder then cannot be told, as of a file 0.7.0 wrote.
+    pub(crate) fn record(dir: &Path, path: &Path, kind: Written) -> Option<Holder> {
+        let path = std::path::absolute(path).ok()?;
+        let text = path.to_str().filter(|text| !text.contains(['\n', '\r']))?;
+        let identity = identity(&path)?;
+        let nonce = mt_net::entropy::session_token().ok()?;
+        let name = format!("{}-{}", std::process::id(), &nonce[..16]);
+        let held_path = dir.join(format!("{name}{HELD_SUFFIX}"));
+        let held = crate::mcp::create_private_file(&held_path, "the token file's holder").ok()?;
+        if held.try_lock().is_err() {
+            drop(held);
+            let _ = std::fs::remove_file(&held_path);
+            return None;
+        }
+        let record = dir.join(format!("{name}{RECORD_SUFFIX}"));
+        let body = format!(
+            "{RECORD_HEADER}\npid {}\nfile {} {identity} {text}",
+            std::process::id(),
+            kind_word(kind)
+        );
+        if crate::mcp::write_private_line(&record, "the token file's holder", &body).is_err() {
+            let _ = std::fs::remove_file(&record);
+            let _ = std::fs::remove_file(&held_path);
+            return None;
+        }
+        Some(Holder {
+            held,
+            held_path,
+            record,
+        })
+    }
+
+    /// The record's path.
+    #[cfg(test)]
+    pub(crate) fn record_path(&self) -> &Path {
+        &self.record
+    }
+
+    /// Removes the record, the holder's part of its stop once its token file is removed: the
+    /// record first, then the lock file while it is still locked, then the lock goes with the
+    /// handle. A sweep that meets the lock file without its record removes it.
+    pub(crate) fn remove(self) {
+        let _ = std::fs::remove_file(&self.record);
+        let _ = std::fs::remove_file(&self.held_path);
+        drop(self.held);
+    }
+}
+
+/// One token file a record names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+    /// Its kind.
+    kind: Written,
+    /// Its identity when written ([`identity`]).
+    identity: String,
+    /// Its absolute path.
+    path: PathBuf,
+}
+
+impl Entry {
+    /// Whether the file at the path is still the one written: the same identity, a regular file
+    /// holding what manytalk writes as its kind.
+    fn still_written(&self) -> bool {
+        if identity(&self.path).as_deref() != Some(self.identity.as_str()) {
+            return false;
+        }
+        let mut head = vec![0u8; 512];
+        let Ok(read) = File::open(&self.path).and_then(|mut file| file.read(&mut head)) else {
+            return false;
+        };
+        head.truncate(read);
+        crate::mcp::is_written_as(&head, self.kind)
+    }
+}
+
+/// A record read back: the pid it names, and its files.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Record {
+    pid: Option<u32>,
+    files: Vec<Entry>,
+}
+
+/// Reads the record `text`; a line it does not know is skipped, and so is a record of another
+/// format.
+fn parse_record(text: &str) -> Record {
+    let mut lines = text.lines();
+    if lines.next() != Some(RECORD_HEADER) {
+        return Record::default();
+    }
+    let mut record = Record::default();
+    for line in lines {
+        if let Some(pid) = line.strip_prefix("pid ") {
+            record.pid = pid.trim().parse().ok();
+        } else if let Some(rest) = line.strip_prefix("file ") {
+            let mut parts = rest.splitn(3, ' ');
+            let (Some(kind), Some(identity), Some(path)) =
+                (parts.next().and_then(kind_of), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            let path = PathBuf::from(path);
+            if path.is_absolute() && !identity.is_empty() {
+                record.files.push(Entry {
+                    kind,
+                    identity: identity.to_string(),
+                    path,
+                });
+            }
+        }
+    }
+    record
+}
+
+/// Reads the record at `path`; an empty one when it cannot be read.
+fn read_record(path: &Path) -> Record {
+    std::fs::read_to_string(path).map_or_else(|_| Record::default(), |text| parse_record(&text))
+}
+
+/// What a sweep did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Swept {
+    /// The token files removed, each with the pid its gone holder's record named.
+    pub removed: Vec<(PathBuf, Option<u32>)>,
+    /// The token files of the directory whose holder cannot be told, left as they are.
+    pub untold: Vec<PathBuf>,
+}
+
+/// Whether `stem` is a record's name without its suffix: `<pid>-<nonce>`.
+fn is_record_stem(stem: &str) -> bool {
+    stem.split_once('-').is_some_and(|(pid, nonce)| {
+        !pid.is_empty()
+            && pid.bytes().all(|b| b.is_ascii_digit())
+            && !nonce.is_empty()
+            && nonce.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+/// Sweeps the records directory `dir` (the module documentation): removes the token files of every
+/// holder that is gone, each only while it is still the file written, and the holder's record;
+/// answers them, and the token files of the directory that no live record names.
+pub(crate) fn sweep(dir: &Path) -> Swept {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Swept::default();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    let mut swept = Swept::default();
+    let mut held = Vec::new();
+    for name in &names {
+        let Some(stem) = name
+            .strip_suffix(HELD_SUFFIX)
+            .filter(|stem| is_record_stem(stem))
+        else {
+            continue;
+        };
+        let held_path = dir.join(name);
+        let record_path = dir.join(format!("{stem}{RECORD_SUFFIX}"));
+        let Ok(lock) = File::options().read(true).write(true).open(&held_path) else {
+            continue;
+        };
+        match lock.try_lock() {
+            Ok(()) => {
+                // The system released the holder's lock: the holder is gone, whatever its pid
+                // names now. Its lock is this sweep's until the record is removed, so that two
+                // sweeps never act on one record.
+                let record = read_record(&record_path);
+                for entry in &record.files {
+                    if entry.still_written() && std::fs::remove_file(&entry.path).is_ok() {
+                        swept.removed.push((entry.path.clone(), record.pid));
+                    }
+                }
+                let _ = std::fs::remove_file(&record_path);
+                let _ = std::fs::remove_file(&held_path);
+                drop(lock);
+            }
+            // A live holder, or a lock that cannot be told: its files stay.
+            Err(_) => held.extend(read_record(&record_path).files.into_iter().map(|e| e.path)),
+        }
+    }
+    for name in &names {
+        if name.ends_with(HELD_SUFFIX) || name.ends_with(RECORD_SUFFIX) {
+            continue;
+        }
+        let path = dir.join(name);
+        let named = swept
+            .removed
+            .iter()
+            .map(|(removed, _)| removed)
+            .chain(&held)
+            .any(|other| crate::mcp::same_path(other, &path));
+        if !named && holds_a_token(&path) {
+            swept.untold.push(path);
+        }
+    }
+    swept
+}
+
+/// Whether the regular file at `path` holds what manytalk writes into a token file: the MCP token,
+/// or the page's URL with its token.
+fn holds_a_token(path: &Path) -> bool {
+    if identity(path).is_none() {
+        return false;
+    }
+    let mut head = vec![0u8; 512];
+    let Ok(read) = File::open(path).and_then(|mut file| file.read(&mut head)) else {
+        return false;
+    };
+    head.truncate(read);
+    [Written::McpToken, Written::TokenFile]
+        .into_iter()
+        .any(|kind| crate::mcp::is_written_as(&head, kind))
+}
+
+/// The sweep of a start (`manytalk serve`, `manytalk mcp --web-port`): the default token directory
+/// swept, each file removed and each file whose holder cannot be told named on standard error as
+/// `command`'s note.
+pub(crate) fn sweep_at_start(command: &str) {
+    let Some(dir) = records_dir() else {
+        return;
+    };
+    let swept = sweep(&dir);
+    for (path, pid) in &swept.removed {
+        errln!(
+            "manytalk {command}: removed {}, a token file of {} that ended without its stop (killed or crashed)",
+            path.display(),
+            pid.map_or_else(|| "a server".to_string(), |pid| format!("process {pid}"))
+        );
+    }
+    for path in &swept.untold {
+        errln!(
+            "manytalk {command}: left {}: which process wrote it cannot be told (manytalk 0.7.0 or earlier); remove it once no server of its port runs",
+            path.display()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("manytalk-holders-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const TOKEN_A: &str = "0123456789abcdef0123456789abcdef";
+    const TOKEN_B: &str = "fedcba9876543210fedcba9876543210";
+
+    /// A record as a holder that is gone leaves it: its lock file unlocked, its pid `pid`.
+    fn dead_record(dir: &Path, pid: u32, file: &Path, kind: Written) {
+        let stem = format!("{pid}-00112233aabbccdd");
+        std::fs::write(dir.join(format!("{stem}{HELD_SUFFIX}")), "").unwrap();
+        std::fs::write(
+            dir.join(format!("{stem}{RECORD_SUFFIX}")),
+            format!(
+                "{RECORD_HEADER}\npid {pid}\nfile {} {} {}\n",
+                kind_word(kind),
+                identity(file).unwrap(),
+                std::path::absolute(file).unwrap().display()
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_record_reads_back_and_a_foreign_one_names_nothing() {
+        let text = format!(
+            "{RECORD_HEADER}\npid 42\nfile mcp 1:2 /tmp/a b.token\nfile odd 1:2 /x\nfile page 3:4 rel\n"
+        );
+        let record = parse_record(&text);
+        assert_eq!(record.pid, Some(42));
+        assert_eq!(
+            record.files,
+            vec![Entry {
+                kind: Written::McpToken,
+                identity: "1:2".to_string(),
+                path: PathBuf::from("/tmp/a b.token"),
+            }]
+        );
+        assert_eq!(parse_record("pid 42\nfile mcp 1:2 /x\n"), Record::default());
+        assert!(is_record_stem("12-00ff") && !is_record_stem("12") && !is_record_stem("x-00"));
+    }
+
+    /// WS-K53: a live holder's file survives a sweep; once the holder is gone — its lock released,
+    /// as the system releases it with a killed process — the sweep removes the file and the record.
+    #[test]
+    fn a_live_holders_file_stays_and_a_gone_holders_goes() {
+        let dir = scratch("live");
+        let records = dir.join("tokens");
+        let file = records.join("8796.mcp.token");
+        let written = crate::mcp::OwnFile::write_held(
+            &file,
+            "--mcp-token-file",
+            TOKEN_A,
+            Written::McpToken,
+            Some(&records),
+        )
+        .unwrap();
+        let record = written.holder_record().unwrap().to_path_buf();
+        assert_eq!(sweep(&records), Swept::default());
+        assert!(file.exists() && record.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for path in [&record, &record.with_extension("held")] {
+                let mode = std::fs::metadata(path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+            }
+        }
+        // The holder gone without its stop: its lock released with the handle, the files left.
+        drop(written);
+        let swept = sweep(&records);
+        assert_eq!(
+            swept.removed,
+            vec![(
+                std::path::absolute(&file).unwrap(),
+                Some(std::process::id())
+            )]
+        );
+        assert!(!file.exists() && !record.exists());
+        assert_eq!(std::fs::read_dir(&records).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WS-K53: a record naming a live process — a reused pid, here this test's own — whose lock is
+    /// free is a gone holder's: the pid tells nothing.
+    #[test]
+    fn a_reused_pid_is_not_taken_for_the_holder() {
+        let dir = scratch("reused");
+        let file = dir.join("8797.mcp.token");
+        std::fs::write(&file, format!("{TOKEN_A}\n")).unwrap();
+        dead_record(&dir, std::process::id(), &file, Written::McpToken);
+        let swept = sweep(&dir);
+        assert_eq!(swept.removed.len(), 1, "{swept:?}");
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WS-K53: a gone holder's record whose path a later server wrote again — another file there —
+    /// removes the record alone, and that file, which no live record names here, is left and named
+    /// as a file nothing records is; a file that is no token is neither.
+    #[test]
+    fn a_later_file_at_the_path_stays_and_an_untold_one_is_named() {
+        let dir = scratch("later");
+        let file = dir.join("page.url");
+        std::fs::write(&file, format!("http://127.0.0.1:1/?token={TOKEN_A}\n")).unwrap();
+        dead_record(&dir, 1, &file, Written::TokenFile);
+        std::fs::remove_file(&file).unwrap();
+        let mut replaced = File::create_new(&file).unwrap();
+        std::io::Write::write_all(
+            &mut replaced,
+            format!("http://127.0.0.1:8798/?token={TOKEN_B}\n").as_bytes(),
+        )
+        .unwrap();
+        drop(replaced);
+        let old = dir.join("8799.mcp.token");
+        std::fs::write(&old, format!("{TOKEN_A}\n")).unwrap();
+        std::fs::write(dir.join("notes.txt"), "mine\n").unwrap();
+        let swept = sweep(&dir);
+        assert!(swept.removed.is_empty(), "{swept:?}");
+        assert_eq!(swept.untold, vec![old.clone(), file.clone()]);
+        assert!(old.exists() && file.exists());
+        assert!(dir.join("notes.txt").exists());
+        assert!(
+            !dir.join(format!("1-00112233aabbccdd{RECORD_SUFFIX}"))
+                .exists()
+        );
+        assert!(
+            !dir.join(format!("1-00112233aabbccdd{HELD_SUFFIX}"))
+                .exists()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WS-K53: a gone holder's file that is no longer what manytalk writes stays.
+    #[test]
+    fn a_file_changed_since_is_left() {
+        let dir = scratch("changed");
+        let file = dir.join("page.url");
+        std::fs::write(&file, format!("http://127.0.0.1:1/?token={TOKEN_A}\n")).unwrap();
+        dead_record(&dir, 1, &file, Written::TokenFile);
+        // The record names the file as it is now, whose content is no longer manytalk's.
+        std::fs::write(&file, "my own notes now\n").unwrap();
+        dead_record(&dir, 1, &file, Written::TokenFile);
+        let swept = sweep(&dir);
+        assert!(swept.removed.is_empty(), "{swept:?}");
+        assert!(file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
