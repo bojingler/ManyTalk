@@ -4769,7 +4769,8 @@ reform 00:53 to 01:11, k10e (rung 10 at 16 threads) 01:14 to 01:18, countup 01:2
   4 600 to 4 608** (at 512 MiB 4 575 to 4 582 against 3 647 to 3 656; at 1 GiB and 16 copy threads
   5 386 to 6 529 against 4 563 to 5 042): 0.9 to 2.1 GiB committed that no page touches. It stays
   within the default ceiling, which bounds the commit charge (D124); its source was not looked into
-  (D75).
+  (D75). WS-W3 found it: the copy's commit ahead at the largest copy, which the heap rule puts
+  later at `on`, not the region (the section "WS-W3's look at the Windows commit charge" below).
 - *Rung 10 at the machine's workers* follows the copy threads the count-up draws, at both settings
   (the Linux machine: 8, 16 or 32 from run to run; the Windows machine: 8 in most runs). In 2 of 15
   timed `par:on` runs on the Linux machine the count-up ended without a break-even and copied on one
@@ -4854,6 +4855,71 @@ and 1.042 within 1 + σ, the suites 0.973 to 0.992. Not read on the Windows mach
    threads on both machines; on the Windows machine a hold of their own (k10e).
 6. *Footprints* are the Linux machine's peak resident set (GNU time) and the Windows machine's peak
    commit charge, its peak working set beside (WS-P10.2's reader), as WS-P10.2 read them.
+
+## WS-W3's look at the Windows commit charge (2026-12-01)
+
+A bounded look (D75, in D131's form) at WS-P12.2's open item above: on the administrator's Windows
+machine rung 10's peak commit charge reads 0.9 to 2.1 GiB higher at `on` than at `off` while the
+peak working set is equal. Counted, not timed, on the release build of main 9f42adc8, 00:13 to
+00:19: the bench `gc_costs`'s G10 cell at 1 GiB under the reference executor at both settings (one
+timed and one `gc-log` run each, the footprint read by WS-P10.2's reader), and a measuring patch,
+never committed, that traced every reservation's reserve, commit and decommit, which space each
+belongs to, and the copy's commit ahead. Data, not a measurement; the work directory there was
+removed after it.
+
+**The reproduction.** Peak commit 6 777 MiB at `on` against 4 613, peak working set 4 463 against
+4 481 MiB: WS-P12.2's readings. The collections are WS-P12.2's `gc-log` runs' too: at `on` the
+setup's request copies 141.8 M words, the churn makes no collection, and the request after the loop
+copies 141.8 M words out of a from-space of 438.6 M carved words; at `off` the loop collects once,
+at 288.5 M words, and the request after it finds 297.4 M.
+
+**The cause: the copy's commit ahead, not the region.**
+
+- *The region* commits 16.3 MiB of its 65.2 MiB reservation, counted once. No space is committed
+  at a size that counts the region's words twice, and the touch-ahead (WS-FC6) touches every page
+  it commits.
+- *A copy commits its to-space ahead* up to `copy_bound` — the from-space's carved words and a
+  chunk's tail for each thread and label — before anything moves (ADR-024 B.6; ADR-034 C.6, "at a
+  copy's commit ahead, where the peak is reached"), here through `copy_fits`' commit test under
+  `auto` (ADR-034 B.2). The copy fills the live words alone. So the peak charge is about twice the
+  from-space's carved words at the largest copy, whatever survives it.
+- *Where the largest copy falls is the heap rule's.* At `on` the region takes the image's code out
+  of the first copies (2.34 M live words against 4.47 M), which moves the rule's build schedule,
+  about six times the live words a collection: a full collection lands at 88.2 M words, and the
+  setup's request keeps its budget of 452 M words (E.4: a request changes B through the floor
+  alone; D138 (1)). The churn's 296.5 M words then fit below the threshold, and the request after
+  the loop copies the whole 3 347 MiB from-space: its to-space is committed from 1 086 to
+  3 347 MiB, **2 260 MiB committed ahead and never touched** (the trace's peak 6 714 MiB: the
+  semispaces 3 351 and 3 347 MiB, the region 16). At `off` the request leaves twice the live
+  words, the loop collects at 288.5 M, and the churn after it carves into that copy's commit ahead
+  (1 095 MiB), so the commit at the peak is touched (4 554 MiB: 2 284 and 2 270). The process's
+  commit outside the reservations is 63 and 59 MiB (the class table and the collector's tables).
+- *WS-P12.2's other cells read the same*: at 512 MiB twice the 59.6 M words between the two
+  settings' from-spaces at the request after the loop is 910 MiB, against the 925 read; at 16 copy
+  threads the loop's one collection falls at the threshold the setup's request left, 358 to 415 M
+  words at `on` against 288 to 333 M.
+
+**The options.**
+
+- (a) *Record it* (this section, WS-P12.2's notes, RESULTS.md, the roadmap, `docs/cli.md`): no
+  code, no risk. The charge stays within the ceiling (D124; D125's cap of the commit ahead).
+- (b) *Give back the to-space above the copy's top after the copy*: small, but it lowers the charge
+  between collections, not the peak, which falls inside the copy, and the mutator's carves commit
+  those pages again.
+- (c) *Commit ahead only an estimate* — the last collection's live words and a margin —, the copy's
+  carves committing past it on demand (`Space::carve_for_copy`): a few lines in
+  `fit_copy_commit`. A probe that capped the commit ahead at the live words and 64 MiB read the
+  same collections, a peak commit of 4 572 MiB at `on` against 4 540 at `off`, the working set
+  unchanged. But a commit refused past the estimate then ends the process inside the copy, where
+  today the refusal comes before anything moves and under `auto` turns the collection into a
+  compaction (ADR-034 B.2; ADR-024 B.6).
+- (d) *(c) with a headroom test*: the full commit ahead kept wherever the system's available commit
+  (`GlobalMemoryStatusEx`) does not hold the whole bound; a new foreign call (ADR-007), its answer
+  advisory against other processes' commits; M.
+
+(c) and (d) change what a refused commit does in the middle of a copy (B.2), so they are the
+administrator's to decide. The slice recommended (a), which the integrator took (2026-12-01), the
+administrator approving afterwards.
 
 ## Implementation notes of slice WS-FC2b (after the release gate; ADR-033 G.2, H.3; 2026-11-26)
 

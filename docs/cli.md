@@ -313,11 +313,14 @@ twice its 1 GiB ceiling. Now the heap's charge, both semispaces' committed pages
 tables', is held within the ceiling: a pause whose charge, with what the heap commits before its
 next collection, passes the ceiling gives back the excess alone, the pages never touched first,
 and a copy commits ahead only within the room the ceiling leaves, committing past it on demand;
-a pause within the ceiling gives nothing back. A copy may pass the ceiling by the words it
-copies and one 16 MiB commit step, the pause returning within it. Where the system refuses a
-commit past that room, the process's out-of-memory report comes inside the copy, not before it
-(ADR-024 B.6 as amended). Nothing changes on macOS and Linux, which charge touched pages, nor
-under `--heap-fixed`, which has no ceiling.
+a pause within the ceiling gives nothing back. Within the room, a copy commits its to-space
+up to the from-space's allocated words before anything moves and touches the survivors alone, so
+the peak commit charge may reach about twice the largest copy's from-space while the working set
+stays near the live data ([ADR-033](adr/ADR-033-zoning.md)'s look of WS-W3). A copy may pass the
+ceiling by the words it copies and one 16 MiB commit step, the pause returning within it. Where the
+system refuses a commit past that room, the process's out-of-memory report comes inside the copy,
+not before it (ADR-024 B.6 as amended). Nothing changes on macOS and Linux, which charge touched
+pages, nor under `--heap-fixed`, which has no ceiling.
 
 **The pages touched ahead** ([ADR-032 F item 3](adr/ADR-032-parallel-copying.md) as amended; the
 administrator's decision D138; slice WS-FC6): between collections a copying heap touches its idle
