@@ -109,6 +109,9 @@ impl SharedHeap {
         // in its space.
         #[cfg(feature = "barrier-verify")]
         crate::barrier_verify::record(self, body + index);
+        // The measuring build `interp-stats` (slice WS-J0A; ADR-033 B.9's input to J0): the call.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::StoreSite);
     }
 
     /// The range form of the store site for the image's load (ADR-033 B.5): the loaded words

@@ -74,6 +74,9 @@ impl Interpreter {
         if process.frames[index].is_native() {
             return Err(VmError::Layout("a native frame has no context"));
         }
+        // The measuring build `interp-stats` (slice WS-J0A): a context materialised.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::ContextsMaterialised);
         let class = self.require_class(well_known_classes::CONTEXT)?;
         let num_temps = process.frames[index].num_temps as usize;
         let mut request =
@@ -210,6 +213,9 @@ impl Interpreter {
         index: usize,
         literal: usize,
     ) -> Result<Oop, VmError> {
+        // The measuring build `interp-stats` (slice WS-J0A): a closure created.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::ClosuresCreated);
         self.materialise(heap, process, index)?;
         let class = self.require_class(well_known_classes::BLOCK_CLOSURE)?;
         let tag = self.runtime_tag(process)?;
@@ -363,6 +369,9 @@ impl Interpreter {
         frame.closure = closure;
         frame.outer = outer;
         frame.home = home;
+        // The measuring build `interp-stats` (slice WS-J0A): a block activation.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::BlockActivations);
         process.push_frame(frame);
         Ok(())
     }

@@ -172,6 +172,9 @@ pub mod defaults;
 pub mod exec;
 pub mod executor;
 pub mod families;
+/// The measuring build `interp-stats` (the engine plan's J0, D163; slice WS-J0A).
+#[cfg(feature = "interp-stats")]
+pub mod interp_stats;
 mod invocations;
 pub mod level0;
 #[cfg(feature = "level0-bound")]
@@ -1692,6 +1695,9 @@ impl Interpreter {
     /// [`transactions::Level0Chain`] while it has an open chain — the dispatch inside
     /// `run_level0`; the flag-off branch is unchanged.
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
+        // The measuring build `interp-stats` (slice WS-J0A): a quantum.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::Quanta);
         self.yield_requested = false;
         let mut left = budget.max(1);
         // ADR-020 E.3, J.3 (slice WS-F4.2): a family member's poll of its transaction's doom and,

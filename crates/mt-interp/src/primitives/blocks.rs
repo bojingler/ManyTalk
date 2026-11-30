@@ -511,6 +511,9 @@ pub(crate) fn activate_safe_callable_for(
     let mut frame = Frame::new(FrameKind::Block, code, base, num_temps, receiver);
     frame.bytecodes = bytecodes;
     frame.outer = outer;
+    // The measuring build `interp-stats` (slice WS-J0A): a safe callable's activation.
+    #[cfg(feature = "interp-stats")]
+    crate::interp_stats::count(crate::interp_stats::Counter::BlockActivations);
     process.push_frame(frame);
     Ok(())
 }

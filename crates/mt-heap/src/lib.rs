@@ -171,6 +171,9 @@ pub mod guard;
 mod handshake;
 mod ids;
 mod image;
+/// The measuring build `interp-stats`'s counters (the engine plan's J0, D163; slice WS-J0A).
+#[cfg(feature = "interp-stats")]
+pub mod interp_stats;
 #[cfg(any(feature = "gc-log", feature = "gc-census"))]
 pub mod nursery;
 pub mod roots;

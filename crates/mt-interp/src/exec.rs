@@ -145,6 +145,9 @@ pub(crate) fn step<M: Mode>(
     // ADR-031 I.2 (measuring build `gc-census`): the instruction's row of the census.
     #[cfg(feature = "gc-census")]
     mt_heap::gc_census::executes(instruction.opcode().mnemonic());
+    // The measuring build `interp-stats` (slice WS-J0A): the bytecode by its opcode.
+    #[cfg(feature = "interp-stats")]
+    crate::interp_stats::bytecode(instruction.opcode());
     match exec::<M>(interp, heap, process, fi, pc, instruction) {
         Exec::Next => {}
         Exec::Retry => process.frames[fi].pc = pc as u32,
@@ -222,6 +225,9 @@ fn census_step<M: Mode>(process: &Process) -> mt_heap::gc_census::StepGuard {
 /// worker's own word (a requested world stop, or the executor's stop).
 #[inline(always)]
 fn attention(heap: &Heap) -> bool {
+    // The measuring build `interp-stats` (slice WS-J0A): a poll.
+    #[cfg(feature = "interp-stats")]
+    crate::interp_stats::count(crate::interp_stats::Counter::AttentionPolls);
     heap.attention() != 0
 }
 
@@ -231,6 +237,9 @@ pub(crate) fn safepoint(
     heap: &mut Heap,
     process: &mut Process,
 ) -> Option<Step> {
+    // The measuring build `interp-stats` (slice WS-J0A): a safepoint's check.
+    #[cfg(feature = "interp-stats")]
+    crate::interp_stats::count(crate::interp_stats::Counter::Safepoints);
     if process.accept_cancellation() {
         return Some(interp.unwind(
             heap,
@@ -440,6 +449,8 @@ fn exec<M: Mode>(
     let frame = process.frames[fi];
     let result: Result<Exec, VmError> = (|| match instruction {
         I::PushReceiverVariable(n) => {
+            #[cfg(feature = "interp-stats")]
+            crate::interp_stats::count(crate::interp_stats::Counter::BytecodeBarrierAccesses);
             let accessed = read_slot(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
@@ -615,6 +626,8 @@ fn exec<M: Mode>(
             }
             // A `var` binding is the shared location `Location::Binding`, under the binding's
             // own orec (ADR-019 D.1, D.7); a sealed one a plain load.
+            #[cfg(feature = "interp-stats")]
+            crate::interp_stats::count(crate::interp_stats::Counter::BytecodeBarrierAccesses);
             let accessed = read_binding(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
@@ -696,6 +709,8 @@ fn exec<M: Mode>(
             // a method is installed only in the class it was compiled for or a subclass, the
             // verifier bounds the index by that class's instance variables, and `BlockClosure`,
             // `IdentityObject` and `Object` declare none (`behaviorInstallMethod`).
+            #[cfg(feature = "interp-stats")]
+            crate::interp_stats::count(crate::interp_stats::Counter::BytecodeBarrierAccesses);
             let accessed = write_slot(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
@@ -889,6 +904,8 @@ fn exec<M: Mode>(
             let binding = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
             // A `var` binding takes the value through the mode under its own orec, validated for
             // repeated sharing first (ADR-019 D.1, D.4, D.7); a sealed one refuses (ADR-014).
+            #[cfg(feature = "interp-stats")]
+            crate::interp_stats::count(crate::interp_stats::Counter::BytecodeBarrierAccesses);
             let accessed = write_binding(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
@@ -953,6 +970,13 @@ fn exec<M: Mode>(
                 return Ok(e);
             }
             let selector = rt_slot(heap, frame.code, method::LITERALS_START + selector as usize)?;
+            // The measuring build `interp-stats` (slice WS-J0A): the send and its site.
+            #[cfg(feature = "interp-stats")]
+            {
+                crate::interp_stats::count(crate::interp_stats::Counter::BytecodeSends);
+                let receiver = process.stack[process.stack.len() - 1 - arity as usize];
+                crate::interp_stats::site(heap, frame.bytecodes, pc, receiver);
+            }
             if M::LEVEL0 {
                 // ADR-022 C.1: a candidate send at its site.
                 let site = SendSite {
@@ -990,6 +1014,13 @@ fn exec<M: Mode>(
                 return Ok(e);
             }
             let selector = rt_slot(heap, frame.code, method::LITERALS_START + selector as usize)?;
+            // The measuring build `interp-stats` (slice WS-J0A): the send and its site.
+            #[cfg(feature = "interp-stats")]
+            {
+                crate::interp_stats::count(crate::interp_stats::Counter::BytecodeSends);
+                let receiver = process.stack[process.stack.len() - 1 - arity as usize];
+                crate::interp_stats::site(heap, frame.bytecodes, pc, receiver);
+            }
             let home_method = match frame.kind {
                 FrameKind::Block => rt_slot(heap, frame.code, block::HOME_METHOD)?,
                 _ => frame.code,
@@ -1037,9 +1068,18 @@ fn exec<M: Mode>(
             }
             let (a, b) = (process.stack[n - 2], process.stack[n - 1]);
             if let Some(v) = special_fast_path(interp, s, a, b) {
+                // The measuring build `interp-stats` (slice WS-J0A): the fast path.
+                #[cfg(feature = "interp-stats")]
+                crate::interp_stats::count(crate::interp_stats::Counter::SpecialFast);
                 process.stack.truncate(n - 2);
                 process.stack.push(v);
                 return Ok(Exec::Next);
+            }
+            // The measuring build `interp-stats` (slice WS-J0A): the fallback send and its site.
+            #[cfg(feature = "interp-stats")]
+            {
+                crate::interp_stats::count(crate::interp_stats::Counter::SpecialSlow);
+                crate::interp_stats::site(heap, frame.bytecodes, pc, a);
             }
             // ADR-022 D.3: the fast path takes no deferred operand (it is neither a SmallInteger
             // nor an immediate; two equal words are identical whatever they resolve to), so the
