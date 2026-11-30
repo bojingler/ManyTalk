@@ -9398,9 +9398,9 @@ troubleshooting table), `docs/cli.md` (`--token-file`, `--open`, the supervisor)
 ## Implementation notes of slice WS-K53 (ADR-035 D.3; 2026-12-01)
 
 Two items of the backlog after 0.7.0, on branch `ws-k53` from main 9f42adc8 (the integrator's brief
-of 2026-12-01, kept outside the repository), 00:05 to 00:4x on the release machine, its Windows
-half on the administrator's Windows machine. D.3 is amended above as built. Neither item needed a
-decision of the administrator.
+of 2026-12-01, kept outside the repository), 00:05 to 00:33 on the release machine, its Windows
+half on the administrator's Windows machine (00:27 to 00:32). D.3 is amended above as built.
+Neither item needed a decision of the administrator.
 
 **1. The token files a kill or a crash leaves** (0.7.0's known limit, since 0.5.0: "A crash,
 `SIGKILL` and a console host that ends without its close event leave `serve`'s token files"). A
@@ -9496,3 +9496,29 @@ live server's files survive two other starts' sweeps and `mcp header`'s, its tok
 `/mcp` and the helper printing it; a `manytalk mcp --web-port 0 --token-file` start removes a
 killed server's files and names a 0.7.0 file; `mcp header --port` of a killed server refuses, exit
 1, nothing on standard output, the file removed; a planted file of 0.7.0 left as it was and named.
+
+**On Windows** (the administrator's Windows machine, quiet and the project's, D158; a work
+directory of the slice's own, the branch as a git bundle, removed after; debug builds unless
+named). At d101c8ce: `manytalk`'s unit tests 155 of 156 — the record's unit test named `/tmp/…`,
+no absolute path there, fixed in 4494438e —, `tests/serve.rs` 40, `tests/mcp.rs` 16,
+`tests/supervisor.rs` 23 (the two variants among them), all passing. At 4494438e: the unit tests
+156; `the_token_files_of_a_killed_server_go_at_the_next_start` and the other token-file legs (4)
+in a debug and a release build — `Child::kill` is `TerminateProcess` there, and the next start
+found the killed server's lock released each time (limit (c) did not show); WS-MC5's two debug
+tests and both variants (4) in a debug build, the variants (2) and `token_holders`' five in a
+release build; all passing.
+
+**Checks** (the release machine, each run under the lock test of the slice's guard, inside the
+same command): debug — the binary's unit tests 154, `tests/serve.rs` 45, `tests/mcp.rs` 21,
+`tests/supervisor.rs` 24 (WS-MC5's two debug-only tests and both variants among them),
+`tests/cli.rs` 4; release — `token_holders`' five, the token-file legs of `tests/serve.rs` (7 with
+the signals'), the variants (2; WS-MC5's two ignored as before); clippy (`-D warnings`, all
+targets) of `manytalk` for macOS and `x86_64-pc-windows-msvc`; rustdoc (`-D warnings`) for both;
+rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py` and their unit tests;
+`tools/plugin_check.py --static`.
+
+**Documents**: `docs/cli.md` (the section "Token files a kill leaves", `mcp header`'s refusal, the
+`--token-file` rows, the endpoint's stop), the command line's help, `SECURITY.md`'s token lines, the
+guide's troubleshooting rows, `docs/architecture.md`, `docs/getting-started.md`,
+`docs/web-tools.md`, the roadmap's smaller items, the CHANGELOG's `[Unreleased]` under Fixed,
+rustdoc (`token_holders`, `serve`'s and `mcp`'s module documentation).
