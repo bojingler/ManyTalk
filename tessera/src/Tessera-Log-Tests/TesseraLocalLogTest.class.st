@@ -12,7 +12,11 @@ TesseraLocalLogTest >> ask: aLog to: aSelector with: someArguments [
 
 { #category : #fixtures }
 TesseraLocalLogTest >> newLog [
-	^ (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-3' utf8Encoded ])) reference
+	"A log whose first term has begun, as a home's readiness begins it (§2.1)."
+	| log |
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-3' utf8Encoded ])) reference.
+	self ask: log to: #beginTerm with: #().
+	^ log
 ]
 
 { #category : #fixtures }
@@ -55,4 +59,15 @@ TesseraLocalLogTest >> testProposalsCommitInOrder [
 	entries := self ask: log to: #entriesFrom: with: #(2).
 	self assert: (entries collect: [ :entry | entry payload ]) asArray equals: { #[2]. #[3] }.
 	self assert: (entries allSatisfy: [ :entry | entry home = 7 and: [ entry type = #mutationCompletion ] ])
+]
+
+{ #category : #tests }
+TesseraLocalLogTest >> testEachEntryCarriesTheTermItWasProposedIn [
+	"§2.1: a new term begins with each new leader, a restart of one included; an entry carries the term it was proposed in, and the terms only grow."
+	| log |
+	log := self newLog.
+	self assert: (self propose: #[1] to: log) equals: #(1 1).
+	self assert: (self ask: log to: #beginTerm with: #()) equals: 2.
+	self assert: (self propose: #[2] to: log) equals: #(2 2).
+	self assert: ((self ask: log to: #entriesFrom: with: #(1)) collect: [ :entry | entry term ]) asArray equals: #(1 2)
 ]

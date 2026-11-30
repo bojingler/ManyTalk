@@ -89,3 +89,21 @@ TesseraProfile class >> effectBytes [
 	"Appendix A, Effects: at most 64 KiB in total per request, which the port reads as the sum of the requests' encoded instructions (edition 16 R8)."
 	^ 65536
 ]
+
+{ #category : #'identity reservations' }
+TesseraProfile class >> oidBlock [
+	"Appendix A, Identity reservations: a leader's allocation block holds 2^14 OIDs (§1.1.1, 'Allocation by term'); gate runs may shrink it."
+	^ 16384
+]
+
+{ #category : #'identity reservations' }
+TesseraProfile class >> effectIdBlock [
+	"Appendix A, Identity reservations: a leader's allocation block holds 2^8 effect IDs (§1.1.1, §6.4.1); gate runs may shrink it."
+	^ 256
+]
+
+{ #category : #turns }
+TesseraProfile class >> privateAllocationObjects [
+	"Appendix A, Private allocation: at most 10,000 objects per turn, so the most OIDs one turn may take: a leader holds that many before it admits a turn (§1.1.1)."
+	^ 10000
+]

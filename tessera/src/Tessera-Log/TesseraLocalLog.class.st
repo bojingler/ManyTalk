@@ -1,4 +1,4 @@
-"I am the behaviour of the actor that is a group's log in its first form: one replica, in memory, whose single vote is the majority, so a proposal commits when it is appended (TESSERA §2.1, §2.2; the log behind its seam, ADR-T01 A). propose:home:payload: appends an entry of a type and answers its [index, term] once committed, which is what a home's turn waits for before it applies the entry; committedIndex answers the committed prefix's end; entriesFrom: answers the committed entries from an index, each checked as it is read: an entry whose checksum fails stops me — I serve and accept nothing more, a lost failure domain (§2.1) — and signals TesseraLogFault, never skipping or guessing. A Raft group of replicas takes my place in TM2; I keep the protocol it must offer."
+"I am the behaviour of the actor that is a group's log in its first form: one replica, in memory, whose single vote is the majority, so a proposal commits when it is appended (TESSERA §2.1, §2.2; the log behind its seam, ADR-T01 A). beginTerm starts a new term, its leader the home replica that asks (term 0 until the first); propose:home:payload: appends an entry of a type in the current term and answers its [index, term] once committed, which is what a home's turn waits for before it applies the entry; committedIndex answers the committed prefix's end; entriesFrom: answers the committed entries from an index, each checked as it is read: an entry whose checksum fails stops me — I serve and accept nothing more, a lost failure domain (§2.1) — and signals TesseraLogFault, never skipping or guessing. A Raft group of replicas takes my place in TM2; I keep the protocol it must offer."
 Class {
 	#name : #TesseraLocalLog,
 	#superclass : #IdentityObject,
@@ -64,7 +64,15 @@ TesseraLocalLog >> propose: aTypeSymbol home: aHome payload: someBytes [
 { #category : #initialization }
 TesseraLocalLog >> setGroup: aGroupIdentity [
 	group := aGroupIdentity.
-	term := 1.
+	term := 0.
 	entries := OrderedCollection new.
 	stopped := false
+]
+
+{ #category : #terms }
+TesseraLocalLog >> beginTerm [
+	"A new term, its leader the home replica that asks (§2.1: a change of leader, or the restart of a leader that kept its durable state, is a new term; §1.1.1). With one replica the asker is leader at once; a Raft group answers this by an election."
+	self checkServing.
+	term := term + 1.
+	^ term
 ]

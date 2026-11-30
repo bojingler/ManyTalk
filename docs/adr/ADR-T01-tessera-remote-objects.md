@@ -121,7 +121,9 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    derived from the OID when it is allocated, so that it is the same on every replica and the same
    as its stand-ins'. `==` between two residents is ManyTalk's identity, between two stand-ins the
    equality of their OIDs (D.4); a resident and a stand-in of it do not meet inside one evaluation
-   (D.4).
+   (D.4). A leader allocates OIDs and effect IDs only from allocation blocks it committed in its
+   own term (§1.1.1; since TM2's first slice, its notes at the end), and an OID under which nothing
+   is published is spent when it lies in a block of an earlier term: a function of the prefix.
 5. **Publication and immutability** (§1.1.1, §1.1.3). An object becomes persistent when the turn
    that made it commits with it reachable from a published object; `publishDeeplyImmutable`,
    `deeplyImmutableCopy` and `isDeeplyImmutable` are methods of the extension; a deeply immutable
@@ -180,7 +182,9 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    framing to the implementation, R5.5, R8): TRN `[64, KEY, BIND, outcome, versions, effects,
    nextSerial, nextEffect]`, GEN `[65, homeId, rootOid, versions, nextSerial]` (the root's
    publication), OBV
-   `[66, OBS]` (a status lookup or a strict read); every applied entry advances the home revision.
+   `[66, OBS]` (a status lookup or a strict read), and since TM2's first slice BLK `[68, homeId,
+   term, lowSerial, highSerial, lowEffect, highEffect]` (an allocation block, log type
+   `allocationBlock`, the port's 19th); every applied entry advances the home revision.
    An application failure is REJ reason 1 with the detail `[#doesNotUnderstand, selector]` (R5.3)
    or `[#signal, className, messageText]`; a result that is no value or live reference,
    `[#resultNotAValue, className]`; a field that cannot be persisted, `[#notPersistable, text]`.
@@ -1016,3 +1020,45 @@ it needed are built on `TESSERA`; the administrator walked the example in the br
 - **Decisions** taken within TM1: the branch's T13 to T24, which get their D numbers with the
   merge, among them T17 (the home's entry records), T21 (when the branch is pushed), T22 (the
   block form), T23 (deep immutability without a hood item), T24 (H11).
+
+## Implementation notes of TM2's first slice (allocation by term; 2026-12-01 00:2x to 00:4x)
+
+TM2's design (the TESSERA session's design note; decisions T25 to T27) puts §1.1.1's allocation by
+term first, in one replica, before the replicated log. TM1 allocated from the home's whole
+reservation and carried the leader's counters in its entries for every replica to advance to,
+and it decided "spent" from the leader's own counter (`TesseraHome >> unpublished:` against
+`table nextSerial`): an OID taken and burned in the current term was ObjectGone where §1.1.1 says
+NotYetPublished until a later term, and a refused evaluation's transaction rolled its allocation
+back, so the next turn took the same OIDs again.
+
+- **Blocks.** A home allocates only from blocks committed in its own term: BLK `[68, homeId, term,
+  lowSerial, highSerial, lowEffect, highEffect]`, log type `allocationBlock` (the port's 19th: the
+  block has no type among §2.1's), taken from the first serial and effect ID no committed block
+  has taken (`nextBlock`); a replica records every block, the leader of its term allocates from
+  it (`applyBlock:`), a further block of a term extending the one before it.
+- **Readiness** (§2.1). Before any state-dependent admission — `open`, `submit:`, `lookUp:`,
+  `query:` — a replica that holds no term begins one (`TesseraLocalLog >> beginTerm`; a Raft
+  group answers it by an election) and commits the term's block, its own-term entry
+  (`ensureReady`); recovery replays and begins nothing. A reservation that is spent gives an empty
+  block, a readiness entry all the same, after which work that allocates is AllocationExhausted
+  and all other work goes on (§1.1.1, step 3).
+- **Further blocks.** Before a turn, while the blocks held cannot supply the most one turn may take
+  and the reservation holds more, a further block (`ensureBlocks`). The sizes and the reserves are
+  the configuration's (`TesseraHomeConfiguration`, P0-default-22's 2^14 and 2^8 a block, 10,000
+  OIDs and 16 effect IDs a turn, `withBlocksOf:effects:reserving:and:` for a gate run's shrunk
+  blocks).
+- **Burned stays burned.** A refused evaluation leaves its transaction by `TesseraTurnRefused`,
+  whose escape schema carries the reason and the leader's counters out as bytes; the home advances
+  its counters to them. They are the leader's alone, so `stateDigest` covers the applied blocks
+  instead of the counters, and the entries' counters are recorded and applied but never decide an
+  allocation of a later term.
+- **Spent** (`isSpent:`): in a block of a term earlier than the term of the entry applied last
+  (`appliedTerm`, from the entry's log position). `unpublished:` answers ObjectGone for it and
+  NotYetPublished otherwise.
+- **Tests** (`TesseraHomeTest`, 'tests - allocation'): a new term commits its block before it
+  allocates, and allocates from it alone; an OID burned in its term is NotYetPublished, never
+  handed out again, and ObjectGone once a later term begins (§7.2's one-home repeat of "two runs,
+  one prefix"); a further block comes before a turn the blocks cannot supply; a spent reservation
+  refuses only work that allocates, and a new leader gets ready with an empty block. The open
+  test pins the block as the first entry; `TesseraLocalLogTest` pins the terms. The project:
+  119 tests, green in the image and from its files under both executors.

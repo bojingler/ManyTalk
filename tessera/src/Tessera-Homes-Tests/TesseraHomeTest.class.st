@@ -99,17 +99,18 @@ TesseraHomeTest >> testAHomeRebuiltFromItsLogHasTheSameState [
 
 { #category : #tests }
 TesseraHomeTest >> testARequestCommitsOnceAndItsRetryAnswersTheSameReceipt [
+	"The home's third entry, after its block and its root (§1.1.1, §1.1.2)."
 	| first again |
 	first := self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
 	self assert: first isCommitted.
 	self assert: first result equals: 5.
-	self assert: first revision equals: 2.
+	self assert: first revision equals: 3.
 	self assert: first receiptRecord first equals: 22.
-	self assert: (first receiptRecord at: 4) equals: 2.
+	self assert: (first receiptRecord at: 4) equals: 3.
 	again := self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
 	self assert: again isCommitted.
 	self assert: again receipt = first receipt description: 'a retry answers the exact receipt (§1.4)'.
-	self assert: self entries = 2 description: 'and proposes nothing'.
+	self assert: self entries = 3 description: 'and proposes nothing'.
 	self assert: (self query: #countOf: with: { 'widget' }) result equals: 5
 ]
 
@@ -140,11 +141,12 @@ TesseraHomeTest >> testAnApplicationFailureIsRecordedAndStaysRejected [
 
 { #category : #tests }
 TesseraHomeTest >> testAnEffectInsideTheTurnIsNotAdmittedAndRecordsNothing [
-	| refused |
+	| before refused |
+	before := self entries.
 	refused := self submit: #spawnSomething with: #() token: 't1'.
 	self assert: refused kind equals: #notAdmitted.
 	self assert: refused text equals: #'LimitExceeded(instructionSet)'.
-	self assert: self entries equals: 1.
+	self assert: self entries equals: before.
 	self assert: (self lookUp: #spawnSomething with: #() token: 't1') kind equals: #unrecorded
 ]
 
@@ -157,10 +159,18 @@ TesseraHomeTest >> testAnotherBindingUnderTheKeyIsAConflict [
 
 { #category : #tests }
 TesseraHomeTest >> testOpenPublishesTheRootAndLogsIt [
+	"§1.1.2, §2.1, §1.1.1: the home's first entry is the allocation block of term 1, its readiness entry; the root's publication follows, under an OID of that block."
+	| first block |
 	self assert: rootRef class equals: TesseraQualifiedReference.
 	self assert: (TesseraOids homeOf: rootRef oid) equals: configuration home.
-	self assert: (self ask: home to: #revision) equals: 1.
-	self assert: self entries equals: 1
+	self assert: (self ask: home to: #revision) equals: 2.
+	self assert: self entries equals: 2.
+	first := (self ask: log to: #entriesFrom: with: 1) first.
+	self assert: first type equals: #allocationBlock.
+	self assert: first term equals: 1.
+	block := TesseraTce decode: first payload.
+	self assert: block first equals: 68.
+	self assert: ((TesseraOids serialOf: rootRef oid) between: (block at: 4) and: (block at: 5))
 ]
 
 { #category : #tests }
@@ -181,11 +191,12 @@ TesseraHomeTest >> testResultsAreValuesOrLiveReferences [
 
 { #category : #tests }
 TesseraHomeTest >> testSessionsAtTheHome [
-	| unverified first recorded other foreign |
+	| before unverified first recorded other foreign |
+	before := self entries.
 	unverified := self ask: home to: #submit: with: (TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self bindingOf: #stock:count: with: { 'widget'. 1 }) statement: nil attempt: 1).
 	self assert: unverified kind equals: #notAdmitted.
 	self assert: unverified text equals: #SessionUnverified.
-	self assert: self entries = 1 description: 'a refusal proposes nothing'.
+	self assert: self entries = before description: 'a refusal proposes nothing'.
 	first := self submit: #stock:count: with: { 'widget'. 1 } token: 't1'.
 	self assert: first isCommitted.
 	recorded := self ask: home to: #submit: with: (TesseraAttempt key: (self keyOf: 't2' caller: caller session: session) binding: (self bindingOf: #stock:count: with: { 'widget'. 1 }) statement: nil attempt: 1).
@@ -201,8 +212,8 @@ TesseraHomeTest >> testStatusLookupsAreLogged [
 	| before committed after |
 	before := self lookUp: #stock:count: with: { 'widget'. 1 } token: 't1'.
 	self assert: before kind equals: #unrecorded.
-	self assert: before revision equals: 2.
-	self assert: self entries = 2 description: 'a lookup is a logged observation (§2.3)'.
+	self assert: before revision equals: 3.
+	self assert: self entries = 3 description: 'a lookup is a logged observation (§2.3), after the block and the root'.
 	committed := self submit: #stock:count: with: { 'widget'. 1 } token: 't1'.
 	after := self lookUp: #stock:count: with: { 'widget'. 1 } token: 't1'.
 	self assert: after isCommitted.
@@ -217,7 +228,7 @@ TesseraHomeTest >> testStrictQueriesReadAndAMutatingQueryIsRefused [
 	read := self query: #countOf: with: { 'widget' }.
 	self assert: read kind equals: #read.
 	self assert: read result equals: 5.
-	self assert: read revision equals: 3.
+	self assert: read revision equals: 4.
 	self assert: (self query: #bump with: #()) kind equals: #mutationRequiresRequest.
 	self assert: (self query: #sold with: #()) result = 0 description: 'the refused query changed nothing'.
 	self assert: (self query: #countOf: with: { 'gadget' }) kind = #queryFailed description: 'a failing query records nothing'
@@ -532,4 +543,118 @@ TesseraHomeTest >> testATurnAtEveryOtherBoundCommits [
 	refused := self submit: #atEveryBound:effects:of:extra:result: with: { label. 16. size. 1. 65527 } token: 't2'.
 	self assert: refused kind equals: #notAdmitted.
 	self assert: refused text equals: #'LimitExceeded(effectBytes)'
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> reopenWithSerials: aCount blocksOf: aBlockSize effects: anEffectBlock reserving: aSerialReserve and: anEffectReserve [
+	"Replace the test's home by one over a fresh log, its reservation aCount OIDs of a further range the authority reserves, its blocks and reserves shrunk as a gate run may shrink them (Appendix A, Identity reservations)."
+	| reserved |
+	reserved := (authority request: #reserveOidsFor:incarnation: with: configuration home with: 1) observation value.
+	configuration := (TesseraHomeConfiguration
+		home: configuration home
+		timeline: 1
+		group: 'group-1' utf8Encoded
+		root: #TesseraShopFixture
+		classes: #(#TesseraShopFixture #TesseraItemFixture)
+		serials: { reserved first. reserved first + aCount - 1 }
+		effects: { configuration lowEffect. configuration highEffect }
+		manifest: configuration manifest
+		credential: configuration credential
+		floor: configuration floor) withBlocksOf: aBlockSize effects: anEffectBlock reserving: aSerialReserve and: anEffectReserve.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log.
+	rootRef := self ask: home to: #open
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> ask: aHome query: aSelector at: aSerial with: someArguments [
+	"A strict query sent to the OID of the home's given serial, under which an object may or may not be published."
+	^ self ask: aHome to: #query: with: (TesseraTce encode: (TesseraRecords
+		queryReceiver: (TesseraQualifiedReference timeline: 1 oid: (TesseraOids oidOfHome: configuration home serial: aSerial))
+		operation: (TesseraRecords sendOperation: aSelector)
+		arguments: someArguments
+		declared: #()))
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> loggedBlocks [
+	"The allocation blocks in the log, in order, each BLK [68, home, term, lowSerial, highSerial, lowEffect, highEffect] decoded."
+	^ ((self ask: log to: #entriesFrom: with: 1) select: [ :each | each type = #allocationBlock ]) asArray collect: [ :each | TesseraTce decode: each payload ]
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> serialsOfLastTransition [
+	"The serials of the OIDs whose versions the log's last entry, a transition, records."
+	^ ((self lastTransition at: 5) collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]) asArray
+]
+
+{ #category : #'tests - allocation' }
+TesseraHomeTest >> testANewTermCommitsItsBlockBeforeItAllocates [
+	"§1.1.1, §2.1: a replica that takes over begins a new term and commits a block of its own, its readiness entry, before it admits anything; it allocates from that block alone, disjoint from every earlier one by the committed order of the blocks."
+	| replica committed blocks serials |
+	replica := TesseraHome spawnWith: configuration log: log.
+	self ask: replica to: #recover.
+	committed := self ask: replica to: #submit: with: (self attempt: #stock:count: with: { 'widget'. 1 } token: 't1').
+	self assert: committed isCommitted.
+	blocks := self loggedBlocks.
+	self assert: (blocks collect: [ :each | each at: 3 ]) asArray equals: #(1 2).
+	self assert: ((blocks at: 2) at: 4) > ((blocks at: 1) at: 5) description: 'the next unused part of the reservation'.
+	serials := self serialsOfLastTransition select: [ :each | each > ((blocks at: 1) at: 5) ].
+	self assert: serials notEmpty description: 'the new item'.
+	self assert: (serials allSatisfy: [ :each | each between: ((blocks at: 2) at: 4) and: ((blocks at: 2) at: 5) ]) description: 'taken from the new term''s block'
+]
+
+{ #category : #'tests - allocation' }
+TesseraHomeTest >> testAnOidBurnedInItsTermIsNotYetPublishedUntilALaterTerm [
+	"§1.1.1, 'Spent OIDs', and §7.2's one-home repeat of 'Two runs, one prefix': a turn that took OIDs and was NotAdmitted burned them — the next turn takes none of them —; a send to one is Rejected(NotYetPublished) while its block is the current term's, and Rejected(ObjectGone) once a later term begins, decided from the applied prefix alone."
+	| genesis first refused replica |
+	genesis := TesseraTce decode: ((self ask: log to: #entriesFrom: with: 1) detect: [ :each | each type = #installation ]) payload.
+	first := genesis at: 5.
+	refused := self submit: #publishPriceList:of: with: #(3 400000) token: 't1'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(transitionBytes)'.
+	self assert: (self ask: home query: #countOf: at: first with: { 'widget' }) reason equals: 10.
+	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't2') isCommitted.
+	self assert: (self serialsOfLastTransition anySatisfy: [ :each | each between: first and: first + 3 ]) not description: 'the burned OIDs stay burned'.
+	self assert: (self serialsOfLastTransition anySatisfy: [ :each | each >= (first + 4) ]) description: 'the new item above them'.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self ask: replica to: #recover.
+	self assert: (self ask: replica query: #countOf: at: first with: { 'widget' }) reason equals: 11.
+	self assert: (self ask: replica query: #countOf: at: (self loggedBlocks last at: 5) with: { 'widget' }) reason = 10 description: 'an OID of the new term''s block is not spent'
+]
+
+{ #category : #'tests - allocation' }
+TesseraHomeTest >> testAFurtherBlockComesBeforeATurnTheBlocksCannotSupply [
+	"§1.1.1: a leader commits a further block before the blocks it holds can no longer supply the largest allocation one turn may make — here blocks of 8 OIDs and a turn's most 6, as a gate run may shrink them —; every OID a turn publishes lies in a block committed before it."
+	| var held entries |
+	self reopenWithSerials: 64 blocksOf: 8 effects: 4 reserving: 6 and: 0.
+	1 to: 4 do: [ :i | self assert: (self submit: #stock:count: with: { 'item-' , i printString. 1 } token: 't' , i printString) isCommitted ].
+	self assert: self loggedBlocks size > 1 description: 'a further block of the term'.
+	self assert: (self loggedBlocks allSatisfy: [ :each | (each at: 3) = 1 ]).
+	held := OrderedCollection new.
+	entries := self ask: log to: #entriesFrom: with: 1.
+	entries do: [ :each | | payload |
+		payload := TesseraTce decode: each payload.
+		payload first = 68 ifTrue: [ held add: payload ].
+		payload first = 64 ifTrue: [
+			(payload at: 5) do: [ :version | | serial |
+				serial := TesseraOids serialOf: (TesseraObjectVersions oidOf: version).
+				self assert: (held anySatisfy: [ :block | serial between: (block at: 4) and: (block at: 5) ]) ] ] ]
+]
+
+{ #category : #'tests - allocation' }
+TesseraHomeTest >> testWhenTheReservationIsSpentOnlyWorkThatAllocatesIsRefused [
+	"§1.1.1, step 3: when no block can be taken, work that allocates is refused with AllocationExhausted until the authority extends the reservation, and all other work goes on; a new leader is ready all the same, its block empty."
+	| refused replica |
+	self reopenWithSerials: 3 blocksOf: 8 effects: 4 reserving: 1 and: 0.
+	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't1') isCommitted.
+	refused := self submit: #stock:count: with: { 'gadget'. 1 } token: 't2'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #AllocationExhausted.
+	self assert: (self submit: #reserve:of: with: { 1. 'widget' } token: 't3') isCommitted description: 'work that allocates nothing goes on'.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self ask: replica to: #recover.
+	self assert: (self ask: replica to: #lookUp: with: (self attempt: #stock:count: with: { 'widget'. 1 } token: 't1')) isCommitted.
+	self assert: ((self loggedBlocks last at: 4) > (self loggedBlocks last at: 5)) description: 'the new term''s block is empty'.
+	self assert: (self ask: replica to: #submit: with: (self attempt: #stock:count: with: { 'gizmo'. 1 } token: 't4')) text equals: #AllocationExhausted
 ]
