@@ -778,7 +778,9 @@ by the administrator (D151).
   instructions, the result, the transition (charged as R5.5 counts it), the entry. Milestone TM2
   (three replicas, simulated) has begun with §1.1.1's allocation by term: a home allocates only
   from blocks it commits in its own term, the first its readiness entry, and an OID under which
-  nothing is published is spent when it lies in a block of an earlier term. A request is
+  nothing is published is spent when it lies in a block of an earlier term; the simulation's
+  first pieces (`Tessera-Simulation`: a seeded generator, an event queue, a node's store). A
+  request is
   §1.2's block
   form, `Tessera atomicOn: stock requestId: id do: [ … ]`, or edition 16's send form; its block,
   and each precondition, is a clean block (H10) shipped by its code identity, the port's record 67
