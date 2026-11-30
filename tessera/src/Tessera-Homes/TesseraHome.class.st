@@ -1,8 +1,8 @@
-"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. open publishes the home's root; recover rebuilds the applied state from the log, applying every entry of the home in order. Before any state-dependent admission — open, a request, a lookup, a query — a replica that holds no term begins one (its log's beginTerm) and commits the term's allocation block (BLK, TesseraHomeEntries), its readiness entry (§2.1): it allocates OIDs and effect IDs only from blocks of its own term, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'), and commits a further block before a turn that the blocks it holds could not supply (the configuration's reserves). An evaluation that is refused leaves by TesseraTurnRefused with the leader's counters, so that the IDs it took stay burned. An OID under which nothing is published is spent — Rejected(ObjectGone) — when it lies in a block of an earlier term than the applied entry's, and Rejected(NotYetPublished) otherwise; spent is a function of the applied prefix. submit: is one keyed request as one turn: key, binding and receiver checked (malformed otherwise), the request table consulted (a completion answers a retry exactly, or RequestIdConflict for another binding), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the leader's block (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects its result, its instructions and the home's objects reach (T16), finds what changed by comparing the versions of its candidates with the ones applied (candidateObjects: the remote objects Transaction writtenObjects lists, H2, every home-private object, since a collection's write lands in its internal storage, and every object published now), charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply it in a transaction of my own, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). lookUp: and query: are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). One serial actor holding the slot across the commit: a retry queued behind its key's first attempt finds the completion (coalescing proper, §6.2, comes with TM2's replicas). Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), retirement."
+"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. I reach my group's log through a port (TesseraLocalLogPort over TM1's one-replica log), and I apply every committed entry in index order, each in a transaction of its own with the index I applied through (applyThrough:; §2.2). open publishes the home's root; recover rebuilds the applied state from the log, applying every committed entry of the home in order. Before any state-dependent admission — open, a request, a lookup, a query — a replica that holds no term begins one (its log's beginTerm) and commits the term's allocation block (BLK, TesseraHomeEntries), its readiness entry (§2.1): it allocates OIDs and effect IDs only from blocks of its own term, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'), and commits a further block before a turn that the blocks it holds could not supply (the configuration's reserves). An evaluation that is refused leaves by TesseraTurnRefused with the leader's counters, so that the IDs it took stay burned. An OID under which nothing is published is spent — Rejected(ObjectGone) — when it lies in a block of an earlier term than the applied entry's, and Rejected(NotYetPublished) otherwise; spent is a function of the applied prefix. submit: is one keyed request as one turn: key, binding and receiver checked (malformed otherwise), the request table consulted (a completion answers a retry exactly, or RequestIdConflict for another binding), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the leader's block (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects its result, its instructions and the home's objects reach (T16), finds what changed by comparing the versions of its candidates with the ones applied (candidateObjects: the remote objects Transaction writtenObjects lists, H2, every home-private object, since a collection's write lands in its internal storage, and every object published now), charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply the log through it, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). lookUp: and query: are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). One serial actor holding the slot across the commit: a retry queued behind its key's first attempt finds the completion (coalescing proper, §6.2, comes with TM2's replicas). Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), retirement."
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
-	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signer', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm' ],
+	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signer', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -56,10 +56,10 @@ TesseraHome >> checkNoMutation [
 
 { #category : #applying }
 TesseraHome >> commit: someBytes type: aType [
-	"Propose the entry to the log, wait in the turn for its commit (§1.2: the next entry waits until its predecessor is committed and applied), and apply it at its position, { index. term }."
+	"Propose the entry to the log, wait in the turn for its commit (§1.2: the next entry waits until its predecessor is committed and applied), and apply the log through its position, { index. term } (applyThrough:)."
 	| position |
-	position := (log request: #propose:home:payload: withArguments: { aType. configuration home. someBytes } asReadOnlyCopy) observation value.
-	Transaction atomic: [ self apply: someBytes at: position ].
+	position := log propose: aType home: configuration home payload: someBytes.
+	self applyThrough: position first.
 	^ position
 ]
 
@@ -242,11 +242,9 @@ TesseraHome >> reasonOfRefusal: anError [
 
 { #category : #serving }
 TesseraHome >> recover [
-	"Rebuild the applied state from the log: every committed entry of the home, in order, applied at its position in a transaction (§2.2: replicas apply, they do not rerun)."
-	| entries |
+	"Rebuild the applied state from the log: every committed entry, in order (§2.2: replicas apply, they do not rerun)."
 	root ifNotNil: [ ^ TesseraEncodingError new signal: 'a home recovers before it serves' ].
-	entries := (log request: #entriesFrom: with: 1) observation value.
-	entries do: [ :entry | entry home = configuration home ifTrue: [ Transaction atomic: [ self apply: entry payload at: { entry index. entry term } ] ] ].
+	self applyThrough: log committedIndex.
 	^ revision
 ]
 
@@ -297,9 +295,9 @@ TesseraHome >> selectorOf: aRecord [
 
 { #category : #initialization }
 TesseraHome >> setConfiguration: aConfiguration log: aLogReference [
-	"A replica that holds no block yet: it allocates nothing until a block of its own term is applied (§1.1.1)."
+	"A replica that holds no block yet: it allocates nothing until a block of its own term is applied (§1.1.1). It reaches its log through a port."
 	configuration := aConfiguration.
-	log := aLogReference.
+	log := TesseraLocalLogPort on: aLogReference.
 	table := TesseraHomeTable home: aConfiguration home.
 	codec := TesseraObjectCodec on: table classes: (aConfiguration classNames collect: [ :each | Smalltalk at: each ]).
 	revision := 0.
@@ -314,7 +312,8 @@ TesseraHome >> setConfiguration: aConfiguration log: aLogReference [
 	outbox := Dictionary new.
 	blocks := OrderedCollection new.
 	appliedTerm := 0.
-	leaderTerm := nil
+	leaderTerm := nil.
+	appliedIndex := 0
 ]
 
 { #category : #accessing }
@@ -780,9 +779,9 @@ TesseraHome >> commitBlock [
 
 { #category : #allocating }
 TesseraHome >> ensureReady [
-	"Leader readiness (§2.1) before state-dependent admission: a replica that holds no term begins one and commits an entry of it, the term's allocation block (§1.1.1: a new leader commits a block of its own before it allocates anything), applied before it answers anything."
+	"Leader readiness (§2.1) before state-dependent admission: a replica that holds no term begins one and commits an entry of it, the term's allocation block (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything."
 	leaderTerm ifNotNil: [ ^ leaderTerm ].
-	leaderTerm := (log request: #beginTerm) observation value.
+	leaderTerm := log beginTerm.
 	self commitBlock.
 	^ leaderTerm
 ]
@@ -801,4 +800,15 @@ TesseraHome >> ensureBlocks [
 TesseraHome >> isSpent: aSerial [
 	"Whether an OID of the home under which nothing is published is spent at the applied position (§1.1.1, 'Spent OIDs'): it lies in a block committed in a term earlier than the term of the entry applied last. An OID of the current term's block, taken and burned or not, is not spent until a later term begins; nor is one no block has taken. What the leader alone knows of its allocation plays no part."
 	^ blocks anySatisfy: [ :each | each first < appliedTerm and: [ aSerial between: (each at: 2) and: (each at: 3) ] ]
+]
+
+{ #category : #applying }
+TesseraHome >> applyThrough: anIndex [
+	"Apply every committed entry through anIndex that this replica has not applied, in index order, each with the index it advances to in one transaction, so that the index is never marked applied before its entry is installed (§2.2); an entry of another home of the group advances the index alone."
+	(log entriesFrom: appliedIndex + 1) do: [ :entry |
+		entry index <= anIndex ifTrue: [
+			Transaction atomic: [
+				entry home = configuration home ifTrue: [ self apply: entry payload at: { entry index. entry term } ].
+				appliedIndex := entry index ] ] ].
+	^ appliedIndex
 ]
