@@ -768,10 +768,11 @@ through it, as before. On Windows (the administrator's decision D139; slice WS-M
 Ctrl-C and Ctrl-Break and its window closed remove the files too, through `SetConsoleCtrlHandler`,
 and the process then ends with status `0xC000013A`, as the console's default handler ended it
 before; a server started with Ctrl-C ignored (its parent ignored it) keeps serving through one,
-and Ctrl-Break, which nothing ignores, still stops it. `SIGKILL` and a crash leave the files. A standard
-output or standard error whose reader went away ends the server quietly with status 141 (slice
-WS-K7) at whichever write meets it — the serving line, the MCP token's note, the `stopped` line —,
-since slice WS-K38 only after it has removed its token files and released the project's lock.
+and Ctrl-Break, which nothing ignores, still stops it. `SIGKILL` and a crash leave the files.
+A standard output or standard error whose reader went away ends the server quietly with status
+141 (slice WS-K7) at whichever write meets it — the serving line, the MCP token's note, the
+`stopped` line —, since slice WS-K38 only after it has removed its token files and released the
+project's lock.
 
 **Connections that send no request** ([ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md); slice
 WS-RJ3) never reach the image. The port answers a connection only once it has sent its request's
@@ -897,14 +898,22 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
   Code session in the project attaches to this server. The lock refuses no start: a second `serve
   --project` or a `manytalk mcp --project` for the project **serves it read-only** — it names this
   process and its port (from `<dir>/build/mcp.writer`) on standard error, in `image_info`'s
-  `readOnly`, in a banner of the page and in the refusal of every write (`readOnly`), keeps no change
-  journal, and builds and loads an image of its own, `<dir>/build/<name>.readonly-<pid>.mtimage`
+  `readOnly`, in a banner of the page and in the refusal of every write (`readOnly`), keeps no
+  change journal, and builds and loads an image of its own,
+  `<dir>/build/<name>.readonly-<pid>.mtimage`
   (under the supervisor of `--mcp` the child's pid, its image removed at a restart too),
-  removed at its stop. When this process ends the next start writes. The clean stop releases the
-  lock, and so do a start that fails and a standard output whose reader went away at the serving
-  line (exit 141, the token files removed; slice WS-K38). On Windows the system's lock is held on
-  `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock
-  holds (slice WS-K35).
+  removed at its stop. When this process ends — stopped or killed — a read-only process **takes
+  writing over** (ADR-035 K.7; slice WS-MV10): it tries the lock every two seconds (under `--mcp`
+  its supervisor does), and once it holds it it says what it is in `mcp.writer`, removes what a
+  writer's start removes, opens the change journal under `--mcp` and then writes, a session the
+  writer before left without its stop set aside as `build/journal/previous/1`, not recovered (a
+  browser-only server sets it aside too); its page and its
+  next MCP reply say so, and a file the writer before changed stays refused until it is taken in.
+  Of two read-only processes one takes it, the other names it; the next start reads only. The clean
+  stop releases the lock, and so do a start that fails and a standard output whose reader went away
+  at the serving line (exit 141, the token files removed; slice WS-K38). On Windows the system's
+  lock is held on `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable
+  while the lock holds (slice WS-K35).
 
 ### `mcp`
 
@@ -926,11 +935,11 @@ its `writer` option.
 
 | Option | What it does |
 |---|---|
-| `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — since slice WS-MV5 a marker that refuses no start (ADR-035 K.7, K6 (b)): while another `manytalk mcp` or a `manytalk serve --project` holds it, this one serves the project read-only, naming that process on standard error, in `image_info`'s `readOnly` and in the refusal of every write, keeps no change journal and builds and loads an image of its own (`<dir>/build/<name>.readonly-<pid>.mtimage`, the pid the supervised child's, which removes it at its stop; a dead child's is removed at the restart); the supervisor takes the marker and tells its child, whose start line must say explicitly that it writes, else it serves read-only; a lock whose holder is gone is taken over, since the operating system releases it with its process (on Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock holds; slice WS-K35) —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
+| `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — since slice WS-MV5 a marker that refuses no start (ADR-035 K.7, K6 (b)): while another `manytalk mcp` or a `manytalk serve --project` holds it, this one serves the project read-only, naming that process on standard error, in `image_info`'s `readOnly` and in the refusal of every write, keeps no change journal and builds and loads an image of its own (`<dir>/build/<name>.readonly-<pid>.mtimage`, the pid the supervised child's, which removes it at its stop; a dead child's is removed at the restart); the supervisor takes the marker and tells its child, whose start line must say explicitly that it writes, else it serves read-only; since slice WS-MV10 a read-only supervisor tries the marker every two seconds and, once the writer ended, takes writing over — `mcp.writer` written, the leftovers removed, its child told (`{"floor": …}`), which opens the change journal before it writes, a session the writer before left without its stop kept as the previous one rather than recovered under the running image —, and `image_info` answers `readOnly` null and `tookOverFrom`; a lock whose holder is gone is taken over, since the operating system releases it with its process (on Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock holds; slice WS-K35) —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
 | `--image <image>` | Without `--project`: the image to serve, found otherwise as `run` finds it ([where the image comes from](#where-the-image-comes-from)) |
 | `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` or `--open` (else a usage error, exit 2): standard output carries MCP messages alone, so the URL goes to the file, the browser or both. A connection that sends no request is held as `serve`'s are (slice WS-RJ3; [above](#serve)) |
-| `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error. Without `--web-port` (or `--browser on`) a usage error. Optional with `--open` (slice WS-CC3): its readers are a script that connects to the page and the person after a restart of the image — a crash's, a hang's or `rewind_image`'s —, whose listener has a new token (with port 0 a new port) while the browser opens once; nothing else reads it, neither the plugin nor the image |
-| `--open` | With `--web-port` (slice WS-CC3; ADR-021 G.4, as `serve --open`): once the browser tools serve, launches the default browser on their URL with `serve`'s launcher — `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows, a URL the image's setup answered in any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` refused first — and says so on standard error, naming the port, never the token; a launch that fails is a note there, not an error. **Once per command**: for the first image of the first supervised child alone — a child restarted after a crash or a hang, and the image a `rewind_image` restarts, open nothing, and without `--token-file` standard error says that their new URL is in no file and that reconnecting the server opens the browser again. Off by default: the URL carries the page's token, and the launcher's argument is visible to local processes for a moment ([SECURITY.md](../SECURITY.md)), so opening it is opt-in. Without `--web-port` (or `--browser on`) a usage error |
+| `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error. Without `--web-port` (or `--browser on`) a usage error. Optional with `--open` (slice WS-CC3): its readers are a script that connects to the page and the person; since slice WS-MC5 a restart of the image — a crash's, a hang's or `rewind_image`'s — writes the same URL again (the same port and token), or a new port's when the old one was taken; nothing else reads it, neither the plugin nor the image |
+| `--open` | With `--web-port` (slice WS-CC3; ADR-021 G.4, as `serve --open`): once the browser tools serve, launches the default browser on their URL with `serve`'s launcher — `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows, a URL the image's setup answered in any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` refused first — and says so on standard error, naming the port, never the token; a launch that fails is a note there, not an error. **Once per command**: for the first image of the first supervised child alone — a child restarted after a crash or a hang, and the image a `rewind_image` restarts, serve the page on the same port under the same token (slice WS-MC5), so that the tab opened first reconnects to them, and open nothing, standard error saying `… serve the page on port <n> again, under the same token`; only when the port could not be bound again (another program took it meanwhile, and may have received the tab's reconnection) does the new image take a free one under a fresh token and the browser open on its URL ([SECURITY.md](../SECURITY.md)). Off by default: the URL carries the page's token, and the launcher's argument is visible to local processes for a moment ([SECURITY.md](../SECURITY.md)), so opening it is opt-in. Without `--web-port` (or `--browser on`) a usage error |
 | `--browser on\|off` | `on`: the browser tools on a free port and the browser opened on them — `--web-port 0 --open` in one word, a `--web-port` given beside it keeping its port, a `--token-file` optional (slice WS-CC3) —; `off`, the default: neither, and nothing undone that `--web-port` or `--open` asked. `true` and `false` are taken too, and a value that begins with `${` — a placeholder Claude Code left unexpanded, a plugin installed before the option — is `off`, as `--watch` reads it. The plugin's `browser` option ([Claude Code](claude-code.md#2-the-plugin)), a string flag its `.mcp.json` always passes |
 | `--trace-file <file>` | Copies every line read and every message written, each after the milliseconds since the start and `<` or `>`, to the file, created afresh and readable by its user alone: what the client sent and was answered, sources and print strings among them. It replaces only an empty file or a trace; anything else at the path is a usage error |
 | `--mcp-tools all\|read` | Every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md); slice WS-MC3): browsing, the transcript, `image_info`, the diagnostics and, since slice WS-RJ1, `checkpoint` (it writes the journal, not code), and since slice WS-MV3 `notices` (the hook's count of other writers' changes) alone. Over stdio a profile, not a boundary: the process that starts the image owns it |
@@ -970,14 +979,20 @@ call, `evaluate`'s `timeoutSeconds` and `margin`, `run_tests`' cap and `margin`,
 workspace counted from the moment the workspace begins it, every deadline held while the image
 builds or loads and while a request of the server's waits for the client (until the client
 answers it, or the image withdraws it: an approval's question that expired or was answered in
-the browser page, since slice WS-MV9; at most ten minutes and a minute) — **and** the endpoint
+the browser page, since slice WS-MV9; at most `hold`, ten minutes and a minute, after which the
+supervisor withdraws it toward the client itself, said on standard error
+(`… got no answer and no withdrawal within 660 s; withdrawing it toward the client`), answers it to
+the image with a mark of its own, so that a call held on it is answered `approvalTimedOut`, and
+takes every later answer to it for no question, said on standard error too
+(`… which was withdrawn, is taken for no question`), since slice WS-K47) — **and** the endpoint
 then answered no ping within `probe`: a passed deadline is a question to the endpoint (said on
 standard error, `… got no answer within N s; asking the endpoint whether it is alive`), which it
 answers whatever a call waits for — its workspace, an approval in Claude Code's dialog or in the
 browser page, a long evaluation —, its answer starting the deadlines again. A cancelled request
 (`notifications/cancelled`) is forgotten: no deadline, no answer. The limits, defaults first
 (`MANYTALK_SUPERVISOR_LIMITS`, `name=seconds` pairs, e.g. `call=60,probe=60`; a debug build, which
-the tests run and Claude Code does not, triples every default, never a value the variable sets):
+the tests run and Claude Code does not, triples every default but `hold`'s, never a value the
+variable sets):
 
 | Limit | Default | Why |
 |---|---|---|
@@ -989,6 +1004,7 @@ the tests run and Claude Code does not, triples every default, never a value the
 | `probe` | 30 s | a browsing call's: the endpoint's answer to the ping |
 | `accept` | 30 s | `serve`: a connection waiting while the image accepts none |
 | `restarts`, `window` | 3, 600 s | J.6: three restarts within ten minutes stop the restarting |
+| `hold` | 660 s | for the tests alone (slice WS-K47): an approval's question lives ten minutes, so one open a minute longer is withdrawn; never tripled. A shorter `hold` changes how approvals behave: a question is withdrawn and its call answered `approvalTimedOut` before the user's ten minutes are up |
 
 A child that **crashes** (exits without its clean stop) or hangs is killed — `SIGKILL`,
 `TerminateProcess` on Windows — and a new one starts, said on standard error (`manytalk mcp: the
@@ -998,8 +1014,9 @@ unit and what followed is offered. Every request the old image had in flight is 
 new one serves — a `tools/call` with a tool error, tag `restarted`, naming the crash or the hang
 and the unit recovered to; any other request with JSON-RPC's internal error —, a question the old
 image asked the client and left open is withdrawn (`notifications/cancelled`; slice WS-MV9) and
-the new image names its own afresh, a legacy client's session goes on (its `initialize` is sent to the new image again), and a workspace handle of the
-old image answers `closed`, "the image restarted"; `image_info` names the restart (`restarted`).
+the new image names its own afresh, a legacy client's session goes on (its `initialize` is sent
+to the new image again), and a workspace handle of the old image answers `closed`, "the image
+restarted"; `image_info` names the restart (`restarted`).
 **Three restarts within ten minutes stop the restarting**: the requests in flight are answered so
 and the command exits 1, and Claude Code's **Reconnect** starts it afresh. A first start that never
 served (a build that fails) is no restart: the command fails as before, the calls the client
@@ -1008,9 +1025,16 @@ served`); an image that answered its client serves, ready line or not. The stops
 supervisor's: a signal or the end of standard input is passed to the child, which stops cleanly
 within the same limits. A supervisor killed outright (`SIGKILL`) ends its child at once too, with
 no clean stop, as a killed `manytalk mcp` always ended. Under `--web-port` the browser tools'
-listener is the child's: a restart binds the port again, with a new page token in `--token-file`
-(as a rewind does), and `--open` opens nothing again: the first child's first image alone had the
-browser opened (a restarted child's start line names the restart; slice WS-CC3).
+listener is the child's, and since slice WS-MC5 the page's token the parent's: the parent draws it
+once and hands it to every child through the pipe (`pageToken`), and the port a child's listener
+bound (`pagePort`, from the line `{"page": …}` the child sends after every bind, a rewind's too) to
+every later one, so that a restart — and a rewind in the same child — serves the page on the same
+URL and an open tab reconnects by itself; `--token-file` is written again with the same line.
+`--open` opens nothing again: the first child's first image alone had the browser opened (a
+restarted child's start line names the restart; slice WS-CC3), unless a port so kept could not be
+bound again — another program took it meanwhile —, when the new image takes a free port under a
+fresh token, which its page line hands the parent, and the browser opens on the new URL. A
+`--web-port <n>` another program holds at the first start fails the start, as before.
 
 **The channel is the serving process's alone**: the endpoint's process reads and writes the lines,
 and every other process of the image — an evaluation, a browser tab's session, a test — is refused
@@ -1231,7 +1255,7 @@ change nothing, named as given with where it applies ([section 2](#2-the-runtime
 $ manytalk run --workers 0 --eval '3 + 4'
 manytalk: `0` is not a worker count between 1 and 4096
 
-manytalk — a parallel Smalltalk (ManyTalk 0.6: …
+manytalk — a parallel Smalltalk (ManyTalk 0.7: …
 ```
 
 Usage errors found when the image is opened (a heap size below what the image needs, or more than

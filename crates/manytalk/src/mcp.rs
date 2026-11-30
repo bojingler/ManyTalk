@@ -36,7 +36,9 @@
 //! second Claude Code session's `manytalk mcp`, a `manytalk serve --project` — this one serves
 //! the project read-only, naming that process on standard error, in `image_info` and in the
 //! refusal of every write: it keeps no journal, removes no temporary, and builds and loads an
-//! image of its own ([`crate::project::readonly_image`]). Without a
+//! image of its own ([`crate::project::readonly_image`]). Since slice WS-MV10 (K.7) such a front
+//! takes writing over when the writer ends ([`crate::takeover`]): it tries the lock every two
+//! seconds, and once it holds it its child opens the journal and then writes. Without a
 //! `project.st` the command serves the kernel image with no write grant and takes no lock, and
 //! `image_info` says so; it never fails for want of a project.
 //!
@@ -160,6 +162,10 @@ pub const LOCK_FILE: &str = "mcp.lock";
 /// `manytalk mcp` over stdio, or `manytalk serve` and its port —, for a second process that serves
 /// the project read-only to name it (ADR-035 K.7, K6 (b); slice WS-MV5). Plain, never locked.
 pub const WRITER_FILE: &str = "mcp.writer";
+
+/// What a `manytalk mcp` that writes a project says of itself in [`WRITER_FILE`].
+const STDIO_WRITER: &str =
+    "manytalk mcp, over stdio (a Claude Code session): work in that session, or stop it, to write";
 
 /// The file beside [`LOCK_FILE`] that the operating system's lock is held on, on Windows alone
 /// (slice WS-K35): there `File::try_lock` is `LockFileEx`, a mandatory lock that keeps every other
@@ -609,12 +615,26 @@ pub struct Body {
     pub image: Option<PathBuf>,
     /// The note `image_info` carries when `--project` named a directory without `project.st`.
     pub note: Option<String>,
-    /// `--web-port`.
+    /// `--web-port`; since slice WS-MC5, after the first image, the port its browser tools bound,
+    /// which every later image binds again (the start line's `pagePort` for a restarted child).
     pub web_port: Option<u16>,
+    /// The page's token, the front's and held across every restart (the start line's
+    /// `pageToken`; slice WS-MC5), so that a tab opened before reconnects to the next image by
+    /// itself; `None` for one the image draws.
+    pub page_token: Option<String>,
     /// `--token-file`.
     pub token_file: Option<PathBuf>,
     /// `--open` for this image (slice WS-CC3).
     pub open: OpenBrowser,
+    /// Whether `web_port` is a port the host kept — an earlier child's (`pagePort`) or, after
+    /// the first image, this child's own —, which may give way to a free one when another process
+    /// took it; an explicit `--web-port` at the first start never does, and fails as it always
+    /// did (slice WS-MC5's review, S1).
+    pub port_kept: bool,
+    /// Where the child tells its parent the port and the token the page is served under, after
+    /// every bind (`{"page": …}`; slice WS-MC5's review, S2), so that a later child serves the
+    /// page where the tab is.
+    pub page: crate::supervisor::PageLine,
     /// `--mcp-tools` (D.5).
     pub tools: ToolProfile,
     /// `--watch`, `--approval`, `--approve-in` and `--writer` (K.4 items 5 and 6; D142, D146).
@@ -624,6 +644,10 @@ pub struct Body {
     /// from a file of its own ([`crate::project::readonly_image`]), every write into the sources
     /// root is refused, and `image_info`, the page and every refusal of a write say so.
     pub read_only: Option<String>,
+    /// The supervisor's word on the floor while the body serves (ADR-035 K.7; slice WS-MV10): a
+    /// read-only body that is told it writes opens the project's journal, then the host's floor;
+    /// one told of a new writer names it.
+    pub floor: crate::takeover::FloorFeed,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
     /// Under a supervisor, after a restart: why the image restarted, the host's word `restarted`
@@ -835,9 +859,7 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         Some(project) => {
             match ProjectLock::take_or_mark(&project.project.dir.join("build"), "mcp")? {
                 Floor::Writer(lock) => {
-                    lock.describe(
-                    "manytalk mcp, over stdio (a Claude Code session): work in that session, or stop it, to write",
-                );
+                    lock.describe(STDIO_WRITER);
                     (Some(lock), None)
                 }
                 Floor::ReadOnly(writer) => {
@@ -866,18 +888,37 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
         )?)),
         None => None,
     };
+    // ADR-035 K.7 (slice WS-MV10): a read-only front watches the marker, to take writing over
+    // when the writer ends.
+    let floor = project
+        .as_ref()
+        .zip(read_only.as_ref())
+        .map(|(project, words)| {
+            crate::takeover::FloorWatch::new(
+                project.project.dir.join("build"),
+                project.project.sources_root(),
+                "mcp",
+                words.clone(),
+                STDIO_WRITER.to_string(),
+            )
+        });
     // ADR-035 J.6 (slice WS-RJ2): the front is the supervisor's parent; the body runs in a child
     // process of this binary (`child`), restarted when it crashes or hangs. The lock stays this
-    // process's across every restart.
-    let code = crate::supervisor::mcp(&crate::supervisor::McpParent {
+    // process's across every restart, and so does one it takes over (slice WS-MV10).
+    let code = crate::supervisor::mcp(crate::supervisor::McpParent {
         termination: &TERMINATION,
         trace,
         build: project
             .as_ref()
             .map(|project| project.project.dir.join("build")),
         // The batch's seam with WS-MV5, fail-safe: the child writes only when this line says so
-        // (`crate::supervisor::floor_fields`, `read_only_word`).
-        start: crate::supervisor::floor_fields(read_only.as_deref()),
+        // (`crate::supervisor::floor_fields`, `read_only_word`); since slice WS-MC5 the page's
+        // token, drawn once here, so that every image serves the browser tools under it.
+        start: crate::supervisor::floor_fields(read_only.as_deref())
+            .into_iter()
+            .chain(page_token_field(args.web_port)?)
+            .collect(),
+        floor,
     });
     if let Some(lock) = lock {
         lock.release();
@@ -901,7 +942,14 @@ fn child(args: &McpArgs) -> ExitCode {
             project,
             image: args.image.clone(),
             note,
-            web_port: args.web_port,
+            // Slice WS-MC5: the port an earlier child's browser tools bound, and the page's token
+            // the front drew, so that an open tab reconnects to this image.
+            web_port: args
+                .web_port
+                .map(|port| crate::supervisor::page_port(start).unwrap_or(port)),
+            page_token: crate::supervisor::page_token(start),
+            port_kept: crate::supervisor::page_port(start).is_some(),
+            page: crate::supervisor::PageLine::default(),
             token_file: args.token_file.clone(),
             // Slice WS-CC3: the browser opens for the first child alone; a restarted child's
             // start line names why it restarted.
@@ -912,6 +960,7 @@ fn child(args: &McpArgs) -> ExitCode {
             tools: args.tools,
             notices: args.notices.clone(),
             read_only,
+            floor: crate::takeover::FloorFeed::default(),
             runtime: args.runtime.clone(),
             restarted: crate::supervisor::restarted_word(start),
         })
@@ -933,7 +982,8 @@ pub enum Floor {
 /// is gone — exited, crashed or killed: the system releases its lock — is taken over. Since slice
 /// WS-MV5 (ADR-035 K.7, K6 (b); the administrator's decisions D139 and D140) it is a marker that
 /// refuses no start: a second process for the project serves it read-only, naming the holder
-/// ([`ProjectLock::take_or_mark`], [`Floor`]), and when the holder ends the next start writes.
+/// ([`ProjectLock::take_or_mark`], [`Floor`]), and when the holder ends a read-only process takes
+/// it over (slice WS-MV10, [`crate::takeover`]), else the next start writes.
 /// On Windows, whose `LockFileEx` keeps every other open of a locked file from reading it, the
 /// system's lock is held on `mcp.held` beside it (`HELD_FILE`) and `mcp.lock` holds the pid
 /// unlocked, readable while the lock holds (slice WS-K35); only the holder writes it, through a
@@ -1226,12 +1276,16 @@ fn literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// The setup doit (module documentation): `McpStdio sourcesDir:applicationPackages:webPort:host:`,
-/// answering `{ carrier. url or nil. listener or nil }`.
+/// The setup doit (module documentation):
+/// `McpStdio sourcesDir:applicationPackages:webPort:kept:token:profile:host:`, answering
+/// `{ carrier. url or nil. listener or nil }`; `token` the page's (slice WS-MC5), `nil` for a fresh
+/// one; `kept` whether the port is one the host kept, which alone may give way to a free one.
 fn setup_source(
     sources: Option<&Path>,
     application: Option<&[String]>,
     web_port: Option<u16>,
+    port_kept: bool,
+    token: Option<&str>,
     profile: ToolProfile,
     host: &[(&str, String)],
 ) -> Result<String, String> {
@@ -1244,8 +1298,9 @@ fn setup_source(
     };
     let application = packages_literal(application);
     let port = web_port.map_or_else(|| "nil".to_string(), |port| port.to_string());
+    let token = token.map_or_else(|| "nil".to_string(), literal);
     Ok(format!(
-        "McpStdio sourcesDir: {sources} applicationPackages: {application} webPort: {port} profile: {} host: {}",
+        "McpStdio sourcesDir: {sources} applicationPackages: {application} webPort: {port} kept: {port_kept} token: {token} profile: {} host: {}",
         profile.literal(),
         host_literal(host)
     ))
@@ -1288,9 +1343,8 @@ pub(crate) fn packages_literal(application: Option<&[String]>) -> String {
 
 /// A file created afresh at `path` for `flag`, readable by its user alone (mode 0600 on POSIX; on
 /// Windows the directory's ACL — under the profile owner-only, as slice WS-MC4 read it for the token
-/// files; elsewhere, a project's journal outside the profile, unverified): an old file there is
-/// removed first, a
-/// missing parent directory created.
+/// files; a file named elsewhere takes its directory's, ADR-035 D.3): an old file there is removed
+/// first, a missing parent directory created.
 pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, String> {
     let failed = |error: std::io::Error| format!("cannot write {flag} {}: {error}", path.display());
     if let Some(parent) = path.parent()
@@ -1468,8 +1522,9 @@ enum Service {
 /// image over the same channel, which answers the call (J.7). `progress` is updated as the host
 /// loop goes.
 pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> ExitCode {
-    // A read-only process keeps no journal (ADR-035 K.7): the project's is the writer's.
-    let journal = config
+    // A read-only process keeps no journal (ADR-035 K.7): the project's is the writer's — until
+    // it takes writing over (slice WS-MV10), when `serve_body` opens it.
+    let mut journal = config
         .project
         .as_ref()
         .filter(|_| config.read_only.is_none())
@@ -1481,7 +1536,7 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
     );
     let mut config = config.clone();
     let code = loop {
-        match serve_body(&config, channel, progress, journal.as_ref()) {
+        match serve_body(&mut config, channel, progress, &mut journal) {
             Ok(Service::Exit(code)) => break code,
             Ok(Service::Restart(request)) => {
                 let Some(journal) = &journal else {
@@ -1545,10 +1600,10 @@ fn stopped_before_serving(ended: Ended) -> ExitCode {
 }
 
 fn serve_body(
-    config: &Body,
+    config: &mut Body,
     channel: &Arc<Channel>,
     progress: &HostProgress,
-    journal: Option<&Arc<crate::journal::Journal>>,
+    journal: &mut Option<Arc<crate::journal::Journal>>,
 ) -> Result<Service, String> {
     // The review's m4: the channel's end is read between the start's steps; the build and the
     // image's load are single steps of the host's and run to their end first (C.3).
@@ -1571,6 +1626,8 @@ fn serve_body(
         .as_deref()
         .map(|root| crate::sources::Sources::take(root, config.read_only.clone()).map(Arc::new))
         .transpose()?;
+    // The floor's word may change while the image serves (slice WS-MV10): the host's bases kept.
+    let floor_sources = sources.clone();
     let image = match (&config.project, &config.read_only) {
         (Some(project), None) => crate::project::build_for(project, "mcp")?,
         (Some(project), Some(_)) => {
@@ -1606,7 +1663,7 @@ fn serve_body(
     *session.settings.sources.borrow_mut() = sources;
     *session.settings.channel.borrow_mut() = Some(Arc::clone(channel));
     // ADR-035 J.3 (slice WS-RJ1): the project's journal, which the endpoint reads at its start.
-    *session.settings.journal.borrow_mut() = journal.cloned();
+    *session.settings.journal.borrow_mut() = journal.clone();
 
     let release = env!("CARGO_PKG_VERSION").to_string();
     let mut host: Vec<(&str, String)> = vec![
@@ -1635,6 +1692,8 @@ fn serve_body(
         sources_root.as_deref(),
         config.project.as_ref().map(|p| p.application.as_slice()),
         config.web_port,
+        config.port_kept,
+        config.page_token.as_deref(),
         config.tools,
         &host,
     )?;
@@ -1695,7 +1754,21 @@ fn serve_body(
         _ => None,
     };
     if let Some(url) = &url {
-        open_once(config.open, url, token_file.is_some());
+        // Slice WS-MC5: the port and the token this image serves the page on, which every later
+        // image of the command binds again (a rewind's here, a restarted child's through the
+        // parent), so that a tab opened before reconnects by itself.
+        let (port, token) = url_parts(url)
+            .ok_or_else(|| "the endpoint could not start: the URL is not the page's".to_string())?;
+        let kept = config.port_kept && config.web_port == Some(port);
+        open_once(config.open, url, token_file.is_some(), kept);
+        config.web_port = Some(port);
+        config.port_kept = true;
+        config.page_token = Some(token.to_string());
+        // After every bind, a rewind's too (slice WS-MC5's review, S2): a port taken meanwhile
+        // gave way to a free one under a fresh token (`McpStdio browserToolsOn:token:writer:
+        // fallBack:`), which every later child must serve the page under. The pipe to the parent
+        // is the children's alone, as the start line's.
+        config.page.tell(port, token);
     }
     // The same process, re-armed with the carrier's `serve`: the endpoint and its workspaces are
     // the process's that made the carrier.
@@ -1740,6 +1813,12 @@ fn serve_body(
         };
         let outcome = session.run(pid, None, Some(until));
         progress.slice_ended(session.heap.collections());
+        // ADR-035 K.7 (slice WS-MV10): the supervisor's word on the floor, between two slices.
+        if stop.is_none()
+            && let Some(word) = config.floor.take()
+        {
+            take_floor(config, word, floor_sources.as_ref(), &session, journal);
+        }
         match outcome {
             Outcome::Timeout => {}
             // A String answered is the endpoint's restart request (`rewind_image`, J.7).
@@ -1825,40 +1904,109 @@ fn serve_body(
     Ok(Service::Exit(code))
 }
 
+/// The supervisor's word on the floor applied by a serving body (ADR-035 K.7; slice WS-MV10):
+/// told that it writes, a read-only body opens the project's change journal as a take-over opens
+/// it — kept for a later rewind — and then the host's floor, and builds a later image as the
+/// writer's; told of a new writer, it names it. A word that changes nothing is ignored.
+fn take_floor(
+    config: &mut Body,
+    word: Option<String>,
+    sources: Option<&Arc<crate::sources::Sources>>,
+    session: &Session,
+    journal: &mut Option<Arc<crate::journal::Journal>>,
+) {
+    let Some(project) = config.project.clone() else {
+        return;
+    };
+    match &word {
+        None if config.read_only.is_none() => return,
+        None => errln!(
+            "manytalk mcp: this process writes the project now; its change journal opens first (ADR-035 K.7)"
+        ),
+        Some(_) => {}
+    }
+    let opened = crate::takeover::apply(word.clone(), sources, &session.settings, || {
+        crate::journal::open_taking_over(&project, "mcp")
+    });
+    if word.is_none() {
+        *journal = opened;
+    }
+    config.read_only = word;
+}
+
 /// `--open` for one image (slice WS-CC3; ADR-021 G.4 as `serve --open`): with
 /// [`OpenBrowser::Now`] the default browser launched on the browser tools' `url`, which the setup
 /// answered once the listener serves; with [`OpenBrowser::Opened`] — a restarted child, a rewound
-/// image — nothing opened, and without a token file (`with_file`) standard error says that the new
-/// URL is in no file. Standard error names the port alone, never the token; the launcher's
-/// argument carries it, visible to local `ps` for a moment (SECURITY.md). A launch that fails is a
-/// note, not an error.
-fn open_once(open: OpenBrowser, url: &str, with_file: bool) {
+/// image — nothing opened when the image serves the page on the port and under the token of the
+/// image before (`kept`, slice WS-MC5), since a tab opened before reconnects to it by itself, and
+/// the browser opened on the new URL, a fresh token in it, when the port could not be bound
+/// again. Standard error names
+/// the port alone, never the token; the launcher's argument carries it, visible to local `ps` for
+/// a moment (SECURITY.md). A launch that fails is a note, not an error.
+fn open_once(open: OpenBrowser, url: &str, with_file: bool, kept: bool) {
     let port = url
         .strip_prefix("http://127.0.0.1:")
         .and_then(|rest| rest.split('/').next())
         .unwrap_or("?");
     match open {
         OpenBrowser::Never => {}
-        OpenBrowser::Now => match crate::serve::open_browser(url) {
-            Ok(()) => errln!(
-                "manytalk mcp: the browser tools serve this image on port {port}; the default browser was opened on them"
-            ),
-            Err(error) => errln!(
-                "manytalk mcp: the browser tools serve this image on port {port}, but the browser could not be opened ({error}){}",
-                if with_file {
-                    "; open the URL in the token file yourself"
-                } else {
-                    "; give --token-file to have their URL in a file"
-                }
-            ),
-        },
-        OpenBrowser::Opened if !with_file => errln!(
-            "manytalk mcp: the image restarted, and its browser tools serve a new URL on port {port}, in no file (no --token-file); the page opened before no longer answers: reconnect the server to open the browser on them again"
+        OpenBrowser::Now => launch(url, port, with_file, ""),
+        OpenBrowser::Opened if kept => errln!(
+            "manytalk mcp: the image restarted, and its browser tools serve the page on port {port} again, under the same token: a tab opened before reconnects to it by itself"
         ),
-        OpenBrowser::Opened => errln!(
-            "manytalk mcp: the image restarted, and its browser tools serve a new URL; the page opened before no longer answers: open the one in the token file"
+        OpenBrowser::Opened => launch(
+            url,
+            port,
+            with_file,
+            "the image restarted, and the port before was taken: ",
         ),
     }
+}
+
+/// The default browser launched on the browser tools' `url` (slice WS-CC3), standard error naming
+/// the port, after `why`.
+fn launch(url: &str, port: &str, with_file: bool, why: &str) {
+    match crate::serve::open_browser(url) {
+        Ok(()) => errln!(
+            "manytalk mcp: {why}the browser tools serve this image on port {port}; the default browser was opened on them"
+        ),
+        Err(error) => errln!(
+            "manytalk mcp: {why}the browser tools serve this image on port {port}, but the browser could not be opened ({error}){}",
+            if with_file {
+                "; open the URL in the token file yourself"
+            } else {
+                "; give --token-file to have their URL in a file"
+            }
+        ),
+    }
+}
+
+/// The port and the token of the browser tools' URL, `http://127.0.0.1:<port>/?token=<hex>`.
+fn url_parts(url: &str) -> Option<(u16, &str)> {
+    let (port, token) = url
+        .strip_prefix("http://127.0.0.1:")?
+        .split_once("/?token=")?;
+    let token = token.split('&').next()?;
+    (!token.is_empty() && token.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then_some(())
+        .and(port.parse().ok().map(|port| (port, token)))
+}
+
+/// The start line's `pageToken` (slice WS-MC5): with `--web-port` (or `--browser on`) the page's
+/// token, drawn once by the front — 16 bytes of operating-system entropy, as `serve`'s page token
+/// (D.3) — and handed to every child through the pipe, never on a command line.
+fn page_token_field(
+    web_port: Option<u16>,
+) -> Result<Option<(String, crate::journal::Value)>, String> {
+    if web_port.is_none() {
+        return Ok(None);
+    }
+    let token = mt_net::entropy::session_token()
+        .map_err(|error| format!("cannot draw the page's token: {error}"))?;
+    Ok(Some((
+        "pageToken".to_string(),
+        crate::journal::Value::str(token),
+    )))
 }
 
 /// The serving process's answer as a restart request: a String (`McpStdio >> serve` answers the
@@ -1956,6 +2104,8 @@ mod tests {
                 None,
                 None,
                 None,
+                false,
+                None,
                 ToolProfile::All,
                 &[
                     ("transport", "stdio".to_string()),
@@ -1963,13 +2113,15 @@ mod tests {
                 ]
             )
             .unwrap(),
-            "McpStdio sourcesDir: nil applicationPackages: nil webPort: nil profile: #all host: #(#('transport' 'stdio') #('bytecode' 2))"
+            "McpStdio sourcesDir: nil applicationPackages: nil webPort: nil kept: false token: nil profile: #all host: #(#('transport' 'stdio') #('bytecode' 2))"
         );
         assert_eq!(
             setup_source(
                 Some(Path::new("/p/it's/src")),
                 Some(&["Shapes".to_string(), "Shapes-Tests".to_string()]),
                 Some(0),
+                true,
+                Some("00ff"),
                 ToolProfile::Read,
                 &[
                     ("project", "Shapes".to_string()),
@@ -1977,7 +2129,7 @@ mod tests {
                 ],
             )
             .unwrap(),
-            "McpStdio sourcesDir: '/p/it''s/src' applicationPackages: #(#'Shapes' #'Shapes-Tests') webPort: 0 profile: #read host: #(#('project' 'Shapes') #('note' 'a ''note'''))"
+            "McpStdio sourcesDir: '/p/it''s/src' applicationPackages: #(#'Shapes' #'Shapes-Tests') webPort: 0 kept: true token: '00ff' profile: #read host: #(#('project' 'Shapes') #('note' 'a ''note'''))"
         );
     }
 
@@ -2212,6 +2364,35 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Slice WS-MC5: the page's URL read back as its port and token, nothing else taken for one.
+    #[test]
+    fn the_pages_url_reads_as_its_port_and_token() {
+        assert_eq!(
+            url_parts("http://127.0.0.1:8797/?token=00ff"),
+            Some((8797, "00ff"))
+        );
+        assert_eq!(
+            url_parts("http://127.0.0.1:8797/?token=00ff&session=1"),
+            Some((8797, "00ff"))
+        );
+        for url in [
+            "http://127.0.0.1:x/?token=00ff",
+            "http://127.0.0.1:8797/?token=",
+            "http://127.0.0.1:8797/?token=zz",
+            "http://localhost:8797/?token=00ff",
+        ] {
+            assert_eq!(url_parts(url), None, "{url}");
+        }
+        assert_eq!(page_token_field(None), Ok(None));
+        let (key, value) = page_token_field(Some(0)).unwrap().unwrap();
+        assert_eq!(key, "pageToken");
+        let token = value.as_str().unwrap();
+        assert!(
+            token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{token}"
+        );
     }
 
     /// Slice WS-CC3: the browser opens for the first child alone and for its first image alone —

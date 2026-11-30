@@ -210,8 +210,8 @@ impl Level0Ref {
 /// C.7, C.8), helped it or waited for it (the predictor's zero-overlap observations, H.2).
 /// Slice WS-L1.2 replaces L1.1's index into the issuing worker's predictor by the predictor's
 /// keys and the method cache's index of the send's entry (the lesson is learnt on the observing
-/// worker), and adds the overlap of the owner's wait: whether it was shared with a later attempt
-/// in flight, and when it began (H.2's policy).
+/// worker; its set since slice WS-SC1, ADR-026 B.5), and adds the overlap of the owner's wait:
+/// whether it was shared with a later attempt in flight, and when it began (H.2's policy).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Level0Issue {
     /// The issuing frame.
@@ -244,9 +244,10 @@ pub struct Level0Issue {
     pub class_key: u32,
     /// The selector's identity hash, the predictor's other key (H.2; slice WS-L1.2).
     pub selector_hash: u32,
-    /// The method cache's index of the send's entry (B.1; slice WS-L1.2): where the lesson that
-    /// suppresses the method sets its entry's suppression bit, on the observing worker, when the
-    /// entry there is still the method's.
+    /// The method cache's set of the send's entry (B.1; slice WS-L1.2, the set since slice
+    /// WS-SC1, ADR-026 B.5): where the lesson that suppresses the method sets its entry's
+    /// suppression bit, on the observing worker, in the way of the set that holds the method's
+    /// entry there still — which need not be the way the issuing worker's cache gave it.
     pub cache_index: u16,
     /// The issuing code's identity hash — the `CompiledMethod` or `CompiledBlock` of the frame
     /// that sent (ADR-028 J.4 item 1; slice WS-L2.3): with [`pc`](Self::pc) and the callee, the

@@ -435,6 +435,26 @@ entry's growth from 32 to 40 bytes is measured on the `Plain` loop before it is 
 of A11.5, where an unused field cost up to 9 % at one environment size), the fallback a parallel
 `[u8; 1024]` beside the cache. The code-modification epoch invalidates the summary with the entry.
 
+*Amended by ADR-026 B.5 as amended for 0.7.0 (the administrator's decision D153; slice WS-SC1,
+2026-11-27):* the method cache is **1 024 sets of two ways** — 2 048 entries of 32 bytes, 64 KiB a
+worker, each set one aligned 64-byte line — where it was 1 024 direct-mapped entries (the fallback
+above, a parallel byte array, is what shipped from slice WS-L1.1 on); a set is chosen by the
+receiver's class index and the selector's **identity hash** (a Symbol's semantic hash; ADR-001's
+note of slice WS-SC1) where it was chosen by the selector's address, and a fill takes the set's
+first empty way, else its least recently used (one bit per set, written on a hit only when it
+changes). The arrays per entry are **per slot**, sets × ways, and follow the entry the slot holds:
+the summary byte (`level0`, 2 048 bytes), the record index (`level0_record`, 2 048 `u16`s) and,
+in the measuring build `level0-bound`, `level0_no_record` (2 048 flags) — 6 KiB a worker beside
+the entries' 64 KiB, allocated at the worker's first consideration as before, a slot's entries reset
+at its fill and all of them at every clear and at the predictor's reset (ADR-028 R.1).
+`lookup_cached_at` answers the slot of the hit or of the fill. The issue record's `cache_index`
+names the entry's **set**: the lesson is learnt on the observing worker (slice L1.2's notes),
+whose cache may hold the method in the other way of that set, so `MethodCache::level0_follow`
+finds the method's way by its entry — its class, method and epoch — and leaves every byte alone
+when no way holds it (the predictor's lessons, WS-L1.2, find the byte through it). The send's one
+test of its byte is unchanged (C.1). 0.2.1's slice WS-A13.1 built the same once and it was not kept
+(ADR-026's outcome, finding 5).
+
 **B.2 What "pure" and "immutable read" mean for the restricted form** — against the plain-load row
 of ADR-015 §1, which ADR-015 §4 already fixes as the restricted form's reach. Inside an attempt the
 helper may:

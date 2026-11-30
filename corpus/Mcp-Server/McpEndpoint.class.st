@@ -12,13 +12,15 @@ Changes made by evaluation (F.3, the administrator's decision D119 question 6 (b
 
 The change journal's seam (J.9; ChangeJournal). Every such record is recorded through ChangeJournal record: as an #installed entry (the method from the record itself), and a gap mark of the feed — records it had no room for — as a #gap entry, which every workspace's next report and the next reply's notWritten tell, so that no record is lost silently (takeGap:); PackageManager's turn records the tools' code changes, my session the files written and the evaluations. Before I answer a call, the feed is drained, SystemChangeNotifier flushed — so every record published before, or its gap mark, is on the feed —, the feed drained again and the journal settled (ChangeJournal settle): every tool reply waits for its journal entries. What an evaluation changes through a code-modification primitive's own selector announces itself since slice WS-MV1 and is an #installed entry like any record (takeChange:); a private primitive method's change announces nothing, and reaches the journal as the notifier's gap mark, a #gap entry (ChangeJournal's class comment). I count my calls in flight (callsInFlight) and know my quiet points: each moment the count falls to none (quietPoints, lastQuietMillis, isQuiet).
 
-Recovery (ADR-035 J.3 to J.7; the administrator's decision D122; slice WS-RJ1). Under a project whose host keeps a change journal (SystemJournal recovery answers its record), my start spawns the recorder (McpJournal) and installs it, and closes the start unit — after a recovery, once the #recovered entry is recorded and the methods evaluations installed are installed again (reinstall:), their records journaled. checkpoint arms an end intent (one with background tasks is held) and a quiet point after one closes the unit when anything was journaled since (closeUnitIfDue: the snapshot in the sources writer's turn, then a #unitClosed entry); its answer carries no content. Before every tool call the sources root is compared with the last snapshot and my writes since (refusesForFiles:): a file that no longer matches refuses the calls that write its target alone — a class's file or extension files, a package's directory (targetsOf:; J.7 per target, ADR-035 K.6, D140) — naming the unit the files match, and every other reply reports it; a file a removal's reply asked to delete is expected absent (expectDeletion:), and no unit closes over a difference: the model is told to ask the user, and accepting the files as they are waits for WS-MV3's approval by MCP elicitation (D140, K4). rewind_image ends my serving with a restart request (restartRequest, which McpStdio >> serve answers): the host recovers the files and serves a new image, which answers the call with the report (adoptPending:). replay_entry and replay_unit make an offered entry again (replay:for:): a code change through my session expecting its target's prior state, an installed method unwritten, an evaluation never. The report goes into the next reply and image_info; a journal closed at its cap is said in every reply. Under the supervisor (ADR-035 J.6; slice WS-RJ2) an image the supervisor started after a crash or a hang knows why (restarted, the host's word, which image_info shows): every handle of the image before is closed with it (failUnknown:for:); and a stop whose recovery's offer no reply carried, with nothing journaled since, keeps the session for the next start (keepsOffer), so that the offer survives until a reply carries it.
+Recovery (ADR-035 J.3 to J.7; the administrator's decision D122; slice WS-RJ1). Under a project whose host keeps a change journal (SystemJournal recovery answers its record), my start spawns the recorder (McpJournal) and installs it, and closes the start unit — after a recovery, once the #recovered entry is recorded and the methods evaluations installed are installed again (reinstall:), their records journaled. checkpoint arms an end intent (one with background tasks is held) and a quiet point after one closes the unit when anything was journaled since — or, since slice WS-MC5, when an intent carries a label, a point named on request — (closeUnitIfDue: the snapshot in the sources writer's turn, then a #unitClosed entry); its answer carries no content. image_info's journal lists the session's last closed units with their labels and times (closedUnitsListed: the host's record of a recovery names the units before, noteClosedUnit:intents:label: each one I close). Before every tool call the sources root is compared with the last snapshot and my writes since (refusesForFiles:): a file that no longer matches refuses the calls that write its target alone — a class's file or extension files, a package's directory (targetsOf:; J.7 per target, ADR-035 K.6, D140) — naming the unit the files match, and every other reply reports it; a file a removal's reply asked to delete is expected absent (expectDeletion:), and no unit closes over a difference: the model is told to ask the user, and accepting the files as they are waits for WS-MV3's approval by MCP elicitation (D140, K4). rewind_image ends my serving with a restart request (restartRequest, which McpStdio >> serve answers): the host recovers the files and serves a new image, which answers the call with the report (adoptPending:). replay_entry and replay_unit make an offered entry again (replay:for:): a code change through my session expecting its target's prior state, an installed method unwritten, an evaluation never. The report goes into the next reply and image_info; a journal closed at its cap is said in every reply. Under the supervisor (ADR-035 J.6; slice WS-RJ2) an image the supervisor started after a crash or a hang knows why (restarted, the host's word, which image_info shows): every handle of the image before is closed with it (failUnknown:for:); and a stop whose recovery's offer no reply carried, with nothing journaled since, keeps the session for the next start (keepsOffer), so that the offer survives until a reply carries it.
 
 Browser tabs on the same image (manytalk mcp --web-port; slice WS-MC1b, m5 of WS-MC1a's review): with a listener I give it a queue for my workspaces' cancels and announce each workspace — its session number and control cell — and withdraw it at its close; a tab's Cancel… of a workspace's evaluation goes on that queue, and serveSlice hands it to the workspace's session (takeBrowserCancel:), which cancels its own evaluation.
 
 Several writers (ADR-035 K.4; the administrator's decision D140; slice WS-MV3). Each workspace is a dependent of the image's code (McpWorkspace >> dependent): a read naming it registers what it read from the stream's seq before it (prepare:, registerFor:), a write its target, watch and unwatch what it names; I drain its notice queue every slice (drainNoticesOf:), and the reply to its next call heads its notices, as many as the client passes inline, which delivers them (headNoticesOf:into:text:budget:). The gate (gate:) refuses a workspace's call that changes or runs code with dependenciesChanged while it has a notice not yet delivered. Every write carries a base — m, c or p, the epoch read at and the hash of the target's text, or absent — checked against the target now and my record of each target's latest writer (refusesBase:of:for:, lastWriters, noteWriterOf:); a write whose target another writer changed last asks the user by elicitation (approves:targets:yours:, McpApproval): an InputRequiredResult whose requestState names the approval (2026-07-28), my elicitation/create on the call's stream (the legacy era, takeClientResponse:session:), or an approval task (--approval task, McpTask), the answer reaching me, never the model; checkpoint's accept asks the same way. The tasks extension's tasks/get, tasks/update and tasks/cancel serve the approval tasks and the watch tasks (watchChanges:), which complete with a workspace's notices without delivering them; notices counts a Claude Code session's workspaces' notices for the plugin's prompt hook (noticesTool:). Since the review of slice WS-MV3: a reply heads notices in batches that fit what Claude Code keeps whole (inlineLimitOf:isError:), a call past two minutes delivering none (isForeground:); every answer settles its write by one path (settle:decision:answer:for:), a resumed write passing the files check and the gate again (resume:); a write's base is compared again in PackageManager's turn (expectationsOf:, expecting:ask:args:for:); my record of latest writers starts from the change journal's (restoreWriters:); a task answers only its client (ownerOf:name:). A workspace's evaluation cannot replace another writer's method: the install point refuses it (CodeChangeConflict). Since slice WS-MV7 (the administrator's decision D144) the writer is the Claude Code session that opened the workspace — open_workspace's client, which I keep for every workspace I opened and every one the change journal names at my start, and tell the notifier and the journal's recorder (noteClient:ofHandle:) —, so that every workspace of one session, and the same session after a restart, overwrites its own code unasked (writerNameOf:, othersOf:for:); a workspace that named none is a writer of its own, every browser tab is the browser, and the notices and the base stay the workspace's. The user may grant a session to replace other writers' versions without asking (D145: the approval's third choice, grantFor:, ungranted:for:), never the image's own code, while it has a workspace open; the page lists the grants and revokes them (revokeGrant:by:), and a restart ends them. Since slice WS-MV8 (the administrator's decision D146) the host may give me one writer name for all of one's Claude Code sessions (manytalk mcp --writer, the plugin's writer option, ClaudeMCP by default; writerName): every workspace a session opens with its client is then that writer, Claude Code and the name, in my record, the notifier's and the journal's lines (writerClientOf:), so that later sessions and two working at once replace each other's code unasked, and a grant is the name's; the notices, the base, the hook's counts and the channel's binding stay the workspace's and its session's, and an empty name keeps a writer per session.
 
-The browser page's approval (the administrator's decision D142; slice WS-MV3b; ADR-035 K.4 item 6 as amended). Every approval I ask is kept and numbered (keep:, drop:how:) and, where a listener serves browser tabs, published to its ApprovalBoard (HttpServer >> approvalAsked:, approvalSettled:how:); the page's answer, which the listener takes only from a live tab, reaches me on the queue I gave it (adoptBrowserApprovals, serveBrowserAnswers) and is settled by the one path (takeBrowserAnswer:): an approval task resumed (resumeTask:decision:answer:by:), a held call applied or declined at once, an approval no call holds decided for the 2026-07-28 retry that names it (answeredApprovalOf:) or the model's repeated call that matches it (matchingApprovalOf:) — the first answer decides. A client that shows no dialog is refused approvalPending where a page serves (pending:approval:). Under --approve-in browser (approveIn, the host's approveIn) only the page says yes: the dialog's continue holds a retry up to browserHoldMillis for it (holdFor:approval:), after which it is asked again, and anything else the dialog says is a no. Since slice WS-MV3b too an MCP task's id is 128 bits of entropy (McpTask class >> newId). Since slice WS-MV9 my legacy question the client has not answered is cancelled (notifications/cancelled) once its approval is forgotten — expired, answered in the page, its call or its workspace ended —, so that a client that honours the cancel closes its dialog and manytalk mcp's supervisor holds its deadlines no longer (withdrawRequestOf:how:); since the review of slice WS-MV9 (m1) its id carries a part that is this endpoint's alone (requestPrefix), so that a late answer to a restarted image's question names none of mine.
+A second process on the project (ADR-035 K.7; slice WS-MV10). While this process serves the project read-only (the host's floor names the writer; floorWords) I look at the floor before every call and every floorCheckMillis in my slices (checkFloor): when the writer ended and this process took writing over, the host opened the project's change journal and names the writer before until I start it (takingOver), so I start it (startJournal: its recorder told the clients of the workspaces opened meanwhile, the start unit closed over the files as they are), the sources writer reads its floor again, and the code-changing tools write; the next reply says so once (reportFloorInto:text:, tookOverNote:: the writer before, the files it changed that this image has not taken in, a session it left without its stop set aside unrecovered), and image_info answers readOnly nil and tookOverFrom. When another process took writing over, the floor names it; a writer that only describes itself anew is no new writer (SourcesWriter class >> holderOf:).
+
+The browser page's approval (the administrator's decision D142; slice WS-MV3b; ADR-035 K.4 item 6 as amended). Every approval I ask is kept and numbered (keep:, drop:how:) and, where a listener serves browser tabs, published to its ApprovalBoard (HttpServer >> approvalAsked:, approvalSettled:how:); the page's answer, which the listener takes only from a live tab, reaches me on the queue I gave it (adoptBrowserApprovals, serveBrowserAnswers) and is settled by the one path (takeBrowserAnswer:): an approval task resumed (resumeTask:decision:answer:by:), a held call applied or declined at once, an approval no call holds decided for the 2026-07-28 retry that names it (answeredApprovalOf:) or the model's repeated call that matches it (matchingApprovalOf:) — the first answer decides. A client that shows no dialog is refused approvalPending where a page serves (pending:approval:). Under --approve-in browser (approveIn, the host's approveIn) only the page says yes: the dialog's continue holds a retry up to browserHoldMillis for it (holdFor:approval:), after which it is asked again, and anything else the dialog says is a no. Since slice WS-MV3b too an MCP task's id is 128 bits of entropy (McpTask class >> newId). Since slice WS-MV9 my legacy question the client has not answered is cancelled (notifications/cancelled) once its approval is forgotten — expired, answered in the page, its call or its workspace ended —, so that a client that honours the cancel closes its dialog and manytalk mcp's supervisor holds its deadlines no longer (withdrawRequestOf:how:); since the review of slice WS-MV9 (m1) its id carries a part that is this endpoint's alone (requestPrefix), so that a late answer to a restarted image's question names none of mine. Since slice WS-K47 manytalk mcp's supervisor withdraws a question nobody answered or withdrew within its bound and answers it to me with an error response marked as its own (isSupervisorWithdrawal:): the approval is forgotten as unanswered, its call answered approvalTimedOut, never declined as if the user's dialog had said no (timeOut:for:).
 
 A package's record through the tools (slice WS-K42; ADR-035 K.4 item 3: define_package of an existing package). define_package on the base list_packages answered redefines the package — its requirements and its comment, an argument absent keeping the record's (code.definePackage's redefine) —: the base checked (refusesBase:of:for:) and compared again in the manager's turn, the expectation of a package carrying its comment; another writer's record replaced only on the user's word, the dialog showing the record's difference (proposedRecordOf:for:); a kernel package refused under a project, an unknown requirement and a cycle refused by the manager. Its record is #packageChanged, which the notices of the workspaces that registered the package carry with the record and its new base (addPackageVersionOf:), as a definition's do; the journal's line says redefines, and a replay redefines again. Under a project the application's packages — image_info's applicationPackages, run_tests' default — are the sources writer's names, which a definition through the tools extends and a removal shrinks at once (SourcesWriter >> noteApplicationPackage:, forgetApplicationPackage:); the notifier's set, which the host's setup names (D143), stays as it is: a package defined at run time is no package the image was built with, so never the image's own code whatever the set says.
 
@@ -26,7 +28,7 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits' ],
 	#category : 'Mcp-Server'
 }
 
@@ -135,6 +137,18 @@ McpEndpoint class >> instructionsLimit [
 McpEndpoint class >> pollMillis [
 	"How long serve: parks when a slice found nothing to do."
 	^ 20
+]
+
+{ #category : #configuring }
+McpEndpoint class >> floorCheckMillis [
+	"How often my slices look at the host's floor while this process serves the project read-only (ADR-035 K.7; slice WS-MV10): K.8's poll period, as the host's try of the project's lock."
+	^ 2000
+]
+
+{ #category : #constants }
+McpEndpoint class >> unitsListed [
+	"How many of the session's closed units image_info's journal lists, newest first (slice WS-MC5): journal.rs's UNITS_LISTED, the host's record of a recovery."
+	^ 8
 ]
 
 { #category : #constants }
@@ -375,6 +389,8 @@ McpEndpoint >> start [
 	capture := McpReplyCapture new.
 	session := ToolSession on: capture.
 	session sourcesWriter: sourcesWriter; listener: listener.
+	"Slice WS-MV10 (ADR-035 K.7): the floor I start on, the sources writer's word — nil when this process writes —, watched while it names a writer (checkFloor)."
+	floorWords := session readOnlyWord.
 	listener isNil ifFalse: [
 		self adoptBrowserCancels.
 		self adoptBrowserApprovals ].
@@ -415,13 +431,14 @@ McpEndpoint >> serveInbox: anInbox [
 
 { #category : #serving }
 McpEndpoint >> serveFrom: anInbox [
-	"One round of serve:: false at the end of the input."
+	"One round of serve:: false at the end of the input. The browser page's answers queued before a message are taken before it (slice WS-MC5), as McpHttp >> serveRound takes them: a repeated call after the user answered finds the answer."
 	| var any |
 	any := false.
 	[ anInbox isEmpty ] whileFalse: [ | item |
 		item := anInbox next.
 		(item isKindOf: String) ifFalse: [ ^ false ].
 		any := true.
+		self serveBrowserAnswers.
 		self receive: item.
 		"A rewind_image ends this image's serving (slice WS-RJ1): the lines not taken stay with the host for the next image."
 		restartRequest isNil ifFalse: [ ^ false ] ].
@@ -435,6 +452,7 @@ McpEndpoint >> serveSlice [
 	| var busy |
 	self drainTranscript.
 	self drainChanges.
+	self checkFloorIfDue.
 	self serveBrowserCancels.
 	busy := false.
 	self serveBrowserAnswers ifTrue: [ busy := true ].
@@ -854,6 +872,7 @@ McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion sc
 	problem := McpTools problemOf: arguments for: row.
 	problem isNil ifFalse: [ ^ self fail: call tag: 'badRequest' text: problem ].
 	self pollDisk.
+	self checkFloor.
 	(self refusesForFiles: call) ifTrue: [ ^ self ].
 	(self gate: call) ifTrue: [ ^ self ].
 	self runHandlerOf: call
@@ -904,6 +923,7 @@ Since slice WS-MV3 (ADR-035 K.4 item 1, the administrator's decision D140): a su
 	tail nextPutAll: aString.
 	self reportNotWrittenInto: structured text: tail.
 	self reportJournalOf: aCall into: structured text: tail.
+	self reportFloorInto: structured text: tail.
 	head := StringBuilder new.
 	delivered := (aCall workspace isNil or: [ aCall task notNil ])
 		ifTrue: [ nil ]
@@ -1328,10 +1348,11 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'applicationPackages' put: (application isNil ifTrue: [ nil ] ifFalse: [ (application collect: [ :each | each asString ]) asArray ]);
 		at: 'writeGrant' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [ host at: 'sourcesRoot' ifAbsent: [ 'granted' ] ]);
 		at: 'writeGrantHolder' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [
-			(host at: 'readOnly' ifAbsent: [ nil ])
+			floorWords
 				ifNil: [ profile == #read ifTrue: [ 'the browser tabs alone: this endpoint''s read-only profile changes no code' ] ifFalse: [ 'this endpoint and the browser tabs' ] ]
 				ifNotNil: [ :writer | 'nobody in this process: it serves the project read-only, and ', writer, ' writes it' ] ]);
-		at: 'readOnly' put: (host at: 'readOnly' ifAbsent: [ nil ]);
+		at: 'readOnly' put: floorWords;
+		at: 'tookOverFrom' put: (floorWords isNil ifTrue: [ floorBefore ] ifFalse: [ nil ]);
 		at: 'diverged' put: self divergedInformation;
 		at: 'watch' put: watchOn;
 		at: 'approval' put: approvalMode asString;
@@ -1740,6 +1761,8 @@ McpEndpoint >> listPackages: aCall [
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 	application := session applicationPackages ifNil: [ #() ].
 	packages := (reply at: 'result') collect: [ :each |
+		"origin says what the browser's kernel says (slice WS-K45), so that the tool's answer is as it was."
+		each removeKey: 'kernel' ifAbsent: [ nil ].
 		each at: 'origin' put: (self originOfPackage: (each at: 'name') among: application).
 		each at: 'base' put: (self tokenOf: (self packageTarget: (each at: 'name'))).
 		each ].
@@ -2273,6 +2296,10 @@ McpEndpoint >> startJournal [
 	text isNil ifTrue: [ ^ self ].
 	info := Json parse: text.
 	journal := McpJournal spawnPath: (info at: 'path') session: (info at: 'session') seq: (info at: 'nextSeq') unit: (info at: 'nextUnit') size: (info at: 'size') cap: (info at: 'cap').
+	"The review of slice WS-MV10, 1: the workspaces opened before the journal started — while this process served the project read-only, before it took writing over — tell the recorder their clients now, so that its lines name their writer as a start's would, and a later restart's record of latest writers attributes their code to them (restoreWriters:)."
+	writerClients keysAndValuesDo: [ :word :client |
+		(client notNil and: [ word beginsWith: 'workspace ' ]) ifTrue: [
+			[ journal send: #client:ofWorkspace: with: client with: (word copyFrom: 11 to: word size) ] on: Error do: [ :error | error return: nil ] ] ].
 	previousRecorder := ChangeJournal install: journal.
 	unit := info at: 'nextUnit'.
 	self restoreWriters: (info at: 'writers' ifAbsent: [ #() ]).
@@ -2336,19 +2363,48 @@ McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil accepted: somePaths
 		note at: 'accepted' put: somePaths asArray.
 		journalNote := 'unit ', unit printString, ' closed with the files as they are, which the image does not hold: ', (somePaths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) ].
 	ChangeJournal record: (ChangeJournalEntry unitClosed: (Json render: note)).
+	self noteClosedUnit: unit intents: someIntents label: aLabelOrNil.
 	unit := unit + 1.
 	^ snapshot
 ]
 
 { #category : #journal }
+McpEndpoint >> noteClosedUnit: aUnit intents: someIntents label: aLabelOrNil [
+	"Keep the unit just closed at the head of the units image_info's journal lists (slice WS-MC5), the last unitsListed of the session: its number, the wall-clock milliseconds of its close, its label and its end intents."
+	closedUnits isNil ifTrue: [ closedUnits := OrderedCollection new ].
+	closedUnits addFirst: (Dictionary new
+		at: 'unit' put: aUnit;
+		at: 'time' put: SystemClock wallMillis;
+		at: 'label' put: aLabelOrNil;
+		at: 'intents' put: someIntents asArray;
+		yourself).
+	[ closedUnits size > self class unitsListed ] whileTrue: [ closedUnits removeLast ]
+]
+
+{ #category : #journal }
+McpEndpoint >> closedUnitsListed [
+	"The session's last closed units, newest first, as image_info's journal lists them (slice WS-MC5; 0.7.0's walkthrough, where the user chose a rewind's unit by its number alone): each { unit, closedAt — the close's date and time, ISO 8601 in UTC (2026-11-29T10:11:09Z; since the review of slice WS-MC5, which found a time of day alone ambiguous across days) —, label, intents }, so that the unit is chosen by its label and its time."
+	closedUnits isNil ifTrue: [ ^ #() ].
+	^ (closedUnits asArray copyFrom: 1 to: (closedUnits size min: self class unitsListed)) collect: [ :each |
+		Dictionary new
+			at: 'unit' put: (each at: 'unit' ifAbsent: [ nil ]);
+			at: 'closedAt' put: ((each at: 'time' ifAbsent: [ nil ]) ifNotNil: [ :time | time isInteger ifTrue: [ McpTask isoOf: time ] ifFalse: [ nil ] ]);
+			at: 'label' put: (each at: 'label' ifAbsent: [ nil ]);
+			at: 'intents' put: (each at: 'intents' ifAbsent: [ nil ]);
+			yourself ]
+]
+
+{ #category : #journal }
 McpEndpoint >> closeUnitIfDue [
-	"At a quiet point (J.5): an end intent armed since the last close closes the unit — when anything was journaled since, else the intents are spent with nothing to close. Never while the image stops for a restart, and never over files that no longer match the image (J.7): a snapshot then would make a hand edit or a rewind the unit's state while the image does not hold it; the next reply says so, and rewind_image is the way on."
-	| status accepted state labels |
+	"At a quiet point (J.5): an end intent armed since the last close closes the unit — when anything was journaled since, or (slice WS-MC5) when an intent carries a label, a point named on request even with nothing new in it; else the intents are spent with nothing to close. Never while the image stops for a restart, and never over files that no longer match the image (J.7): a snapshot then would make a hand edit or a rewind the unit's state while the image does not hold it; the next reply says so, and rewind_image is the way on."
+	| status accepted labels state |
 	(journal isNil or: [ intents isEmpty or: [ restartRequest notNil ] ]) ifTrue: [ ^ self ].
 	status := self journalStatus.
 	"An accept is the digest of the files' contents the user accepted (approvesAccept:; the review of slice WS-MV3, m2)."
 	accepted := (intents detect: [ :each | (each at: 3) isKindOf: String ] ifNone: [ nil ]) ifNotNil: [ :each | each at: 3 ].
-	(status notNil and: [ (status at: 4) == false and: [ (status at: 3) == true or: [ accepted notNil ] ] ]) ifFalse: [
+	"0.7.0's walkthrough (D160): a checkpoint asked for with a label right after a turn's end, whose hook had closed the unit, was spent with nothing to close, and its label lost."
+	labels := (intents collect: [ :each | each at: 2 ]) reject: [ :each | each isNil ].
+	(status notNil and: [ (status at: 4) == false and: [ (status at: 3) == true or: [ accepted notNil or: [ labels notEmpty ] ] ] ]) ifFalse: [
 		intents := OrderedCollection new.
 		^ self ].
 	state := self compareFiles.
@@ -2359,7 +2415,6 @@ McpEndpoint >> closeUnitIfDue [
 			ifTrue: [ 'unit ', unit printString, ' was not closed: the project''s files no longer match the image — tell the user which files differ and ask how to go on (rewind_image rebuilds the image from them; under manytalk serve --mcp a restart of the server does)' ]
 			ifFalse: [ 'unit ', unit printString, ' was not closed: the files differ from what the user accepted — ask again (checkpoint with accept)' ].
 		^ self ].
-	labels := (intents collect: [ :each | each at: 2 ]) reject: [ :each | each isNil ].
 	self
 		closeUnitWith: (intents collect: [ :each | each at: 1 ]) asSet asArray
 		label: (labels isEmpty ifTrue: [ nil ] ifFalse: [ labels last ])
@@ -2387,6 +2442,8 @@ McpEndpoint >> takeRecovery: aReport [
 	self drainChanges.
 	SystemChangeNotifier flush.
 	self drainChanges.
+	"Slice WS-MC5: the session's units the host read, newest first, for image_info's journal."
+	closedUnits := ((aReport at: 'units' ifAbsent: [ #() ]) ifNil: [ #() ]) asOrderedCollection.
 	self closeUnitWith: #('recovered') label: nil
 ]
 
@@ -2553,7 +2610,7 @@ McpEndpoint >> textOfOffer: anOffer [
 
 { #category : #journal }
 McpEndpoint >> journalInformation [
-	"image_info's journal: whether one is kept, the open unit, its size and whether it closed at its cap, the entries still offered, and a note (a unit that could not close, a rewind that could not recover)."
+	"image_info's journal: whether one is kept, the open unit, its size and whether it closed at its cap, the entries still offered, since slice WS-MC5 the session's last closed units with their labels and times (closedUnitsListed), and a note (a unit that could not close, a rewind that could not recover)."
 	| status |
 	status := self journalStatus.
 	^ Dictionary new
@@ -2562,6 +2619,7 @@ McpEndpoint >> journalInformation [
 		at: 'size' put: (status ifNotNil: [ :each | each at: 5 ]);
 		at: 'closed' put: (status ifNotNil: [ :each | each at: 6 ]);
 		at: 'offered' put: (offered keys reject: [ :each | replayed includes: each ]) size;
+		at: 'units' put: self closedUnitsListed;
 		at: 'note' put: journalNote;
 		yourself
 ]
@@ -2590,6 +2648,107 @@ The change journal is closed ('; nextPutAll: (status at: 6) asString; nextPutAll
 		aBuilder nextPutAll: '
 '; nextPutAll: journalNote.
 		journalNote := nil ]
+]
+
+{ #category : #floor }
+McpEndpoint >> checkFloorIfDue [
+	"checkFloor from my slices, at most every floorCheckMillis (slice WS-MV10), so that a take-over completes while no call comes — a browser tab's writes wait for it as Claude's do."
+	| now |
+	floorWords isNil ifTrue: [ ^ self ].
+	now := SystemClock monotonicMillis.
+	(floorChecked notNil and: [ now - floorChecked < self class floorCheckMillis ]) ifTrue: [ ^ self ].
+	floorChecked := now.
+	self checkFloor
+]
+
+{ #category : #floor }
+McpEndpoint >> checkFloor [
+	"K.7's take-over as I see it (ADR-035 K.7, K6 (b); slice WS-MV10), before every call and from my slices, while this process serves the project read-only: the host's floor (SourcesWriter >> hostFloor). When the writer ended and this process took writing over, the host opened the project's change journal first and says takingOver until I start it: I start it (startJournal: the recorder installed, the start unit closed over the files as they are), the host then says this process writes, the sources writer reads its floor again (refloor) — from then on the code-changing tools and the tabs write —, and the next reply says so (reportFloorInto:text:), as image_info does. When another process took writing over, the floor names it. Nothing once I write: a writer never becomes a reader."
+	| var now var words before |
+	(sourcesWriter isNil or: [ floorWords isNil ]) ifTrue: [ ^ self ].
+	now := self askWriter: #hostFloor.
+	(now isKindOf: Array) ifFalse: [ ^ self ].
+	(now at: 2) ifTrue: [
+		"The take-over's journal waits for me; the host names the writer before until I started it."
+		journal isNil ifTrue: [ self startJournal ].
+		now := self askWriter: #hostFloor.
+		((now isKindOf: Array) and: [ (now at: 2) not ]) ifFalse: [ ^ self ] ].
+	words := now at: 1.
+	(words isNil or: [ words isKindOf: String ]) ifFalse: [ ^ self ].
+	words = floorWords ifTrue: [ ^ self ].
+	self askWriter: #refloor.
+	before := floorWords.
+	floorWords := words.
+	"The review's nit: a writer that describes itself anew (its port, once it serves) is no new writer: no notice."
+	(words notNil and: [ (SourcesWriter holderOf: words) = (SourcesWriter holderOf: before) ]) ifTrue: [ ^ self ].
+	floorBefore := before.
+	floorNote := words isNil
+		ifTrue: [ self tookOverNote: (now at: 3) ]
+		ifFalse: [ Dictionary new
+			at: 'writes' put: false;
+			at: 'readOnly' put: words;
+			at: 'before' put: floorBefore;
+			at: 'text' put: 'The project''s writer changed (ADR-035 K.7): ', words, ' writes it now, and this process still serves it read-only: every write is refused.';
+			yourself ]
+]
+
+{ #category : #floor }
+McpEndpoint >> tookOverNote: aSetAsideOrNil [
+	"What the reply after the take-over says (slice WS-MV10): this process writes the project now, the writer before that ended, whether the change journal records, the writer this endpoint's changes are written as (D144, D146), and the files the writer before changed that this image has not taken in — each refused until it is taken in with adopt_changes, after the user's approval, or the server restarts from the files —; since the slice's review, aSetAsideOrNil, where the session the writer before left without its stop was set aside, unrecovered, with what that loses."
+	| diverged text |
+	diverged := self divergedInformation.
+	text := StringBuilder new.
+	text
+		nextPutAll: 'This process writes the project now (ADR-035 K.7): ';
+		nextPutAll: floorBefore;
+		nextPutAll: ' ended, and this process took writing over'.
+	journal notNil ifTrue: [ text nextPutAll: '; its change journal records from here on' ].
+	text
+		nextPutAll: '. Your changes are written as ';
+		nextPutAll: (writerName isNil
+			ifTrue: [ 'the Claude Code session that opened the workspace' ]
+			ifFalse: [ 'Claude Code ', writerName ]);
+		nextPutAll: '.'.
+	aSetAsideOrNil isNil ifFalse: [
+		text
+			nextPutAll: ' The writer before ended without its stop: its change journal''s session was not recovered — this image was never its, so nothing it installed by evaluation and did not write is installed again, and none of its entries is offered — and is kept under ';
+			nextPutAll: aSetAsideOrNil;
+			nextPutAll: ' (journal.jsonl, one JSON line an entry), for you to read.' ].
+	diverged isEmpty
+		ifTrue: [ text nextPutAll: ' The files are as this image has them.' ]
+		ifFalse: [
+			text
+				nextPutAll: ' ';
+				nextPutAll: diverged size printString;
+				nextPutAll: (diverged size = 1 ifTrue: [ ' file the writer before changed differs' ] ifFalse: [ ' files the writer before changed differ' ]);
+				nextPutAll: ' from this image: ';
+				nextPutAll: ((diverged collect: [ :each | each at: 'path' ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]);
+				nextPutAll: '. Their writes are refused until they are taken in: call adopt_changes (it asks the user), or restart the server to start from the files.' ].
+	^ Dictionary new
+		at: 'writes' put: true;
+		at: 'before' put: floorBefore;
+		at: 'recording' put: journal notNil;
+		at: 'writer' put: writerName;
+		at: 'diverged' put: (diverged collect: [ :each | each at: 'path' ]) asArray;
+		at: 'setAside' put: aSetAsideOrNil;
+		at: 'text' put: text contents;
+		yourself
+]
+
+{ #category : #floor }
+McpEndpoint >> reportFloorInto: aDictionary text: aBuilder [
+	"The floor's change, in the first reply after it (slice WS-MV10), as the recovery's report is: structured floor and its sentence."
+	floorNote isNil ifTrue: [ ^ self ].
+	aDictionary at: 'floor' put: floorNote.
+	aBuilder nextPutAll: '
+'; nextPutAll: (floorNote at: 'text').
+	floorNote := nil
+]
+
+{ #category : #floor }
+McpEndpoint >> askWriter: aSelector [
+	"The sources writer's answer to aSelector, a request without arguments; nil when it fails."
+	^ [ session askSourcesWriter: aSelector with: #() ] on: Error do: [ :error | error return: nil ]
 ]
 
 { #category : #journal }
@@ -2728,7 +2887,7 @@ McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
 
 { #category : #journal }
 McpEndpoint >> checkpoint: aCall [
-	"checkpoint { backgroundTasks?, intent?, label?, accept? } (J.5): an end intent, listed in the read-only profile too (it writes the journal, never code). One with background tasks still running is held — the unit spans them —, any other is armed, and the unit closes at the next quiet point (closeUnitIfDue), right after this reply when no other call is in flight. The label's first line, cut at 80 characters, is kept for the eye (J.8: the plugin passes one only where the administrator opted in). Answers no content (J.5), structuredContent { recording, unit, held }. Since slice WS-MV3 accept: true asks the user by elicitation — the answer reaching the image, never the model (D140, K4) — whether the unit closes with the project's files as they are while they differ from the image (WS-RJ1's held accept): only on the user's yes does the next quiet point close it over them."
+	"checkpoint { backgroundTasks?, intent?, label?, accept? } (J.5): an end intent, listed in the read-only profile too (it writes the journal, never code). One with background tasks still running is held — the unit spans them —, any other is armed, and the unit closes at the next quiet point (closeUnitIfDue), right after this reply when no other call is in flight. The label's first line, cut at 80 characters, is kept for the eye (J.8: the plugin passes one only where the administrator opted in); since slice WS-MC5 a labelled checkpoint closes a unit even when nothing was journaled since the last close, so that the point asked for is named. Answers no content (J.5), structuredContent { recording, unit, held }. Since slice WS-MV3 accept: true asks the user by elicitation — the answer reaching the image, never the model (D140, K4) — whether the unit closes with the project's files as they are while they differ from the image (WS-RJ1's held accept): only on the user's yes does the next quiet point close it over them."
 	| background count label accept structured |
 	journal isNil ifTrue: [ ^ self finishQuietly: aCall structured: (Dictionary new at: 'recording' put: false; yourself) ].
 	background := self backgroundTasksOf: (aCall argument: 'backgroundTasks').
@@ -3116,6 +3275,14 @@ McpEndpoint >> addNewVersionOf: aChange to: aNotice [
 	"A notice's new version: a method added or changed its source (within noticeSourceLimit) and the method's base now; a class defined, changed or versioned its definition and base. A removal has none. Since slice WS-MV5 (ADR-035 K.8) a change on disk carries the disk's version — the image's unchanged, its base too — and onDisk: true; none for a target removed on disk."
 	aChange isOnDisk ifTrue: [
 		aNotice at: 'onDisk' put: true.
+		"Since slice WS-K45b a file back at its base: marked returned, its version the image's, which the notice does not repeat."
+		aChange isReturned ifTrue: [
+			aNotice at: 'returned' put: true.
+			^ self ].
+		"The review of slice WS-K45b (1): a file the poll could not read has no version to show."
+		aChange isUnread ifTrue: [
+			aNotice at: 'unread' put: true.
+			^ self ].
 		(aChange sourceText notNil and: [ aChange sourceText size <= self class noticeSourceLimit ]) ifTrue: [
 			aNotice at: (aChange kind == #methodOnDisk ifTrue: [ 'source' ] ifFalse: [ 'definition' ]) put: aChange sourceText ].
 		^ self ].
@@ -3213,8 +3380,15 @@ McpEndpoint >> textOfNotice: aNotice [
 	| text |
 	(aNotice at: 'kind') = 'changed' ifFalse: [ ^ '  ', (aNotice at: 'text') ].
 	text := StringBuilder new.
-	text nextPutAll: '  '; nextPutAll: (self wordsOfNoticeTarget: aNotice); nextPutAll: ' '; nextPutAll: (self wordsOfChange: (aNotice at: 'change')); nextPutAll: ' by '; nextPutAll: (aNotice at: 'by'); nextPutAll: ' at '; nextPutAll: (McpTask clockOf: (aNotice at: 'at')); nextPutAll: ' (seq '; nextPutAll: (aNotice at: 'seq') printString; nextPutAll: ')'.
+	text nextPutAll: '  '; nextPutAll: (self wordsOfNoticeTarget: aNotice); nextPutAll: ' '; nextPutAll: ((aNotice at: 'returned' ifAbsent: [ false ]) == true ifTrue: [ 'returned on disk' ] ifFalse: [ self wordsOfChange: (aNotice at: 'change') ]); nextPutAll: ' by '; nextPutAll: (aNotice at: 'by'); nextPutAll: ' at '; nextPutAll: (McpTask clockOf: (aNotice at: 'at')); nextPutAll: ' (seq '; nextPutAll: (aNotice at: 'seq') printString; nextPutAll: ')'.
 	(aNotice at: 'base' ifAbsent: [ nil ]) ifNotNil: [ :base | text nextPutAll: ', base now '; nextPutAll: base asString ].
+	(aNotice at: 'returned' ifAbsent: [ false ]) == true ifTrue: [
+		"Slice WS-K45b: the change on disk announced before is gone."
+		text nextPutAll: ' — back to what the image last read or wrote there: the change on disk is gone, nothing to take in, and its writes go through again'.
+		^ text contents ].
+	(aNotice at: 'unread' ifAbsent: [ false ]) == true ifTrue: [
+		text nextPutAll: ' — the file does not read as Tonel (or is too large for a poll): fix the file, or restart from the files; nothing of it is taken in, adopt_changes offers it no one, and writes of it are refused conflict until then'.
+		^ text contents ].
 	(aNotice at: 'onDisk' ifAbsent: [ false ]) == true ifTrue: [
 		text nextPutAll: ' — the image is unchanged: adopt_changes takes it in (the user approves), and a write of it is refused conflict until then'.
 		(aNotice at: 'source' ifAbsent: [ nil ]) ifNotNil: [ :source | text nextPutAll: '; its source on disk:'; nextPutAll: (self indented: source) ].
@@ -3583,11 +3757,11 @@ McpEndpoint >> refusesBase: aTokenOrNil of: aTarget for: aCall [
 	| what parsed state entry |
 	what := self wordsOfTarget: aTarget.
 	aTokenOrNil isNil ifTrue: [
-		self fail: aCall tag: 'baseRequired' text: aCall toolName, ' needs the base of ', what, ': the base ', (self readerOf: aTarget), ' answered, or absent for one that does not exist'.
+		self fail: aCall tag: 'baseRequired' text: aCall toolName, ' needs the base of ', what, ': the base ', (self readerOf: aTarget), ' answered, or the string "absent" for one that does not exist'.
 		^ true ].
 	parsed := self parseToken: aTokenOrNil.
 	(parsed isNil or: [ (parsed at: 'absent') not and: [ (parsed at: 'letter') ~= (self letterOf: aTarget) ] ]) ifTrue: [
-		self fail: aCall tag: 'badRequest' text: 'base ', aTokenOrNil printString, ' is no base of ', what, ': pass the one ', (self readerOf: aTarget), ' answered, or absent'.
+		self fail: aCall tag: 'badRequest' text: 'base ', aTokenOrNil printString, ' is no base of ', what, ': pass the one ', (self readerOf: aTarget), ' answered, or the string "absent" for one that does not exist'.
 		^ true ].
 	state := self stateOf: aTarget.
 	(parsed at: 'absent') ifTrue: [
@@ -4159,7 +4333,7 @@ McpEndpoint >> askAgain: anApproval inTask: aTask for: aCall [
 
 { #category : #approval }
 McpEndpoint >> takeClientResponse: aMessage session: aKey [
-	"The client's response to my elicitation/create (the legacy era; slice WS-MV3), by its id, from the session I asked alone: the approval settled and its call resumed — applied when the answer is yes (runHandlerOf:, approves:targets:yours: then checking the targets are as the dialog showed them), answered declined otherwise; an error response (the client could not ask) is a no. Since slice WS-MV3b under --approve-in browser the dialog's continue keeps the call held for the browser page's answer, up to the approval's expiry. Any other response is ignored."
+	"The client's response to my elicitation/create (the legacy era; slice WS-MV3), by its id, from the session I asked alone: the approval settled and its call resumed — applied when the answer is yes (runHandlerOf:, approves:targets:yours: then checking the targets are as the dialog showed them), answered declined otherwise; an error response (the client could not ask) is a no, but for the one manytalk mcp's supervisor sends for a question it withdrew unanswered (isSupervisorWithdrawal:, timeOut:for:; slice WS-K47): approvalTimedOut, the user having said nothing. Since slice WS-MV3b under --approve-in browser the dialog's continue keeps the call held for the browser page's answer, up to the approval's expiry. Any other response is ignored."
 	| id approval call answer decision |
 	id := aMessage at: 'id'.
 	approval := approvals values detect: [ :each | each serverRequestId notNil and: [ each serverRequestId = id ] ] ifNone: [ nil ].
@@ -4168,11 +4342,31 @@ McpEndpoint >> takeClientResponse: aMessage session: aKey [
 	(call isNil or: [ call scope ~= aKey ]) ifTrue: [ ^ self ].
 	approval serverRequestId: nil.
 	((calls includes: call) and: [ call cancelling isNil ]) ifFalse: [ ^ self drop: approval how: #withdrawn ].
+	(self isSupervisorWithdrawal: aMessage) ifTrue: [ ^ self timeOut: approval for: call ].
 	answer := aMessage at: 'result' ifAbsent: [ nil ].
 	decision := approval decisionIn: answer.
 	decision == #continue ifTrue: [ ^ self ].
 	approval decide: decision by: 'the dialog'.
 	self settle: approval decision: decision answer: answer for: call
+]
+
+{ #category : #approval }
+McpEndpoint >> isSupervisorWithdrawal: aMessage [
+	"Whether aMessage, a response to my elicitation/create, is manytalk mcp's supervisor's answer for a question it withdrew from the client unanswered past its bound (slice WS-K47; ADR-035 J.6): an error response of code -32099 whose data names withdrawnBy supervisor. Any other error response is the client's own, a no (takeClientResponse:session:), the same code without the mark among them."
+	| error data |
+	error := aMessage at: 'error' ifAbsent: [ nil ].
+	(error isKindOf: Dictionary) ifFalse: [ ^ false ].
+	(error at: 'code' ifAbsent: [ nil ]) = -32099 ifFalse: [ ^ false ].
+	data := error at: 'data' ifAbsent: [ nil ].
+	(data isKindOf: Dictionary) ifFalse: [ ^ false ].
+	^ (data at: 'withdrawnBy' ifAbsent: [ nil ]) = 'supervisor'
+]
+
+{ #category : #approval }
+McpEndpoint >> timeOut: anApproval for: aCall [
+	"anApproval's question withdrawn unanswered by manytalk mcp's supervisor (isSupervisorWithdrawal:; slice WS-K47): forgotten as an expired approval is (serveTasks) — withdrawn from the page; no cancel of mine, the supervisor having withdrawn the dialog and takeClientResponse:session: cleared the request —, and its held call answered approvalTimedOut, nothing written: the user never answered, so no dialog decided anything."
+	self drop: anApproval how: #expired.
+	^ self fail: aCall tag: 'approvalTimedOut' text: 'the user did not answer the approval: manytalk mcp''s supervisor withdrew its question past its bound, and nothing was written'
 ]
 
 { #category : #approval }
@@ -4599,7 +4793,7 @@ McpEndpoint >> divergedInformation [
 { #category : #'disk changes' }
 McpEndpoint >> adoptChanges: aCall [
 	"adopt_changes { workspace, paths?, keep? } (ADR-035 K.8; the administrator's decision D140, K7 (a); slice WS-MV5): take into the image what changed on disk in the project's files — those paths names, or every file that differs —, after the user's approval by elicitation, the answer reaching the image, never the model (K4 (a); WS-MV3's path, ask:for: and settle:decision:answer:for:). The dialog shows each target, what of it is taken and the difference from the image's version to the disk's, cut to the dialog's lines, and binds the answer to the files' hashes as shown: a file changed after it asks again. A target changed in both takes the file's version unless keep names its key, whose image version is then written over the file. On yes my session's code.loadFromDisk applies the disk's versions under the writer disk — so that a later write over them asks the user again, as over any other writer's version — and the reply heads the notices they make. Held by the notice gate (K.4 item 2)."
-	| workspace var reply files keep digest joined approval request |
+	| workspace var reply var files unread keep digest joined approval request result |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	workspace := self workspaceOf: aCall required: true.
 	workspace isNil ifTrue: [ ^ self ].
@@ -4607,9 +4801,14 @@ McpEndpoint >> adoptChanges: aCall [
 	reply := self ask: 'code.diskChanges' args: (Dictionary new at: 'paths' put: (aCall argument: 'paths'); yourself) for: aCall.
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 	files := (reply at: 'result') at: 'files'.
+	"The review of slice WS-K45b (1): a file the poll could not read — no Tonel, too large — is never offered for the user's approval, since nothing takes it in; it is named apart (unread)."
+	unread := (files select: [ :file | self isUnreadFile: file ]) collect: [ :file | file at: 'path' ].
+	files := files reject: [ :file | self isUnreadFile: file ].
+	(files isEmpty and: [ unread notEmpty ]) ifTrue: [
+		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); at: 'unread' put: unread asArray; yourself) text: (self textOfUnread: unread) ].
 	files isEmpty ifTrue: [
 		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); yourself) text: (filesState isNil
-			ifTrue: [ 'Nothing differs on disk: the files are what the image read or wrote (adopt_changes took nothing).' ]
+			ifTrue: [ 'Nothing differs on disk: the files are what the image read or wrote (adopt_changes took nothing); a notice marked returned says a file came back to that.' ]
 			ifFalse: [ 'No code differs on disk, but the files'' bytes differ from the last unit''s snapshot (blank lines, comments outside methods, a rewind of no code): adopt_changes took nothing. checkpoint { accept: true } asks the user to close the unit over the files as they are.' ]) ].
 	keep := (aCall argument: 'keep') ifNil: [ #() ].
 	joined := (files collect: [ :file | file at: 'path' ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].
@@ -4640,12 +4839,31 @@ McpEndpoint >> adoptChanges: aCall [
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 	"The adoption's change records — the writer disk — head this reply, which delivers them."
 	self settleNoticesOf: workspace.
-	self finish: aCall structured: (reply at: 'result') text: (self textOfAdopting: (reply at: 'result'))
+	result := reply at: 'result'.
+	self markReturnedIn: result.
+	unread isEmpty ifTrue: [ ^ self finish: aCall structured: result text: (self textOfAdopting: result) ].
+	result at: 'unread' put: unread asArray.
+	self finish: aCall structured: result text: (self textOfAdopting: result), '
+', (self textOfUnread: unread)
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> isUnreadFile: aFile [
+	"Whether a file code.diskChanges listed is one the poll could not read (slice WS-K45b): its target is the whole file, kind file."
+	^ (aFile at: 'targets' ifAbsent: [ #() ]) anySatisfy: [ :target | (target at: 'kind' ifAbsent: [ nil ]) = 'file' ]
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> textOfUnread: somePaths [
+	"adopt_changes' words for the files it does not offer (the review of slice WS-K45b, 1)."
+	| joined |
+	joined := somePaths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].
+	^ joined, (somePaths size = 1 ifTrue: [ ' does' ] ifFalse: [ ' do' ]), ' not read as Tonel (or is too large for a poll): fix the file, or restart from the files — nothing takes it in, so the user is not asked for it, and writes of it are refused conflict until then.'
 ]
 
 { #category : #'disk changes' }
 McpEndpoint >> messageOfAdopting: someFiles keep: someKeys [
-	"The approval dialog's text for adopt_changes: who asks, each file's targets with what is taken — the file's version, or the image's kept — and the difference from the image's version to the disk's, at most the dialog's lines in all."
+	"The approval dialog's text for adopt_changes: who asks, each file's targets with what is taken — the file's version, or the image's kept; since slice WS-K45 a package.st's requirements and comment, or why they are not (wordsOfAdoptingPackage:) — and the difference from the image's version to the disk's, at most the dialog's lines in all."
 	| text var budget |
 	text := StringBuilder new.
 	text nextPutAll: 'Claude asks to take into the image what changed on disk in the project''s files (a hand edit, a checkout, another process). adopt: the image takes the files'' versions below, writing nothing; keep: the image stays as it is, and its writes of these targets stay refused until the files are taken in or are the image''s again.'.
@@ -4656,7 +4874,11 @@ McpEndpoint >> messageOfAdopting: someFiles keep: someKeys [
 			kept := someKeys includes: (target at: 'key').
 			text lf; nextPutAll: '- '; nextPutAll: (target at: 'key'); nextPutAll: ': '.
 			text nextPutAll: ((target at: 'state') = 'both' ifTrue: [ 'changed on disk and in the image; ' ] ifFalse: [ 'changed on disk; ' ]).
-			text nextPutAll: (kept ifTrue: [ 'the image''s version is kept and written over the file' ] ifFalse: [ (target at: 'disk') isNil ifTrue: [ 'removed from the image, as on disk' ] ifFalse: [ 'the file''s version is taken' ] ]).
+			text nextPutAll: (kept
+				ifTrue: [ 'the image''s version is kept and written over the file' ]
+				ifFalse: [ (target at: 'kind') = 'package'
+					ifTrue: [ self wordsOfAdoptingPackage: target ]
+					ifFalse: [ (target at: 'disk') isNil ifTrue: [ 'removed from the image, as on disk' ] ifFalse: [ 'the file''s version is taken' ] ] ]).
 			(kept or: [ budget <= 0 ]) ifFalse: [
 				lines := McpApproval diffFrom: (target at: 'image') to: (target at: 'disk') limit: (budget max: 1).
 				budget := budget - lines size.
@@ -4665,8 +4887,23 @@ McpEndpoint >> messageOfAdopting: someFiles keep: someKeys [
 ]
 
 { #category : #'disk changes' }
+McpEndpoint >> wordsOfAdoptingPackage: aTarget [
+	"What adopt_changes does with a package.st that changed on disk (slice WS-K45; ToolSession >> adoptPackage:path:application:), in the dialog's words: its requirements and comment taken as a redefinition, unless they name a package the image does not hold or make a cycle; a package.st removed on disk, or one of a package the image does not hold, not taken in."
+	(aTarget at: 'disk') isNil ifTrue: [ ^ 'not taken in: a package removed on disk stays in the image until a restart from the files' ].
+	(aTarget at: 'image') isNil ifTrue: [ ^ 'not taken in: a package added on disk is built by a restart from the files, not taken in' ].
+	^ 'its requirements and comment are taken, a redefinition of the package — left as it is, and said so, when they name a package the image does not hold, make a cycle or change what only the build reads (the policies, #globals)'
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> markReturnedIn: aResult [
+	"adopt_changes' listing (slice WS-K45b): a file code.loadFromDisk found back at its base on its own since the dialog asked (state returned; since the review, one that never differed or whose differences the image caught up with is inSync, unmarked) carries returned true, as its notice does, so that it reads as back to what the image last read or wrote there rather than as taken in."
+	(aResult at: 'files' ifAbsent: [ #() ]) do: [ :file |
+		(file at: 'state') = 'returned' ifTrue: [ file at: 'returned' put: true ] ]
+]
+
+{ #category : #'disk changes' }
 McpEndpoint >> textOfAdopting: aResult [
-	"adopt_changes' reply as text: each file's state, what was refused and what remains."
+	"adopt_changes' reply as text: each file's state, what was refused and what remains. Since slice WS-K45b a file that differs no more is marked returned: back at what the image last read or wrote there, nothing taken (markReturnedIn:)."
 	| text |
 	text := StringBuilder new.
 	(aResult at: 'files') do: [ :file |
@@ -4675,7 +4912,9 @@ McpEndpoint >> textOfAdopting: aResult [
 			ifTrue: [ 'taken into the image' ]
 			ifFalse: [ (file at: 'state') = 'changedAgain'
 				ifTrue: [ 'changed again after it was read: nothing taken — call adopt_changes again' ]
-				ifFalse: [ (file at: 'state') = 'inSync' ifTrue: [ 'differs no more' ] ifFalse: [ 'partly taken in: some of it could not be (below)' ] ] ]).
+				ifFalse: [ (file at: 'state') = 'returned'
+					ifTrue: [ 'returned: back to what the image last read or wrote there, nothing to take in' ]
+					ifFalse: [ (file at: 'state') = 'inSync' ifTrue: [ 'differs no more' ] ifFalse: [ 'partly taken in: some of it could not be (below)' ] ] ] ]).
 		text lf ].
 	(aResult at: 'refused') do: [ :each |
 		text nextPutAll: (each at: 'target'); nextPutAll: ' was not taken in: '; nextPutAll: (each at: 'text'); lf ].

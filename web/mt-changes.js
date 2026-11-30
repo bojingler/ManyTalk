@@ -83,6 +83,21 @@ export function writerOf(origin) {
 }
 
 /** What a change concerns, in words: 'Shape >> area', 'Shape class >> new', the class, or the package. */
+/**
+ * A change's kind as the Changes view shows it (slice WS-K45b): a record of a file on disk that is
+ * back at its base reads returned on disk, one of a file the poll could not read not Tonel on disk.
+ */
+export function kindLabel(change) {
+  const kind = String(change.kind ?? '');
+  if (change.returned === true) {
+    return `${kind}, returned on disk`;
+  }
+  if (change.unread === true) {
+    return `${kind}, does not read as Tonel`;
+  }
+  return kind;
+}
+
 export function changeSubject(change) {
   const kind = String(change.kind ?? '');
   if (METHOD_KINDS.includes(kind)) {
@@ -387,10 +402,10 @@ class MtChanges extends HTMLElement {
     this.#markSelected();
     const generation = ++this.#generation;
     this.#detail.hidden = false;
-    this.#detailHeading.textContent = `${changeSubject(entry)}  ·  ${entry.kind}  ·  ${changedBy(entry, client.session?.number ?? null)}`;
+    this.#detailHeading.textContent = `${changeSubject(entry)}  ·  ${kindLabel(entry)}  ·  ${changedBy(entry, client.session?.number ?? null)}`;
     this.#browseButton.hidden = entry.kind === 'methodRemoved' || entry.kind === 'classRemoved' || entry.kind === 'packageRemoved';
     if (!METHOD_KINDS.includes(entry.kind)) {
-      this.#detailBody.replaceChildren(document.createTextNode(`${entry.kind} of ${changeSubject(entry)}${entry.package ? ` in ${entry.package}` : ''}.`));
+      this.#detailBody.replaceChildren(document.createTextNode(`${kindLabel(entry)} of ${changeSubject(entry)}${entry.package ? ` in ${entry.package}` : ''}.`));
       return;
     }
     this.#detailBody.replaceChildren(document.createTextNode('Loading the versions…'));
@@ -472,7 +487,7 @@ class MtChanges extends HTMLElement {
       label.textContent = `${timeLabel(entry)}  ${changeSubject(entry)}`;
       const detail = document.createElement('span');
       detail.className = 'mt-list-detail';
-      detail.textContent = `${entry.kind} · ${originLabel(entry.origin, own)}${entry.package ? ` · ${entry.package}` : ''}`;
+      detail.textContent = `${kindLabel(entry)} · ${originLabel(entry.origin, own)}${entry.package ? ` · ${entry.package}` : ''}`;
       li.append(label, detail);
       return li;
     }));

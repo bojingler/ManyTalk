@@ -205,10 +205,16 @@ Which tool for what:
   Tonel file, another process — are noticed before your next call, never overwritten: a notice
   `changed on disk by a file on disk` names each method or header that differs, `image_info`
   lists the files under `diverged`, and a write of such a class is refused (`conflict`, or
-  `filesChanged` under the change journal). Change a loaded package through the tools; to take
-  what changed on disk into the image call `adopt_changes`, which asks the user (section 10).
-  After an edit of `project.st` or a package's `package.st`, reconnect the server in `/mcp` (an
-  attached server: ask the user to restart it).
+  `filesChanged` under the change journal). A notice marked `returned` (`returned on disk`) says
+  the file is back to what the image last read or wrote there: nothing to take in, and the writes
+  go through again (a change an evaluation made and no tool wrote still differs from the file). A
+  notice marked `unread` says the file does not read as Tonel: ask the user to fix it, or restart.
+  Change a loaded package through the tools; to take
+  what changed on disk into the image call `adopt_changes`, which asks the user (section 10); a
+  package's `package.st` is taken in too, its requirements and comment as `define_package` would
+  set them. After an edit of `project.st`, of a package's policies or `#globals`, or a package
+  added or removed on disk, reconnect the server in `/mcp` (an attached server: ask the user to
+  restart it); change a loaded package's record with `define_package` on its base.
 
 ## 5. Limits, cancelling and long work
 
@@ -298,7 +304,7 @@ project's files. Recovery goes back to a unit, never to a single message.
   restart of the server). Calls of other classes go on meanwhile; never write the image's version
   over a file the user changed without asking.
 - **A file a removal's reply asked you to delete** is expected: deleting it changes nothing here.
-- The user has `/manytalk:rewind-image [unit]` for the same rewind by hand.
+- The user has `/manytalk:rewind-image [unit, or its label]` for the same rewind by hand.
 
 ## 10. Other writers: notices, the gate, the user's approval
 

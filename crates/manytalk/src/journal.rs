@@ -13,9 +13,15 @@
 //! | `previous/1/` to `previous/4/` | the four sessions before this one, each a `journal.jsonl` and its `units/` |
 //!
 //! Every directory is created owner-only (0700 on POSIX) and every file 0600; a symbolic link on
-//! the journal's path, or where a directory or the journal is expected, is refused. On Windows a
-//! project outside the user's profile does not inherit its owner-only ACL — unverified: slice
-//! WS-MC4's visit read the token files' access, not the journal's, which a later visit reads.
+//! the journal's path, or where a directory or the journal is expected, is refused. On Windows
+//! `build/journal/` is checked and repaired at every start ([`mt_platform::make_owner_only_dir`];
+//! slice WS-W2): exactly the ACL a directory under the user's profile inherits — the user, `SYSTEM`
+//! and the Administrators, protected from its parent's —, the user the owner of it and of all it
+//! holds, and everything inside inheriting the three entries alone; a project elsewhere inherited
+//! its drive's, which on the administrator's Windows machine let every authenticated user modify
+//! the journal and every member of `Users` read it (read by WS-W2). A failure leaves the session
+//! without a journal; a file system without ACLs (FAT, exFAT) keeps one, every user's to read, and
+//! says so on standard error and in the start's record (`notes`).
 //!
 //! # Sessions
 //!
@@ -51,7 +57,9 @@
 //! The host follows every `fileWrite` into the sources root — its new hash noted before the write
 //! starts, kept once it succeeded —, so that `sourcesCompare` knows what the root should hold: the
 //! last snapshot and the writer's writes since. Sizes and modification times first; a file whose
-//! differ is hashed. A root that no longer matches is compared with every unit's manifest, the
+//! differ is hashed, and so is one whose expected stamp was read within
+//! `crate::sources::SETTLED_AFTER` of the file's last write (slice WS-W2, git's "racily clean"
+//! rule). A root that no longer matches is compared with every unit's manifest, the
 //! latest first, to name the unit the files are.
 //!
 //! # What relies on the lock
@@ -63,7 +71,9 @@
 //! 1. *One journal per project* ([`Layout::session_dir`]): one process appends, so sequence
 //!    numbers and units are one session's.
 //! 2. *A journal without its `stop` was a crash* ([`Journal::open`]): no other process can be
-//!    appending to it; K.6 would tell a live session by a lock held on its journal.
+//!    appending to it; K.6 would tell a live session by a lock held on its journal. A read-only
+//!    process that takes writing over (K.7; slice WS-MV10) holds the lock its writer left, so the
+//!    writer is gone: it ends such a session rather than recovering it ([`Start::TakeOver`]).
 //! 3. *The rotation* moves the last session's journal at a start: no live process owns it.
 //! 4. *Recovery restores and removes files* ([`Journal::rewind`], the start's recovery): no other
 //!    process writes the sources root meanwhile, and a hash this process did not write is a hand
@@ -113,6 +123,11 @@ pub const SESSIONS_KEPT: usize = 5;
 pub const MAX_FILE: u64 = 16 << 20;
 /// How many offered entries the start's record lists (the rest counted).
 pub const OFFERED_LISTED: usize = 2000;
+
+/// How many of the session's closed units a recovery's record lists, newest first (slice WS-MC5):
+/// `image_info`'s journal names them with their labels and times, so that the unit a rewind goes
+/// back to is chosen by what it holds, not by its number alone.
+pub const UNITS_LISTED: usize = 8;
 /// How many differing files a comparison attributes to a unit.
 const LISTED_FILES: usize = 200;
 
@@ -203,8 +218,8 @@ fn private_dir(path: &Path) -> Result<(), String> {
             path.display()
         )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // On Windows the directory inherits its parent's ACL (J.8; unverified for the journal,
-            // which slice WS-MC4's visit did not read).
+            // On Windows the directory inherits its parent's ACL: under `build/journal/`, which
+            // `Journal::open` makes its user's alone first, that one's (J.8; slice WS-W2).
             #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
@@ -400,6 +415,9 @@ struct Expected {
     size: u64,
     modified: Option<SystemTime>,
     hash: String,
+    /// When `size` and `modified` were read (the moment before the metadata was): whether they
+    /// stand for `hash` is `crate::sources::settled_at` that time (slice WS-W2).
+    checked: SystemTime,
 }
 
 /// A `fileWrite` into the sources root in progress.
@@ -407,6 +425,10 @@ struct Expected {
 struct PendingWrite {
     rel: String,
     hash: String,
+    /// When the write started: the time its stamp counts as read at its end, since the bytes are
+    /// not read again then (the review of slice WS-W2, n1) — a write that ends late is no proof
+    /// that nothing else wrote within its tick.
+    started: SystemTime,
 }
 
 /// What the host keeps of an open journal, behind one lock.
@@ -459,6 +481,16 @@ impl std::fmt::Debug for Journal {
     }
 }
 
+/// Which start opens the journal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// A process's own start, or a restart: a session a crash left is continued and recovered.
+    Fresh,
+    /// A read-only process that took writing over (ADR-035 K.7; slice WS-MV10): its image runs
+    /// already, so a session a crash left is ended, never recovered under it.
+    TakeOver,
+}
+
 /// What a start found and did, for standard error.
 #[derive(Debug)]
 pub struct Opened {
@@ -466,13 +498,28 @@ pub struct Opened {
     pub journal: Arc<Journal>,
     /// One sentence per thing worth telling: a session rotated, a recovery, a journal unreadable.
     pub notes: Vec<String>,
+    /// A take-over (slice WS-MV10) set aside a session the writer before left without its `stop`,
+    /// as `previous/1` ([`SET_ASIDE`]).
+    pub set_aside: bool,
 }
+
+/// Where a take-over sets aside the session a killed writer left (slice WS-MV10; the review's 3):
+/// the newest kept session, relative to the project's directory — a later start shifts it on.
+pub const SET_ASIDE: &str = "build/journal/previous/1";
 
 impl Journal {
     /// Opens the journal of the project whose build directory is `build` and whose sources root
     /// is `sources` (the module documentation): a new session, or the crashed one continued after
     /// its recovery to the last closed unit, the sources root restored as J.4 says.
     pub fn open(build: &Path, sources: &Path) -> Result<Opened, String> {
+        Self::open_as(build, sources, Start::Fresh)
+    }
+
+    /// Opens the journal as [`open`](Self::open) does, for `start`: at a take-over (ADR-035 K.7;
+    /// slice WS-MV10) a journal without its `stop` is the session of the writer that ended —
+    /// killed or crashed —, whose recovery would restore files under this process's live image,
+    /// which was never that session's: it is kept as the previous session, and a new one begins.
+    pub fn open_as(build: &Path, sources: &Path, start: Start) -> Result<Opened, String> {
         match fs::symlink_metadata(build) {
             Ok(meta) if meta.file_type().is_dir() => {}
             _ => {
@@ -486,15 +533,25 @@ impl Journal {
             .canonicalize()
             .map_err(|error| format!("cannot use the sources root: {error}"))?;
         let layout = Layout::under(build);
-        for dir in [
-            layout.dir().to_path_buf(),
-            layout.units(),
-            layout.store(),
-            layout.previous(),
-        ] {
+        private_dir(layout.dir())?;
+        let mut notes = Vec::new();
+        // J.8 (slice WS-W2): on Windows the top directory checked and repaired before anything is
+        // made inside it, which inherits its ACL; what an earlier start or anyone else made there
+        // is the user's and inherits it alone. On POSIX `private_dir` set 0700.
+        #[cfg(windows)]
+        if let mt_platform::Access::Unprotected(file_system) =
+            mt_platform::make_owner_only_dir(layout.dir())?
+        {
+            notes.push(format!(
+                "the change journal's directory {} is on a file system without access control \
+                 ({file_system}): every user of this machine can read and change it, the \
+                 sources of evaluations and their print strings among it",
+                layout.dir().display()
+            ));
+        }
+        for dir in [layout.units(), layout.store(), layout.previous()] {
             private_dir(&dir)?;
         }
-        let mut notes = Vec::new();
         let path = layout.journal();
         let existing = match fs::symlink_metadata(&path) {
             Ok(meta) if meta.file_type().is_file() => Some(
@@ -510,6 +567,7 @@ impl Journal {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
         };
+        let mut set_aside = false;
         let continued = match &existing {
             None => None,
             Some(bytes) => {
@@ -519,7 +577,19 @@ impl Journal {
                         "the journal's line {line} did not read ({reason}): the reading stopped there"
                     ));
                 }
-                if reading.ended_cleanly() || reading.closed_units().is_empty() {
+                let ended_by_take_over = start == Start::TakeOver
+                    && !reading.ended_cleanly()
+                    && !reading.closed_units().is_empty();
+                if ended_by_take_over {
+                    notes.push(format!(
+                        "{TAKEN_OVER_NOTE}: it is kept as the previous one, {SET_ASIDE} (ADR-035 K.7)"
+                    ));
+                }
+                set_aside = ended_by_take_over;
+                if ended_by_take_over
+                    || reading.ended_cleanly()
+                    || reading.closed_units().is_empty()
+                {
                     if reading.lines.is_empty() && reading.stopped.is_some() {
                         notes.push(
                             "the journal could not be read: it is kept as the previous session's and a new session begins".to_string(),
@@ -603,7 +673,32 @@ impl Journal {
                 notes.push(report);
             }
         }
-        Ok(Opened { journal, notes })
+        Ok(Opened {
+            journal,
+            notes,
+            set_aside,
+        })
+    }
+
+    /// At a take-over that keeps no journal — a browser-only `serve --project` (slice WS-MV10;
+    /// the review's 2) —: a session the writer before left without its `stop` is set aside as the
+    /// previous one ([`SET_ASIDE`]), as [`Start::TakeOver`] sets it aside, so that no later start
+    /// recovers it and restores, over what this process took in and built on, the files the
+    /// writer wrote in its open unit. Answers whether a session was set aside.
+    pub fn set_aside(build: &Path) -> Result<bool, String> {
+        let layout = Layout::under(build);
+        let path = layout.journal();
+        let bytes = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_file() => fs::read(&path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?,
+            _ => return Ok(false),
+        };
+        let reading = read::read(&bytes);
+        if reading.ended_cleanly() || reading.closed_units().is_empty() {
+            return Ok(false);
+        }
+        rotate(&layout)?;
+        Ok(true)
     }
 
     /// The journal's directory.
@@ -843,6 +938,7 @@ impl Journal {
             ("notRecovered", Value::Array(not_recovered)),
             ("offered", Value::Array(offered)),
             ("offeredMore", Value::count(offered_more)),
+            ("units", units_listed(reading)),
             (
                 "untracked",
                 Value::Array(walk.untracked.iter().map(|s| Value::count(*s)).collect()),
@@ -1123,6 +1219,7 @@ impl Journal {
         if fs::symlink_metadata(&target).is_ok() {
             return Err(format!("unit {unit} has a manifest already"));
         }
+        let checked = SystemTime::now();
         let listed = list_sources(&self.sources)?;
         let mut manifest = Manifest::default();
         let mut sizes = BTreeMap::new();
@@ -1145,6 +1242,7 @@ impl Journal {
                     size: file.size,
                     modified: file.modified,
                     hash: hash.clone(),
+                    checked,
                 },
             );
             manifest.files.insert(file.rel.clone(), hash);
@@ -1163,6 +1261,7 @@ impl Journal {
 
     /// `sourcesCompare`: the sources root against the last snapshot and the writes since (J.7).
     pub fn compare(&self) -> Result<String, String> {
+        let checked = SystemTime::now();
         let listed = list_sources(&self.sources)?;
         let mut changed = Vec::new();
         let mut added = Vec::new();
@@ -1182,13 +1281,14 @@ impl Journal {
         for file in &listed {
             seen.insert(file.rel.clone());
             let known = state.expected.get(&file.rel).cloned();
-            // A file modified within the last moments is read whatever its stamp (slice WS-MC4:
-            // `crate::sources::SETTLED_AFTER`).
+            // A file whose stamp was read within moments of its last write is read whatever its
+            // stamp (slice WS-MC4: `crate::sources::SETTLED_AFTER`; since slice WS-W2 measured
+            // against when the expected stamp was read, not against now).
             if let Some(known) = &known
                 && known.size == file.size
                 && known.modified.is_some()
                 && known.modified == file.modified
-                && crate::sources::settled(file.modified)
+                && crate::sources::settled_at(known.modified, known.checked)
             {
                 current.insert(file.rel.clone(), known.hash.clone());
                 continue;
@@ -1208,6 +1308,7 @@ impl Journal {
                             size: file.size,
                             modified: file.modified,
                             hash,
+                            checked,
                         },
                     );
                 }
@@ -1320,6 +1421,7 @@ impl Journal {
             }
             return;
         }
+        let checked = SystemTime::now();
         let (Ok(meta), Ok(bytes)) = (fs::symlink_metadata(&path), read_limited(&path)) else {
             return;
         };
@@ -1330,6 +1432,7 @@ impl Journal {
                     size: meta.len(),
                     modified: meta.modified().ok(),
                     hash: hash.to_string(),
+                    checked,
                 },
             );
         }
@@ -1402,6 +1505,7 @@ impl Journal {
             PendingWrite {
                 rel,
                 hash: hex(&sha256(bytes)),
+                started: SystemTime::now(),
             },
         );
     }
@@ -1435,6 +1539,8 @@ impl Journal {
         for part in write.rel.split('/') {
             path.push(part);
         }
+        // The stamp counts as read at the write's start (the review of slice WS-W2, n1): the
+        // bytes are taken for the written ones unread, so the next compare reads them.
         if let Ok(meta) = fs::symlink_metadata(&path) {
             state.expected.insert(
                 write.rel.clone(),
@@ -1442,6 +1548,7 @@ impl Journal {
                     size: meta.len(),
                     modified: meta.modified().ok(),
                     hash: write.hash.clone(),
+                    checked: write.started,
                 },
             );
         }
@@ -1469,6 +1576,79 @@ pub fn open_for(project: &crate::project::ResolvedProject, command: &str) -> Opt
             None
         }
     }
+}
+
+/// What a take-over says of the session a killed writer left (slice WS-MV10).
+const TAKEN_OVER_NOTE: &str = "the session of the writer before ended without its stop (it was killed or crashed); this process took writing over with an image of its own, which that session's recovery would not fit, so the session is not recovered — what the writer installed by evaluation and did not write is not installed again";
+
+/// [`Journal::set_aside`] for a browser-only take-over under `command`, its note on standard
+/// error; answers whether a session was set aside.
+pub fn set_aside_for(project: &crate::project::ResolvedProject, command: &str) -> bool {
+    match Journal::set_aside(&project.project.dir.join("build")) {
+        Ok(true) => {
+            errln!(
+                "manytalk {command}: {TAKEN_OVER_NOTE}: it is kept as the previous one, {SET_ASIDE} (ADR-035 K.7)"
+            );
+            true
+        }
+        Ok(false) => false,
+        Err(message) => {
+            errln!(
+                "manytalk {command}: the change journal the writer before left could not be set aside ({message}); a later start may recover it"
+            );
+            false
+        }
+    }
+}
+
+/// The project's change journal for `command` at a take-over (ADR-035 K.7; slice WS-MV10): opened
+/// as [`open_for`] opens it at a start, but a session the writer before left without its `stop` is
+/// ended rather than recovered ([`Start::TakeOver`]), so that no file is restored under the running
+/// image; each note on standard error. A journal that cannot be opened leaves the process writing
+/// without one, said on standard error, as at a start.
+pub fn open_taking_over(
+    project: &crate::project::ResolvedProject,
+    command: &str,
+) -> (Option<Arc<Journal>>, bool) {
+    let build = project.project.dir.join("build");
+    match Journal::open_as(&build, &project.project.sources_root(), Start::TakeOver) {
+        Ok(opened) => {
+            for note in &opened.notes {
+                errln!("manytalk {command}: {note}");
+            }
+            (Some(opened.journal), opened.set_aside)
+        }
+        Err(message) => {
+            errln!(
+                "manytalk {command}: the change journal is not kept after the take-over ({message}); recovery has nothing to go on"
+            );
+            (None, false)
+        }
+    }
+}
+
+/// The last [`UNITS_LISTED`] units the session closed, newest first (slice WS-MC5): each its number,
+/// the wall-clock milliseconds of its close, its label and its end intents, as its `unitClosed`
+/// line has them, for `image_info`'s journal.
+fn units_listed(reading: &Reading) -> Value {
+    Value::Array(
+        reading
+            .lines
+            .iter()
+            .rev()
+            .filter(|line| line.kind == Kind::UnitClosed)
+            .take(UNITS_LISTED)
+            .map(|line| {
+                let field = |key: &str| line.value.get(key).cloned().unwrap_or(Value::Null);
+                Value::object([
+                    ("unit", Value::count(line.unit)),
+                    ("time", field("time")),
+                    ("label", field("label")),
+                    ("intents", field("intents")),
+                ])
+            })
+            .collect(),
+    )
 }
 
 /// A restart request of the image's (`McpEndpoint >> restartRequest`, ADR-035 J.7):
@@ -1866,6 +2046,126 @@ mod tests {
         assert_eq!(again.get("stored"), Some(&Value::Int(0)));
     }
 
+    /// The whole security descriptor's owner and DACL of `path` (slice WS-W2's tests).
+    #[cfg(windows)]
+    fn owner_and_dacl(path: &Path) -> (String, mt_platform::Dacl) {
+        let sddl = mt_platform::security_of(path).unwrap();
+        let owner = mt_platform::owner_of_sddl(&sddl).unwrap().to_string();
+        (owner, mt_platform::Dacl::parse(&sddl).unwrap())
+    }
+
+    /// ADR-035 J.8 (slice WS-W2): a project whose directory lets `Users` (`BU`) read and
+    /// `Everyone` (`WD`) change what is made in it — a second drive's root lets every authenticated
+    /// user do so — keeps both out of its journal: out of a new session's files, and out of what an
+    /// earlier start, before the fix, left there with its parent's ACL and an entry of its own.
+    /// Afterwards the directory is the user's, protected, with exactly the three entries, and every
+    /// entry inside is the user's, `SYSTEM`'s or the Administrators' and inherits the three alone.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_the_journal_outside_the_profile_is_its_users_alone() {
+        let scratch = Scratch::new("acl");
+        let root = scratch.0.to_string_lossy().into_owned();
+        let icacls = |args: &[&str]| {
+            let status = std::process::Command::new("icacls.exe")
+                .args(args)
+                .output()
+                .unwrap()
+                .status;
+            assert!(status.success(), "icacls {args:?}: {status}");
+        };
+        icacls(&[
+            &root,
+            "/grant",
+            "*S-1-5-32-545:(OI)(CI)RX",
+            "*S-1-1-0:(OI)(CI)M",
+            "/q",
+        ]);
+        let earlier = scratch.build().join(JOURNAL_DIR).join("store");
+        fs::create_dir_all(&earlier).unwrap();
+        let stored = earlier.join("0".repeat(64));
+        fs::write(&stored, "an earlier session's file\n").unwrap();
+        icacls(&[&stored.to_string_lossy(), "/grant", "*S-1-1-0:R", "/q"]);
+        let left = mt_platform::dacl_of(&stored).unwrap();
+        assert!(left.contains(";;;BU)") && left.contains(";;;WD)"), "{left}");
+
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        journal.snapshot(0).unwrap();
+        let user = mt_platform::user_sid().unwrap();
+        let layout = journal.layout();
+        let (owner, top) = owner_and_dacl(layout.dir());
+        assert_eq!(owner, user);
+        assert!(top.is_owner_only_top(&user), "{top:?}");
+        assert_eq!(top.aces.len(), 3, "{top:?}");
+        for path in [
+            layout.journal(),
+            layout.units(),
+            layout.unit(0),
+            layout.store(),
+            stored.clone(),
+            layout.previous(),
+        ] {
+            let (owner, dacl) = owner_and_dacl(&path);
+            assert!(
+                [user.as_str(), "SY", "BA"].contains(&owner.as_str()),
+                "{}: {owner}",
+                path.display()
+            );
+            assert!(
+                dacl.is_inherited_owner_only(&user),
+                "{}: {dacl:?}",
+                path.display()
+            );
+            assert_eq!(dacl.aces.len(), 3, "{}: {dacl:?}", path.display());
+        }
+        // The next start makes the user the owner of what the last one made: the store and the
+        // files it keeps (the earlier session's, which no manifest names, collected), the manifest
+        // it moves to `previous/1/`.
+        drop(journal);
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        let layout = journal.layout();
+        let mut made = vec![
+            layout.store(),
+            layout.previous().join("1").join("units").join("0.json"),
+        ];
+        made.extend(
+            fs::read_dir(layout.store())
+                .unwrap()
+                .map(|entry| entry.unwrap().path()),
+        );
+        assert!(made.len() > 2 && !stored.exists());
+        for path in made {
+            assert_eq!(owner_and_dacl(&path).0, user, "{}", path.display());
+        }
+    }
+
+    /// ADR-035 J.8 (slice WS-W2): a junction where the journal's directory should be is refused,
+    /// and what it points to is left as it was.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_junction_where_the_journal_lives_is_refused() {
+        let scratch = Scratch::new("junction");
+        let elsewhere = scratch.0.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        let before = mt_platform::dacl_of(&elsewhere).unwrap();
+        let status = std::process::Command::new("cmd.exe")
+            .args(["/c", "mklink", "/J"])
+            .arg(scratch.build().join(JOURNAL_DIR))
+            .arg(&elsewhere)
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "mklink /J: {status}");
+        let error = Journal::open(&scratch.build(), &scratch.src()).unwrap_err();
+        assert!(error.contains("not a directory"), "{error}");
+        assert_eq!(mt_platform::dacl_of(&elsewhere).unwrap(), before);
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+        fs::remove_dir(scratch.build().join(JOURNAL_DIR)).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn links_are_refused_where_the_journal_lives() {
@@ -1885,6 +2185,109 @@ mod tests {
         let error = Journal::open(&scratch.build(), &scratch.src()).unwrap_err();
         assert!(error.contains("not a regular file"), "{error}");
         assert!(!elsewhere.join("j").exists());
+    }
+
+    /// Slice WS-W2 (WS-MC4's m2): a same-size rewrite within one tick of the expected stamp's own
+    /// write — the same size and time, which is all the journal's stamp holds — is noticed however
+    /// long after it the comparison runs, since that stamp was read too soon after its write to
+    /// stand for the bytes; a comparison that finds the same bytes later renews it, and from then
+    /// on the stamp stands for them. The tick is made here on every system: the file's time set
+    /// back ten seconds, the expected stamp read a millisecond after it.
+    #[test]
+    fn a_same_size_rewrite_within_a_tick_of_the_snapshot_is_noticed_later_too() {
+        let scratch = Scratch::new("tick");
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        let compare =
+            |journal: &Journal| json::parse(journal.compare().unwrap().as_bytes()).unwrap();
+        let rel = "Shapes/Square.class.st";
+        let path = scratch.file(rel);
+        let written = SystemTime::now() - std::time::Duration::from_secs(10);
+        let set_back = |path: &Path| {
+            let file = File::options().write(true).open(path).unwrap();
+            file.set_modified(written).unwrap();
+        };
+        set_back(&path);
+        journal.snapshot(0).unwrap();
+        lock(&journal.state).expected.get_mut(rel).unwrap().checked =
+            written + std::time::Duration::from_millis(1);
+        // The rewrite of the same size within the tick: the same stamp.
+        fs::write(&path, "square v2\n").unwrap();
+        set_back(&path);
+        let answer = compare(&journal);
+        assert_eq!(
+            answer.get("matches"),
+            Some(&Value::Bool(false)),
+            "{answer:?}"
+        );
+        assert_eq!(
+            answer
+                .get("changed")
+                .and_then(Value::as_array)
+                .map(<[Value]>::len),
+            Some(1),
+            "{answer:?}"
+        );
+        // The file put back, a comparison reads it now and renews the stamp, which is settled
+        // from then on: the comparison trusts it without a read.
+        fs::write(&path, "square v1\n").unwrap();
+        set_back(&path);
+        assert_eq!(compare(&journal).get("matches"), Some(&Value::Bool(true)));
+        let renewed = lock(&journal.state).expected.get(rel).unwrap().clone();
+        assert!(crate::sources::settled_at(
+            renewed.modified,
+            renewed.checked
+        ));
+        lock(&journal.state).expected.get_mut(rel).unwrap().hash = "0".repeat(64);
+        assert_eq!(
+            compare(&journal).get("matches"),
+            Some(&Value::Bool(true)),
+            "a settled stamp stands for its bytes"
+        );
+    }
+
+    /// The review of slice WS-W2, n1: a write of the image's whose end is reported long after it
+    /// ran — its stamp counted as read at its start, not at its end — leaves a same-size rewrite
+    /// another process made within the write's tick to the next compare, which reads it. The
+    /// delay is made here: the write's start and the file's time set back ten seconds.
+    #[test]
+    fn a_write_that_ends_late_leaves_a_rewrite_within_its_tick_to_the_compare() {
+        let scratch = Scratch::new("late");
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        journal.snapshot(0).unwrap();
+        let rel = "Shapes/Square.class.st";
+        let path = scratch.file(rel);
+        let started = SystemTime::now() - std::time::Duration::from_secs(10);
+        let token = journal.write_token();
+        journal.write_starting(token, &path, b"square v2\n");
+        lock(&journal.state)
+            .pending
+            .get_mut(&token)
+            .unwrap()
+            .started = started;
+        // The image's write, then another process's of the same size within its tick.
+        fs::write(&path, "square v2\n").unwrap();
+        fs::write(&path, "square vX\n").unwrap();
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(started + std::time::Duration::from_millis(1))
+            .unwrap();
+        drop(file);
+        journal.write_ended(token, true);
+        let expected = lock(&journal.state).expected.get(rel).unwrap().clone();
+        assert_eq!(expected.checked, started);
+        assert!(!crate::sources::settled_at(
+            expected.modified,
+            expected.checked
+        ));
+        let answer = json::parse(journal.compare().unwrap().as_bytes()).unwrap();
+        assert_eq!(
+            answer.get("matches"),
+            Some(&Value::Bool(false)),
+            "{answer:?}"
+        );
     }
 
     #[test]
@@ -2096,6 +2499,111 @@ mod tests {
             Some(2)
         );
         assert!(opened.journal.entry(3).unwrap().is_none());
+    }
+
+    /// Slice WS-MV10 (ADR-035 K.7): a read-only process that took writing over opens the journal
+    /// a killed writer left without its `stop`; that session is kept as the previous one, never
+    /// recovered — no file is restored under the running image, the writer's last write stays
+    /// —, and a new session begins, carrying the writers of the session before.
+    #[test]
+    fn a_take_over_ends_a_killed_writers_session_and_restores_no_file() {
+        let scratch = Scratch::new("takeover");
+        let square = "Shapes/Square.class.st";
+        {
+            let journal = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal;
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            // After unit 0, never closed: the writer's write, then its kill.
+            let hash = image_writes(&journal, &scratch, square, "square v2\n");
+            append(
+                &journal,
+                &line(
+                    2,
+                    1,
+                    "codeChange",
+                    r#""change":{"kind":"methodSave","className":"Square","side":"instance","source":"area ^ 4","category":"accessing"},"prior":"absent","sequence":1,"files":"follow""#,
+                ),
+                false,
+            );
+            append(
+                &journal,
+                &line(
+                    2,
+                    1,
+                    "filesWritten",
+                    &format!(r#""sequence":1,"files":[{{"path":"{square}","sha256":"{hash}"}}]"#),
+                ),
+                false,
+            );
+        }
+        let opened = Journal::open_as(&scratch.build(), &scratch.src(), Start::TakeOver).unwrap();
+        let rec = record(&opened.journal);
+        assert_eq!(rec.get("state").and_then(Value::as_str), Some("new"));
+        assert_eq!(rec.get("nextUnit"), Some(&Value::Int(0)));
+        assert_eq!(rec.get("recovered"), Some(&Value::Null));
+        assert_eq!(
+            fs::read_to_string(scratch.file(square)).unwrap(),
+            "square v2\n"
+        );
+        assert!(
+            opened.notes.iter().any(|n| n.contains("not recovered")),
+            "{:?}",
+            opened.notes
+        );
+        let before = fs::read_to_string(
+            opened
+                .journal
+                .layout()
+                .previous()
+                .join("1")
+                .join(JOURNAL_FILE),
+        )
+        .unwrap();
+        assert!(before.contains("filesWritten"), "{before}");
+        // A take-over after a clean stop begins a new session as any start does.
+        drop(opened);
+        let clean = Journal::open_as(&scratch.build(), &scratch.src(), Start::TakeOver).unwrap();
+        assert_eq!(
+            record(&clean.journal).get("state").and_then(Value::as_str),
+            Some("new")
+        );
+    }
+
+    /// Slice WS-MV10, the review's 2: a browser-only take-over keeps no journal but sets the killed
+    /// writer's session aside, so that the next start begins a new session and restores nothing;
+    /// a session that ended with its `stop`, or none, is left as it is.
+    #[test]
+    fn a_browser_only_take_over_sets_a_killed_writers_session_aside() {
+        let scratch = Scratch::new("aside");
+        let square = "Shapes/Square.class.st";
+        assert!(!Journal::set_aside(&scratch.build()).unwrap(), "no journal");
+        {
+            let journal = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal;
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            image_writes(&journal, &scratch, square, "square v2\n");
+        }
+        assert!(Journal::set_aside(&scratch.build()).unwrap());
+        let layout = Layout::under(&scratch.build());
+        assert!(!layout.journal().exists());
+        assert!(layout.previous().join("1").join(JOURNAL_FILE).is_file());
+        let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
+        assert_eq!(
+            record(&opened.journal).get("state").and_then(Value::as_str),
+            Some("new")
+        );
+        assert_eq!(
+            fs::read_to_string(scratch.file(square)).unwrap(),
+            "square v2\n",
+            "nothing restored"
+        );
+        drop(opened);
+        assert!(
+            !Journal::set_aside(&scratch.build()).unwrap(),
+            "a session with no closed unit is left"
+        );
     }
 
     #[test]

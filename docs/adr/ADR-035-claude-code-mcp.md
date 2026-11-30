@@ -1,7 +1,9 @@
 # ADR-035: Claude Code with a running image, for application development: an MCP endpoint in the image over stdio (`manytalk mcp`) and Streamable HTTP (`manytalk serve --mcp`), one handler mapped onto the web tools' operations; application projects with a sources root of their own, which write-back alone reaches; a Claude Code plugin with skills, its documentation and its evals
 
-Status: Proposed (2026-11-19; reviewed and revised the same day, the findings and their resolution
-at the end; its questions decided by the administrator the same day, D119: as recommended, except a
+Status: Accepted as built (2026-11-29, the administrator's decisions D157 and D160, at release
+0.7.0 of 2026-11-29; proposed 2026-11-19; reviewed and revised the same day, the findings and
+their resolution at the end; its questions decided by the administrator the same day, D119: as
+recommended, except a
 separate token for `/mcp`, question 9, and several workspaces by handle, question 10; section J,
 recovery, proposed the same day, its questions decided on 2026-11-20 by D122: every one as
 recommended; section K, Claude Code and the browser on one image and several writers of one
@@ -370,8 +372,15 @@ cancellation rule.
   before any effect), keeps no journal, removes no temporary, and builds and loads an image of its
   own (`build/<name>.readonly-<pid>.mtimage`, removed at its stop). It browses, evaluates and tests,
   and sees the writer's writes as files changed on disk (K.8). When the writer ends — killed or
-  not, the system releases its lock — the next start writes, taking the lock over; a read-only
-  process does not take writing over while it runs (K.7's take-over is not built).
+  not, the system releases its lock — the next start writes, taking the lock over. *Amended as
+  built by WS-MV10 (K.7's take-over):* a read-only process takes writing over while it runs. The
+  process that holds its floor — the supervisor's parent, which holds the lock across restarts, or
+  a browser-only `serve --project` itself — tries the lock every two seconds; once it holds it, it
+  writes `mcp.writer`, removes what a writer's start removes and tells its body, which opens the
+  project's change journal and then the host's floor; the image's tools write once it started the
+  journal, and its next reply, `image_info` and the page say so. Of two read-only processes one
+  wins the lock and the other names it. The take-over writes no file: what the writer changed
+  stays refused by the compare until it is taken in (K.8) or the process restarts from the files.
 - *The channel* (amended as built by WS-MC1b). The host reads standard input in its watcher thread
   and queues each line; the endpoint's carrier (`McpStdio`) takes them one at a time between its
   slices through a read primitive, and writes each outgoing message through a write primitive,
@@ -703,6 +712,12 @@ optional argument of `eval.evaluate`. A handle names an object of its workspace'
 inspected objects, the oldest released first: a released handle answers `notFound`, and the agent
 evaluates again. The code tools take `workspace` optionally, to report the changes made elsewhere
 since the workspace's last call (C.4).
+
+*Since slice WS-MC5 (D160; its notes):* the texts of `save_method`, `define_class` and
+`define_package` name a new target's base as the string `"absent"`, in quotes, and a write that
+leaves `base` out is refused naming its reader and that string; `checkpoint`'s `label` closes a unit
+even when nothing changed since the last; `image_info`'s journal lists the last units closed with
+their labels and times, and `rewind_image`'s `unit` says where to find them.
 
 **E.3 Tests in the running image** — a new operation,
 `test.run { package?, class?, selector?, kernel?, timeoutMillis? }`, in a turn of the workspace's
@@ -1229,7 +1244,14 @@ through the plugin's configuration (a `userConfig` option, off by default); then
 alone, cut at 80 characters, is a unit's label for the eye, never its identifier. The journal, the
 store and the manifests are created owner-only (mode 0600, their directory 0700, on POSIX; on
 Windows a project outside the user's profile does not inherit its owner-only ACL, which WS-MC4
-verifies and the guide addresses). `SECURITY.md` says that the journal keeps the sources of
+verifies and the guide addresses; *as built by WS-W2 and its review:* outside the profile the
+journal inherited its drive's ACL, every authenticated user's to modify, so every start checks and
+repairs `build/journal/` by `icacls` run as a process — exactly the ACL a directory under the
+profile inherits, the user, `SYSTEM` and the Administrators, full control each, protected; the
+user the owner of it and of all it holds; everything inside inheriting the three alone —, a link or
+a junction there or any step that fails leaving the session without a journal, and a file system
+without ACLs keeping one with a warning; the project folder's own access is the user's to choose).
+`SECURITY.md` says that the journal keeps the sources of
 evaluations and their print strings — whatever an agent typed or an evaluation printed, secrets
 included — for the last five sessions under `build/`, and that recovery reads it as untrusted data
 (J.3).
@@ -1785,7 +1807,16 @@ C.3's lock prevents it by refusing the second start. Two ways (question K6):
   to attach to, so the reply says to work in that session or stop it. When the writer ends, the
   read-only process may take writing over, after taking in what the writer wrote through K.8's
   approval (or restarting from the files); it keeps no journal while read-only and opens the
-  project's journal as WS-RJ1's start does when it takes over. About M.
+  project's journal as WS-RJ1's start does when it takes over. About M. *Built by slice WS-MV10
+  (its notes):* the end noticed by the process that holds the floor trying the lock every two
+  seconds, K.8's period — the supervisor's parent's loop, a browser-only server's serving loop
+  —; the take-over all or nothing, the lock first, then `mcp.writer`, the leftovers, the journal
+  and only then the floor, the image's tools refusing `readOnly` until its endpoint started the
+  journal; the writer's files offered, never overwritten: they stay `diverged`, refused by the
+  compare, and the notice names `adopt_changes` and the restart from the files; a journal the
+  writer left without its `stop` is set aside as the previous session, recovered neither under the
+  running image nor by a later start, what the writer installed by evaluation lost with it (the
+  notes' departure 2, as corrected after the review).
 - (a) **Both write.** Each write compares every file it changes with what its image last read or
   wrote there (a hash) and, where the file changed, the change's own targets chunk by chunk with the
   image's state before the change — equal, it replaces those chunks and keeps the other writer's;
@@ -1805,7 +1836,10 @@ loads the image it built, not the path `<dir>/build/<name>.mtimage`, which anoth
 safe (each name carries its writer's pid; only a gone writer's is removed), and the token files are
 a process's and a port's (D.3, WS-MC3's m2), as today.
 
-**K.8 Files changed under a running image** (question K7). *(Built by slice WS-MV5: see its notes.)* F.4 says the image does not see them, and
+**K.8 Files changed under a running image** (question K7). *(Built by slice WS-MV5: see its notes;
+slice WS-MC5 made the sources writer's cut read a comment on a definition line as mt_syntax's
+reader does, and guards every write by reading the new text back: its notes.)* F.4 says the image
+does not see them, and
 question 7 of D119 decided "not now" for a tool that takes edited files in; this reverses both, and
 J6's option (b) (D122). By polling: before every MCP call (J.7's comparison per file) and every 2
 seconds while a tab is connected — std alone; a file watcher (FSEvents, inotify,
@@ -1817,7 +1851,11 @@ registrations of the targets that differ, the views show it, and `image_info` li
 targets; **Load from disk…** in the browser) takes the differences in through PackageManager
 under the session's rules (B.5's refusals), after the user's approval through elicitation when
 Claude asks for it; a target that changed in both is chosen one by one. A difference that is an
-earlier unit's snapshot keeps J.7's `rewind_image`.
+earlier unit's snapshot keeps J.7's `rewind_image`. *The stamps, as built by WS-MV5, WS-MC4 and
+WS-W2:* the poll and J.7's comparison read a file only when its stamp — size and time, and on
+POSIX its inode and change time — differs from its base's, or when the base's stamp was read
+within two seconds of the file's last write (git's "racily clean" rule, measured against the
+base's own read), since a same-size write within one tick of Windows' file clock shares a stamp.
 
 **K.9 The slices, the order and the machines.**
 
@@ -4968,11 +5006,13 @@ as built, and ADR-021 D.6.
    path is WS-MV3b's to change. The page ticks them one by one.
 7. *Not taken in*: a package's record (no PackageManager change for an existing package's record)
    and a file the poll could not hand over (past 8 MiB, no UTF-8, no Tonel) — refused, "restart from
-   the files".
+   the files". Since slice WS-K45 a package's record is taken in, as a redefinition (WS-K42's
+   change); the file the poll could not hand over is still refused.
 8. *A class header's image version is its rendering*: a header the image never wrote may count as
    changed in both for its formatting alone; the choice shows both.
 9. *A read-only process may take files in* (it writes none), never `keep` there. It does not take
    writing over when the writer ends — K.7's take-over is not built —: the next start writes.
+   *Changed by slice WS-MV10:* it takes writing over when the writer ends (its notes).
 10. *`mcp.lock` keeps the pid alone*; what the holder is goes to `mcp.writer` beside it, so that the
     lock's readers, WS-K35's Windows arm and the documents stay as they were.
 11. *A host primitive's failure carries no reason into the image*: the sources writer asks the floor
@@ -6282,10 +6322,12 @@ the writer's new methods only add or drop names under those guards.
    file is written for it (F.3), and the names follow what the tools wrote. It is the application's
    for B.5's rules all the same — and since the review (n2) a name of the host's it defines again
    joins them again, so that it is never the kernel's while it exists.
-6. *A package's record changed on disk is still not taken in* (WS-MV5's `adopt_changes` and the
-   page's Load from disk… leave `package.st` to a restart): a redefinition of a package whose
-   `package.st` differs on disk is refused `conflict` like any write of a target whose file changed.
-   Left as it was.
+6. *A package's record changed on disk is taken in since slice WS-K45* (until then WS-MV5's
+   `adopt_changes` and the page's Load from disk… left `package.st` to a restart): a redefinition
+   of a package whose `package.st` differs on disk is still refused `conflict` like any write of a
+   target whose file changed, until the file is taken in — its requirements and comment as a
+   redefinition, through the same `PackageManager apply:` and checks ("Implementation notes of
+   slice WS-K45", below).
 
 Checks (2026-11-25 08:52; targeted, the integrator's batch runs `scripts/check.sh`): `Mcp-Server`
 (109), `Web-Tools` (147) and `Web-Server` (103) under the reference and the parallel executor, 0
@@ -7786,3 +7828,1561 @@ executor (116 each, 0 failed); `manytalk`'s supervisor unit tests (14), `--test 
 the new one fails with the old ids: `manytalk-approval-1` twice), `--test mcp` (18) and `--test
 serve` (40); clippy for `manytalk` with its tests, rustdoc, rustfmt; `manytalk lint corpus`;
 `tools/docs_check.py`; `tools/cli_doc_check.py`.
+
+## Implementation notes of slice WS-K47 (2026-11-27)
+
+On branch `ws-k47` from main 95ff2b6a, the Mac and the administrator's Windows machine (builds and
+tests only); begun 11:50, these notes 12:00. WS-MV9's re-check, n3: once m2's bound has passed,
+`Tracker::hold` deleted the question from its record without a word. The client was not told,
+and a late answer to it went on to the image: taken for nothing where the image had forgotten its
+approval, but as the user's answer where it still held it — the case the bound exists for, an
+image that withdrew nothing —, though the client may have closed its dialog.
+
+**Built** (as amended after the review and its re-check, below). `Tracker::hold` answers the ids,
+as JSON text, of the server's requests it dropped at that call, each once; the bound is the limit
+`hold` (`Limits::hold`, `SERVER_REQUEST_HOLD` by default and never tripled in a debug build, set
+by `MANYTALK_SUPERVISOR_LIMITS` for the tests alone). For each, `Parent::serve` withdraws it toward
+the client as `restart` withdraws a dead child's (`withdrawal_line`, reason "the image kept this
+question open for 660 s: nothing was written"), writes one line to standard error naming its id
+(`… got no answer and no withdrawal within 660 s; withdrawing it toward the client`), and answers
+it to the image (`withdrawn_answer_line`): a JSON-RPC error response to the question's id marked
+as the supervisor's — code -32099 (`WITHDRAWN_CODE`, implementation-defined) and data
+`{"withdrawnBy":"supervisor"}` —, message "the client gave no answer within 660 s: the
+supervisor withdrew the request". The image reads the mark (`McpEndpoint >>
+isSupervisorWithdrawal:`, from `takeClientResponse:session:`, which clears the request first, so
+it sends no cancel of its own) and forgets the approval as an expired one (`timeOut:for:`: dropped
+`#expired`, withdrawn from the page) and answers the call it held `approvalTimedOut`, "the user
+did not answer the approval: manytalk mcp's supervisor withdrew its question past its bound, and
+nothing was written", where otherwise a living but stuck image would hold the call until the
+client's own limit. Any other error response of the client's, the same code without the mark
+among them, is still a no, `declined`. The dropped ids are kept as withdrawn:
+`Tracker::client_line` answers what becomes of a client's line (`ClientLine`), and every response
+to a withdrawn id is `Withdrawn` — kept from the child and said on standard error (`… which was
+withdrawn, is taken for no question`) —, since the cancellation page of revision 2025-11-25 has
+whoever cancels a request ignore its later responses and the parent cancelled it for the image.
+An id the child sends again in a request of its own is that request's, whose answer the child
+takes, and `child_gone` forgets the set: a new child's requests are its own whatever their ids,
+and a late answer after a restart reaches it and is taken for no question of its own (its
+approvals' ids carry m1's prefix). Over HTTP the tracker reads no question (m1's note): the hold
+drops none there, and nothing changes.
+
+**Tests.** Beside m2's,
+`supervisor::tests::a_question_past_the_bound_is_withdrawn_and_its_late_answer_taken_for_none`,
+`hold=2` on the tracker's clock and no real wait: two questions, each dropped once at its own
+bound, the deadlines running again only after both with the time held added back, the
+withdrawal's line and the image's answer, every answer to a withdrawn id taken for none (a copy
+too), an id asked again handed on, and the set forgotten at `child_gone`. `tests/supervisor.rs`'
+`a_question_past_the_hold_is_withdrawn_its_call_timed_out_and_its_late_answers_taken_for_none`
+runs the parent's side through the binary and its pipes under `hold=3`: B's save over A's method
+asks, and three seconds or more after the question's call the client reads the withdrawal with
+the reason the parent writes and the save's answer `approvalTimedOut` naming the supervisor (the
+approval itself lives ten minutes), standard error names the question, two late `replace`
+answers are each said to be taken for no question, and A's method reads as A wrote it.
+`McpEndpointTest >> testTheSupervisorsWithdrawalOfAQuestionTimesItsApprovalOut` reads the image's
+side: the marked error times the approval out (nothing written, the page's list empty, no cancel
+of the image's), and the same code without the mark is declined. Removing the withdrawal's write
+or the image's answer fails the leg (checked by hand, never committed); whether the late answers
+would reach the image is seen in the parent's line alone, since an image that took the parent's
+answer ignores any later one.
+
+**Checks** (targeted): on the Mac (11:58), `manytalk`'s unit tests (139, the supervisor's 15),
+`--test supervisor` (20) and `--test mcp` (18); on the administrator's Windows machine (11:59),
+the supervisor's unit tests (15) and `--test supervisor` (19; the hung child's test is POSIX's),
+m1's withdrawal through Windows' pipes among them; at 14:05 clippy for `manytalk` with its tests
+for macOS and `x86_64-pc-windows-msvc`, rustdoc for both, rustfmt, `tools/docs_check.py` and
+`tools/cli_doc_check.py`.
+
+### After the review (2026-11-27 14:20)
+
+The review asked for the merge with one should-fix and four notes, all taken:
+
+- **The parent's wiring was untested**: removing the gate on a client's line or the withdrawal's
+  write passed every test, and the unit test read a reason string it had built itself. The limit
+  `hold` and the binary's leg above test it.
+- **The block held once**: a second copy of the late answer reached the image, which may still
+  hold the approval. A withdrawn id stays blocked until the child asks it again or is gone.
+- **The image was never told**: a living but stuck image held its call until the client's
+  limit. The parent's error response ends it as declined.
+- **The unit test's deadline check** passed whether or not the held time was added back; it reads
+  `past + call - 1 s` as not overdue now.
+- **The documents**: the CHANGELOG said the supervisor hands a late answer to no image, which a
+  restart's new image contradicts; the rustdoc of `withdrawal_line` and `server_requests` now says
+  what they do.
+
+**The slice's item 2** (the measuring build `placement`, ADR-025 H.4): on main both of 2026-11-22's
+failures had gone with WS-FC1 (`SharedHeap`'s `repr(C)`, and 76a0d358 for `--all-features`' E0308),
+as WS-K37 read (ADR-032's notes): `cargo clippy -p mt-heap --features placement --all-targets` and
+`cargo clippy --workspace --all-features --all-targets` are clean on macOS and the build's offset
+test passes (2026-11-27 13:16), so nothing changed.
+
+Checks of the fixes (the Mac, 14:21 to 14:23): `manytalk`'s unit tests (139, the supervisor's
+15), `--test supervisor` (21, the binary's leg among them) and `--test mcp` (18); clippy for
+`manytalk` with its tests for macOS and `x86_64-pc-windows-msvc`, rustdoc for both, rustfmt,
+`tools/docs_check.py`, `tools/cli_doc_check.py`. Not run again on the administrator's Windows
+machine: no code with a Windows arm changed.
+
+### After the re-check (2026-11-27 14:37)
+
+The re-check asked for the merge with one should-fix and two notes, all taken:
+
+- **The supervisor's answer made the image say the user declined**: the -32000 error was any
+  client's error to the image, a no, so the held call was answered `declined`, "the user kept the
+  other version", recorded as decided by the dialog, though the user had answered nothing and K.4
+  calls an unanswered approval `approvalTimedOut`. The answer carries the supervisor's mark now
+  and the image times the approval out with a text of its own; any other client error keeps its
+  meaning.
+- **The leg's `>= 2 s`** could fail where the test read the question late under load: it measures
+  from before the question's calls, where the bound guarantees 3 s.
+- **`hold` is for the tests alone**: `docs/cli.md`'s row says so and that a shorter one changes
+  how approvals behave.
+
+Checks of the fixes (the Mac, 14:37 to 15:41, waiting out WS-SC1's holds): `manytalk lint
+corpus`; `Mcp-Server` under the reference and the parallel executor (125 each, 0 failed, the new
+`McpEndpointTest` case among them); `manytalk`'s unit tests (139), `--test supervisor` (21) and
+`--test mcp` (18); clippy for `manytalk` with its tests for macOS and `x86_64-pc-windows-msvc`,
+rustdoc for both, rustfmt, `tools/docs_check.py`, `tools/cli_doc_check.py`.
+
+## Implementation notes of slice WS-K45 (2026-11-27)
+
+Two halves of what WS-K42 left: the browser's protocol had `code.definePackage { …, redefine: true
+}`, which the page never sent, so a user could not edit a package on the page; and WS-MV5's
+`adopt_changes` and the page's Load from disk… took changed class and method files in but left a
+changed `package.st` to a restart (WS-K42's point 6, WS-MV5's reading 7), 0.6.0's known limit "a
+package's record is not taken in from disk". No decision of the administrator was needed. Briefed
+2026-11-25, begun 2026-11-27 11:50 on main 95ff2b6a; these notes 12:16.
+
+**The form: Edit package…** (`web/mt-browser.js`; ToolSession).
+
+- *The page.* The packages' menu has **Edit package…** after New package…. It opens the package
+  pane of New package… in an edit mode on the selected package's record, read by a new read
+  operation, `code.package { name }` — `{ name, requires, comment, temporaries, classVariables,
+  classes, kernel, kernelText?, state }` (`ToolSession >> packageRecord:id:`) —: the name read-only,
+  the requirements and the comment editable, **Save** in Define's place. Save sends
+  `code.definePackage { name, redefine: true, base, requires, comment }`, `base` the record the pane
+  read, `{ requires, comment, state }`; the status names the requirements and the files written,
+  `noChange` said as such. The pane's base is read again after a save (`code.package`), so that the
+  next Save names the record it made.
+- *The base.* `redefinePackage:args:id:` compares the record's requirements and comment with the
+  base's (`package:isAtBase:`, a missing comment the empty one, as a class pane's) and, where they
+  differ, answers `stale { requires, comment, state }` with theirs
+  (`replyPackageStale:name:record:`);
+  then it applies the redefinition expecting `{ 'package <name>'. state }` in the manager's turn
+  (`packageBaseOf:name:`, the expectation list's entry an MCP write carries), so that a change
+  between the session's comparison and the turn is refused `stale` too. A package removed since is
+  `stale { removed: true }`. Without a base nothing changed: the MCP endpoint sends none, its own
+  base checked and expected before (WS-K42), and a page that names none redefines as WS-K42 built.
+- *A stale base on the page* opens the compare view (`#openPackageConflict`), a third kind beside
+  the method and the class: base, theirs and yours as `packageText` writes a record (the
+  requirements on one line, the comment after a blank one); **Keep mine** saves on theirs as the
+  base, **Take theirs** fills the pane with theirs and keeps yours for **Put mine back** (the pane's
+  own button), **Merge** takes theirs as the base and leaves yours to edit. A package removed since
+  closes the pane with a sentence (New package… defines it again): there is nothing to compare.
+- *The refusals* are the manager's own texts, shown as every refusal is (`refusalText`): "the
+  package 'P' would require the unknown package 'Q'", the cycle named; under a project a package of
+  the kernel is refused `kernel` (B.5) — and the entry is disabled before that: under a project
+  `code.packages`' entries carry `kernel` (`ToolSession >> packages`; the MCP endpoint's
+  `list_packages` drops the key, its `origin` saying the same), the page keeps the kernel's names
+  (`#kernelPackages`) and `menuEnabled` refuses `editPackage` for one of them and for
+  `(unpackaged)`, `menuReason` giving the disabled entry its title ("… is a package of the kernel:
+  under a project its record is the release's and is never changed (ADR-035 B.5)"). A
+  `package.st` changed on disk refuses the save `conflict` until Load from disk… takes it in.
+- *The writer* is the tab's, `browser session N`, as for its other changes: the session's `writer`,
+  which WS-K42's n3 test (`testATabsPackageRedefinitionIsRecordedAsItsOtherChanges`) checks over a
+  durable session; nothing new was needed.
+
+**The disk path: a `package.st` taken in.**
+
+- *The reader.* `ClassDefinitionReader class >> readPackage:` reads a `package.st`'s text — the
+  mirror of `mt_syntax::tonel`'s `parse_package` and `package_header`, its checks in their order and
+  their messages (a missing `#name`, a package requiring itself, the `#requires` list's and the
+  policies' errors, `#globals` of the wrong shape, the comment given twice, a key given twice, text
+  after the header) — into `{ name. requires. comment. temporaries. classVariables. others }`,
+  `others` the `#globals` and every key the reader does not interpret, as data.
+- *The poll* (`SourcesWriter >> packageTargetsOf:base:disk:`) compares a `package.st` as the record
+  it declares where its texts read (`SourcesWriter class >> partsOfPackageText:`,
+  `package:hasParts:named:`): a disk version that differs from its base in its formatting alone is
+  no change, and the file its base again; one that declares the image's record — the name, the
+  requirements, the comment, the policies, its `#globals` and other keys its base's — is the image's
+  version; otherwise it is the target `package <name>`, of state `both` where the record changed in
+  the image since the base, published once as `packageOnDisk` as before. A text that does not read
+  is compared as text, as before WS-K45: it differs, and its adoption says why it is not taken in.
+- *The adoption* (`ToolSession >> adoptPackage:path:application:`, from `adoptTarget:path:` under
+  `code.loadFromDisk`'s writer `disk`): the disk's requirements and comment as one `PackageManager
+  apply:` of `PackageDefinition redefining:requires:comment:` — WS-K42's change, through the same
+  manager's checks — so that an unknown requirement and a cycle are refused before effect with the
+  manager's text, reported under `refused` and the file left `remaining`, never half applied;
+  `#noChange` counts as taken in. Packages come first in a load's order (`orderedForLoad:`), before
+  the classes. `adopt_changes`' dialog says what is taken for a package target
+  (`McpEndpoint >> wordsOfAdoptingPackage:`): "its requirements and comment are taken, a
+  redefinition of the package — left as it is, and said so, when they name a package the image
+  does not hold, make a cycle or change what only the build reads (the policies, `#globals`)"; its
+  description says a `package.st` is taken in too (`McpTools`, the plugin's generated files).
+- *Not taken in*, each with its sentence and the file left differing: a `package.st` that does not
+  read (the reader's message), one naming another package than its directory, one whose policies
+  differ from the record's or whose `#globals` and other keys differ from its base's (the build
+  reads those; a running image keeps them), under a project one of the kernel's (B.5), and a package
+  added or removed on disk (below).
+
+**A package added or removed on disk stays as it was before the slice.** Read from the code paths
+and stated in the refusals' texts:
+
+- *Added* — a package directory with its `package.st` new on disk, for a package the registry does
+  not hold. The poll lists the `package.st` as the target `package <name>` of state `disk` (no base,
+  no image record); its adoption is refused ("no package named … in the image: a package added on
+  disk is not defined from disk …"); its class files are refused at their adoption by the manager
+  (`notFound`: "a class is created into a package the image has"); and while the `package.st`
+  differs, a definition of the package through the tools — New package…, `define_package` — is
+  refused `conflict` like any write of a file changed on disk (`refusalForTargets:`). A restart from
+  the files builds it.
+- *Removed* — the `package.st` gone (its directory removed, say). The poll lists the target with no
+  disk version; its adoption is refused ("… stays in the image, its record's writes refused while
+  the file is gone …"), the package staying in the registry; class files removed with it are taken
+  in as the classes' removals; the package's redefinition and removal through the tools are refused
+  `conflict` while the file is gone. Putting the file back, or a restart from the files, ends it.
+
+**For WS-MV10** (a read-only process taking writing over, K.7), which calls the disk path: the entry
+points are unchanged. The browser's Load from disk… sends `code.loadFromDisk { files: [{ path, hash,
+keep? }] }` with each file's `path` and `hash` as `code.diskChanges` answered them (`hash` null for
+a file gone) and `keep` the keys of targets changed in both whose image versions stay;
+`adopt_changes { workspace, paths?, keep? }` asks the user and then sends the same
+`code.loadFromDisk`
+(`McpEndpoint >> adoptChanges:`). A `package.st` among the files needs nothing more from a caller:
+its target's key is `package <name>`, and `keep` may name it (the image's record is then written
+over the file, `SourcesWriter >> syncTarget:`, as before).
+
+**Readings, each with its reason.**
+
+1. *The stale base answers `stale`, not `conflict`.* The brief's "a stale base answers `conflict`"
+   reads as K.3's conflict, the compare view's case: the class pane's stale save is `stale` with
+   theirs, and `conflict` is K.7's tag for a file changed on disk, which the form meets too and
+   shows as such.
+2. *A read operation of its own* (`code.package`), not the record in `code.packages`' entries: the
+   form's base is what it read when it opened, and the list is read at other times; `code.packages`
+   gained `kernel` alone, under a project, for the menu, which must know before the form opens.
+3. *The compare view, not a reload,* for the form's stale save: the form holds unsaved text, which a
+   reload would lose; the compare view's three buttons and the undo work on the record's text as on
+   a class's header and comment.
+4. *The base's state as text* (`PackageManager stateTextOf:`) goes to the page and back, as a class
+   pane's `state` does, so that the manager's turn compares exactly the state the form read; the
+   requirements and the comment beside it are compared by the session first, so that a refusal there
+   carries theirs.
+5. *Formatting is no change.* Comparing `package.st` texts as before WS-K45 counted a hand-formatted
+   file as changed in both whenever its formatting differed from the image's rendering; read as
+   records, only a changed record counts. A class header keeps WS-MV5's reading 8 (its rendering).
+6. *The policies and `#globals` are the build's*: a redefinition keeps the record's policies
+   (WS-K42), and the image holds no `#globals` in a record, so a `package.st` changing them is not
+   taken in rather than half taken in.
+7. *A `package.st`'s comparison is keyed on its package's record*, found by the slice's first
+   run: WS-MV5's review keyed a file's comparison by its hash, its base's and the
+   code-modification epoch, and a package's record changes advance no epoch, so the cached targets
+   outlived the record's redefinition — the adoption found its target still remaining, and a record
+   changed in the image stayed `disk` rather than `both`. The slice first compared a `package.st`
+   at every poll; since the review (2, below) its key is the record's state
+   (`SourcesWriter >> comparisonKeyOf:epoch:`, `PackageManager stateTextOf:`); a class or extension
+   file keeps the epoch.
+
+**Tests.** `ClassDefinitionReaderTest >> testReadsAPackageStAsTheRustReaderDoes` (tonel.rs's
+`reads_extensions_and_packages` and the policy tests' reads, package_header's twelve refusals with
+their messages); `SourcesWriterTest >> testAPackageStIsComparedAsTheRecordItDeclares` (another
+formatting no change and the file its base again, a comment edited on disk the target of state
+`disk`, announced once as `packageOnDisk`, the record changed in the image too `both`, a text that
+does not read differing as text); `ToolSessionTest >>
+testAPackageFormReadsTheRecordAndAStaleBaseIsRefusedWithTheirs` (`code.package`, a redefinition on
+the base, the same base again refused `stale` with theirs, Keep mine on theirs, a state the turn
+refuses, a mistyped base, `notFound`, a removed package `stale { removed }`),
+`testUnderAProjectTheKernelsPackagesAreMarkedForTheForm` (`kernel` in `code.packages` and
+`code.package` under a project, none without) and
+`testAPackageStChangedOnDiskIsTakenInAsARedefinition`
+(the redefinition refused `conflict`, `code.diskChanges`' target, the adoption under the writer
+`disk` writing nothing, another formatting no change, an unknown requirement and a cycle refused
+with the manager's texts and the file still listed, a removal on disk not taken in);
+`McpEndpointTest >> testAPackageStChangedOnDiskIsTakenInOnTheUsersYes` (`define_package`'s
+redefinition refused `conflict`, `adopt_changes`' dialog naming the target and what is taken, the
+record the file's on adopt and nothing diverged, an unknown requirement reported and left untaken);
+`tools/tests/test_browser_check.py`'s `MenusMirrorTest` (`editPackage` enabled and its reasons,
+`packageText`, the page's lines) and the browser check's `--edit` step 1b (`edit_package_steps`:
+the pane on the record, a save read back, an unknown requirement refused with the manager's text,
+the second tab's change under the first tab's edit compared, Take theirs, Put mine back and the save
+over theirs) and the `--disk` leg's package step (`disk_package_steps`: a package defined, its
+`package.st` edited in the scratch directory, the bar naming its target, Load from disk… taking it
+in, one naming an unknown requirement refused with the manager's text, the dialog left open and the
+record as it was, the file put back and nothing differing).
+
+Checks (the Mac, 2026-11-27 14:14; targeted, no timed runs, every build and test started only while
+no
+`MEASURING` or `QUIET-WANTED` was held; the integrator's batch runs `scripts/check.sh`):
+`Web-Tools`, `Web-Server`, `Mcp-Server`, `Kernel-Tests`' `PackageManagerTest`, `PackageTest`,
+`SystemChangeNotifierTest`, `CodeRegistryTest` and `ClassDefinitionTest` and
+`Kernel-Compiler-Tests`' `ClassDefinitionReaderTest` under the reference and the parallel
+executor (521 each, 0 failed); `manytalk lint corpus`; `web/embed.py --check`;
+`tools/tests/test_browser_check.py` (105); the browser legs `--edit`, `--menus` and `--disk` on
+throw-away servers (`--port 0`), each stopped by its stop line; `cargo test -p manytalk --test
+mcp` (18); `tools/plugin_check.py` (10 of 10, its generated files written); `tools/docs_check.py`.
+No Rust changed.
+
+### After the review (2026-11-27 14:36)
+
+The independent review found the slice mergeable and asked for three fixes, two nits and one bug
+older than the slice; all six are made.
+
+1. *Two `package.st` files of one load whose requirements turn round* — on disk A requires B and B
+   no longer requires A, where the image has B requiring A — were taken in in path order, A's
+   meeting the registry of its moment and refused as a cycle the files do not have. A refused
+   package's record is now tried again once the rest of the load is in, round after round while a
+   round takes one in (`ToolSession >> retryPackagesIn:refused:`); a refusal of another kind is met
+   again, nothing changed. `ToolSessionTest >>
+   testPackageStsOfOneLoadAreTakenInWhateverTheirOrder` (the turned pair, then a `package.st` and a
+   class file of its package in one load).
+2. *A differing `package.st` was compared at every poll* (reading 7's first form), and the host
+   hands over at most 16 files' texts a poll in path order: enough differing `package.st` files
+   would have starved every later file for good. Its comparison is now kept as a class file's is,
+   keyed on its package's record (`SourcesWriter >> comparisonKeyOf:epoch:`), so that it is compared
+   again once the record changed and not otherwise. `SourcesWriterTest >>
+   testADifferingPackageStStarvesNoLaterFile` (one text a poll: the class file after the
+   `package.st` compared at the second poll, the `package.st` again once its record changed).
+3. *A stale save of a removed package* closed the pane and dropped the typed text. It now keeps it,
+   as a class pane does: the compare view shows theirs absent; Keep mine defines the package anew
+   (New package…'s `code.definePackage`), Take theirs closes the pane, Merge makes the pane New
+   package…'s with yours in it.
+4. *Another writer's change of the package the form shows* (nit) left a clean form unread and a
+   changed one unmarked: a clean form is read again (`code.package`) and says who changed it, a
+   changed one opens the compare view, a removal closes a clean form (`#afterPackageChange`), as a
+   class pane's notices do.
+5. *A changed form left* (nit) — another item chosen, the page reloaded — lost its text: the text is
+   kept for the tab at each keystroke (`manytalk.browser.unsavedPackage`) and back over the base it
+   was typed on at the next Edit package… of the package, Save comparing it if the record changed
+   since; leaving the pane says so.
+6. *A file back at its base on its own* — a hand edit undone, a checkout back — published nothing
+   since WS-MV5, so the page's bar of files changed on disk kept naming it, and Load from disk…'s
+   "Nothing differs" left the bar shown. The poll now publishes each target it had announced once
+   more, its disk version the base's (`SourcesWriter >> forgetReturned:`: a page reads its bar
+   again; a workspace told of the change hears it went), and the dialog's "Nothing differs" reads
+   the bar again. A file taken in is forgotten without a record, as before. `SourcesWriterTest >>
+   testAFileBackAtItsBaseIsAnnouncedAsGone`; the `--disk` leg's put-back checks the bar hidden
+   beside `code.diskChanges`.
+
+Checks of the fixes (the Mac, 2026-11-27 15:39; no timed runs, each started only while no
+`MEASURING` or
+`QUIET-WANTED` was held): the same packages under the reference and the parallel executor (524
+each, 0 failed); `manytalk lint corpus`; `web/embed.py --check`;
+`tools/tests/test_browser_check.py` (105); the browser legs `--edit`, `--menus` and `--disk` on
+throw-away servers, each stopped by its stop line; `tools/plugin_check.py` (10 of 10);
+`tools/docs_check.py`.
+
+## Implementation notes of slice WS-K46 (2026-11-27)
+
+Three follow-ups of 0.6.0's gate, all in the corpus: WS-SL1's slower `code.classes` with retired
+versions linked, WS-SL1c's forged package records, and the fx review's m2 on WS-K44b's short
+check. No decision of the administrator was needed. Begun 2026-11-27 11:50 on main 95ff2b6a;
+these notes 14:26.
+
+**1. The retired versions kept apart for the listings** (ADR-021 C.5's amendment, which this slice
+adds). `code.classes` walked every linked class of the image (`ToolSession >> linkedClasses`),
+selected the package's, and for every class of a name linked more than once asked `PackageManager
+versionOf:`, a request a class; a package where a session had redefined classes was listed slower
+with every version, and WS-SL1 timed Web-Tools at 39 ms, then 120 ms with 32 retired versions.
+
+- *The retired index*, `PackageManager`'s (`retired`, `retiredEpoch`, `retiredBuilds`): by package
+  (a Symbol, nil for the classes declared at run time without one), every retired version — a
+  version a new one replaced, a removed class, a class declared at run time and never bound — as a
+  row read once — `{ class. name. superclass. kind. category. version. identityHash }`
+  (`PackageManager class >> retiredRowOf:version:`, from the class's own state, as WS-K44's
+  readers read it) —, when the manager retires the class, or, for a class a walk found, at its
+  package's first listing after the walk (`rowsOfPackage:`), so that a walk reads no more of a
+  class than whether its name is bound to it and its package. A retired version changes no more
+  through the tools (C.5), and a change made to one directly advances the epoch, so the row stays
+  its class's.
+- *Its rule is the selector index's* (ADR-022 J row 7): one walk of the linked classes at the first
+  query of a session, bracketed by the epoch and repeated at most `walkAttempts` times
+  (`buildRetiredIndex`); kept in place at every change the manager applies —
+  `index:retiring:afterAdvancing:from:` enters a removal's class and the version a new one
+  replaced, and accounts for every other change's advances, as `index:afterAdvancing:from:` does
+  for the selectors —; built again by the next query after any advance the manager did not make
+  (`validRetiredIndex`). That walk is the only one that visits a retired version.
+- *The requests* (`serviceProtocol` gains three): `classesOfPackage:` answers a package's `{ held.
+  live. retired }` — whether the registry holds it, its live classes from the global table
+  (`classesInPackage:`) each with its version, and its retired rows, copied —; `packageCensus`
+  every package's `{ package. live. retired. held }`; `retiredIndexBuilds` the walks, for the tests.
+- *The tools.* `ToolSession >> classes:id:` (the browser's classes pane, MCP's `list_classes`) makes
+  the live classes' entries by reading them (`classEntry:version:`) and the retired versions' from
+  their rows (`retiredEntryOf:`); `code.packages` counts from the census; `code.findClass` walks the
+  global table instead of every linked class less the retired ones (the same classes).
+  `namesLinkedMoreThanOnceAmong:` and `classEntry:duplicated:` are gone. Should a request fail —
+  inside a transaction — the session reads the same by its old walk, every version 1, as its
+  requests' fallbacks answered before.
+- *What stays* (C.5): the answers are unchanged, a retired version listed with its mark, version
+  and `identityHash`; the retired classes stay linked under their superclass, so that `Behavior
+  methodsHoldingBindingsNamed:` and the code tools still find the methods bound to them (WS-K43);
+  `classNamed:identityHash:`, which reaches one retired version for `code.class`, `code.protocols`
+  and `code.source`, still walks, a lookup rather than a listing; so does `code.export` of a
+  package, the rare operation.
+- *Tests, by counting.* `ToolSessionTest >>
+  testAListingVisitsTheLiveClassesAloneHoweverManyRetiredVersions`: a package with two live classes
+  and ten retired versions (eight replaced, two removed of one name), listed as C.5 lists it — the
+  names, versions 1, 9 … 1, 1, 1, the marks, the hashes —, while `ToolSessionCountingFixture`, a
+  `ToolSession` that counts, sees two classes read, ten rows copied and no walk of the linked
+  classes, and `retiredIndexBuilds` stays as it was; `code.packages` counts the twelve the same way;
+  the retired versions are still linked; a class removed behind the manager's back (`Smalltalk
+  removeKey:`) is listed retired by the next listing, whose query walks once, and the one after it
+  walks no more. `PackageManagerTest >> testTheRetiredIndexIsMaintainedAtEveryChangeOfTheManager`:
+  a definition, two new versions, a header change and a removal, every row and census exact, no
+  walk.
+
+**2. A package's name from the manager's records alone; the category's lookup by its
+candidates.** WS-SL1c found a test forging a `#packageDefined` under a fresh name each seed: the
+notifier's registry kept every name (`CodeRegistry >> notePackagesOf:`), and
+`packageOfCategory:`, which every extension method's record asks, walked them all. ws-fxd fixed the
+test with a matching `#packageRemoved`; the behaviour stayed.
+
+- *The narrower rule.* Of the two the brief offered — a name kept where `PackageManager` knows
+  the package, or where the record is the notifier's own —, the slice takes the narrower: a record
+  of a package kind (`#packageDefined`, `#packageChanged`, `#packageRemoved`) is taken only from
+  `PackageManager`'s own turn (`PackageManager isApplying`, told in `SystemChangeNotifier class >>
+  notify:`, the notifying process), and refused with `InvalidArgument` from any other. The manager
+  is the one producer of such records (`publish:for:`), and its registry holds a package when it
+  announces the definition and no longer when it announces the removal, so every name the
+  registry keeps is a package the manager knows. Asking the manager from the notifier's turn would
+  not do: the manager's turns ask the notifier (`lastChangeEpochOf:side:selector:`), and the two
+  would wait on each other. What stays, MV6's boundary (D149): a record sent to the service past
+  its class side names whatever its sender writes into it.
+- *The lookup.* `packageOfCategory:` looks up the category's candidates alone — the text after the
+  star, then each prefix of it that ends before a hyphen, longest first, up to the first known
+  (`knowsPackageNamed:`) —, as many as the category has hyphens and one more; the names are a Set
+  of Strings, so that no candidate is made a Symbol. Its answer is the walk's, the longest known
+  name that fits.
+- *Tests.* `SystemChangeNotifierTest >> testAPackagesNameComesFromTheManagersRecordsAlone`: a
+  forged definition, and a forged removal and change of `SUnit`, are refused; a method under the
+  forged name's extension category belongs to its class's package, one under `*SUnit-probes` still
+  to `SUnit`; a real definition through the manager names its package, a real removal no more.
+  `testOnlyARecordOfTheNotifiersOwnIsTaken` asserts the refusal and forges, for its writer, a
+  `#globalBound` that covers no advance, under one name every seed. `CodeRegistryTest >>
+  testAnExtensionCategorysPackageIsLookedUpByItsCandidatesAlone`: with three hundred names more,
+  `CodeRegistryCountingFixture` sees two candidates asked for `*K46Many-Deep-probes`, one for
+  `*Kernel-Tests`, three for an unknown `*K46None-a-b`, none for a category that is no extension's,
+  and every answer equals the walk's.
+
+**3. The short check's three paths** (the fx review's m2). Every one of the 35 rows now checks
+the source written — both methods' chunks in the class's file, read from the file text the check
+had already —, and each of the six short tests takes its rows at once through the other two
+(`assertANewVersionFollowsNone:in:package:files:`): one class whose class side defines all of
+them, as `testTheMetaclassOfAClassWithOverridesIsReadAndChangedAsItsOwn`'s seven, read back
+(`code.source`), the journal's record — `PackageManager stateTextOf:` of the class (its
+superclass, instance and class variables, nothing of an override's lie) and of its method —, and
+a new version with an instance variable more, the old version's methods, every override among
+them, recompiled into it and its file rewritten. A row that misleads one of those paths fails its
+test, which names its rows. The first form, a new version and the two prior states for every
+row, made the six short tests about 2.2 s longer (6.9 to 9.1 s, main's corpus and the slice's
+alternately on the same binary, the shared Mac under load, no lock); the form kept costs about
+1.5 s (6.5 to 8.1 s), the twelve tests 13.4 to 14.7 s under the reference executor and 12.6 to
+14.0 s under the parallel one (the fastest of alternate runs; WS-K44b's 11.9 s were measured on a
+quieter machine, main's corpus taking 13.4 s here).
+
+**Checks** (the Mac, targeted; no timed runs — the table's readings above are the runner's own
+times of ordinary runs on the shared machine, not under the measuring lock): `System`,
+`Kernel-Tests`, `Web-Tools`, `Web-Server` and `Mcp-Server` under the reference and the parallel
+executor (1 441 tests: 1 424 passed, 17 skipped, 0 failed, each); `manytalk`'s `--test mcp` (18
+passed); `manytalk lint corpus`; `tools/docs_check.py`. Nothing under `web/` changed.
+
+### After the review (2026-11-27 15:48)
+
+The independent review (its list of 15:35): mergeable after should-fix 1; it could run nothing,
+the measuring lock being held, so the fix round ran the targeted suites.
+
+- **1 (should-fix): the counting tests counted the session, not the manager.** `rowsOfPackage:`
+  could have stopped keeping the rows it read and both tests passed. `PackageManager` now counts
+  the retired rows it reads (`retiredRowsRead`, a request), and the tests assert it: three for the
+  manager's three retirements and none for the listings and the census after them; none for the
+  counting listing; eleven at the listing after a removal behind the manager's back (the walk
+  entered the package's eleven retired classes) and none at the listing after it.
+- **2 (should-fix): `index:afterAdvancing:from:` marked the retired index exact while retiring
+  nothing.** A later path that unbinds a class through it would have left the class neither live
+  nor retired. The two-argument form now leaves the retired index stale, to be built again by the
+  next listing, and every change of the manager says what it retired
+  (`index:retiring:afterAdvancing:from:`, nil for a method saved or removed and a header changed
+  in place).
+- **3: the cost was overclaimed.** A listing walks the whole global table — every bound name,
+  about 630 in the kernel image, none of them a retired version —, reads the package's live
+  classes and copies its retired rows: its cost does not grow with the retired versions linked,
+  but it is not what the package's live classes alone cost. ADR-021's amendment, the CHANGELOG and
+  the class comments say so.
+- **4: the check by process is a check by process.** `notify:` takes a package's record from any
+  code that runs in the manager's turn, and a class-side `initialize`, which `complete:` runs for
+  a definition, is the application's code there: it can still notify a forged `#packageDefined`,
+  whose name the registry then keeps. So what holds is narrower than the notes above said: every
+  name the registry keeps came from a record notified in the manager's turn — the manager's own,
+  or one a class-side `initialize` notified while the manager defined its class —, and a test's or
+  an evaluation's forged record adds none. Within D143's reading (the guards are against mistakes,
+  not against code that sets out to forge) that is left as it is; refusing records while a
+  class-side `initialize` runs would take a binding the manager sets around it, and nothing in the
+  image forges one there.
+- **5: the short check's remaining gaps.** Since the review the one class a test is also listed
+  (`code.classes`), its class-side protocol browsed (`code.protocols`) and its subclass link read.
+  What stays untested in the short rows, each covered by the six full rows only: a removal made
+  again as a replay makes it (`expecting:during:`), a class-side save, a class-side protocol per
+  row, the listing and the subclass link per row; and the source written is checked by its chunk
+  headers, not its bodies (as the full rows check it). A class-side save and a replay removal on
+  the one class a test cost about 1.4 s more for the twelve and were left out.
+- **6, 7: the reviewer's identity check, made a test.**
+  `ToolSessionTest >> testTheRetiredIndexAnswersWhatAWalkOfTheLinkedClassesFinds`: after nine
+  steps, the manager's and behind its back — a definition, two new versions, the first version
+  bound again by hand, a removal through the manager, a definition again, `Smalltalk removeKey:`,
+  the package removed and defined again, a value class declared without a package (`ValueClass
+  named:`), bound by hand and declared again —, `packageCensus` agrees with a walk of the linked
+  classes for every package, nil among them (the census's unpackaged path), and `classesOfPackage:`
+  for the test's package and nil gives the same objects, the live classes' versions and every
+  retired row's fields; about 1.5 s. The reviewer's script itself (`classesOfPackage:` of every
+  package at every step) ran on the slice's image with no difference at any of its twelve checks.
+- **The short tests' time.** In one process, alternately on main's corpus and the slice's, each
+  short test takes about 0.35 s more (1.09, 0.98, 1.27, 1.12, 0.68 s against 1.44, 1.34, 1.62,
+  1.44, 0.92 s for tests 2 to 6): the twelve tests about 12.5 s on main and 15.2 s with the slice
+  on the shared Mac. The cost is the one class a test, defined with its rows, read, versioned and
+  removed (some 14 compiles under a project's sources writer); without its new version the review's
+  m2 would stand.
+
+Checks after the fixes (the Mac, targeted, each package a command behind the lock, 15:51), under
+the reference and the parallel executor alike: `System` 28 passed; `Kernel-Tests` 1 047 (1 030
+passed, 17 skipped); `Web-Tools` 168 passed; `Web-Server` 103 passed; `Mcp-Server` 124 passed —
+0 failed anywhere —; `manytalk lint corpus`; `tools/docs_check.py`.
+
+### After the release gate (2026-11-28 07:09; slice WS-K50)
+
+0.7.0's release gate (main 5cdf4452) failed its step 1c on Windows and on the Mac:
+`Example20Level0SuffixRecovery>>testTheSuffixIsRecoveredAfterThePublishedBalance`, "schedule
+#depositAfterPublishedBalance incomplete: #(#level0Recovered)", under `--level0=broad` in every
+leg; the bisect put it at the merge of this slice. The cause is no change of this slice's product
+code, and Level 0's rules are unchanged:
+
+- *Not the code.* Onto the corpus before the merge, the slice's `System` changes alone (the
+  retired index, the notifier's refusal, the category's lookup) pass; its two counting fixtures
+  alone, `CodeRegistryCountingFixture` and `ToolSessionCountingFixture`, with no test using them,
+  fail — and so do three empty classes in `Kernel-Tests`, or the unchanged corpus of 5cdf4452
+  unpacked at one path rather than another, while two empty classes pass. A layout of the image,
+  not a behaviour.
+- *The mechanism* (`level0-stats`'s table of one failing run): `interestOn:` has no record, so it
+  ran inline; `feeFor:` was the one candidate, its segment read the deposits after the deposit and
+  no recovery could follow. A method finds its predictor record in one of the predictor's 512 sets
+  of two ways, chosen by its class index and its selector's identity hash — which methods share a
+  set follows the image's layout: a class more before this one moves the example's class index —,
+  and it is no candidate on a worker whose set holds two other methods' histories
+  (ADR-022 H.2, `Interpreter::level0_classify`: "a method the predictor cannot follow is not
+  tried"; a history is never evicted, so a suppression is never forgotten by a collision). The
+  example's harness, `forgetLedgerPredictions`, installed the two computations again from their
+  sources right before the program, so the in-image compiler ran under broader Level 0 there and
+  left some 160 records with a history: at some layouts one of them, with another, filled
+  `interestOn:`'s set.
+- *The fix*, the example's harness alone: `forgetLedgerPredictions` resets the predictor on every
+  worker once the actors are idle (`RuntimeDiagnostics resetLevelZeroPredictor`, as `Level0Case >>
+  forgetPredictions` does) instead of recompiling, so the program starts with no record but its
+  own (18 in the same run, both computations among them). The example's program, its orders and
+  its assertions are as they were.
+- *The proof*, each over seeds 1..30 under `--level0=broad`: the six layouts found failing —
+  5cdf4452 unpacked, and the parent of the merge with three empty classes, with the two fixtures,
+  with the fixtures and their tests, with every test file of the slice — fail as the example was
+  and pass with the fix; with the old harness and a reset after it they pass too (the predictor's
+  state decides, not the layout). Nine further layouts (zero to eight empty classes) pass both
+  ways.
+- *What `scripts/check.sh` now guards*: its two `--level0=broad` steps run
+  `Example20Level0SuffixRecovery` beside `Conformance-LevelZero`, under both executors (some 0.05
+  s), at one seed and at the check's own image — so a change that breaks the example under the
+  flag at that layout fails the check, where until now only the release gate's stage-8 step ran it
+  under the flag; other layouts and the gate's seeds stay the gate's. Since the harness's reset
+  the example's two computations meet only the records made after it (some 18), so a layout that
+  leaves one of them inline is much rarer than before, not impossible (the known limit the
+  CHANGELOG states).
+- *What the slice keeps.* Nothing of WS-K46 or of its review changes.
+
+Checks (the Mac, each step behind the lock, 07:09): the example over seeds 1..30 under
+`--level0=broad` (both executors, one worker, `MANYTALK_GC_STRESS=1000`), `--level0` and without
+the flag (both executors), every run 0 failed; `Conformance-LevelZero` under `--level0=broad`
+under both executors (82 passed), and with the example as `scripts/check.sh` now runs it (84);
+`System`, `Kernel-Tests`, `Web-Tools` and `Mcp-Server` under both executors (28, 1 047 with 17
+skipped, 179, 129; 0 failed); `mt-boot`'s `--test temporaries`; `manytalk lint corpus`;
+`tools/docs_check.py`.
+
+## Implementation notes of slice WS-W2 (2026-11-27)
+
+0.7.0's Windows half, a first visit to the administrator's Windows machine, which the
+administrator made "available, but not quiet without further notice" (2026-11-27 11:56): builds
+and tests only, every time read there data and none a measurement. Begun 14:24 on main 95ff2b6a;
+every leg over ssh in a work directory of the slice's own, the repository sent as a git bundle by
+scp, each server and probe stopped by its exact pid, nothing left running; a project outside the
+user's profile in a folder of the machine's second drive, used from the machine itself. Four
+items: the release gate untimed (below, as data), the journal's ACL outside the profile (WS-MC4's
+n2), the NTFS tick (WS-MC4's m2) and WS-RJ3's Windows run.
+
+**The release gate on main 95ff2b6a** (`scripts/release-gate.sh --seeds 1000` without
+`--with-benches`, as WS-FCH ran it; a fresh clone in the slice's work directory from a full
+bundle sent by scp; started detached through WMI 14:26:29 under a limit of six hours, ended
+17:29:12, 3 h 03 min, exit 1; 63 workers and 47 test threads, rustc 1.99.1 (58cf8f9c3
+2026-10-13); the machine "not quiet" — other slices' tests and this slice's own at low load beside
+it —, so its times are data, not measurements):
+
+- *Passed*: step 0 (five builds, 46 s each side by side; the image); the version (8); the statement
+  in its six legs and the matrix (3); the baseline present (5, `baseline_check` without
+  `--with-benches`); the fixpoint (2: 9 107 methods, 10 255 blocks, 0 differences); the quickstart
+  on a fresh clone (6, 310 s; the test lines 125.9 and 131.8 s of 300 for 2 111 tests, nothing
+  downloaded); the browser checks (4, 16 of 16 legs, 187 s); the stage-6, stage-7 and stage-8 gates'
+  runs and judges side by side (1, 1b, 1c: 8 448, 8 706 and 9 380 s; the soak's 1 053 tests over
+  seeds 1..1000 at 63 workers, 923, 971 and 1 006 passed, none failed; the fault-injection soaks;
+  the differential checks, 400 workload runs none disagreeing with the oracle; the trace check over
+  381 690 events; every stage's rows passing, 300 at stage 8); all 47 of step 1d's parts at 1, 4, 8,
+  63 and 127 copy threads — the heap's tests (276 passed), the suite under both executors at each
+  count (2 111 tests, 1 981 passed, 130 skipped), GC stress copying and compacting, every aligned
+  comparison with the oracle (1 176 collections, every count equal to it), every determinism leg
+  including the fixed heap at 20M and both Level 0 forms, the verifying binary's four runs and the
+  oversubscription soak (1 053 tests over seeds 1..100, 1 775 s) —; and the archive (9, 11 s, its
+  smoke test): `manytalk-0.6.0-windows-x86_64.zip` of 95ff2b6a (main's version is still 0.6.0), 13
+  842 466 bytes, SHA-256 `a84371e388a164fc2187c6abcc9f8d8b773e71a5f734327984e66b32382b344c` (local,
+  not published). 0.6.0's Windows failures are all gone: the quickstart's limits, the aligned
+  comparisons, the fixed heap, the notifier test's budget and the plugin check's scratch.
+- *Failed*: step 7 (`scripts/check.sh`, 973 s) alone. Its four lanes passed — every test binary
+  side by side (738 s), every clippy and rustdoc, the Python checks, `lint corpus`, the plugin check
+  and `Conformance-LevelZero`'s two legs —, and of the binaries that time themselves, each run alone
+  afterwards, one test failed: `mt-sched`'s
+  `scheduler::tests::timer_thread::the_timer_thread_ends_and_is_joined_with_its_scheduler`
+  (Windows alone), at the 60 000 ms case, "the drop ended the thread, joined it and closed its
+  timer" (scheduler.rs:6095), so the quiet tail did not run. *Cause, read from the code* (not
+  reproduced: the machine became the administrator's quiet one at the gate's end, D158): the test
+  drops the scheduler once the timer thread has begun one wait, and asserts at once that the
+  timer is gone; but the first deadline's registration signals the timer, so a thread whose first
+  wait began before the signal arrived returns from it at once and goes round again, upgrading its
+  weak reference to the scheduler. A drop then is not the last: the scheduler is dropped on the
+  timer thread a moment later, which by design does not join itself, and the thread still holds the
+  timer until it returns. A race in the test, not in the drop; its fix — the assertion waiting a
+  bounded time for the timer to go — is `mt-sched`'s, not this slice's. WS-FCH's gate on
+  e4f05b34 never reached that phase (its lanes P and I had failed).
+
+**The journal's ACL outside the profile** (J.8; WS-MC4's n2). Read 14:31 with the debug binary
+of 95ff2b6a: `manytalk mcp --project` over a copy of `examples/shapes`, an `initialize` and the
+end of its input, then every directory's and file's ACL (`Get-Acl`, the SIDs and the SDDL):
+
+| Where | main 95ff2b6a | the slice (f9ce03e5) |
+|---|---|---|
+| a project in the second drive's folder | `build/journal/` and everything in it inherited the drive root's ACL: the Administrators and `SYSTEM` full control, **every authenticated user modify, every member of `Users` read and execute**; the user's own SID in no entry | `build/journal/` protected (`D:PAI`): the user, `SYSTEM` and the Administrators, full control each, inherited by files and directories; the journal, `units/`, `store/`, `previous/` and their files inherit the three alone |
+| a project under the profile | inherited from the profile: the user, `SYSTEM`, the Administrators | the same three, explicit and protected |
+| the outside project the earlier start had made, opened by the fixed binary | — | the same: the journal rotated to `previous/1/`, an earlier start's stored file and unit manifest carry the three alone (the system carries a parent's new ACL down) |
+
+The journal of a project elsewhere was not its user's alone, as WS-K35 and WS-RJ1 meant: the
+sources of evaluations and their print strings were every local user's to read. Built (as the
+review below left it):
+
+- **`mt_platform::make_owner_only_dir`** (new module `owner_only.rs`): mode 0700 on POSIX, which
+  fails for a directory another user owns; on Windows, at every start, a check and a repair: the
+  directory a real one, no link or junction, before and again at the end; the user's SID from
+  `whoami /user /fo csv /nh`; the directory's DACL read through `icacls /save` (SDDL, whatever the
+  system's language — the machine's names are German) and, unless it is exactly the three
+  entries a directory under the profile inherits (WS-MC4's reading of the token files' directory,
+  the table's second row) — `(A;OICI;FA;;;<user>)`, `SY`'s and `BA`'s, protected —, the
+  inherited entries dropped and the three granted (`/inheritance:r /grant:r`), every other SID's
+  entry removed (`/remove`) and a deny entry of the three (`/remove:d`), each step only narrowing
+  what others may do, then read again; the user made the owner of the directory and of all it holds
+  (`/setowner /T`); every entry inside read (`/save /T`) and, where one holds an entry of its own
+  or another SID's, everything inside reset to inherit alone (`/reset /T`) and read again. The
+  programs run from `%SystemRoot%\System32` with `CREATE_NO_WINDOW` (a console program started by
+  a process without a console would open a window) under a limit of 120 s, every path verbatim
+  (`\\?\`, past 260 characters), links as links (`/L`); their messages are decoded from code
+  page 850, the console code page of a German system. `Dacl` (SDDL's DACL: the directory's own
+  form, the inherited form, the foreign SIDs), `owner_of_sddl`, `saved_entries` and
+  `decode_console` are pure and tested on every system; `dacl_of` and `security_of` (`Get-Acl`,
+  the owner too, which `/save` leaves out) read them back for the tests.
+- **`Journal::open`** checks and repairs `build/journal/` so at every start on Windows, before it
+  makes `units/`, `store/` and `previous/` inside it, which inherit it; a failure leaves the
+  session without a journal (`open_for`, standard error), and a file system without ACLs keeps
+  one with a note on standard error and in the start's record.
+
+Departures and decisions, each with its reason:
+
+1. *The brief's "the way WS-K35's arm sets ACLs inside the profile"*: no code sets an ACL there —
+   the profile's inheritance does, as WS-MC4 read it. The slice gives the journal's directory that
+   same ACL explicitly, so a project inside the profile and one elsewhere end alike.
+2. *Processes, not a foreign function* (ADR-007's rule, as `descriptor_limit` runs `ulimit -n`):
+   `SetNamedSecurityInfoW`, `GetVolumeInformationW` and the token's calls would be new foreign
+   functions, the administrator's to approve; `icacls`, `whoami` and PowerShell are the system's
+   own programs. ADR-007's note.
+3. *At every start, the owners of everything inside set again*: the owner is no part of what
+   `icacls /save` writes, and nothing else the system ships reads it without PowerShell, whose
+   start alone costs more than setting it (readings below); a directory another account planted
+   keeps its owner's right to change its ACL unless the owner changes, and so does everything it
+   holds. The DACL of the directory itself is set only when it is not exact, since setting it
+   walks the tree.
+4. *Inside the profile too*, so that the rule does not depend on where the profile lies.
+5. *A failure leaves the session without a journal*, said on standard error (`open_for`), as a
+   POSIX `chmod` that fails does — except on a file system without ACLs (FAT, FAT32, exFAT, named
+   by `System.IO.DriveInfo` through PowerShell only when setting the ACL failed or did not take),
+   which keeps the journal as 0.6.0 did, every user's to read, and says so.
+
+The owner of what the ssh session made was the Administrators group (an administrator's ssh
+logon runs elevated, and such a token's default owner is the group), inside the profile and out;
+the files a start makes after its check are so owned until the next start makes them the user's.
+
+Tests: `owner_only`'s unit tests (the SID read from `whoami`'s line, `icacls`' arguments, the DACL
+forms read on the machine — the drive root's, the directory's own, the inherited, with another
+SID's entry, a deny, an entry of its own, rights short of full control, a null DACL, `LA` —, the
+owner in SDDL, `/save`'s pairs, code page 850, mode 0700 on POSIX) and three on Windows:
+`on_windows_a_directory_outside_the_profile_is_made_its_users_alone` (a scratch directory whose
+parent lets `Users` read and `Everyone` modify, an entry of `Everyone`'s of its own, a directory and
+a file inside made before, the file with an entry of `Users`' of its own: afterwards the directory
+owned by the user, protected, exactly the three entries, everything inside owned by the user,
+`SYSTEM` or the Administrators and inheriting the three alone, the same when made again; a
+missing directory an error naming it),
+`on_windows_a_junction_is_refused_and_a_long_path_is_made_its_users_alone` (a junction made by
+`mklink /J` refused, its target's DACL unchanged; a path of 340 characters made so) and
+`on_windows_a_directory_another_account_planted_is_taken_over` (a directory and one inside owned
+by `LOCAL SERVICE`, letting `Everyone` do everything: afterwards the user's, exact; it needs a
+token that may give a file another owner, `#[ignore]`d since the re-check, and ran with the ssh
+logon's administrator token); `journal.rs`' `on_windows_the_journal_outside_the_profile_is_its_users_alone` (the same
+parent; an earlier session's stored file with its own entry: after `Journal::open` and a snapshot
+the directory exact and the user's, the journal, `units/` and its manifest, `store/` and the
+earlier file, `previous/` inheriting the three alone; the next start making the user the owner of
+what the last one made) and `on_windows_a_junction_where_the_journal_lives_is_refused` (its target
+untouched and empty).
+
+**WS-RJ3 on Windows** (its "For WS-MC4's Windows visit"). WS-MC4's visit ran its legs and its
+probe there (above); WS-RJ3's review then changed the flood legs (M1: the test lets go of what the
+server closed; m3) after that run, so the legs ran again here, on 95ff2b6a's debug build in a
+clone beside the gate's, while the gate ran: `cargo test -p mt-net` 24, 12 and 8 passed;
+`tests/serve.rs`' `silent_connections_to_the_served_port_leave_its_clients_served` and
+`an_accept_that_finds_no_descriptor_keeps_the_server_serving` passed (23.0 s);
+`tests/supervisor.rs`' `silent_connections_to_the_held_port_leave_its_clients_served`,
+`silent_connections_to_the_private_port_neither_slow_nor_restart_the_server` and
+`many_connections_at_once_are_all_served` passed (21.5 s). The probe (WS-MC4's Windows copy of
+`flood_any.py`, 200 silent connections a second for 20 s, no limit, the same debug build): the held
+port of `serve --project --mcp`, 1 318 silent connections opened, none refused, 7 of 7 genuine
+requests answered, at most 1.15 s, the parent's handles flat at 157 and the child's at 88; an
+unsupervised `serve --mcp --image`, 1 320, 7 of 7, at most 0.91 s, flat at 146 — as WS-MC4 read
+them (1.04 and 0.85 s), on a machine the gate kept busy.
+
+### After the review (2026-11-27 15:44)
+
+The review of f9ce03e5 and f9f060b2: merge after should-fix 1.
+
+- **Should-fix 1, the owner and the exact DACL.** `/inheritance:r /grant:r` kept other SIDs'
+  explicit entries and never set the owner: on the drive root's ACL any user may rename `build/`
+  and plant a `build\journal` of their own with `Everyone` full control, which the first version
+  restricted and left them owning, their right to change its ACL intact. Now the DACL is set
+  exactly and read back, the user owns the directory and all it holds, everything inside inherits
+  alone, a link or a junction is refused before and after, and any failure refuses the journal
+  (above). Not closed, and stated in `make_owner_only_dir`'s documentation: a process that opened
+  the directory before the change keeps what it opened, and whoever may rename `build/` may put
+  another directory in its place after a start's check — the journal's access is guaranteed, not
+  the project folder's, which the CHANGELOG, `SECURITY.md` and the guide now say.
+- **Should-fix 2, the tests**: they assert the owner, the protection and the three entries alone,
+  and a junction (`mklink /J`, no elevation needed) and a planted directory of another owner are
+  tested (above). Planting needs a token that may give a file another owner: the ssh session's,
+  an administrator's elevated logon, could; elsewhere the test skips, saying so.
+- **FAT and exFAT** keep the journal, every user's to read, with a note on standard error and in
+  the start's record (`notes`); `image_info` does not show the record's notes, so it says nothing
+  (a corpus change for a case nobody could test here). *Untested*: the machine has no FAT or exFAT
+  volume with a letter (its one FAT32 partition has none), and making one needs elevation and a
+  changed setting.
+- **The messages** carry both outputs of the program, decoded from code page 850 (`icacls` wrote
+  `Ungültiger Parameter` with 0x81 for `ü` to a pipe there); another OEM code page shows other
+  letters.
+- **Robustness**: every program under a limit of 120 s; the cost of a start's check, read on the
+  administrator's Windows machine while the gate ran (data, not a measurement): over a journal of
+  5 200 entries (5 000 stored files) `whoami` 12 ms, reading the directory's DACL 9 ms, the owners
+  set 326 to 353 ms, every entry read 151 ms — about half a second —, and the first time the
+  directory's DACL set 398 ms more; over 700 entries about 100 ms. The owners are set at every
+  start (departure 3).
+- **Long paths**: every path in its verbatim form, a path of 340 characters tested.
+- **`mcp.rs`'s doc comment** of `create_private_file` no longer ties the token files to the
+  journal.
+- **f9f060b2's `as_chunks`** had run on Windows already (14:40, `mt-platform` 55, the journal's
+  19, clippy there), after the first hand-back's text was written.
+
+The fixes on Windows ran while the gate was in its phase B — the stage runs and step 1d's lanes,
+the machine at 80 % —, at low load beside it (`cargo -j 2`, one test thread, about two of its
+128 logical processors), judged unable to fail a limit of the gate's: its steps' limits are wall
+times of hours and the soaks' budgets per test, against which two processors are within the
+gate's own lanes' swing; the integration tests with `MANYTALK_GC_THREADS=2` as well. At the fix
+(3822679e's code, debug, 15:46 to 16:05): `mt-platform` 61 passed, the three Windows tests among
+them, the planted one run; `manytalk`'s unit tests 140 (the journal's 20), `tests/journal.rs` 12,
+`tests/mcp.rs` 13, `tests/project.rs` 6, all passed; clippy there clean. On the Mac: `mt-platform`
+44, `manytalk`'s unit tests 138, `tests/journal.rs` 12, `tests/mcp.rs` 18, `tests/project.rs` 6;
+clippy and rustdoc for macOS and `x86_64-pc-windows-msvc`; `tools/docs_check.py`.
+
+### After the re-check (2026-11-27 16:18)
+
+The re-check of 3822679e and bc0dd83f: merge, should-fix 1 and 2 fixed; one more commit, this one:
+
+1. *The owner step* ran `/setowner /T` with `/C`, and the owners were never read back: read on the
+   machine, `icacls /setowner /T /C` answers 0 when an entry failed (`/T` without `/C` answered 3,
+   stopping at it). `/C` is gone from `/setowner` and `/reset`: a failure refuses the journal,
+   after one retry once everything inside was reset to inherit alone (an entry inside that denies
+   the user `WRITE_OWNER` is so repaired, one that still refuses it refuses the journal). And
+   since `icacls /T` walks into a junction even with `/L` (read the same way: a dangling junction
+   inside failed `/setowner /T /L` at `dangling\*`), nothing inside may be a link or a junction —
+   std's walk of the directory, before any recursive step; the system's own propagation of the
+   directory's new ACL did not follow one (the test below).
+2. *SDDL's short names*: `icacls` takes them after `*` (`*BU` granted and removed there), so
+   `/remove` names a SID as `/save` wrote it and `full_sid` is gone; a SID no account maps to any
+   more, which `/remove` refuses with 1332, is taken away by `/restore` of the three entries'
+   SDDL, which sets the DACL whole and at once (read there: the orphan gone, the change carried
+   down to the files inside).
+3. *The elevated test* is `#[ignore]` with its reason, and fails when run without an elevated
+   token: `cargo test -p mt-platform -- --include-ignored` on Windows runs it; slice WS-W2 ran it
+   with the ssh logon's administrator token.
+4. *The owners at every start* stay: running the recursive change only when the directory itself
+   needed repair would leave the case of departure 3 — a planted directory with exactly the three
+   entries and its planter as owner — owned by its planter inside.
+5. *The code page* stays 850, a known limit of the messages alone: under another console code page
+   their accented letters come out wrong; what is decided reads SDDL and exit statuses only.
+
+6. *Found while running the tests from an ssh session* (whose shell is PowerShell 7): Windows
+   PowerShell started from PowerShell 7 inherits its `PSModulePath` and cannot load its own
+   modules — `Get-Acl` failed so, where the job started through WMI had passed. Every program now
+   starts without `PSModulePath` (Windows PowerShell takes its default); `DriveInfo`, the shipped
+   path's one use of PowerShell, is a .NET type and needs no module, but runs so too.
+
+New tests on Windows: `on_windows_an_entry_of_a_sid_no_account_maps_to_is_taken_away` (an entry of
+`S-1-5-21-1-2-3-1234` added through `Set-Acl`) and
+`on_windows_a_junction_inside_is_refused_and_its_target_left_alone` (a junction made by `mklink /J`
+inside: refused before any recursive step, the target file's owner and ACL as before). On Windows,
+at the gate's low load as before (16:15 to 16:40): `mt-platform` 63 passed with
+`--include-ignored`, the planted one among them, and 62 with one ignored without it, both from the
+WMI job and from an ssh session; `manytalk`'s unit tests 140 (the journal's 20), `tests/journal.rs`
+12, `tests/mcp.rs` 13, `tests/project.rs` 6; clippy there clean. On the Mac: `mt-platform` 44, the
+journal's 19; clippy for macOS and `x86_64-pc-windows-msvc`.
+
+### The NTFS tick (item 3; WS-MC4's m2; 2026-11-27 21:25)
+
+On branch `ws-w2b` from batch O's `ws-bo` (668402d0: main e6e625be and WS-MV10), so that it writes
+on WS-MV10's `sources.rs` and `journal.rs`. WS-MC4's settled rule trusted a stamp once its file
+had been left alone `sources::SETTLED_AFTER` (2 s) *by now*: a same-size rewrite within one NTFS
+tick of the image's own write — the base's stamp then the rewrite's on Windows, which gives a stamp
+no identity — was missed for good once two seconds had passed without a poll or a compare.
+
+- **Built**: every base (`sources::Base`) and every file the journal expects (`journal::Expected`)
+  records `checked`, the moment before the metadata its stamp came from was read — at the grant's
+  listing, a `now()` read, the checked write's stamp read through the temporary's handle right
+  after the rename, the poll's renewal, a rebase; the snapshot's and the compare's listing, the
+  journal's rebase and a write's end —, and `sources::settled_at(modified, checked)` replaces
+  `settled(modified)`: an equal stamp stands for the bytes only when it was read two seconds or
+  more after the file's last write, so that any later write, even of the same size, has a later
+  time (FAT's two-second times included). A stamp read sooner is no proof: the file is read and
+  hashed at every look, and a look that finds the same bytes renews the stamp and its time, after
+  which it stands. Git's "racily clean" rule, the index's time the base's own read.
+- **The cost** is WS-MC4's: a file the image wrote, or that changed, is read at each look within
+  its first two seconds, and once more at the first look after them.
+- **What stays**: a file rewritten with its time set back on purpose, the same size, after a base
+  read late enough is not seen on Windows until its next change (WS-MV5's n2); a clock set back
+  meanwhile can make a stamp look settled too soon, and so, as before, does a file system whose
+  clock runs two seconds or more behind the process's (a network share), whose files' times then
+  look older than they are.
+- **After the review** (no blocker, three nits, fixed): a write's end counts its stamp as read at
+  the write's start, since its bytes are not read again then (`PendingWrite::started`; a write
+  reported two seconds late had its stamp trusted at once); `Sources::now` reads the stamp again
+  after the bytes, and one that moved meanwhile renews nothing as settled; and the network share's
+  clock above. Test: `a_write_that_ends_late_leaves_a_rewrite_within_its_tick_to_the_compare`
+  (it fails with the end's time). Checks on the Mac (22:08): clippy for both targets, rustdoc;
+  `manytalk`'s unit tests 148, `tests/journal.rs` 12. On the administrator's Windows machine
+  (22:33, between WS-SC1's holds, a debug build at `-j 8`): the sources' and the journal's unit
+  tests five times in a row, 33 of 33 each time, the three tick tests and the ACL's among them.
+- **Tests** (both on every system, Windows' stamp made by setting the file's time back ten
+  seconds and the base's read a millisecond after it): `sources.rs`'
+  `a_same_size_rewrite_within_a_tick_of_the_bases_write_is_noticed_later_too` (the rewrite seen ten
+  seconds on, a rebase reading it late enough after which the stamp stands without a read) and
+  `journal.rs`' `a_same_size_rewrite_within_a_tick_of_the_snapshot_is_noticed_later_too` (the
+  compare names it changed; the file put back, the compare renews the stamp, which then stands);
+  both fail with the rule measured against now (`settled_at` patched to read the clock, run on
+  the Mac and put back). `a_same_size_rewrite_at_once_is_noticed` reads `settled_at`'s edges.
+- **Checks** on the Mac (21:52 to 21:58): clippy for macOS and `x86_64-pc-windows-msvc`, rustdoc
+  for both; `manytalk`'s unit tests 147, `tests/journal.rs` 12, `tests/mcp.rs` 19,
+  `tests/project.rs` 6 and `tests/serve.rs` 44, all passed; `tools/docs_check.py`. The Windows
+  leg — the sources' and the journal's unit tests, five times — waits for a gap between WS-SC1's
+  holds.
+
+## Implementation notes of slice WS-MV10 (2026-11-27)
+
+K.7's take-over under K6 (b) (the administrator's decision D140, as recommended): a read-only
+process takes writing over when the writer ends, after offering what the writer wrote through
+K.8's approval, and opens the project's journal as it does so. Begun 2026-11-27 11:50 on main
+95ff2b6a; the design 12:05, these notes 12:20. C.3 and K.7 are amended above as built, and WS-MV5's
+departure 9 is marked.
+
+**What was built.**
+
+- **Noticing the end** (`crates/manytalk/src/takeover.rs`, new). The writer's end is its lock
+  coming free: the operating system releases it with the process, killed or not, so a writer that
+  stops and one that crashes look the same. The process that holds the floor tries the lock every
+  two seconds, K.8's poll period (`FloorWatch::poll`, `POLL`), in the loop it runs anyway: the
+  supervisor's parent under `manytalk mcp` and `serve --project --mcp` (its 100 ms loop; it holds
+  the marker across restarts, WS-RJ2) and a browser-only `serve --project` in its serving loop.
+  The try is `ProjectLock::take_or_mark`, WS-MV5's, unchanged: `flock` on POSIX, `LockFileEx` on
+  `mcp.held` on Windows (WS-K35's arm). No new loop, no file watcher.
+- **The take-over, all or nothing.** When the try succeeds the process holds the lock; then, in
+  order: it says what it is in `mcp.writer` (the words a writer's start writes), removes the
+  temporaries an interrupted write left and the images of read-only processes that are gone
+  (`FloorWatch::took`), and its body — under a supervisor told by a control line, `{"floor":
+  {"writes": true}}`, read as fail-safe as the start line (`supervisor::read_only_word`), the start
+  line of every later child saying `"writes": true` — opens the project's change journal
+  (`journal::open_taking_over`) and grants it to every worker's host, and only then opens the
+  host's floor (`takeover::apply`, `Sources::take_over`). The poll's answer says `takingOver` while
+  the image has not read the journal's start record (`journalRecovery`, which clears it), and the
+  floor keeps naming the writer before meanwhile, so that the host and the image's sources writer
+  both refuse every write (as fixed after the review; at first only the image refused); the
+  MCP endpoint, which looks at the host's floor before every call and every two seconds in its
+  slices (`checkFloor`, `checkFloorIfDue`), starts the journal (`startJournal`: the recorder, the
+  start unit closed over the files as they are, the writers of the session before restored), has
+  the writer read its floor again (`refloor`), and from then on the code-changing tools and the
+  tabs write. A browser-only server keeps no journal, as at its start: its floor opens at once.
+- **The race.** Of two read-only processes trying at once the system's lock lets exactly one win;
+  the other's try fails, and the words it names the writer by — read from `mcp.lock` and
+  `mcp.writer`, as at a start — changed: its floor names the new writer (`FloorChange::Writer`,
+  `Sources::set_writer`; under a supervisor the control line `{"floor": {"writes": false,
+  "readOnly": …}}` and the start line), and its endpoint's next reply says so once. A start after
+  the take-over reads only, naming the new writer, as any second start does.
+- **What the writer wrote.** The take-over writes no file. What the writer changed since this
+  process read it differs from its base and has been listed all along (`diverged`, K.8); every
+  write of such a file is refused by the compare before effect, as before, until the file is taken
+  in — `adopt_changes`, after the user's approval, or **Load from disk…** — or the process
+  restarts from the files. The take-over's notice names those files, `adopt_changes` and the
+  restart.
+- **What everyone is told.** The first reply after the take-over carries `floor` — `writes`, the
+  writer `before`, whether the journal is `recording`, the `writer` name the endpoint's changes are
+  written as (D146; null for a writer per Claude Code session, D144) and the `diverged` paths —
+  and its sentence ("This process writes the project now: … ended …"), once, as the recovery's
+  report is carried once (`reportFloorInto:text:`). `image_info` reads the floor live: `readOnly`
+  null, `tookOverFrom` the writer before, `writeGrantHolder` this endpoint and the tabs. Each
+  connected tab's session reads the writer's floor after its pump's poll and pushes `session.floor {
+  readOnly, before }` when it changed (`ToolSession >> pushFloorIfChanged`); the page's banner then
+  says that this server writes, naming the writer before, for a minute, and the bar of Load from
+  disk… is read again.
+
+**Readings of K.7 and departures, each with its reason.**
+
+1. *The process that holds the floor notices, not the image's poll.* K.7 asks for the end "within a
+   poll period of the existing poll": the try runs at that period in the loops that exist — the
+   supervisor's parent holds the marker, so its child cannot take it (a child's lock would go with
+   a restart, and another process could take writing over meanwhile, WS-RJ2's reason) —, and the
+   image learns of it at its own poll and its endpoint's look before every call.
+2. *A killed writer's journal is set aside, not recovered* (as corrected after the review).
+   WS-RJ1's start continues a session that ended without its `stop` and recovers it: it restores
+   the files the writer wrote after its last closed unit, installs again the methods its
+   evaluations installed up to that unit, offers the entries after it for replay, and rebuilds
+   the image. A take-over has a running image that was never that session's, and the restoration
+   would write files over the writer's changes the process has not taken in — what the brief
+   forbids. So the take-over opens the journal as a start does but with
+   `journal::Start::TakeOver` — and a browser-only server, which keeps no journal, sets the
+   session aside alone (`Journal::set_aside`) —: such a session is kept as the previous one,
+   `build/journal/previous/1` (later starts shift it on), and is not recovered, there or by any
+   later start. That **drops** what WS-RJ1's start would have given back: the methods the killed
+   writer installed by evaluation and never wrote are not installed again, and its entries after
+   the last unit are not offered (what it wrote is in the files, which the take-over offers, K.8).
+   The take-over's MCP notice and the page's banner say so and name the directory, whose
+   `journal.jsonl` is one JSON line an entry, for the user to read. A new session begins, carrying
+   the writers of the session before (WS-MV7's first line); a later restart of the new writer's
+   image continues *its* session as WS-RJ1 says.
+3. *The start unit closes over the files as they are.* WS-RJ1 closes no unit over files the image
+   does not hold (its departure 10); the take-over's start unit is the files as the writer left
+   them, the state a fresh start would build from, while K.8's bases still guard every file the
+   image does not hold. A rewind to that unit rebuilds the image from the writer's files.
+4. *The notice is carried once, by the next reply*, as the recovery's report is: it is a state
+   change of the process, not a change of a target any workspace registered (K.2), and the gate
+   (K.4 item 2) does not hold for it — every write that could go wrong is held by the compare.
+   `image_info` says the role at any time.
+5. *The writer's own words* (D144, D146) are the writer the endpoint's changes are written as —
+   `Claude Code <name>`, or each Claude Code session's own —; the process says what it is in
+   `mcp.writer`, for the others.
+6. *The supervisor's parent holds the lock it took over* in its own state and releases it when it
+   ends (`impl Drop for Parent`), after its child ended, as the front releases the lock it took at
+   the start; a browser-only server puts it in the cell its stop releases.
+7. *The writer's floor is read whenever it is asked* (`SourcesWriter >> readOnly` reads the host
+   each time, a call that lists no file), so that a browser-only server whose tabs are not
+   connected sees the take-over at its next check, not only at a poll.
+8. *`adopt_changes` and Load from disk… are called as they are*: WS-K45 extended that path to a
+   changed `package.st` (merged into this branch at 03123ba3, not yet reviewed), so a take-over
+   offers the writer's package records through it too, as its test shows.
+
+**Tests.** Rust: `sources.rs`'
+`the_floor_opens_at_a_take_over_and_the_compare_still_guards_the_writers_files` (a new writer named,
+the floor opened under `takingOver`, the journal started, a file the writer changed refused
+`conflict` and left, another written); `journal.rs`'
+`a_take_over_ends_a_killed_writers_session_and_restores_no_file` (a session with a closed unit and
+no `stop` kept as `previous/1`, a new session, no file restored); `takeover.rs`' two (the watch's
+period, the marker taken once the writer released it, of two readers one winning and the other
+naming it; the word applied once, the journal before the floor); `supervisor.rs`'
+`a_floor_line_reaches_the_body_read_as_the_start_line_is`. `tests/mcp.rs`:
+`a_reader_takes_writing_over_when_the_writer_is_killed_and_a_third_start_reads` — WS-MV5's
+two-process leg, whose third start would now race the take-over, reworked: the writer saves a method
+and redefines its package, the reader sees both as `diverged`; the writer killed by `SIGKILL`
+(`TerminateProcess` on Windows), the reader's `image_info` answers `readOnly` null and
+`tookOverFrom`, its first reply after the take-over names both files and `adopt_changes`, its save
+over the class's file is refused and the file left, the `package.st` taken in on the user's yes
+through `adopt_changes` (WS-K45), another save written and journaled, the killed writer's session in
+`previous/1`, not recovered; a third start reads only, naming the reader; the reader's own image
+gone with its stop — and `two_readers_race_when_the_writer_stops_and_one_takes_writing_over` (the
+writer's clean stop, exactly one reader writing, the other naming it in `image_info` and in a save's
+refusal, the new journal after the writer's session that ended with its `stop`). `tests/serve.rs`:
+`a_browser_only_reader_takes_writing_over_when_the_writer_is_killed` (a tab of a browser-only `serve
+--project` pushed `session.floor` with no writer and the writer before, its save written,
+`mcp.writer` the server's, a later `manytalk mcp` reading only and naming it). Corpus:
+`SourcesWriterTest >> testTheFloorFollowsTheHostAndWaitsForATakeOversJournal`, `ToolSessionTest >>
+testATabLearnsOfATakeOverAndItsSavesAreWrittenThen`, `McpEndpointTest >>
+testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds` (a save refused `readOnly`, still refused
+under `takingOver`, the note once after the journal records, `image_info`'s new role, the writer's
+file refused `conflict`, the save written once the file is the image's again).
+
+**Checks** (the Mac, 2026-11-27 14:3x, on the branch with WS-K45 merged; targeted, no timed runs,
+every build and test started by a script that waits while `MEASURING` or `QUIET-WANTED` exists —
+before it, from 13:16:28 to 13:17, a compile, the unit tests, two legs and two image builds of this
+slice ran inside WS-SC1's timed hold H3, whose start fell between a check and the build):
+`cargo test -p manytalk` — the unit tests 143, `tests/mcp.rs` 19, `tests/serve.rs` 43,
+`tests/supervisor.rs` 20, `tests/journal.rs` 12, `tests/project.rs` 6, `tests/cli.rs` 4 —;
+`Mcp-Server`, `Web-Tools`, `Web-Server` and `ClassDefinitionReaderTest` under the reference and
+the parallel executor on the release binary over a fresh image (415 passed each); `manytalk lint
+corpus`; clippy (`-D warnings`, all targets) and rustdoc (`-D warnings`) of `manytalk` for macOS
+and `x86_64-pc-windows-msvc`; rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py`,
+`tools/plugin_check.py` (all ten checks), `web/embed.py --check`; the browser legs default and
+`--disk` (the page loads with the new banner's code, no console problem).
+
+**The administrator's Windows machine** (2026-11-27 14:36 to 14:38, the branch at d838243a, whose
+later commits change comments alone; a debug build in a work directory of the slice's own, data,
+no timed run): `cargo test -p manytalk --bins` 143 passed — the lock's two Windows tests and
+`takeover.rs`' race over `LockFileEx` on `mcp.held` among them —; `--test mcp` 14 passed (its
+POSIX-only legs are not built there), the killed-writer leg with the writer ended by
+`TerminateProcess` and the race leg among them; `--test serve` 38 passed, the browser-only reader's
+leg among them. WS-K35's arm needed no change: a read-only process's try opens `mcp.held` and fails
+its lock while the writer lives, and takes it once the writer is gone, the release's lag after a
+kill covered by the next try.
+
+### After the review (2026-11-27 16:4x)
+
+The independent review found the slice mergeable after its should-fixes — it confirmed the order
+of the take-over, the race (one lock a handle, never inherited), the compare and the tests — and
+WS-K45 was merged again at e799741c, after its own review. What changed:
+
+- **1, the writer after a take-over.** The workspaces a Claude Code session opened while the
+  process served the project read-only told no journal recorder their client — there was none —,
+  and `startJournal` did not tell the new one, so the take-over's lines named no `client`: after a
+  restart `restoreWriters:` took their code for each workspace's own, and the same session (D144),
+  or every session under the writer name (D146), was asked before replacing its own code. The
+  recorder is now told every known workspace's client as the journal starts. The race leg checks
+  that a change through a workspace opened before the take-over names its session, and that after
+  a restart the same session's new workspace replaces it unasked while a workspace of no session is
+  asked; without the fix the leg fails at the line's `client`.
+- **2, a browser-only take-over left the killed writer's journal.** A later `manytalk mcp` start
+  then recovered that session and restored, over what the user had taken in and built on, the
+  files the writer wrote in its open unit. The browser-only path now sets that session aside
+  (`Journal::set_aside`), as `journal::Start::TakeOver` does for the MCP path; `tests/serve.rs`'
+  browser-only leg has the writer write a method in its open unit, and a start after the server is
+  gone recovers nothing, the method still in the files. SECURITY.md says both paths set it aside.
+- **3, departure 2 corrected.** WS-RJ1's start would also install again the methods the killed
+  writer installed by evaluation and offer its later entries; the take-over drops both. Departure
+  2 says so, and the MCP notice (`floor`'s `setAside` and its sentence) and the page's banner
+  (`session.floor`'s `setAside`) name `build/journal/previous/1` and how to read it.
+- **4, the supervised `serve --project --mcp` reader** has a leg of its own in `tests/serve.rs`:
+  the parent takes the marker, its child opens the journal before its floor, and over the held
+  port `image_info` answers the new role, a save is written and journaled, the parent holds the
+  lock.
+- **Nits.** The host now refuses every write while a take-over's journal waits for the image: the
+  floor keeps naming the writer before until the image read the journal's start record (so no
+  placeholder words exist in the image any more, which had leaked into refusals and
+  `tookOverFrom`). A writer that describes itself anew — `serve --mcp` names its port once it
+  serves — is no new writer: the holder (`process <pid>`) is compared (`takeover::holder_of`,
+  `SourcesWriter class >> holderOf:`), the words still updated. `Server`'s doc comment is back on
+  `Server`; the writer test's write over the writer's file is refused and the file left;
+  `corpus/Web-Server/PRIMITIVES.md` names `takingOver`, `setAside` and `journalRecovery`'s side
+  effect; `McpEndpoint`'s class comment names the take-over; the slice's new lines are within 100
+  bytes (tables and string literals aside). The killed-writer leg: about 20 s of it is one
+  `list_packages` in a debug build (every package's base), older than the slice; it is asked
+  while the reader starts now, and the leg takes about 44 s where it took 61 s — the take-over's
+  own poll costs two seconds at most, so no shorter period was added for the tests.
+
+The batch branch's fix e6e625be (WS-K45's `retryPackagesIn:refused:`, its loop temporary marked
+`var`, which mt-boot's `tests/temporaries.rs` checks) is made here too.
+
+Checks after the review (the Mac, 2026-11-27 16:41 to 18:16, every step started by a script that
+tests both locks right before it — two of this round's commands had started before a hold began
+and ran on into it, one stopped after a minute —; no timed run): `cargo test -p manytalk` — the
+unit tests 144, `tests/mcp.rs` 19, `tests/serve.rs` 44, `tests/supervisor.rs` 20,
+`tests/journal.rs` 12, `tests/project.rs` 6, `tests/cli.rs` 4 —; `cargo test -p mt-boot --test
+temporaries`; `Mcp-Server`, `Web-Tools`, `Web-Server` and `ClassDefinitionReaderTest` under the
+reference and the parallel executor on the release binary over a fresh image (418 passed each);
+`manytalk lint corpus`; clippy (`-D warnings`, all targets) and rustdoc (`-D warnings`) of
+`manytalk` for macOS and `x86_64-pc-windows-msvc`; rustfmt; `tools/docs_check.py`,
+`tools/cli_doc_check.py`, `tools/plugin_check.py` (all ten), `web/embed.py --check`; the browser
+legs default and `--disk`.
+
+The administrator's Windows machine again (2026-11-27 17:25 to 17:28, the branch at 1a7d1c2f, two
+build jobs and one test thread beside another slice's gate; data): `cargo test -p manytalk --bins`
+144 passed, the take-over's, the set-aside's and the lock's unit tests among them; the take-over
+legs of `tests/mcp.rs` (the killed writer, the race with the restart's attribution) and the lock
+legs, 4 passed; `tests/serve.rs`' browser-only and supervised readers' legs and the lock's leg, 3
+passed. The work directory was removed afterwards.
+
+## Implementation notes of slice WS-K45b (2026-11-27)
+
+The re-check of WS-K45's fix round asked for three follow-ups; none needed a decision of the
+administrator. Begun 18:15 on main e6e625be (batch N, which also marked `retryPackagesIn:refused:`'s
+loop temporary `var`, as mt-boot's `tests/temporaries.rs` asks; that test is among the slice's
+checks since); these notes 18:26.
+
+1. **Browser legs for the review's points 3 to 5** (`tools/browser_check.py`, `--edit`'s step 1c,
+   `edit_package_followups`): a clean pane read again when the second tab changes the comment; text
+   typed with its input event, the package left for Kernel-Objects and Edit package… again bringing
+   it back; and three rounds on a package of their own (`edit_removed_package_name`) that the second
+   tab defines and, under the first tab's typed text, removes — the pane keeping the text, the
+   compare view showing theirs absent, then Keep mine defining the package again with the text, Take
+   theirs closing the pane with the package gone, Merge making the pane New package…'s with the
+   text and Define defining it. The mirror test checks that the leg's verdict includes the step and
+   that the leg removes its packages again.
+2. **A `returned` mark.** A file back at its base reached Claude as "changed on disk" with a source
+   the image's, and a method added on disk and removed again as "removed on disk". A record of such
+   a return now says so: `SystemChange` has a field `returned` (`onDisk:…returned:`, `isReturned`;
+   a field at the end, every copy of a record keeping it), which the sources writer's
+   `forgetReturned:` sets (`changeOfTarget:in:returned:`). The endpoint's notice of it carries
+   `returned: true` and `onDisk: true`, no source, and reads "… returned on disk by a file on disk
+   at … — back to what the image last read or wrote there: the change on disk is gone, nothing to
+   take in, and its writes go through again" (`addNewVersionOf:to:`, `textOfNotice:`).
+   `adopt_changes`' listing: a file `code.loadFromDisk` found differing no more (`inSync`) carries
+   `returned: true` and reads "returned: back to what the image last read or wrote there, nothing to
+   take in" (`markReturnedIn:`, `textOfAdopting:`); its reply when nothing differs says what the
+   mark means. *Reading:* a returned file is not in the dialog's listing, which lists what differs;
+   the notice that heads the call's reply is where the model meets it — the gate holds a write
+   until it is delivered, `adopt_changes` included. The tool's description says it too (`McpTools`;
+   the plugin's generated files written by `plugin_check --write`), as do the guide and the
+   workflow skill.
+3. **An unread file back at its base: announced.** The decision: yes. A workspace or a page told
+   that a file changed on disk — even one the poll could not read — should hear that the change
+   went, or its bar and its notices keep naming a file that is the image's again; the record says nothing
+   of the file's content (no version), only that it returned. On the way: a class or extension file
+   that does not read as Tonel was cut into a target of its own with no hash (`unreadTargetOf:hash:`
+   from `classTargetsOf:…`), whose version — the hash — was nil like no announcement's, so that it
+   was listed but never announced; `take:epoch:` now gives such a target the file's hash, so that it
+   is announced once per version, and its return too.
+
+**Tests.** `SourcesWriterTest >> testAFileBackAtItsBaseIsAnnouncedAsGone` (the return record marked
+returned) and `testAnUnreadFileBackAtItsBaseIsAnnouncedReturned` (a class file whose keyword is
+followed by no dictionary announced as a change on disk, not returned, then back at its base
+announced returned with no version); `McpEndpointTest >>
+testAFileBackAtItsBaseIsANoticeMarkedReturned` (the notice's mark, text and missing source;
+`adopt_changes` held for the returned notice, then saying nothing differs and what the mark means);
+`tools/tests/test_browser_check.py >> test_the_edit_leg_requires_edit_packages_follow_ups`, and the
+`--edit` leg's step 1c.
+
+Checks (the Mac, 2026-11-27 18:30; targeted, no timed runs, each started only while no `MEASURING` or
+`QUIET-WANTED` was held): `Web-Tools`, `Web-Server`, `Mcp-Server` and `Kernel-Tests`'
+`SystemChangeNotifierTest` and `CodeRegistryTest` under the reference and the parallel executor
+(448 each, 0 failed); `cargo test -p mt-boot --test temporaries`; `manytalk lint corpus`;
+`web/embed.py --check`; `tools/tests/test_browser_check.py` (106); the browser legs `--edit` and
+`--disk` on throw-away servers, each stopped by its stop line; `tools/plugin_check.py` (10 of 10,
+its generated files written); `tools/docs_check.py`.
+
+### After the review (2026-11-27 19:52)
+
+The review found the record's shape sound — an old record reads as not returned, the plain copy
+keeps the mark one of its words, and a record of a file on disk never enters the journal — and asked
+for one fix and four nits; all are made.
+
+1. *A file that does not read as Tonel got the wrong words* (older than the slice, but the slice
+   made such records far more frequent): the notice said "changed on disk … adopt_changes takes it
+   in … removed on disk, or too long", the approval dialog "removed from the image, as on disk",
+   and the page "— removed on disk", while the load refuses such a target. The record now carries
+   a mark of its own: `SystemChange`'s field is `mark`, `#returned` or `#unread` (`diskMarks`,
+   `onDisk:…mark:`, `isReturned`, `isUnread`), the sources writer marking the record of a file
+   the poll could not read `#unread`. The notice carries `unread: true` and reads "… changed on
+   disk … — the file does not read as Tonel (or is too large for a poll): fix the file, or restart
+   from the files; nothing of it is taken in …"; `adopt_changes` never asks the user for such a
+   file — it is left out of the dialog and of the load, and named apart (`unread` in the reply,
+   `textOfUnread:`), the call answering at once when nothing else differs; the page's Load from
+   disk… says the same and does not load it. `McpEndpointTest >>
+   testAFileThatDoesNotReadAsTonelIsNoticedSoAndNeverOffered`.
+2. *`inSync` named two cases* (nit): `code.loadFromDisk` now answers `returned` for a file back
+   at its base on its own since it differed (`SourcesWriter >> returnedOf:`, the paths
+   `forgetReturned:` forgot until they differ again) and `inSync` for one that never differed or
+   whose differences the image caught up with; `adopt_changes` marks only `returned`.
+   `ToolSessionTest >> testALoadNamesAFileBackAtItsBaseReturned`.
+3. *The workflow skill* (nit) now uses the notice's own words, "what the image last read or wrote
+   there" — a change an evaluation made and no tool wrote still differs from the file —, and names
+   the `unread` mark.
+4. *The Changes view* (nit) shows the mark: a record's kind reads "…OnDisk, returned on disk" or
+   "…OnDisk, does not read as Tonel" (`kindLabel` in `web/mt-changes.js`; the stream's records
+   carry `returned` or `unread` when they have one, `ToolSession >> describeStreamChange:`). It
+   is shown, not left out: a page that heard of the change on disk should see that it went.
+5. *The 1c mirror test* (nit) is left as it is: the leg itself asserts each step.
+
+Checks of the fixes (2026-11-27 19:52; each started only while no `MEASURING` or
+`QUIET-WANTED` was held):
+`Web-Tools`, `Web-Server`, `Mcp-Server` and the notifier's and registry's tests under both
+executors (450 each, 0 failed); `cargo test -p mt-boot --test temporaries`; the browser legs
+`--edit` and `--disk`; `web/embed.py --check`; `tools/plugin_check.py` (its generated files
+written); `tools/docs_check.py`.
+
+## WS-K51's note (2026-11-28)
+
+The Windows release gate on the 0.7.0 candidate (main e2f8c3a1) failed once at step 1d
+(`gc-verify-compact`: the verifying binary, `MANYTALK_GC_STRESS=10000`, 63 workers, `--gc-compact
+always`, the region formed): `McpEndpointTest >> testABrowserTabsCancelReachesTheWorkspacesSession`,
+"schedule #mcpTabCancelHeld incomplete: #(#mcpTabCancelHeld)" — the test's evaluation never
+arrived at its checkpoint. The verifiers found nothing, and the step, the test alone over 20 seeds
+under the verifier and over 100 on the release binary passed again. ADR-033's notes of WS-FC2 had
+met the same failure once (63 workers, `--gc-compact always`, the region at `off`).
+
+**The race is the test's.** `runSchedule:during:` fails unless every checkpoint of its script was
+arrived at (ADR-011 A.1). The evaluator records its turn's pid in the control cell
+(`ToolEvaluator >> recordingTurn:`) before `ToolSession >> evaluate:id:` checks the arguments,
+parses the source for its warnings, compiles and runs it; the test cancelled as soon as
+`evaluationPid` answered the pid. A cancel that reached the session in between cancelled the
+evaluation before `Checkpoint reach: #mcpTabCancelHeld`, and the script reported the checkpoint
+never arrived at. The product did what it should: the cancel was taken, the reply was
+`evaluationCancelled` and the workspace went on (the test got past both waits that follow).
+`ToolSessionTest`'s cancel tests had the same window closed already: they cancel once the
+evaluator waits on `#checkpoint`.
+
+**The fix** (`McpEndpointTest >> serveUntilHeldAt:`): the endpoint is served, with `serveUntil:`'s
+bound, until the installed script's remaining no longer names the checkpoint — a process arrived
+there and is held, the script ordering the release before it —, and only then is the cancel sent.
+The test still proves what it proved: a tab's cancel of a held evaluation reaches the workspace's
+session, the reply is `evaluationCancelled`, the workspace goes on. The two other tests that cancel
+a held evaluation once its pid was recorded had the same window and wait the same way:
+`testTheClientsCancelEndsTheEvaluationAndNothingIsSent` and
+`testLegacySessionsKeepTheirRequestIdsApart`. The tests that release a held evaluation instead of
+cancelling it have no such window (the evaluation arrives at its checkpoint later, and still
+counts), and those whose cancel is the endpoint's own timeout
+(`testATimeoutCancelsTheEvaluationAndProgressIsReported`,
+`testAnInspectionThatNeverAnswersIsCancelledAtItsLimit`) count their limit from the request's
+send, 140 ms and 1.2 s at their 20 ms a second, a wider margin than a poll: left as they are.
+
+**Before and after** (the Mac, 2026-11-28; no timed run, each started only while no `MEASURING` or
+`QUIET-WANTED` was held):
+
+- *Before, as the test was.* Not met on the Mac: the gate's leg (the image suite under the
+  verifying binary, `MANYTALK_GC_STRESS=10000`, `MANYTALK_GC_EAGER=1`, 63 workers, 15 copy
+  threads — the Mac's cores less one —, `--gc-compact always`, `--gc-frozen-code on`) three times,
+  2 003 passed and 0 failed each; the test alone under the same settings over seeds 1..1000, and
+  over 200 seeds on the release binary under `--parallel`, passed. The window is narrow: a cancel
+  goes from the test's process through the session's front process to the evaluator's turn, and
+  the evaluator only has to parse and compile one line meanwhile.
+- *Before, the window widened.* A scratch copy of the test (never committed) with a loop of 300 000
+  additions before the checkpoint failed every seed, 20 of 20 run one by one on the release binary
+  under `--parallel`, with the gate's text, "schedule #mcpTabCancelHeld incomplete:
+  #(#mcpTabCancelHeld)"; its twin without the completeness assertion showed over 100 seeds what
+  such a cancel does: the reply `evaluationCancelled`, the script's remaining
+  `#(#mcpTabCancelHeld)`, the workspace's next evaluation 7. The same widened test with
+  `serveUntilHeldAt:` passed 100 of 100 seeds.
+- *After.* The three tests over seeds 1..1000 at 63 workers under the verifying binary (the gate's
+  settings above) and on the release binary under `--parallel`, and over seeds 1..100 under the
+  reference executor: all passed. `Mcp-Server` under both executors, 129 of 129 each; the gate's
+  leg on the fixed tree once, 2 003 passed and 0 failed.
+
+Checks (the Mac, 2026-11-28, 11:47 to 12:08): `Mcp-Server` under both executors; the three tests
+over the seeds above; `cargo test -p mt-boot --test temporaries`; `manytalk lint corpus`;
+`tools/docs_check.py`.
+
+## Implementation notes of slice WS-MCH (ADR-035 I; D136, D153, D155 to D158; 2026-11-28 and 29)
+
+MCP's own release, ManyTalk 0.7.0, a minor version (I: "The release is a minor version of its
+own"; the administrator's decision D136, question 4, and D148's next release), with the method
+cache of two ways the administrator put into it (D153, D159) and the third-party notice (D154). Its
+gates as D155 to D158 say: one consolidated Claude Code session of the administrator's before the
+acceptance (D155), the §34.4 baseline on a quiet night (D156, slice WS-P13), this record and
+ADR-033 marked Accepted as built at the acceptance (D157), the Windows machine quiet and the
+project's (D158).
+
+**The cut** (branch `ws-mch` from main b0c525d9, the code final for 0.7.0; 2026-11-28 02:05 to
+02:25; pushed with the review's 5cdf4452 as main 5cdf4452 once `scripts/check.sh` passed on it,
+02:33 to 03:09):
+
+- *The version 0.7.0* wherever 0.6.0's cut set it (1a5f7ef6): the workspace version and the lock
+  file's 18 members; `StagedConformance`'s record and its tests, the statement of ManyTalk 0.7
+  (`docs/conformance.md`, `tools/spec_matrix.py`'s heading, the README's and getting-started's
+  anchors); the tests that pin the version line and the archive names; the release gate's step 8,
+  its messages citing I, and its test; `docs/cli.md`'s help line; the plugin's manifests and the
+  evals' mocks. Step 8's rows in `docs/development.md` and `docs/conformance.md` followed
+  (8abf2ce7). The image format, the bytecode and the runtime layout stay 0.6.0's (1, 2 and 10).
+- *`CHANGELOG.md`'s `[0.7.0]`* (ffc3cdf3), in `[0.6.0]`'s structure under an empty `[Unreleased]`,
+  its date the placeholder until the tag: the MCP commands no longer a preview and what is new
+  since 0.6.0 (the take-over, Edit package… and `package.st` from disk, the `returned` and
+  `unread` marks, `approvalTimedOut`, the journal's ACL wherever the project lies, the NTFS tick,
+  the retired versions apart, the package records from the manager alone), the method cache with
+  its prices on both machines, the notice, the fixes; `[0.6.0]`'s known limits re-read against the
+  code — the take-over, the package record from disk, the journal's ACL, the NTFS tick and the
+  `Plain` loop's cost dropped as closed, the rest kept —, and the new ones the slices state
+  (D159's cost at `off` on x86-64, WS-SC1's open items, WS-W2's ACL gaps, the code page, the
+  stamp's residue, WS-K45's packages added or removed on disk, WS-MV10's set-aside session).
+- *The documents* (5147ff32): README (the Claude Code row released in 0.7.0, the paragraph under
+  the table, What is different, the quickstart, the archives), SECURITY (0.7.x alone, D45),
+  CONTRIBUTING (the ninth release; ADR-033 and ADR-035 at 0.7.0's acceptance, D157), the roadmap
+  (0.7.0 current, the ADR-035 row released, two smaller items, two Done rows), the guide,
+  getting-started and architecture without "preview", and ADR-033 H.7's note.
+
+**The release gate on 5cdf4452 on the administrator's Windows machine**
+(`scripts/release-gate.sh --seeds 1000` without `--with-benches`, step 5 being data there; a fresh
+work directory, the candidate from a full bundle sent by scp, never the share's mount, the gate
+started detached through WMI under a limit of six hours and waited on by its pid; 2026-11-28
+03:11:29 to 06:39:17, 3 h 28 min, exit 1, at 63 workers and 47 test threads, rustc 1.99.1
+(58cf8f9c3 2026-10-13); the machine quiet and ours (D158), but the gate's phases ran side by
+side, so its times are data, not measurements):
+
+- *Passed*: every step but two — step 0, the stage-6 and stage-7 gates, all 47 of step 1d's parts,
+  2, 3, 4, 6, 7, 8 and 9.
+- *Failed*: step 1c, every run of Example 20 under `--level0=broad` but the parallel executor's GC
+  stress:
+  `Example20Level0SuffixRecovery>>testTheSuffixIsRecoveredAfterThePublishedBalance`, "schedule
+  #depositAfterPublishedBalance incomplete: #(#level0Recovered)" (the reference run at seed 1,
+  the interleavings, GC stress, one worker, the soak at seed 30, the trace), so E-33.6-20 failing,
+  299 of 300 rows, five disagreements. It failed on the release machine too; bisected there, one
+  test over 30 seeds: passing at 95ff2b6a (WS-W2's passing gate), 24f95e8b (WS-SC1 alone),
+  1bf6c263 and ac206ebe, failing from 63169227 (WS-K46's merge) on, e6c37ffa, b0c525d9 and the
+  candidate among them. The cause (slice WS-K50), the test's harness, not the product: its
+  recompile of the two computations ran the in-image compiler under the flag right before the
+  program, whose predictor records filled `interestOn:`'s set of two ways at some layouts of the
+  image — WS-K46's counting fixtures moved it into one —, so that it ran inline and nothing was
+  recovered; the harness now resets the predictor, `check.sh` runs Example 20 under the flag, and
+  the predictor's sets are a known limit. And step 5, `baseline_check`'s "re-measure"
+  (no 0.7.0 baseline yet; known).
+- *Its archive*: `manytalk-0.7.0-windows-x86_64.zip`, 14 116 498 bytes, SHA-256
+  `f379fe90ef5dd3b9dbc64e9812f94f2541bf79d466520d05b42abeb6f3595572`, superseded.
+
+**The gate again on e2f8c3a1** (5cdf4452 with WS-K50; 07:56:01 to 11:22:32, exit 1). The whole
+gate, not steps 1c, 7 and 9 alone: the corpus change rebuilds the image every step reads — the
+failure it fixed followed the image's layout —, and step 1c's judge reads steps 1 and 1b's
+results, which a fresh work directory lacks, so that the whole gate cost about the wall time of
+those three. Step 1c passed in every mode. Step 1d's `gc-verify-compact` (the verifying binary,
+`MANYTALK_GC_STRESS=10000`, 63 workers, `--gc-compact always`, the region formed) failed once:
+`McpEndpointTest>>testABrowserTabsCancelReachesTheWorkspacesSession`, "schedule #mcpTabCancelHeld
+incomplete", the verifiers finding nothing; run again at once the step passed whole, and the test
+alone passed 20 seeds under the verifier and 100 on the release binary. The cause (slice WS-K51): a
+race in the test, whose cancel could arrive before the evaluation was held at its checkpoint; three
+MCP cancel tests now wait for the hold. Step 5 as before. Its archive: 14 117 420 bytes, SHA-256
+`5c0ae6e6625e816d848b53020992b073fed7b88fbf9c3586ce371a717410d2fb`, superseded.
+
+**The gate on 88b60ca9** (e2f8c3a1 with WS-K51; the whole gate again, for the same reasons;
+12:47:12 to 16:12:49, 3 h 26 min, exit 1):
+
+- *Passed*: step 0 (five builds, 43 s each side by side; the image); the stage-6 gate (runs 8 943
+  s; the soak's 1 055 tests over 1000 parallel seeds at 63 workers, 925 passed and 130 skipped; all
+  240 rows of stages 1 to 5 and all 290 of stages 1 to 6), the stage-7 gate (9 104 s; the
+  differential check of 3 792 test outcomes, 65 traces and 400 workload runs, none disagreeing with
+  the oracle; all 292 rows of stages 1 to 7) and the stage-8 gate (9 569 s; 3 784 test outcomes,
+  the trace check over 381 690 events; all 300 rows of stages 1 to 8), side by side; all 47 of step
+  1d's parts at 1, 4, 8, 63 and 127 copy threads (the heap's tests 276 passed; the
+  oversubscription soak 1 756 s); the fixpoint (9 208 methods, 10 517 blocks, 0 differences); the
+  statement in six legs and the matrix; the browser checks, 16 of 16 legs; the quickstart on a
+  fresh clone (309 s; the test lines 128.6 and 133.6 s of 300 for 2 133 tests); `scripts/check.sh`
+  (2 156 s); the version; the archive.
+- *Failed*: step 5 alone, "re-measure", and so again when run once more on the same tree.
+- *Its archive*: 14 119 920 bytes, SHA-256
+  `ab9cd33f9096d21dec1687cc05021fa52c70ec23fa4ab316055b9cc55355dd0d`, superseded by the release
+  tree's below.
+
+**The release tree, ws-p13 7bf580be**: 88b60ca9 with WS-P13's §34.4 baseline (020e3707, a quiet
+night, D156), WS-P13b's records of the moved rows (c8077624) and a CHANGELOG line for two of them
+(7bf580be) — documents alone, so the Windows gate's other steps hold for it. *The Windows archive
+of 7bf580be*, `scripts/package.sh` alone in a fresh work directory (2026-11-29 00:38 to 00:39): the
+release build, a fresh image, the archive and its smoke test (`--version`, `run --eval '3 + 4'`
+beside the executable and from an unrelated directory, `verify`) passed;
+`manytalk-0.7.0-windows-x86_64.zip`, 14 120 183 bytes, SHA-256
+`01794ea5dd44672959ab028b97304602fe072b5aa323bea0594e0c21162601e3` (local, not published).
+
+**The release gate on ws-p13 7bf580be on the release machine** (`scripts/release-gate.sh --seeds
+1000 --with-benches` in WS-P13's worktree, the tree clean before and after; started detached under
+a limit of five hours, `tmp/locks/QUIET-WANTED` held for its whole run and step 5's rerun under the
+measuring lock `tmp/locks/MEASURING`, no other slice on the machine; 2026-11-29 00:37:35 to
+03:16:01, 2 h 38 min, exit 0, at 15 workers and cargo's default test threads, rustc 1.99.1
+(58cf8f9c3 2026-10-13)): **every step passed.**
+
+- Step 0 (five builds, 31 s each side by side; the image); the stage-6 gate (runs 6 557 s; the
+  soak's 1 055 tests over 1000 parallel seeds on 15 workers, 925 passed and 130 skipped; all 240
+  rows of stages 1 to 5 and all 290 of stages 1 to 6), the stage-7 gate (6 553 s; the differential
+  check of 3 792 test outcomes, 65 traces and 400 workload runs, none disagreeing with the oracle;
+  the soak under `--level0`, 973 passed and 82 skipped; all 292 rows) and the stage-8 gate (6 587 s;
+  3 784 test outcomes, the trace check over 381 690 events; the soak under `--level0=broad`, 1 008
+  passed and 47 skipped; all 300 rows), side by side.
+- All 47 of step 1d's parts at 1, 4, 8 and 15 copy threads: the heap's tests (259 passed), the
+  suite under both executors at each count, GC stress copying and compacting, every comparison
+  with the oracle (the fixpoint's 4 080 collections equal at every count), every determinism leg,
+  the verifying binary's four runs and the oversubscription soak (303 s).
+- The fixpoint (9 208 methods, 10 517 blocks, 0 differences); the statement in six legs and the
+  matrix; the browser checks, 16 of 16 legs; the quickstart on a fresh clone (256 s; the test
+  lines 110.7 and 117.3 s of 300 for 2 133 tests); `scripts/check.sh` (2 203 s); the version.
+- Step 5: the baseline of WS-P13 present and measured on an ancestor with nothing measured
+  changed since, its recorded checks 10.19×, 9.00× and 5.83×, and the rerun of the regression rows
+  on a quiet machine (CPU usage 2.2 %, under the measuring lock) 10.70×, 9.10× and 5.95×, every
+  check holding (236 s).
+- Step 9, the archive and its smoke test (`--version`, `run --eval '3 + 4'` beside the executable
+  and from an unrelated directory, `verify`): `manytalk-0.7.0-macos-arm64.tar.gz` of 7bf580be,
+  13 491 255 bytes, SHA-256 `8752555337907a7dad54007a62393a20aa311fd2c5ecdaeaf763ea4f33cacc51`
+  (local, not published), with the Windows archive of 7bf580be above.
+
+No log that left a machine held a session token. Nothing is left on the Windows machine: each
+work directory removed after its run, no process of ours running. D157 marks this record and
+ADR-033 Accepted as built at the acceptance; the integrator applies it with the release commit.
+
+## Implementation notes of slice WS-MC5 (D160; 2026-11-29)
+
+The MCP problems the administrator's Claude Code walkthrough of 0.7.0 found (D155's session,
+stopped in its part 5; the administrator's decision D160: 0.7.0 released with them as a known
+limit, "still problems with MCP that will be fixed in the next release"). Branch `ws-mc5` from
+main 649ec2cf (v0.7.0), 2026-11-29 10:42 to 11:3x, on the release machine alone.
+
+**1. A source beginning with a comment, written to a file the next start could not read** (since
+0.1.0, slice WS-E8.1). `ToolSession >> patternAndBodyOf:selector:` took the pattern as the source's
+first whitespace-separated words, one for a unary selector, two per keyword part: the browser's save
+of `"Edited in the browser."` above `bid: aName` wrote `Farewell >> "Edited in [`, the reader took
+everything up to that `[` as the pattern and scanned the body from inside the comment, and the next
+start failed ("unterminated string in method body", at a line of the next method).
+
+- *The split* goes by Kernel-Compiler's `Scanner` (the mirror of `mt_syntax::lexer`, which skips
+  comments): the pattern's tokens — an identifier, an operator and an identifier, or a keyword and
+  an identifier per part —, the source's own text from the first to the last when no comment lies
+  between them (so every file 0.7.0 wrote renders the same), else the tokens joined by spaces. The
+  comments before the pattern and between its parts head the body, each on an indented line of its
+  own, in order (`movedComments:of:into:`; two the scanner reads for a doubled quote stay on one
+  line). The method in the image keeps the source as typed; the file's — and the next build's —
+  has the comment after the pattern: the same method, which a definition line holding the pattern
+  alone requires. `+aNumber` and `at:i put:v`, which the word count also split wrongly, are split
+  right.
+- *The sweep for the same assumption.* mt_syntax's reader takes everything between `>>` and the
+  first `[` as the pattern and parses it with the body, so a hand-written definition line may hold
+  a comment without a `[`; `SourcesWriter >> selectorOfPattern:`, the cut's, read such a comment as
+  the selector, so that a save into the file added the method a second time ("defined twice" at
+  the next build): it now goes by the scanner too. `ClassDefinitionReader` reads class headers
+  alone and `code.export` renders through `tonelOfMethod:of:`: nothing else splits a method.
+- *A guard before every write* (`SourcesWriter >> text:readsBackAs:only:`): the file's new text is
+  cut as the reader cuts it, every method it should hold must have its chunk under its side and
+  selector, and the changed method's chunk must parse (Kernel-Compiler's `Parser`) as its
+  selector; a text that does not read back is not written, the image keeping the change, the
+  warning saying so. One parse a save; a whole file's chunks are checked by their keys.
+- *The start that meets an unreadable file* — the decision the brief asked for: it still fails. A
+  project's image is built from every file of its sources or from none (B.3, D2): serving the rest
+  would leave the class out of the image while its file stays, and a later `define_class` of it
+  would render the file afresh over the hand edit the user means to keep. Writer-made files can no
+  longer be unreadable (the guard), so what remains is a hand edit or a merge, for which a failed
+  start naming the file is the right answer. The reader's message now names the definition whose
+  body did not end — `…/Farewell.class.st:25:12: unterminated string in method body, in the body
+  of the method defined at line 18 (``Farewell >> "Edited in [``)` —, where 0.7.0 named only the
+  later line where the scan gave up (`mt_syntax::tonel`'s `in_the_body_of`).
+- *Tests*: `SourcesWriterTest` — a comment-first source and one with a comment between its keyword
+  parts saved, cut back, each chunk parsing as its method with its comment, a second save writing
+  nothing; a hand-written definition line's comments no selector; the guard refusing 0.7.0's
+  rendering and taking today's —; `mcp.rs`'s save of both through `save_method` into a project's
+  file, `manytalk build --project` reading it and `run --project` answering both sources with
+  their comments (it fails on 0.7.0's corpus with the walkthrough's `Shape >> "Edited in [`);
+  `mt-syntax`'s message test.
+
+**2. The browser tab after a rewind or a restart.** Under the plugin's `browser` option
+(`--web-port 0 --open`) every image drew its own page token and, at port 0, its own port; the
+browser opened for the first image alone (WS-CC3), so after a rewind or a crash the tab opened
+before stopped answering, no new one opened, and `/mcp` offers no **Reconnect** for a server that
+stays connected. Of the brief's three ways the third is built — the old tab picks the new image up
+—, since the page reconnects by itself with the URL it has (`web/app.js`, durable sessions): the
+front draws the page's token once (16 bytes of entropy, as `serve`'s) and the start line hands it
+to every child through the pipe (`pageToken`); a child names the port its listener bound and the
+token (`pagePort`, `pageToken`) after every bind — its `ready` line at first, since the review
+(S2) a line of its own, `{"page": …}`, a rewind's bind's too —, which the parent puts in every
+later child's start line; a rewound image in the same child binds that port again. `McpStdio
+browserToolsOn:token:writer:fallBack:` gives way to a free port when a kept one is taken — a port
+the host kept alone, since the review (S1): a `--web-port` the command names fails the first start
+as before —, under a fresh token — the tab's reconnection, its token among it, may have reached
+the process that took the port —, and the host then opens the browser on the new URL
+(`open_once`'s `kept`);
+otherwise it opens nothing and says `… serve the page on port <n> again, under the same token`.
+`--token-file` is written again with the same line. The token lives as long as the command, as
+`serve --project --mcp`'s held tokens do (J5 (b)); unlike them, a port given up for a moment: a
+local process that took it and gave it back before the new image bound it would hold a token that
+still opens the page, which `SECURITY.md` states (the `browser` option is for a machine of one's
+own, its launcher's argument showing the token anyway). *Tests*: the debug
+supervisor test, renamed `the_browser_opens_once_and_its_page_outlives_a_rewind_and_a_restart`: the
+page answers on the first URL after the rewind and after the crash's restart, the browser opened
+once; `McpEndpointTest`'s fallback test (a held port gives way under a fresh token; a freed port
+bound again under the kept one); the URL's unit test.
+
+**3. A command-line plugin install** sets only the options its `--config` names; Claude Code said
+"3 userConfig options not yet set" and an unset option's placeholder reaches the server's command
+line unexpanded — for `manytalk`, the command itself. The documented `default` is "the value used
+when the user provides nothing" in the configuration dialog; nothing in the documentation applies
+it to an option a command-line install left unset, and the plugin's server cannot avoid its
+command option without a launcher of its own, which Windows would need in another form: not built.
+The guide's section 3.5 gives the install with all four options and `claude plugin configure`
+(which lists `set` and `not set`, by Claude Code's documentation: not yet walked, a step of the
+slice's session for the administrator) or `/plugin configure`; the troubleshooting table has the
+row.
+
+**4. `base` "absent".** Without the plugin's skills, over HTTP, Claude read "absent for a new
+method" as "leave it out". The texts of `save_method`, `define_class` and `define_package` say the
+string `"absent"`, in quotes, "never left out"; a write that leaves `base` out is refused
+`badRequest` naming the reader whose base it takes and, where the target may be new, the string
+(`McpTools baseHintOf:`), as `refusesBase:of:for:`'s refusals now do. `base` stays required
+(K.4 item 3): a missing base is not taken for absent. *Test*: `McpEndpointTest
+testAWriteWithoutItsBaseIsToldTheStringAbsent`.
+
+**5. A checkpoint's label.** The walkthrough's session kept no trace, so whether Claude passed the
+label cannot be read back; its journal shows why the label was lost either way: unit 1 closed at
+09:26:49 with the intent `stop` (the turn's `Stop` hook), and nothing was journaled until 09:33:03
+— the 4.1 prompt's checkpoint came in between, found nothing to close, and its intent was spent
+with its label (J.5's "else the intents are spent with nothing to close"). A checkpoint that
+carries a label now closes a unit even when nothing changed since the last, a point named on
+request; one without a label closes nothing, as before (`closeUnitIfDue`), and the label's
+argument text says so. *Test*: `journal.rs`'s
+`a_labelled_checkpoint_names_a_unit_even_with_nothing_new_in_it`.
+
+**6. The smaller ones.** The rewind's unit was chosen by number alone: `image_info`'s journal now
+lists the session's last 8 closed units, newest first, each with its label, its time (`closedAt`,
+UTC: a time of day as the notices' times at first, since the review the date too, ISO 8601) and its
+intents — the host's recovery record carries the session's units (`journal.rs`'s `units_listed`,
+`UNITS_LISTED`), and the endpoint adds each unit it closes (`noteClosedUnit:intents:label:`) —, and
+`/manytalk:rewind-image [unit, or its label]` takes a label, reports the unit with its label and
+time, and asks when the number given is not the unit described (since the review also when two
+listed units carry the label, or none does). What Claude Code's own suggestion list shows is
+Claude Code's. The script's terminals and 3.5's expected refusal are the script's (D155's), not
+the product's.
+
+**Found on the way: the page's answer and the model's repeated call.** `serve.rs`'s
+`an_approval_is_answered_in_the_browser_page` and
+`a_grant_is_given_listed_and_revoked_in_the_browser_page` failed in three of four full runs of the
+suite on v0.7.0 itself on the release machine this morning (alone, and at the gates, they passed):
+the repeated `save_method` after the tab's `approvals.answer` was asked again, `approvalPending`.
+The listener queues the page's answer for the endpoint before it tells the tab
+(`answerApproval:decision:presenting:`), but the carrier's round took the inbox's messages before
+the endpoint's slice drained that queue, so a call that came in the same round met the approval
+still unanswered. `McpHttp >> serveRound` and `McpEndpoint >> serveFrom:` (stdio, `--web-port`) now
+take the queued answers before each message: an answer the user gave before the model's call decides
+it. After it the suite passed five runs of five (four at the default threads, one at four threads,
+where v0.7.0 failed both tests).
+
+**After the review** (2026-11-29 11:5x to 12:15; no blocker, two should-fixes, six nits; the
+reviewer split all 9 223 corpus sources byte for byte as 0.7.0 did and 20 cases of their own):
+
+- *S1, a named port.* The fallback took any port that would not bind, the first start's included:
+  a `--web-port 8796` another process held served on a free port, and a script dialling 8796 with
+  the token of `--token-file` would hand a fresh valid token to the holder. Only a port the host
+  kept gives way now — an earlier child's `pagePort`, or this child's own after its first image
+  (`Body::port_kept`, the setup's `kept:`, `browserToolsOn:token:writer:fallBack:`); a named port
+  held at the first start fails the start, as until 0.7.0, and `cli.md`'s `--web-port` row holds.
+  Tests: `mcp.rs`'s `a_named_web_port_another_process_holds_fails_the_start`, `McpEndpointTest`'s
+  `NetError` case.
+- *S2, a rewind that gave way.* The ready line is a child's once, so a rewind that moved to a free
+  port under a fresh token told the parent nothing: a later crash's child bound the first port
+  under the first token — the one the fallback takes for learnt — and said the tab reconnects,
+  while the tab was on the new port. The child now names the port and the token after every bind,
+  a rewind's too, in a control line of its own (`{"page": …}`, `supervisor::PageLine`), which
+  replaces the ready line's extras. Test (debug, `supervisor.rs`'s
+  `a_rewind_that_gives_way_to_a_free_port_tells_the_next_child`): another process takes the port
+  the moment the rewound image lets it go, the image gives way and opens the browser there, then
+  a crash, and the new child serves the moved port under its token and opens nothing.
+- *N1*: the rewind command asks the user when two listed units carry the label given, or none does
+  (one older than the 8 listed: ask for its number); `closedAt` is ISO 8601, the date with the
+  time. *N2*: `checkpoint` no longer claims `idempotentHint` — a labelled call closes a unit each
+  time — (`McpJournalTest`'s hint row with it). *N3*: `units_listed` moved out of
+  `parse_restart`'s doc comment. *N4*: K.8's long line wrapped. *N5*: that `claude plugin
+  configure` labels options `set` and `not set` is Claude Code's documentation, not walked: the
+  guide says so, and the administrator's session checks it. *N6*: the read-back guard refuses a
+  text that holds a method twice, as the reader does, with a test.
+- *Checks after the fixes* (each started under the lock test of `guarded.sh`, inside the same
+  command): Web-Tools and Mcp-Server under both executors (313 tests each; the hint row fixed and
+  McpJournalTest run again under both); `--test mcp` 21, `supervisor` 20 (2 debug-only, both
+  passing in a debug build), `serve` 44, `journal` 13, the binary's unit tests 148; temporaries;
+  `manytalk lint corpus`; clippy for macOS and Windows; rustdoc; rustfmt; `docs_check`,
+  `cli_doc_check`, `embed.py --check`, `plugin_check` and its unit tests.
+
+**The walkthrough's rest** — parts 5.5 to 6: the take-over's notice to a session attached before
+the writer ends, 5.7's third start and kill, part 6's unanswered approval — is written for the
+administrator's next session with these fixes in place (the slice's `claude-code-session.md`,
+outside the repository).
+
+**Documents**: the guide (3.5, section 2's option text, section 5, section 11's supervisor, the
+troubleshooting table), `docs/cli.md` (`--token-file`, `--open`, the supervisor), the plugin's
+`browser` option and the rewind command, the workflow skill's tool texts (`tools/plugin_check.py
+--write`), ADR-021's notes of the slice, the CHANGELOG's `[Unreleased]`, the roadmap.

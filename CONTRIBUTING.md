@@ -87,7 +87,9 @@ the collector's build, ManyTalk 0.4.0, version `0.4.0`, ADR-032 H as the adminis
 D94, question 11, took it; the seventh at the end of the sliding compaction's build, ManyTalk
 0.5.0, version `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 took it; the eighth
 at the end of stage C's build, the frozen code region, ManyTalk 0.6.0, version `0.6.0`, ADR-033
-H.3 as the administrator's decisions D136 and D148 took it, with the MCP commands as a preview):
+H.3 as the administrator's decisions D136 and D148 took it, with the MCP commands as a preview; the
+ninth, MCP's own release, ManyTalk 0.7.0, version `0.7.0`, ADR-035 I as the administrator's
+decisions D136, question 4, and D153 took it, with the method cache of two ways):
 
 1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9, WS-H6.2, WS-RC1,
    WS-FC4; ADR-021 J.1, ADR-022 K.4, ADR-028 N.4, ADR-032 G.4, ADR-034 E.4, ADR-033 G.8) passes on the release candidate
@@ -154,18 +156,29 @@ H.3 as the administrator's decisions D136 and D148 took it, with the MCP command
    series, `README.md`'s status table and `docs/roadmap.md` close the milestone,
    `docs/adr/README.md` records the milestone's or the round's ADR as accepted (ADR-021 for 0.1,
    ADR-022 for 0.2, ADR-026 for 0.2.1, ADR-027 for 0.2.2, ADR-028 for 0.3.0, ADR-032 for 0.4.0,
-   ADR-034 for 0.5.0, ADR-033 for 0.6.0 at the administrator's acceptance), and the toolchain of
-   the release build (`rustc --version`) is recorded in the CHANGELOG section and the baseline
-   (G.3).
+   ADR-034 for 0.5.0, ADR-033 and ADR-035 for 0.7.0 at the administrator's acceptance, D157), and
+   the toolchain of the release build (`rustc --version`) is recorded in the CHANGELOG section and
+   the baseline (G.3). Should that toolchain not be the one `tools/third_party_notices.toml` names —
+   `scripts/check.sh` warns, the release gate's step 0 fails, `scripts/package.sh` refuses —, the
+   list is refreshed before the gate as its header says: `python3 tools/third_party_notices.py
+   refresh --cargo-lock <library/Cargo.lock at the toolchain's commit>`, then `check --all`, and
+   the crates the toolchain's records lack go into its supplement (D154); the refresh regenerates
+   the repository's `THIRD-PARTY-NOTICES.txt` beside `LICENSE` (or `python3
+   tools/third_party_notices.py combined` does, once the list is complete), which is committed with
+   the list, `scripts/check.sh` failing while the tracked file is not what the generator writes
+   (D161).
    `[workspace.package] version` is the version `manytalk --version` prints with the image format,
    bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
    and the archive `manytalk-<version>-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`,
-   `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, `spec/` and this
-   file, the tracked files of a clean checkout and nothing else, every relative link of its
-   Markdown resolving inside it — with its SHA-256 beside it, and smoke-tests it in a scratch
-   directory (unpack, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found
-   next to the executable, `./manytalk verify corpus kernel.mtimage`; G.1, J.1 step 9;
+   `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, `spec/`,
+   `claude-code/` and this file, the tracked files of a clean checkout, and since 0.7.0
+   `THIRD-PARTY-NOTICES.txt`, generated for the binary from the toolchain's copyright records by
+   `tools/third_party_notices.py`, which refuses a binary that links a crate the notice would not
+   cover (D154), and nothing else, every relative link of its Markdown resolving inside it — with
+   its SHA-256 beside it, and smoke-tests it in a scratch directory (unpack, `./manytalk
+   --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable,
+   `./manytalk verify corpus kernel.mtimage`, the notice beside `LICENSE`; G.1, J.1 step 9;
    `docs/development.md`). The archive is unsigned and not notarised (D37, question 15): the
    README's Gatekeeper note tells its user what to do.
 4. **The tag.** After the administrator accepts the release's record as built, the integrator tags

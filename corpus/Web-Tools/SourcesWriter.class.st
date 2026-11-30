@@ -1,6 +1,6 @@
 "I rewrite the Tonel files of the image's packages after the browser's edits, under manytalk serve --sources-dir <dir> (ADR-021 D.6, D.8; slice WS-E8.4): the command grants one directory — a working copy of corpus/ —, spawns me as an actor over it (spawnOn:, the actor named sources writer; WebTools spawnListenerOn:assetsDir:sourcesDir:) and every connection task hands my reference to its ToolSession, which asks me after every successful code.save and code.removeMethod. My turns are the one writer of the files, so two tabs' changes of one class never write over each other; and each turn renders what the image holds at that moment, so a file always ends with the image's latest state whatever the order of the requests.
 
-What I write. The class's own file, <Package>/<Class>.class.st (its package the class's own, Behavior packageOf:, <Class> the name it was defined under, Behavior nameOf: — since slice WS-K43 and its review never what a class-side package or name answers), and the files of the packages that extend it, <Package>/<Class>.extension.st (a method filed under *Package, the Tonel convention) — only for a package PackageManager knows, loaded or defined (ADR-021 C.6); a class of no package has no file. A file is edited, not regenerated: I read it (fileRead, granted under the same directory), cut it into its header and its methods' chunks as mt_syntax's Tonel reader does (chunksOf:, over the bytes, never character by character: a String's at: is not constant-time once it holds non-ASCII text), and replace, add or remove the chunk of the method that changed, in place, keeping every other byte — the header (the comment, #type, #exportDescriber, the class-side forms, the file's own formatting), the order and the text of the other methods —, so a save shows in a diff as that method's change alone; a method new to the file goes after its last method, one that left it goes with the blank lines before it. The chunk is rendered by code.export's rendering (ToolSession >> tonelOfMethod:of:). A file that does not exist yet is rendered whole (ToolSession >> tonelOfClass:, tonelOfExtensionsOf:inPackage:) — a class or package the image defined —, and an extension file whose last method left keeps its Extension header. Every write replaces the whole file at once (fileWrite: a temporary file renamed over it), so a reader never sees half of one.
+What I write. The class's own file, <Package>/<Class>.class.st (its package the class's own, Behavior packageOf:, <Class> the name it was defined under, Behavior nameOf: — since slice WS-K43 and its review never what a class-side package or name answers), and the files of the packages that extend it, <Package>/<Class>.extension.st (a method filed under *Package, the Tonel convention) — only for a package PackageManager knows, loaded or defined (ADR-021 C.6); a class of no package has no file. A file is edited, not regenerated: I read it (fileRead, granted under the same directory), cut it into its header and its methods' chunks as mt_syntax's Tonel reader does (chunksOf:, over the bytes, never character by character: a String's at: is not constant-time once it holds non-ASCII text), and replace, add or remove the chunk of the method that changed, in place, keeping every other byte — the header (the comment, #type, #exportDescriber, the class-side forms, the file's own formatting), the order and the text of the other methods —, so a save shows in a diff as that method's change alone; a method new to the file goes after its last method, one that left it goes with the blank lines before it. The chunk is rendered by code.export's rendering (ToolSession >> tonelOfMethod:of:). Since slice WS-MC5 a comment on a hand-written definition line is no selector to the cut (selectorOfPattern:, as mt_syntax's reader parses the pattern), and a file's new text is read back before it is written — cut as the reader cuts it, every method's chunk under its key, the changed method's chunk parsing as its selector (text:readsBackAs:only:) —, so that the writer never writes a file the next build could not read; the image keeps a change so refused, and the warning says so. A file that does not exist yet is rendered whole (ToolSession >> tonelOfClass:, tonelOfExtensionsOf:inPackage:) — a class or package the image defined —, and an extension file whose last method left keeps its Extension header. Every write replaces the whole file at once (fileWrite: a temporary file renamed over it), so a reader never sees half of one.
 
 The requests (my actor protocol; a ToolSession asks them with request:withArguments: and waits for the reply): syncMethod:side:className:categories: after a method save or removal — the categories are the extension categories the class's methods had before the change (*Package), so that a method that moved out of an extension file leaves it —; syncClass:categories: the whole class's files, the header rendered from the image (definitionOf:, keeping the file's #type and #exportDescriber where the image cannot answer them) and every method chunk made the image's; syncPackage: a package's package.st from PackageManager's record. Each answers a read-only { written. warnings }: the paths written, relative to the directory, and one sentence per file that could not be written or read; a failure never undoes the image's change (the session reports the sentences as the reply's warnings). syncClass: and syncPackage: are the hooks slice WS-E8.2 calls after code.defineClass, a new version and the package operations; a removed class or package cannot be written — fileWrite replaces files and deletes none —, so classRemoved:package: and packageRemoved: answer the sentence naming what to delete by hand.
 
@@ -8,13 +8,13 @@ Under a project (manytalk serve --project; ADR-035 B.4, B.5, the administrator's
 
 Since slice WS-RJ1 (ADR-035 J.3) a unit's snapshot of the sources root is taken in my turn (snapshotUnit:, the host's sourcesSnapshot), so that it never sees half a change; and the host follows each of my writes, so that a comparison of the root before a call (J.7) knows what it should hold.
 
-Since slice WS-MV5 (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a)) I also follow the files on disk. The host keeps each file's base — the bytes the image last read, wrote or took in there — and refuses a write over a file that changed since (fileWrite's conflict, K.7; my warning then says so and how to go on). I poll the files (poll, pollIfDue, pollPaths:, the host's sourcesDiverged through SystemSources): before every MCP call the endpoint asks me, and while a tab is connected its session asks me every two seconds (pollIntervalMillis; a poll sooner than that is skipped). Each file that differs from its base I cut into chunks — its base's and the disk's — and compare with what the image holds, target by target (targetsOfFile:base:disk:), in time linear in its chunks, once per file's hash, base's hash and code-modification epoch: the host hands me a few files' texts a poll, and a poll compares only what it did not compare before (pollPaths:; the review of the slice, M2): a method, a class's header (its comment and definition), a package's record. A target whose disk version differs from its base and from the image is a change on disk — #disk when the image still holds the base's version, #both when the image changed it too —, which I publish once per version as a record of the writer 'disk' (SystemChange onDisk:…), so that the dependency registry notifies every workspace and view that registered it (K.2, K.3); a file whose every difference is the image's own, or none, I take as its base again (the host's sourcesRebase). What differs stays listed (divergedFiles, diskChangesOf:) until it is taken in (adopted:hash:keep:, after ToolSession's code.loadFromDisk applied the disk's versions — the browser's Load from disk…, the MCP endpoint's adopt_changes) or the file is the image's again; refusalForTargets: is the check a session makes before a code change, which refuses a target whose file changed on disk until then. readOnly answers the process that writes the project when this one serves it read-only (K6 (b), the host's word), which ToolSession refuses every code change with.
+Since slice WS-MV5 (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a)) I also follow the files on disk. The host keeps each file's base — the bytes the image last read, wrote or took in there — and refuses a write over a file that changed since (fileWrite's conflict, K.7; my warning then says so and how to go on). I poll the files (poll, pollIfDue, pollPaths:, the host's sourcesDiverged through SystemSources): before every MCP call the endpoint asks me, and while a tab is connected its session asks me every two seconds (pollIntervalMillis; a poll sooner than that is skipped). Each file that differs from its base I cut into chunks — its base's and the disk's — and compare with what the image holds, target by target (targetsOfFile:base:disk:), in time linear in its chunks, once per file's hash, base's hash and code-modification epoch: the host hands me a few files' texts a poll, and a poll compares only what it did not compare before (pollPaths:; the review of the slice, M2): a method, a class's header (its comment and definition), a package's record. A target whose disk version differs from its base and from the image is a change on disk — #disk when the image still holds the base's version, #both when the image changed it too —, which I publish once per version as a record of the writer 'disk' (SystemChange onDisk:…), so that the dependency registry notifies every workspace and view that registered it (K.2, K.3); a file whose every difference is the image's own, or none, I take as its base again (the host's sourcesRebase). What differs stays listed (divergedFiles, diskChangesOf:) until it is taken in (adopted:hash:keep:, after ToolSession's code.loadFromDisk applied the disk's versions — the browser's Load from disk…, the MCP endpoint's adopt_changes) or the file is the image's again; refusalForTargets: is the check a session makes before a code change, which refuses a target whose file changed on disk until then. readOnly answers the process that writes the project when this one serves it read-only (K6 (b), the host's word), which ToolSession refuses every code change with. Since slice WS-MV10 (K.7's take-over) the floor changes while the image runs: every poll reads it again from the host's answer (floorFrom:) — when the writer ended and this process took writing over it opens; when another reader took it over it names the new writer. While the take-over's change journal waits for the MCP endpoint to start it, the host goes on naming the writer before (and says takingOver), so every write stays refused until it records. readOnly reads the floor whenever it is asked; hostFloor answers the host's floor — with takingOver and setAside, where the take-over set aside the session the writer before left without its stop — without changing mine, and refloor reads it again at once (the endpoint asks, once its journal records). holderOf: tells a writer's identity from its description, so that a writer that describes itself anew is no new writer.
 
 What I never do: write outside the directory or any file but those three kinds (the host refuses it whatever I ask: mt_net::sources), write inside a transaction (fileWrite is an external effect, refused before effect), or change the image. The files are the user's working copy: a file edited on disk while the image runs keeps those edits outside the chunk I replace, and the image's version of a method wins inside it. For the tests I am built over another file access than SystemFile (on:files:, RecordingFiles) and used as a plain object, my requests sent directly."
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned' ],
 	#category : 'Web-Tools'
 }
 
@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #yourself)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -77,7 +77,8 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 	floor := #unknown.
 	published := 0.
 	compareSteps := 0.
-	directories := Set new
+	directories := Set new.
+	returned := Set new
 ]
 
 { #category : #initialization }
@@ -266,7 +267,7 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 
 { #category : #syncing }
 SourcesWriter >> update: aClass kind: aKind package: aPackageName only: aKeyOrNil header: aBoolean written: written warnings: warnings [
-	"Make the file of aClass of aKind (#class, its own file; #extension, aPackageName's extension file of it) hold the image's methods that belong to it — only the chunk aKeyOrNil names, or all —, the header too when aBoolean; add its path to written when it was written, a sentence to warnings when it could not be read or written. A file that would not change is not written."
+	"Make the file of aClass of aKind (#class, its own file; #extension, aPackageName's extension file of it) hold the image's methods that belong to it — only the chunk aKeyOrNil names, or all —, the header too when aBoolean; add its path to written when it was written, a sentence to warnings when it could not be read or written. A file that would not change is not written, nor one whose new text would not read back (text:readsBackAs:only:, slice WS-MC5)."
 	| path methods bytes var text |
 	path := aPackageName, '/', (Behavior nameOf: aClass) asString, (aKind == #class ifTrue: [ '.class.st' ] ifFalse: [ '.extension.st' ]).
 	methods := self methodsOf: aClass kind: aKind package: aPackageName.
@@ -283,9 +284,31 @@ SourcesWriter >> update: aClass kind: aKind package: aPackageName only: aKeyOrNi
 			text := self edit: bytes class: aClass methods: methods only: aKeyOrNil header: aBoolean.
 			text isNil ifTrue: [ ^ warnings add: path, ' was not written: it does not read as a Tonel class or extension file' ].
 			text = (bytes decodeUtf8From: 1 to: bytes size) ifTrue: [ ^ self ] ].
+	(self text: text readsBackAs: methods only: aKeyOrNil) ifFalse: [
+		^ warnings add: path, ' was not written: its new text would not read back as the image''s methods, a file the next build could not read; the image keeps the change — report it with the method''s source' ].
 	(self write: text to: path)
 		ifTrue: [ written add: path ]
 		ifFalse: [ warnings add: (self notWritten: path) ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> text: aString readsBackAs: someMethods only: aKeyOrNil [
+	"Whether the file text aString, about to be written, reads back as the image's methods (slice WS-MC5): cut as mt_syntax's reader cuts it (chunksOf:), it holds every chunk's side and selector once — the reader refuses a method defined twice in a file (since the slice's review) —, a chunk under the side and selector of each method of someMethods — of the one aKeyOrNil names, when it names one —, and the chunk of the method aKeyOrNil names parses (Parser, the mirror of mt_syntax::parse_method) as that method's selector. So a rendering the next build could not read — until 0.7.0 one of a source that began with a comment — is never written: the image keeps the change and the warning says so. One parse at most; a whole file's chunks are checked by their keys."
+	| bytes split keys method chunk |
+	bytes := aString utf8Encoded.
+	split := self chunksOf: bytes.
+	split isNil ifTrue: [ ^ false ].
+	keys := Dictionary new.
+	(split at: 2) do: [ :each | | word |
+		word := self wordOfKey: { each at: 4. each at: 5 }.
+		(keys includesKey: word) ifTrue: [ ^ false ].
+		keys at: word put: each ].
+	aKeyOrNil isNil ifTrue: [ ^ someMethods allSatisfy: [ :each | keys includesKey: (self wordOfKey: (self keyOf: each)) ] ].
+	method := self method: aKeyOrNil in: someMethods.
+	method isNil ifTrue: [ ^ true ].
+	chunk := keys at: (self wordOfKey: aKeyOrNil) ifAbsent: [ nil ].
+	chunk isNil ifTrue: [ ^ false ].
+	^ ([ (Parser parseMethod: (self sourceOfChunk: chunk of: bytes)) selector ] on: Error do: [ :error | error return: nil ]) = method selector
 ]
 
 { #category : #reading }
@@ -726,29 +749,17 @@ SourcesWriter >> isNameByte: aByte [
 
 { #category : #reading }
 SourcesWriter >> selectorOfPattern: aPattern [
-	"The selector a method pattern declares (ASCII): a unary selector, a binary operator, or the keywords of a keyword pattern joined; nil for a pattern that is none of these."
-	| size var pos var start var word keywords |
-	size := aPattern size.
-	pos := 1.
-	[ pos <= size and: [ (aPattern at: pos) isSeparator ] ] whileTrue: [ pos := pos + 1 ].
-	pos > size ifTrue: [ ^ nil ].
-	(self isNameByte: (aPattern at: pos) codePoint) ifFalse: [
-		start := pos.
-		[ pos <= size and: [ ((aPattern at: pos) isSeparator or: [ self isNameByte: (aPattern at: pos) codePoint ]) not ] ] whileTrue: [ pos := pos + 1 ].
-		^ (aPattern copyFrom: start to: pos - 1) asSymbol ].
+	"The selector a method pattern declares — a unary selector, a binary operator, or the keywords of a keyword pattern joined —, read by the compiler's Scanner, which skips the comments mt_syntax's reader lets a hand-written definition line hold before the pattern and between its parts (slice WS-MC5; until 0.7.0 a comment was taken for the selector, so that a save into such a file added the method again, a file the next build refused); nil for a pattern that is none of these."
+	| scanner var kind keywords |
+	scanner := Scanner on: aPattern.
+	kind := scanner next.
+	(kind == #identifier or: [ kind == #binary ]) ifTrue: [ ^ scanner tokenText asSymbol ].
+	kind == #keyword ifFalse: [ ^ nil ].
 	keywords := StringBuilder new.
-	[ pos <= size ] whileTrue: [
-		start := pos.
-		[ pos <= size and: [ self isNameByte: (aPattern at: pos) codePoint ] ] whileTrue: [ pos := pos + 1 ].
-		word := aPattern copyFrom: start to: pos - 1.
-		(pos <= size and: [ (aPattern at: pos) = $: ]) ifFalse: [
-			^ keywords size = 0 ifTrue: [ word asSymbol ] ifFalse: [ keywords contents asSymbol ] ].
-		keywords nextPutAll: word; nextPut: $:.
-		pos := pos + 1.
-		"The argument's name."
-		[ pos <= size and: [ (aPattern at: pos) isSeparator ] ] whileTrue: [ pos := pos + 1 ].
-		[ pos <= size and: [ self isNameByte: (aPattern at: pos) codePoint ] ] whileTrue: [ pos := pos + 1 ].
-		[ pos <= size and: [ (aPattern at: pos) isSeparator ] ] whileTrue: [ pos := pos + 1 ] ].
+	[ kind == #keyword ] whileTrue: [
+		keywords nextPutAll: scanner tokenText.
+		scanner next == #identifier ifFalse: [ ^ keywords contents asSymbol ].
+		kind := scanner next ].
 	^ keywords contents asSymbol
 ]
 
@@ -772,10 +783,49 @@ SourcesWriter >> compareSteps [
 
 { #category : #requests }
 SourcesWriter >> readOnly [
-	"The process that writes the project, in words, when this one serves it read-only (ADR-035 K6 (b); slice WS-MV5): the host's word, asked once; nil when this process may write."
-	floor == #unknown ifTrue: [
-		floor := [ self host readOnly ] on: Error do: [ :error | error return: nil ] ].
+	"The process that writes the project, in words, when this one serves it read-only (ADR-035 K6 (b); slice WS-MV5): the host's word — since slice WS-MV10 read again whenever it is asked, and at every poll (refloor, floorFrom:), a call that lists no file, so that a take-over is seen at the next check whether or not anything polled; nil when this process may write."
+	^ self refloor
+]
+
+{ #category : #requests }
+SourcesWriter >> hostFloor [
+	"The floor as the host has it now (ADR-035 K.7; slice WS-MV10), mine unchanged: { the process that writes the project in words — while a take-over's journal waits, the writer before —, nil when this one writes. whether this process took writing over and its change journal waits for the image to start it (takingOver). where the take-over set aside the session the writer before left without its stop, or nil (setAside; the review of the slice) }, plain data; nil when the host cannot be asked."
+	| light aside |
+	light := [ Json parse: (self host diverged: #() texts: false) ] on: Error do: [ :error | error return: nil ].
+	(light isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	aside := light at: 'setAside' ifAbsent: [ nil ].
+	^ { light at: 'readOnly' ifAbsent: [ nil ]. (light at: 'takingOver' ifAbsent: [ false ]) == true. (aside isKindOf: String) ifTrue: [ aside ] ifFalse: [ nil ] } asReadOnlyCopy
+]
+
+{ #category : #requests }
+SourcesWriter >> refloor [
+	"Read the floor from the host again now (ADR-035 K.7; slice WS-MV10) — the MCP endpoint asks once the change journal a take-over opened records —, and answer it as readOnly does. A host that cannot be asked leaves nothing refused (no sources root, no floor)."
+	| light |
+	light := [ Json parse: (self host diverged: #() texts: false) ] on: Error do: [ :error | error return: nil ].
+	(light isKindOf: Dictionary)
+		ifTrue: [ self floorFrom: light ]
+		ifFalse: [ floor == #unknown ifTrue: [ floor := nil ] ].
 	^ floor
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> floorFrom: aPollAnswer [
+	"The floor a poll's answer gives (ADR-035 K.7; slice WS-MV10): its readOnly, the process that writes the project in words, or nil when this process writes — the writer ended and this process took writing over, or it wrote from its start. While a take-over's change journal waits for the image (takingOver) the host still names the writer before, so every write stays refused until the MCP endpoint started the journal and asks me again (refloor)."
+	| words |
+	words := aPollAnswer at: 'readOnly' ifAbsent: [ nil ].
+	(words isNil or: [ words isKindOf: String ]) ifFalse: [ ^ self ].
+	floor := words
+]
+
+{ #category : #'disk changes' }
+SourcesWriter class >> holderOf: aWriterString [
+	"The holder a writer's words name (slice WS-MV10, its review): 'process <pid>' — the words' start up to the pid's last digit —, else the words whole (another process, a description of no process); nil for nil. A writer that describes itself anew keeps its holder: no new writer."
+	| var end |
+	aWriterString isNil ifTrue: [ ^ nil ].
+	(aWriterString beginsWith: 'process ') ifFalse: [ ^ aWriterString ].
+	end := 9.
+	[ end <= aWriterString size and: [ (aWriterString at: end) isDigit ] ] whileTrue: [ end := end + 1 ].
+	^ aWriterString copyFrom: 1 to: end - 1
 ]
 
 { #category : #requests }
@@ -805,12 +855,13 @@ SourcesWriter >> pollIfDue [
 
 { #category : #requests }
 SourcesWriter >> pollPaths: somePathsOrNil [
-	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
+	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged; a package.st since slice WS-K45 at the same state of its package's record instead (comparisonKeyOf:epoch:), since a record's changes advance no epoch —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
 	| light seen wanted epoch |
 	light := [ Json parse: (self host diverged: somePathsOrNil texts: false) ] on: Error do: [ :error | error return: nil ].
 	(light isKindOf: Dictionary) ifFalse: [ ^ self divergedFiles ].
 	somePathsOrNil isNil ifTrue: [ lastPoll := SystemClock monotonicMillis ].
-	floor == #unknown ifTrue: [ floor := light at: 'readOnly' ifAbsent: [ nil ] ].
+	"Since slice WS-MV10 the floor is read again at every poll: a take-over opens it (floorFrom:)."
+	self floorFrom: light.
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	seen := Set new.
 	wanted := OrderedCollection new.
@@ -822,17 +873,26 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 			(entry notNil
 				and: [ (entry at: 1) = (file at: 'hash' ifAbsent: [ nil ])
 				and: [ (entry at: 3) = (file at: 'baseHash' ifAbsent: [ nil ])
-				and: [ (entry at: 4) = epoch ] ] ])
+				and: [ (entry at: 4) = (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ])
 					ifFalse: [ wanted add: (file at: 'path') ] ] ].
 	wanted isEmpty ifFalse: [ | full |
 		full := [ Json parse: (self host diverged: wanted asArray asReadOnlyCopy texts: true) ] on: Error do: [ :error | error return: nil ].
 		(full isKindOf: Dictionary) ifTrue: [
 			(full at: 'files' ifAbsent: [ #() ]) do: [ :file |
 				((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [
-					self take: file epoch: epoch ] ] ] ].
+					self take: file epoch: (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ] ].
 	(somePathsOrNil isNil ifTrue: [ diverged keys asArray ] ifFalse: [ somePathsOrNil ]) do: [ :path |
-		(seen includes: path) ifFalse: [ self forget: path ] ].
+		(seen includes: path) ifFalse: [ self forgetReturned: path ] ].
 	^ self divergedFiles
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> comparisonKeyOf: aPath epoch: anEpoch [
+	"What a file's comparison with the image was made at, beside its hashes (pollPaths:): the code-modification epoch for a class or extension file; for a package.st the state of its package's record as the manager's turn compares it (PackageManager stateTextOf:; the review of slice WS-K45, 2), since a record's changes advance no epoch — so that a package.st is compared again once its record changed, and not at every poll, which would have taken the host's few texts a poll from the other files for good."
+	| slash |
+	(aPath endsWith: '/package.st') ifFalse: [ ^ anEpoch ].
+	slash := aPath indexOf: $/.
+	^ [ PackageManager stateTextOf: 'package ', (aPath copyFrom: 1 to: slash - 1) ] on: Error do: [ :error | error return: anEpoch ]
 ]
 
 { #category : #requests }
@@ -923,8 +983,36 @@ SourcesWriter >> forget: aPath [
 ]
 
 { #category : #'disk changes' }
+SourcesWriter >> forgetReturned: aPath [
+	"aPath is its base's bytes again on its own — a hand edit undone, a checkout back (the review of slice WS-K45, 6; since WS-MV5 such a return published nothing, so that a page's bar of files changed on disk kept naming the file): forgotten, and each target I had announced published once more as a change on disk, its disk version now the base's, so that the views and workspaces told of the change hear that it went — since slice WS-K45b marked returned (SystemChange >> isReturned), so that a notice reads back to what the image last read or wrote rather than another change on disk, and a file the poll could not read (a #file target) announced too, its version unknown. A file taken in is forgotten by forget: alone (adopted:hash:keep:taken:), its versions the image's."
+	| entry |
+	entry := diverged at: aPath ifAbsent: [ nil ].
+	(entry notNil and: [ announced includesKey: aPath ]) ifTrue: [
+		(entry at: 2) do: [ :target |
+			published := published + 1.
+			SystemChangeNotifier notify: (self changeOfTarget: (self returnOf: target) in: aPath returned: true) ] ].
+	"Kept until the file differs again, so that a load naming it says it came back (returnedOf:; the review of slice WS-K45b, 2)."
+	entry isNil ifFalse: [ returned add: aPath ].
+	self forget: aPath
+]
+
+{ #category : #requests }
+SourcesWriter >> returnedOf: somePaths [
+	"Of somePaths, those back at their bases on their own since they last differed (forgetReturned:; the review of slice WS-K45b, 2), a read-only Array: what code.loadFromDisk answers returned rather than inSync — a file that never differed, or whose differences the image took in or caught up with, is not among them."
+	(self isPlain: somePaths) ifFalse: [ ^ #() ].
+	^ (somePaths select: [ :each | returned includes: each ]) asArray asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> returnOf: aTarget [
+	"aTarget as its file holds it once returned to its base: the base's version on disk, its category unknown; for a file the poll could not read (#file, whose tenth part is the file's hash) no version."
+	(aTarget at: 2) == #file ifTrue: [ ^ ((aTarget copyFrom: 1 to: 6), { nil. nil. nil. aTarget at: 10 }) asReadOnlyCopy ].
+	^ ((aTarget copyFrom: 1 to: 6), { aTarget at: 10. nil }, (aTarget copyFrom: 9 to: 10)) asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
 SourcesWriter >> take: aFile epoch: anEpoch [
-	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at; with none it is its base again (rebase:hash:), else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
+	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at (for a package.st its record's state, comparisonKeyOf:epoch:); with none it is its base again (rebase:hash:), else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
 	| path hash baseHash targets |
 	path := aFile at: 'path'.
 	hash := aFile at: 'hash' ifAbsent: [ nil ].
@@ -935,11 +1023,15 @@ SourcesWriter >> take: aFile epoch: anEpoch [
 		^ self ].
 	targets := (aFile at: 'unread' ifAbsent: [ false ]) == true
 		ifTrue: [ { self unreadTargetOf: path hash: hash } ]
-		ifFalse: [ self targetsOfFile: path base: (aFile at: 'base' ifAbsent: [ nil ]) disk: (aFile at: 'disk' ifAbsent: [ nil ]) ].
+		ifFalse: [
+			"A text that does not read as Tonel is the whole file's target with the file's hash (slice WS-K45b): without it the target's version was nil, as no announcement's, and it was never announced."
+			(self targetsOfFile: path base: (aFile at: 'base' ifAbsent: [ nil ]) disk: (aFile at: 'disk' ifAbsent: [ nil ])) collect: [ :target |
+				((target at: 2) == #file and: [ (target at: 10) isNil ]) ifTrue: [ self unreadTargetOf: path hash: hash ] ifFalse: [ target ] ] ].
 	targets isEmpty ifTrue: [
 		(self rebase: path hash: hash) ifTrue: [ self forget: path ].
 		^ self ].
 	diverged at: path put: { hash. targets asArray asReadOnlyCopy. baseHash. anEpoch } asReadOnlyCopy.
+	returned remove: path ifAbsent: [ nil ].
 	self announce: targets in: path
 ]
 
@@ -976,6 +1068,12 @@ SourcesWriter >> announce: someTargets in: aPath [
 { #category : #'disk changes' }
 SourcesWriter >> changeOfTarget: aTarget in: aPath [
 	"The record of a change on disk of aTarget (SystemChange onDisk:…, the writer disk): its kind, class, side, selector, package, the disk's text and category, and the image's text."
+	^ self changeOfTarget: aTarget in: aPath returned: false
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> changeOfTarget: aTarget in: aPath returned: aBoolean [
+	"As changeOfTarget:in:, the record marked #returned when aBoolean (slice WS-K45b; forgetReturned:), else #unread for a file the poll could not read (the review of slice WS-K45b, 1)."
 	| kind diskKind |
 	kind := aTarget at: 2.
 	diskKind := kind == #method
@@ -993,6 +1091,7 @@ SourcesWriter >> changeOfTarget: aTarget in: aPath [
 		source: (aTarget at: 7)
 		category: (aTarget at: 8)
 		imageSource: (aTarget at: 9)
+		mark: (aBoolean ifTrue: [ #returned ] ifFalse: [ kind == #file ifTrue: [ #unread ] ifFalse: [ nil ] ])
 ]
 
 { #category : #'disk changes' }
@@ -1120,18 +1219,48 @@ SourcesWriter >> headerTargetOf: aClassOrNil named: aClassName base: baseBytes s
 
 { #category : #'disk changes' }
 SourcesWriter >> packageTargetsOf: aPackageName base: aBaseTextOrNil disk: aDiskTextOrNil [
-	"package.st as a target when it differs on disk from its base and from the image's record rendered (tonelOfPackage:), or none."
-	| record image changed |
+	"package.st as a target when it differs on disk from its base and from the image's record rendered (tonelOfPackage:), or none. Since slice WS-K45 the texts are compared as the records they declare where they read (ClassDefinitionReader readPackage:, partsOfPackageText:): a disk version that differs from its base in its formatting alone — the comment's lines, a requirement written as a string — is no change, and one that declares the image's record — its requirements, its comment and its policies, its #globals and other keys those of its base — is the image's version, so that a hand-formatted package.st counts as changed in both only where the record changed in the image. A text that does not read is compared as text, as before: it differs, and its adoption says why it is not taken in."
+	| record image disk base same changed |
 	aBaseTextOrNil = aDiskTextOrNil ifTrue: [ ^ #() ].
 	record := PackageManager packageNamed: aPackageName asSymbol.
 	image := record isNil ifTrue: [ nil ] ifFalse: [ self tonelOfPackage: record ].
-	(aDiskTextOrNil isNil
+	disk := self class partsOfPackageText: aDiskTextOrNil.
+	base := self class partsOfPackageText: aBaseTextOrNil.
+	((disk isKindOf: Array) and: [ (base isKindOf: Array) and: [ disk = base ] ]) ifTrue: [ ^ #() ].
+	same := aDiskTextOrNil isNil
 		ifTrue: [ image isNil ]
-		ifFalse: [ image notNil and: [ image trimmed = aDiskTextOrNil trimmed ] ]) ifTrue: [ ^ #() ].
+		ifFalse: [
+			(disk isKindOf: Array)
+				ifTrue: [ record notNil and: [ (self class package: record hasParts: disk named: aPackageName) and: [ (disk at: 6) = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ #() printString ]) ] ] ]
+				ifFalse: [ image notNil and: [ image trimmed = aDiskTextOrNil trimmed ] ] ].
+	same ifTrue: [ ^ #() ].
 	changed := aBaseTextOrNil isNil
 		ifTrue: [ image notNil ]
-		ifFalse: [ image isNil or: [ image trimmed ~= aBaseTextOrNil trimmed ] ].
+		ifFalse: [
+			(base isKindOf: Array)
+				ifTrue: [ record isNil or: [ (self class package: record hasParts: base named: aPackageName) not ] ]
+				ifFalse: [ image isNil or: [ image trimmed ~= aBaseTextOrNil trimmed ] ] ].
 	^ { { 'package ', aPackageName. #package. aPackageName. nil. nil. (changed ifTrue: [ #both ] ifFalse: [ #disk ]). aDiskTextOrNil. nil. image. aBaseTextOrNil } asReadOnlyCopy }
+]
+
+{ #category : #'disk changes' }
+SourcesWriter class >> partsOfPackageText: aTextOrNil [
+	"What a package.st's text declares, for a comparison (slice WS-K45; ClassDefinitionReader readPackage:): a read-only { name. requires. comment. temporaries. classVariables. others' text } — the comment nil when empty, the #globals and other keys printed —, nil for no text, #unreadable for one that does not read."
+	| read |
+	aTextOrNil isNil ifTrue: [ ^ nil ].
+	read := [ ClassDefinitionReader readPackage: aTextOrNil ] on: Error do: [ :error | error return: nil ].
+	read isNil ifTrue: [ ^ #unreadable ].
+	^ { read at: 1. read at: 2. ((read at: 3) isNil or: [ (read at: 3) isEmpty ]) ifTrue: [ nil ] ifFalse: [ read at: 3 ]. read at: 4. read at: 5. (read at: 6) asArray printString } asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
+SourcesWriter class >> package: aPackage hasParts: someParts named: aPackageName [
+	"Whether the package record aPackage is what someParts (partsOfPackageText:) declare for the directory aPackageName: the same name, requirements, comment — none and the empty one alike — and policies. The #globals and other keys are no part of a record."
+	^ (someParts at: 1) asString = aPackageName asString
+		and: [ (someParts at: 2) asArray = (aPackage requires asArray collect: [ :each | each asSymbol ])
+		and: [ (someParts at: 3) = ((aPackage comment isNil or: [ aPackage comment isEmpty ]) ifTrue: [ nil ] ifFalse: [ aPackage comment ])
+		and: [ (someParts at: 4) == aPackage temporaries
+		and: [ (someParts at: 5) == aPackage classVariables ] ] ] ]
 ]
 
 

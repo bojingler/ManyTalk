@@ -1,12 +1,15 @@
 //! The measuring feature `placement` (ADR-025 H.4, "the cache's counts"; slice WS-P3.7; never
 //! shipped): per worker the method cache's hits and misses, which every build counts, its
-//! evictions — fills that replaced a valid entry of the current epoch, a collision of two
-//! `(class, selector)` pairs in one of the 1 024 direct-mapped slots — and its clears, the
-//! collections, the registry's installation and the epoch's moves that emptied it. The cache is
-//! indexed by the selector's virtual address (Found 1), so the counts depend on the image's object
-//! placement, the doit and the collections' copies alone, the same on every machine for one image,
-//! doit and virtual layout; `manytalk` reports them as the command returns. The wrapper counts on
-//! the fill and the clear only; a hit costs what it costs without it.
+//! evictions — fills that replaced a valid entry of the current epoch: since slice WS-SC1
+//! (ADR-026 B.5 as amended for 0.7.0, D153) a fill of a set of 1 024 × 2 whose two ways both hold
+//! the epoch's entries, its least recently used given up — and its clears, the collections, the
+//! registry's installation and the epoch's moves that emptied it. The cache is indexed by the
+//! selector's identity hash since slice WS-SC1 (by its virtual address before, ADR-025's
+//! Found 1), so the counts depend on the image's contents, the doit and when the collections fall
+//! alone, no longer on the image's object placement, a shifted virtual layout or the frozen code
+//! region's (`--gc-frozen-code on`): the same on every machine for one image and doit;
+//! `manytalk` reports them as the command returns. The wrapper counts on the fill and the clear
+//! only; a hit costs what it costs without it.
 //!
 //! **B.5's candidates** (ADR-026 B.5 and B.6 item 5; slice WS-P4.1). With the run option
 //! `MT_CACHE_SIMS=on` (read once; off by default, so that the measuring build's other sets run as
@@ -19,32 +22,33 @@
 //! open finding 6). A simulation keeps a key, never a method: a lookup it hits needs no fill; one it
 //! misses is filled when the real cache fills — at once when the real cache hit, at its `put` when
 //! the real cache missed, and not at all when the lookup found no method (`doesNotUnderstand:`, no
-//! `put`) —, so that `addr-1024x1` counts what the cache counts, hit for hit
-//! (`today_s_geometry_counts_what_the_cache_counts`).
+//! `put`) —, so that `ident-1024x2-lru` counts what the cache counts, hit for hit, since slice
+//! WS-SC1 (`addr-1024x1` before; `the_shipped_geometry_counts_what_the_cache_counts`).
 //!
-//! The index functions, for WS-A13.1 to build as simulated: the key's hash `h = (class ×
-//! 0x9E37_79B9_7F4A_7C15 + k) × 0xD6E8_FEB8_6659_FD93` (wrapping), `k` the selector's address over 8
-//! (the address index, today's) or its identity hash (`Header1::ident_hash`, a Symbol's semantic
-//! hash, ADR-001; the identity index, ADR-026 Found 4), and the set `(h >> 40) mod sets` — for
-//! 1 024 sets today's [`MethodCache::index`] bit for bit. A way is empty when it was never filled
-//! since the last clear or holds another epoch's entry (which can never hit again); a fill takes
-//! the first empty way, else the way the replacement names: the least recently used (a stamp
-//! written on every hit and fill) or the least recently filled (a stamp written on the fill alone,
-//! nothing on the hit path).
+//! The index functions, as WS-SC1 built them: the key's hash
+//! `h = (class × 0x9E37_79B9_7F4A_7C15 + k) × 0xD6E8_FEB8_6659_FD93` (wrapping), `k` the
+//! selector's address over 8 (the address index, 0.6.0's and before) or its identity hash
+//! (`Header1::ident_hash`, a Symbol's semantic hash, ADR-001; the identity index, ADR-026 Found 4,
+//! the cache's since slice WS-SC1: the key the real cache's caller computes,
+//! `send::selector_key`), and the set `(h >> 40) mod sets` — for 1 024 sets
+//! `MethodCache::set_of` bit for bit. A way is empty when it was never filled since the last
+//! clear or holds another epoch's entry (which can never hit again); a fill takes the first empty
+//! way, else the way the replacement names: the least recently used (a stamp written on every hit
+//! and fill) or the least recently filled (a stamp written on the fill alone, nothing on the hit
+//! path).
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use super::{CacheEntry, MethodCache, Resolved};
 use crate::Interpreter;
 use mt_core::Oop;
-use mt_heap::SharedHeap;
 
 /// The run option that turns the simulations on (`on`; anything else, or nothing, leaves them off).
 pub const SIMS: &str = "MT_CACHE_SIMS";
 
-/// B.5's geometries, sets × ways: today's 1 024 × 1, the three others within A.2's 64 KiB a worker
-/// (32 bytes an entry, `size_of::<Option<CacheEntry>>()`), and 2 048 × 2 and 1 024 × 4, counted as
-/// what more entries would leave.
+/// B.5's geometries, sets × ways: 0.6.0's 1 024 × 1, the three others within A.2's 64 KiB a worker
+/// (32 bytes an entry, `size_of::<Option<CacheEntry>>()`), the shipped 1 024 × 2 among them since
+/// slice WS-SC1, and 2 048 × 2 and 1 024 × 4, counted as what more entries would leave.
 pub const GEOMETRIES: [(usize, usize); 6] = [
     (1024, 1),
     (512, 2),
@@ -54,13 +58,13 @@ pub const GEOMETRIES: [(usize, usize); 6] = [
     (1024, 4),
 ];
 
-/// A simulation's index (ADR-026 B.5): the selector's address, as the cache indexes today, or its
-/// identity hash, which no object placement moves.
+/// A simulation's index (ADR-026 B.5): the selector's address, as the cache indexed until slice
+/// WS-SC1, or its identity hash, which no object placement moves, the cache's since.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimIndex {
-    /// `selector.raw() >> 3`: today's.
+    /// `selector.raw() >> 3`: 0.6.0's.
     Address,
-    /// The selector's identity hash (`H1`), its semantic hash.
+    /// The selector's identity hash (`H1`), its semantic hash: the shipped cache's since WS-SC1.
     Identity,
 }
 
@@ -258,10 +262,9 @@ impl Sim {
     }
 }
 
-/// The simulations of one cache, and where the selectors' identity hashes are read.
+/// The simulations of one cache.
 struct Sims {
     sims: Vec<Sim>,
-    heap: Option<Arc<SharedHeap>>,
     unhashed: u64,
 }
 
@@ -269,23 +272,19 @@ impl Sims {
     fn new() -> Sims {
         Sims {
             sims: sim_specs().into_iter().map(Sim::new).collect(),
-            heap: None,
             unhashed: 0,
         }
     }
 
-    /// The selector's identity hash from the heap [`attach_heap`] named; where none is attached,
-    /// or the selector is no reference, its address over 8, counted as unhashed.
-    fn ident(&mut self, selector: Oop) -> u32 {
-        if self.heap.is_none() {
-            self.heap = attached_heap();
-        }
-        match &self.heap {
-            Some(heap) if selector.is_reference() => heap.ident_hash(selector),
-            _ => {
-                self.unhashed += 1;
-                (selector.raw() >> 3) as u32
-            }
+    /// The selector's identity hash from the real cache's key (`key`, `send::selector_key`:
+    /// since slice WS-SC1 the caller reads the hash for the real cache, so the simulations attach
+    /// no heap); a selector that is no reference keys by its address over 8, counted as unhashed.
+    fn ident(&mut self, selector: Oop, key: u64) -> u32 {
+        if selector.is_reference() {
+            key as u32
+        } else {
+            self.unhashed += 1;
+            (selector.raw() >> 3) as u32
         }
     }
 
@@ -316,23 +315,6 @@ impl Sims {
 fn sims_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var(SIMS).is_ok_and(|v| v == "on"))
-}
-
-/// The heap the process opened its image into, for the identity index ([`attach_heap`]).
-static HEAP: Mutex<Option<Arc<SharedHeap>>> = Mutex::new(None);
-
-/// Names the heap whose selectors the simulations' identity index reads (`manytalk`'s measuring
-/// build, as it opens the image: one image a process). A cache takes it at its first lookup.
-pub fn attach_heap(heap: Arc<SharedHeap>) {
-    *HEAP
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(heap);
-}
-
-fn attached_heap() -> Option<Arc<SharedHeap>> {
-    HEAP.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
 }
 
 /// [`MethodCache`] with its evictions and clears counted and, under [`SIMS`], its lookups fed to
@@ -368,52 +350,46 @@ impl CountingCache {
         }
     }
 
-    /// [`MethodCache`]'s lookup, fed to the simulations.
-    pub(crate) fn get(&mut self, class: u32, selector: Oop, epoch: u64) -> Option<(Oop, Resolved)> {
-        let found = self.cache.get(class, selector, epoch);
-        if let Some(sims) = self.sims.as_deref_mut() {
-            let ident = sims.ident(selector);
-            sims.lookup(class, selector, ident, epoch, found.is_some());
-        }
-        found
-    }
-
-    /// [`get`](Self::get) with the selector's identity hash given (the tests).
-    #[cfg(test)]
-    fn get_hashed(
+    /// [`MethodCache`]'s lookup, `key` the selector's key (`send::selector_key`), fed to the
+    /// simulations.
+    pub(crate) fn get(
         &mut self,
         class: u32,
         selector: Oop,
-        ident: u32,
+        key: u64,
         epoch: u64,
-    ) -> Option<(Oop, Resolved)> {
-        let found = self.cache.get(class, selector, epoch);
+    ) -> Option<(Oop, Resolved, usize)> {
+        let found = self.cache.get(class, selector, key, epoch);
         if let Some(sims) = self.sims.as_deref_mut() {
+            let ident = sims.ident(selector, key);
             sims.lookup(class, selector, ident, epoch, found.is_some());
         }
         found
     }
 
-    /// [`MethodCache`]'s fill, counting an eviction when the slot held a valid entry of the
-    /// current epoch; the simulations that missed the key fill it too.
+    /// [`MethodCache`]'s fill, answering its slot and counting an eviction when the set's ways
+    /// all held valid entries of the current epoch (ADR-026 B.5: a fill takes an empty way first);
+    /// the simulations that missed the key fill it too.
     pub(crate) fn put(
         &mut self,
         class: u32,
         selector: Oop,
+        key: u64,
         method: Oop,
         resolved: Resolved,
         epoch: u64,
-    ) {
-        let index = MethodCache::index(class, selector);
-        if let Some(Some(CacheEntry { epoch: e, .. })) = self.cache.entries.get(index)
-            && *e == epoch
-        {
+    ) -> usize {
+        let set = &self.cache.sets[MethodCache::set_of(class, key)];
+        if set.0.iter().all(|e| e.is_some_and(|e| e.epoch == epoch)) {
             self.evictions += 1;
         }
-        self.cache.put(class, selector, method, resolved, epoch);
+        let slot = self
+            .cache
+            .put(class, selector, key, method, resolved, epoch);
         if let Some(sims) = self.sims.as_deref_mut() {
             sims.filled(class, selector, epoch);
         }
+        slot
     }
 
     /// Empties the cache, counting the clear, and the simulations with it.
@@ -425,9 +401,9 @@ impl CountingCache {
         }
     }
 
-    /// The address of the cache's first entry (its entries are one allocation).
+    /// The address of the cache's first entry (its sets are one allocation).
     pub fn entries_address(&self) -> usize {
-        self.cache.entries.as_ptr() as usize
+        self.cache.sets.as_ptr() as usize
     }
 
     /// The simulations' counts by name, and the lookups whose identity hash was not read; `None`
@@ -533,6 +509,7 @@ pub fn hot_functions() -> [(&'static str, usize); 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::send::CACHE_WAYS;
 
     fn selector(k: u64) -> Oop {
         Oop::from_address(0x0000_1000_0000_0000 + 8 * k)
@@ -549,8 +526,9 @@ mod tests {
             .1
     }
 
-    /// A lookup as `lookup_cached` makes it: the cache's answer, else a fill when `found` (the
-    /// method exists; a missing one is `doesNotUnderstand:`, no fill).
+    /// A lookup as `lookup_cached` makes it, `ident` the selector's identity hash (its key): the
+    /// cache's answer, else a fill when `found` (the method exists; a missing one is
+    /// `doesNotUnderstand:`, no fill).
     fn lookup(
         cache: &mut CountingCache,
         class: u32,
@@ -559,37 +537,46 @@ mod tests {
         epoch: u64,
         found: bool,
     ) {
-        if cache
-            .get_hashed(class, selector(sel), ident, epoch)
-            .is_none()
-            && found
-        {
-            cache.put(class, selector(sel), selector(99), Resolved::Body, epoch);
+        let key = u64::from(ident);
+        if cache.get(class, selector(sel), key, epoch).is_none() && found {
+            cache.put(
+                class,
+                selector(sel),
+                key,
+                selector(99),
+                Resolved::Body,
+                epoch,
+            );
         }
     }
 
     #[test]
-    fn a_fill_over_a_valid_entry_of_the_epoch_is_an_eviction() {
-        // ADR-025 H.4: a collision of two (class, selector) pairs in one slot under one epoch
-        // is an eviction; a fill of an empty slot or over another epoch's entry is not; a
-        // clear is counted; hits and misses are the cache's own.
-        let slot = MethodCache::index(7, selector(1));
-        let other = (2u64..1 << 20)
-            .find(|&k| MethodCache::index(7, selector(k)) == slot)
-            .expect("a colliding selector");
+    fn a_fill_of_a_set_full_of_the_epochs_entries_is_an_eviction() {
+        // ADR-025 H.4 under ADR-026 B.5's geometry (slice WS-SC1): three (class, selector) pairs
+        // of one set under one epoch — the first two fill its two ways, the third evicts the least
+        // recently used; a fill of an empty way or over another epoch's entries is none; a clear
+        // is counted; hits and misses are the cache's own.
+        let set = MethodCache::set_of(7, 1);
+        let keys: Vec<u64> = (1u64..)
+            .filter(|&k| MethodCache::set_of(7, k) == set)
+            .take(3)
+            .collect();
         let method = selector(99);
         let mut cache = CountingCache::with_sims(false);
-        cache.put(7, selector(1), method, Resolved::Body, 3);
-        assert_eq!(cache.evictions, 0, "an empty slot");
-        assert!(cache.get(7, selector(1), 3).is_some());
-        cache.put(7, selector(other), method, Resolved::Body, 3);
-        assert_eq!(cache.evictions, 1, "the slot held the epoch's entry");
-        cache.put(7, selector(1), method, Resolved::Body, 4);
-        assert_eq!(cache.evictions, 1, "another epoch's entry is stale");
+        let first = cache.put(7, selector(keys[0]), keys[0], method, Resolved::Body, 3);
+        let second = cache.put(7, selector(keys[1]), keys[1], method, Resolved::Body, 3);
+        assert_eq!(cache.evictions, 0, "two empty ways");
+        assert_eq!((first, second), (CACHE_WAYS * set, CACHE_WAYS * set + 1));
+        assert!(cache.get(7, selector(keys[0]), keys[0], 3).is_some());
+        let third = cache.put(7, selector(keys[2]), keys[2], method, Resolved::Body, 3);
+        assert_eq!(cache.evictions, 1, "both ways held the epoch's entries");
+        assert_eq!(third, second, "the least recently used");
+        cache.put(7, selector(keys[1]), keys[1], method, Resolved::Body, 4);
+        assert_eq!(cache.evictions, 1, "another epoch's entries are stale");
         cache.clear();
-        cache.put(7, selector(other), method, Resolved::Body, 4);
+        cache.put(7, selector(keys[2]), keys[2], method, Resolved::Body, 4);
         assert_eq!((cache.evictions, cache.clears), (1, 1));
-        assert_eq!((cache.hits, cache.misses), (1, 4));
+        assert_eq!((cache.hits, cache.misses), (1, 5));
         assert!(cache.sims().is_none(), "no simulation unless asked for");
     }
 
@@ -623,10 +610,11 @@ mod tests {
     }
 
     #[test]
-    fn today_s_geometry_counts_what_the_cache_counts() {
-        // The simulation of 1 024 × 1 under the address index is the cache: every lookup, fill,
-        // eviction and clear, over lookups that collide, refill, miss a method (no fill), cross
-        // an epoch and a clear (a stand-in for a collection).
+    fn the_shipped_geometry_counts_what_the_cache_counts() {
+        // ADR-026 B.5 (slice WS-SC1): the simulation of 1 024 × 2 under the identity index with
+        // LRU is the cache — every lookup, fill, eviction and clear, over lookups that collide,
+        // refill, miss a method (no fill), cross an epoch and a clear (a stand-in for a
+        // collection); 0.6.0's 1 024 × 1 under the address index counts otherwise.
         let mut cache = CountingCache::with_sims(true);
         let mut x = 0x2545_F491_4F6C_DD1Du64;
         for step in 0..200_000u64 {
@@ -656,8 +644,9 @@ mod tests {
             evictions: cache.evictions,
         };
         assert!(real.evictions > 1000 && real.hits > 1000, "{real:?}");
-        assert_eq!(counts_of(&cache, "addr-1024x1"), real);
-        assert_ne!(counts_of(&cache, "addr-1024x2-lru"), real);
+        assert_eq!(counts_of(&cache, "ident-1024x2-lru"), real);
+        assert_ne!(counts_of(&cache, "addr-1024x1"), real);
+        assert_ne!(counts_of(&cache, "ident-1024x2-lrf"), real);
         // The ways never lose a lookup: every simulation sees as many hits and fills as lookups
         // that found a method.
         let report = cache.sims().unwrap();
@@ -803,9 +792,10 @@ mod tests {
         assert_eq!(counts_of(&cache, "addr-1024x1").evictions, 19);
         assert_eq!(counts_of(&cache, "ident-1024x1").evictions, 0);
         assert_eq!(cache.sims().unwrap().unhashed, 0);
-        // Without a heap attached the lookup counts as unhashed and indexes by its address.
+        // A selector that is no reference has no hash: unhashed, keyed by its bits over 8.
         let mut bare = CountingCache::with_sims(true);
-        assert!(bare.get(7, selector(1), 1).is_none());
+        let immediate = Oop::small_integer(5).unwrap();
+        assert!(bare.get(7, immediate, immediate.raw() >> 3, 1).is_none());
         assert_eq!(bare.sims().unwrap().unhashed, 1);
     }
 

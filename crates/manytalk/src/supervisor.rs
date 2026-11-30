@@ -22,7 +22,9 @@
 //! is `c {"start":…}` — under `serve` with the tokens, the port and the greeting, through the pipe
 //! and never on a command line —; the child answers `c {"ready":…}` once it serves, naming the
 //! unit its change journal recovered to, and `c {"stopped":…}` at a clean stop. The child's
-//! standard error is the parent's.
+//! standard error is the parent's. Since slice WS-MV10 a read-only parent that took writing over
+//! when the writer ended — or that names a new writer — tells its child `c {"floor":…}`, the
+//! start line's floor fields, read as fail-safe as the start line ([`crate::takeover`]).
 //!
 //! # The watchdog (J.6)
 //!
@@ -109,14 +111,16 @@ const EVALUATE_DEFAULT: Duration = Duration::from_secs(60);
 
 /// How long a request of the image's to the client holds the deadlines at most (slice WS-MV9,
 /// the review's m2): an approval's question lives ten minutes (`McpApproval lifetimeMillis`) and is
-/// withdrawn then, so one still open a minute later is one nobody will answer or withdraw.
+/// withdrawn then, so one still open a minute later is one nobody will answer or withdraw. Since
+/// slice WS-K47 the parent withdraws such a question itself ([`Tracker::hold`]), and the limit
+/// `hold` ([`Limits::hold`]) shortens the bound for the tests.
 const SERVER_REQUEST_HOLD: Duration = Duration::from_secs(600 + 60);
 
 /// The watchdog's limits (J.6, J.11: judgements, each default with its reason), set by
 /// [`LIMITS_ENV`] as `name=seconds` pairs separated by commas — `silence`, `slice`, `round`,
-/// `call`, `margin`, `probe`, `accept`, `window`, and `restarts` a count —, the defaults otherwise;
-/// a debug build, which the tests run under load and Claude Code does not, triples every default
-/// time, never a time the variable sets.
+/// `call`, `margin`, `probe`, `accept`, `window`, `hold` (for the tests), and `restarts` a count —,
+/// the defaults otherwise; a debug build, which the tests run under load and Claude Code does not,
+/// triples every default time but `hold`'s, never a time the variable sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Limits {
     /// No line at all from the child for this long: hung (5 s: the reporter writes five lines a
@@ -144,6 +148,11 @@ pub(crate) struct Limits {
     pub restarts: usize,
     /// The window `restarts` counts in (600 s, J.6's ten minutes).
     pub window: Duration,
+    /// How long a request of the image's to the client holds the deadlines at most before the
+    /// parent withdraws it ([`SERVER_REQUEST_HOLD`], never tripled: an approval's question lives
+    /// its ten minutes in every build). For the tests (slice WS-K47), which set it short; nothing
+    /// else should.
+    pub hold: Duration,
 }
 
 impl Default for Limits {
@@ -160,6 +169,7 @@ impl Default for Limits {
             accept: seconds(30),
             restarts: 3,
             window: Duration::from_secs(600),
+            hold: SERVER_REQUEST_HOLD,
         }
     }
 }
@@ -200,6 +210,7 @@ impl Limits {
                 "probe" => limits.probe = time,
                 "accept" => limits.accept = time,
                 "window" => limits.window = time,
+                "hold" => limits.hold = time,
                 "restarts" if number.fract() == 0.0 => limits.restarts = number as usize,
                 other => return Err(format!("`{other}` names no limit")),
             }
@@ -397,6 +408,9 @@ pub(crate) static CHILD_STOP: AtomicBool = AtomicBool::new(false);
 pub(crate) struct ChildControl {
     /// Set by `{"stop":…}`.
     pub stop: Arc<AtomicBool>,
+    /// The parent's word on the floor, `{"floor":…}` (ADR-035 K.7; slice WS-MV10): the writer
+    /// ended and this child writes now, or another process writes, named so.
+    pub floor: crate::takeover::FloorFeed,
 }
 
 /// A child's link to its parent: its framed standard output, the start line, its controls.
@@ -425,10 +439,10 @@ pub(crate) fn child_start(feeder: Option<Feeder>) -> Result<ChildLink, String> {
     let out = FramedOut::stdout();
     let control = ChildControl::default();
     let (started, start) = mpsc::channel::<Value>();
-    let stop = Arc::clone(&control.stop);
+    let controls = control.clone();
     let spawned = std::thread::Builder::new()
         .name("supervised-input".to_string())
-        .spawn(move || demultiplex(std::io::stdin(), feeder.as_ref(), &started, &stop));
+        .spawn(move || demultiplex(std::io::stdin(), feeder.as_ref(), &started, &controls));
     if spawned.is_err() {
         return Err("cannot read the parent's pipe".to_string());
     }
@@ -448,8 +462,9 @@ fn demultiplex<R: Read>(
     reader: R,
     feeder: Option<&Feeder>,
     started: &Sender<Value>,
-    stop: &AtomicBool,
+    control: &ChildControl,
 ) {
+    let stop = &control.stop;
     let mut reader = BufReader::new(reader);
     let mut told = false;
     loop {
@@ -479,6 +494,10 @@ fn demultiplex<R: Read>(
                         if let Some(feeder) = feeder {
                             feeder.end();
                         }
+                    } else if let Some(floor) = value.get("floor") {
+                        // ADR-035 K.7 (slice WS-MV10): the parent took writing over, or names a
+                        // new writer; read as fail-safe as the start line.
+                        control.floor.put(read_only_word(floor));
                     }
                 }
                 Some(Frame::Health(_)) | None => {}
@@ -604,13 +623,16 @@ pub(crate) fn mcp_child(
             return ExitCode::from(1);
         }
     };
-    let body = match config(&link.start) {
+    let mut body = match config(&link.start) {
         Ok(body) => body,
         Err(message) => {
             errln!("manytalk mcp: {message}");
             return ExitCode::from(1);
         }
     };
+    // The parent's word on the floor while the body serves (ADR-035 K.7; slice WS-MV10).
+    body.floor = link.control.floor.clone();
+    body.page = PageLine(Some(link.out.clone()));
     let progress = Arc::new(HostProgress::default());
     report_health(&link.out, &progress, ReadyExtra::default());
     let code = crate::mcp::body(&body, &channel, &progress);
@@ -647,6 +669,57 @@ pub(crate) fn read_only_word(start: &Value) -> Option<String> {
         || "the supervisor did not say that this process writes the project".to_string(),
         str::to_string,
     ))
+}
+
+/// The port the browser tools of an earlier child bound, which a start line carries as `pagePort`
+/// once a child's `ready` line named it (slice WS-MC5): the next child binds it again, so that a
+/// tab opened before reconnects to it.
+pub(crate) fn page_port(start: &Value) -> Option<u16> {
+    start
+        .get("pagePort")
+        .and_then(Value::as_int)
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|&port| port != 0)
+}
+
+/// Where a supervised child tells its parent the port and the token the browser tools' page is
+/// served under, after every bind (slice WS-MC5's review, S2): `c {"page": {"port": …, "token":
+/// …}}` on the pipe to the parent, the children's alone. The first image's line and a rewind's
+/// alike, so that the parent's start line for a later child names the page where the tab is —
+/// after a rewind that gave way to a free port too. Silent outside a supervised child.
+#[derive(Clone, Default)]
+pub(crate) struct PageLine(Option<FramedOut>);
+
+impl std::fmt::Debug for PageLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "PageLine(to the parent)"
+        } else {
+            "PageLine(none)"
+        })
+    }
+}
+
+impl PageLine {
+    /// Tells the parent the page's port and token.
+    pub(crate) fn tell(&self, port: u16, token: &str) {
+        if let Some(out) = &self.0 {
+            out.control(&Value::object([(
+                "page",
+                Value::object([("port", Value::count(port)), ("token", Value::str(token))]),
+            )]));
+        }
+    }
+}
+
+/// The page's token a start line carries as `pageToken` (slice WS-MC5): the front's, or the one an
+/// earlier child's page line named, so that a tab opened before is admitted by the next image.
+pub(crate) fn page_token(start: &Value) -> Option<String> {
+    start
+        .get("pageToken")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty() && token.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_string)
 }
 
 /// The `restarted` word a start line carries for the host's words (`image_info`), if any.
@@ -999,6 +1072,16 @@ pub(crate) enum Check {
     Hung(String),
 }
 
+/// What becomes of a line of the client's ([`Tracker::client_line`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ClientLine {
+    /// It goes on to the child.
+    Child,
+    /// The client's answer to a request of the image's that the parent withdrew (its id, as JSON
+    /// text; slice WS-K47): taken for no question, kept from the child.
+    Withdrawn(String),
+}
+
 /// The requests in flight and what the client's session needs carried to a new child (the
 /// module documentation). A request past its deadline does not kill the image by itself: the
 /// parent asks the endpoint whether it is alive — a `ping` it answers whatever a call waits for,
@@ -1014,8 +1097,13 @@ pub(crate) struct Tracker {
     /// The ids, as JSON text, of the server's requests to the client not yet answered — nor
     /// withdrawn by the image's `notifications/cancelled` (an approval's question that expired or
     /// was answered elsewhere; slice WS-MV9).
-    /// Each with when it was sent: one older than [`SERVER_REQUEST_HOLD`] holds nothing.
+    /// Each with when it was sent: one open for [`Limits::hold`] leaves for `withdrawn`, the
+    /// parent withdrawing it from the client and answering it to the image ([`Tracker::hold`]).
     server_requests: BTreeMap<String, Instant>,
+    /// The ids, as JSON text, of the server's requests the bound withdrew (slice WS-K47): every
+    /// answer of the client's to one is taken for no question, never handed to the child that
+    /// asked, until that child sends a request of the id again or is gone.
+    withdrawn: BTreeSet<String>,
     /// The client's `initialize` line, and its `notifications/initialized`.
     initialize: Option<Vec<u8>>,
     initialized: Option<Vec<u8>>,
@@ -1078,10 +1166,11 @@ impl Tracker {
         }
     }
 
-    /// A line of the client's, about to go to child `generation`.
-    fn client_line(&mut self, line: &[u8], generation: u64, now: Instant) {
+    /// A line of the client's for child `generation`, and whether it goes on to the child: an
+    /// answer to a question the parent withdrew does not (slice WS-K47).
+    fn client_line(&mut self, line: &[u8], generation: u64, now: Instant) -> ClientLine {
         let Ok(value) = json::parse(line) else {
-            return;
+            return ClientLine::Child;
         };
         match (value.get("method").and_then(Value::as_str), value.get("id")) {
             (Some("initialize"), Some(_)) => self.initialize = Some(line.to_vec()),
@@ -1092,18 +1181,26 @@ impl Tracker {
                 if let Some(id) = value.get("params").and_then(|p| p.get("requestId")) {
                     self.finish(&json::render(id), now);
                 }
-                return;
+                return ClientLine::Child;
             }
             (None, Some(id)) => {
-                // The client's answer to a request of the server's (an elicitation).
-                self.server_requests.remove(&json::render(id));
-                return;
+                // The client's answer to a request of the server's (an elicitation). Every one to
+                // a question the parent withdrew is taken for none: whoever cancels a request
+                // ignores its later response (the cancellation page of revision 2025-11-25), and
+                // the image may still hold the approval it asked for.
+                let key = json::render(id);
+                if self.withdrawn.contains(&key) {
+                    return ClientLine::Withdrawn(key);
+                }
+                self.server_requests.remove(&key);
+                return ClientLine::Child;
             }
             _ => {}
         }
         if let Some(request) = Request::of(line, generation, &self.limits, self.cap) {
             self.add(request, now);
         }
+        ClientLine::Child
     }
 
     /// A message of the child's for the client: whether it goes on to the client (a response to the
@@ -1140,7 +1237,10 @@ impl Tracker {
                 }
             }
             (Some(_), Some(id)) => {
-                self.server_requests.insert(json::render(id), now);
+                let key = json::render(id);
+                // An id asked again is the new request's, whose answer the child takes.
+                self.withdrawn.remove(&key);
+                self.server_requests.insert(key, now);
             }
             (Some("notifications/cancelled"), None) => {
                 // The image withdrew a request of its own (an elicitation whose approval expired,
@@ -1156,10 +1256,25 @@ impl Tracker {
     }
 
     /// Holds or releases the deadlines: held while the child does not serve or a request of the
-    /// server's waits for the client, the time held added back when they run again.
-    fn hold(&mut self, serving: bool, now: Instant) {
-        self.server_requests
-            .retain(|_, sent| now.saturating_duration_since(*sent) < SERVER_REQUEST_HOLD);
+    /// server's waits for the client, the time held added back when they run again. A request of
+    /// the server's open for [`Limits::hold`], neither answered nor withdrawn by the image, holds
+    /// nothing from then on: answers the ids, as JSON text, of those it dropped now, which the
+    /// parent withdraws toward the client as at a restart ([`withdrawal_line`]) and answers to the
+    /// image with the supervisor's mark ([`withdrawn_answer_line`]; slice WS-K47, WS-MV9's
+    /// re-check n3); the client's every later answer to one is taken for no question
+    /// ([`Tracker::client_line`]).
+    fn hold(&mut self, serving: bool, now: Instant) -> Vec<String> {
+        let bound = self.limits.hold;
+        let dropped: Vec<String> = self
+            .server_requests
+            .iter()
+            .filter(|(_, sent)| now.saturating_duration_since(**sent) >= bound)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &dropped {
+            self.server_requests.remove(id);
+            self.withdrawn.insert(id.clone());
+        }
         let held = !serving || !self.server_requests.is_empty();
         match (held, self.held_since) {
             (true, None) => self.held_since = Some(now),
@@ -1174,6 +1289,7 @@ impl Tracker {
             }
             _ => {}
         }
+        dropped
     }
 
     /// The request past its deadline, if one is.
@@ -1247,6 +1363,8 @@ impl Tracker {
         let open = std::mem::take(&mut self.server_requests)
             .into_keys()
             .collect();
+        // A new child's requests are its own, whatever their ids.
+        self.withdrawn.clear();
         self.swallow.clear();
         self.held_since = None;
         self.probe = None;
@@ -1282,9 +1400,12 @@ impl Tracker {
     }
 }
 
-/// The parent's `notifications/cancelled` of a request a dead child sent the client and left open
-/// (`id` its JSON text; slice WS-MV9, the review's m1): the client's dialog for it answers no image
-/// now, and its late answer would reach the new child, whose questions are numbered afresh.
+/// The parent's `notifications/cancelled` toward the client of a request of the image's that is
+/// left open (`id` its JSON text), the reason "the image `what`: nothing was written": one a dead
+/// child sent (slice WS-MV9, the review's m1), whose dialog answers no image now and whose late
+/// answer reaches the new child, which numbers its questions afresh and takes it for none; or one
+/// open past [`Limits::hold`] (slice WS-K47), whose late answers the parent keeps from the child
+/// ([`Tracker::client_line`]) and which it answers to the image itself ([`withdrawn_answer_line`]).
 pub(crate) fn withdrawal_line(id: &str, what: &str) -> Vec<u8> {
     let id = json::parse(id.as_bytes()).unwrap_or(Value::Null);
     let message = Value::object([
@@ -1303,6 +1424,38 @@ pub(crate) fn withdrawal_line(id: &str, what: &str) -> Vec<u8> {
     ]);
     json::render(&message).into_bytes()
 }
+
+/// The parent's answer to the image for a request of its own that the parent withdrew from the
+/// client past [`Limits::hold`] (`id` its JSON text; slice WS-K47): a JSON-RPC error response
+/// marked as the supervisor's — code [`WITHDRAWN_CODE`] (implementation-defined) and data
+/// `{"withdrawnBy":"supervisor"}` —, message `text`. The image tells it from a client's own error
+/// (`McpEndpoint >> isSupervisorWithdrawal:`, any other error response a no, declined): the
+/// approval is forgotten as unanswered and the call it held answered `approvalTimedOut`, as an
+/// expired approval's call is, rather than waiting for the client's own limit
+/// (`McpEndpoint >> timeOut:for:`).
+pub(crate) fn withdrawn_answer_line(id: &str, text: &str) -> Vec<u8> {
+    let id = json::parse(id.as_bytes()).unwrap_or(Value::Null);
+    let message = Value::object([
+        ("jsonrpc", Value::str("2.0")),
+        ("id", id),
+        (
+            "error",
+            Value::object([
+                ("code", Value::Int(WITHDRAWN_CODE)),
+                ("message", Value::str(text)),
+                (
+                    "data",
+                    Value::object([("withdrawnBy", Value::str("supervisor"))]),
+                ),
+            ]),
+        ),
+    ]);
+    json::render(&message).into_bytes()
+}
+
+/// The error code of the parent's answer for a request it withdrew ([`withdrawn_answer_line`]),
+/// which the image reads with its data's mark (`McpEndpoint >> isSupervisorWithdrawal:`).
+const WITHDRAWN_CODE: i64 = -32099;
 
 /// The answer to `request`, which a dead child left in flight: a tool error for a `tools/call`
 /// (tag `restarted`), JSON-RPC's internal error for any other request (J.6).
@@ -1443,6 +1596,9 @@ pub(crate) struct McpParent {
     /// What the start line carries beside the restart — WS-MV5's `readOnly`, the parent's word on
     /// whether the child writes.
     pub start: Vec<(String, Value)>,
+    /// A read-only parent's watch on the project's marker (ADR-035 K.7; slice WS-MV10), to take
+    /// writing over when the writer ends.
+    pub floor: Option<crate::takeover::FloorWatch>,
 }
 
 /// How the parent's loop ends.
@@ -1453,7 +1609,7 @@ enum Ending {
 
 /// The parent of `manytalk mcp` (the module documentation): the client's channel over standard
 /// input and output, the child started and restarted. Answers the command's exit code.
-pub(crate) fn mcp(parent: &McpParent) -> ExitCode {
+pub(crate) fn mcp(parent: McpParent) -> ExitCode {
     let limits = Limits::from_env();
     let (events, inbox) = mpsc::channel::<Event>();
     // The client's output: a writer thread, as the unsupervised command's.
@@ -1482,6 +1638,8 @@ pub(crate) fn mcp(parent: &McpParent) -> ExitCode {
         ever_ready: false,
         watch: Watch::new(limits, Instant::now()),
         restarting: None,
+        floor: parent.floor,
+        taken: None,
     };
     let mut running = match state.spawn(None) {
         Ok(running) => running,
@@ -1542,6 +1700,22 @@ struct Parent {
     watch: Watch,
     /// What the last restart was for, until its child is ready.
     restarting: Option<String>,
+    /// While the parent serves the project read-only, its watch on the marker (ADR-035 K.7; slice
+    /// WS-MV10).
+    floor: Option<crate::takeover::FloorWatch>,
+    /// The marker this parent took over when the writer ended, held across every restart as a
+    /// writer's start holds it, and released when the parent ends.
+    taken: Option<crate::mcp::ProjectLock>,
+}
+
+impl Drop for Parent {
+    /// The marker a take-over took is released with the parent, after its child ended — as the
+    /// front releases the one it took at the start.
+    fn drop(&mut self) {
+        if let Some(lock) = self.taken.take() {
+            lock.release();
+        }
+    }
 }
 
 /// How long the parent waits for its child's stop after the client went away: the child's own
@@ -1560,6 +1734,64 @@ fn fresh_secret() -> Result<String, String> {
 }
 
 impl Parent {
+    /// While the project is served read-only: the marker tried, at most every
+    /// [`crate::takeover::POLL`] (ADR-035 K.7; slice WS-MV10). Taken — the writer ended —, this
+    /// parent writes: it says so in `mcp.writer`, removes what a writer's start removes, holds the
+    /// marker, starts every later child writing and tells this one (`{"floor": …}`), whose body
+    /// opens the journal before its floor. Held under new words — another reader won, or a new
+    /// start —, the floor names the new writer, in the start line and to the child.
+    fn poll_floor(&mut self, running: &Running, now: Instant) {
+        let Some(watch) = self.floor.as_mut() else {
+            return;
+        };
+        let read_only = match watch.poll(now) {
+            None => return,
+            Some(crate::takeover::FloorChange::Took(lock)) => {
+                watch.took(&lock);
+                self.taken = Some(lock);
+                self.floor = None;
+                None
+            }
+            Some(crate::takeover::FloorChange::Writer(words, changed)) => {
+                if changed {
+                    errln!(
+                        "manytalk {}: {words} writes this project now; this process still serves it read-only",
+                        self.role.name()
+                    );
+                }
+                Some(words)
+            }
+        };
+        self.start
+            .retain(|(key, _)| key != "writes" && key != "readOnly");
+        self.start.extend(floor_fields(read_only.as_deref()));
+        running.control(&crate::takeover::floor_line(read_only.as_deref()));
+    }
+
+    /// The port a child's browser tools bound and the page's token, as its `{"page": …}` line
+    /// names them after every bind — its first image's and every rewind's (slice WS-MC5 and its
+    /// review, S2) —, kept in the start line of every later child (`pagePort`, `pageToken`),
+    /// which serves the page under them again: a token fresh when the port before was taken.
+    fn keep_page(&mut self, page: &Value) {
+        let port = page
+            .get("port")
+            .and_then(Value::as_int)
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|&port| port != 0);
+        let token = page
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty() && token.bytes().all(|b| b.is_ascii_hexdigit()));
+        if let (Some(port), Some(token)) = (port, token) {
+            self.start
+                .retain(|(key, _)| key != "pagePort" && key != "pageToken");
+            self.start
+                .push(("pagePort".to_string(), Value::count(port)));
+            self.start
+                .push(("pageToken".to_string(), Value::str(token)));
+        }
+    }
+
     /// Starts the next child, after `restarted` (why) for a restart.
     fn spawn(&mut self, restarted: Option<&str>) -> Result<Running, String> {
         self.generation += 1;
@@ -1627,8 +1859,12 @@ impl Parent {
             match event {
                 Ok(Event::Client(Read1::Line(line))) => {
                     if stopping.is_none() {
-                        self.tracker.client_line(&line, running.generation, now);
-                        running.send(MESSAGE, &line);
+                        match self.tracker.client_line(&line, running.generation, now) {
+                            ClientLine::Child => running.send(MESSAGE, &line),
+                            ClientLine::Withdrawn(id) => errln!(
+                                "manytalk mcp: the client's answer to the image's request {id}, which was withdrawn, is taken for no question"
+                            ),
+                        }
                     }
                 }
                 Ok(Event::Client(Read1::TooLong(length))) => {
@@ -1671,6 +1907,8 @@ impl Parent {
                                             client.output.write_line(&answer_line(&request, &text));
                                     }
                                 }
+                            } else if let Some(page) = control.get("page") {
+                                self.keep_page(page);
                             } else if let Some(stopped) = control.get("stopped") {
                                 // A body that failed (its endpoint stopped serving) is a crash.
                                 running.stopped_cleanly =
@@ -1727,7 +1965,23 @@ impl Parent {
                 }
                 continue;
             }
-            self.tracker.hold(self.watch.serving(), now);
+            self.poll_floor(running, now);
+            let bound = self.limits.hold.as_secs_f64();
+            for id in self.tracker.hold(self.watch.serving(), now) {
+                // Slice WS-K47 (WS-MV9's re-check, n3): a question of the image's that nobody
+                // answered or withdrew within the bound is withdrawn toward the client, as at a
+                // restart, so that the client's dialog for it may close, and answered to the image
+                // with the supervisor's mark, so that a call it holds ends approvalTimedOut.
+                errln!(
+                    "manytalk mcp: the image's request {id} to the client got no answer and no withdrawal within {bound} s; withdrawing it toward the client"
+                );
+                let what = format!("kept this question open for {bound} s");
+                let _ = client.output.write_line(&withdrawal_line(&id, &what));
+                let text = format!(
+                    "the client gave no answer within {bound} s: the supervisor withdrew the request"
+                );
+                running.send(MESSAGE, &withdrawn_answer_line(&id, &text));
+            }
             let hung = match self.watch.verdict(now) {
                 Some(why) => Some(why),
                 None => match self.tracker.check(now) {
@@ -1954,6 +2208,7 @@ pub(crate) fn serve_http(
     build: Option<std::path::PathBuf>,
     token: Option<String>,
     rule: mt_net::AdmissionRule,
+    floor: Option<crate::takeover::FloorWatch>,
     mut announce: impl FnMut() -> Result<Announced, String>,
 ) -> Result<ExitCode, String> {
     let limits = Limits::from_env();
@@ -1980,6 +2235,8 @@ pub(crate) fn serve_http(
         ever_ready: false,
         watch: Watch::new(limits, Instant::now()),
         restarting: None,
+        floor,
+        taken: None,
     };
     let mut running = parent.spawn(None)?;
     {
@@ -2147,7 +2404,9 @@ pub(crate) fn serve_http(
                         limits.accept.as_secs()
                     ));
                 }
-                state.tracker.hold(serving, now);
+                // Over HTTP the questions travel on their calls' streams, which the tracker does
+                // not read (`restart_http`): it holds none, and drops none to withdraw.
+                let _ = state.tracker.hold(serving, now);
                 state.tracker.check(now)
             });
             match check {
@@ -2175,6 +2434,8 @@ pub(crate) fn serve_http(
             if let Some(code) = parent.restart_http(&mut running, &what, &proxy)? {
                 break Ok(code);
             }
+        } else if !stop_sent {
+            parent.poll_floor(&running, now);
         }
     };
     proxy.update(|state| {
@@ -2817,6 +3078,41 @@ fn exit_code_of(status: Option<ExitStatus>) -> ExitCode {
 mod tests {
     use super::*;
 
+    /// ADR-035 K.7 (slice WS-MV10): the parent's `{"floor": …}` reaches the body through the
+    /// child's demultiplexer, read as fail-safe as the start line — writes only on an explicit
+    /// `"writes": true` with no writer named.
+    #[test]
+    fn a_floor_line_reaches_the_body_read_as_the_start_line_is() {
+        let (started, _start) = mpsc::channel();
+        let word = |lines: &[u8]| {
+            let control = ChildControl::default();
+            demultiplex(lines, None, &started, &control);
+            control.floor.take()
+        };
+        assert_eq!(
+            word(b"c {\"floor\":{\"writes\":true}}\nc {\"stop\":\"input\"}\n"),
+            Some(None)
+        );
+        assert_eq!(
+            word(b"c {\"floor\":{\"writes\":false,\"readOnly\":\"process 9\"}}\nc {\"stop\":\"input\"}\n"),
+            Some(Some("process 9".to_string()))
+        );
+        let failsafe = word(
+            b"c {\"floor\":{\"writes\":true,\"readOnly\":\"process 9\"}}\nc {\"stop\":\"input\"}\n",
+        );
+        assert_eq!(failsafe, Some(Some("process 9".to_string())));
+        let unsaid = word(b"c {\"floor\":{}}\nc {\"stop\":\"input\"}\n");
+        assert!(
+            unsaid.is_some_and(|word| word.is_some_and(|w| w.contains("did not say"))),
+            "a floor line that does not say it writes is read-only"
+        );
+        assert_eq!(word(b"c {\"stop\":\"input\"}\n"), None);
+        assert_eq!(
+            crate::takeover::floor_line(None),
+            Value::object([("floor", Value::object([("writes", Value::Bool(true))]))])
+        );
+    }
+
     #[test]
     fn frames_read_their_prefixes() {
         assert_eq!(
@@ -3050,6 +3346,150 @@ mod tests {
                 .and_then(|p| p.get("requestId"))
                 .and_then(Value::as_str),
             Some("manytalk-approval-ab-2")
+        );
+    }
+
+    /// Slice WS-K47 (WS-MV9's re-check, n3): a question the bound drops is answered once, for the
+    /// parent to withdraw toward the client as at a restart and to answer to the image, and every
+    /// later answer of the client's to it is taken for no question — never handed to the child
+    /// —; before, the bound forgot it without a word and the late answer reached the image. The
+    /// bound is made short here (`hold=2`): no real wait. `tests/supervisor.rs` runs the parent's
+    /// side through the binary.
+    #[test]
+    fn a_question_past_the_bound_is_withdrawn_and_its_late_answer_taken_for_none() {
+        let t0 = Instant::now();
+        assert_eq!(Limits::default().hold, SERVER_REQUEST_HOLD);
+        let limits = Limits::parse("hold=2").unwrap();
+        assert_eq!(limits.hold, Duration::from_secs(2));
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        let second = Duration::from_secs(1);
+        assert_eq!(
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#),
+                1,
+                t0
+            ),
+            ClientLine::Child
+        );
+        let first = r#""manytalk-approval-ab-1""#;
+        let other = r#""manytalk-approval-ab-2""#;
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-1","method":"elicitation/create","params":{}}"#),
+            t0
+        ));
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-2","method":"elicitation/create","params":{}}"#),
+            t0 + second
+        ));
+        // Within the bound: both hold the deadlines, none is dropped.
+        assert!(tracker.hold(true, t0).is_empty());
+        assert!(tracker.hold(true, t0 + second).is_empty());
+        assert_eq!(tracker.overdue(t0 + second), None);
+        // At the bound the first is dropped, once; the second still holds.
+        assert_eq!(tracker.hold(true, t0 + second * 2), vec![first.to_string()]);
+        assert!(tracker.hold(true, t0 + second * 2).is_empty());
+        assert_eq!(tracker.overdue(t0 + second * 2 + limits.call * 2), None);
+        // Then the second: the deadlines run again, the 3 s held added back to the browsing call.
+        let past = t0 + second * 3;
+        assert_eq!(tracker.hold(true, past), vec![other.to_string()]);
+        assert_eq!(tracker.overdue(past + limits.call - second), None);
+        assert!(
+            tracker
+                .overdue(past + limits.call + second)
+                .is_some_and(|why| why.contains("tools/list"))
+        );
+        // The parent's withdrawal names the question and why; its answer to the image is an
+        // error response to the question's id.
+        let text =
+            String::from_utf8(withdrawal_line(first, "kept this question open for 2 s")).unwrap();
+        let value = json::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            value.get("method").and_then(Value::as_str),
+            Some("notifications/cancelled")
+        );
+        let params = value.get("params").unwrap();
+        assert_eq!(
+            params.get("requestId").and_then(Value::as_str),
+            Some("manytalk-approval-ab-1")
+        );
+        assert_eq!(
+            params.get("reason").and_then(Value::as_str),
+            Some("the image kept this question open for 2 s: nothing was written")
+        );
+        let answer = String::from_utf8(withdrawn_answer_line(first, "withdrawn")).unwrap();
+        let value = json::parse(answer.as_bytes()).unwrap();
+        assert_eq!(
+            value.get("id").and_then(Value::as_str),
+            Some("manytalk-approval-ab-1")
+        );
+        assert_eq!(value.get("method"), None);
+        assert_eq!(value.get("result"), None);
+        let error = value.get("error").unwrap();
+        assert_eq!(error.get("code").and_then(Value::as_int), Some(-32099));
+        assert_eq!(
+            error.get("message").and_then(Value::as_str),
+            Some("withdrawn")
+        );
+        assert_eq!(
+            error
+                .get("data")
+                .and_then(|d| d.get("withdrawnBy"))
+                .and_then(Value::as_str),
+            Some("supervisor")
+        );
+        // Every answer of the client's to the first is taken for none, a copy as well (the
+        // review's n2); an answer to an id never withdrawn goes on to the child, which ignores
+        // one it did not ask.
+        let late = r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-1","result":{"action":"accept","content":{"decision":"replace"}}}"#;
+        for _ in 0..2 {
+            assert_eq!(
+                tracker.client_line(&line(late), 1, past + second),
+                ClientLine::Withdrawn(first.to_string())
+            );
+        }
+        assert_eq!(
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-9","result":{}}"#),
+                1,
+                past + second
+            ),
+            ClientLine::Child
+        );
+        // An id the child asks again is the new request's: its answer reaches the child.
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-2","method":"elicitation/create","params":{}}"#),
+            past + second
+        ));
+        assert_eq!(
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-ab-2","result":{}}"#),
+                1,
+                past + second
+            ),
+            ClientLine::Child
+        );
+        // A dead child's withdrawn ids are forgotten: the next child's requests are its own.
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{}}"#),
+            past + second
+        ));
+        assert_eq!(tracker.hold(true, past + second * 3), vec!["7".to_string()]);
+        assert_eq!(
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":7,"result":{}}"#),
+                1,
+                past + second * 3
+            ),
+            ClientLine::Withdrawn("7".to_string())
+        );
+        assert_eq!(tracker.child_gone(1), Vec::<String>::new());
+        assert_eq!(
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":7,"result":{}}"#),
+                2,
+                past + second * 4
+            ),
+            ClientLine::Child
         );
     }
 

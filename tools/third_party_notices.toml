@@ -1,0 +1,239 @@
+# The third-party notice's list (ADR-021 G.1 as the administrator's decision D154 amends it;
+# slice WS-K48), read by tools/third_party_notices.py: for one toolchain, the crates the shipped
+# manytalk executable links on each target the release ships, and the licence texts the
+# toolchain's own records lack. The notice itself is generated when the archive is packaged and
+# never tracked: the toolchain decides its content.
+#
+# A toolchain update (rust-toolchain.toml follows stable, so `rustup update` is one): `write` and
+# `check` refuse a binary or toolchain of another commit than [toolchain]'s with one message,
+# scripts/check.sh prints one warning line, the release gate's step 0 fails. Refresh the list:
+#   1. Take library/Cargo.lock at the new toolchain's commit (`rustc -vV`'s commit-hash): the
+#      rust-src component's, $(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.lock, or
+#      the Rust repository's at that commit.
+#   2. `python3 tools/third_party_notices.py refresh --cargo-lock <it>` sets [toolchain] from
+#      `rustc --version` and `rustc -vV` and every target's crate versions below from that
+#      lockfile, the versions std's dependency graph reaches — adler2's, which no string of the
+#      binary or its rlibs shows, among them —, and names the supplement's entries left behind.
+#   3. `python3 tools/third_party_notices.py check --all` compares every target's list with the
+#      toolchain's records and the rlibs of its sysroot: a runtime crate the rlibs add goes into
+#      its target's list (its version from the lockfile), a crate both records lack into the
+#      supplement (its MIT text verbatim from its crates.io package, whose SHA-256 the lockfile
+#      pins), and a supplement entry the records now hold comes out.
+#   4. The repository's THIRD-PARTY-NOTICES.txt beside LICENSE (D161): `refresh` regenerates it
+#      when the list is complete, else `python3 tools/third_party_notices.py combined` does once
+#      it is; commit it with the list. scripts/check.sh fails while it is not what the generator
+#      writes (`combined --check`), and warns while the toolchain is not the list's.
+
+# The sysroot's crates that an executable does not link: the test harness (test, getopts and its
+# rustc_std_workspace_std), proc-macro support (proc_macro, rustc_literal_escaper), the profiler's
+# runtime and the sysroot's own umbrella crate.
+not_linked = ["getopts", "proc_macro", "profiler_builtins", "rustc_literal_escaper",
+              "rustc_std_workspace_std", "sysroot", "test"]
+
+[toolchain]
+rustc = "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
+commit = "58cf8f9c35b355199727627d07ae34a4e2846d67"
+
+# The in-tree entries of COPYRIGHT-library.html: those the executable carries code of, and those
+# it does not, with the reason. Every entry of the record is in one of the two.
+[in_tree]
+carried = [".", "library/backtrace", "library/core/src/unicode", "library/core/src/unicode/mod.rs",
+           "library/std/src/sync/mpmc"]
+
+[in_tree.left_out]
+"library/std/src/sys/sync/mutex/fuchsia.rs" = "compiled only for Fuchsia targets"
+
+# Per target: the standard library's in-tree crates (by their rlib names) and its out-of-tree
+# crates ("name version"), from library/Cargo.lock at the toolchain's commit and the target's
+# rlibs. On Windows (MSVC) std symbolizes backtraces with dbghelp, so addr2line, gimli, object,
+# miniz_oxide, adler2 and memchr are not built, nor libc; windows_link is std's in-tree copy.
+[targets.aarch64-apple-darwin]
+name = "macOS arm64"
+in_tree = ["alloc", "compiler_builtins", "core", "panic_abort", "panic_unwind",
+           "rustc_std_workspace_alloc", "rustc_std_workspace_core", "std", "std_detect", "unwind"]
+crates = ["addr2line 0.27.1", "adler2 2.0.1", "cfg-if 1.0.4", "gimli 0.34.0", "hashbrown 0.17.1",
+          "libc 0.2.189", "memchr 2.8.3", "miniz_oxide 0.9.1", "object 0.39.1", "rustc-demangle 0.1.28"]
+
+[targets.x86_64-pc-windows-msvc]
+name = "Windows x86_64"
+in_tree = ["alloc", "compiler_builtins", "core", "panic_abort", "panic_unwind",
+           "rustc_std_workspace_alloc", "rustc_std_workspace_core", "std", "std_detect", "unwind",
+           "windows_link"]
+crates = ["cfg-if 1.0.4", "hashbrown 0.17.1", "rustc-demangle 0.1.28"]
+# .cargo/config.toml's +crt-static (ADR-024 A.4).
+c_runtime = "msvc-static"
+
+# compiler_builtins is in-tree, but the record's in-tree section does not name its licence: its
+# statement and copyright lines, verbatim from the toolchain's source at its commit.
+[compiler_builtins]
+license = "MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)"
+source = "the Rust source at the toolchain's commit: library/compiler-builtins, its manifest's licence and the statements of its LICENSE.txt and libm/LICENSE.txt"
+statement = '''
+From library/compiler-builtins/LICENSE.txt:
+
+The compiler-builtins crate is available for use under both the MIT license
+and the Apache-2.0 license with the LLVM exception (MIT AND Apache-2.0 WITH
+LLVM-exception).
+
+The libm crate is available for use under the MIT license.
+
+As a contributor, you agree that your code may be used under any of the
+following: the MIT license, the Apache-2.0 license, or the Apache-2.0 license
+with the LLVM exception. In other words, original (non-derivative) work is
+licensed under MIT OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception. This is
+the default license for all other source in this repository.
+
+Portions of this software are derived from third-party works licensed under
+terms compatible with the above Apache-2.0 WITH LLVM-exception AND MIT
+license:
+
+* compiler-builtins is derived from LLVM's compiler-rt (https://llvm.org/).
+  Work derived from compiler-rt prior to 2019-01-19 is usable under the MIT
+  license, with the following copyright:
+
+      Copyright (c) 2009-2016 by the contributors listed in CREDITS.TXT
+
+  The relevant CREDITS.TXT is located at
+  https://github.com/llvm/llvm-project/blob/main/compiler-rt/CREDITS.TXT.
+
+* Work derived from compiler-rt after 2019-01-19 is usable under the
+  Apache-2.0 license with the LLVM exception.
+
+* The bundled `math` module is from the libm crate, usable under the MIT
+  license. For further details and copyrights, see see libm/LICENSE.txt at
+  https://github.com/rust-lang/compiler-builtins.
+
+Additionally, some source files may contain comments with specific copyrights
+or licenses.
+
+From library/compiler-builtins/libm/LICENSE.txt:
+
+This Rust library contains the following copyrights:
+
+    Copyright (c) 2018 Jorge Aparicio
+
+Portions of this software are derived from third-party works licensed under
+terms compatible with the above MIT license:
+
+* musl libc https://www.musl-libc.org/. This library contains the following
+  copyright:
+
+      Copyright © 2005-2020 Rich Felker, et al.
+
+* The CORE-MATH project https://core-math.gitlabpages.inria.fr/. CORE-MATH
+  routines are available under the MIT license on a per-file basis.
+
+The musl libc COPYRIGHT file also includes the following notice relevant to
+math portions of the library:
+
+------------------------------------------------------------------------------
+Much of the math library code (src/math/* and src/complex/*) is
+Copyright © 1993,2004 Sun Microsystems or
+Copyright © 2003-2011 David Schultz or
+Copyright © 2003-2009 Steven G. Kargl or
+Copyright © 2003-2009 Bruce D. Evans or
+Copyright © 2008 Stephen L. Moshier or
+Copyright © 2017-2018 Arm Limited
+and labelled as such in comments in the individual source files. All
+have been licensed under extremely permissive terms.
+------------------------------------------------------------------------------
+
+Copyright notices are retained in src/* files where relevant.'''
+
+# The crates neither of the toolchain's records holds at the linked version (COPYRIGHT-library.html
+# lists memchr 2.8.0, not 2.8.3, and neither lists addr2line 0.27.1 or miniz_oxide 0.9.1; object
+# 0.39.1 and adler2 2.0.1 are only in COPYRIGHT.html): the MIT text verbatim from the crate's
+# crates.io package, whose SHA-256 is the checksum library/Cargo.lock pins at the toolchain's commit.
+
+[supplement."addr2line 0.27.1"]
+license = "Apache-2.0 OR MIT"
+source = "the crates.io package addr2line-0.27.1, SHA-256 e567177890eb1617b1f774005b66b26b2377afd138a2ca37aae7d8f0c81429d4"
+file = "LICENSE-MIT"
+text = '''
+Copyright (c) 2016-2018 The gimli Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+'''
+
+[supplement."memchr 2.8.3"]
+license = "Unlicense OR MIT"
+authors = "Andrew Gallant <jamslam@gmail.com>, bluss"
+source = "the crates.io package memchr-2.8.3, SHA-256 cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+file = "LICENSE-MIT"
+text = '''
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+'''
+
+[supplement."miniz_oxide 0.9.1"]
+license = "MIT OR Zlib OR Apache-2.0"
+authors = "Frommi <daniil.liferenko@gmail.com>, oyvindln <oyvindln@users.noreply.github.com>, Rich Geldreich richgel99@gmail.com"
+source = "the crates.io package miniz_oxide-0.9.1, SHA-256 b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+file = "LICENSE-MIT.md"
+text = '''
+MIT License
+
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+Copyright (c) 2017 Frommi
+Copyright (c) 2017-2024 oyvindln
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+'''

@@ -162,7 +162,7 @@ below): on the page or `/ws` it is a wrong token.
 
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
-| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event (since WS-MV1 also `changes.subscribe`/`changes.unsubscribe`, the numbered stream, with `changes.changed` and `changes.gap`); classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage`; since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol`; since WS-MV2 `changes.watch` (what the view shows, registered: its notices `changes.changed` and `changes.gap` with `view`), `changes.marks` and the editors' bases (`absent`, `base`) of `code.save` and `code.defineClass`; since WS-MV5 `code.diskChanges` and `code.loadFromDisk` (Load from disk…) | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
+| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 the editing half — methods (WS-E8.1): `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event (since WS-MV1 also `changes.subscribe`/`changes.unsubscribe`, the numbered stream, with `changes.changed` and `changes.gap`); classes and packages (WS-E8.2): `code.classify`, `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage` (since WS-K45 also `code.package`, Edit package…'s record); since M8 the method menu (WS-E9.1): `code.implementors`, `code.senders`; the pane menus (WS-E10.1): `code.findClass`, `code.references`, `code.removeProtocol`; since WS-MV2 `changes.watch` (what the view shows, registered: its notices `changes.changed` and `changes.gap` with `view`), `changes.marks` and the editors' bases (`absent`, `base`) of `code.save` and `code.defineClass`; since WS-MV5 `code.diskChanges` and `code.loadFromDisk` (Load from disk…) | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; every change through `PackageManager`, the one writer of code modification (ADR-021 C.1): the method saves and removals through the §28.3 path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), class definitions, header changes classified per §28.6.1, new versions (§28.6.2) and removals over the class-definition primitives, the package registry; the change events over `SystemChangeNotifier`, the Tonel export over reflection; nothing written to disk (D2) unless `serve --sources-dir` grants a directory, whose Tonel files the `SourcesWriter` actor then rewrites after every change (`fileWrite`, an external effect; since WS-E8.4, for classes and packages since WS-E8.2) |
 | Changes (since WS-MV2) | `<mt-changes>` | `web/mt-changes.js` | `changes.subscribe { since, life }` with `changes.changed` and `changes.gap` (the stream, no `view`), `changes.list`, `changes.versions` | logical reflection (§28.1): the records `SystemChangeNotifier` published, kept in its ring — who made a change (the change journal's writer), what and when, and the sources of the method it installed and of the one it replaced —; nothing changed |
 | Approvals (since WS-MV3b) | `<mt-approvals>` | `web/mt-approvals.js` | `approvals.subscribe` with the `approval` events, `approvals.list`, `approvals.answer`, since WS-MV7 `approvals.revoke` (the standing grants); the banner over the tools (`#approvals-banner`) | *lifecycle* of the user's own approvals: the MCP endpoint's questions to the user (ADR-035 K.4 item 6 as amended; the administrator's decision D142), answered by the tab's own session, never by the model |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
@@ -240,8 +240,23 @@ selects it. **New package…** in the packages' menu opens a small pane — the 
 it requires (prefilled with `Kernel-Objects`, the package of the roots `IdentityObject` and
 `ValueObject` — and, on the branch TESSERA, `RemoteObject`; any packages the image's registry holds, separated by spaces or commas), the
 comment —, and
-**Define** defines it (`code.definePackage`); it is listed at once, without a class. **Remove
-package…** and **Remove class…** in the packages' and the classes' menus (**Remove…** in their tool
+**Define** defines it (`code.definePackage`); it is listed at once, without a class. **Edit
+package…** (since slice WS-K45; ADR-035 K.3) opens the same pane on the selected package's record
+(`code.package`): the name fixed, its requirements and its comment editable; **Save** redefines the
+package (`code.definePackage` with `redefine` and the record the pane read as its `base`), its
+`package.st` written under `--sources-dir`. A record another writer changed since the pane read it
+is refused `stale` and opens the compare view, as a class pane's stale save does — **Keep mine**,
+**Take theirs** (with **Put mine back**) and **Merge** over the record's text, its requirements and
+its comment —; a requirement the registry does not hold and one that would make a cycle are refused
+with the manager's own text, nothing changed; a `package.st` changed on disk refuses it `conflict`
+until **Load from disk…** takes the file in. A package removed since is compared as absent — Keep
+mine defines it anew —; another writer's change of the record reloads an unmodified pane and
+compares one with unsaved text; and unsaved text is kept for the tab, back at the next Edit
+package… of the package (the review of slice WS-K45).
+The entry is disabled for `(unpackaged)` and, under
+`--project`, for a package of the kernel (its record is the release's, ADR-035 B.5), the reason in
+the entry's title. **Remove package…** and **Remove class…**
+in the packages' and the classes' menus (**Remove…** in their tool
 bars until slice WS-E10.1) remove the selected package or class after a confirmation
 (`code.removePackage`, `code.removeClass`): a package with classes is refused until they are
 removed, a kernel class and a class with subclasses are refused. **Export as Tonel** is in both
@@ -1861,7 +1876,19 @@ policies kept (`packageChanged`, or `noChange` when the record stays as it is, n
 its `package.st` written; refused for a requirement the registry does not hold or one that would
 make the package require itself (the cycle named), under a project for a package of the kernel
 (`kernel`), `notFound` for a package the registry does not hold. The browser's **New package…**
-sends no `redefine`, so a name the registry holds stays refused there. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the registry
+sends no `redefine`, so a name the registry holds stays refused there. Since slice WS-K45 its **Edit
+package…** sends `redefine` with `base { requires, comment, state }`, the record as `code.package`
+answered it: a record whose requirements or comment are no longer the base's is refused `stale {
+requires, comment, state }` with theirs, the record now, and a state the manager's turn finds
+changed meanwhile `stale` too (the expectation `{ 'package <name>'. state }`, as a class pane's);
+a package removed since is `stale { removed: true }`; the MCP endpoint names no `base`, its own base
+checked and expected before. `code.package { name }` (since slice WS-K45) answers the record the
+registry holds — `{ name, requires, comment, temporaries, classVariables, classes, kernel,
+kernelText?, state }`, `kernel` whether it is a package of the kernel under a project with the
+refusal a redefinition would meet, `state` its state as the manager's turn compares it —,
+`notFound` for a package the registry does not hold; under a project `code.packages`' entries carry
+`kernel` too. `code.removePackage { name }` answers `{ name, epoch }`: the record leaves the
+registry
 (`packageRemoved`); refused while a class bound to its name is in the package or another package
 requires it, `notFound` for a name the registry does not hold. A package change advances no
 code-modification epoch: its `epoch` is the epoch it was published at.
@@ -2551,13 +2578,42 @@ never overwritten, and the writer's warning says so and how to go on.
   poll could not hand over), `state` (`disk`: the image still holds the base's version; `both`: the
   image changed it too) and its three versions; `unavailable` without a sources root.
 - **`code.loadFromDisk { files: [{ path, hash, keep? }] }`** takes the disk's versions in through
-  `PackageManager` under the session's rules — classes defined or changed first, then methods saved,
-  then methods removed, then classes removed —, under the writer `disk`, writing nothing, for a file
+  `PackageManager` under the session's rules — since slice WS-K45 a package's record first, then
+  classes defined or changed, then methods saved, then methods removed, then classes removed —,
+  under the writer `disk`, writing nothing, for a file
   still holding the bytes of `hash` (else that file's state is `changedAgain` and nothing of it is
   taken); `keep` lists the keys of targets changed in both whose image version stays and is then
   written over the file. Answers `{ files: [{ path, state }], refused: [{ path, target, text }],
   remaining, written, warnings }`, `state` `adopted`, `inSync`, `changedAgain` or `remaining`. A
-  package's record and a `file` target are refused ("restart from the files").
+  `file` target is refused ("restart from the files").
+- **A `package.st` changed on disk** (since slice WS-K45; WS-K42's point 6 changed): the poll
+  compares it as the record it declares (`ClassDefinitionReader readPackage:`, the mirror of
+  `mt_syntax::tonel`'s reader), so that a difference of formatting alone — the comment's lines, a
+  requirement written as a string — is no change, and a disk version declaring the image's record
+  is the image's. Taken in, its requirements and its comment redefine the package (one
+  `PackageManager apply:` of `PackageDefinition redefining:requires:comment:` under the writer
+  `disk`, `packageChanged`), so that a requirement the registry does not hold and a cycle are
+  refused with the manager's own text and the file left untaken, never half applied. Not taken in,
+  each with its sentence in `refused` and the file left differing: a `package.st` removed on disk —
+  the package stays in the image —; one of a package the registry does not hold, added on disk; one
+  that does not read (the reader's message); one naming another package than its directory; one
+  whose `#temporaries`, `#classVariables` or `#globals` changed — the build reads those, a running
+  image keeps them —; and under a project one of the kernel's. A package added or removed on disk
+  stays as before the slice: while its `package.st` differs, the package's definition, redefinition
+  and removal are refused `conflict` like any write of a file changed on disk, and a class file in a
+  directory new on disk is refused (no such package); a class file removed with its directory is
+  taken in as the class's removal, the package staying. A restart from the files — **Reconnect**, or
+  the server started again — builds the image from what is on disk. Several `package.st` files of
+  one load are taken in whatever their order: a record refused is tried again after the others.
+- **A file back at its base** on its own (a hand edit undone; since the review of slice WS-K45, a
+  bug since WS-MV5) is listed no more, and each of its targets announced is published once more,
+  its disk version the base's, so that the bar goes and a workspace told of the change hears it
+  went. Since slice WS-K45b such a record carries `returned: true` (`changes.changed`), and one of a
+  file the poll could not read `unread: true`; the Changes view shows the mark beside the kind.
+  `code.loadFromDisk` answers `returned` for a file back at its base since it differed, `inSync`
+  for one that never differed or whose differences the image caught up with. The Load from disk…
+  dialog says a file that does not read as Tonel cannot be loaded (fix it, or restart from the
+  files) and leaves it out of Load.
 - **The page.** A bar above the browser's status line names the files changed on disk and their
   targets, read again whenever a change of the writer `disk` arrives; **Load from disk…** opens a
   dialog with each target's difference from the image's version to the disk's, a target changed in
@@ -2568,6 +2624,14 @@ never overwritten, and the writer's warning says so and how to go on.
   how to reach it, the page shows a banner, and every code change is refused `readOnly` before any
   effect. It still polls, so the writer's writes reach it as changes on disk, which Load from disk…
   takes in (never with `keep`: it writes nothing).
+- **Taking writing over** (ADR-035 K.7; slice WS-MV10). When the writer ends, the read-only server
+  takes the project's lock over (it tries it every two seconds) and writes from then on. Each
+  connected tab's session reads the sources writer's floor after its poll and pushes
+  `session.floor { readOnly, before }` when it changed — `readOnly` null once this server writes,
+  else the process that writes now (another reader took it first) —; the page's banner then says
+  that this server writes, naming the writer before, the bar of Load from disk… is read again, and
+  saves are written. Under `--mcp` the server's change journal opens first, and the saves wait for
+  it.
 
 ## Adding a tool
 
@@ -2905,7 +2969,14 @@ inspector's operations. `inspect.ok` summarises; a console problem fails it. The
 on: a throw-away server. The edit check (`--edit`, ADR-021 D.1, D.4, D.9; slices WS-E8.1 and
 WS-E8.2) uses two tabs and real clicks throughout: New package… defines `BrowserCheck<n>` (its
 requirements prefilled), which the second tab's list gains from its view's notice (the
-`code.changed` event before slice WS-MV2); New class… opens the package's header template, and a
+`code.changed` event before slice WS-MV2); since slice WS-K45 Edit package… opens the pane on its
+record, saves a requirement and a comment, shows the manager's refusal of an unknown requirement,
+and compares a save over the second tab's change of the comment (the compare view of kind
+`package`; Take theirs, Put mine back and the save over theirs), and since slice WS-K45b reads a
+clean pane again on the second tab's change, brings typed text back after the package was left, and
+keeps the text of a stale save over a package the second tab removed (Keep mine, Take theirs and
+Merge, a round each);
+New class… opens the package's header template, and a
 value class `BrowserPoint<n>` with the field `x` and a comment is saved, which the second tab's list
 gains too; the class pane's divider (slice WS-K9), with the viewport 1000 pixels high so that every
 move has room: a separator, horizontal, a tab stop controlling the header, its cursor `row-resize`,

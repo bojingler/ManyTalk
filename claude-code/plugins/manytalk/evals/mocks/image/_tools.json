@@ -8,7 +8,7 @@
     "readOnlyHint": true,
     "title": "Image information"
    },
-   "description": "What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant and whose it is (under the read-only profile the browser tabs' alone), the changes made by evaluation that no file holds, the open workspaces with their notices, whether the watch task is on, the toolset and the protocol revision. Call it first.",
+   "description": "What this image is: the ManyTalk release, the executor, the project and its application packages, the write grant and whose it is (under the read-only profile the browser tabs' alone), the changes made by evaluation that no file holds, the open workspaces with their notices, whether the watch task is on, the change journal with the last units closed (each with its label and time), the toolset and the protocol revision. Call it first.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {},
@@ -551,12 +551,12 @@
     "readOnlyHint": false,
     "title": "Save a method"
    },
-   "description": "Compile and install a method and write it to the project's files. base is the base method_source answered, absent for a new method: a method changed since is refused as stale, never replaced unseen, and one another writer changed last is replaced only when the user approves it in a dialog the image shows (never on your word). Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package). Answers the method's new base.",
+   "description": "Compile and install a method and write it to the project's files. base is the base method_source answered, or the string \"absent\" for a new method (never left out): a method changed since is refused as stale, never replaced unseen, and one another writer changed last is replaced only when the user approves it in a dialog the image shows (never on your word). Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package). Answers the method's new base.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
      "base": {
-      "description": "The base method_source answered, or absent for a new method.",
+      "description": "The base method_source answered, or the string \"absent\" for a new method.",
       "type": "string"
      },
      "category": {
@@ -705,12 +705,12 @@
     "readOnlyHint": false,
     "title": "Define a class"
    },
-   "description": "Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. base is the class's base describe_class answered, absent for a new class; a method of methods that exists carries the base method_source answered. Answers the class's new base.",
+   "description": "Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. base is the class's base describe_class answered, or the string \"absent\" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class's new base.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
      "base": {
-      "description": "The base describe_class answered, or absent for a new class.",
+      "description": "The base describe_class answered, or the string \"absent\" for a new class.",
       "type": "string"
      },
      "comment": {
@@ -816,12 +816,12 @@
     "readOnlyHint": false,
     "title": "Define a package"
    },
-   "description": "Define a package, or redefine one that exists, and write its package.st. base is absent for a new package, or the base list_packages answered for one that exists, whose requirements and comment the call replaces, an argument left out keeping the package's own: a package changed since is refused as stale, and one another writer changed last is replaced only when the user approves it. Under a project a kernel package is never redefined. Answers the package's new base.",
+   "description": "Define a package, or redefine one that exists, and write its package.st. base is the string \"absent\" for a new package (never left out), or the base list_packages answered for one that exists, whose requirements and comment the call replaces, an argument left out keeping the package's own: a package changed since is refused as stale, and one another writer changed last is replaced only when the user approves it. Under a project a kernel package is never redefined. Answers the package's new base.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
      "base": {
-      "description": "absent for a new package, or the base list_packages answered.",
+      "description": "The string \"absent\" for a new package, or the base list_packages answered.",
       "type": "string"
      },
      "comment": {
@@ -1031,7 +1031,7 @@
   {
    "annotations": {
     "destructiveHint": false,
-    "idempotentHint": true,
+    "idempotentHint": false,
     "openWorldHint": false,
     "readOnlyHint": false,
     "title": "Checkpoint"
@@ -1062,7 +1062,7 @@
       "type": "string"
      },
      "label": {
-      "description": "Optional: a label for the eye; its first line is kept, cut at 80 characters.",
+      "description": "Optional: a label for the eye, kept with the unit this checkpoint closes (one closes even when nothing changed since the last); its first line is kept, cut at 80 characters.",
       "type": "string"
      }
     },
@@ -1146,7 +1146,7 @@
       "type": "boolean"
      },
      "unit": {
-      "description": "Optional: the unit to rebuild from.",
+      "description": "Optional: the unit to rebuild from; image_info's journal lists the last ones with their labels and times.",
       "type": "integer"
      }
     },
@@ -1292,7 +1292,7 @@
     "readOnlyHint": false,
     "title": "Take in files changed on disk"
    },
-   "description": "Take into the image what changed on disk in the project's files since the image read or wrote them — a hand edit, a checkout, your own Edit of a Tonel file, another process —, which notices name (changed on disk) and image_info lists under diverged. The user is asked in a dialog the image shows, with each change's difference; only on their yes is anything taken in, through the package manager, writing nothing. A target changed both on disk and in the image takes the file's version unless keep names its key (as diverged lists it: Shape >> area, class Shape), whose image version is then written over the file. Until a file is taken in, a write of its targets is refused conflict. Without paths every file that differs. Held while the workspace has notices not yet delivered.",
+   "description": "Take into the image what changed on disk in the project's files since the image read or wrote them — a hand edit, a checkout, your own Edit of a Tonel file, another process —, which notices name (changed on disk) and image_info lists under diverged; a notice marked returned (returned on disk) says a file is back to what the image last read or wrote, with nothing to take in. A file that does not read as Tonel (a notice marked unread) is never offered: fix it, or restart from the files. The user is asked in a dialog the image shows, with each change's difference; only on their yes is anything taken in, through the package manager, writing nothing; a package.st's requirements and comment are taken as define_package's redefinition would take them, or left as they are, and said so, where they name an unknown package or make a cycle. A target changed both on disk and in the image takes the file's version unless keep names its key (as diverged lists it: Shape >> area, class Shape), whose image version is then written over the file. Until a file is taken in, a write of its targets is refused conflict. Without paths every file that differs. Held while the workspace has notices not yet delivered.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {

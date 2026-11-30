@@ -16,7 +16,8 @@ standard Smalltalk and says nothing of Level 0 — no selector, pragma or annota
 	deposits := depositsCell at: 1.
 	statementCell at: 1 put: balance + deposits + interest - fee.
 
-Under manytalk --level0=broad the two computations are candidate sends: each runs ahead as a
+Under manytalk --level0=broad the two computations are candidate sends — where the bookkeeper's
+worker keeps a predictor record of each (the known limit below) —: each runs ahead as a
 speculative attempt and the bookkeeper runs on past it as a segment of its continuation (ADR-028
 B.1), so the publication of the balance and the reading of the deposits are provisional until the
 chain is resolved — at the statement, whose sum is the first use of the interest. At the
@@ -29,6 +30,14 @@ statement 1200 + 250 + 50 - 10 = 1490. The answer is the reference execution's f
 — the deposit after the balance's publication and before the deposits' reading — which the
 example's second test shows without Level 0; the counters of RuntimeDiagnostics levelZero and the
 script's order show the release, the interference and the recovery.
+
+A known limit (slice WS-K50): a method is tried only where its worker's predictor holds a record
+of it, in one of 512 sets of two ways chosen by its class index and selector (ADR-022 H.2, H.3); a
+lesson lasts until its method changes, so a set holding two other methods' lessons leaves the method
+inline until one of them changes or RuntimeDiagnostics resetLevelZeroPredictor runs, and which
+methods that hits follows the image's layout. The answers are unchanged; only the speed-up and the
+diagnostic counts differ — and the Level 0 test's script, which needs both computations tried,
+which is why forgetLedgerPredictions resets the predictor.
 
 The tests: testTheSuffixIsRecoveredAfterThePublishedBalance (order depositAfterPublishedBalance,
 under --level0=broad only, both executors) and testTheReferenceExecutionAnswersTheSame (the same
@@ -120,23 +129,25 @@ Example20Level0SuffixRecovery class >> deposit: anAmount into: depositsCell afte
 
 { #category : #running }
 Example20Level0SuffixRecovery >> forgetLedgerPredictions [
-	"Install the two computations again from their sources, so that what an earlier seed taught
-	broader Level 0's predictor of them — a method whose attempts the owner always helps is
-	suppressed after a few zero-overlap observations (ADR-022 H.2) — does not keep them from being
-	candidate sends here: a code modification starts every record afresh, and a recompiled method
-	is a new method (ADR-028 J.4 item 3). Then wait until every actor is idle, so that the
-	SystemChangeNotifier's turns the modifications start have ended (Level0Case >>
-	forgetPredictions' reason). The test's harness, not the program: the program has nothing of
-	Level 0 in it."
-	| meta |
-	meta := Example20Level0SuffixRecovery class.
-	#(#interestOn: #feeFor:) do: [ :selector |
-		meta
-			addSelector: selector
-			withMethod: (Compiler compile: (meta >> selector) sourceCode in: meta classified: #ledger) ].
+	"Start broader Level 0's predictor afresh on every worker (RuntimeDiagnostics
+	resetLevelZeroPredictor; ADR-028 J.4, R.1), once every actor is idle (Level0Case >>
+	forgetPredictions' reason), so that the two computations are candidate sends here: nothing an
+	earlier seed or test taught the predictor of them — a method whose attempts the owner always
+	helps is suppressed after a few zero-overlap observations (ADR-022 H.2) — and no record left by
+	what ran before keeps them from a record of their own (the records made after the reset, some
+	18, are the class comment's known limit). A method finds its record in a set of two
+	ways chosen by its class index and selector, and is no candidate on a worker whose set holds two
+	other methods' histories (H.2: a method the predictor cannot follow is not tried). Until slice
+	WS-K50 this method installed the two computations again from their sources instead: the in-image
+	compiler ran under Level 0 right before the program and left some 160 records with a history,
+	so that at some layouts of the image — three classes more in a package loaded before this one
+	(WS-K46's two counting fixtures were one such) — interestOn:'s set was full, interestOn: ran
+	inline, and no segment held the balance's publication to be followed by a recovery
+	(0.7.0's release gate). The test's harness, not the program: the program has nothing of Level 0
+	in it."
 	1 to: 2000000 do: [ :i |
 		(RuntimeDiagnostics actors allSatisfy: [ :each | (each at: 3) isNil and: [ (each at: 4) = 0 ] ])
-			ifTrue: [ ^ self ].
+			ifTrue: [ ^ RuntimeDiagnostics resetLevelZeroPredictor ].
 		Processor yield ].
 	self fail: 'the actors never became idle'
 ]

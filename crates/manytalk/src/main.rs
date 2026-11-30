@@ -67,6 +67,7 @@ mod services;
 mod session;
 mod sources;
 mod supervisor;
+mod takeover;
 mod test;
 
 use std::process::ExitCode;

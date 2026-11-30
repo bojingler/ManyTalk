@@ -5,9 +5,10 @@
 # release, 0.2.2 (ADR-027 E (a), D69), extended by slice WS-D9.3, of M9's release, 0.3.0 (ADR-028
 # N.4, P.1, D76), extended by slice WS-H6.2, of the collector's release, 0.4.0 (ADR-032 G.4, H;
 # the administrator's decision D94, question 11), of the sliding compaction's release, 0.5.0
-# (ADR-034 E.4, F.3; slices WS-RC1 and WS-RCH), and of stage C's release, 0.6.0 (ADR-033 G.8, H.3;
-# the administrator's decisions D136 and D148; slices WS-FC4 and WS-FCH) —, derived from
-# scripts/stage6-gate.sh:
+# (ADR-034 E.4, F.3; slices WS-RC1 and WS-RCH), of stage C's release, 0.6.0 (ADR-033 G.8, H.3;
+# the administrator's decisions D136 and D148; slices WS-FC4 and WS-FCH), and of MCP's own
+# release, 0.7.0 (ADR-035 I; the administrator's decisions D136, question 4, and D153; slice
+# WS-MCH) —, derived from scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
 #                           [--test-threads N]
@@ -35,8 +36,9 @@
 # in the summary, which lists them in this order. Since slice WS-K22 (the review of the checks, R1
 # and R2) they run in five phases, the same commands with the same flags, seeds and files:
 #   A. the short steps first, so that a gate that fails on one says so within minutes: step 0's
-#      five builds side by side (each in a target directory of its own), the image, 8, 3's six
-#      statement runs, 5 (without --with-benches), 2, 6 and 4;
+#      check of the third-party notice's list (since slice WS-K48), its five builds side by side
+#      (each in a target directory of its own), the image, 8, 3's six statement runs, 5 (without
+#      --with-benches), 2, 6 and 4;
 #   B. four lanes side by side: the stage-6, stage-7 and stage-8 gates' runs (--part runs: every
 #      step that writes a results file or a log, each stage's in its order) and step 1d; every step
 #      among them that runs cargo — the Rust rows, the exit tests, the model checks, the heap's
@@ -47,9 +49,12 @@
 #   D. 7, after the matrix (its tools' tests read it) and alone, then 9, whose documents a run
 #      over 1000 seeds has just brought up to date;
 #   E. with --with-benches, 5's rerun of the regression rows, alone on a quiet machine.
-#   0. the release binaries — plain, with the cargo feature fault-injection (target/fi), with
-#      the never-shipped recorder level0-trace (target/l0t, ADR-028 K.2), which step 1c's trace
-#      check runs, with the never-shipped oracle and record copier-oracle,gc-log
+#   0. first, since slice WS-K48 (D154), the third-party notice's list against the toolchain,
+#      python3 -B tools/third_party_notices.py check for the host target, so that a toolchain the
+#      list is not for (rust-toolchain.toml follows stable) fails within seconds and not at step
+#      9's package; then the release binaries — plain, with the cargo feature fault-injection
+#      (target/fi), with the never-shipped recorder level0-trace (target/l0t, ADR-028 K.2), which
+#      step 1c's trace check runs, with the never-shipped oracle and record copier-oracle,gc-log
 #      (target/oracle, ADR-032 A.2), which step 1d's comparisons run, and since slice WS-FC4 with
 #      the never-shipped verifiers barrier-verify,heap-verify,frozen-verify (target/barrier-verify,
 #      the verifying binary scripts/check.sh builds; ADR-033 B.8, G.8, ADR-034 E.4), which step
@@ -140,11 +145,12 @@
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, cli_doc_check.py, web/embed.py --check, the tools' tests);
-#   8. the version: the release's version, 0.6.0 — stage C's release, the frozen code region
-#      (ADR-033 H.3, the administrator's decisions D136 and D148; 0.5.0 before it, ADR-034 F.3) —,
-#      is the workspace version of Cargo.toml, manytalk --version prints it with the three format
-#      versions, and CHANGELOG.md has its "## [0.6.0]" heading — failing until the round sets the
-#      version and cuts the section (ADR-021 G.6; ADR-033 H.3), as J.1 intends;
+#   8. the version: the release's version, 0.7.0 — MCP's own release, with the method cache of two
+#      ways (ADR-035 I, the administrator's decisions D136, question 4, and D153; 0.6.0 before it,
+#      ADR-033 H.3, and 0.5.0, ADR-034 F.3) —, is the workspace version of Cargo.toml, manytalk
+#      --version prints it with the three format versions, and CHANGELOG.md has its "## [0.7.0]"
+#      heading — failing until the round sets the version and cuts the section (ADR-021 G.6;
+#      ADR-035 I), as J.1 intends;
 #   9. the archive (G.1): scripts/package.sh --out DIR/package --no-build — the archive of step 0's
 #      binary, its SHA-256 beside it, and its smoke test inside the script (unpacked, ./manytalk
 #      --version, ./manytalk run --eval '3 + 4' with the image found next to the executable,
@@ -271,10 +277,10 @@ fi_release=./target/fi/release/manytalk
 oracle_release=./target/oracle/release/manytalk
 # The verifying binary (slice WS-FC4): scripts/check.sh's, in its target directory.
 verify_release=./target/barrier-verify/release/manytalk
-# The release this gate admits: stage C's release, 0.6.0 (ADR-033 H.3; ADR-026 Found 7; the
-# administrator's decisions D136 and D148); step 8 expects it of Cargo.toml, the binary and the
-# CHANGELOG.
-release_version=0.6.0
+# The release this gate admits: MCP's own release, 0.7.0 (ADR-035 I; ADR-026 Found 7; the
+# administrator's decisions D136, question 4, and D153); step 8 expects it of Cargo.toml, the
+# binary and the CHANGELOG.
+release_version=0.7.0
 
 # Step 1d's selections (ADR-032 G.4). The determinism test's: the stage gates' interleaving rows,
 # scripts/stage6-gate.sh's interleaving_filters verbatim (C.3's test of slices WS-R1P.1, WS-R1P.3
@@ -502,9 +508,9 @@ version_sh='
 release=$1; expected=$2
 workspace=$(awk -F"\"" "/^version = /{ print \$2; exit }" Cargo.toml)
 if [[ $workspace == "$expected" ]]; then
-    echo "workspace version $workspace in Cargo.toml is the release version (ADR-033 H.3)"
+    echo "workspace version $workspace in Cargo.toml is the release version (ADR-035 I)"
 else
-    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-033 H.3)" >&2
+    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-035 I)" >&2
     exit 1
 fi
 line=$("$release" --version) || exit 1
@@ -519,7 +525,7 @@ fi
 if grep -q "^## \[$expected\]" CHANGELOG.md; then
     echo "CHANGELOG.md has ## [$expected]"
 else
-    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-033 H.3)" >&2
+    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-035 I)" >&2
     exit 1
 fi
 '
@@ -596,7 +602,10 @@ fi
 # statement, the baseline (with --with-benches its rerun waits for phase E's quiet machine), the
 # fixpoint, the quickstart and the browser checks.
 
-# 0. The release binaries and a fresh image.
+# 0. The third-party notice's list against the toolchain first (slice WS-K48; D154): step 9's
+#    package refuses a binary of another toolchain than the list's, so the gate says so at once.
+#    Then the release binaries and a fresh image.
+run_step 0 notices 120 python3 -B tools/third_party_notices.py check
 build_release() {
     run_step 0 build-release 3600 cargo build --release -p manytalk
 }
@@ -626,7 +635,7 @@ if [[ -n $build ]]; then
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
 
-# 8. The release's version: Cargo.toml's, the version line's and the CHANGELOG heading's (H.3).
+# 8. The release's version: Cargo.toml's, the version line's, the CHANGELOG heading's (ADR-035 I).
 run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
 
 # 3. The statement under both executors, each without the flag and with either form (ADR-022 A.3,

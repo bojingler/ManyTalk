@@ -1707,6 +1707,15 @@ impl SharedHeap {
         self.header1(oop).ident_hash()
     }
 
+    /// [`ident_hash`](Self::ident_hash) always inlined, `locate` and the load of H1 with it: the
+    /// method cache's key on every send's lookup (`mt_interp::send::selector_key`; ADR-026 B.5 as
+    /// amended for 0.7.0, slice WS-SC1), where x86-64's inliner left `header1` a call.
+    #[inline(always)]
+    pub fn ident_hash_inline(&self, oop: Oop) -> u32 {
+        let (space, i) = self.locate(oop);
+        Header1::from_raw(space.load(i + 1)).ident_hash()
+    }
+
     /// Completes a value (§1.3): sets COMPLETED, stores the semantic hash computed by
     /// `mt-values` as IDENT_HASH and tags the object [`Tag::VALUE`] (ADR-001, ADR-002). The
     /// object is construction storage of the caller: no other worker reaches it yet.

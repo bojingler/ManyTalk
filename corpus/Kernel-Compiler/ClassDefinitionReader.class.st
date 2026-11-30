@@ -6,7 +6,9 @@ and #'quoted', strings '...' with '' escapes, integers, nil, true and false; key
 strings. I read headers, never whole files: the text after the header dictionary must be empty but
 for whitespace and comments (B.6: the image reaches no file; parcels bring the file reader in M10),
 so what I read is the header the browser shows (ToolSession definitionOf:) or sends back for a
-class definition (code.defineClass, C.3–C.5).
+class definition (code.defineClass, C.3–C.5). Since slice WS-K45 I also read a package.st's text,
+which is a header alone (readPackage:, tonel::parse_package's checks and messages), for the sources
+writer's poll and the tools' Load from disk… and adopt_changes, which take a changed package.st in.
 
 The Class keys, as the Rust reader takes them: #name and #superclass (required; nil for the root;
 never WeakArray or Ephemeron, which take no subclass in M8, ADR-023 A.6), #category, #kind
@@ -115,6 +117,53 @@ ClassDefinitionReader >> readHeader: aString [
 	position < size ifTrue: [
 		^ self errorAt: position problem: 'unexpected text after the class header (ClassDefinitionReader reads headers, not files: ADR-021 B.6)' ].
 	^ definition
+]
+
+{ #category : #reading }
+ClassDefinitionReader class >> readPackage: aString [
+	"The package record the text of a package.st declares (slice WS-K45; the mirror of mt_syntax::tonel's parse_package and package_header), a read-only Array { name. requires. comment. temporaries. classVariables. others }: name a Symbol, requires a read-only Array of Symbols, comment a String or nil (before the header or as #comment, never both), the policies #immutable — the default — or #classic, others the key -> datum Associations of #globals and of every key the reader does not interpret, in header order; or a ParseError with the Rust reader's message."
+	^ self new readPackage: aString
+]
+
+{ #category : #reading }
+ClassDefinitionReader >> readPackage: aString [
+	"The whole read of a package.st: the comment, the keyword Package, the dictionary, the checks of tonel::package_header in its order, and nothing after but whitespace and comments."
+	| leadingComment keywordStart keyword pairs name requires temporaries classVariables comment |
+	source := aString.
+	bytes := aString asByteArray.
+	size := bytes size.
+	position := 0.
+	self skipWhitespace.
+	leadingComment := (self byteAt: position) = 34 ifTrue: [ self commentString ] ifFalse: [ nil ].
+	self skipWhitespace.
+	keywordStart := position.
+	keyword := self identifier: '''Package'''.
+	keyword = 'Package' ifFalse: [ ^ self errorAt: keywordStart problem: '''Package'' expected, found "' , keyword , '"' ].
+	self skipWhitespace.
+	headerStart := position.
+	pairs := self headerPairs.
+	name := self pairs: pairs requiredName: #name.
+	requires := self pairs: pairs nameList: #requires.
+	(requires includes: name) ifTrue: [ ^ self headerError: 'package ' , name asString , ' requires itself' ].
+	temporaries := self pairs: pairs policy: #temporaries.
+	classVariables := self pairs: pairs policy: #classVariables.
+	((self pairs: pairs at: #globals) isNil or: [ self isDictionary: (self pairs: pairs at: #globals) ]) ifFalse: [ self pairs: pairs nameList: #globals ].
+	comment := self commentFrom: pairs leading: leadingComment.
+	self skipWhitespaceAndComments.
+	position < size ifTrue: [
+		^ self errorAt: position problem: 'unexpected text after the package header (package.st holds only the header)' ].
+	^ { name. requires asArray asReadOnlyCopy. comment. temporaries. classVariables. (self pairs: pairs unknownKeysBut: #(#name #requires #temporaries #classVariables #comment)) asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #'header keys' }
+ClassDefinitionReader >> pairs: pairs policy: aKey [
+	"A package's #temporaries or #classVariables policy (tonel::package_header): #immutable when absent or nil, else #immutable or #classic."
+	| policy |
+	policy := self pairs: pairs optionalName: aKey.
+	policy isNil ifTrue: [ ^ #immutable ].
+	(policy == #immutable or: [ policy == #classic ]) ifFalse: [
+		^ self headerError: '#' , aKey asString , ' must be #immutable or #classic, found #' , policy asString ].
+	^ policy
 ]
 
 { #category : #errors }

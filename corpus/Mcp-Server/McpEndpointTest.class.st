@@ -1,6 +1,6 @@
 "The MCP endpoint over a recording channel, in both eras (ADR-035 C.2, C.4, D.5, E, J.9; slice WS-MC1a): each test builds an McpEndpoint over an McpRecordingTransport, hands it JSON-RPC texts as a carrier would (receive:, receive:exchange:session:) and serves it slice by slice (serveSlice) until the replies it waits for are sent, the workspaces' front processes and evaluators running meanwhile; tearDown stops the endpoint, closing every workspace.
 
-Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools on their bases and with their workspace (toolset 2), the changes of other writers to what a workspace read heading its next reply as notices and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Since slice WS-MC1b: a transcript text longer than a page read to its end, image_info counting the gap its own reply reports, and a browser tab's cancel handed to the workspace's session. Since slice WS-K31: run_tests' progress naming the test that runs next, never one that already ended, over McpRunTestsFixture's slow names. Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140): the notice gate holding a code call until the notices are delivered; watch and unwatch; the approval of a write that replaces another writer's version in both eras — 2026-07-28's input_required with its single-use requestState, the legacy era's elicitation/create request and the client's response, a client that cannot be asked — and as a task (tasks/get, tasks/update, tasks/cancel) holding the workspace's other writes; the watch task completing with the notices it does not deliver, cancelled, refused without the extension; the hook's notices tool; image_info's write grant under the read-only profile; the dialog's difference. Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
+Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools on their bases and with their workspace (toolset 2), the changes of other writers to what a workspace read heading its next reply as notices and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Since slice WS-MC1b: a transcript text longer than a page read to its end, image_info counting the gap its own reply reports, and a browser tab's cancel handed to the workspace's session. Since slice WS-K31: run_tests' progress naming the test that runs next, never one that already ended, over McpRunTestsFixture's slow names. Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140): the notice gate holding a code call until the notices are delivered; watch and unwatch; the approval of a write that replaces another writer's version in both eras — 2026-07-28's input_required with its single-use requestState, the legacy era's elicitation/create request and the client's response, a client that cannot be asked — and as a task (tasks/get, tasks/update, tasks/cancel) holding the workspace's other writes; the watch task completing with the notices it does not deliver, cancelled, refused without the extension; the hook's notices tool; image_info's write grant under the read-only profile; the dialog's difference. Since slice WS-K51 the cancel tests cancel an evaluation held at its checkpoint (serveUntilHeldAt:), not one whose pid is only recorded, which a cancel could end before the checkpoint. Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
 Class {
 	#name : #McpEndpointTest,
 	#superclass : #TestCase,
@@ -107,6 +107,12 @@ McpEndpointTest >> serveUntil: aBlock [
 		aBlock value ifTrue: [ ^ self ].
 		endpoint serveSlice ifFalse: [ SystemClock sleepMillis: 1 ] ].
 	self fail: 'the awaited condition never held: ', self state
+]
+
+{ #category : #support }
+McpEndpointTest >> serveUntilHeldAt: aCheckpointName [
+	"Serve the endpoint (serveUntil:, bounded as it is) until some process has arrived at the checkpoint aCheckpointName of the installed schedule script — held there, where the script orders a release before it (holding:until:) —: an evaluation at its checkpoint, not only in its turn (slice WS-K51). The evaluator records its turn's pid before it compiles and runs the source (ToolEvaluator >> recordingTurn:), so a cancel sent as soon as evaluationPid answers it can end the evaluation before the checkpoint, which the script then reports never arrived at; sent once the evaluation is held, it cancels a held evaluation, as the cancel tests mean."
+	self serveUntil: [ ((ScheduleScript status at: 2) includes: aCheckpointName) not ]
 ]
 
 { #category : #support }
@@ -500,12 +506,12 @@ McpEndpointTest >> testTheBoundClosesTheLeastRecentlyUsedIdleWorkspace [
 
 { #category : #'tests - cancellation' }
 McpEndpointTest >> testTheClientsCancelEndsTheEvaluationAndNothingIsSent [
-	"notifications/cancelled (stdio; E.4, C.5): the held evaluation is cancelled through the session's own request, nothing is sent for the request, and the workspace goes on: its next evaluation answers."
+	"notifications/cancelled (stdio; E.4, C.5): the held evaluation is cancelled through the session's own request, nothing is sent for the request, and the workspace goes on: its next evaluation answers. The cancel is sent once the evaluation is held at its checkpoint (serveUntilHeldAt:; slice WS-K51)."
 	| handle var sent var next |
 	handle := self open: 'cancel'.
 	self runSchedule: (self holding: #mcpCancelHeld until: #mcpCancelReleased) during: [
 		self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'Checkpoint reach: #mcpCancelHeld. 1'; yourself) id: 903.
-		self serveUntil: [ (endpoint workspaceAt: handle) evaluationPid notNil ].
+		self serveUntilHeldAt: #mcpCancelHeld.
 		self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: 903; at: 'reason' put: 'the test'; yourself); yourself).
 		self serveUntil: [ endpoint isQuiet ].
 		sent := transport sent size.
@@ -518,7 +524,7 @@ McpEndpointTest >> testTheClientsCancelEndsTheEvaluationAndNothingIsSent [
 
 { #category : #'tests - cancellation' }
 McpEndpointTest >> testLegacySessionsKeepTheirRequestIdsApart [
-	"The legacy session id scopes request ids (C.2): two legacy sessions evaluate under the same id; session a's notifications/cancelled cancels a's call alone, and b's answers."
+	"The legacy session id scopes request ids (C.2): two legacy sessions evaluate under the same id; session a's notifications/cancelled cancels a's call alone, and b's answers. The cancel is sent once a's evaluation is held at its checkpoint (serveUntilHeldAt:; slice WS-K51)."
 	| left right |
 	#('a' 'b') do: [ :each |
 		self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-11-25'; at: 'capabilities' put: Dictionary new; yourself) id: 0 session: each ].
@@ -527,7 +533,8 @@ McpEndpointTest >> testLegacySessionsKeepTheirRequestIdsApart [
 	self runSchedule: (self holding: #mcpLegacyHeld until: #mcpLegacyReleased) during: [
 		self legacy: 'tools/call' params: (Dictionary new at: 'name' put: 'evaluate'; at: 'arguments' put: (Dictionary new at: 'workspace' put: left; at: 'source' put: 'Checkpoint reach: #mcpLegacyHeld. 1'; yourself); yourself) id: 7 session: 'a'.
 		self legacy: 'tools/call' params: (Dictionary new at: 'name' put: 'evaluate'; at: 'arguments' put: (Dictionary new at: 'workspace' put: right; at: 'source' put: '6 * 7'; yourself); yourself) id: 7 session: 'b'.
-		self serveUntil: [ (endpoint workspaceAt: left) evaluationPid notNil and: [ (transport sentObjects anySatisfy: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 7 ]) ] ].
+		self serveUntilHeldAt: #mcpLegacyHeld.
+		self serveUntil: [ transport sentObjects anySatisfy: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 7 ] ].
 		endpoint receive: '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}' exchange: nil session: 'a'.
 		self serveUntil: [ endpoint isQuiet ].
 		Checkpoint reach: #mcpLegacyReleased ].
@@ -1037,14 +1044,15 @@ McpEndpointTest >> testImageInfoCountsTheGapItsOwnReplyReports [
 
 { #category : #'tests - cancellation' }
 McpEndpointTest >> testABrowserTabsCancelReachesTheWorkspacesSession [
-	"m5 of WS-MC1a's review (slice WS-MC1b): a tab's Cancel… of a workspace's evaluation, which the listener puts on the endpoint's queue (HttpServer >> cancelMcpEvaluation:), is handed to the workspace's session, which cancels its own evaluation: the call's reply is the tool error evaluationCancelled, and the workspace goes on. A pid no workspace runs is not taken."
+	"m5 of WS-MC1a's review (slice WS-MC1b): a tab's Cancel… of a workspace's evaluation, which the listener puts on the endpoint's queue (HttpServer >> cancelMcpEvaluation:), is handed to the workspace's session, which cancels its own evaluation: the call's reply is the tool error evaluationCancelled, and the workspace goes on. A pid no workspace runs is not taken. The cancel is sent once the evaluation is held at its checkpoint (serveUntilHeldAt:; slice WS-K51), not as soon as its pid is recorded."
 	| handle var pid var reply var next |
 	handle := self open: 'tab-cancel'.
 	self deny: (endpoint takeBrowserCancel: 0).
 	self runSchedule: (self holding: #mcpTabCancelHeld until: #mcpTabCancelReleased) during: [
 		self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'Checkpoint reach: #mcpTabCancelHeld. 1'; yourself) id: 907.
-		self serveUntil: [ (endpoint workspaceAt: handle) evaluationPid notNil ].
+		self serveUntilHeldAt: #mcpTabCancelHeld.
 		pid := (endpoint workspaceAt: handle) evaluationPid.
+		self assert: pid notNil.
 		self assert: (endpoint takeBrowserCancel: pid).
 		reply := (self awaitResponse: 907) at: 'result'.
 		next := self evaluate: '3 + 4' in: handle.
@@ -1873,6 +1881,41 @@ McpEndpointTest >> testALegacyQuestionNobodyAnswersIsCancelledWithItsApproval [
 	self assert: 4 equals: (cancels collect: [ :each | (each at: 'params') at: 'requestId' ]) asSet size.
 	self assert: 4 equals: McpEndpointFixture new mcpUnanswered ]
 		ensure: [ self removeFixtureSelector: #mcpUnanswered ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testTheSupervisorsWithdrawalOfAQuestionTimesItsApprovalOut [
+	"Slice WS-K47 (its re-check, 1): manytalk mcp's supervisor withdraws a question of the legacy era that nobody answered or withdrew within its bound and answers it to me as an error response marked as its own — code -32099, data withdrawnBy supervisor —: the approval is forgotten as unanswered, its call answered approvalTimedOut with the supervisor named, nothing written, the page's list empty, no cancel of mine; never declined as by the user's dialog. Any other error response of the client's, the same code without the mark among them, is still a no: declined."
+	| a b |
+	self withPage.
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpWithdrawn.
+	self legacy: 'initialize' params: (Dictionary new at: 'protocolVersion' put: '2025-11-25'; at: 'capabilities' put: self asking; at: 'clientInfo' put: (Dictionary new at: 'name' put: 'legacy'; at: 'version' put: '1'; yourself); yourself) id: 9501 session: 'legacy-w'.
+	self awaitResponse: 9501.
+	[ | errorOf var request var answer |
+	errorOf := [ :anId :someDataOrNil | | error |
+		error := Dictionary new at: 'code' put: -32099; at: 'message' put: 'withdrawn'; yourself.
+		someDataOrNil ifNotNil: [ :data | error at: 'data' put: data ].
+		Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: anId; at: 'error' put: error; yourself) ].
+	"The supervisor's withdrawal: timed out."
+	self browserChange: 'mcpWithdrawn ^ 1'.
+	request := self legacySave: 'mcpWithdrawn ^ 2' in: b base: (self baseOf: #mcpWithdrawn in: b) id: 9502 session: 'legacy-w'.
+	self deny: self board isEmpty description: 'the page lists the approval'.
+	endpoint receive: (errorOf value: (request at: 'id') value: (Dictionary new at: 'withdrawnBy' put: 'supervisor'; yourself)) exchange: nil session: 'legacy-w'.
+	answer := (self awaitResponse: 9502) at: 'result'.
+	self assert: 'approvalTimedOut' equals: (self tagOf: answer).
+	self assert: ((self text: answer) includesSubstring: 'supervisor withdrew its question') description: (self text: answer).
+	self assert: 1 equals: McpEndpointFixture new mcpWithdrawn.
+	self assert: self board isEmpty description: 'the page lists nothing'.
+	self assert: ((transport notifications: 'notifications/cancelled') noneSatisfy: [ :each | ((each at: 'params') at: 'requestId') = (request at: 'id') ]) description: 'the supervisor withdrew the dialog: no cancel of mine'.
+	"The same code without the mark: the client's own error, a no."
+	request := self legacySave: 'mcpWithdrawn ^ 3' in: b base: (self baseOf: #mcpWithdrawn in: b) id: 9503 session: 'legacy-w'.
+	endpoint receive: (errorOf value: (request at: 'id') value: nil) exchange: nil session: 'legacy-w'.
+	answer := (self awaitResponse: 9503) at: 'result'.
+	self assert: 'declined' equals: (self tagOf: answer).
+	self assert: 1 equals: McpEndpointFixture new mcpWithdrawn ]
+		ensure: [ self removeFixtureSelector: #mcpWithdrawn ]
 ]
 
 { #category : #'tests - approval' }
@@ -2866,6 +2909,143 @@ McpEndpointTest >> retryTool: aTool arguments: someArguments state: aState decis
 ]
 
 { #category : #'tests - disk' }
+McpEndpointTest >> testAPackageStChangedOnDiskIsTakenInOnTheUsersYes [
+	"Slice WS-K45 (ADR-035 K.8; WS-K42's point 6 changed): a package.st edited on disk — its comment and a requirement more — refuses define_package's redefinition on the base list_packages answered (conflict, before effect); adopt_changes asks the user, the dialog naming the target package <name>, that its requirements and comment are taken, and the difference; on adopt the record is the file's, under the writer disk, and nothing differs. A package.st naming a package the image does not hold is reported and left untaken on adopt: the record as it was, the file still diverged."
+	| files writer w name path var arguments var id var adopted var refused var reply |
+	files := RecordingFiles new.
+	writer := SourcesWriter on: '/sources' files: files.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	w := self open: 'disk package'.
+	name := (self freshName: 'K45Package') asString.
+	path := '/sources/', name, '/package.st'.
+	[ | base asked message record |
+	reply := self call: 'define_package' arguments: (self packageArguments: name in: w base: 'absent' with: #(#('requires' #('Kernel-Objects')) #('comment' 'Defined through the tools.'))).
+	self assert: false equals: (reply at: 'isError').
+	self assert: ((files textAt: path) includesSubstring: 'Defined through the tools.').
+	files takeBases.
+	base := self packageBaseOf: name in: w.
+	files at: path put: '"Edited on disk."
+Package {
+	#name : #''', name, ''',
+	#requires : [ #''Kernel-Objects'', #''Kernel-Collections'' ]
+}
+'.
+	"The poll before the next call publishes the change on disk, whose notice a read delivers (the gate holds a write meanwhile)."
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	self assert: false equals: (reply at: 'isError').
+	refused := self call: 'define_package' arguments: (self packageArguments: name in: w base: base with: #(#('comment' 'Over the disk.'))).
+	self assert: 'conflict' equals: (self tagOf: refused).
+	self assert: 'Defined through the tools.' equals: (PackageManager packageNamed: name asSymbol) comment.
+	capabilities := self asking.
+	arguments := Dictionary new at: 'workspace' put: w; yourself.
+	id := self nextId.
+	self callAsync: 'adopt_changes' arguments: arguments id: id.
+	asked := (self awaitResponse: id) at: 'result'.
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	message := ((((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message').
+	self assert: (message includesSubstring: 'package ', name).
+	self assert: (message includesSubstring: 'its requirements and comment are taken').
+	self assert: (message includesSubstring: 'Edited on disk.').
+	adopted := self retryTool: 'adopt_changes' arguments: arguments state: (asked at: 'requestState') decision: 'adopt'.
+	self assert: false equals: (adopted at: 'isError').
+	self assert: 'adopted' equals: ((((self structured: adopted) at: 'files') at: 1) at: 'state').
+	record := PackageManager packageNamed: name asSymbol.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Edited on disk.' } equals: { record requires asArray. record comment }.
+	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged').
+	"A requirement the image does not hold: reported, nothing taken in."
+	files at: path put: 'Package { #name : #''', name, ''', #requires : [ #''Kernel-Objects'', #''No-Such-Package'' ] }'.
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	id := self nextId.
+	self callAsync: 'adopt_changes' arguments: arguments id: id.
+	adopted := self retryTool: 'adopt_changes' arguments: arguments state: (((self awaitResponse: id) at: 'result') at: 'requestState') decision: 'adopt'.
+	self assert: 'remaining' equals: ((((self structured: adopted) at: 'files') at: 1) at: 'state').
+	self assert: 'package ', name equals: ((((self structured: adopted) at: 'refused') at: 1) at: 'target').
+	self assert: ((self text: adopted) includesSubstring: 'package ', name, ' was not taken in').
+	self assert: #(#'Kernel-Objects' #'Kernel-Collections') equals: (PackageManager packageNamed: name asSymbol) requires asArray.
+	self assert: { name, '/package.st' } equals: ((((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged') collect: [ :each | each at: 'path' ]) asArray) ]
+		ensure: [
+			capabilities := nil.
+			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #'tests - disk' }
+McpEndpointTest >> testAFileThatDoesNotReadAsTonelIsNoticedSoAndNeverOffered [
+	"The review of slice WS-K45b (1): a class file edited on disk so that it no longer reads as Tonel is a notice marked unread — does not read as Tonel, fix the file or restart, no removal and no adopt_changes offered —, and adopt_changes, which nothing it could take in is left for, answers at once, naming the file, without asking the user."
+	| files path |
+	files := RecordingFiles new.
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	[ | writer w original var reply notice |
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	files takeBases.
+	original := files textAt: path.
+	writer := SourcesWriter on: '/sources' files: files.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	w := self open: 'unread'.
+	self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: 'McpEndpointFixture'; yourself).
+	files at: path put: (self replace: 'Class {' with: 'Class (' in: original).
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	notice := ((self structured: reply) at: 'notices' ifAbsent: [ #() ]) detect: [ :each | (each at: 'unread' ifAbsent: [ false ]) == true ] ifNone: [ nil ].
+	self assert: notice notNil description: 'no unread notice: ', (self text: reply).
+	self assert: ((self text: reply) includesSubstring: 'does not read as Tonel') description: (self text: reply).
+	self deny: ((self text: reply) includesSubstring: 'removed on disk') description: (self text: reply).
+	self deny: ((self text: reply) includesSubstring: 'adopt_changes takes it in') description: (self text: reply).
+	capabilities := self asking.
+	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	self assert: false equals: (reply at: 'isError').
+	self deny: ((reply at: 'resultType' ifAbsent: [ nil ]) = 'input_required').
+	self assert: #('Mcp-Server/McpEndpointFixture.class.st') equals: ((self structured: reply) at: 'unread' ifAbsent: [ #() ]) asArray.
+	self assert: ((self text: reply) includesSubstring: 'does not read as Tonel') ]
+		ensure: [ capabilities := nil ]
+]
+
+{ #category : #'tests - disk' }
+McpEndpointTest >> testAFileBackAtItsBaseIsANoticeMarkedReturned [
+	"Slice WS-K45b (the re-check of WS-K45): a method a workspace read, edited on disk and noticed as changed on disk, then put back as the image had it, heads the next reply as a notice marked returned — returned on disk, back to what the image last read or wrote there, no source repeated —; adopt_changes then holds for that notice (its reply heads it) and, called again, says nothing differs and what the mark means."
+	| files path |
+	files := RecordingFiles new.
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	self removeFixtureSelector: #mcpBack.
+	[ | writer w original var reply var notice |
+	McpEndpointFixture addSelector: #mcpBack withMethod: (Compiler compile: 'mcpBack
+	^ #image' in: McpEndpointFixture classified: #checks).
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	files takeBases.
+	original := files textAt: path.
+	writer := SourcesWriter on: '/sources' files: files.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	w := self open: 'back'.
+	self baseOf: #mcpBack in: w.
+	files at: path put: (self replace: '^ #image' with: '^ #disk' in: original).
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	notice := ((self structured: reply) at: 'notices' ifAbsent: [ #() ]) detect: [ :each | (each at: 'selector') = 'mcpBack' ] ifNone: [ nil ].
+	self assert: notice notNil.
+	self deny: (notice at: 'returned' ifAbsent: [ false ]).
+	files at: path put: original.
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	notice := ((self structured: reply) at: 'notices' ifAbsent: [ #() ]) detect: [ :each | (each at: 'selector') = 'mcpBack' ] ifNone: [ nil ].
+	self assert: notice notNil.
+	self assert: true equals: (notice at: 'returned').
+	self assert: true equals: (notice at: 'onDisk').
+	self deny: (notice includesKey: 'source').
+	self assert: ((self text: reply) includesSubstring: 'McpEndpointFixture >> mcpBack returned on disk by a file on disk').
+	self assert: ((self text: reply) includesSubstring: 'back to what the image last read or wrote there').
+	"Once more on disk, then back: adopt_changes holds for the returned notice, and then finds nothing."
+	files at: path put: (self replace: '^ #image' with: '^ #again' in: original).
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	files at: path put: original.
+	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	self assert: 'dependenciesChanged' equals: (self tagOf: reply).
+	self assert: ((self text: reply) includesSubstring: 'returned on disk').
+	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	self assert: false equals: (reply at: 'isError').
+	self assert: ((self text: reply) includesSubstring: 'a notice marked returned says a file came back to that') ]
+		ensure: [ self removeFixtureSelector: #mcpBack ]
+]
+
+{ #category : #'tests - disk' }
 McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsersYes [
 	"ADR-035 K.7, K.8 (the administrator's decision D140, K7 (a); slice WS-MV5): with a sources writer whose bases are taken (RecordingFiles), a method a workspace read and then edited on disk is polled before the next call and heads its reply as a notice — changed on disk, by a file on disk, its source on disk, the image unchanged —; a save of it is refused conflict before any effect; image_info lists the file under diverged; adopt_changes asks the user (input_required, the dialog naming the target and the difference), keep takes nothing in, adopt takes the disk's version — the image's method now the file's, nothing differing any more."
 	| files path |
@@ -2921,6 +3101,65 @@ McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsers
 		ensure: [
 			capabilities := nil.
 			self removeFixtureSelector: #mcpDisk ]
+]
+
+{ #category : #tests }
+McpEndpointTest >> testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds [
+	"ADR-035 K.7 (slice WS-MV10): an endpoint whose process serves the project read-only refuses a save readOnly and names the writer in image_info; when the host says this process took writing over but its change journal waits for the image (takingOver), a save is still refused; once it records, the next reply says once that this process writes now — the writer before, the file it changed that this image has not taken in, adopt_changes, the writer's session set aside unrecovered —, image_info answers the new role, a save of that file's class is refused conflict and the file left as it is, and once the file is the image's again the save is written."
+	| files path |
+	files := RecordingFiles new.
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	self removeFixtureSelector: #mcpTakeOver.
+	[ | writer w base var refused var info reply floor theirs written |
+	McpEndpointFixture addSelector: #mcpTakeOver withMethod: (Compiler compile: 'mcpTakeOver
+	^ #image' in: McpEndpointFixture classified: #checks).
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	files takeBases.
+	files readOnly: 'process 7 (manytalk mcp, over stdio)'.
+	writer := SourcesWriter on: '/sources' files: files.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	w := self open: 'takeover'.
+	base := self baseOf: #mcpTakeOver in: w.
+	refused := self save: 'mcpTakeOver ^ #mine' in: w base: base.
+	self assert: 'readOnly' equals: (self tagOf: refused).
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (info at: 'readOnly' ifAbsent: [ nil ]).
+	"The writer ended without its stop and this process took writing over, the writer's session set aside; its change journal waits for the image: still refused."
+	files setAside: 'build/journal/previous/1'.
+	files takeOver: true.
+	refused := self save: 'mcpTakeOver ^ #mine' in: w base: base.
+	self assert: 'readOnly' equals: (self tagOf: refused).
+	"What the writer before wrote, which this image never took in; then the journal records."
+	theirs := self replace: '^ #image' with: '^ #theirs' in: (files textAt: path).
+	files at: path put: theirs.
+	files journalStarted.
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	floor := (self structured: reply) at: 'floor' ifAbsent: [ self fail: 'no floor in the reply' ].
+	self assert: true equals: (floor at: 'writes').
+	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (floor at: 'before').
+	self assert: #('Mcp-Server/McpEndpointFixture.class.st') equals: (floor at: 'diverged') asArray.
+	self assert: ((self text: reply) includesSubstring: 'This process writes the project now').
+	self assert: ((self text: reply) includesSubstring: 'adopt_changes').
+	self assert: 'build/journal/previous/1' equals: (floor at: 'setAside').
+	self assert: ((self text: reply) includesSubstring: 'was not recovered').
+	self assert: ((self text: reply) includesSubstring: 'build/journal/previous/1').
+	self deny: ((self structured: (self call: 'list_packages' arguments: Dictionary new)) includesKey: 'floor').
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: nil equals: (info at: 'readOnly' ifAbsent: [ nil ]).
+	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (info at: 'tookOverFrom' ifAbsent: [ nil ]).
+	refused := self save: 'mcpTakeOver ^ #mine' in: w base: base.
+	self assert: 'conflict' equals: (self tagOf: refused).
+	self assert: theirs equals: (files textAt: path).
+	self assert: #image equals: McpEndpointFixture new mcpTakeOver.
+	"The file is the image's again: the save is written."
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	written := self save: 'mcpTakeOver ^ #mine' in: w base: base.
+	self assert: false equals: (written at: 'isError').
+	self assert: ((files textAt: path) includesSubstring: '^ #mine').
+	self assert: #mine equals: McpEndpointFixture new mcpTakeOver ]
+		ensure: [ self removeFixtureSelector: #mcpTakeOver ]
 ]
 
 { #category : #'support - writers' }
@@ -3537,4 +3776,49 @@ McpEndpointTest >> testTheBindingMovesWithTheSessionTheHookNames [
 		ensure: [
 			capabilities := nil.
 			self removeFixtureSelector: #mcpMoved ]
+]
+
+{ #category : #'tests - browser tools' }
+McpEndpointTest >> testTheBrowserToolsKeepTheirPortAndTokenAndGiveWayToAFreePortWhenTheirsIsTaken [
+	"Slice WS-MC5 (0.7.0's walkthrough, D160) and its review (S1): manytalk mcp's browser tools start on the port and under the page's token the host keeps across the image's restarts (McpStdio browserToolsOn:token:writer:fallBack:), so that a tab opened before reconnects to the next image by itself — a port freed is bound again under the kept token —; a kept port another listener holds gives way to a free one under a fresh token (the tab's reconnection, its token among it, may have reached that listener), whose URL the host then opens the browser on; a port the command named at the first start, held, fails the start (NetError), as it always did."
+	| token holder var port |
+	token := '00112233445566778899aabbccddeeff'.
+	holder := McpStdio browserToolsOn: 0 token: nil writer: nil fallBack: false.
+	port := holder port.
+	[ | moved |
+	self should: [ McpStdio browserToolsOn: port token: token writer: nil fallBack: false ] raise: NetError.
+	moved := McpStdio browserToolsOn: port token: token writer: nil fallBack: true.
+	[ self deny: port = moved port.
+	self deny: token = moved token text.
+	self assert: 32 equals: moved token text size ]
+		ensure: [ moved shutDown ] ]
+		ensure: [ holder shutDown ].
+	[ | again |
+	again := McpStdio browserToolsOn: port token: token writer: nil fallBack: true.
+	[ self assert: port equals: again port.
+	self assert: ('http://127.0.0.1:', port printString, '/?token=', token) equals: again url ]
+		ensure: [ again shutDown ] ] value
+]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testAWriteWithoutItsBaseIsToldTheStringAbsent [
+	"Slice WS-MC5 (0.7.0's walkthrough, D160): without the plugin's skills a session read save_method's 'absent for a new method' as leave base out and met badRequest. The texts of the writes that make their target — save_method, define_class, define_package — name the string ""absent"", in quotes; a write that leaves base out is refused before any effect, naming the reader whose base it takes and, where the target may be new, the string ""absent""; remove_method's refusal names its reader alone. Nothing is saved."
+	| tools handle var refused |
+	tools := ((self respond: 'tools/list' params: Dictionary new) at: 'result') at: 'tools'.
+	#('save_method' 'define_class' 'define_package') do: [ :name | | tool |
+		tool := tools detect: [ :each | (each at: 'name') = name ].
+		self assert: ((tool at: 'description') includesSubstring: 'the string "absent"').
+		self assert: (((((tool at: 'inputSchema') at: 'properties') at: 'base') at: 'description') includesSubstring: '"absent"') ].
+	handle := self open: 'base'.
+	[ refused := self call: 'save_method' arguments: ((self saveArguments: 'mcpNoBase ^ 1' in: handle base: nil) removeKey: 'base'; yourself).
+	self assert: true equals: (refused at: 'isError').
+	self assert: 'badRequest' equals: (self tagOf: refused).
+	self assert: ((self text: refused) includesSubstring: 'save_method needs the argument base: the base method_source answered, or the string "absent"').
+	self deny: (McpEndpointFixture includesSelector: #mcpNoBase).
+	refused := self call: 'define_package' arguments: (Dictionary new at: 'workspace' put: handle; at: 'name' put: 'Mcp-NoBase'; yourself).
+	self assert: ((self text: refused) includesSubstring: 'the base list_packages answered, or the string "absent"').
+	refused := self call: 'remove_method' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'mcpNoBase'; yourself).
+	self assert: ((self text: refused) includesSubstring: 'remove_method needs the argument base: the base method_source answered').
+	self deny: ((self text: refused) includesSubstring: 'absent') ]
+		ensure: [ self removeFixtureSelector: #mcpNoBase ]
 ]

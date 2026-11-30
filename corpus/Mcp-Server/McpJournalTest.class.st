@@ -213,7 +213,7 @@ McpJournalTest >> testASessionNamesItsWriter [
 
 { #category : #tests }
 McpJournalTest >> testWithoutAJournalRecoverysToolsSaySo [
-	"Without a project's journal (no sources writer, no host's grant): checkpoint answers no content and recording false, rewind_image and replay_entry are unavailable; the four tools are listed with their hints."
+	"Without a project's journal (no sources writer, no host's grant): checkpoint answers no content and recording false, rewind_image and replay_entry are unavailable; the four tools are listed with their hints (checkpoint none since the review of slice WS-MC5)."
 	| transport endpoint var answer var result var names |
 	transport := McpRecordingTransport new.
 	endpoint := McpEndpoint on: transport.
@@ -235,7 +235,8 @@ McpJournalTest >> testWithoutAJournalRecoverysToolsSaySo [
 		self assert: 'unavailable' equals: (((result at: 'structuredContent') at: 'error') at: 'tag') ].
 	  names := (McpTools rows collect: [ :each | each at: 1 ]) asArray.
 	  #('checkpoint' 'replay_entry' 'replay_unit' 'rewind_image') do: [ :each | self assert: (names includes: each) ].
-	  self assert: ((McpTools rowNamed: 'checkpoint') at: 4) equals: #(#idempotent).
+	  "Since the review of slice WS-MC5 (N2) no hint: a labelled checkpoint closes a unit each time, so it is not idempotent."
+	  self assert: ((McpTools rowNamed: 'checkpoint') at: 4) equals: #().
 	  self assert: ((McpTools rowNamed: 'rewind_image') at: 4) equals: #(#destructive).
 	  self deny: ((McpTools rowsFor: #read) anySatisfy: [ :each | (each at: 1) = 'rewind_image' ]) ]
 		ensure: [ endpoint stop ]

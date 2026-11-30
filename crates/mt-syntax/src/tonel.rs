@@ -2172,7 +2172,9 @@ fn parse_methods(scanner: &mut Scanner<'_>, class_name: &str) -> Result<Vec<Meth
             return scanner.error_at(pattern_start, "method pattern expected before '['");
         }
         scanner.pos = bracket;
-        let body_end = scanner.method_body_end()?;
+        let body_end = scanner
+            .method_body_end()
+            .map_err(|error| in_the_body_of(error, scanner.text, def_start, bracket))?;
         let mut source = String::with_capacity(body_end - pattern_start);
         source.push_str(&scanner.text[pattern_start..bracket]);
         source.push(' ');
@@ -2208,6 +2210,30 @@ fn parse_methods(scanner: &mut Scanner<'_>, class_name: &str) -> Result<Vec<Meth
             span: Span::new(def_start, body_end + 1),
         });
     }
+}
+
+/// A body that does not end (an unterminated string, comment, literal array or body) names the
+/// method whose definition opened it (slice WS-MC5): the error's position is where the scan gave
+/// up, often in a later method, so the message adds the definition's line and its text up to its
+/// `[` — where a `[` inside a comment of the definition line, as 0.7.0's Tonel writer wrote a
+/// source beginning with a comment, shows.
+fn in_the_body_of(
+    mut error: TonelError,
+    text: &str,
+    def_start: usize,
+    bracket: usize,
+) -> TonelError {
+    let (line, _) = Span::new(def_start, def_start).line_column(text);
+    let definition = &text[def_start..bracket];
+    let shown = match definition.find('\n') {
+        Some(offset) => format!("{} …", definition[..offset].trim_end()),
+        None => format!("{} [", definition.trim_end()),
+    };
+    error.message = format!(
+        "{}, in the body of the method defined at line {line} (`{shown}`)",
+        error.message
+    );
+    error
 }
 
 // ----- directories ------------------------------------------------------------------------
@@ -3804,6 +3830,33 @@ Registry >> count [ ^ count ]
         assert!(error.message.contains("unknown header key #category"));
         let error = class_error("Extension { }");
         assert!(error.message.contains("missing header key #name"));
+    }
+
+    #[test]
+    fn a_body_that_does_not_end_names_the_definition_that_opened_it() {
+        // Slice WS-MC5: 0.7.0's Tonel writer split a source beginning with a comment after its
+        // first two words, so the definition line held the comment's `[` and the scan of that
+        // body gave up in a later method; the error names the definition at fault.
+        let text = "Class { #name : #A, #superclass : nil }\n\n\
+                    A >> \"Edited in [\n\tthe browser.\"\nbid: aName\n\t^ 'Bye, ' , aName\n]\n\n\
+                    A >> bidAll: aCollection [\n\t\"Each name's farewell.\"\n\t^ aCollection\n]\n";
+        let error = class_error(text);
+        assert!(
+            error.message.contains("unterminated string in method body")
+                && error
+                    .message
+                    .contains("in the body of the method defined at line 3 (`A >> \"Edited in [`)"),
+            "{error}"
+        );
+        assert_eq!(error.line, 10, "{error}");
+        let error =
+            class_error("Class { #name : #A, #superclass : nil }\nA >> at: i\n\tput: v [ ^ 'v ]");
+        assert!(
+            error
+                .message
+                .contains("in the body of the method defined at line 2 (`A >> at: i …`)"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -186,6 +186,12 @@ lane_p() {
     step "the command line's page names every command, option, variable and feature (docs/cli.md)"
     python3 -I tools/cli_doc_check.py
 
+    # D161 (slice WS-K52): the tracked THIRD-PARTY-NOTICES.txt is what the generator writes for the
+    # toolchain, the list and the records, a failure otherwise; for a toolchain the list is not
+    # for, a warning naming the refresh (D154).
+    step "the tracked third-party notice is the generator's (THIRD-PARTY-NOTICES.txt; D161)"
+    python3 -B tools/third_party_notices.py combined --check
+
     step "embedded web assets up to date (web/embed.py --check, ADR-021 J.2)"
     python3 web/embed.py --check
 
@@ -212,9 +218,11 @@ lane_i() {
     ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 \
         --filter Conformance-LevelZero
 
-    step "Conformance-LevelZero under --level0=broad, the reference executor (ADR-028 N.5; slice WS-D9.1)"
+    # Since slice WS-K50 with Example 20 (E-33.6-20), broader Level 0's suffix recovery, which only
+    # the release gate's stage-8 step ran under the flag until a change elsewhere broke it there.
+    step "Conformance-LevelZero and Example 20 under --level0=broad, the reference executor (ADR-028 N.5; slices WS-D9.1, WS-K50)"
     ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad \
-        --filter Conformance-LevelZero
+        --filter Conformance-LevelZero --filter Example20Level0SuffixRecovery
 
     # The quiet tail's verifying binary, in a target directory of its own (no lock shared with the
     # lanes' cargo runs), under nice as lane L's builds are.
@@ -278,9 +286,9 @@ step "Conformance-LevelZero under --level0, the parallel executor (ADR-022 K.5)"
 ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 --parallel \
     --filter Conformance-LevelZero
 
-step "Conformance-LevelZero under --level0=broad, the parallel executor (ADR-028 N.5; slice WS-D9.1)"
+step "Conformance-LevelZero and Example 20 under --level0=broad, the parallel executor (ADR-028 N.5; slices WS-D9.1, WS-K50)"
 ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad --parallel \
-    --filter Conformance-LevelZero
+    --filter Conformance-LevelZero --filter Example20Level0SuffixRecovery
 
 step "the whole image suite, the parallel executor, on the release binary (WS-K14)"
 ./target/release/manytalk test --image target/check-level0/kernel.mtimage --parallel
@@ -342,5 +350,11 @@ cargo test -p manytalk --test frozen --features manytalk/frozen-verify
 # links the binary each test runs there); the default build again, never a census.
 step "cargo build -p manytalk (the default build again)"
 cargo build -p manytalk --quiet
+
+# D154 (slice WS-K48): the third-party notice's list against the toolchain, one warning line and
+# never a failure: rust-toolchain.toml follows stable, and scripts/package.sh refuses a binary of
+# another toolchain until the list is refreshed (tools/third_party_notices.toml's header).
+step "the third-party notice's list against the toolchain (a warning, never a failure; D154)"
+python3 -B tools/third_party_notices.py check --warn
 
 step "all gates passed"

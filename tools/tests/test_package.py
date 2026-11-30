@@ -14,7 +14,10 @@ format written by ``tools/package_zip.py``, the smoke test over the unpacked zip
 check (``tools/pe_imports.py --check``, a stand-in here, its own tests in test_pe_imports.py), and
 the build refused with ``RUSTFLAGS`` set (A.4). Since slice WS-CC1 (ADR-035 H.1) the archive
 carries ``claude-code/``, the Claude Code plugin's marketplace, its tracked files alone: an eval
-run's untracked ``results/`` stays behind."""
+run's untracked ``results/`` stays behind. Since slice WS-K48 (the administrator's decision D154)
+both archives carry ``THIRD-PARTY-NOTICES.txt`` beside ``LICENSE``, written for the staged binary
+by ``tools/third_party_notices.py`` (a stand-in here, its own tests in test_third_party_notices.py),
+and the tool's refusal fails the packaging before an archive is written."""
 
 from __future__ import annotations
 
@@ -42,7 +45,7 @@ WINDOWS = os.name == "nt"
 # ADR-021 G.1: what the archive holds, and nothing else (spec/ and CONTRIBUTING.md since slice
 # WS-K7, so the README's links resolve).
 CONTENTS = {"manytalk", "kernel.mtimage", "corpus", "README.md", "CHANGELOG.md", "SECURITY.md",
-            "LICENSE", "docs", "spec", "CONTRIBUTING.md", "claude-code"}
+            "LICENSE", "THIRD-PARTY-NOTICES.txt", "docs", "spec", "CONTRIBUTING.md", "claude-code"}
 WINDOWS_CONTENTS = CONTENTS - {"manytalk"} | {"manytalk.exe"}
 DOCS_CHECK = REPO / "tools" / "docs_check.py"
 DOCS_CHECK_ALLOW = REPO / "tools" / "docs_check_allow.txt"
@@ -55,7 +58,7 @@ README = textwrap.dedent('''
     [CONTRIBUTING.md](CONTRIBUTING.md), [the history](docs/history.md) and
     [the guide](docs/development.md#commands).
 ''').lstrip("\n")
-VERSION_LINE = "manytalk 0.6.0 (image format 1, bytecode 2, runtime layout 10)"
+VERSION_LINE = "manytalk 0.7.0 (image format 1, bytecode 2, runtime layout 10)"
 
 STUB = textwrap.dedent('''
     #!/bin/sh
@@ -85,6 +88,30 @@ PE_IMPORTS = textwrap.dedent('''
 ''').lstrip("\n")
 
 
+# A stand-in for tools/third_party_notices.py (the binary is a shell script, no executable of the
+# toolchain): it writes a notice as the real tool does, its first line naming the version, or
+# refuses as the real tool refuses a binary that links a crate the notice would not cover.
+NOTICES = textwrap.dedent('''
+    import argparse, sys
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command")
+    parser.add_argument("--binary", required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args()
+    print("third_party_notices: stub: " + args.command + " " + args.binary.replace("\\\\", "/"))
+    if EXIT:
+        print("third_party_notices: FAILED: the notice would not cover what the binary links:\\n"
+              "  the binary links the crate foldhash 0.2.0, which the list lacks", file=sys.stderr)
+        sys.exit(EXIT)
+    with open(args.out, "w", encoding="utf-8", newline="\\n") as out:
+        out.write(f"Third-party notices for ManyTalk {args.version}, stub (stub)\\n\\nMIT\\n")
+''').lstrip("\n")
+
+
+TRACKED_NOTICE = "Third-party notices for ManyTalk, macOS arm64 and Windows x86_64 (the repository's)\n"
+
+
 def architecture() -> str:
     """The archive name's architecture as the script reads it from ``uname -m``."""
     machine = subprocess.run([BASH, "-c", "uname -m"], capture_output=True, text=True).stdout.strip()
@@ -102,7 +129,7 @@ class StubRepository:
 
     def __init__(self, root: Path, version_line: str = VERSION_LINE, answer: str = "7",
                  embed_check_exit: int = 0, readme: str = README, windows: bool = WINDOWS,
-                 imports_exit: int = 0) -> None:
+                 imports_exit: int = 0, notices_exit: int = 0) -> None:
         self.root = root
         self.windows = windows
         self.write("scripts/package.sh", SCRIPT.read_text(encoding="utf-8"), executable=True)
@@ -110,6 +137,7 @@ class StubRepository:
         self.binary = self.write("target/release/manytalk" + (".exe" if windows else ""), stub, executable=True)
         self.write("tools/docs_check.py", DOCS_CHECK.read_text(encoding="utf-8"))
         self.write("tools/docs_check_allow.txt", DOCS_CHECK_ALLOW.read_text(encoding="utf-8"))
+        self.write("tools/third_party_notices.py", NOTICES.replace("EXIT", str(notices_exit)))
         if windows:
             for tool in ("proctree.py", "package_zip.py"):
                 self.write(f"tools/{tool}", (REPO / "tools" / tool).read_text(encoding="utf-8"))
@@ -128,6 +156,9 @@ class StubRepository:
         self.write("CHANGELOG.md", "# Changelog\n")
         self.write("SECURITY.md", "# Security\n")
         self.write("LICENSE", "MIT\n")
+        # D161 (slice WS-K52): the repository tracks its own notice, every target's, beside LICENSE;
+        # the archive carries the target's, written at packaging, under the same name.
+        self.write("THIRD-PARTY-NOTICES.txt", TRACKED_NOTICE)
         # Slice WS-CC1: the Claude Code plugin's marketplace travels (ADR-035 H.1).
         self.write("claude-code/.claude-plugin/marketplace.json", '{"name": "manytalk"}\n')
         self.write("claude-code/plugins/manytalk/skills/workflow/SKILL.md",
@@ -181,10 +212,10 @@ class PackageScriptTests(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         body = text[text.index("set -uo pipefail"):]  # after the header comment
         steps = ["unset MANYTALK_IMAGE", "cargo build --release -p manytalk", '"$manytalk" --version',
-                 "web/embed.py --check", "build corpus -o", "git ls-files -z",
+                 "web/embed.py --check", "build corpus -o", 'third_party_notices.py" write', "git ls-files -z",
                  'tools/docs_check.py --root "$top" --allow tools/docs_check_allow.txt', "tar -c -z -f",
                  "shasum -a 256", "./$bin --version", "./$bin run --eval '3 + 4'",
-                 "./$bin verify corpus kernel.mtimage"]
+                 "./$bin verify corpus kernel.mtimage", 'head -1 "$unpacked/$notice"']
         positions = [body.index(step) for step in steps]
         self.assertEqual(positions, sorted(positions), "the steps are out of order")
         # The Windows branch's own steps (ADR-024 E.1): the build refused under RUSTFLAGS, the zip
@@ -202,7 +233,7 @@ class PackageScriptTests(unittest.TestCase):
         repo = StubRepository(self.tmp, windows=False)
         result = repo.package()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        name = f"manytalk-0.6.0-{native_suffix()}"
+        name = f"manytalk-0.7.0-{native_suffix()}"
         archive = self.tmp / "out" / f"{name}.tar.gz"
         self.assertTrue(archive.is_file(), result.stdout)
         digest = (self.tmp / "out" / f"{name}.tar.gz.sha256").read_text(encoding="utf-8")
@@ -212,6 +243,9 @@ class PackageScriptTests(unittest.TestCase):
                          "only the archive and its digest remain")
         with tarfile.open(archive) as tar:
             members = tar.getmembers()
+            notice = tar.extractfile(f"{name}/THIRD-PARTY-NOTICES.txt").read().decode("utf-8")
+        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.7.0, stub (stub)"),
+                        "the target's notice, not the repository's (D161)")
         names = [m.name for m in members]
         self.assertIn(name, names, "one top-level directory of the archive's name")
         self.assertTrue(all(n == name or n.startswith(name + "/") for n in names), names)
@@ -225,6 +259,7 @@ class PackageScriptTests(unittest.TestCase):
         self.assertIn(f"{name}/docs/history.md", names)
         self.assertIn(f"{name}/claude-code/.claude-plugin/marketplace.json", names)
         self.assertIn(f"{name}/claude-code/plugins/manytalk/skills/workflow/SKILL.md", names)
+        self.assertIn(f"{name}/THIRD-PARTY-NOTICES.txt", names)
         for forbidden in ("web/", "target/", "tools/", "draft.md", ".DS_Store", "._", "results/"):
             self.assertEqual([n for n in names if forbidden in n], [], forbidden)
         for member in members:
@@ -241,6 +276,9 @@ class PackageScriptTests(unittest.TestCase):
         self.assertIn("./manytalk run --eval '3 + 4': 7", out)
         self.assertIn("from an unrelated directory: 7", out)
         self.assertIn("./manytalk verify corpus kernel.mtimage: ok:", out)
+        # D154: the notice written for the staged binary, unpacked beside LICENSE.
+        self.assertRegex(out, rf"third_party_notices: stub: write \S*/stage/{name}/manytalk\n")
+        self.assertIn("THIRD-PARTY-NOTICES.txt: Third-party notices for ManyTalk 0.7.0, stub (stub)", out)
         self.assertIn("package: ok", out)
         self.assertIn("WARNING: the working tree has uncommitted changes", out,
                       "the stub repository has no commit")
@@ -253,7 +291,7 @@ class PackageScriptTests(unittest.TestCase):
         repo = StubRepository(self.tmp, windows=True)
         result = repo.package()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        name = f"manytalk-0.6.0-windows-{architecture()}"
+        name = f"manytalk-0.7.0-windows-{architecture()}"
         archive = self.tmp / "out" / f"{name}.zip"
         self.assertTrue(archive.is_file(), result.stdout)
         self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()), sorted([f"{name}.zip", f"{name}.zip.sha256"]),
@@ -262,6 +300,9 @@ class PackageScriptTests(unittest.TestCase):
                          f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {name}.zip\n".encode())
         with zipfile.ZipFile(archive) as zipped:
             infos = zipped.infolist()
+            notice = zipped.read(f"{name}/THIRD-PARTY-NOTICES.txt").decode("utf-8")
+        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.7.0, stub (stub)"),
+                        "the target's notice, not the repository's (D161)")
         names = [info.filename for info in infos]
         self.assertEqual(names, sorted(names))
         self.assertEqual(names[0], f"{name}/")
@@ -275,6 +316,9 @@ class PackageScriptTests(unittest.TestCase):
         self.assertIn("./manytalk.exe run --eval '3 + 4': 7", out)
         self.assertIn(f"{name}/manytalk.exe run --eval '3 + 4' from an unrelated directory: 7", out)
         self.assertIn("./manytalk.exe verify corpus kernel.mtimage: ok:", out)
+        self.assertRegex(out, rf"third_party_notices: stub: write \S*/stage/{name}/manytalk\.exe\n")
+        self.assertIn("THIRD-PARTY-NOTICES.txt: Third-party notices for ManyTalk 0.7.0, stub (stub)", out)
+        self.assertIn(f"{name}/THIRD-PARTY-NOTICES.txt", names)
         self.assertRegex(out, r"pe_imports: stub: --check \S*manytalk\.exe")
         self.assertIn(f"sha256: {hashlib.sha256(archive.read_bytes()).hexdigest()}", out)
         self.assertIn(f"  {name}/manytalk.exe", out)
@@ -286,6 +330,22 @@ class PackageScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("manytalk.exe imports a C runtime DLL or has a stack reserve under 8 MiB", result.stderr)
         self.assertNotIn("package: ok", result.stdout)
+
+    def test_a_refused_notice_fails_the_packaging_before_an_archive_is_written(self):
+        # D154: a binary that links a crate the notice would not cover is not packaged, on either
+        # platform (natively on Windows its own branch alone, as the other tests there).
+        for windows in (True,) if WINDOWS else (False, True):
+            with self.subTest(windows=windows):
+                root = self.tmp / ("windows" if windows else "macos")
+                repo = StubRepository(root, windows=windows, notices_exit=1)
+                result = repo.package()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("the binary links the crate foldhash 0.2.0, which the list lacks", result.stderr)
+                self.assertIn("the third-party notice would not cover what manytalk", result.stderr)
+                self.assertIn("no archive is written (ADR-021 G.1, D154)", result.stderr)
+                self.assertNotIn("package: ok", result.stdout)
+                self.assertEqual([p for p in (root / "out").iterdir() if p.suffix in (".gz", ".zip")], [],
+                                 "no archive is written")
 
     def test_rustflags_refuses_the_windows_build(self):
         # A.4: cargo ignores .cargo/config.toml's target rustflags when RUSTFLAGS is set; the script

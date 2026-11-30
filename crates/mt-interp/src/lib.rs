@@ -35,7 +35,9 @@
 //!   temporaries live in the context's indexed part (see [`blocks`]). Closures copy nothing.
 //! - **Method cache.** Keyed by `(ClassIndex, selector oop)`, each entry records the
 //!   code-modification epoch it was filled under; `behaviorInstallMethod` and
-//!   `behaviorRemoveSelector` bump the epoch, which invalidates every entry (§28.3).
+//!   `behaviorRemoveSelector` bump the epoch, which invalidates every entry (§28.3). Since 0.7.0
+//!   1 024 sets of two ways, least recently used, the set chosen by the selector's identity hash,
+//!   not its address (ADR-026 B.5 as amended, the administrator's decision D153; [`MethodCache`]).
 //! - **Primitive failure falls through** to the method body; a marker primitive
 //!   (`unwindMarker`, `handlerMarker`) always fails and stamps the activation with its marker.
 //! - **The allocation path follows the selection for the program only** (ADR-018 C.2–C.3;

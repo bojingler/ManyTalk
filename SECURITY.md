@@ -189,9 +189,14 @@ The baseline protections, as implemented in milestones M1 to M9:
   strings — whatever an agent typed or an evaluation printed, secrets included** —, every code
   change with the source it replaced, the test runs' selections, and copies of the sources root's
   Tonel files at each unit's close (`store/`). The directory is created owner-only (0700, its files
-  0600, on POSIX; on Windows a project outside the user's profile does not inherit its owner-only
-  ACL — unverified: slice WS-MC4's visit read the token files' access, not the journal's, which a
-  later visit reads), a symbolic link where it or the journal is expected is refused, and
+  0600, on POSIX; on Windows, wherever the project lies, every start checks and repairs it —
+  exactly the three entries a directory under the user's profile inherits, the user, `SYSTEM` and
+  the Administrators, protected from its parent's; the user the owner of it and of all it holds;
+  everything in it inheriting those entries alone —, since a project elsewhere inherits its
+  drive's, which lets every authenticated user modify what is made there, and a step that fails
+  leaves the session without a journal; on a file system without ACLs (FAT, exFAT) the journal is
+  every user's to read, as standard error says at the start; slice WS-W2), a symbolic link or a
+  junction where it or the journal is expected is refused, and
   the journal is appended through one handle opened at the start, capped at 256 MiB. No prompt
   text reaches it unless the administrator opts in through the plugin's configuration, and then a
   unit's label is the first line, cut at 80 characters. `build/` is git-ignored; remove
@@ -377,10 +382,17 @@ The baseline protections, as implemented in milestones M1 to M9:
   `build/mcp.lock` and `build/mcp.writer`, a plain file in which the holder says what it is and its
   port (no token, no path beyond the project's). The read-only floor protects the writer's files
   from a second writer, not the image from its user: whoever holds that process's token still
-  evaluates anything in its own image. `SIGINT`, `SIGTERM` and, since
-  slice WS-K38, `SIGHUP` are caught by a handler that stores the signal's number and one flag
-  (`signal`, behind `mt-platform`'s `on_termination`; ADR-007's notes of 2026-11-20, 2026-11-21
-  and 2026-11-24).
+  evaluates anything in its own image. Since slice WS-MV10 (K.7) a read-only process takes writing
+  over once the writer ended — the system's lock, which goes with its process, is what it tries,
+  every two seconds; of two such processes the lock lets one win — and then writes as the writer
+  did: who may write is still the one process that holds the lock. It writes no file at the
+  take-over, and a file the writer before changed stays refused by the compare until it is taken
+  in on the user's word (`adopt_changes`, Load from disk…); a change journal the writer left
+  without its stop is set aside as the previous session — by every take-over, a browser-only
+  server's included — and never recovered, neither under the running image nor by a later start.
+  `SIGINT`, `SIGTERM` and, since slice WS-K38, `SIGHUP` are caught by a handler that stores the
+  signal's number and one flag (`signal`, behind `mt-platform`'s `on_termination`; ADR-007's notes
+  of 2026-11-20, 2026-11-21 and 2026-11-24).
 - **`manytalk serve --mcp`, the HTTP carrier** (ADR-035 C.5, D.3, D.8; the administrator's
   decision D119, question 9; slice WS-MC3). The server makes a second token, the **MCP token** —
   16 bytes of operating-system entropy, made afresh at every start, neither reused nor derived
@@ -451,9 +463,16 @@ The baseline protections, as implemented in milestones M1 to M9:
   token presented, `Host` the held port) carries the restart's text alone, never a token. A crash or a hang is answered by killing the
   child (`SIGKILL`, `TerminateProcess`) and starting another, three times within ten minutes at
   most; the new image recovers from the change journal, which the parent never reads.
-  `manytalk mcp --web-port`'s browser listener stays the child's: a restart binds its port again
-  with a new page token in `--token-file`, and in between a local process could take the port, as
-  at a rewind.
+  `manytalk mcp --web-port`'s browser listener stays the child's. Since slice WS-MC5 the page's
+  token is the parent's, drawn once and handed to each child through the pipe like the others, and
+  a restart — or a rewind — binds the port again under it, so that an open tab reconnects; in
+  between a local process could take the port and receive the tab's reconnection, its token among
+  it. The new image then takes a free port under a fresh token, so that a token so learnt opens
+  nothing (a port the command named, `--web-port <n>`, is never given up at the first start: held,
+  it fails the start); a process that took the port and gave it back before the new image bound
+  it would hold a token that still opens the page (`serve --project --mcp` holds its port and has
+  no such moment). The plugin's `browser` option is for a machine of one's own, as its launcher's
+  argument already says (above).
 - **An application's code never runs privileged** (ADR-035 B.7, D119 question 5 (a)). `manytalk
   build --project` boots the kernel alone — the privileged boot process initialises and seals the
   kernel's classes and sends no message to an application class, whose methods are not installed
@@ -605,7 +624,8 @@ Only the current series is supported (the administrator's decision D45, 2026-10-
 
 | Version | Supported |
 |---|---|
-| 0.6.x — `main`, from which ManyTalk 0.6 is cut (version `0.6.0`, ADR-033 H.3 as the administrator's decisions D136 and D148 took it; its MCP commands a preview) | yes: security fixes land on `main` and ship in the next 0.6.x archive |
+| 0.7.x — `main`, from which ManyTalk 0.7 is cut (version `0.7.0`, MCP's own release, ADR-035 I as the administrator's decisions D136, question 4, and D153 took it) | yes: security fixes land on `main` and ship in the next 0.7.x archive |
+| 0.6.x — ManyTalk 0.6, the tag `v0.6.0` (its MCP commands a preview) | no: its support ended with the cut of 0.7.0; upgrade to 0.7.x |
 | 0.5.x — ManyTalk 0.5, the tag `v0.5.0` | no: its support ended with the cut of 0.6.0; upgrade to 0.6.x |
 | 0.4.x — ManyTalk 0.4, the tag `v0.4.0` | no: its support ended with the cut of 0.5.0; upgrade to 0.5.x |
 | 0.3.x — ManyTalk 0.3, the tag `v0.3.0` | no: its support ended with the cut of 0.4.0; upgrade to 0.4.x |

@@ -298,6 +298,22 @@ would write ourselves.
   for a closed window sleeps up to 4 s for the host's own exit before it answers; it allocates
   nothing, takes no lock, writes nothing and never panics. `end_by`'s Windows arm exits with
   `0xC000013A`, no foreign call. No slice, no `Send` or `Sync` and no dependency is added.*
+  *Note 2026-11-27 (ADR-035 J.8; slice WS-W2):* no foreign function and no `unsafe` block joins
+  `mt-platform`. `make_owner_only_dir`, which makes the change journal's directory its user's
+  alone wherever a project lies, sets mode 0700 through std on POSIX; on Windows it runs the
+  system's programs as processes, from `%SystemRoot%\System32`, without a console window (std's
+  `creation_flags`) and under a time limit, as `descriptor_limit` runs `ulimit -n`:
+  `whoami /user /fo csv /nh`, whose output names the user's SID; `icacls` to read the DACLs
+  (`/save`, SDDL whatever the language), to set the directory's exactly (`/inheritance:r /grant:r`
+  with the user, `SYSTEM` and the Administrators, full control each, inherited by what it holds,
+  then `/remove` and `/remove:d`, or `/restore` of the three entries' SDDL where a SID cannot be
+  named), to make the user the owner of it all (`/setowner /T`, never `/C`, under which a failure
+  answers 0) and to reset what inside holds an entry of its own (`/reset /T`), links as links
+  (`/L`), once no link or junction inside is found by std's directory walk; and, only when
+  setting the ACL fails, Windows PowerShell's `System.IO.DriveInfo` for the file system's name
+  (FAT and exFAT hold no ACL). `SetNamedSecurityInfoW`, `GetVolumeInformationW` and the token's
+  calls stay undeclared. `dacl_of` and `security_of` (`Get-Acl`, the owner too) read them back for
+  the tests. No dependency is added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

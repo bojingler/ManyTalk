@@ -735,12 +735,12 @@ impl RuntimeOptions {
     /// no count-up (slice WS-RC2) —, [`gc_threads`](Self::gc_threads) otherwise.
     /// ADR-032 question 2's scope, amended on 2026-11-12 (slice WS-R1P.1's notes): Level 0's
     /// summary byte and candidacy live at the method cache's entry, direct-mapped by the
-    /// selector's address, so a heap's layout reaches restricted and broader Level 0's
+    /// selector's address until 0.6.0, so a heap's layout reached restricted and broader Level 0's
     /// decisions, and with them the deterministic form's schedule; a copy at one thread lays the
     /// heap out the same way at every run, so a seed repeats. The flag-off reference executor
-    /// copies with threads, its collection points repeating by exact counts. A cache index
-    /// independent of addresses would lift the restriction (an interpreter change, the owner's
-    /// to decide later).
+    /// copies with threads, its collection points repeating by exact counts. Since 0.7.0 the cache
+    /// sets by the selector's identity hash (ADR-026 B.5 as amended, D153), which may lift the
+    /// restriction: not measured yet, so the copy at one thread stays here.
     pub fn copy_threads(&self) -> u32 {
         if !self.is_parallel()
             && self.level0.is_on()

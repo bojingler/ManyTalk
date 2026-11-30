@@ -1,6 +1,8 @@
 # ADR-033: Zoning before the JIT: an old zone the image seeds and a young zone with tenuring, read in an evidence round of ADR-031's form; the store barrier's contract fixed now and shipped as a no-op
 
-Status: Proposed (2026-11-13; reviewed and revised the same day, the findings and their resolution
+Status: Accepted as built for stage C (2026-11-29, the administrator's decisions D157 and D160,
+at release 0.7.0 of 2026-11-29; stage C released in 0.6.0; stages I and T not built, D135;
+proposed 2026-11-13; reviewed and revised the same day, the findings and their resolution
 at the end; its questions decided by the administrator the same day, D102 and D103; amended to
 match, "The administrator's decisions (D102, 2026-11-13)" at the end, D103 with them; its
 outcome stated on 2026-11-21 by slice WS-Z4, "Outcome (WS-Z4, 2026-11-21)" at the end, the
@@ -3567,8 +3569,12 @@ and WS-FC3 for question 2, WS-P12.2 for question 5 —, and the options stay as 
   A.5's visits do; code compiled after the load lives in the ordinary heap, moving at every
   collection, until a re-form folds it in (H.9), and from then on moves only in a re-form's stop;
   `locate` masks four spaces; the method cache's index is stable for the image's
-  selectors; compiled stores keep the tag-0 and tag-1 refusals G.4 rests on; H.2's segment is J0's
-  or M10's to raise. J0 starts after 0.6.0 (D136), not waiting for ADR-035's remainder.
+  selectors — since slice WS-SC1 (ADR-026 B.5 as amended for 0.7.0, D153) for every selector, its
+  set chosen by the selector's identity hash rather than its address, two ways a set —, and the
+  cache is still emptied at every collection: not emptying it for entries whose selector and method
+  lie in the region (which no ordinary collection moves) is J0's to weigh, not WS-SC1's; compiled
+  stores keep the tag-0 and tag-1 refusals G.4 rests on; H.2's segment is J0's or M10's to raise. J0
+  starts after 0.6.0 (D136), not waiting for ADR-035's remainder.
 - *ADR-035's remaining slices* (WS-CC1, WS-CC2, WS-MC4, WS-RJ1, WS-RJ2) touch neither the heap nor
   the formats (ADR-035 I) and run beside WS-FC1 to WS-FCH; they need no timing. Where they meet:
   - *files*: `crates/manytalk`'s options and session (WS-FC1's option; WS-RJ2's supervisor, which
@@ -3587,6 +3593,10 @@ and WS-FC3 for question 2, WS-P12.2 for question 5 —, and the options stay as 
     at M10, thaws the region (G.5);
   - *the release*: 0.6.0's gates run main's MCP tests as they stand (D136), and the MCP release,
     0.7.0, follows beside J0.
+    *Note 2026-11-28 02:22 (slice WS-MCH; the administrator's decisions D153 and D155 to D158):*
+    0.7.0, MCP's own release, came before J0, which has not started: cut on main b0c525d9 with
+    WS-SC1's method cache (D153) and gated as D155 to D158 say; this record is marked Accepted as
+    built at 0.7.0's acceptance (D157), its stages I and T not built.
 
 **H.8 Amendments to earlier records (applied by the slices named).**
 
@@ -5270,4 +5280,5 @@ record, now with the cause (`CHANGELOG.md`'s `[0.6.0]`); (2) an index of the met
 not depend on addresses, or a two-way cache, the roadmap's smaller item, about size M, which 0.2.1
 measured and did not keep; (3) another hash, one line, which only moves the collision. The slice's
 recommendation, (1) with this loop's case in (2)'s entry, is the record: the roadmap's smaller item
-names it.
+names it. The administrator then decided (2) for 0.7.0 (D153): slice WS-SC1 built it, a cache of
+1 024 sets × 2 ways indexed by the selectors' identity hashes (ADR-026's notes of slice WS-SC1).

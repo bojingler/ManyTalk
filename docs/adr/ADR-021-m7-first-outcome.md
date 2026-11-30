@@ -677,6 +677,9 @@ mutable representation" (§28.6.6); the inspector shows a value's descriptor ver
 **Refused in 0.1** (the administrator's question 12): a new version of a class that has subclasses —
 the subclasses would stay on the retired class, and a recursive new-version of a subtree is M10's —;
 the browser says so and names the subclasses.
+*Amended by slice WS-K46* (the amendment of 2026-11-27 below): the listings find the retired
+versions in `PackageManager`'s retired index, which keeps them apart by package, so that a listing
+visits a package's live classes alone; the retired classes stay linked and listed as above.
 
 **C.6 Packages at run time.** `code.definePackage` → `PackageDefinition` (`name`, `requires`,
 `comment`; the policies are `#immutable`: code written in the image is ADR-012's and ADR-014's) →
@@ -910,6 +913,20 @@ class whose file differs before any effect (`conflict`). The host writes such a 
 compares it again right before the rename, the replaced file kept open and read once more after it
 (put back when it changed in place); a file another process replaces by its own rename in the
 moment between that last compare and this rename is overwritten (the review of slice WS-MV5, m1).
+
+*Amendment (ADR-035's notes of slice WS-MC5; the administrator's decision D160, 2026-11-29): the
+method's split and the read-back.* D.1's rendering of a method (`ToolSession >> tonelOfMethod:of:`,
+`code.export`'s and the writer's) put the pattern on the definition line as the source's first
+whitespace-separated words since slice WS-E8.1, so a source that began with a comment was written
+as a file the next build could not read. The split now goes by Kernel-Compiler's `Scanner`: the
+pattern's tokens alone on the definition line — its own text when no comment lies between them —,
+and a comment before the pattern or between its parts at the head of the body. The writer's cut
+(`SourcesWriter >> chunksOf:`) reads a hand-written definition line's comment as mt_syntax's reader
+does, never as the selector; and before every `fileWrite` the writer reads its new text back — cut
+as the reader cuts it, every method's chunk under its key, the changed method's chunk parsing as
+its selector — and writes nothing it could not read back, the image keeping the change
+(`SourcesWriter >> text:readsBackAs:only:`). A build that meets an unreadable file still fails,
+naming the file and now the definition whose body did not end.
 
 **D.7 Completeness of the process, actor and region inspectors**, against their documents
 (`docs/web-tools.md`, ADR-017 F, ADR-018 K, ADR-019 N, ADR-020 N): "complete" means the
@@ -1364,10 +1381,14 @@ release build on macOS arm64: `manytalk` (the release binary), `kernel.mtimage` 
 since slice K7, `spec/` and `CONTRIBUTING.md` travel, so the README's links resolve (and
 `scripts/package.sh` checks that every relative link of the staged Markdown resolves inside it);
 since slice WS-CC1, `claude-code/`, the Claude Code plugin's marketplace, its tracked files alone,
-read in place from the unpacked release (ADR-035 H.1, H.3; ADR-035's amendments of earlier records).
-`web/` is embedded in the image (`corpus/Web-Assets`) and travels in `corpus/`; nothing else. The
-image is located by `manytalk` in this order: `--image`, `$MANYTALK_IMAGE`, `build/kernel.mtimage`
-in the working directory, then `kernel.mtimage` **next to the executable** (the archive's layout);
+read in place from the unpacked release (ADR-035 H.1, H.3; ADR-035's amendments of earlier records);
+from 0.7.0 on, `THIRD-PARTY-NOTICES.txt` beside `LICENSE`, the notice for what the binary links,
+generated for it when it is packaged (the administrator's decision D154; the amendment of
+2026-11-27 below), while the repository tracks the same file beside its `LICENSE` for every
+release target (D161; the amendment of 2026-11-29 below). `web/` is embedded in the image (`corpus/Web-Assets`) and travels in `corpus/`;
+nothing else. The image is located by `manytalk` in this order: `--image`, `$MANYTALK_IMAGE`,
+`build/kernel.mtimage` in the working directory, then `kernel.mtimage` **next to the executable**
+(the archive's layout);
 the corpus likewise (`--corpus` is not added: `corpus` in the working directory, then next to the
 executable). No installer. Signing and notarisation are the administrator's question 15: the default
 is an unsigned archive with the Gatekeeper note in the README; signing with the administrator's
@@ -8761,3 +8782,228 @@ for the class they install in and are unchanged; a fixture that installed a meth
 another class compiles it for the class it installs it in. ADR-005's amendment of the same date
 states why: the verifier's bound on receiver-variable indices then holds for every receiver, and no
 receiver-variable store reaches a closure.
+
+## Amendment (the administrator's decision D154: the third-party notice in the archives; slice WS-K48, 2026-11-27)
+
+The administrator asked whether ManyTalk needs a third-party notice for the Rust licences, and
+decided (D154) that from 0.7.0 on both archives carry one for what the binary links; the archives
+of 0.6.0 and earlier, and their GitHub releases, stay as published. G.1 is amended:
+
+- **The contents.** Beside `LICENSE`, `THIRD-PARTY-NOTICES.txt`: ManyTalk's own line; the Rust
+  standard library's licence, MIT elected from `Apache-2.0 OR MIT`, with its copyright statement
+  and the in-tree parts with copyrights of their own; each crate built into the standard library
+  for the target with its MIT text and copyright lines; `compiler_builtins` with compiler-rt's and
+  libm's copyright lines and the LLVM exception's text; core's Unicode data under Unicode-3.0; on
+  Windows a line on the C runtime linked statically (ADR-024 A.4), distributable code that asks for
+  no notice. ManyTalk's own crates link no crates.io crate (`cargo tree -p manytalk -e normal`); the
+  third-party crates of `Cargo.lock` serve `mt-conformance`'s tests and benches and never travel.
+- **Generated, not tracked.** `scripts/package.sh` writes it for the staged binary with
+  `tools/third_party_notices.py`, from the toolchain's own records beside `rustc --print sysroot`
+  and the list `tools/third_party_notices.toml`, and stages it with the other contents; the
+  staged-contents check and the smoke test know it. The tool refuses — and the package fails
+  before an archive is written — a binary that links a crate, a version or a toolchain the
+  notice would not cover.
+- **The release gate.** J.1 step 9 runs `scripts/package.sh`, whose own checks hold the notice;
+  step 0 runs `tools/third_party_notices.py check` before its builds, so that a toolchain the list
+  is not for fails within seconds rather than at step 9, and `scripts/check.sh` prints one warning
+  line for it, never a failure (after the review; the notes below).
+
+*Implemented in slice WS-K48 (2026-11-27; the notes below).*
+
+## Implementation notes of slice WS-K48 (the third-party notice, 2026-11-27)
+
+Slice WS-K48 on branch `ws-k48` from main 95ff2b6a, 14:06 to 14:33 by `date`, on the release
+machine and, for the Windows archive, on the administrator's Windows machine (builds and tests
+there, no timing).
+
+1. **What the binary links, and how the tool knows it.** The standard library's runtime crates for
+   a target are a fixed set per toolchain: `library/Cargo.lock` at the toolchain's commit (the Rust
+   source, read at 58cf8f9c3) gives std's dependencies under the target's cfg, and the target's
+   rlibs in the sysroot confirm them. For rustc 1.99.1, macOS arm64: the in-tree `std`, `core`,
+   `alloc`, `compiler_builtins`, `panic_unwind`, `panic_abort`, `unwind`, `std_detect` and the two
+   `rustc-std-workspace` shims, and the crates `addr2line` 0.27.1, `adler2` 2.0.1, `cfg-if` 1.0.4,
+   `gimli` 0.34.0, `hashbrown` 0.17.1, `libc` 0.2.189, `memchr` 2.8.3, `miniz_oxide` 0.9.1,
+   `object` 0.39.1 and `rustc-demangle` 0.1.28; Windows x86_64 (MSVC): the same in-tree crates with
+   std's own `windows_link` and only `cfg-if`, `hashbrown` and `rustc-demangle` — std symbolizes
+   backtraces with dbghelp there, so neither the DWARF readers nor `libc` are built. The tool takes
+   that set from a curated list per toolchain and target, `tools/third_party_notices.toml`, and
+   checks it three ways, each refusing on a disagreement: the binary's strings
+   (`rust/deps/<crate>-<version>/`, a cargo registry path, `/rustc/<commit>/`), which name 4
+   crates in the macOS binary and 2 in the Windows one and miss every crate without a panic
+   location (`object`, `adler2`, `memchr`, `cfg-if`, `libc`), so they are the guard and not
+   the source; the toolchain's rlibs for the target, every runtime crate there named by the list
+   (the test harness's and proc-macro support's in `not_linked`) and every version their strings
+   show the list's; and `cargo tree -p manytalk -e normal --target <host>`, whose packages outside
+   `manytalk` and `mt-*` must be in the list (none today). The list names its toolchain's commit,
+   and a binary or rlib of another commit is refused until the list is taken again from the new
+   `library/Cargo.lock`: the toolchain decides the set, and `check` compares a new list with the
+   toolchain without a binary.
+2. **The records are incomplete.** `COPYRIGHT-library.html` covers the standard library's in-tree
+   files (the root `Apache-2.0 OR MIT`, `library/core/src/unicode` under Unicode-3.0,
+   `library/backtrace`, `library/std/src/sync/mpmc` and Fuchsia's mutex) and 141 out-of-tree
+   crates, most of them tooling (`clap`, `serde`, `wasm-encoder` …; `COPYRIGHT.html` marks all 141
+   "In libstd: Yes"), but not five that std links on macOS: `addr2line` 0.27.1, `object` 0.39.1,
+   `miniz_oxide` 0.9.1, `adler2` 2.0.1 and `memchr` 2.8.3 (it lists 2.8.0). The toolchain's
+   `COPYRIGHT.html` holds `object` 0.39.1 and `adler2` 2.0.1. So the tool takes a crate's entry from
+   `COPYRIGHT-library.html`, then `COPYRIGHT.html`, then the list's supplement, which carries the
+   MIT texts of `addr2line` 0.27.1, `memchr` 2.8.3 and `miniz_oxide` 0.9.1 verbatim from their
+   crates.io packages, whose SHA-256 is the checksum `library/Cargo.lock` pins (checked); a note
+   tells when the records come to hold a supplement entry. Neither record states
+   `compiler_builtins`' terms (`MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)`,
+   its manifest): the list carries its statement and compiler-rt's and libm's copyright lines
+   verbatim from its `LICENSE.txt` and `libm/LICENSE.txt` at the commit. Both toolchains' records
+   and `licenses/` are byte for byte the same on the two machines (SHA-256 compared); the Windows
+   toolchain is rustc 1.99.1 as well.
+3. **The notice** is plain UTF-8 text with LF line ends, the same bytes for the same toolchain,
+   list, target and version — the macOS notice from the 0.6.0 release binary and from this
+   branch's build were identical —, with no path of the machine. Each crate offers MIT, which the
+   notice elects, as for the standard library, so it carries MIT texts alone; a crate offering no
+   MIT, or an in-tree entry of the record that the list neither carries nor leaves out, is refused
+   rather than guessed. Fuchsia's mutex is left out (compiled for Fuchsia alone), as are
+   `COPYRIGHT.html`'s compiler and documentation entries, none of which the binary holds. 24 105
+   bytes on macOS (four sections), 15 600 on Windows (five).
+4. **Generated, the list tracked.** The notice is generated at packaging, as the brief proposed:
+   its content is the toolchain's, and a tracked copy would go stale with the next toolchain
+   unnoticed. What is tracked is what the toolchain cannot say — the set of linked crates and the
+   texts its records lack —, reviewed when the toolchain changes, which the commit pin forces.
+5. **Packaging.** `scripts/package.sh` writes the notice after the image, before the tracked files
+   are copied (step 5), so a refusal ends the script before an archive is written; the staged
+   contents gained the file, and the smoke test checks it unpacked beside `LICENSE` with its first
+   line naming the version. `scripts/package.sh --out` into the slice's scratch at 273def27 and
+   again at f800b05c (14:24 and 14:30): on the release machine `package: ok`, the tar.gz 13 258 609
+   bytes at f800b05c; on the administrator's Windows machine (14:26 and 14:30) `package: ok`, the
+   zip 13 851 280 bytes, the notice unpacked from the first zip LF only and without a path, the
+   import check passing. The release gate needed no change: step 9 is `scripts/package.sh`.
+6. **Checks.** `tools/tests/test_third_party_notices.py` (28 tests over a stand-in toolchain, its
+   records, rlibs and binaries, and the committed list against the installed toolchain where it is
+   the list's) and `tools/tests/test_package.py` (13, the tool stood in: the notice in both
+   archives and a refusal failing the package before an archive is written), on both machines —
+   on Windows the refusal's subtest runs the Windows branch alone, as that file's other tests do
+   there —; `python3 tools/third_party_notices.py check` for both targets on the release machine;
+   `tools/docs_check.py` and `tools/cli_doc_check.py`.
+7. **Beside the brief.** `CONTRIBUTING.md`'s archive list gained `claude-code/`, which it had not
+   named since slice WS-CC1. The tool's `write` runs `rustc` and `cargo tree` itself, in the
+   checkout, so that `scripts/package.sh` makes one call and its tests stand the tool in.
+8. **After the review** (14:44 to 15:42; the checks waited out WS-SC1's hold, 14:38 to 15:38). The
+   independent review found the slice mergeable, with one should-fix and five nits, all taken:
+   - *A toolchain update surfaced only at the gate's step 9.* `rust-toolchain.toml` follows
+     `stable`, and the committed list's test skips under another toolchain, so `scripts/check.sh`
+     stayed green after `rustup update` and the refusal came hours into the gate. Now the release
+     gate's step 0 runs `tools/third_party_notices.py check` (the host target) before its builds;
+     `scripts/check.sh` runs `check --warn` before its verdict, one warning line and never a
+     failure; a binary or toolchain of another commit is refused with one short message naming the
+     refresh — its rlibs' commits read first —, where it had given a line per crate and rlib; and
+     `CONTRIBUTING.md`'s release steps say when and how the list is refreshed.
+   - *adler2's version was checked by nothing* (no string shows it). `refresh --cargo-lock`
+     sets `[toolchain]` from `rustc --version` and `rustc -vV` and every target's crate versions
+     from the toolchain commit's `library/Cargo.lock`, the versions std's dependency graph there
+     reaches, refusing a crate the graph reaches at no version or at several; the list's header
+     gives the three steps (take the lockfile, `refresh`, `check --all`). Run over the slice's copy
+     of that lockfile it leaves the committed list as it is.
+   - *adler2's entry named no holder.* Its `LICENSE-MIT` has no copyright line; where an elected
+     MIT text names none, the notice prints the line the crate's other licence files give —
+     adler2's `LICENSE-0BSD`, "Copyright (C) Jonas Schievink" — or else its authors, and a crate
+     naming no holder anywhere is refused.
+   - *`cargo tree`'s `mt-*` taken by name.* A package is ManyTalk's when cargo tree gives it a path
+     inside the workspace; any other must be in the list, and the tree is `-e normal,build`, so
+     build-dependencies are seen too.
+   - *compiler-rt's summary was narrower than the crate's terms.* The notice states
+     `compiler_builtins` as a whole as MIT AND Apache-2.0 WITH LLVM-exception, the MIT terms with
+     its copyright lines and the LLVM exception's leave for the portions an executable embeds.
+   - *Lines past 78 columns.* The notice's own text is wrapped at 78 (the title names the
+     platform, the target and the toolchain the line below it); the licence texts stay verbatim.
+   - *Checks.* `test_third_party_notices.py` (34) and `test_package.py` (13) on both machines,
+     `test_release_gate.py` (22; step 0's new line) on the release machine, `check --all` and
+     `check --warn`, `docs_check.py`, `cli_doc_check.py`; `scripts/package.sh --out` at d7eea807,
+     `package: ok` on the release machine (the notice 24 209 bytes, its own lines within 78
+     columns, the LLVM exception's verbatim text the only longer lines) and on the administrator's
+     Windows machine (15 596 bytes), the path check over cargo tree's Windows paths included.
+   - *The re-check's three nits* (15:45): a package is ManyTalk's when its path is a member of the
+     workspace — the root `Cargo.toml`'s `members` globs, less `exclude`, each with a manifest —,
+     not any path crate inside the repository, so code vendored there one day is checked against
+     the list; adler2's line reads "Copyright (C) Jonas Schievink …" without a doubled word; and
+     the two long lines the review named, both prose (a comment of `scripts/release-gate.sh`, a
+     paragraph of `docs/conformance.md`), are wrapped.
+
+## Amendment (slice WS-K46: the retired versions kept apart for the listings, 2026-11-27)
+
+C.5's retired classes stay as C.5 has them: reachable, unbound, still linked under their
+superclass — so that `Behavior methodsHoldingBindingsNamed:` and the code tools find the methods
+bound to them (slice WS-K43's retired references) —, listed by `code.classes` with their `retired`
+mark, version and `identityHash`, which `code.class`, `code.protocols` and `code.source` take.
+What changes is how a listing finds them. Since slice WS-K46 `PackageManager` keeps them apart
+besides, by package, in a **retired index**: each retired version — a version a new one replaced,
+a removed class, a class declared at run time and never bound — as a row read once
+(`{ class. name. superclass. kind. category. version. identityHash }`): when the manager retires
+the class, or, for one the walk below found, at its package's first listing after the walk.
+`code.classes` (the browser's classes pane, MCP's `list_classes`) reads a package's live classes
+from the global table and its retired versions' entries from their rows (`PackageManager
+classesOfPackage:`), and
+`code.packages` counts both without visiting a retired version (`packageCensus`); `code.findClass`
+walks the global table. A listing so costs a walk of the global table — every bound name, none of
+them a retired version, the same whatever the package —, the read of the package's live classes
+and the copy of its retired rows, never a walk of every linked class or a request a class: its cost
+does not grow with the retired versions linked. WS-SL1 had timed
+`code.classes` of Web-Tools at 39 ms, and at 120 ms with 32 retired versions linked there. The
+index follows the selector index's rule (ADR-022 J row 7): one walk of the linked classes at the
+first query of a session, kept in place at every change the manager applies, built again by the
+next query after any change it did not make. The answer of every operation is unchanged.
+ADR-035's notes of slice WS-K46 say how it is tested.
+
+## Amendment (the administrator's decision D161: the third-party notice in the repository; slice WS-K52, 2026-11-29)
+
+The administrator asked where `THIRD-PARTY-NOTICES.txt` had landed — in both archives of 0.7.0,
+generated at packaging and not tracked (D154) — and decided (D161, 12:04): "The
+THIRD-PARTY-NOTICES.txt should be alongside the LICENSE file and mentioned in the Documentation
+section of the README." G.1 as D154 amended it is amended again:
+
+- **The repository's notice.** `THIRD-PARTY-NOTICES.txt` is tracked at the repository's root,
+  beside `LICENSE`, for both release targets, macOS arm64 and Windows x86_64, since the repository
+  serves both. `tools/third_party_notices.py combined` writes it from the toolchain's records and
+  `tools/third_party_notices.toml`, `refresh` regenerates it with the list, and the README's
+  Documentation section names it.
+- **Kept true.** `scripts/check.sh` (lane P, `combined --check`) fails when the tracked file is not
+  what the generator writes for the installed toolchain, the list and the records; for a toolchain
+  the list is not for it warns and names the refresh, as D154's rule has it.
+- **The archives** keep carrying their own target's notice beside `LICENSE`, written by `write` at
+  packaging, under the same name; the tracked file is no source of the archive.
+
+*Implemented in slice WS-K52 (2026-11-29; the notes below).*
+
+## Implementation notes of slice WS-K52 (the third-party notice in the repository, 2026-11-29)
+
+Slice WS-K52 on branch `ws-k52` from main 649ec2cf (`v0.7.0`), 12:04 to 12:12 by `date`, on the
+release machine (no Windows run: `scripts/package.sh`'s Windows branch is unchanged).
+
+1. **One file, the shared texts once.** The two targets' notices differ in their crates (ten on
+   macOS, three on Windows, the three Windows has among the ten) and in the C runtime's section;
+   every text they share — the standard library's, each common crate's, `compiler_builtins`', the
+   Unicode data's — is the same bytes from the same records. Two notices end to end would repeat
+   each of those, about 40 KB where one is 26 108 bytes, and leave the reader to compare them. So
+   `combined` renders one notice in the archives' form with three additions: an overview, "What
+   each target links", naming each target's sections and crates; the standard library's crates per
+   target; and a "Linked on" line under each crate and the C runtime's section. It names no
+   release's version, so a version's bump leaves it as it is; it changes with the toolchain, the
+   list or the records alone.
+2. **The archives' notices are unchanged in form.** The renderer takes one target or several, and
+   for one target writes what it wrote before, byte for byte (compared for both targets before
+   and after the change), but for the C runtime's last sentence, which now reads "and no archive
+   of ManyTalk carries them" in place of "are not part of this archive", so that it reads true in
+   the repository's file too.
+3. **The check.** `combined --check` checks the rlibs of every target of the list installed on the
+   machine against the list first, as `check` does: another commit is a warning naming the refresh
+   (D154), as is a machine with no target of the list installed, whose toolchain's commit cannot
+   be told; otherwise the tracked file must equal the generator's output (line endings aside),
+   and a difference fails with its first differing line. It runs in lane P, beside the
+   documentation's checks, so that a stale file shows within minutes of `scripts/check.sh`'s start.
+4. **Packaging.** `scripts/package.sh` takes the tracked files of its source list, which does not
+   name the root's notice, and writes the target's notice under the same name before the contents
+   check; the tracked file therefore never travels and never trips the check.
+   `tools/tests/test_package.py`'s stub repository tracks a notice of its own, and the archive's,
+   unpacked, is the target's on both branches.
+5. **Checks.** `tools/tests/test_third_party_notices.py` (37: the repository's notice, its check
+   against a stale or missing file and under another toolchain or none, the refresh regenerating
+   it), `tools/tests/test_package.py` (13) and `tools/tests/test_release_gate.py` (22),
+   `combined --check` on the committed file, `tools/docs_check.py` and `tools/cli_doc_check.py`;
+   `scripts/package.sh --out` into the slice's scratch, `package: ok`, the archive's notice the
+   macOS one (24 198 bytes), the README's link to the notice resolving inside the archive.

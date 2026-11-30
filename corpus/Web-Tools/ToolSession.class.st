@@ -2,7 +2,7 @@
 
 Transcript (ADR-017 J). transcript.subscribe creates this session's SharedQueue (transcriptQueueCapacity pieces) once and subscribes its reference with the Transcript service (Transcript subscribe:), which puts every later piece of output on it while it has room — the service is the queue's one producer, the session its one consumer; run pushes each piece as a transcript.output event ({ text }) between two polls. transcript.unsubscribe, and the end of the session, withdraw the subscription (Transcript unsubscribe:, a one-way message, safe in the ensure: of run); whatever is still queued is dropped at the next pump. Output written while the session is not subscribed never reaches it; a session that does not drain its queue (an evaluation in progress) loses the pieces beyond its capacity.
 
-Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only; a durable session evaluates in a turn of its evaluator actor instead, with the turn's authority and the actor's domain, its other operations answering meanwhile — and answers { printString, className } and, for a value with state, its inspector handle object (the inspector, below); a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged) and, since slice WS-E8.2, every package PackageManager's registry holds, one defined at run time without a class included — a package neither the registry holds nor any class bound to its name names (one removed with its classes) is not listed; code.classes { package } answers [{ name, superclass, kind, category, retired, version }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor), since slice WS-E8.2 retired whether the class's name is no longer bound to it (ADR-021 C.5's rule, isRetiredClass: — a version a new one replaced, a removed class) and version its number among the versions of its name (PackageManager versionOf:), a retired class with identityHash, under which code.class, code.protocols and code.source address it — the class bound to the name first, its retired versions after it, the latest first —, [] for a package the registry holds without a class; code.class { name, identityHash? } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side, identityHash? } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector, identityHash? } answers { source, category, primitive, pragmas, epoch, generated } with source nil in an image built without sources, pragmas as [{ selector, arguments }] (printStrings) and generated whether the method is the class side's initializeDeclaredBindings the class header generates (ADR-021 F.1; isGeneratedMethod:), which the browser shows derived and the session neither saves nor removes. lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction, workers, workerParts }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
+Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only; a durable session evaluates in a turn of its evaluator actor instead, with the turn's authority and the actor's domain, its other operations answering meanwhile — and answers { printString, className } and, for a value with state, its inspector handle object (the inspector, below); a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged) and, since slice WS-E8.2, every package PackageManager's registry holds, one defined at run time without a class included — a package neither the registry holds nor any class bound to its name names (one removed with its classes) is not listed; code.classes { package } answers [{ name, superclass, kind, category, retired, version }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor), since slice WS-E8.2 retired whether the class's name is no longer bound to it (ADR-021 C.5's rule, isRetiredClass: — a version a new one replaced, a removed class) and version its number among the versions of its name (PackageManager versionOf:), a retired class with identityHash, under which code.class, code.protocols and code.source address it — the class bound to the name first, its retired versions after it, the latest first —, [] for a package the registry holds without a class, and since slice WS-K46 (ADR-021 C.5's amendment) the package's classes come from PackageManager's retired index (classesOfPackage:): the live ones read, the retired versions' entries made from the rows the manager read once, when it retired each or at the package's first listing after a walk, so that a listing — the browser's classes pane, MCP's list_classes — reads the package's live classes alone — after the manager's walk of the global table, every bound name, whose cost does not grow with the retired versions — however many retired versions it has, as code.packages counts them (packageCensus) and code.findClass walks the global table; code.class { name, identityHash? } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side, identityHash? } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector, identityHash? } answers { source, category, primitive, pragmas, epoch, generated } with source nil in an image built without sources, pragmas as [{ selector, arguments }] (printStrings) and generated whether the method is the class side's initializeDeclaredBindings the class header generates (ADR-021 F.1; isGeneratedMethod:), which the browser shows derived and the session neither saves nor removes. lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction, workers, workerParts }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
 
 The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion and every SharedRegion an evaluation answers — the regions its task created and handed to the tool, or a shared region another process handed it —, at most keptRegionsLimit of both kinds together, the oldest dropped, and answers { kept, limit, regions }, newest first, each region with its kind. An owned region (section 4.12) is { id, kind: owned, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A shared region of ordinary objects (section 4.14.5) is { id, kind: shared, sealed, managed, registrations, grants }: never sealed; managed whether this session's task manages it — SharedRegion >> control answers it the region's RegionControl: the task created it —, and for a managed one its id, its registrations and the ordinary grants its manager lends from it now, read through the management capability as an owned region's are read through its owner (ADR-019 J.9); for one it holds without managing only what any holder may know: managed false, and no id, registrations or grants (the descriptor, the registrations and the grants are the manager's to inspect). No attempt and no transaction-local grant is listed (those are diagnostics, ADR-019 N), and region 0, the boot shared region, has no SharedRegion and is never kept (ADR-019 J.8). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants, a lease over a shared region's subregion or range among the rest — since slice WS-E8.4 each record names its region's domain kind (regionKind: process, actor, shared, image, …) and its diagnostic id (regionId: the id lifecycle.regions shows, never an address; nil for shared storage; ADR-021 D.7). diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage, transaction, regionKind, regionId }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
 
@@ -40,14 +40,14 @@ The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the ad
 
 The page's views and several writers (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV2). changes.watch { view, items } registers what one view of the page shows — the browser's lists and panes are the view 'browser' — as CodeAspects (aspectOf:), replacing what it registered before (watchView:id:): each view is a dependent of its own, my writer and the view (dependentOfView:queue:, CodeDependent tab:view:notifying:'s form), with a queue of its own (a ToolView), which run drains into changes.changed { view, aspect, … } and changes.gap { view, lost, dropped? } (viewOutput:of:); my tab's own changes reach none of its views (the registry re-bases them), and the page applies its own evaluations' from the stream. The editor's base: code.save { absent: true } of a New method pane and code.defineClass { absent: true } of a New class pane are applied expecting the target's absence in PackageManager's turn (applyExpectingAbsent:change:, the replay's check of WS-RJ1) and refused stale { exists: true } once another writer made it (replyExists:text:); code.defineClass { base: { definition, comment, state } } of the class pane over an existing class is refused stale { definition, comment, state } — theirs — when the class's header or comment is no longer what the pane loaded (replyClassStale:class:; the header compared in my process, the deciding parts and the comment again in PackageManager's turn, classBaseOf:class:), and stale { removed: true } when the class was removed since; code.class answers state for it, and code.source answers retired, which the page takes for a method gone with its class; since the slice's review a new version of a class, its removal and its definition under the name stale every method's epoch (SystemChangeNotifier class >> replacesMethods:); a method's stale refusal no longer invites a second save: the page compares. changes.list { limit? } answers the ring's latest records newest first and changes.versions { seq } a record's two sources (the Changes view); changes.marks answers what the MCP workspaces' registrations name (SystemChangeNotifier aspectsWithOwnersBeginning:), the browser's marks. activity.subscribe subscribes my activity queue with the listener actor (HttpServer >> subscribeActivity:), whose records of sessions and workspaces opened and closed and of evaluations started, ended and cancelled (noteActivity:, from forward:op:args:id: and deliver:) run pushes as activity events; activity.unsubscribe and the end of the session withdraw it. The end of the session releases every view's registrations with mine.
 
-Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); classes first, then the methods saved, then those removed, then the classes removed; a package's record and a file past the poll's limit are not taken in (refused: restart from the files). session.attached carries readOnly.
+Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); since slice WS-K45 the packages' records first, then the classes, then the methods saved, then those removed, then the classes removed; a package's record — its package.st's requirements and comment — is taken in as a redefinition through the manager's checks (adoptPackage:path:application:: an unknown requirement or a cycle refused with the manager's text and left untaken, never half applied; a package added or removed on disk, a changed policy or #globals not taken in, each with its sentence), and a file past the poll's limit is not taken in (refused: restart from the files). session.attached carries readOnly. Since slice WS-MV10 (K.7's take-over) a connected tab's pump also reads the writer's floor after each poll and pushes session.floor { readOnly, before } when it changed (pushFloorIfChanged): readOnly null once this process took writing over from a writer that ended, else the process that writes now.
 
 The standing grants (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a Claude Code session carries a third choice — replace, and don't ask again for this session —, which approvals.answer takes as #grant; approvals.list and approvals.subscribe answer the grants in force beside the approvals (standingGrants, describeGrant:), the approval events add granted and grantEnded, and approvals.revoke { grant } hands the listener the user's Revoke with my session's id (revokeGrant:id:, HttpServer >> revokeGrant:presenting:), taken from a live tab alone."
 
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord' ],
 	#category : 'Web-Tools'
 }
 
@@ -724,7 +724,7 @@ ToolSession >> announce: resumed [
 		at: 'evaluator' put: self evaluatorName;
 		at: 'graceMillis' put: graceMillis;
 		at: 'role' put: self role asString;
-		at: 'readOnly' put: self readOnlyWord;
+		at: 'readOnly' put: (floorWord := self readOnlyWord);
 		yourself)
 ]
 
@@ -951,6 +951,7 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'eval.evaluate' ifTrue: [ ^ self evaluate: args id: id ].
 	op = 'test.run' ifTrue: [ ^ self runTests: args id: id ].
 	op = 'code.packages' ifTrue: [ ^ self reply: id result: self packages ].
+	op = 'code.package' ifTrue: [ ^ self packageRecord: args id: id ].
 	op = 'code.classes' ifTrue: [ ^ self classes: args id: id ].
 	op = 'code.class' ifTrue: [ ^ self classDescription: args id: id ].
 	op = 'code.protocols' ifTrue: [ ^ self protocols: args id: id ].
@@ -1556,11 +1557,24 @@ ToolSession >> registeredPackageNames [
 ]
 
 { #category : #'operations - browsing' }
-ToolSession >> isListedPackage: aPackageName classes: someClasses [
-	"Whether the browser lists the package aPackageName, whose linked classes are someClasses (slice WS-E8.2): (unpackaged) while a class is declared at run time; any other package while a class of it is bound to its name or PackageManager's registry holds it — a package defined at run time without a class yet is listed, and a package removed with its classes, which stay linked as retired classes, is not."
-	aPackageName = self unpackagedName ifTrue: [ ^ someClasses notEmpty ].
-	(someClasses anySatisfy: [ :each | (self isRetiredClass: each) not ]) ifTrue: [ ^ true ].
-	^ self registeredPackageNames includes: aPackageName
+ToolSession >> isListedPackage: aPackageName in: aCensus [
+	"Whether the browser lists the package aPackageName, whose { held. live. retired } aCensus is (classesOfPackageNamed:; slice WS-E8.2, since slice WS-K46 from PackageManager's retired index): (unpackaged) while a class is declared at run time; any other package while a class of it is bound to its name or PackageManager's registry holds it — a package defined at run time without a class yet is listed, and a package removed with its classes, which stay linked as retired classes, is not."
+	aPackageName = self unpackagedName ifTrue: [ ^ (aCensus at: 2) notEmpty or: [ (aCensus at: 3) notEmpty ] ].
+	^ (aCensus at: 2) notEmpty or: [ (aCensus at: 1) == true ]
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> classesOfPackageNamed: aPackageName [
+	"The package's { held. live. retired } as PackageManager classesOfPackage: answers it (a request; slice WS-K46, ADR-021 C.5's amendment): whether the registry holds it, its classes bound to their names as { class. version }, and its retired versions' rows { class. name. superclass. kind. category. version. identityHash }, which the manager read once, when it retired each or at the package's first listing after a walk — so that a listing visits no retired version. When the request cannot be asked (inside a transaction) the same is read by a walk of the linked classes (linkedClasses), every version 1 and the package held by nobody, as the requests' fallbacks answered before."
+	| symbol |
+	symbol := self packageSymbolOf: aPackageName.
+	^ [ PackageManager classesOfPackage: symbol ] on: Error do: [ :error |
+		| classes |
+		classes := self linkedClasses select: [ :each | (Behavior packageOf: each) == symbol ].
+		error return: {
+			false.
+			((classes reject: [ :each | self isRetiredClass: each ]) collect: [ :each | { each. 1 } ]) asArray.
+			((classes select: [ :each | self isRetiredClass: each ]) collect: [ :each | PackageManager retiredRowOf: each version: 1 ]) asArray } ]
 ]
 
 { #category : #'operations - browsing' }
@@ -1580,63 +1594,83 @@ ToolSession >> kindOf: aClass [
 
 { #category : #'operations - browsing' }
 ToolSession >> packages [
-	"code.packages: every package with its number of classes, sorted by name — the packages of the classes the image links, a retired version among them (ADR-021 C.5), the classes declared at run time under (unpackaged), and since slice WS-E8.2 every package PackageManager's registry holds, one defined at run time without a class yet among them (ADR-021 C.6); a package with neither a record nor a class bound to its name — one removed with its classes, which stay linked, retired — is not listed (isListedPackage:classes:). The classes are walked unsorted (linkedClasses) and counted by their package's Symbol, whether a class is bound asked only of a package the registry does not hold."
-	| unpackaged counts registry bound listed |
-	unpackaged := self unpackagedName asSymbol.
-	counts := IdentityDictionary new.
-	registry := IdentitySet withAll: (self registeredPackageNames collect: [ :each | each asSymbol ]).
-	registry do: [ :key | counts at: key put: 0 ].
-	bound := IdentitySet new.
-	self linkedClasses do: [ :class | | package key |
-		package := Behavior packageOf: class.
-		key := package isNil ifTrue: [ unpackaged ] ifFalse: [ package ].
-		counts at: key put: ((counts includesKey: key) ifTrue: [ (counts at: key) + 1 ] ifFalse: [ 1 ]).
-		((registry includes: key) or: [ (bound includes: key) or: [ self isRetiredClass: class ] ]) ifFalse: [ bound add: key ] ].
-	listed := counts keys select: [ :key |
-		(registry includes: key) or: [ (bound includes: key) or: [ key == unpackaged and: [ (counts at: key) > 0 ] ] ] ].
-	^ ((listed collect: [ :key | key asString ]) asArray sorted)
-		collect: [ :name | Dictionary new at: 'name' put: name; at: 'classes' put: (counts at: name asSymbol); yourself ]
+	"code.packages: every package with its number of classes, sorted by name — the packages of the classes the image links, a retired version among them (ADR-021 C.5), the classes declared at run time under (unpackaged), and since slice WS-E8.2 every package PackageManager's registry holds, one defined at run time without a class yet among them (ADR-021 C.6); a package with neither a record nor a class bound to its name — one removed with its classes, which stay linked, retired — is not listed. Since slice WS-K46 counted from PackageManager packageCensus (packageCensus): its live classes from the global table, its retired versions from the retired index, so that no retired version is visited. Since slice WS-K45 under a project each entry also says whether it is a package of the kernel (kernel, isKernelPackage:among:), whose record the page's Edit package… is disabled for."
+	| rows application |
+	rows := OrderedCollection new.
+	self packageCensus do: [ :each |
+		| count |
+		count := (each at: 2) + (each at: 3).
+		((each at: 4) == true or: [ (each at: 2) > 0 or: [ (each at: 1) == nil and: [ count > 0 ] ] ]) ifTrue: [
+			rows add: (Array
+				with: ((each at: 1) == nil ifTrue: [ self unpackagedName ] ifFalse: [ (each at: 1) asString ])
+				with: count) ] ].
+	application := self applicationPackages.
+	^ (rows asArray sorted: [ :a :b | (a at: 1) <= (b at: 1) ])
+		collect: [ :row | | entry |
+			entry := Dictionary new at: 'name' put: (row at: 1); at: 'classes' put: (row at: 2); yourself.
+			"Since slice WS-K45 under a project: whether the package is the kernel's, whose record the page's Edit package… does not offer to change (B.5)."
+			application isNil ifFalse: [ entry at: 'kernel' put: (self isKernelPackage: (row at: 1) among: application) ].
+			entry ]
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> packageCensus [
+	"PackageManager packageCensus, { package. live. retired. held } a package (a request; slice WS-K46); when the request cannot be asked (inside a transaction), the same read by a walk of the linked classes (linkedClasses), no package held."
+	^ [ PackageManager packageCensus ] on: Error do: [ :error |
+		| counts |
+		counts := IdentityDictionary new.
+		self linkedClasses do: [ :class |
+			| package pair |
+			package := Behavior packageOf: class.
+			pair := counts at: package ifAbsent: [ counts at: package put: (Array with: 0 with: 0) ].
+			(self isRetiredClass: class)
+				ifTrue: [ pair at: 2 put: (pair at: 2) + 1 ]
+				ifFalse: [ pair at: 1 put: (pair at: 1) + 1 ] ].
+		error return: (counts keys asArray collect: [ :key | { key. (counts at: key) at: 1. (counts at: key) at: 2. false } ]) ]
 ]
 
 { #category : #'operations - browsing' }
 ToolSession >> classes: args id: id [
-	"code.classes: the classes of one package, sorted by name — under one name the class bound to it first, then its retired versions, the latest first —, each { name, superclass, kind, category, retired, version } (classEntry:duplicated:); [] for a package PackageManager's registry holds without a class (slice WS-E8.2), notFound for a package the browser does not list (isListedPackage:classes:)."
-	| package symbol all classes names entries |
+	"code.classes: the classes of one package, sorted by name — under one name the class bound to it first, then its retired versions, the latest first —, each { name, superclass, kind, category, retired, version } (classEntry:version:, retiredEntryOf:); [] for a package PackageManager's registry holds without a class (slice WS-E8.2), notFound for a package the browser does not list (isListedPackage:in:). Since slice WS-K46 (ADR-021 C.5's amendment) the classes come from PackageManager's retired index (classesOfPackageNamed:): the live ones are read, the retired versions' entries made from the rows the manager read once, so that a listing reads the package's live classes alone, after the manager's walk of the global table (every bound name, none a retired version), however many retired versions it has, and asks no version of the manager class by class."
+	| package census live retired entries |
 	package := self stringArgument: 'package' of: args.
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.classes needs a package string' ].
-	symbol := self packageSymbolOf: package.
-	all := self linkedClasses.
-	classes := all select: [ :class | (Behavior packageOf: class) == symbol ].
-	(self isListedPackage: package classes: classes) ifFalse: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package ].
-	names := self namesLinkedMoreThanOnceAmong: all.
-	entries := classes collect: [ :class | self classEntry: class duplicated: (names includes: (Behavior nameOf: class)) ].
+	census := self classesOfPackageNamed: package.
+	(self isListedPackage: package in: census) ifFalse: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package ].
+	live := census at: 2.
+	retired := census at: 3.
+	entries := OrderedCollection new: live size + retired size.
+	live do: [ :row | entries add: (self classEntry: (row at: 1) version: (row at: 2)) ].
+	retired do: [ :row | entries add: (self retiredEntryOf: row) ].
 	self reply: id result: (entries asArray sorted: [ :a :b | self entry: a precedes: b ])
 ]
 
 { #category : #'operations - browsing' }
-ToolSession >> namesLinkedMoreThanOnceAmong: someClasses [
-	"The names (Symbols) that more than one of someClasses carries: a name whose class was versioned, or removed and defined again — the classes whose version is worth asking PackageManager for (a class of a name linked once is version 1: its predecessors would stay linked, there being no unlink)."
-	| seen twice |
-	seen := IdentitySet new.
-	twice := IdentitySet new.
-	someClasses do: [ :each | | name |
-		name := Behavior nameOf: each.
-		(seen includes: name) ifTrue: [ twice add: name ] ifFalse: [ seen add: name ] ].
-	^ twice
+ToolSession >> classEntry: aClass version: anInteger [
+	"One class of code.classes bound to its name: { name, superclass, kind, category } (classSummary:) and, since slice WS-E8.2 (ADR-021 C.5, section 28.6.6), retired false and version, its number among the versions of its name, anInteger as PackageManager classesOfPackage: answered it. Since slice WS-E10.1 superclassPackage, the package the browser lists the superclass under (packageNameOf:; null without a superclass), so that the classes pane's hierarchy can show a superclass of another package where it places that package's subclasses — an additive key, which an older page ignores."
+	^ (self classSummary: aClass)
+		at: 'retired' put: false;
+		at: 'version' put: anInteger;
+		at: 'superclassPackage' put: (self superclassOf: aClass then: [ :superclass | self packageNameOf: superclass ] else: nil);
+		yourself
 ]
 
 { #category : #'operations - browsing' }
-ToolSession >> classEntry: aClass duplicated: aBoolean [
-	"One class of code.classes: { name, superclass, kind, category } (classSummary:) and, since slice WS-E8.2 (ADR-021 C.5, section 28.6.6), retired — whether its name is no longer bound to it, C.5's rule as written (isRetiredClass:) — and version, its number among the versions of its name (PackageManager versionOf:, asked only when aBoolean says the name is linked more than once); a retired class also answers identityHash, under which code.class, code.protocols and code.source address it, its name finding another class or none. Since slice WS-E10.1 superclassPackage, the package the browser lists the superclass under (packageNameOf:; null without a superclass), so that the classes pane's hierarchy can show a superclass of another package where it places that package's subclasses — an additive key, which an older page ignores."
-	| entry retired |
-	entry := self classSummary: aClass.
-	retired := self isRetiredClass: aClass.
-	entry
-		at: 'retired' put: retired;
-		at: 'version' put: (aBoolean ifTrue: [ self versionOf: aClass ] ifFalse: [ 1 ]);
-		at: 'superclassPackage' put: (self superclassOf: aClass then: [ :superclass | self packageNameOf: superclass ] else: nil).
-	retired ifTrue: [ entry at: 'identityHash' put: aClass identityHash ].
-	^ entry
+ToolSession >> retiredEntryOf: aRow [
+	"One retired version of code.classes (ADR-021 C.5, section 28.6.6; since slice WS-K46 from its row in PackageManager's retired index, { class. name. superclass. kind. category. version. identityHash }, read once by the manager, never from the class here): classEntry:version:'s keys, retired true, and identityHash, under which code.class, code.protocols and code.source address it, its name finding another class or none; the superclass's name and package are read from the superclass."
+	| superclass category |
+	superclass := aRow at: 3.
+	category := aRow at: 5.
+	^ Dictionary new
+		at: 'name' put: (aRow at: 2) asString;
+		at: 'superclass' put: (superclass == nil ifTrue: [ nil ] ifFalse: [ (Behavior nameOf: superclass) asString ]);
+		at: 'kind' put: (aRow at: 4) asString;
+		at: 'category' put: (category == nil ifTrue: [ nil ] ifFalse: [ category asString ]);
+		at: 'retired' put: true;
+		at: 'version' put: (aRow at: 6);
+		at: 'superclassPackage' put: (superclass == nil ifTrue: [ nil ] ifFalse: [ self packageNameOf: superclass ]);
+		at: 'identityHash' put: (aRow at: 7);
+		yourself
 ]
 
 { #category : #'operations - browsing' }
@@ -2220,14 +2254,18 @@ ToolSession >> findClass: args id: id [
 
 { #category : #'operations - finding' }
 ToolSession >> collectClassesMatching: aPattern into: found [
-	"Add to found a { rank. name. class } for every class bound to its name (linkedClasses less the retired versions) whose name matches aPattern, a non-empty String (matchRankOf:pattern:parts:). The names are read in place, character by character: a query allocates for the pattern and the classes found, not for every name it reads."
-	| lower parts |
+	"Add to found a { rank. name. class } for every class bound to its name whose name matches aPattern, a non-empty String (matchRankOf:pattern:parts:). Since slice WS-K46 the classes are those of the global table, a name's value that is a class of that name (as PackageManager >> classesInPackage: reads them), where they were linkedClasses less the retired versions: the same classes, without a visit to a retired version. The names are read in place, character by character: a query allocates for the pattern and the classes found, not for every name it reads."
+	| lower parts absent |
 	lower := aPattern asLowercase.
 	parts := self humpsOf: aPattern.
-	self linkedClasses do: [ :class |
-		| rank |
-		rank := self matchRankOf: (Behavior nameOf: class) pattern: lower parts: parts.
-		(rank > 0 and: [ (self isRetiredClass: class) not ]) ifTrue: [ found add: (Array with: rank with: (Behavior nameOf: class) asString with: class) ] ]
+	absent := [ nil ].
+	Smalltalk keys do: [ :key |
+		| class |
+		class := Smalltalk at: key ifAbsent: absent.
+		(class ~~ nil and: [ (Behavior isClass: class) and: [ (Behavior nameOf: class) == key ] ]) ifTrue: [
+			| rank |
+			rank := self matchRankOf: (Behavior nameOf: class) pattern: lower parts: parts.
+			rank > 0 ifTrue: [ found add: (Array with: rank with: (Behavior nameOf: class) asString with: class) ] ] ]
 ]
 
 { #category : #'operations - finding' }
@@ -4007,8 +4045,8 @@ ToolSession >> definePackage: args id: id [
 
 { #category : #'operations - class editing' }
 ToolSession >> redefinePackage: aName args: args id: id [
-	"code.definePackage with redefine true (slice WS-K42; ADR-035 K.4 item 3, define_package of an existing package): one PackageManager apply: of a PackageDefinition redefining:requires:comment: — the record of the package the registry holds gets the requirements and the comment, its policies kept, #packageChanged published, or #noChange when it stays as it is. An argument absent keeps the record's value: requires absent keeps its requirements (null or [] requires none), comment absent keeps its comment (null removes it); the record is read first, and a write that must find it unchanged meanwhile goes in expecting: (the MCP endpoint's base, compared in the manager's turn). Refused before effect: under a project a package of the kernel (ADR-035 B.5: its package record is the release's); notFound for a package the registry does not hold; refused for a requirement it does not hold or one that would make the package require itself (a cycle, named); refused inside a transaction; badRequest for a mistyped argument. The answer is { name, epoch, change } — change packageChanged or noChange —; after a change the package.st is written (syncPackage:), named under written."
-	| givenRequires givenComment record requires comment outcome result |
+	"code.definePackage with redefine true (slice WS-K42; ADR-035 K.4 item 3, define_package of an existing package): one PackageManager apply: of a PackageDefinition redefining:requires:comment: — the record of the package the registry holds gets the requirements and the comment, its policies kept, #packageChanged published, or #noChange when it stays as it is. An argument absent keeps the record's value: requires absent keeps its requirements (null or [] requires none), comment absent keeps its comment (null removes it); the record is read first, and a write that must find it unchanged meanwhile goes in expecting: (the MCP endpoint's base, compared in the manager's turn). Since slice WS-K45 the browser's Edit package… names the base it read, base { requires, comment, state } as code.package answered it: a record changed since — the requirements or the comment compared here, the state again in the manager's turn (packageBaseOf:name:) — is refused stale with theirs (replyPackageStale:name:record:), as a class pane's stale save is, and a package removed since stale { removed: true }; the MCP endpoint names none, its own base checked and expected before (McpEndpoint >> definePackage:). Refused before effect: under a project a package of the kernel (ADR-035 B.5: its package record is the release's); notFound for a package the registry does not hold; refused for a requirement it does not hold or one that would make the package require itself (a cycle, named); refused inside a transaction; badRequest for a mistyped argument. The answer is { name, epoch, change } — change packageChanged or noChange —; after a change the package.st is written (syncPackage:), named under written."
+	| givenRequires givenComment base record requires comment change outcome result |
 	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfPackage: aName change: 'redefining the package ', aName application: application ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { aName } ].
 	givenRequires := (args includesKey: 'requires') ifTrue: [ (args at: 'requires') ifNil: [ #() ] ] ifFalse: [ nil ].
@@ -4016,13 +4054,22 @@ ToolSession >> redefinePackage: aName args: args id: id [
 		^ self replyError: id tag: 'badRequest' text: 'requires must be an array of package names' ].
 	givenComment := args at: 'comment' ifAbsent: [ nil ].
 	(givenComment isNil or: [ givenComment isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'comment must be a string or null' ].
+	base := args at: 'base' ifAbsent: [ nil ].
+	(base isNil or: [ (base isKindOf: Dictionary) and: [ self isPackageBase: base ] ]) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'base must be the package''s record as code.package answered it: { requires, comment, state }' ].
 	record := [ PackageManager packageNamed: aName asSymbol ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
-	record isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', aName, ': redefine changes a package the image holds (define it without redefine)' ].
+	record isNil ifTrue: [
+		base isNil ifFalse: [ ^ self replyPackageStale: id name: aName record: nil ].
+		^ self replyError: id tag: 'notFound' text: 'no package named ', aName, ': redefine changes a package the image holds (define it without redefine)' ].
+	(base notNil and: [ (self package: record isAtBase: base) not ]) ifTrue: [ ^ self replyPackageStale: id name: aName record: record ].
 	requires := givenRequires ifNil: [ record requires asArray ].
 	comment := (args includesKey: 'comment') ifTrue: [ givenComment ] ifFalse: [ record comment ].
-	outcome := [ self applyCodeChange: (PackageDefinition redefining: aName requires: requires comment: comment) ]
+	change := PackageDefinition redefining: aName requires: requires comment: comment.
+	outcome := [ base isNil
+			ifTrue: [ self applyCodeChange: change ]
+			ifFalse: [ self expecting: (self packageBaseOf: base name: aName) during: [ self applyCodeChange: change ] ] ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
@@ -4035,6 +4082,81 @@ ToolSession >> redefinePackage: aName args: args id: id [
 		self askSourcesWriter: #syncPackage: with: { outcome className asString } into: result.
 		self journalFilesOfResult: result change: outcome ].
 	self reply: id result: result
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> packageRecord: args id: id [
+	"code.package { name } → { name, requires, comment, temporaries, classVariables, classes, kernel, state } (slice WS-K45): the record PackageManager's registry holds of the package — what the browser's Edit package… fills its form from and names as its base when it saves (code.definePackage's redefine and base) —, requires the names of the packages it requires in order, comment a String or null, the policies as words, classes how many classes bound to their names it has, kernel whether it is a package of the kernel under a project (its record the release's: B.5) with kernelText, the refusal a redefinition would meet, and state its state as the manager's turn compares it (PackageManager stateTextOf:). notFound for a package the registry does not hold (one the browser lists for its classes alone, (unpackaged) among them); badRequest without a name."
+	| name record application kernel state result |
+	name := self stringArgument: 'name' of: args.
+	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.package needs a name string' ].
+	record := [ PackageManager packageNamed: name asSymbol ]
+		on: Error
+		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
+	record isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', name, ' in the image''s registry' ].
+	state := [ PackageManager stateTextOf: 'package ', name ] on: Error do: [ :e | e return: nil ].
+	application := self applicationPackages.
+	kernel := application notNil and: [ self isKernelPackage: name among: application ].
+	result := Dictionary new
+		at: 'name' put: record name asString;
+		at: 'requires' put: (record requires collect: [ :each | each asString ]) asArray;
+		at: 'comment' put: record comment;
+		at: 'temporaries' put: record temporaries asString;
+		at: 'classes' put: (self linkedClasses count: [ :each | (Behavior packageOf: each) == record name asSymbol and: [ (self isRetiredClass: each) not ] ]);
+		at: 'classVariables' put: record classVariables asString;
+		at: 'kernel' put: kernel;
+		at: 'state' put: state;
+		yourself.
+	kernel ifTrue: [ result at: 'kernelText' put: (self kernelRefusalOfPackage: name change: 'redefining the package ', name application: application) ].
+	self reply: id result: result
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> isPackageBase: aBase [
+	"Whether aBase is a package form's base as code.package answered it (slice WS-K45): requires an array of names, comment a string or null, state a string or null."
+	| requires comment state |
+	requires := aBase at: 'requires' ifAbsent: [ #() ].
+	comment := aBase at: 'comment' ifAbsent: [ nil ].
+	state := aBase at: 'state' ifAbsent: [ nil ].
+	^ ((requires isKindOf: Array) and: [ requires allSatisfy: [ :each | each isKindOf: String ] ])
+		and: [ (comment isNil or: [ comment isKindOf: String ])
+		and: [ state isNil or: [ state isKindOf: String ] ] ]
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> package: aPackage isAtBase: aBase [
+	"Whether the record aPackage holds the requirements and the comment of aBase, as code.package answered them when the form loaded (slice WS-K45; a missing comment is the empty one, as a class pane's is)."
+	^ (aPackage requires asArray collect: [ :each | each asString ]) = ((aBase at: 'requires' ifAbsent: [ #() ]) asArray collect: [ :each | each asString ])
+		and: [ (aPackage comment ifNil: [ '' ]) = ((aBase at: 'comment' ifAbsent: [ nil ]) ifNil: [ '' ]) ]
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> packageBaseOf: aBase name: aName [
+	"What PackageManager's turn expects of the package a form's save redefines (slice WS-K45; PackageManager >> apply:…expecting:): the expectation list's entry { 'package <name>'. state } — the state the form loaded (aBase's, which code.package answered) or, from a page that sent none, the record's now —, so that a change between my comparison and the turn is refused stale too, as classBaseOf:class: does for a class pane."
+	| var state |
+	state := aBase at: 'state' ifAbsent: [ nil ].
+	(state isKindOf: String) ifFalse: [ state := [ PackageManager stateTextOf: 'package ', aName ] on: Error do: [ :e | e return: 'absent' ] ].
+	^ { { 'package ', aName. state } asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #'operations - conflicts' }
+ToolSession >> replyPackageStale: id name: aName record: aPackageOrNil [
+	"stale { requires, comment, state } (slice WS-K45; ADR-035 K.3): the package form's save named the record it loaded, and another writer changed the requirements or the comment since; nothing changed. The error carries theirs, the record now, which the page shows beside the base and the form's text in the compare view; a package removed since is stale { removed: true }, its requirements and comment null."
+	aPackageOrNil isNil ifTrue: [
+		^ self replyError: id details: (Dictionary new
+			at: 'tag' put: 'stale';
+			at: 'text' put: 'the package ', aName, ' was removed from the image since the form loaded it: nothing changed — New package… defines it again';
+			at: 'removed' put: true;
+			at: 'requires' put: nil;
+			at: 'comment' put: nil;
+			yourself) ].
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'stale';
+		at: 'text' put: 'the package ', aName, ' changed in the image since the form loaded it: compare the two records — keep yours, take theirs or merge them —; nothing changed';
+		at: 'requires' put: (aPackageOrNil requires collect: [ :each | each asString ]) asArray;
+		at: 'comment' put: aPackageOrNil comment;
+		at: 'state' put: ([ PackageManager stateTextOf: 'package ', aName ] on: Error do: [ :e | e return: nil ]);
+		yourself)
 ]
 
 { #category : #'operations - class editing' }
@@ -4170,13 +4292,18 @@ ToolSession >> streamOutput: anItem [
 { #category : #'operations - changes' }
 ToolSession >> describeStreamChange: aSystemChange [
 	"A record as the changes.changed event's data (ADR-035 K.3; slice WS-MV1): code.changed's { kind, class, side, selector, epoch } with seq, its number in the notifier's stream, package, the package it concerns, origin, who made it in the change journal's words ('workspace w…', 'browser session 3', 'evaluation in browser session 3', 'recovery', null when nobody said), workspace, the MCP workspace's handle it was made for, or null, and time, when it was made (wall-clock milliseconds, SystemChange >> time; the review's m3)."
-	^ (self describeChange: aSystemChange)
+	| data |
+	data := (self describeChange: aSystemChange)
 		at: 'seq' put: aSystemChange seq;
 		at: 'package' put: (aSystemChange package ifNotNil: [ :each | each asString ]);
 		at: 'origin' put: aSystemChange writer;
 		at: 'workspace' put: aSystemChange origin;
 		at: 'time' put: aSystemChange time;
-		yourself
+		yourself.
+	"Since slice WS-K45b a record of a file on disk says its mark — returned, unread — when it has one, which the Changes view shows."
+	aSystemChange isReturned ifTrue: [ data at: 'returned' put: true ].
+	aSystemChange isUnread ifTrue: [ data at: 'unread' put: true ].
+	^ data
 ]
 
 { #category : #'operations - changes' }
@@ -4356,7 +4483,7 @@ ToolSession >> extensionMethodsOf: aBehavior forPackage: aPackageName [
 
 { #category : #'operations - export' }
 ToolSession >> tonelOfMethod: aMethod of: aBehavior [
-	"One method in Tonel form — '{ #category : #protocol }', then 'Class >> pattern [' (or 'Class class >> pattern ['), the body and ']' —, the inverse of what the reader stores as the source (the pattern, the bracket as a space, the body; mt-syntax's tonel reader): the pattern is the source's first tokens (patternAndBodyOf:selector:), the body what follows, kept as it is when it starts on a new line, else put on an indented line of its own."
+	"One method in Tonel form — '{ #category : #protocol }', then 'Class >> pattern [' (or 'Class class >> pattern ['), the body and ']' —, the inverse of what the reader stores as the source (the pattern, the bracket as a space, the body; mt-syntax's tonel reader): the pattern is the source's first tokens (patternAndBodyOf:selector:), the body what follows, kept as it is when it starts on a new line, else put on an indented line of its own; a comment before the pattern or between its parts heads the body (since slice WS-MC5), so the definition line holds the pattern alone."
 	| split body out |
 	split := self patternAndBodyOf: aMethod sourceCode selector: aMethod selector.
 	body := split at: 2.
@@ -4378,22 +4505,39 @@ ToolSession >> categoryLiteralOf: aMethod [
 
 { #category : #'operations - export' }
 ToolSession >> patternAndBodyOf: aString selector: aSelector [
-	"{ pattern. body } of a method's source: the pattern is its first tokens — one for a unary selector, two for a binary one, two per argument for a keyword selector —, the body everything after them with the spaces and tabs before its first line break removed, or, when the body shares the pattern's line, on a fresh indented line."
-	| tokens size var index var end pattern var body |
-	tokens := aSelector numArgs = 0 ifTrue: [ 1 ] ifFalse: [ 2 * aSelector numArgs ].
-	size := aString size.
-	index := 1.
-	end := 0.
-	1 to: tokens do: [ :each |
-		[ index <= size and: [ (aString at: index) isSeparator ] ] whileTrue: [ index := index + 1 ].
-		[ index <= size and: [ (aString at: index) isSeparator not ] ] whileTrue: [ index := index + 1 ].
-		end := index ].
-	pattern := (aString copyFrom: 1 to: (end - 1 min: size)) trimmed.
-	[ index <= size and: [ (aString at: index) = Character space or: [ (aString at: index) = Character tab ] ] ] whileTrue: [ index := index + 1 ].
-	body := aString copyFrom: (index min: size + 1) to: size.
-	(body isEmpty or: [ body first = Character lf or: [ body first = Character cr ] ])
-		ifFalse: [ body := (String with: Character lf), (String with: Character tab), body ].
-	^ { pattern. body }
+	"{ pattern. body } of a method's source, split by the compiler's Scanner (slice WS-MC5): the pattern is its first tokens — an identifier for a unary selector, an operator and an identifier for a binary one, a keyword and an identifier per argument —, the source's own text from the first to the last when no comment lies between them, else the tokens joined by single spaces; the body is everything after them with the spaces and tabs before its first line break removed, or, when it shares the pattern's line, on a fresh indented line. A comment before the pattern or between its parts goes to the head of the body, each on an indented line of its own and in source order: a Tonel file's definition line holds the pattern alone — mt_syntax's reader takes everything between >> and the first [ as the pattern, and a comment may hold a [ —, so a source that begins with a comment (the browser's save of a comment above the pattern) is written as a file the next build reads, the comment kept. Until 0.7.0 the pattern was the source's first whitespace-separated words, a comment's among them. A source that does not scan as the selector's pattern — never one a compiled method holds — is split where its tokens end."
+	| scanner count tokens first last var index rest body pattern |
+	scanner := Scanner on: aString.
+	count := aSelector numArgs = 0 ifTrue: [ 1 ] ifFalse: [ 2 * aSelector numArgs ].
+	tokens := OrderedCollection new.
+	[ tokens size < count and: [ (#(#eof #error) includes: scanner next) not ] ]
+		whileTrue: [ tokens add: scanner tokenStart -> scanner tokenEnd ].
+	tokens isEmpty ifTrue: [ ^ { aString trimmed. String new } ].
+	first := tokens first key.
+	last := tokens last value.
+	index := last.
+	[ index < scanner size and: [ #(32 9) includes: (scanner bytes at: index + 1) ] ] whileTrue: [ index := index + 1 ].
+	rest := scanner textFrom: index to: scanner size.
+	body := StringBuilder new.
+	self movedComments: scanner comments of: scanner into: body.
+	(rest isEmpty or: [ rest first = Character lf or: [ rest first = Character cr ] ])
+		ifFalse: [ body lf; tab ].
+	body nextPutAll: rest.
+	(scanner comments anySatisfy: [ :each | each key > first ]) ifFalse: [ ^ { scanner textFrom: first to: last. body contents } ].
+	pattern := StringBuilder new.
+	tokens do: [ :each | pattern nextPutAll: (scanner textFrom: each key to: each value) ] separatedBy: [ pattern space ].
+	^ { pattern contents. body contents }
+]
+
+{ #category : #'operations - export' }
+ToolSession >> movedComments: someSpans of: aScanner into: aStringBuilder [
+	"Put the comments someSpans name — the scanner's spans of the comments before a method's pattern and between its parts (patternAndBodyOf:selector:) — on aStringBuilder, each on a fresh indented line; a comment that begins where the one before ends (a doubled quote inside a comment, which the scanner reads as two) continues its line."
+	| var previous |
+	previous := nil.
+	someSpans do: [ :each |
+		(previous notNil and: [ previous = each key ]) ifFalse: [ aStringBuilder lf; tab ].
+		aStringBuilder nextPutAll: (aScanner textFrom: each key to: each value).
+		previous := each value ]
 ]
 
 { #category : #'operations - export' }
@@ -5272,7 +5416,32 @@ ToolSession >> pollDiskIfDue [
 	now := SystemClock monotonicMillis.
 	(diskPolled notNil and: [ now - diskPolled < SourcesWriter pollIntervalMillis ]) ifTrue: [ ^ self ].
 	diskPolled := now.
-	[ sourcesWriter send: #pollIfDue ] on: Error do: [ :error | error return: nil ]
+	[ sourcesWriter send: #pollIfDue ] on: Error do: [ :error | error return: nil ].
+	self pushFloorIfChanged
+]
+
+{ #category : #'disk changes' }
+ToolSession >> pushFloorIfChanged [
+	"K.7's take-over as a tab learns it (ADR-035 K.7; slice WS-MV10), after each of its pump's polls: the sources writer's floor — read after the poll it was just sent, so as the poll left it —, and when its writer differs from what this tab was told last (session.attached, or the last push), the push session.floor { readOnly, before, setAside }: readOnly null when this process writes now — the writer before ended and this process took writing over, so the page's banner of read-only goes and its saves are written —, else the process that writes now; before what the tab was told; since the slice's review setAside, where the take-over set aside a session the writer before left without its stop, and no push for a writer that only describes itself anew (SourcesWriter class >> holderOf:). Answers whether it pushed."
+	| word aside floorNow |
+	(sourcesWriter isNil or: [ connection isNil ]) ifTrue: [ ^ false ].
+	word := self readOnlyWord.
+	(word isNil or: [ word isKindOf: String ]) ifFalse: [ ^ false ].
+	word = floorWord ifTrue: [ ^ false ].
+	(word notNil and: [ floorWord notNil and: [ (SourcesWriter holderOf: word) = (SourcesWriter holderOf: floorWord) ] ]) ifTrue: [
+		floorWord := word.
+		^ false ].
+	floorNow := word isNil
+		ifTrue: [ [ self askSourcesWriter: #hostFloor with: #() ] on: Error do: [ :error | error return: nil ] ]
+		ifFalse: [ nil ].
+	aside := ((floorNow isKindOf: Array) and: [ floorNow size >= 3 ]) ifTrue: [ floorNow at: 3 ] ifFalse: [ nil ].
+	self pushEvent: 'session.floor' data: (Dictionary new
+		at: 'readOnly' put: word;
+		at: 'before' put: floorWord;
+		at: 'setAside' put: aside;
+		yourself).
+	floorWord := word.
+	^ true
 ]
 
 { #category : #'operations - disk' }
@@ -5335,8 +5504,8 @@ ToolSession >> loadRequestsOf: args id: id [
 
 { #category : #'operations - disk' }
 ToolSession >> loadFromDisk: args id: id [
-	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — classes defined or changed first, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining. In a process that serves the project read-only nothing can be written, so keep is refused there."
-	| requested readOnly entries states toApply refused saved moved taken written warnings remaining |
+	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — since slice WS-K45 a package's record first (adoptPackage:path:application:: its package.st's requirements and comment, a redefinition), then classes defined or changed, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining — since slice WS-K45b returned for a file back at its base on its own since it differed (SourcesWriter >> returnedOf:), inSync then one that differs no more otherwise. In a process that serves the project read-only nothing can be written, so keep is refused there."
+	| requested readOnly entries states insync toApply refused saved moved taken written warnings remaining |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.loadFromDisk takes files in from a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	requested := self loadRequestsOf: args id: id.
 	requested isNil ifTrue: [ ^ self ].
@@ -5356,6 +5525,11 @@ ToolSession >> loadFromDisk: args id: id [
 					ifTrue: [
 						(entry at: 3) do: [ :target |
 							((each at: 3) includes: (target at: 1)) ifFalse: [ toApply add: { each at: 1. target } ] ] ] ] ].
+	"The review of slice WS-K45b (2): a file back at its base on its own since the caller saw it differ is returned, apart from one that never differed or whose differences the image caught up with (inSync)."
+	insync := (states keys select: [ :path | (states at: path) = 'inSync' ]) asArray.
+	insync isEmpty ifFalse: [
+		([ self askSourcesWriter: #returnedOf: with: { insync asReadOnlyCopy } ] on: Error do: [ :error | error return: #() ])
+			do: [ :path | states at: path put: 'returned' ] ].
 	refused := OrderedCollection new.
 	saved := Set new.
 	moved := self movesIn: toApply.
@@ -5370,6 +5544,7 @@ ToolSession >> loadFromDisk: args id: id [
 			text isNil
 				ifTrue: [ ((target at: 2) == #method and: [ (target at: 7) notNil ]) ifTrue: [ saved add: (self methodKeyOf: target) ] ]
 				ifFalse: [ refused add: (Dictionary new at: 'path' put: (pair at: 1); at: 'target' put: (target at: 1); at: 'text' put: text; yourself) ] ] ].
+	self retryPackagesIn: (self orderedForLoad: toApply) refused: refused.
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	remaining := OrderedCollection new.
@@ -5395,16 +5570,39 @@ ToolSession >> loadFromDisk: args id: id [
 ]
 
 { #category : #'operations - disk' }
+ToolSession >> retryPackagesIn: somePairs refused: someRefusals [
+	"The review of slice WS-K45 (1): the package.st files of one load are taken in one by one, each redefinition checked against the registry of its moment, so that two files whose requirements turn round — A no longer requiring B, B now requiring A — find a cycle the files do not have when A's comes first. A refused package's record is therefore tried again once the others were taken in, round after round while a round takes one in; what is still refused stays in someRefusals with its last sentence. A record the manager refused for another reason — an unknown requirement — is refused again, nothing changed."
+	| var pending var progress |
+	pending := somePairs select: [ :pair | ((pair at: 2) at: 2) == #package and: [ someRefusals anySatisfy: [ :each | (each at: 'path') = (pair at: 1) and: [ (each at: 'target') = ((pair at: 2) at: 1) ] ] ] ].
+	progress := true.
+	[ progress and: [ pending notEmpty ] ] whileTrue: [ | var still |
+		progress := false.
+		still := OrderedCollection new.
+		pending do: [ :pair | | text entry |
+			text := self writing: 'disk' during: [ self adoptTarget: (pair at: 2) path: (pair at: 1) ].
+			entry := someRefusals detect: [ :each | (each at: 'path') = (pair at: 1) and: [ (each at: 'target') = ((pair at: 2) at: 1) ] ].
+			text isNil
+				ifTrue: [
+					someRefusals remove: entry.
+					progress := true ]
+				ifFalse: [
+					entry at: 'text' put: text.
+					still add: pair ] ].
+		pending := still ]
+]
+
+{ #category : #'operations - disk' }
 ToolSession >> orderedForLoad: somePairs [
-	"{ path. target } pairs in the order code.loadFromDisk applies them: classes defined or changed, methods saved, methods removed, classes removed, then the rest (refused)."
+	"{ path. target } pairs in the order code.loadFromDisk applies them: since slice WS-K45 the packages' records first, then classes defined or changed, methods saved, methods removed, classes removed, then the rest (refused)."
 	| rank |
 	rank := [ :target | | kind |
 		kind := target at: 2.
-		(kind == #class and: [ (target at: 7) notNil ]) ifTrue: [ 1 ] ifFalse: [
-			(kind == #method and: [ (target at: 7) notNil ]) ifTrue: [ 2 ] ifFalse: [
-				kind == #method ifTrue: [ 3 ] ifFalse: [
-					kind == #class ifTrue: [ 4 ] ifFalse: [ 5 ] ] ] ] ].
-	^ (1 to: 5) inject: OrderedCollection new into: [ :all :each |
+		kind == #package ifTrue: [ 0 ] ifFalse: [
+			(kind == #class and: [ (target at: 7) notNil ]) ifTrue: [ 1 ] ifFalse: [
+				(kind == #method and: [ (target at: 7) notNil ]) ifTrue: [ 2 ] ifFalse: [
+					kind == #method ifTrue: [ 3 ] ifFalse: [
+						kind == #class ifTrue: [ 4 ] ifFalse: [ 5 ] ] ] ] ] ].
+	^ (0 to: 5) inject: OrderedCollection new into: [ :all :each |
 		all addAll: (somePairs select: [ :pair | (rank value: (pair at: 2)) = each ]); yourself ]
 ]
 
@@ -5443,15 +5641,17 @@ ToolSession >> isRemovalKeptBy: someMoves of: aTarget in: aPath [
 
 { #category : #'operations - disk' }
 ToolSession >> adoptTarget: aTarget path: aPath [
-	"Apply one target's disk version (code.loadFromDisk): nil when it was taken in, else the sentence why not. A package's record and a file the poll could not read are not taken in."
+	"Apply one target's disk version (code.loadFromDisk): nil when it was taken in, else the sentence why not. A file the poll could not read is not taken in; since slice WS-K45 a package's record is, as a redefinition (adoptPackage:path:application:)."
 	| kind application outcome |
 	kind := aTarget at: 2.
 	kind == #file ifTrue: [ ^ 'the file is past a poll''s limit or does not read as Tonel text: restart from the files (Reconnect, or start the server again) to take it in' ].
-	kind == #package ifTrue: [ ^ 'a package''s record is not taken in from disk: restart from the files (Reconnect, or start the server again) to take it in' ].
 	application := self applicationPackages.
 	outcome := kind == #class
 		ifTrue: [ self adoptClass: aTarget path: aPath application: application ]
-		ifFalse: [ self adoptMethod: aTarget application: application ].
+		ifFalse: [
+			kind == #package
+				ifTrue: [ self adoptPackage: aTarget path: aPath application: application ]
+				ifFalse: [ self adoptMethod: aTarget application: application ] ].
 	outcome isNil ifTrue: [ ^ nil ].
 	outcome isString ifTrue: [ ^ outcome ].
 	outcome isRefusal ifTrue: [ ^ outcome tag asString, ': ', (outcome text ifNil: [ 'refused' ]) asString ].
@@ -5500,4 +5700,30 @@ ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPacka
 	someApplicationPackagesOrNil ifNotNil: [ :application |
 		(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'changing the header of ', name application: application) ifNotNil: [ :text | ^ text ] ].
 	^ [ self applyCodeChange: (ClassUpdate className: name asSymbol definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> adoptPackage: aTarget path: aPath application: someApplicationPackagesOrNil [
+	"A package.st's disk version taken in (slice WS-K45; ADR-035 K.8): the requirements and the comment it declares (ClassDefinitionReader readPackage:) as a redefinition of the package the registry holds — one PackageManager apply: of PackageDefinition redefining:requires:comment:, under code.loadFromDisk's writer disk and the manager's checks, which refuse an unknown requirement and a cycle before effect with their own texts, so that a record is never half taken in. nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome (#noChange when the record is the disk's already). Not taken in, each with its sentence, the file left differing, as before the slice: a package.st removed on disk — the package stays in the image —; one of a package the registry does not hold, added on disk — the image does not define it; a restart from the files does —; one that does not read, with the reader's message; one naming another package than its directory's; one whose policies differ from the record's or whose #globals and other keys differ from its base's — the build reads those, a running image keeps them —; and under a project one of a package of the kernel (B.5)."
+	| name disk record read base |
+	name := aTarget at: 3.
+	disk := aTarget at: 7.
+	record := [ PackageManager packageNamed: name asSymbol ] on: Error do: [ :e | e return: nil ].
+	disk isNil ifTrue: [
+		record isNil ifTrue: [ ^ nil ].
+		^ aPath, ' was removed on disk, and a package is not removed from disk: ', name, ' stays in the image, its record''s writes refused while the file is gone — put the file back, or restart from the files (Reconnect, or start the server again) to build the image without it' ].
+	record isNil ifTrue: [
+		^ 'no package named ', name, ' in the image: a package added on disk is not defined from disk, and its definition through the tools is refused while its package.st differs — restart from the files (Reconnect, or start the server again), which builds it, or remove the file' ].
+	read := [ ClassDefinitionReader readPackage: disk ] on: Error do: [ :e | e return: (e messageText ifNil: [ (Behavior nameOf: (Behavior classOf: e)) ]) asString ].
+	read isString ifTrue: [ ^ aPath, ' does not read as a package.st (', read, '): nothing was taken in' ].
+	(read at: 1) asString = name ifFalse: [
+		^ aPath, ' names the package ', (read at: 1) asString, ', not ', name, ', whose directory it is in: nothing was taken in (a package is renamed by defining the new one and removing the old)' ].
+	((read at: 4) == record temporaries and: [ (read at: 5) == record classVariables ]) ifFalse: [
+		^ aPath, ' declares the policies #temporaries ', (read at: 4) printString, ' and #classVariables ', (read at: 5) printString, ' where the image''s ', name, ' has ', record temporaries printString, ' and ', record classVariables printString, ': a package''s policies are the build''s (ADR-012 §6, ADR-014 §6), so nothing was taken in — restart from the files to take them in' ].
+	base := SourcesWriter partsOfPackageText: (aTarget at: 10).
+	((read at: 6) asArray printString = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ #() printString ])) ifFalse: [
+		^ aPath, ' changes its #globals or a key a package record does not hold, which the build reads and a running image keeps: nothing was taken in — restart from the files to take it in' ].
+	someApplicationPackagesOrNil ifNotNil: [ :application |
+		(self kernelRefusalOfPackage: name change: 'redefining the package ', name application: application) ifNotNil: [ :text | ^ text ] ].
+	^ [ self applyCodeChange: (PackageDefinition redefining: name requires: (read at: 2) comment: (read at: 3)) ] on: Error do: [ :e | e return: (self failureText: e) ]
 ]

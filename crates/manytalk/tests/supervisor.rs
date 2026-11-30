@@ -440,6 +440,63 @@ fn a_child_killed_mid_call_is_restarted_and_the_call_answered() {
     );
 }
 
+/// `manytalk mcp`'s legacy session that declares elicitation, so that a write over another
+/// writer's version asks by `elicitation/create`.
+fn initialize_with_elicitation(mcp: &mut Mcp) {
+    let answer = mcp.ask(
+        0,
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{}},"clientInfo":{"name":"supervisor.rs","version":"1"}}}"#,
+    );
+    assert!(answer.contains("\"protocolVersion\""), "{answer}");
+    mcp.send(INITIALIZED);
+}
+
+/// The fixture class the questions' saves write to.
+const FIXTURE: &str = r#""class":"McpEndpointFixture","side":"instance""#;
+
+/// Two fresh workspaces, A (`theirs`) and B (`mine`), on calls `first` to `first + 4`: A writes
+/// `mv9Asked ^ 1`, B reads it and saves `mv9Asked ^ 2` over A's version, so that the user is
+/// asked. Answers the question's id and the two workspaces' handles; B's save, call `first + 4`,
+/// waits for the answer.
+fn ask_in_a_fresh_pair(mcp: &mut Mcp, first: u32) -> (String, String, String) {
+    let opened = mcp.ask(
+        first,
+        &call(first, "open_workspace", r#"{"name":"theirs"}"#),
+    );
+    let a = json_string(&opened, "workspace").expect("a handle");
+    let opened = mcp.ask(
+        first + 1,
+        &call(first + 1, "open_workspace", r#"{"name":"mine"}"#),
+    );
+    let b = json_string(&opened, "workspace").expect("a handle");
+    let saved = mcp.ask(
+        first + 2,
+        &call(
+            first + 2,
+            "save_method",
+            &format!(r#"{{"workspace":"{a}",{FIXTURE},"source":"mv9Asked ^ 1","base":"absent"}}"#),
+        ),
+    );
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    let read = mcp.ask(
+        first + 3,
+        &call(
+            first + 3,
+            "method_source",
+            &format!(r#"{{"workspace":"{b}",{FIXTURE},"selector":"mv9Asked"}}"#),
+        ),
+    );
+    let base = json_string(&read, "base").expect("a base");
+    mcp.send(&call(
+        first + 4,
+        "save_method",
+        &format!(r#"{{"workspace":"{b}",{FIXTURE},"source":"mv9Asked ^ 2","base":"{base}"}}"#),
+    ));
+    let asked = mcp.line_with("elicitation/create");
+    let id = json_string(&asked, "id").expect("the question's id");
+    (id, a, b)
+}
+
 /// Slice WS-MV9 (the review's m1): a child killed while its approval's question waits for the
 /// client. The parent withdraws the question toward the client (`notifications/cancelled`), and
 /// the new child's questions are named afresh, so that a late answer to the dead child's dialog —
@@ -452,54 +509,8 @@ fn a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_
         return;
     };
     let mut mcp = Mcp::start(&["--image".to_string(), image.to_str().unwrap().to_string()]);
-    let answer = mcp.ask(
-        0,
-        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{}},"clientInfo":{"name":"supervisor.rs","version":"1"}}}"#,
-    );
-    assert!(answer.contains("\"protocolVersion\""), "{answer}");
-    mcp.send(INITIALIZED);
-    let fixture = r#""class":"McpEndpointFixture","side":"instance""#;
-    // A's method, which B's save replaces: the user is asked; returns the question's id.
-    let ask_in_a_fresh_pair = |mcp: &mut Mcp, first: u32| -> String {
-        let opened = mcp.ask(
-            first,
-            &call(first, "open_workspace", r#"{"name":"theirs"}"#),
-        );
-        let a = json_string(&opened, "workspace").expect("a handle");
-        let opened = mcp.ask(
-            first + 1,
-            &call(first + 1, "open_workspace", r#"{"name":"mine"}"#),
-        );
-        let b = json_string(&opened, "workspace").expect("a handle");
-        let saved = mcp.ask(
-            first + 2,
-            &call(
-                first + 2,
-                "save_method",
-                &format!(
-                    r#"{{"workspace":"{a}",{fixture},"source":"mv9Asked ^ 1","base":"absent"}}"#
-                ),
-            ),
-        );
-        assert!(saved.contains("\"isError\":false"), "{saved}");
-        let read = mcp.ask(
-            first + 3,
-            &call(
-                first + 3,
-                "method_source",
-                &format!(r#"{{"workspace":"{b}",{fixture},"selector":"mv9Asked"}}"#),
-            ),
-        );
-        let base = json_string(&read, "base").expect("a base");
-        mcp.send(&call(
-            first + 4,
-            "save_method",
-            &format!(r#"{{"workspace":"{b}",{fixture},"source":"mv9Asked ^ 2","base":"{base}"}}"#),
-        ));
-        let asked = mcp.line_with("elicitation/create");
-        json_string(&asked, "id").expect("the question's id")
-    };
-    let old = ask_in_a_fresh_pair(&mut mcp, 1);
+    initialize_with_elicitation(&mut mcp);
+    let (old, ..) = ask_in_a_fresh_pair(&mut mcp, 1);
     kill(mcp.child_pid(1));
     let answer = mcp.response(5);
     assert!(answer.contains("\"tag\":\"restarted\""), "{answer}");
@@ -513,7 +524,7 @@ fn a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_
         "no withdrawal of {old}: {:?}",
         mcp.stdout.lock().unwrap()
     );
-    let new = ask_in_a_fresh_pair(&mut mcp, 11);
+    let (new, ..) = ask_in_a_fresh_pair(&mut mcp, 11);
     assert_ne!(old, new, "the new child names its questions afresh");
     // The dead child's dialog answered late, then the new one's own answer.
     mcp.send(&format!(
@@ -524,6 +535,91 @@ fn a_question_the_dead_child_left_is_withdrawn_and_its_late_answer_taken_for_no_
     ));
     let decided = mcp.response(15);
     assert!(decided.contains("\"tag\":\"declined\""), "{decided}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+}
+
+/// Slice WS-K47 (WS-MV9's re-check, n3, the slice's review and its re-check): a question nobody
+/// answers or withdraws within the bound — `hold=3` here, ten minutes and a minute by default — is
+/// withdrawn toward the client with the reason the parent writes, and answered to the image with
+/// the supervisor's mark, so that the save it held is answered `approvalTimedOut` then, naming the
+/// supervisor, not after the approval's ten minutes and never as the user's `declined`; the
+/// client's late answers to it — `replace`, twice — are taken for no question, and the method
+/// stays as A wrote it.
+#[test]
+fn a_question_past_the_hold_is_withdrawn_its_call_timed_out_and_its_late_answers_taken_for_none() {
+    let Some(image) = kernel("hold") else {
+        return;
+    };
+    let mut command = manytalk();
+    command.env("MANYTALK_SUPERVISOR_LIMITS", "hold=3");
+    let mut mcp = Mcp::spawn_with(
+        command,
+        &["--image".to_string(), image.to_str().unwrap().to_string()],
+    );
+    initialize_with_elicitation(&mut mcp);
+    // The parent sees the question after this instant and drops it no sooner than 3 s after it saw
+    // it: the save's answer comes 3 s after this instant at the earliest, however late the test
+    // reads the question.
+    let before = Instant::now();
+    let (asked, a, _) = ask_in_a_fresh_pair(&mut mcp, 1);
+    let answer = mcp.response(5);
+    let after = before.elapsed();
+    assert!(answer.contains("\"tag\":\"approvalTimedOut\""), "{answer}");
+    assert!(
+        answer.contains("supervisor withdrew its question"),
+        "{answer}"
+    );
+    assert!(
+        after >= Duration::from_secs(3),
+        "answered {after:?} after the question's call, before the bound: {answer}"
+    );
+    let withdrawn = format!(r#""requestId":"{asked}""#);
+    let reason = r#""reason":"the image kept this question open for 3 s: nothing was written""#;
+    assert!(
+        mcp.stdout.lock().unwrap().iter().any(|line| {
+            line.contains("notifications/cancelled")
+                && line.contains(&withdrawn)
+                && line.contains(reason)
+        }),
+        "no withdrawal of {asked}: {:?}",
+        mcp.stdout.lock().unwrap()
+    );
+    mcp.stderr_until(&format!(
+        "manytalk mcp: the image's request \"{asked}\" to the client got no answer and no withdrawal within 3 s; withdrawing it toward the client"
+    ));
+    // The dialog answered late, twice: neither reaches the image, which would replace A's method
+    // were it still asking.
+    let late = format!(
+        r#"{{"jsonrpc":"2.0","id":"{asked}","result":{{"action":"accept","content":{{"decision":"replace"}}}}}}"#
+    );
+    mcp.send(&late);
+    mcp.send(&late);
+    let read = mcp.ask(
+        6,
+        &call(
+            6,
+            "method_source",
+            &format!(r#"{{"workspace":"{a}",{FIXTURE},"selector":"mv9Asked"}}"#),
+        ),
+    );
+    assert!(
+        read.contains("mv9Asked ^ 1") && !read.contains("mv9Asked ^ 2"),
+        "{read}"
+    );
+    let taken = format!(
+        "manytalk mcp: the client's answer to the image's request \"{asked}\", which was withdrawn, is taken for no question"
+    );
+    let deadline = Instant::now() + PATIENCE;
+    while mcp.stderr.lock().unwrap().matches(&taken).count() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "standard error never said {taken:?} twice:\n{}",
+            mcp.stderr.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     mcp.close();
     let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
     assert!(status.success(), "{status:?}\n{errors}");
@@ -632,16 +728,17 @@ fn opened_until(stub: &Path, count: usize) -> Vec<String> {
 /// Slice WS-CC3: `manytalk mcp --browser on` (the plugin's `browser` option: `--web-port 0
 /// --open`, no token file) opens the browser once — a stub opener, never a browser — on the
 /// browser tools' URL, which serves the page; neither the image a `rewind_image` restarts nor the
-/// child restarted after a crash opens it again, and standard error says each time that the new
-/// URL is in no file. No token file is written, and the token reaches no line of standard error.
-/// Ignored in a release build: the stub is a debug build's (its review's m2), and without it the
-/// test would open a real browser.
+/// child restarted after a crash opens it again. Since slice WS-MC5 (0.7.0's walkthrough, D160)
+/// both serve the page on the same port under the same token, so that the tab opened first
+/// reconnects to them by itself, and standard error says so each time. No token file is written,
+/// and the token reaches no line of standard error. Ignored in a release build: the stub is a
+/// debug build's (its review's m2), and without it the test would open a real browser.
 #[test]
 #[cfg_attr(
     not(debug_assertions),
     ignore = "MANYTALK_OPEN_STUB is read by a debug build alone; a release build would open a real browser"
 )]
-fn the_browser_opens_once_across_a_rewind_and_a_restart() {
+fn the_browser_opens_once_and_its_page_outlives_a_rewind_and_a_restart() {
     let Some(project) = shapes("open") else {
         return;
     };
@@ -665,25 +762,30 @@ fn the_browser_opens_once_across_a_rewind_and_a_restart() {
     let (status, page) = http(port, "GET", &format!("/?token={token}"), &[], "");
     assert_eq!(status, 200, "{page}");
     mcp.stderr_until("the default browser was opened on them");
-    // A rewind restarts the image in the same child: a new listener, nothing opened.
+    // A rewind restarts the image in the same child: a new listener on the same port under the
+    // same token, which the page opened first reaches, nothing opened.
     let rewound = mcp.ask(1, &call(1, "rewind_image", "{}"));
     assert!(rewound.contains("recovered to unit"), "{rewound}");
-    mcp.stderr_until("serve a new URL on port");
+    let again = format!("serve the page on port {port} again, under the same token");
+    mcp.stderr_until(&again);
     let info = mcp.ask(2, &call(2, "image_info", "{}"));
     assert!(info.contains("\"isError\":false"), "{info}");
+    let (status, page) = http(port, "GET", &format!("/?token={token}"), &[], "");
+    assert_eq!(status, 200, "after the rewind: {page}");
     assert_eq!(opened(&stub).len(), 1, "a rewind opened the browser again");
-    // A crash restarts the child: nothing opened either.
+    // A crash restarts the child: the parent hands it the port and the token, nothing opened.
     let first = mcp.child_pid(1);
     kill(first);
     mcp.stderr_until("restarting it (restart 1 of at most 3");
     let info = mcp.ask(3, &call(3, "image_info", "{}"));
     assert!(info.contains("after the image crashed"), "{info}");
-    let errors = mcp.stderr_until("in no file (no --token-file)");
-    assert_eq!(
-        errors.matches("serve a new URL on port").count(),
-        2,
-        "{errors}"
-    );
+    let deadline = Instant::now() + PATIENCE;
+    while mcp.stderr_until(&again).matches(&again).count() < 2 {
+        assert!(Instant::now() < deadline, "the restarted child's page");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (status, page) = http(port, "GET", &format!("/?token={token}"), &[], "");
+    assert_eq!(status, 200, "after the restart: {page}");
     assert_eq!(
         opened(&stub),
         lines,
@@ -694,6 +796,88 @@ fn the_browser_opens_once_across_a_rewind_and_a_restart() {
     assert!(status.success(), "{status:?}\n{errors}");
     assert!(!errors.contains(token), "the token reached standard error");
     assert_eq!(opened(&stub), lines);
+}
+
+/// Slice WS-MC5's review (S2): a rewind whose kept port another process took in the moment
+/// between gives way to a free port under a fresh token and opens the browser there; the child
+/// tells its parent so after that bind too (`{"page": …}`), so that the child a later crash starts
+/// serves the page on that port under that token — where the tab is — and opens nothing, never
+/// the first port under the first token, which the fallback takes for learnt. Ignored in a release
+/// build, as the test above.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "MANYTALK_OPEN_STUB is read by a debug build alone; a release build would open a real browser"
+)]
+fn a_rewind_that_gives_way_to_a_free_port_tells_the_next_child() {
+    let Some(project) = shapes("open-moved") else {
+        return;
+    };
+    let stub = project.parent().unwrap().join("opened");
+    let mut command = manytalk();
+    command.env("MANYTALK_OPEN_STUB", &stub);
+    let mut args = project_args(&project);
+    args.extend(["--browser".to_string(), "on".to_string()]);
+    let mut mcp = Mcp::spawn_with(command, &args);
+    mcp.initialize();
+    let parts = |url: &str| {
+        let rest = url
+            .strip_prefix("http://127.0.0.1:")
+            .unwrap_or_else(|| panic!("{url}"));
+        let (port, token) = rest.split_once("/?token=").expect("the page's URL");
+        (port.parse::<u16>().unwrap(), token.to_string())
+    };
+    let (first_port, first_token) = parts(&opened_until(&stub, 1)[0]);
+    // Another process takes the port the moment the rewound image's listener lets it go.
+    let grab = std::thread::spawn(move || {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", first_port)) {
+                return Some(listener);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let rewound = mcp.ask(1, &call(1, "rewind_image", "{}"));
+    assert!(rewound.contains("recovered to unit"), "{rewound}");
+    let holder = grab.join().unwrap().expect("the port was taken over");
+    let lines = opened_until(&stub, 2);
+    let (moved_port, moved_token) = parts(&lines[1]);
+    assert_ne!(moved_port, first_port);
+    assert_ne!(moved_token, first_token, "the token was not fresh");
+    mcp.stderr_until("the port before was taken");
+    // A crash: the next child serves the page where the tab is now, and opens nothing.
+    kill(mcp.child_pid(1));
+    mcp.stderr_until("restarting it (restart 1 of at most 3");
+    let info = mcp.ask(2, &call(2, "image_info", "{}"));
+    assert!(info.contains("after the image crashed"), "{info}");
+    mcp.stderr_until(&format!(
+        "serve the page on port {moved_port} again, under the same token"
+    ));
+    let (status, page) = http(
+        moved_port,
+        "GET",
+        &format!("/?token={moved_token}"),
+        &[],
+        "",
+    );
+    assert_eq!(status, 200, "the moved page after the restart: {page}");
+    assert_eq!(
+        opened(&stub),
+        lines,
+        "the restarted child opened the browser"
+    );
+    drop(holder);
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(
+        !errors.contains(&first_token) && !errors.contains(&moved_token),
+        "a token reached standard error"
+    );
 }
 
 /// The journal's lines of `project`'s session.

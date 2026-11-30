@@ -447,8 +447,10 @@ engine plan's rows RZ and RC).*
   image's save and its load copy at one thread, the same code with no helper, so a heap and its
   restored image lay their objects out alike; so does every collection under the reference
   executor with a Level 0 form, whose candidacy reads the method cache, direct-mapped by the
-  selector's address, so that only one layout makes a seed repeat (ADR-032 question 2's scope as
-  amended on 2026-11-12). The serial copy that came before, `Copier`, stays
+  selector's address until 0.6.0, so that only one layout makes a seed repeat (ADR-032 question 2's
+  scope as amended on 2026-11-12); since 0.7.0 the cache chooses a set by the selector's identity
+  hash, two ways a set, so which entries it holds no longer follows where objects lie (ADR-026 B.5
+  as amended, D153). The serial copy that came before, `Copier`, stays
   in the tests as the oracle the copy is checked against and is no longer shipped: since slice
   WS-R1P.2 Windows' reservation arm runs the same parallel copy, each copying thread reading the
   to-space through a view of its own (ADR-032 F item 4). Since slice WS-RC0 the tests and the
@@ -1997,17 +1999,18 @@ compiler, bytecode or image changes) only says whether a send is worth trying �
 slots, a send to `self`, `self` passed on or answered by a block; since slice WS-L1.6, the method's
 own `^ self` excepted), a loop and its send count as cost hints. In the `Level0` mode a `Send` or
 `SuperSend` to a compiled method is a candidate send when that summary — computed once per worker
-and method, its decision packed into a byte beside the method-cache entry, so that a method that may
-never speculate costs one bit test — may speculate, its operands are resolved and admissible
-(immediates, values, read-only objects, classes, an object of the process's own home under a method
-that never reads its receiver, blocks capturing only immutable bindings), the process is outside a
-transaction and unmasked, the predictor agrees and a slot of the process's attempt table is free;
-otherwise the send runs inline, as without the flag — since slice WS-L1.4 a send that finds its
-table full at once, before the operands' checks, the authority's verdict and the scheduler's slot
-lookup (about 50 ns a send where it took 92, WS-P2.2's Hold 7). `manytalk inspect` counts the
-speculable methods (B.4; slice WS-B8.1):
-`speculable methods: N of M (by their bytecode, ADR-022 B.3)`, the summary over every method of the
-image read back from the heap — 5952 of 6959 on 0.2's kernel image.
+and method, its decision packed into a byte beside the method-cache entry (one a slot of the cache's
+1 024 sets × 2 ways since 0.7.0, following the entry the slot holds; ADR-022 B.1 as amended), so
+that a method that may never speculate costs one bit test — may speculate, its operands are resolved
+and admissible (immediates, values, read-only objects, classes, an object of the process's own home
+under a method that never reads its receiver, blocks capturing only immutable bindings), the process
+is outside a transaction and unmasked, the predictor agrees and a slot of the process's attempt
+table is free; otherwise the send runs inline, as without the flag — since slice WS-L1.4 a send that
+finds its table full at once, before the operands' checks, the authority's verdict and the
+scheduler's slot lookup (about 50 ns a send where it took 92, WS-P2.2's Hold 7). `manytalk inspect`
+counts the speculable methods (B.4; slice WS-B8.1): `speculable methods: N of M (by their bytecode,
+ADR-022 B.3)`, the summary over every method of the image read back from the heap — 5952 of 6959 on
+0.2's kernel image.
 
 **The speculative attempt** (C.2–C.4; slice WS-L1.1; the types since M8.0). The
 continuation takes a slot of its process's attempt table (`Level0Table`, eight slots, a slot's
@@ -2429,9 +2432,12 @@ version — or, for a header of a bound name, a `ClassUpdate`, `code.removeClass
 `code.definePackage` and `code.removePackage` the package changes; the session reads the header
 first only to know which change it is, and maps every refusal onto D.1's error tags, a refused
 header change with its classification. `code.classes` lists a retired class beside the one bound to
-its name, with its version (`PackageManager versionOf:`, asked only for a name linked more than
-once) and an identity hash by which the read operations reach it; `code.packages` lists the
-registry's packages, a run-time one without a class included. `<mt-browser>` edits a class's header
+its name, with its version and an identity hash by which the read operations reach it — since slice
+WS-K46 from `PackageManager`'s retired index (`classesOfPackage:`), which keeps the retired
+versions apart by package, each a row read once, so that a listing reads the
+package's live classes alone and copies the retired rows (ADR-021 C.5's amendment); `code.packages`
+lists the registry's packages, a run-time one without a class included, counted from the same
+index (`packageCensus`). `<mt-browser>` edits a class's header
 and comment in its source pane, classifies before it saves, offers Create new version for a
 descriptor-changing header and says why there is none otherwise (the subclasses named), lists
 retired classes marked and shows them read-only, and shows the generated
@@ -2461,7 +2467,7 @@ callback's unhandled-error report reaches the `Transcript` service instead of st
 `server.cancelConnection` cancels another tab's connection task through the cancellation
 capability the listener holds for it, reading nothing of that process; and since slice WS-E9.0
 `server.cancelEvaluation` cancels an evaluation through the session that started it. The
-staged-conformance statement lists the debugger among what 0.6 leaves out (row `R-21.1-08`).
+staged-conformance statement lists the debugger among what 0.7 leaves out (row `R-21.1-08`).
 
 *The sources (ADR-021 D.6; slices WS-E8.4 and WS-E8.2; D37, question 9).* The browser's changes
 live in the running image and vanish with it — no image is saved at run time (ADR-005) — unless
@@ -2571,8 +2577,19 @@ with the image and publishes each change on disk as a record of the writer `disk
 registry delivers to the views and workspaces that registered the target; a session refuses a
 change of such a target before effect, and `code.loadFromDisk` (the page's Load from disk…, the
 endpoint's `adopt_changes` after the user's approval) takes the disk's versions in through the
-manager. The project's lock (C.3) is a marker: the process that takes it writes; another serves
-the project read-only (`Floor`: no journal, an image of its own, every write refused).
+manager — since slice WS-K45 a `package.st`'s too, read by `ClassDefinitionReader readPackage:`
+and taken in as the package's redefinition. The project's lock (C.3) is a marker: the process that
+takes it writes; another serves the project read-only (`Floor`: no journal, an image of its own,
+every write refused). Since slice
+WS-MV10 (K.7) the read-only process takes writing over when the writer ends
+(`crates/manytalk/src/takeover.rs`): the process that holds its floor — the supervisor's parent,
+or a browser-only server itself — tries the marker every two seconds; once it holds it, it
+describes itself, removes a writer's leftovers and tells its body (the control line `{"floor": …}`
+under a supervisor), which opens the change journal — a session the writer left without its stop
+ended, not recovered under the running image — before it opens the host's floor; the image's
+sources writer reads the floor at every poll, the endpoint starts the journal and says so in its
+next reply, and each tab's session pushes `session.floor`. A file the writer changed stays refused
+by the compare until it is taken in.
 
 *Recovery: snapshots and the change journal (ADR-035 J; the administrator's decision D122; slice
 WS-RJ1).* Under a project the endpoint installs a recorder actor, `McpJournal`, which appends each

@@ -280,6 +280,44 @@ CodeRegistryTest >> testAClassRecordTouchesTheListsOfItsMethods [
 	self deny: ((CodeAspect aspectsTouchedBy: (SystemChange kind: #classChanged ofClass: SystemChangeFixture since: 0 advances: 1) packageOf: [ :each | nil ]) includes: (CodeAspect implementorsOf: #original))
 ]
 
+{ #category : #'tests - packages' }
+CodeRegistryTest >> testAnExtensionCategorysPackageIsLookedUpByItsCandidatesAlone [
+	"Slice WS-K46 (WS-SL1c's finding: packageOfCategory: walked every name the registry knew, so that the names a soak piled up made every extension method's record slower): an extension category's package is looked up by its candidates alone — the text after the star, then each prefix of it that ends before a hyphen, longest first, up to the first the registry knows (knowsPackageNamed:, counted by CodeRegistryCountingFixture) —, however many names it knows (three hundred more here); a category that is no extension's asks nothing. Its answer is the walk's over every name, the longest known name that fits (walkedPackageOf:in:), and a removal's record forgets the name."
+	| registry |
+	registry := CodeRegistryCountingFixture new.
+	1 to: 300 do: [ :index | registry notePackagesOf: (SystemChange kind: #packageDefined package: ('K46Many' , index printString) asSymbol) ].
+	registry notePackagesOf: (SystemChange kind: #packageDefined package: #'K46Many-Deep').
+	self assert: #'K46Many-Deep' equals: (registry packageOfCategory: #'*K46Many-Deep-probes').
+	self assert: #('K46Many-Deep-probes' 'K46Many-Deep') equals: registry asked asArray.
+	registry forget.
+	self assert: #'Kernel-Tests' equals: (registry packageOfCategory: '*Kernel-Tests').
+	self assert: #('Kernel-Tests') equals: registry asked asArray.
+	registry forget.
+	self assert: nil equals: (registry packageOfCategory: #'*K46None-a-b').
+	self assert: #('K46None-a-b' 'K46None-a' 'K46None') equals: registry asked asArray.
+	registry forget.
+	self assert: nil equals: (registry packageOfCategory: #accessing).
+	self assert: nil equals: (registry packageOfCategory: nil).
+	self assert: 0 equals: registry asked size.
+	#(#'*K46Many-Deep-probes' #'*K46Many12-x' #'*K46Many12' #'*Kernel-Tests-probes' #'*SUnit' #'*K46Many' #'*' #'*-' #'*-x' #'*Kernel-' ) do: [ :each |
+		self assert: (self walkedPackageOf: each in: registry) equals: (registry packageOfCategory: each) ].
+	registry notePackagesOf: (SystemChange kind: #packageRemoved package: #'K46Many-Deep').
+	self assert: nil equals: (registry packageOfCategory: #'*K46Many-Deep-probes')
+]
+
+{ #category : #support }
+CodeRegistryTest >> walkedPackageOf: aCategory in: aRegistry [
+	"The package of an extension category as packageOfCategory: found it before slice WS-K46, by a walk over every name aRegistry knows: the longest that fits, *Package or *Package-protocol."
+	| text var best |
+	text := aCategory asString.
+	(text notEmpty and: [ text first = $* ]) ifFalse: [ ^ nil ].
+	best := nil.
+	aRegistry packageNames do: [ :name |
+		((text = ('*' , name) or: [ text beginsWith: '*' , name , '-' ]) and: [ best isNil or: [ name size > best size ] ])
+			ifTrue: [ best := name ] ].
+	^ best ifNotNil: [ :each | each asSymbol ]
+]
+
 { #category : #'tests - delivery' }
 CodeRegistryTest >> testTheDependentIsTheView [
 	"K.2 (the review of slice WS-MV1, m4): a tab's views are dependents of their own — one view's removeDependent: never drops another view's registration, each view's notice names it —, counted within the tab's limit, and releasing the tab ends every view's."

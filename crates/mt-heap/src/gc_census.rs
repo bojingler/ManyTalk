@@ -35,10 +35,10 @@
 //!   method cache after a miss — the lookup through the class chain and the primitive's resolution
 //!   ([`lookup_begins`]) — is counted (`lookups`), and the slot loads it makes, of the image's
 //!   methods and classes, are counted apart from the loads of execution: path `lookup` on their
-//!   lines and `lookuploads` in the totals, never in `loads` or `refloads`. The cache is
-//!   direct-mapped and indexed by the selector's address, so a copy's layout decides which sends
-//!   share an entry; a pair that does misses at every send, which the execution counts must not
-//!   see (the hand counts of J.3 assume every send hits).
+//!   lines and `lookuploads` in the totals, never in `loads` or `refloads`. Until 0.6.0 the cache
+//!   was direct-mapped by the selector's address, so a copy's layout decided which sends shared an
+//!   entry (two ways by the identity hash since 0.7.0, ADR-026 B.5 as amended); a pair that does
+//!   misses at every send, which the execution counts must not see (J.3's counts: every send hits).
 //!
 //! # Kinds (what today's runtime can say exactly)
 //!

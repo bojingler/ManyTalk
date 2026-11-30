@@ -46604,6 +46604,1912 @@ readings 2.3 to 17.8 % (0.5.0's: 0 bytes 30 runs, 3 repeated, 2 kept marked; rea
 1280 bytes 30 runs, 6 repeated, 6 kept marked; readings 1.8 to 16.9 %; 2560 bytes 30 runs, 6
 repeated, 4 kept marked; readings 1.9 to 10.2 %).
 
+## The method cache for 0.7.0: two ways by the selector's identity hash (D153; WS-SC1)
+
+Slice WS-SC1, the administrator's decision D153: the method cache of 0.6.0 — 1 024 entries,
+direct-mapped by a hash of the class and the selector's address — against the cache that replaces
+it, 1 024 sets of two ways chosen by the class and the selector's identity hash, LRU (ADR-026 B.5 as
+amended for 0.7.0; its notes of slice WS-SC1 have the design). The counts first, untimed, then
+three holds on the release machine (Mac16,6, Apple M4 Max, 12 performance and 4 efficiency cores),
+each under the measuring lock after 60 s of readings below 5 % (the quiet rule), the
+configurations alternating run by run, the order reversed every other round. This section's
+heading does not name the baseline: 0.6.0's §34.4 baseline section above stays the baseline.
+
+**The binaries**, each built by `tools/platform_study.py` from a `git archive` of its commit (L1:
+`-C metadata=placement-1`, the machine's seed, which moves `step::<Plain>` within its page at
+both commits), rustc 1.99.1, for every run the image
+`ef53c88163673bf8e8d8cbd4d33595c426e259fae244a252c08d408e9f354703` (0.6.0's kernel; main's corpus,
+unchanged by the slice):
+
+| role | layout | commit | `manytalk`'s SHA-256 |
+|---|---|---|---|
+| base | L0 | main 95ff2b6a | `3d9e226b2f6ae41cba63cfc24fc4fa7458651ee18bee93173543284d8ac0be1c` (0.6.0's release build's code: P12.1's L0 of d3c22e8e) |
+| base | L1 | main 95ff2b6a | `9ed19d062a6fe27df979873494587d7e8eb375f5bd2e9f5b0313fe1225fb8100` |
+| candidate | L0 | ws-sc1 b61b203e | `3cc0fe2bb2a06a9f28b40f47cb14e1033ae51a6b326e69a4a754fe6076743889` |
+| candidate | L1 | ws-sc1 b61b203e | `3896bcc8154a80254558615009b715bbc04fc22d78a03826a2c70e321dda401a` |
+| measuring build `placement` (the counts) | L0 | main 95ff2b6a | `b50d414e98c305af210a000e5f63e39a34b606d65e96a28b6540e972a5b49c27` |
+
+**The counts** (untimed, 2026-11-27 11:57 to 12:20, under the lock; the measuring build of the base
+with `MT_CACHE_SIMS=on`, ADR-026 B.6 item 5's twenty simulations beside the real cache, whose counts
+equal `addr-1024x1`'s in all 90 runs; no lookup unhashed). The reference suite twice and the eight
+`interp` doits under the reference executor and on one worker, at five placements: `--gc-frozen-code
+off` at `MT_PLACEMENT`'s `shift=00`, `01`, `03` and `05`, and `on`. The suite's misses, millions:
+
+| candidate | entries a worker | `off` (8 runs) | `on` (2 runs) | evictions, `off` / `on` | range over all 10 |
+|---|---:|---:|---:|---:|---:|
+| address, 1 024 × 1 (0.6.0's cache) | 32 KiB | 8.49–12.74 | 6.46–6.47 | 7.38–11.64 / 5.35–5.36 | 97.1 % |
+| address, 512 × 2, LRU | 32 KiB | 2.68–3.00 | 2.60 | 1.45–1.77 / 1.37 | 15.2 % |
+| address, 1 024 × 2, LRU | 64 KiB | 1.93–2.12 | 2.00 | 0.50–0.70 / 0.56 | 9.9 % |
+| address, 1 024 × 2, LRF | 64 KiB | 1.98–2.21 | 2.06 | 0.56–0.78 / 0.62 | 11.4 % |
+| address, 2 048 × 1 | 64 KiB | 4.54–5.77 | 4.40–4.41 | 3.25–4.47 / 3.11 | 31.0 % |
+| identity, 1 024 × 1 | 32 KiB | 5.33–5.36 | 5.36 | 4.23–4.26 / 4.26 | 0.7 % |
+| identity, 512 × 2, LRU | 32 KiB | 2.84–2.85 | 2.85 | 1.63 / 1.62 | 0.2 % |
+| **identity, 1 024 × 2, LRU (the candidate)** | 64 KiB | **1.90–1.91** | **1.91** | 0.48–0.49 / 0.48 | **0.3 %** |
+| identity, 1 024 × 2, LRF | 64 KiB | 1.95–1.96 | 1.96 | 0.54 / 0.54 | 0.3 % |
+| identity, 2 048 × 1 | 64 KiB | 3.29–3.30 | 3.30 | 1.99–2.00 / 1.99 | 0.3 % |
+
+Every run made 616.6 to 618.9 million lookups. B.5's rule gives identity 1 024 × 2 LRU in each of
+the ten runs: the fewest misses within 64 KiB, the only geometry within 10 % of them, the identity
+index at 0.897 to 0.986 of the address index's there and LRF at 1.027 to 1.028 of LRU. The `Plain`
+doit (`tx_costs`' loop) misses 68 times under every two-way candidate at all five placements;
+0.6.0's cache 68 to 70 times at `off` and 2 000 046 at `on`; the identity index at one way 2 000 047
+at every placement. The identity candidates' doit counts are equal at all placements wherever the
+runs collected equally often; the address index's differ between the shifts in every doit.
+
+**Hold H1, the `interp` rows at `on` and at `off`** (2026-11-27 12:27:38 to 12:47:27 after 446 s of
+quiet wait; `timing.py` in the slice's scratch: platform_costs' eight `interp` doits verbatim
+through `manytalk run`, each answering its own milliseconds, eight configurations — the base and
+the candidate at L0 and L1, each at `--gc-frozen-code off` and `on` — alternating run by run within
+a row; five rounds; one reading between two rows, a row read at 5 % or more run again once and the
+second try kept: 80 rows kept, 49 of them marked, the readings mostly 4.5 to 8 %). ms, medians of
+five; ρ₀ and ρ₁ the candidate over the base at L0 and L1, σ A.1's (the larger layout move and the
+four configurations' ranges over their medians):
+
+| row | executor | `on`: base L0 / L1 | candidate L0 / L1 | ρ₀ / ρ₁ (σ) | `off`: base L0 / L1 | candidate L0 / L1 | ρ₀ / ρ₁ (σ) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `loop` | reference | 441 / 434 | 441 / 434 | 1.000 / 1.000 (0.020) | 441 / 434 | 443 / 431 | 1.005 / 0.993 (0.029) |
+| `loop` | 1 worker | 439 / 431 | 441 / 433 | 1.005 / 1.005 (0.029) | 441 / 434 | 437 / 432 | 0.991 / 0.995 (0.025) |
+| `send` | reference | 706 / 702 | 709 / 713 | 1.004 / 1.016 (0.054) | 705 / 704 | 713 / 712 | 1.011 / 1.011 (0.035) |
+| `send` | 1 worker | 702 / 700 | 708 / 709 | 1.009 / 1.013 (0.090) | 708 / 696 | 709 / 709 | 1.001 / 1.019 (0.024) |
+| `SmallInteger` | reference | 575 / 570 | 576 / 570 | 1.002 / 1.000 (0.395) | 577 / 570 | 576 / 569 | 0.998 / 0.998 (0.044) |
+| `SmallInteger` | 1 worker | 570 / 560 | 569 / 564 | 0.998 / 1.007 (0.040) | 572 / 563 | 573 / 562 | 1.002 / 0.998 (0.032) |
+| `Float` | reference | 658 / 655 | 654 / 651 | 0.994 / 0.994 (0.035) | 646 / 644 | 649 / 651 | 1.005 / 1.011 (0.119) |
+| `Float` | 1 worker | 651 / 649 | 647 / 651 | 0.994 / 1.003 (0.031) | 642 / 644 | 646 / 650 | 1.006 / 1.009 (0.040) |
+| `object` | reference | 349 / 350 | 349 / 348 | 1.000 / 0.994 (0.034) | 355 / 350 | 353 / 354 | 0.994 / 1.011 (0.042) |
+| `object` | 1 worker | 349 / 347 | 348 / 351 | 0.997 / 1.012 (0.026) | 352 / 352 | 351 / 349 | 0.997 / 0.991 (0.028) |
+| `Array` | reference | 550 / 543 | 547 / 556 | 0.995 / 1.024 (0.029) | 566 / 554 | 565 / 553 | 0.998 / 0.998 (0.032) |
+| `Array` | 1 worker | 546 / 546 | 549 / 544 | 1.005 / 0.996 (0.018) | 558 / 555 | 557 / 555 | 0.998 / 1.000 (0.034) |
+| `garbage` | reference | 75 / 76 | 79 / 79 | 1.053 / 1.039 (0.105) | 85 / 85 | 89 / 89 | 1.047 / 1.047 (0.059) |
+| `garbage` | 1 worker | 75 / 75 | 74 / 76 | 0.987 / 1.013 (0.145) | 83 / 83 | 84 / 85 | 1.012 / 1.024 (0.084) |
+| `Plain` (`tx_costs`' loop) | reference | 3 354 / 3 309 | 3 003 / 2 974 | **0.895 / 0.899** (0.024) | 2 949 / 2 905 | 2 974 / 2 990 | 1.008 / **1.029** (0.025) |
+| `Plain` (`tx_costs`' loop) | 1 worker | 3 315 / 3 316 | 2 960 / 2 923 | **0.893 / 0.881** (0.032) | 2 924 / 2 901 | 2 936 / 2 938 | 1.004 / 1.013 (0.045) |
+
+Geometric means of the eight rows: at `on` 0.992 / 0.995 (reference) and 0.985 / 0.990 (1 worker),
+at `off` 1.008 / 1.012 and 1.001 / 1.006. One cell lies above 1 + σ: the `Plain` loop at `off`
+under the reference executor at L1, 1.029 against 1.025, read again in H3 below. `garbage` (75 to
+89 ms, the image's whole milliseconds) reads 4 ms more under the reference executor at both
+settings, within its σ of 0.059 and 0.105.
+
+**The `Plain` loop at `on` over `off`**, the same runs: the base 1.137 / 1.139 (reference) and
+1.134 / 1.143 (1 worker) — D152's known limit, as WS-P12.1 and WS-PL1 read it —; the candidate
+**1.010 / 0.995** and **1.008 / 0.995**, σ 0.021.
+
+**Hold H3, the `Plain` and `send` rows again** (13:22:47 to 13:36:12 after 379 s of quiet wait;
+the same eight configurations, ten rounds, 40 rows kept, 4 marked):
+
+| row | executor | `on`: ρ₀ / ρ₁ (σ) | `off`: ρ₀ / ρ₁ (σ) | the candidate's `on` over `off`, L0 / L1 | the base's |
+|---|---|---:|---:|---:|---:|
+| `Plain` | reference | 0.898 / 0.905 (0.088) | 1.015 / 1.012 (0.064) | 1.006 / 1.002 | 1.137 / 1.120 |
+| `Plain` | 1 worker | 0.890 / 0.886 (0.031) | 1.001 / 1.006 (0.055) | 1.006 / 0.997 | 1.132 / 1.133 |
+| `send` | reference | 1.005 / 1.011 (0.057) | 1.007 / 1.008 (0.031) | – | – |
+| `send` | 1 worker | 1.001 / 1.010 (0.024) | 0.999 / 1.011 (0.125) | – | – |
+
+At the quieter hold the `Plain` loop at `off` reads 1.015 / 1.012 under the reference executor,
+within 1 + σ; H1's 1.029 did not repeat. What the candidate costs where the base had no
+collision, as read in H1 and H3: the `Plain` loop at `off` 1.008 to 1.029 under the reference
+executor and 1.001 to 1.013 on one worker; `send` 0.999 to 1.019 at both settings (H1's 1.016 and
+1.019 at L1 its highest) — the identity hash's load in every lookup (`locate`'s loads and checks,
+then the selector's `H1`), up to about 3 ns (13 ms over 4 million sends) of the 66 ns a send
+costs there.
+
+**The idle rows, A.2's price** (`lever-cache`'s `cache.level0-idle-0`: `level0_costs --only idle
+--pads 0`, the five rows, the flag off against `--level0` under the reference executor; four
+configurations, three rounds). At `on`, the default, in H1 (12:49 to 13:16; 120 timed runs, 37
+repeated, 31 kept marked, readings 2.2 to 24.6 %); at `off` in H3 (13:36 to 14:05, every
+configuration under `MANYTALK_GC_FROZEN_CODE=off`; 120 runs, 42 repeated, 40 kept marked, readings
+2.1 to 26.9 %). `platform_study.py keep`'s ρ₀ / ρ₁ (σ), the candidate's time over the base's:
+
+| row | `on`: flag off | `on`: flag on | `off`: flag off | `off`: flag on |
+|---|---:|---:|---:|---:|
+| C.1's `Plain` loop | 0.894 / 0.893 (0.028) | 0.911 / 0.904 (0.028) | 0.996 / 0.992 (0.040) | 1.005 / 1.004 (0.027) |
+| over a method the summary rejects | 0.894 / 0.901 (0.023) | 0.894 / 0.894 (0.029) | 0.996 / 0.997 (0.015) | 1.000 / 1.002 (0.030) |
+| over a `MAY_SPECULATE` method under the cost hint | 0.892 / 0.904 (0.039) | 0.898 / 0.901 (0.028) | 0.991 / 1.010 (0.022) | 0.997 / 1.003 (0.017) |
+| over a candidate the predictor suppresses | 0.909 / 0.918 (0.022) | 0.905 / 0.914 (0.015) | 0.998 / 1.002 (0.052) | 0.994 / 1.007 (0.025) |
+| over a candidate sent from the loop's own frame | 0.899 / 0.899 (0.019) | 0.905 / 0.899 (0.014) | 0.995 / 1.018 (0.031) | 0.996 / 0.996 (0.016) |
+
+`keep`'s rule (ii) holds on both: no row above 1 + σ. At `on` every row reads about 0.9 of the
+base, the base's collision gone from the loop; at `off`, where the base has none, the flag-on rows
+read 0.994 to 1.007 of the base's. 0.2.1's loss of 1.6 to 4.9 % on the flag-on rows was read on
+the administrator's Windows machine alone (ADR-026's outcome, finding 5): these are the release
+machine's readings, where it does not appear; on x86-64 the candidate's asm keeps the structure
+the trace rests on (`send_at::<Level0>` calls `lookup_cached_at` out of line, as on aarch64), and
+the x86 price is not read (ADR-026's notes of slice WS-SC1). The idle cost itself, on −
+off over off, medians of three (the base's, then the candidate's, at L0 / L1):
+
+| row | `on`: base | `on`: candidate | `off`: base | `off`: candidate |
+|---|---:|---:|---:|---:|
+| C.1's `Plain` loop | +1.33 / +3.25 % | +3.28 / +4.48 % | +1.31 / +2.79 % | +2.23 / +4.08 % |
+| over a method the summary rejects | +1.41 / +3.54 % | +1.42 / +2.75 % | +1.56 / +2.92 % | +1.88 / +3.51 % |
+| over a `MAY_SPECULATE` method | +2.05 / +2.86 % | +2.74 / +2.53 % | +1.99 / +2.59 % | +2.63 / +1.83 % |
+| over a suppressed candidate | +3.29 / +3.43 % | +2.92 / +2.98 % | +3.78 / +3.17 % | +3.33 / +3.68 % |
+| over a candidate from the loop's frame | +3.70 / +4.22 % | +4.38 / +4.28 % | +2.99 / +4.25 % | +3.09 / +2.00 % |
+
+On the `Plain` row the candidate's idle cost reads above the base's at both settings and both
+layouts, by 1.95 and 1.23 points at `on` (L0, L1) and 0.92 and 1.29 at `off` (G.5 (ii)'s row; D82:
+reported, not a condition of a release); on the
+other rows it lies on either side of the base's. In milliseconds at `off` the candidate's flag-on
+loop is the base's within 0.5 % (3 029 / 3 038 against 3 015 / 3 025) and its flag-off loop 0.4 to
+0.8 % faster (2 963 / 2 919 against 2 976 / 2 943).
+
+**Hold H2, the suites** (`lever-cache`'s `G.suite-reference` and `G.suite-15-default` at the
+default `on`; the lock taken at 14:38:14, at least 20 minutes after H3 with the lock left free for
+the TESSERA session's merge checks; the quiet rule met only at 15:17:48, after 2 374 s of readings
+mostly 4.5 to 16 %, system daemons among them; stopped at the hold's 60 minutes by the
+coordinator's ruling, after its first round: 11 runs, 3 of them repeated after a reading at 5 % or
+more, one kept marked). **Hold H2n, the suites' two remaining rounds** (the same command and
+binaries, `--runs 2`, an unattended chain at the coordinator's ruling: the lock 2026-11-27 23:30:20
+to 2026-11-28 00:05:06, D55's rule met at 23:31:23 after 63 s, the floor 2.26 %; 19 runs, 3 of them
+repeated, one kept marked). Wall time, s, the medians of the three rounds (the second try where
+there were two), `keep` over both holds' records:
+
+| suite | base L0 | base L1 | candidate L0 | candidate L1 | ρ₀ / ρ₁ | σ |
+|---|---:|---:|---:|---:|---:|---:|
+| the reference suite (`manytalk test`) | 96.4 | 95.6 | 94.4 | 94.0 | **0.979 / 0.983** | 0.019 |
+| 15 workers (`manytalk test --workers 15`) | 103.6 | 103.0 | 102.0 | 101.8 | **0.984 / 0.988** | 0.014 |
+
+Neither lies above 1 + σ (`keep`'s rule (ii)); both read 1.2 to 2.1 % faster, as the counts' misses
+would have them (H2n's two rounds alone: 0.984 / 0.983 and 0.986 / 0.988, σ 0.011 and 0.006). The
+candidate's suites in the slice's checks (its L0 binary,
+outside the holds): 2 111 tests, 1 981 passed, 130 skipped and none failed under the reference
+executor and on 15 workers; 2 029 passed under `--level0`, 2 064 under `--level0=broad`.
+
+**What these readings say.** The cache's prices hold on the release machine: the `interp` rows
+and `tx_costs`' `Plain` path within 1 + σ of the base at `on` and at `off` (one cell of H1 above,
+1.029 against 1.025, read again within in H3), the `Plain` loop at `on` within 1 + σ of `off`
+(0.995 to 1.010, where 0.6.0 read 1.12 to 1.14), the idle rows within 1 + σ at both settings, the
+suites not above 1 + σ over three rounds. What it costs where 0.6.0 had no collision: the `Plain`
+loop at `off` 1.001 to 1.029 of the base's and `send` 0.999 to 1.019, the identity hash's load, and
+0.92 to 1.95 points more idle cost on the `Plain` row. The
+review's fix of the x86-64 hit path (`SharedHeap::ident_hash_inline`, after b61b203e) leaves the
+release build's code sections as they were (`b93a00b3ccdd5a5d…` both), so these readings stand
+for it. **Open for 0.7.0's Windows window: the x86 price is not read; the asm shows the hit path's
+shape** (ADR-026's notes of slice WS-SC1) — read since, in the section below.
+
+## The method cache on the administrator's Windows machine (D153; WS-SC1 part X)
+
+Slice WS-SC1's part X, the open item of the section above ("the x86 price is not read"), read
+after the administrator's decision D158 (2026-11-27) made the machine available: x86-64, Windows
+11, 64 cores and 128 logical processors in two processor groups. **The candidate is 8857314c**,
+ws-sc1's head of code — main 95ff2b6a with the cache and `SharedHeap::ident_hash_inline` and
+nothing else —, against **the base 95ff2b6a**: the cache alone, over one image and the same test
+sets. The commit that ships, main e6e625be, has the cache's files as 8857314c has them; it also
+carries batch N's other changes (seven crate files and nineteen corpus files, so another image,
+`48043446…`), which would have set different test sets against each other (the coordinator's
+agreement).
+
+**The quiet rule as applied — a caveat on every reading here.** The machine idled at about
+0.93 % of its 128 logical processors (the median of 92 readings, 0.47 to 3.2 %; a 5-s sample put
+`AsusFanControlService` at about 0.36 of a core and `WmiPrvSE` at about 0.2, then `MsMpEng`,
+`Elgato.WaveLink` and `StreamDeck`, none of them ours), so D55's rule of
+60 s of readings all below 1 % was not met in half an hour of waiting. By the coordinator's ruling
+(b), 20:2x, each hold began under `tools/platform_study.py`'s own floor rule, as WS-P4.3 measured
+on this machine: ten readings whose median lies below 1 %; a run read at 1 % or more before or
+after it was marked and repeated once, the second try kept, marked when it read so again.
+ProBalance was off (`OocOn=false`) before each hold, and no `cargo` or `rustc` ran.
+
+**The binaries**, built on the machine by `tools/platform_study.py` from `git archive`s of the two
+commits (rustc 1.99.1; L1 `-C metadata=placement-1`, which moves `step::<Plain>` in both: the base
+3 872 → 992, the candidate 2 496 → 3 712 bytes into its page), every run on the image
+`ef53c88163673bf8e8d8cbd4d33595c426e259fae244a252c08d408e9f354703` (0.6.0's kernel, as on the
+release machine):
+
+| role | layout | commit | `manytalk.exe`'s SHA-256 |
+|---|---|---|---|
+| base | L0 | 95ff2b6a | `508f86f00539a2abc99587ea3d29530e65b5aeb8fa12da0fc9894ad5950c9d63` |
+| base | L1 | 95ff2b6a | `455f97665ac19dba1f5a8416f6643dfe9dcb627ae8528d7fef16b8fdb43f3f89` |
+| candidate | L0 | 8857314c | `b130dcf9186b17526da718a9da07d90b2738c88f61b779ac074617f72fcc2964` |
+| candidate | L1 | 8857314c | `103aba99498ecb7d17cfd7cd1dcf112b3d3e39833fb0df8cdb1961fac05738b5` |
+
+**Hold X1, the `interp` rows at `on` and at `off`, and the idle rows at `on`** (2026-11-27, the
+lock 20:23:57 to 21:18:55, 55 minutes; its floor 0.96 % at the idle part's start). First the slice's
+`timing_win.py` (WS-SC1's Mac driver, its readings the repository's `tools/machine.py` over every
+processor group): platform_costs' eight `interp` doits verbatim through `manytalk run`, the eight
+configurations — the base and the candidate at L0 and L1, each at `--gc-frozen-code off` and `on`
+— alternating run by run within a row, four rounds, a row read at 1 % or more run again once:
+64 rows kept, 35 of them marked. ms, medians of four; ρ₀ / ρ₁ the candidate over the base at L0 and
+L1, σ A.1's:
+
+| row | executor | `on`: base L0 / L1 | candidate L0 / L1 | ρ₀ / ρ₁ (σ) | `off`: base L0 / L1 | candidate L0 / L1 | ρ₀ / ρ₁ (σ) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `loop` | reference | 497 / 486 | 497 / 488 | 1.000 / 1.005 (0.068) | 494 / 482 | 494 / 486 | 1.001 / 1.009 (0.113) |
+| `loop` | 1 worker | 494 / 487 | 491 / 486 | 0.994 / 0.999 (0.040) | 497 / 482 | 488 / 488 | 0.983 / 1.010 (0.063) |
+| `send` | reference | 861 / 852 | 842 / 838 | 0.979 / 0.985 (0.095) | 844 / 836 | 861 / 870 | 1.020 / **1.039** (0.036) |
+| `send` | 1 worker | 831 / 836 | 854 / 824 | 1.028 / 0.986 (0.063) | 832 / 854 | 842 / 824 | 1.011 / 0.964 (0.042) |
+| `SmallInteger` | reference | 581 / 577 | 588 / 586 | 1.011 / 1.016 (0.063) | 582 / 572 | 588 / 576 | 1.010 / 1.008 (0.040) |
+| `SmallInteger` | 1 worker | 574 / 575 | 570 / 574 | 0.993 / 0.998 (0.063) | 576 / 576 | 582 / 585 | 1.009 / 1.016 (0.161) |
+| `Float` | reference | 1 059 / 1 046 | 1 038 / 1 038 | 0.980 / 0.993 (0.046) | 1 064 / 1 065 | 1 048 / 1 042 | 0.984 / 0.979 (0.036) |
+| `Float` | 1 worker | 1 059 / 1 041 | 1 036 / 1 036 | 0.978 / 0.995 (0.039) | 1 059 / 1 062 | 1 044 / 1 041 | 0.986 / 0.981 (0.036) |
+| `object` | reference | 446 / 438 | 438 / 453 | 0.983 / 1.033 (0.055) | 448 / 448 | 448 / 446 | 1.001 / 0.994 (0.038) |
+| `object` | 1 worker | 436 / 444 | 430 / 440 | 0.985 / 0.991 (0.039) | 442 / 442 | 434 / 453 | 0.982 / 1.026 (0.045) |
+| `Array` | reference | 672 / 688 | 691 / 680 | 1.028 / 0.988 (0.045) | 688 / 696 | 694 / 700 | 1.010 / 1.005 (0.043) |
+| `Array` | 1 worker | 670 / 679 | 674 / 680 | 1.006 / 1.001 (0.038) | 672 / 686 | 690 / 678 | 1.027 / 0.990 (0.041) |
+| `garbage` | reference | 82 / 80 | 84 / 80 | 1.018 / 0.994 (0.084) | 110 / 114 | 114 / 112 | 1.046 / 0.987 (0.055) |
+| `garbage` | 1 worker | 74 / 74 | 74 / 74 | 1.000 / 1.000 (0.095) | 98 / 107 | 116 / 95 | 1.185 / 0.888 (0.242) |
+| `Plain` (`tx_costs`' loop) | reference | 3 704 / 3 726 | 3 278 / 3 272 | **0.885 / 0.878** (0.052) | 3 200 / 3 222 | 3 270 / 3 312 | 1.022 / 1.028 (0.037) |
+| `Plain` (`tx_costs`' loop) | 1 worker | 3 720 / 3 728 | 3 212 / 3 264 | **0.863 / 0.876** (0.033) | 3 228 / 3 234 | 3 198 / 3 253 | 0.991 / 1.006 (0.051) |
+
+Geometric means of the eight rows: at `on` 0.985 / 0.985 (reference) and 0.980 / 0.980 (one
+worker), at `off` 1.012 / 1.006 and 1.020 / 0.984. One cell lies above 1 + σ, `send` at `off`
+under the reference executor at L1 (1.039 against 1.036); `send` has no collision at either
+setting, so its eight cells are four readings of one row twice over, 0.964 to 1.039. Hold X2 read
+`send` and `Plain` again (below). **The base's collision is on this machine too**: its `Plain` loop
+at `on` over `off` reads 1.157 / 1.157 (reference) and 1.152 / 1.153 (one worker), the candidate's
+**1.002 / 0.988** and **1.004 / 1.004** (σ 0.016 and 0.051).
+
+Then `lever-cache`'s `cache.level0-idle-0` (`level0_costs --only idle --pads 0`, the five rows, the
+flag off against `--level0`, four configurations, three rounds; 120 timed runs, 99 repeated, 87
+kept marked, readings 0.5 to 2.9 %), at the default `on`. `keep`'s ρ₀ / ρ₁ (σ), rule (ii) true:
+
+| row | flag off | flag on |
+|---|---:|---:|
+| C.1's `Plain` loop | 0.865 / 0.867 (0.033) | 0.868 / 0.857 (0.011) |
+| over a method the summary rejects | 0.887 / 0.873 (0.016) | 0.864 / 0.867 (0.021) |
+| over a `MAY_SPECULATE` method | 0.873 / 0.880 (0.033) | 0.872 / 0.869 (0.046) |
+| over a suppressed candidate | 0.897 / 0.902 (0.018) | 0.896 / 0.868 (0.034) |
+| over a candidate from the loop's frame | 0.885 / 0.897 (0.036) | 0.896 / 0.873 (0.029) |
+
+The idle cost, on − off over off, medians of three (base L0 / L1; candidate L0 / L1): the `Plain`
+row +0.03 / +0.76 % and +0.37 / −0.42 %; rejected +2.91 / +1.08 % and +0.20 / +0.35 %;
+`MAY_SPECULATE` −0.25 / +1.74 % and −0.29 / +0.44 %; suppressed +1.55 / +2.76 % and +1.40 / −1.16 %;
+the loop's frame +2.35 / +3.32 % and +3.54 / +0.63 %.
+
+**Hold X2, `send` and `Plain` again, and the idle rows at `off`** (the lock 21:44:40 to 22:32:38, 48
+minutes, after the gap of 25 minutes; its floor below 1 %). First `timing_win.py` over the `send`
+and `Plain` rows alone, the same eight configurations, six rounds (24 rows kept, 14 marked):
+
+| row | executor | `on`: ρ₀ / ρ₁ (σ) | `off`: ρ₀ / ρ₁ (σ) | the candidate's `on` over `off`, L0 / L1 | the base's |
+|---|---|---:|---:|---:|---:|
+| `send` | reference | 1.004 / 0.982 (0.067) | 1.009 / 0.988 (0.070) | – | – |
+| `send` | 1 worker | 1.004 / 1.005 (0.046) | 0.995 / 1.009 (0.165) | – | – |
+| `Plain` | reference | 0.875 / 0.887 (0.022) | 0.994 / 1.009 (0.046) | 1.008 / 1.010 | 1.145 / 1.150 |
+| `Plain` | 1 worker | 0.875 / 0.880 (0.116) | 1.014 / 1.002 (0.027) | 0.987 / 1.007 | 1.144 / 1.147 |
+
+X1's one cell above 1 + σ, `send` at `off` under the reference executor at L1, reads 0.988 here;
+over both holds together (88 rows kept, 49 marked) `send` lies at 0.983 to 1.008 and the `Plain`
+loop at `off` at 1.002 to 1.018, every cell within 1 + σ.
+
+Then `cache.level0-idle-0` at `off` (every configuration under `MANYTALK_GC_FROZEN_CODE=off`;
+three rounds; 120 timed runs, 90 repeated, 80 kept marked, readings 0.4 to 2.4 %). `keep`'s ρ₀ / ρ₁
+(σ), rule (ii) **false**, three rows above 1 + σ:
+
+| row | flag off | flag on |
+|---|---:|---:|
+| C.1's `Plain` loop | 1.004 / 1.012 (0.038) | 1.023 / 1.002 (0.035) |
+| over a method the summary rejects | 1.018 / 1.000 (0.039) | 1.003 / 1.002 (0.020) |
+| over a `MAY_SPECULATE` method | 1.013 / 1.012 (0.029) | **1.014** / 0.997 (0.014) |
+| over a suppressed candidate | 1.029 / **1.040** (0.036) | 1.013 / 1.006 (0.126) |
+| over a candidate from the loop's frame | 1.014 / **1.029** (0.020) | 1.020 / 0.998 (0.042) |
+
+The idle cost, on − off over off (base L0 / L1; candidate L0 / L1): the `Plain` row −0.06 / −0.82 %
+and +1.77 / −1.74 %; rejected +1.82 / +0.81 % and +0.38 / +1.04 %; `MAY_SPECULATE` +1.15 / +1.51 %
+and +1.23 / −0.03 %; suppressed +2.33 / +2.97 % and +0.79 / −0.40 %; the loop's frame +2.47 /
++2.00 % and +3.08 / −1.13 %: the candidate's idle cost is not above the base's; what lies above
+1 + σ is the loop itself, flag off as much as flag on, 0.997 to 1.040 of the base.
+
+**Hold X3, the suites** (the lock 22:35 to 23:24:40, 49 minutes, after WS-W2's ten minutes;
+`lever-cache`'s `G.suite-reference` and `G.suite-63-default` at the default `on`, **two rounds** —
+three would have passed 60 minutes with most runs repeated —; 23 runs, 7 repeated, 3 kept
+marked). Wall time, s, the medians of two (the second try where there were two):
+
+| suite | base L0 | base L1 | candidate L0 | candidate L1 | ρ₀ / ρ₁ | σ |
+|---|---:|---:|---:|---:|---:|---:|
+| the reference suite | 116.7 | 120.5 | 115.6 | 112.3 | **0.990 / 0.932** | 0.056 |
+| 63 workers (the default) | 122.5 | 123.6 | 117.8 | 117.6 | **0.962 / 0.952** | 0.009 |
+
+Neither lies above 1 + σ (`keep`'s rule (ii)); the peak commit of the suites' processes reads 0.971
+/ 0.974 and 1.018 / 1.024 of the base's (σ 0.058 and 0.046).
+
+**What these readings say**, under the floor rule's caveat above. The cache's prices hold on
+x86-64 at `on`, the default: the `interp` rows within 1 + σ (one X1 cell above, read within in
+X2), `tx_costs`' `Plain` path at 0.863 to 0.887 of the base — whose collision is on this machine
+too, its loop at `on` 1.144 to 1.157 of its `off` —, the candidate's loop at `on` within 1 + σ of
+`off` (0.987 to 1.010), every idle row at 0.857 to 0.902 of the base, the suites at 0.932 to 0.990.
+At `off`, where the base has no collision, the `interp` rows and the `Plain` path lie within
+1 + σ over X1 and X2 (`send` 0.983 to 1.008, `Plain` 1.002 to 1.018), but **the idle rows at
+`off` do not**: three of ten cells lie above 1 + σ, at 1.014 to 1.040, the loop itself costing
+with the flag off as much as with it on; the idle cost (on − off) is not above the base's on any
+row. 0.2.1's loss on this machine (flag-on rows 1.6 to 4.9 %, flag-off rows within) is not what
+is read here: the flag-on rows read 0.997 to 1.023 at `off`. ADR-026's notes of slice WS-SC1 trace
+the cost and give the administrator's options (D153). **The administrator chose to ship as built
+(D159): the idle rows' cost at `off` on x86-64 is a known limit of 0.7.0**, and a cheaper key path
+is the tuning round's, after the JIT.
+
+## ManyTalk 0.7: the §34.4 baseline (release candidate 88b60ca9)
+
+ADR-035's release, slice WS-P13 (MCP's own release, 0.7.0; the administrator's decision D156,
+2026-11-27: "Quiet night (Recommended)"): the baseline re-taken on 0.7.0's release candidate — every
+§34.4 category of ADR-021 E.1 as WS-P12.1 measured 0.6.0's candidate and WS-P11 0.5.0's, the three
+D38 checks among them (D46: the administrator's target row at least 5× cold) — over two code layouts
+(ADR-021 E.2 and E.3 as ADR-026 C.1 and C.2 amend them): **L0**, the candidate as Cargo builds it,
+the bytes that ship, and **L1**, the same commit with `-C metadata=placement-1`, the release
+machine's seed. Every number is written `L0 (L1)`. The criteria bind L0; the checks table's
+`reshuffle` column, L1's number, is reported and never checked (the administrator's decision D62,
+question 3), as the `warm` column is (D40, question 4). 0.6.0's numbers stand beside every category,
+`L0 (L1)` as well (`v0.6.0` (d3c22e8e): WS-P12.1's section "ManyTalk 0.6: the §34.4 baseline
+(release candidate d3c22e8e)" above, whose code the tag carries unchanged, D151), read from its
+holds' records by the same code. **0.6.0's were measured under the release machine's working load**
+(D150), so 0.5.0's (WS-P11's, d8f129a0, quiet holds) stand beside them where 0.6.0's moved: in the
+glance, the stack band and the rows 0.6.0's section marked "measured under load". **They are another
+layout of other code**: the version's bump re-lays out this machine's one-unit build (ADR-027's
+finding P5.5-1), and 0.7.0's method cache chooses its sets by the selector's identity hash, two ways
+a set (D153; ADR-026 B.5 as amended, WS-SC1), where 0.6.0's was direct-mapped by the selector's
+address; every row beyond its recorded spread is named ("Rows beyond 0.6.0's range"), with its cause
+where a slice's reading gives one, never explained away (D75: no per-row digging). Every command ran
+at the candidate's defaults, the frozen code region formed in every row (D136). This is the section
+`tools/baseline_check.py` reads from now on. The flag's rows the release states are in the section
+after this one, "ManyTalk 0.7: restricted's and broad's idle rows on the release candidate
+(88b60ca9)", whose heading does not name the baseline.
+
+**Measured on a quiet night, D55's quiet rule kept for every hold** (the administrator's decision
+D156; the release machine otherwise idle, the administrator told the evening before; the holds began
+at 17:58, once they had said that it was idle): no hold took the measuring lock before 60 s of
+readings in a row read below 5 % total CPU (user + sys of the second sample of `top -l 2 -n 0 -s
+2`), every floor's median read below 5 %, and every command but one started from a quiet reading of
+its own (the exception, `gc-soak@L0`'s second try, in "The holds" below: its bench's own settling
+then read 2.0 %); a run or section read at 5 % or more before or after it was marked and repeated
+once. The load, as the holds read it: the holds' floors (the median of ten readings after the lock
+was taken) 2.85 to 3.47 %; the driver's 150 readings before and after its commands median 2.15 %
+(1.1 to 23.4 %), 11 of them at 5 % or more; the benches' 822 timed runs, each bracketed by two
+readings, 83 repeated after a reading at 5 % or more and 73 kept marked, their readings 1.1 to
+40.4 %. Each hold's in "The load in each hold" below. Every process not the slice's — the
+administrator's session's and macOS's own — was left alone.
+
+**Commit:** `88b60ca9` (main: the cut of 0.7.0 with WS-K50's and WS-K51's fixes)
+
+**Machine:** `hw.model` `Mac16,6`, `hw.perflevel0.physicalcpu` `12`, `hw.perflevel1.physicalcpu`
+`4` — the release machine as the benches read it from `sysctl`, the Apple M4 Max of the sections
+above (12 performance and 4 efficiency cores, 128 GB; macOS 27.2.1, build 26B131), whose three
+checks bind (ADR-021 E.6; D39; ADR-022 J row 10; ADR-028 L.3).
+
+**The tree.** 88b60ca9 is main with the slices merged since 0.6.0's candidate: the method cache at
+1 024 sets × 2 ways by the selector's identity hash (WS-SC1, D153, its x86-64 price D159), which
+ends the `Plain` loop's cost with the frozen code region (D152; ADR-033's notes of WS-PL1); MCP's
+own release (ADR-035: a read-only process taking writing over, WS-MV10; Edit package… and a
+`package.st` taken in from disk, WS-K45 and WS-K45b; the supervisor's bound, WS-K47; Windows' change
+journal and the files' stamps, WS-W2 and WS-W2b; the package manager's records, WS-K46); the
+third-party notice in both archives (WS-K48, D154); the small slices WS-K49 to WS-K51; and the
+version 0.7.0 with the release's documents (WS-MCH). Every binary is a release build of a `git
+archive` of it in a tree of its own, its image built by its own binary from its own corpus.
+
+**The builds** (2026-11-28, 16:29 to 16:31, without the measuring lock — the round's rule, builds
+need none —, each started only while no measuring lock, hold file or quiet-wanted file existed), as
+WS-P12.1's: every binary a release build of a `git archive` of its commit in a tree of its own, the
+trees' names of one length and their paths of 0.6.0's trees' length (so that every command line has
+0.6.0's length), each image built by its own binary from its own corpus. C.1's seed and B.2's check
+came first: `tools/platform_study.py seed --build base=88b60ca9 --max 1` built the candidate's
+`manytalk` at L0 and at `-C metadata=placement-1`, and the seed moves `step::<Plain>`, the dispatch
+loop, from page offset 10 100 to 1 824 — by 8 276 bytes, where 0.6.0's seed moved it from 6 580 to
+1 232 — and `send_at::<Plain>` from 3 520 to 3 392. The rule, fixed before any reading, asks for
+another offset within the page, which this is: so L1 is the reseeded build, as 0.6.0's was, and
+`fn-32` is not needed (ADR-021 E.2's amendment; ADR-026 B.2). The benches, the image and the
+fault-injection build were then built in each tree at its flags, L0's measuring build
+(`barrier-stats`) beside them, and e4b4bfb as C.1's base. Every tree builds the image
+`9f6f4fac…7a61a8` (17 925 392 bytes; 0.6.0's `ef53c881…`, 17 509 672), and e4b4bfb's tree builds its
+own, byte for byte WS-P12.1's and WS-P11's (`5de3b103…`, image `a36c7319…`): the toolchain is
+0.6.0's, `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Each build beside 0.6.0's candidate's (WS-P12.1's
+builds; the code sections are `__TEXT`'s `__text`, `__stubs` and `__stub_helper`, the hot functions'
+addresses from `nm`):
+
+| build | flags | `manytalk` SHA-256, bytes | code sections' SHA-256; `__text`, bytes | `step::<Plain>` (offset in a 16 KiB page) | `send_at::<Plain>` (offset) | `v0.6.0` (d3c22e8e): SHA-256, bytes; code; `step`, `send_at` offsets |
+|---|---|---|---|---|---|---|
+| L0 | none | `e3d3dc05…`, 6 614 928 | `0b15fe30…`; 4 267 708 | `0x10014e774` (10 100) | `0x10012cdc0` (3 520) | `3d9e226b…`, 6 579 664; `bf7b83a2…`; 6 580, 16 320 |
+| L1 | `-C metadata=placement-1` | `a990f8b1…`, 6 614 512 | `6dea6a84…`; 4 267 516 | `0x100148720` (1 824) | `0x10012cd40` (3 392) | `9ed19d06…`, 6 577 024; `e49105c1…`; 1 232, 16 320 |
+| L0's fault-injection build | none; `--features fault-injection` | `db6d7e71…`, 6 617 088 | `c0e48644…`; 4 271 676 | `0x10013dcb4` (7 348) | `0x10012d1c0` (4 544) | `cbf461e1…`, 6 598 224; `e5bbf0ae…`; 3 728, 896 |
+| L1's fault-injection build | `-C metadata=placement-1`; `--features fault-injection` | `1f519b35…`, 6 616 928 | `fdf78389…`; 4 271 420 | `0x100148afc` (2 812) | `0x10012d100` (4 352) | `f6dd30a9…`, 6 596 912; `89fcf830…`; 7 504, 896 |
+| L0's measuring build | none; `--features barrier-stats` | `8eab7225…`, 6 617 856 | `3a235a35…`; 4 275 836 | `0x100149568` (5 480) | `0x10012d280` (4 736) | `7f6c6048…`, 6 599 248; `8bc96be0…`; 2 088, 1 344 |
+| e4b4bfb (C.1's base) | none | `5de3b103…`, 4 279 888 | `5215d60e…`; 2 543 356 | — | — | the same file |
+
+The full SHA-256 of each binary and image (`shasum -a 256`):
+
+| file | SHA-256 |
+|---|---|
+| L0's `manytalk` | `e3d3dc05630a3b478a84d835e1d391804f6da2c1e3f5069225576ef124402e78` |
+| L1's `manytalk` | `a990f8b1d7ab672f91a18a28b1f07b9d7e0a0e9684dc0e87d9936e9fa677ca6b` |
+| L0's fault-injection `manytalk` | `db6d7e71fbe80626ab70976b6b47a605f7eed4afc9c8ea6e168e910a655630ed` |
+| L1's fault-injection `manytalk` | `1f519b358ed03a0e25b06277ded026724c5345f3f09010f8194809b9f36fc68e` |
+| L0's measuring `manytalk` (`barrier-stats`) | `8eab7225b704def194087a1a8b85d24763b06d76bb8eef4c09251ad4cf01f14d` |
+| the image, every tree (`study-kernel.mtimage`) | `9f6f4faca1d069921c6385ab8ea683b8c07e8df48cac843ce39cca21ca7a61a8` |
+| e4b4bfb's `manytalk` | `5de3b1030d1e33a8d6c6c14cc5745d7b02d69416f4cd73b60e27827ed2add89e` |
+| e4b4bfb's image | `a36c731919b8895bac1bfae0e6b3d742e6415063bc8551b0467dc782e9acb35b` |
+| `-C metadata=placement-2`'s `manytalk` (G1) | `f72b00887da404cda812b711109aa3c4abeeba5dd557c7b5a047dbb8fa6178a9` |
+| `-C metadata=placement-3`'s `manytalk` (G1) | `74403ac96def8a4983a1ae94909599a45846e33ec0f0bb83f2d5f563ad4be2b9` |
+| `-C metadata=placement-4`'s `manytalk` (G1) | `7f8d3ec855fe938c9286d69c1717eb420e84c2730d7442243506aad3b756d605` |
+
+**The code is 0.7.0's, not 0.6.0's.** WS-SC1's method cache changed the interpreter's lookup (two
+ways a set, the identity hash's key, the miss path out of line in `lookup_fill`), ADR-035's slices
+the MCP host and its runtime services, and the version 0.7.0 is new, so the code differs from
+0.6.0's: L0's code sections `0b15fe30…` against 0.6.0's `bf7b83a2…`, `step::<Plain>` at page offset
+10 100 against 6 580, `__text` 4 267 708 bytes against 4 251 068. **0.6.0's numbers beside every row
+below are therefore other code at other layouts, in another session and under load**, the comparison
+the brief asks for, not a same-code one.
+
+**Method** (E.2 as WS-P12.1 and WS-P11 ran it, their tools reused: ADR-026 C.1 to C.3's two layouts;
+the round's rules). WS-P11's commands with their arguments, each with its `--runs` (5; the scaling
+section's medians of 3; `gc_costs --only soak` one pass), no warm rule (ADR-025 H.2's `--warm-ms`),
+so that 0.6.0's and 0.5.0's numbers compare; the collector's own options at their defaults (the
+count-up's copy threads, the heap rule, `--gc-compact auto`, `--gc-frozen-code on`; no
+`--gc-threads`, no `--heap-limit`, no `--gc-compact`, no `--gc-frozen-code`), so that every load
+formed the region:
+
+- **L0 and L1 alternating run by run** where a bench runs several builds itself: `tx_costs`' `plain`
+  (with e4b4bfb as its base, the builds' order swapped at 1 280 bytes),
+  `rollback,detection,failures` (round by round) and `g5`; `sched_costs`' `strings --offsets 8` and
+  `subdivisions`; the checks' doits through `manytalk run` (WS-P5.5's runner as WS-P11 ran it: one
+  warm-up of every doit at each layout, then five rounds, L0 and L1 alternating run by run and their
+  order reversed every other round, every run bracketed by CPU readings and a marked run repeated
+  once).
+- **Every other command one invocation at each layout**, each tree's own bench over its own
+  `manytalk` and image, the two invocations back to back, their order reversed from one command to
+  the next (WS-P4.5's departure 1), each pair in the order WS-P11's ran: on those rows the reshuffle
+  is a back-to-back pair's.
+- **The stack band's rows** (ADR-026 C.3), as WS-P11 read them: `platform_costs --runs 3 --only
+  interp --mark-at 5.00 --warm-ms 300` under the reference executor and on one worker, one
+  invocation at each layout, back to back, the order reversed between the two.
+- **WS-P11's six holds as they were, H1 to H5 and G1** (WS-P12.1's plan, the commands' arguments
+  unchanged — no bench changed since 0.6.0's candidate —, sent to the integrator before the first
+  hold): WS-P11's commands in its order and grouping, every command the driver may repeat projected
+  at 1.75 times its estimate (WS-P9.3's measured seconds), so that each hold projects at most 48
+  minutes; the flag's idle rows ("ManyTalk 0.7: restricted's and broad's idle rows" below) in G1,
+  last; then `tools/baseline_check.py --with-benches` under the lock, after this section had been
+  put into the tree (WS-P12.1's order slip not repeated).
+
+**The holds** (the release machine's quiet rule, D55 and D156; the hold-file protocol and the
+round's rules; ADR-026 C.3). The slice's scratch `hold.py` (WS-P12.1's, WS-P11's, WS-P9.3's and
+WS-P5.5's before it) waited outside the lock until it was free, no `rustc` or `cargo` ran and no
+hold file and no other job's quiet-wanted file existed, and until 60 s of readings read below 5 %
+(total CPU, user + sys of the second sample of `top -l 2 -n 0 -s 2`; one reading every 90 s while
+the Mac read 5 % or more); it then took the measuring lock (`O_EXCL`, its pid inside) and the hold
+file, read its floor (ten readings, their median below 5 %, else the lock released and the wait
+begun again), and ran each command from a quiet reading of its own, waited for up to 60 s, as a
+process group under its time limit; a bench command one of whose sections the bench marked ran again
+once, and so did the soak's wall time, a single run, when the reading before or after it read 5 % or
+more (ADR-025 D.4 as its notes record it). The chain started at 17:57 — 21:00 had been planned, and
+the administrator said that the release machine was idle from then until the morning (the
+coordinator's word) — and kept the round's quiet-wanted file from its start to the gate's run, with
+no gap between two holds (the brief: the other agents stood still overnight). Idle sleep was held
+off by `caffeinate -i -w` on the wrapper's pid. The records stay in the slice's scratch directory
+(ADR-025 E).
+
+**The conditions** (E.6): macOS 27.2.1 (build 26B131, Darwin 27.2.0), 0.6.0's; `rustc 1.99.1
+(58cf8f9c3 2026-10-13)` and `cargo 1.99.1 (5f94df478 2026-08-27)`, 0.6.0's; the release profile
+`Cargo.toml` writes (`opt-level = 3, lto = false, codegen-units = 1, debug = false`), which the
+benches' `bench` profile inherits. Measured on 2026-11-28, from 17:58 to 21:18 (the gate's run after
+them), the release machine otherwise idle (D156). Each hold's start, its floor and its commands;
+**bold** marks 5 % or more:
+
+| hold | the start | the lock | the floor, % (median and range of ten readings) | commands (each section's or run's CPU before / after, %) | marked, so repeated |
+|---|---|---|---|---|---|
+| H1 | 17:58:38, after 1.1 min of readings | 17:58:38–18:35:22 (36.7 min) | 3.47 (2.08–5.59) | the checks' doits 17:59, 8.3 min: 120 runs, 15 repeated, 12 kept marked, 1.1 to 29.2 %; `plain-0` 2.0 / 2.6; `plain-1280` 2.0 / 1.8; `plain-2560` 1.8 / 1.9; `tx-rdf` **10.2** / 3.6, 3.1 / 2.4, 1.9 / 1.7; again `tx-rdf` 1.7 / 2.0, 1.7 / 2.5, 4.8 / 1.5; `tx-failures-L1fi` 1.6 / 2.4, 2.5 / 1.8; `g5` 2.0 / **7.7**; again `g5` 1.4 / 1.9; `retry@L0` 2.7 / **7.4**; again `retry@L0` **7.8** / 2.5; `retry@L1` 2.2 / 3.3; `tm_costs@L1` 3.4 / 2.5, 2.5 / **10.3**, **10.8** / 2.6, 2.1 / 2.0, 3.1 / 1.8; again `tm_costs@L1` 1.3 / 2.1, 2.1 / 2.4, 2.0 / 2.1, 2.8 / 1.7, 2.0 / 2.2; `tm_costs@L0` 2.0 / 2.6, 2.1 / 2.2, 2.1 / 4.0, 3.3 / 1.9, 2.1 / 3.2; `commit_clock@L0` 1.5 / 2.2, 1.5 / 3.8, 1.5 / 3.7; `commit_clock@L1` 1.9 / **23.0**, **17.9** / 1.8, 2.8 / 3.0; again `commit_clock@L1` 2.9 / 1.3, 2.2 / 2.3, 2.2 / **5.0**; `strings` 2.5 / 1.8; `subdivisions` 2.6 / 3.1 | `tx-rdf`, `g5`, `retry@L0`, `tm_costs@L1`, `commit_clock@L1` |
+| H2 | 18:39:47, after 4.4 min of readings | 18:39:47–19:03:38 (23.9 min) | 2.99 (2.11–3.74) | `scaling@L1` 1.9 / 1.9; `scaling@L0` 2.8 / 3.0 | — |
+| H3 | 19:10:51, after 6.8 min of readings | 19:10:51–19:30:04 (19.2 min) | 2.85 (2.30–5.23) | `conflict@L0` 1.8 / 3.8; `conflict@L1` 2.1 / 1.8; `recovery@L1` 2.3 / 1.4; `recovery@L0` 1.9 / 2.9; `acceptor-witness-heap@L0` 3.0 / 2.3, 1.6 / 1.4, 1.7 / 2.5; `acceptor-witness-heap@L1` 1.4 / 1.8, 1.6 / 1.1, 2.7 / 2.6; `layers-members@L1` 3.4 / 1.9, 1.6 / **7.0**; again `layers-members@L1` 1.4 / **8.8**, **9.6** / **8.7**; `layers-members@L0` 1.4 / 1.3, 2.7 / 3.2; `interp-reference@L1` 1.7 / 1.7; `interp-reference@L0` 3.3 / 1.8; `interp-1@L0` 1.5 / 3.3; `interp-1@L1` 1.7 / 3.6 | `layers-members@L1` |
+| H4 | 19:34:17, after 4.2 min of readings | 19:34:17–20:03:32 (29.2 min) | 3.25 (1.90–5.04) | `reads@L0` 2.0 / 3.7; `reads@L1` 2.1 / 2.3; `parks@L1` 2.3 / 1.9; `parks@L0` 1.8 / 1.7; `futures-loops@L0` 1.7 / 2.1; `futures-loops@L1` 2.2 / 3.3; `contexts@L1` 1.9 / 1.6; `contexts@L0` 2.5 / 1.6; `publication@L0` 2.5 / **16.0**; again `publication@L0` 1.7 / 1.8; `publication@L1` 4.6 / **23.6**; again `publication@L1` 1.8 / 2.3; `classSide@L1` 2.7 / 1.7; `classSide@L0` 3.2 / 1.4; `horizon@L0` 2.2 / 3.0; `horizon@L1` 2.3 / **5.8**; again `horizon@L1` 2.1 / 2.1 | `publication@L0`, `publication@L1`, `horizon@L1` |
+| H5 | 20:04:37, after 1.1 min of readings | 20:04:37–20:44:16 (39.6 min) | 2.96 (2.02–3.43) | `gc-heap@L1` 1.7 / **5.8**; again `gc-heap@L1` 1.8 / 3.8; `gc-heap@L0` 2.2 / 2.9; `gc-roots@L0` 1.6 / 2.2; `gc-roots@L1` 1.5 / 2.7; `gc-rate@L1` 1.6 / 3.6; `gc-rate@L0` 3.5 / 4.6; `gc-serial@L0` 1.8 / 1.9; `gc-serial@L1` 2.0 / 2.3; `gc-burst@L1` 1.4 / 2.4; `gc-burst@L0` 4.1 / **15.0**; again `gc-burst@L0` 1.9 / 1.5; `gc-soak@L0` 2.0 / **23.5**; again `gc-soak@L0` 2.6 / 2.4; `gc-soak@L1` 1.6 / 1.7; `soakwall@L1` 2.5 / 1.6; `soakwall@L0` 2.8 / 3.4; `futures-demo@L0` 1.5 / 3.8; `futures-demo@L1` 2.9 / 1.4; E.4 (a)'s counts 20:39, 4.6 min, without quiet waits | `gc-heap@L1`, `gc-burst@L0`, `gc-soak@L0` |
+| G1 | 20:50:06, after 5.8 min of readings | 20:50:06–21:18:00 (27.9 min) | 2.94 (2.45–3.93) | `idle-placements` **5.9** / 3.1; `idle-broad-plain-0` **6.7** / 4.4; `idle-broad-plain-1280` 2.1 / 4.2; `idle-broad-plain-2560` 1.4 / **13.6** | — (`idle-placements`, `idle-broad-plain-0`, `idle-broad-plain-2560` marked by its closing reading, run once by the plan: its bench repeated its own marked runs) |
+
+**The load in each hold** (D156: the quiet rule kept): the minutes of readings before the quiet
+start and the readings at 5 % or more among them, the floor, the driver's readings before and after
+its commands, the benches' readings before and after each section, the benches' own brackets of
+their timed runs (two readings each, a run read at 5 % or more repeated once by the bench), and the
+processes busiest while the Mac read 5 % or more before the start (by `ps`, read, never touched):
+
+| hold | the quiet start: minutes of readings; readings at 5 % or more (range) | the floor, %: median (range) | the driver's readings around its commands, %: median (range); at 5 % or more | the benches' sections: sections, their readings before and after, %: median (range); at 5 % or more | the benches' timed runs: runs, repeated, kept marked; readings, % | the busiest processes while not quiet (readings that named them) |
+|---|---|---|---|---|---|---|
+| H1 | 1.1; none | 3.47 (2.08–5.59) | 2.19 (1.4–11.6); 1 of 40 | 42: 2.20 (1.3–23.0); 9 of 84 | 120, 15, 12; 1.1 to 29.2 | — |
+| H2 | 4.4; 2 (5.7–6.1) | 2.99 (2.11–3.74) | 1.83 (1.5–2.9); 0 of 4 | 2: 2.35 (1.9–3.0); 0 of 4 | 306, 28, 25; 1.1 to 40.4 | Little Snitch Agent (2), claude (1), powermetrics (1), Dock (1) |
+| H3 | 6.8; 3 (5.6–12.1) | 2.85 (2.30–5.23) | 2.00 (1.3–8.3); 1 of 26 | 20: 1.90 (1.1–9.6); 4 of 40 | 156, 9, 9; 1.2 to 25.8 | Little Snitch Agent (2), WindowServer (2), claude (1), Terminal (1) |
+| H4 | 4.2; 2 (6.6–12.9) | 3.25 (1.90–5.04) | 2.00 (1.3–20.2); 3 of 34 | 17: 2.15 (1.4–23.6); 3 of 34 | — | searchpartyd (1), powermetrics (1), claude (1), bluetoothd (1) |
+| H5 | 1.1; none | 2.96 (2.02–3.43) | 2.55 (1.1–23.4); 5 of 38 | 17: 2.20 (1.4–23.5); 3 of 34 | — | — |
+| G1 | 5.8; 2 (8.0–19.7) | 2.94 (2.45–3.93) | 2.75 (1.6–18.8); 1 of 8 | 4: 4.30 (1.4–13.6); 3 of 8 | 240, 31, 27; 1.1 to 25.7 | searchpartyd (1), Little Snitch Agent (1), searchpartyuseragent (1), SystemUIServer (1) |
+
+6 holds, 176.6 minutes of the lock, the longest 39.6. Every command of every hold exited 0. Repeated
+after a marked first try: H1: `tx-rdf`, `g5`, `retry@L0`, `tm_costs@L1`, `commit_clock@L1`; H3:
+`layers-members@L1`; H4: `publication@L0`, `publication@L1`, `horizon@L1`; H5: `gc-heap@L1`,
+`gc-burst@L0`, `gc-soak@L0`. No command was deferred. Kept marked after their two tries: `retry@L0`,
+`commit_clock@L1` (H1); `layers-members@L1` (H3); their rows read beside their siblings. The chain
+was started at 16:49 to wait for 21:00, the hour the administrator had been told; at 17:57 the
+coordinator passed on the administrator's word that the release machine was idle from then until the
+morning and that the holds might start early, so the waiting chain was stopped by its pid before it
+had taken anything and started again at once, H1 taking the lock at 17:58:38 after 62 s of quiet
+readings. No hold's floor refused and no hold was void. One settle guard found no reading below 5 %
+within its 60 s: before `gc-soak@L0`'s second try (H5, 20:17:50 to 20:18:52, 10.8 %, macOS's
+spotlightknowledged.updater at 28 % of a core, powermetrics and iStat Menus among the busiest); the
+driver went on as its rule has it, and the bench's own settling read 2.0 % and its section's bracket
+2.6 / 2.4 %, so the kept try is unmarked. The builds and the smoke (16:29 to 16:49) ran before the
+first hold, without the lock; nothing of them is timed.
+
+### The flag-off rows at a glance
+
+One line per category of E.1 (§34.4's nine), every number `L0 (L1)`; the parts below have the
+tables, their conditions and the comparisons. 0.6.0's column is the same cells computed by the same
+code from WS-P12.1's records ("ManyTalk 0.6: the §34.4 baseline (release candidate d3c22e8e)" above:
+other code at other layouts, another session, under load by D150), 0.5.0's from WS-P11's ("ManyTalk
+0.5: the §34.4 baseline (release candidate d8f129a0)", quiet holds).
+
+| §34.4 category | program | 88b60ca9, L0 (L1) | `v0.6.0` (d3c22e8e), L0 (L1), under load | 0.5.0's candidate (d8f129a0), L0 (L1) |
+|---|---|---|---|---|
+| explicit scheduling overhead | ADR-011's futures demo; G.5's program outside a transaction; round trips (`sched_costs`, `family_costs`) | a future 3.22 (3.03) µs on one worker; 10 µs futures 1.98× (2.00×) on 15 workers; G.5's 10 µs bodies **10.19×** (10.05×) on 15, 0.42 (0.47) µs an invocation on one (1 µs bodies); a request 3.16 (3.16) µs, a scope of one fork 4.80 (4.80) µs | a future 2.77 (3.36) µs on one worker; 10 µs futures 1.98× (1.98×) on 15 workers; G.5's 10 µs bodies 10.35× (10.08×) on 15, 0.41 (0.47) µs an invocation on one (1 µs bodies); a request 3.18 (3.26) µs, a scope of one fork 4.88 (4.94) µs | a future 2.77 (2.36) µs on one worker; 10 µs futures 1.96× (2.02×) on 15 workers; G.5's 10 µs bodies 9.90× (10.09×) on 15, 0.49 (0.39) µs an invocation on one (1 µs bodies); a request 2.96 (2.98) µs, a scope of one fork 4.72 (4.82) µs |
+| context establishment | `sched_costs --only contexts` | `childCreate` 1.45 (1.45) µs, a future 1.70 (1.65); `futureUnder: #(a1)` 2.80 (2.75) µs; a fork under a read-only borrow 39.4 (38.4) µs, of it the plan 30.0 (29.9) | `childCreate` 1.75 (1.95) µs, a future 1.90 (2.10); `futureUnder: #(a1)` 3.10 (3.05) µs; a fork under a read-only borrow 41.6 (41.3) µs, of it the plan 29.6 (29.2) | `childCreate` 1.50 (1.45) µs, a future 1.60 (1.60); `futureUnder: #(a1)` 2.65 (2.65) µs; a fork under a read-only borrow 39.6 (40.0) µs, of it the plan 28.7 (28.7) |
+| ownership checks | `tx_costs`' `Plain` loop; the owned loop; the barrier's misses | `Plain` 14.6 to 14.9 % (13.3 to 15.5 %) below e4b4bfb over three environment sizes; an owned read 258 (258) ns a loop iteration; collisions at most 0.000 699 % of the probes (the stage-6 soak's selection's) | `Plain` 3.0 to 4.1 % (4.0 to 4.8 %) below e4b4bfb over three environment sizes; an owned read 263 (264) ns a loop iteration; collisions at most 0.000 618 % of the probes (the stage-6 soak's selection's) | `Plain` 14.5 to 14.8 % (14.6 to 14.7 %) below e4b4bfb over three environment sizes; an owned read 261 (263) ns a loop iteration; collisions at most 0.000 776 % of the probes (the stage-6 soak's selection's) |
+| transaction tracking | `tx_costs`, `tm_costs` | an empty transaction 0.82 (0.81) µs; a transactional read 12.0 (12.2) ns a binding, 11.2 (11.0) a stripe; an attempt's begin and read-only commit 4.9 to 6.2 (4.9 to 6.2) ns | an empty transaction 0.83 (0.84) µs; a transactional read 11.7 (12.7) ns a binding, 11.2 (11.4) a stripe; an attempt's begin and read-only commit 5.6 to 6.3 (5.1 to 5.5) ns | an empty transaction 0.81 (0.82) µs; a transactional read 12.5 (11.9) ns a binding, 11.2 (11.1) a stripe; an attempt's begin and read-only commit 5.2 to 6.0 (6.3 to 6.7) ns |
+| speculative bookkeeping | `family_costs` | a layer 720 (715) ns over the block; a member 0.84 (0.80) µs (window 16, one worker); an establishment 12.4 (12.7) ns and 6.7 (6.7) per read-set entry; a park 1.2 (1.1) µs a member at 10 000 members; Q.2's 100 µs bodies inside one transaction **9.00×** (8.69×) and D38's row **5.83×** (5.56×) on 15 workers | a layer 725 (735) ns over the block; a member 0.84 (0.83) µs (window 16, one worker); an establishment 11.9 (11.4) ns and 6.7 (7.3) per read-set entry; a park 1.0 (1.1) µs a member at 10 000 members; Q.2's 100 µs bodies inside one transaction 8.73× (8.67×) and D38's row 5.81× (5.73×) on 15 workers | a layer 705 (700) ns over the block; a member 0.80 (0.80) µs (window 16, one worker); an establishment 10.9 (10.4) ns and 6.7 (6.7) per read-set entry; a park 1.1 (1.2) µs a member at 10 000 members; Q.2's 100 µs bodies inside one transaction 8.87× (8.92×) and D38's row 6.12× (6.01×) on 15 workers |
+| conflict recovery | `tx_costs`' retry, `commit_clock`, `family_costs` | a retry 0.08 (0.08) µs + 2.0 (2.0) ns per undo entry; 0.359 (0.357) aborts and extensions per commit on 1 024 locations at 15 workers (D.8's rule: the tick stays); a re-execution 83.8 (82.1) µs (256 redo entries) | a retry 0.12 (0.12) µs + 2.1 (2.0) ns per undo entry; 0.357 (0.354) aborts and extensions per commit on 1 024 locations at 15 workers (D.8's rule: the tick stays); a re-execution 85.4 (84.5) µs (256 redo entries) | a retry 0.08 (0.08) µs + 2.0 (2.0) ns per undo entry; 0.359 (0.359) aborts and extensions per commit on 1 024 locations at 15 workers (D.8's rule: the tick stays); a re-execution 81.0 (82.3) µs (256 redo entries) |
+| fallback progress | — | not applicable: the flag-off rows; restricted Level 0 off by default and enabled only by `--level0`, broader Level 0 only by `--level0=broad` (ADR-028 A.2) | not applicable | not applicable |
+| result and failure publication | `tx_costs`' failures; `sched_costs --only publication` | a failure across a transaction's boundary 13.73 (13.29) µs; a future's result 1.85 (1.85) µs a round trip, its typed failure 6.90 (6.65) µs more, a transfer claim 13.85 (13.40) µs more | a failure across a transaction's boundary 13.87 (14.06) µs; a future's result 1.90 (1.95) µs a round trip, its typed failure 6.70 (6.80) µs more, a transfer claim 14.05 (14.00) µs more | a failure across a transaction's boundary 12.69 (12.73) µs; a future's result 1.90 (1.85) µs a round trip, its typed failure 6.60 (6.70) µs more, a transfer claim 12.80 (13.10) µs more |
+| garbage collection | `gc_costs` | 0.04–0.07 (0.04–0.07) ms of pause per MB live (1 GB: 42.0 (41.8) ms on one worker); 0.58 (0.75) % of the soak's tests in its composition; G.5's run 0.00 (0.00) % of the 10 µs operation on 15 workers; allocating callbacks 2.1 (1.9) % of theirs | 0.04–0.07 (0.04–0.07) ms of pause per MB live (1 GB: 42.6 (42.0) ms on one worker); 0.56 (0.67) % of the soak's tests in its composition; G.5's run 0.00 (0.00) % of the 10 µs operation on 15 workers; allocating callbacks 2.0 (2.2) % of theirs | 0.05–0.06 (0.05–0.06) ms of pause per MB live (1 GB: 49.6 (49.6) ms on one worker); 2.14 (2.07) % of the soak's tests in its composition; G.5's run 1.88 (1.73) % of the 10 µs operation on 15 workers; allocating callbacks 2.9 (2.8) % of theirs |
+
+### The checks, cold and warm: the two ratified numbers and D38's (E.3; J.1 step 5; D46; C.2)
+
+ADR-018 G.5's program on 15 workers, the window 16 the default inside a transaction, as WS-P12.1's
+section measured it, cold and warm (J row 2: the cold doit's inline loop, then three operations at
+the doit's top level, the first discarded and the median of the other two — reported, never checked;
+D40, question 4), at both layouts (C.2: the criteria bind L0; the `reshuffle` column, L1's number,
+is reported and never checked; D62, question 3). Two programs: `family_costs --runs 3 --only scaling
+--warm` at each layout (Hold H2, the kept invocations at 18:52 (L0) and 18:40 (L1); every timed run
+bracketed, C.2), whose scaling table gives the cold rows and whose table "The checks warm" the warm
+ones; and the same doits through `manytalk run --workers 15 [--speculation-window 16]`, L0 and L1
+alternating run by run, their order reversed every other round, one warm-up each, medians of 5,
+every run bracketed and a marked run repeated once (Hold H1, 17:59–18:07; 120 runs over the three
+sizes, 15 repeated, 12 kept marked, readings 1.1 to 29.2 %). The `measured` column is L0's, as
+WS-P12.1 took it: the ratified rows' `scaling` figure and the target row's medians of 5, L1's in
+parentheses; 0.6.0's in the last column, `L0 (L1)` too.
+
+| check | measured | criterion | reshuffle: the measured number at L1 | warm: `scaling --warm`, operations 2 and 3 (its first operation) | `scaling`, medians of 3 | medians of 5 | warm, medians of 5 | `v0.6.0` (d3c22e8e): measured (its reshuffle); warm `scaling --warm` (its first operation) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5, ratified) | **10.19×** (10.05×) | at least 8× | 10.05× | 10.47× (10.75×); first 9.66× (10.12×) | 10.19× (10.05×): 876 / 86 ms (854 / 85) | 10.49× (10.21×): 902 / 86 ms (868 / 85) | 10.82× (10.72×) | 10.35× (10.08×); 10.60× (10.52×); first 10.18× (10.08×) |
+| G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | **9.00×** (8.69×) | at least 7× | 8.69× | 9.25× (9.08×); first 9.06× (8.81×) | 9.00× (8.69×): 864 / 96 ms (860 / 99) | 9.05× (8.78×): 878 / 97 ms (860 / 98) | 9.10× (9.01×) | 8.73× (8.67×); 8.65× (8.60×); first 8.65× (8.30×) |
+| G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | **5.83×** (5.56×); window 0: 0.92× (0.90×) | at least 5× | 5.56× | 6.03× (5.95×); first 5.81× (5.95×) | 5.83× (5.67×): 886 / 152 ms (856 / 151) | 5.83× (5.56×): 886 / 152 ms (851 / 153) | 5.93× (5.80×) | 5.81× (5.73×); window 0: 0.90× (0.89×); 5.95× (5.86×); first 5.83× (5.66×) |
+
+**All three checks hold at both layouts**, cold and warm: 10.19× against 8×, 9.00× against
+7× and D38's row 5.83× against 5× (D46) at L0, 10.05×, 8.69× and 5.56× at L1; warm 10.47×, 9.25× and
+6.03× (10.75×, 9.08×, 5.95×). 0.6.0's candidate read 10.35×, 8.73× and 5.81× (10.08×, 8.67×, 5.73×).
+
+**Over two more sizes of the environment** (Hold H1, the cold doits at `MT_PAD` of 1 280 and 2 560
+bytes, the layouts alternating run by run, medians of 5, every run bracketed), L0 (L1), 0.6.0's
+beside them:
+
+| check | 1 280 bytes: L0 (L1), inline / operation, ms | 2 560 bytes: L0 (L1) | `v0.6.0` (d3c22e8e) at 1 280; 2 560 bytes |
+|---|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction | 10.49× (9.70×): 892 / 85 (873 / 90) | 9.73× (9.73×): 885 / 91 (876 / 90) | 10.38× (10.22×): 913 / 88 (889 / 87); 10.28× (10.01×): 915 / 89 (891 / 89) |
+| Q.2's 100 µs bodies inside one transaction | 8.84× (8.67×): 875 / 99 (858 / 99) | 8.74× (8.68×): 865 / 99 (868 / 100) | 8.61× (8.47×): 913 / 106 (889 / 105); 8.89× (8.34×): 907 / 102 (876 / 105) |
+| G.5's 10 µs bodies inside one transaction | 5.74× (5.63×): 889 / 155 (856 / 152) | 5.86× (5.69×): 896 / 153 (859 / 151) | 5.03× (4.96×): 911 / 181 (883 / 178); 4.92× (4.87×): 906 / 184 (887 / 182) |
+
+**The two halves of each ratio against 0.6.0's** (the doits' medians of 5 at L0): the inline loops
+902 against 871 ms (+3.6 %), 878 against 876 ms (+0.2 %), 886 against 894 ms (−0.9 %); the
+operations 86.0 against 88.0 ms (−2.3 %), 97.0 against 96.0 ms (+1.0 %), 152.0 against 154.0 ms
+(−1.3 %). The scaling bench, whose figure the two ratified checks read, read its G.5 row's inline
+loop at 876 ms and its operation at 86 (0.6.0's: 911 and 88), its Q.2 row 864 / 96 (873 / 100).
+
+**The bench's warm table at 8 and 15 workers** (the same runs; ms, medians of 3; the scaling table's
+cold row beside it), L0 (L1), 0.6.0's warm speed-up beside:
+
+| check | workers | inline loop, ms | first operation, ms | operations 2 and 3, ms | cold: the first operation's speed-up | warm: speed-up of operations 2 and 3 | cold: the scaling table's row | `v0.6.0` (d3c22e8e): warm speed-up |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction | 8 | 907 (873) | 138 (133) | 131.5 (128.0) | 6.57× (6.56×) | 6.90× (6.82×) | 6.54× (6.55×) | 6.89× (6.51×) |
+| Q.2's 100 µs bodies inside one transaction | 8 | 904 (889) | 123 (126) | 120.5 (123.0) | 7.35× (7.06×) | 7.50× (7.23×) | 7.23× (6.98×) | 7.26× (7.16×) |
+| G.5's 10 µs bodies inside one transaction | 8 | 903 (888) | 196 (198) | 189.0 (187.5) | 4.61× (4.48×) | 4.78× (4.74×) | 4.56× (4.40×) | 4.64× (4.56×) |
+| G.5's 10 µs bodies outside a transaction | 15 | 869 (860) | 90 (85) | 83.0 (80.0) | 9.66× (10.12×) | **10.47×** (10.75×) | 10.19× (10.05×) | 10.60× (10.52×) |
+| Q.2's 100 µs bodies inside one transaction | 15 | 888 (872) | 98 (99) | 96.0 (96.0) | 9.06× (8.81×) | **9.25×** (9.08×) | 9.00× (8.69×) | 8.65× (8.60×) |
+| G.5's 10 µs bodies inside one transaction | 15 | 895 (869) | 154 (146) | 148.5 (146.0) | 5.81× (5.95×) | **6.03×** (5.95×) | 5.83× (5.67×) | 5.95× (5.86×) |
+
+### The third check across 0.5.0's, 0.6.0's and this candidate (D38's row; D46: at least 5× cold)
+
+D38's row, G.5's 10 µs bodies inside one transaction on 15 workers, window 16, in every form the
+baseline reads it: 0.5.0's release candidate d8f129a0 (quiet holds), 0.6.0's d3c22e8e (under load,
+D150) and this run; `L0 (L1)`, the criterion binding L0's `measured` cell (the doits' medians of 5
+at an environment of 0 bytes, D46):
+
+| reading | 0.5.0's candidate (d8f129a0) | `v0.6.0` (d3c22e8e), under load | this run (88b60ca9) |
+|---|---|---|---|
+| the doits through `manytalk run`, medians of 5, 0 bytes: the `measured` cell; inline / operation | 6.12× (6.01×): 887 / 145 ms (896 / 149) | 5.81× (5.73×): 894 / 154 ms (860 / 150) | 5.83× (5.56×): 886 / 152 ms (851 / 153) |
+| the same doits at 1 280; 2 560 bytes | 6.08× (6.17×); 6.03× (5.94×) | 5.03× (4.96×); 4.92× (4.87×) | 5.74× (5.63×); 5.86× (5.69×) |
+| `family_costs --runs 3 --only scaling --warm`, the scaling table's cold row, medians of 3; inline / operation | 5.89× (6.03×): 878 / 149 ms (880 / 146) | 5.01× (5.61×): 901 / 180 ms (852 / 152) | 5.83× (5.67×): 886 / 152 ms (856 / 151) |
+| warm: `scaling --warm`'s operations 2 and 3; the warm doits, medians of 5 | 6.15× (6.20×); the doits' 6.15× (6.31×) | 5.95× (5.86×); the doits' 5.85× (5.81×) | 6.03× (5.95×); the doits' 5.93× (5.80×) |
+| `tools/baseline_check.py --with-benches`: the gate's command, `family_costs --runs 3 --only scaling --brackets off` in the worktree's own release build (L0), medians of 3 | 5.90× (the other two 9.49×, 9.16×; CPU 1.8 % at the bench's start; the lock 23:13 to 23:17) | first, before its section was inserted: 4.90× (the other two 10.45×, 8.95×; CPU 3.1 % at the bench's start; the lock 15:24 to 15:28); then 5.87× (the other two 10.58×, 8.72×; CPU 4.5 % at the bench's start; the lock 15:34 to 15:39) | 6.01× (the other two 9.64×, 8.91×; CPU 1.7 % at the bench's start; the lock 21:34 to 21:38) |
+| when | 2026-11-20: the doits 18:19, the scaling 19:23 (L0) and 19:11 (L1) | 2026-11-26: the doits 10:45, the scaling 11:45 (L0) and 11:31 (L1) | 2026-11-28: the doits 17:59, the scaling 18:52 (L0) and 18:40 (L1) |
+
+**The spread**: this run's cold readings at L0 and its run of the gate's command read D38's row at
+5.74× to 6.01× (5 readings), at L1 5.56× to 5.69×; 0.6.0's run read it at 4.90× to 5.87× at L0 (6
+readings, under load) and 0.5.0's at 5.89× to 6.12× (5). The `measured` cell, which
+`tools/baseline_check.py` checks, reads 5.83× in this run, 5.81× on 0.6.0's candidate and 6.12× on
+0.5.0's.
+
+### The stack band's rows (`platform_costs --only interp`; ADR-026 C.3)
+
+ADR-026 C.3's stack band (ADR-025 H.5): on the release machine a build lies in it on every run or on
+none, `object` on one worker up to 1.90 of its time. `platform_costs --runs 3 --only interp
+--mark-at 5.00 --warm-ms 300` under the reference executor and on one worker, one invocation at each
+layout, back to back (Hold H3, 19:22 to 19:28), against WS-P12.1's same rows on 0.6.0's candidate
+(under load, D150) and WS-P11's on 0.5.0's (quiet holds): ms, the median (the range) of three runs:
+
+`reference executor`:
+
+| row | 88b60ca9, L0 | 88b60ca9, L1 | 0.6.0, L0 | 0.6.0, L1 | L0 over 0.6.0's L0 | L1 over 0.6.0's L1 | 0.5.0, L0 (L1) | L0 over 0.5.0's L0 (L1 over L1) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `loop` (`1 to: n do: [ :i | x := i ]`, 4 000 000), ms | 428 (428–437) | 424 (423–429) | 443 (438–445) | 436 (436–441) | 0.966 | 0.972 | 426 (433) | 1.005 (0.979) |
+| `send` (`x := i yourself`, 4 000 000), ms | 799 (761–815) | 806 (801–821) | 710 (706–710) | 705 (703–714) | 1.125 | 1.143 | 702 (702) | 1.138 (1.148) |
+| `SmallInteger` (`x := x + i`, 4 000 000), ms | 557 (557–563) | 552 (547–553) | 568 (567–579) | 570 (563–571) | 0.981 | 0.968 | 555 (559) | 1.004 (0.987) |
+| `Float` (`f := f + 1.5`, 2 000 000), ms | 645 (643–653) | 635 (632–637) | 650 (635–651) | 649 (648–653) | 0.992 | 0.978 | 626 (632) | 1.030 (1.005) |
+| `object` (`x := Message basicNew`, 2 000 000), ms | 344 (344–346) | 343 (342–344) | 352 (350–354) | 355 (350–358) | 0.977 | 0.966 | 345 (345) | 0.997 (0.994) |
+| `Array` (`x := Array new: 16`, 2 000 000), ms | 590 (588–591) | 587 (587–588) | 549 (545–554) | 573 (558–579) | 1.075 | 1.024 | 544 (545) | 1.085 (1.077) |
+| `garbage` (`x := Array new: 1000`, 100 000), ms | 72 (72–73) | 73 (73–74) | 79 (78–80) | 86 (84–90) | 0.911 | 0.849 | 84 (84) | 0.857 (0.869) |
+| `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 3 148 (3 112–3 154) | 3 147 (3 128–3 199) | 3 367 (3 312–3 422) | 3 342 (3 320–3 361) | 0.935 | 0.942 | 2 847 (2 886) | 1.106 (1.090) |
+
+`one worker`:
+
+| row | 88b60ca9, L0 | 88b60ca9, L1 | 0.6.0, L0 | 0.6.0, L1 | L0 over 0.6.0's L0 | L1 over 0.6.0's L1 | 0.5.0, L0 (L1) | L0 over 0.5.0's L0 (L1 over L1) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `loop` (`1 to: n do: [ :i | x := i ]`, 4 000 000), ms | 427 (424–444) | 419 (417–422) | 438 (435–441) | 436 (432–439) | 0.975 | 0.961 | 423 (423) | 1.009 (0.991) |
+| `send` (`x := i yourself`, 4 000 000), ms | 689 (686–724) | 688 (685–695) | 704 (702–705) | 702 (697–705) | 0.979 | 0.980 | 701 (706) | 0.983 (0.975) |
+| `SmallInteger` (`x := x + i`, 4 000 000), ms | 556 (555–557) | 541 (538–552) | 572 (570–579) | 562 (561–563) | 0.972 | 0.963 | 551 (552) | 1.009 (0.980) |
+| `Float` (`f := f + 1.5`, 2 000 000), ms | 637 (634–642) | 631 (627–641) | 639 (639–642) | 644 (643–648) | 0.997 | 0.980 | 629 (622) | 1.013 (1.014) |
+| `object` (`x := Message basicNew`, 2 000 000), ms | 378 (376–434) | 372 (371–373) | 347 (347–349) | 347 (344–347) | 1.089 | 1.072 | 342 (341) | 1.105 (1.091) |
+| `Array` (`x := Array new: 16`, 2 000 000), ms | 537 (535–537) | 529 (529–531) | 552 (549–554) | 545 (544–548) | 0.973 | 0.971 | 546 (548) | 0.984 (0.965) |
+| `garbage` (`x := Array new: 1000`, 100 000), ms | 72 (71–72) | 71 (71–72) | 79 (76–85) | 75 (74–75) | 0.911 | 0.947 | 79 (79) | 0.911 (0.899) |
+| `Plain` (the `Plain` loop of `tx_costs`, 1 000 000), ms | 2 817 (2 812–2 862) | 2 808 (2 776–2 832) | 3 353 (3 346–3 377) | 3 371 (3 355–3 400) | 0.840 | 0.833 | 2 822 (2 790) | 0.998 (1.006) |
+
+Every loop but `Plain` reads 0.849 to 1.143 of 0.6.0's at the same layout under both executors;
+`Plain` reads 0.935 (0.942) on the reference executor, 0.840 (0.833) on one worker of 0.6.0's: the
+method cache (WS-SC1, D153), whose two ways keep `removeFirst` and `isEmpty` apart where 0.6.0's
+direct-mapped cache put them in one slot at `--gc-frozen-code on` (D152; WS-SC1 read the row at
+0.881 to 0.905 of its base at `on`). Against 0.5.0's quiet rows every loop but `Plain` reads 0.857
+to 1.148, `Plain` 1.106 (1.090), 0.998 (1.006). **No row moved by anything like the band's size**
+(1.90 of a row's time).
+
+### Explicit scheduling overhead (ADR-011's futures demo, G.5: `sched_costs`, `family_costs`)
+
+**ADR-011's futures demo** (`sched_costs --runs 5 --only futures-demo`, each tree's own bench; Hold
+H5, 20:35 and 20:37): K independent futures from one producer, in batches, against the same loops
+inline; medians of 3, the executors alternating run by run; L0 (L1), 0.6.0's beside them.
+
+| body (K, batch) | executor | inline, ms: L0 (L1) | futures, ms | speed-up | µs of overhead per future | `v0.6.0` (d3c22e8e): speed-up; µs |
+|---|---|---:|---:|---:|---:|---:|
+| 10 µs (100 000, 10 000) | reference | 909 (885) | 1 204 (1 179) | 0.75× (0.75×) | 2.95 (2.94) | 0.71× (0.69×); 3.62 (3.92) |
+|  | 1 worker | 901 (878) | 1 223 (1 181) | 0.74× (0.74×) | 3.22 (3.03) | 0.76× (0.72×); 2.77 (3.36) |
+|  | 2 workers | 907 (875) | 643 (628) | 1.41× (1.39×) |  | 1.34× (1.31×) |
+|  | 4 workers | 906 (868) | 358 (352) | 2.53× (2.47×) |  | 2.42× (2.32×) |
+|  | 8 workers | 909 (863) | 423 (412) | 2.15× (2.09×) |  | 2.15× (1.94×) |
+|  | 15 workers | 887 (873) | 449 (437) | 1.98× (2.00×) |  | 1.98× (1.98×) |
+| 100 µs (10 000, 10 000) | reference | 898 (883) | 876 (872) | 1.03× (1.01×) | -2.20 (-1.10) | 1.02× (0.95×); -1.70 (4.40) |
+|  | 1 worker | 909 (871) | 863 (847) | 1.05× (1.03×) | -4.60 (-2.40) | 1.04× (0.94×); -3.60 (5.40) |
+|  | 2 workers | 893 (881) | 444 (439) | 2.01× (2.01×) |  | 2.06× (1.91×) |
+|  | 4 workers | 895 (894) | 225 (222) | 3.98× (4.03×) |  | 3.94× (3.83×) |
+|  | 8 workers | 896 (878) | 132 (129) | 6.79× (6.81×) |  | 7.29× (7.12×) |
+|  | 15 workers | 905 (837) | 87 (85) | 10.40× (9.85×) |  | 10.16× (10.57×) |
+| 1 ms (1 000, 1 000) | reference | 919 (873) | 848 (877) | 1.08× (1.00×) | -71.00 (4.00) | 1.08× (0.97×); -67.00 (31.00) |
+|  | 1 worker | 904 (879) | 832 (819) | 1.09× (1.07×) | -72.00 (-60.00) | 1.07× (0.99×); -56.00 (12.00) |
+|  | 2 workers | 916 (888) | 425 (420) | 2.16× (2.11×) |  | 2.07× (1.97×) |
+|  | 4 workers | 923 (875) | 216 (212) | 4.27× (4.13×) |  | 4.13× (3.97×) |
+|  | 8 workers | 915 (886) | 121 (115) | 7.56× (7.70×) |  | 7.99× (7.78×) |
+|  | 15 workers | 922 (882) | 76 (74) | 12.13× (11.92×) |  | 11.78× (11.89×) |
+
+A future's explicit scheduling overhead — creation, settlement, one `value` — reads **3.22 µs** on
+one worker and 2.95 µs on the reference executor at L0 (3.03 and 2.94 at L1; 0.6.0's 2.77 and 3.62,
+3.36 and 3.92): the difference of two one-second loops over 100 000 futures, as before, so a
+future's round trip timed alone (below) says more.
+
+**ADR-018 G.5's program outside a transaction**, M4's rows of `family_costs --runs 3 --only scaling
+--warm` (Hold H2, 18:52; medians of 3, the three operations alternating, every run bracketed), L0
+(L1), 0.6.0's beside them:
+
+| body (K) | workers | elapsed, ms: L0 (L1) | speed-up | µs per invocation on one worker | `v0.6.0` (d3c22e8e): elapsed, ms; speed-up |
+|---|---:|---:|---:|---:|---:|
+| 1 µs (200 000) | 1 | 323 (314) | 0.74× (0.70×) | 0.42 (0.47) | 321 (326); 0.74× (0.71×) |
+|  | 4 | 96 (93) | 2.40× (2.49×) | – | 93 (96); 2.55× (2.38×) |
+|  | 15 | 48 (48) | 4.96× (4.83×) | – | 47 (48); 5.02× (4.88×) |
+| 10 µs (100 000) | 1 | 918 (915) | 0.98× (0.96×) | 0.16 (0.39) | 937 (905); 0.96× (0.95×) |
+|  | 4 | 241 (237) | 3.73× (3.71×) | – | 247 (239); 3.64× (3.68×) |
+|  | 8 | 137 (134) | 6.54× (6.55×) | – | 131 (136); 6.84× (6.50×) |
+|  | 15 | 86 (85) | **10.19×** (10.05×) | – | 88 (85); 10.35× (10.08×) |
+| 100 µs (10 000) | 1 | 843 (833) | 1.05× (1.05×) | −4.00 (−4.10) | 902 (842); 0.99× (1.03×) |
+|  | 15 | 74 (73) | 12.00× (11.93×) | – | 75 (73); 11.85× (11.29×) |
+
+**The round trips one at a time** (`sched_costs --runs 5 --only futures-loops`, Hold H4, 19:38): µs
+per round trip beyond the bare block (`[ i ] value`, 0.10 µs), medians of 5, the rows alternating;
+50 000 iterations (20 000 forks of one scope); L0 (L1), 0.6.0's beside them.
+
+| round trip | reference: L0 (L1) | 1 worker | 15 workers | `v0.6.0` (d3c22e8e): reference; 1; 15 workers |
+|---|---:|---:|---:|---:|
+| an actor request, `(ref request: #yourself) value` | 3.62 (3.60) | 3.16 (3.16) | 5.42 (5.38) | 3.56 (3.62); 3.18 (3.26); 6.20 (6.14) |
+| `(Task execute: [ i ]) value` | 2.02 (2.02) | 2.02 (2.00) | 5.02 (4.90) | 2.04 (2.08); 2.00 (2.08); 5.38 (5.40) |
+| `([ i ] future) value` | 1.80 (1.78) | 1.76 (1.80) | 5.06 (5.06) | 1.78 (1.82); 1.78 (1.84); 5.44 (5.42) |
+| `TaskScope run:` with one `fork:` and its `join` | 4.94 (4.94) | 4.80 (4.80) | 8.24 (8.08) | 4.86 (4.94); 4.88 (4.94); 8.74 (8.88) |
+| a fork of one scope of 20 000, one `join` (per fork) | 3.00 (2.95) | 2.85 (2.80) | 3.55 (3.60) | 2.95 (3.00); 2.85 (2.80); 4.10 (4.35) |
+
+Every round trip reads 0.6.0's within 0.78 µs at L0 (−0.78 to +0.08 µs).
+
+### Context establishment (`sched_costs --only contexts`)
+
+`sched_costs --runs 5 --only contexts` (Hold H4, 19:40): the creator's loop of 20 000 establishments
+(10 000 forks) timed while the children run on the three other workers of four, every child awaited
+afterwards; medians of 5, the rows alternating; L0 (L1), 0.6.0's beside them.
+
+| establishment | µs: L0 (L1) | `v0.6.0` (d3c22e8e): µs |
+|---|---:|---:|
+| a future with no capture, `[ 7 ] future` | 1.70 (1.65) | 1.90 (2.10) |
+| the primitive alone (`childCreate`) | 1.45 (1.45) | 1.75 (1.95) |
+| an empty plan, `[ 7 ] futureUnder: #()` | 2.50 (2.50) | 2.85 (2.90) |
+| one snapshot entry, `[ a1 ] futureUnder: #(a1)` | 2.80 (2.75) | 3.10 (3.05) |
+| eight snapshot entries | 3.55 (3.55) | 3.85 (4.00) |
+| eight captured immutable bindings, `[ x1 + … + x8 ] future` | 2.65 (2.65) | 3.05 (3.10) |
+| `asSafeCallable` construction, one captured binding | 0.95 (0.95) | 1.00 (1.00) |
+| a turn's start: `ref send: #yourself` and the turn, pipelined (per message) | 2.90 (2.95) | 3.25 (3.30) |
+| a fork of one scope, `scope fork: [ i ]`, joined (per fork) | 3.40 (3.30) | 3.90 (3.90) |
+| the same under `BorrowRequest readOnly:` of a region's whole footprint (per fork) | 39.40 (38.40) | 41.60 (41.30) |
+| `TransferResult build: [ Array with: i ]` | 12.20 (12.30) | 12.45 (12.50) |
+| the plan alone, `#(a1) asCapturePlan asIndependentPlan` | 17.05 (17.00) | 17.55 (17.70) |
+| the plan alone, eight names | 182.80 (178.95) | 186.05 (184.90) |
+| a read-only borrow's plan alone, `TaskScope plan: … for: #fork` | 30.00 (29.90) | 29.60 (29.20) |
+
+Every establishment reads 0.83 to 1.01 of 0.6.0's at L0.
+
+### Ownership checks (C.1: `tx_costs`' `Plain` loop and the owned loops; the barrier's misses)
+
+**C.1's `Plain` loop over three sizes of the environment** (`MT_PAD=<size> tx_costs --runs 5 --only
+plain --build L0=… --build L1=… --base-manytalk <e4b4bfb's> --base-image <its image>`, the three
+builds alternating run by run, L1's and L0's order swapped at 1 280 bytes): ms per million
+iterations, the median of 5 and its runs' range; 0.6.0's candidate's against e4b4bfb in its session
+in the last column.
+
+| build | 0 bytes (Hold H1, 18:07, 2.0 / 2.6 %) | 1 280 bytes (Hold H1, 18:08, 2.0 / 1.8 %) | 2 560 bytes (Hold H1, 18:09, 1.8 / 1.9 %) | against e4b4bfb, by size | `v0.6.0` (d3c22e8e): against e4b4bfb, by size |
+|---|---:|---:|---:|---:|---:|
+| 88b60ca9, L0 | 2 900 (2 891–2 975) | 2 897 (2 869–2 914) | 2 896 (2 873–2 927) | −14.8 / −14.9 / −14.6 % | −3.0 / −4.1 / −3.2 % |
+| 88b60ca9, L1 | 2 952 (2 933–3 351) | 2 876 (2 847–2 889) | 2 903 (2 857–2 917) | −13.3 / −15.5 / −14.4 % | −4.6 / −4.8 / −4.0 % |
+| e4b4bfb over its image | 3 403 (3 344–3 433) | 3 404 (3 370–3 415) | 3 390 (3 367–3 410) | — | — |
+
+**The dispatch-bound loop**: L0 14.6 to 14.9 % below e4b4bfb at the three sizes and L1 13.3 to
+15.5 %, where 0.6.0's candidate read 3.0 to 4.1 % (4.0 to 4.8 %). Through e4b4bfb — each session's
+candidate over its own session's e4b4bfb, the same binary byte for byte — L0 takes 0.878 to 0.888 of
+0.6.0's L0's time (0.888 to 0.909 at L1 over 0.6.0's L1); e4b4bfb's medians read 0.6.0's session's
+within 3.5 %. The two layouts lie within 1.8 % of each other at every size.
+
+**The owned loops** (`tx_costs`' `rollback`, outside an attempt: "Transaction tracking" below), ns a
+loop iteration, L0 (L1): `a at: i` 258 (258; 0.6.0's 263 (264)), `a at: i put: k` first in an
+attempt's loop 291 (290; 288 (288)) and repeated 294 (295; 297 (299)). The barrier's per-access cost
+on owned storage, `tm_costs`' heap accessors (in-process): 2.17 / 2.24 ns relaxed (2.18 / 2.24) and
+2.20 / 2.32 SeqCst (2.17 / 2.26) for a read / write, the loop alone 1.34 (1.34); 0.6.0's 2.11 /
+2.17, 2.19 / 2.33 and 1.35 at L0.
+
+**The miss rate of the barrier's caches** (E.4 a): this tree's measuring build (`cargo build
+--release --features barrier-stats -p manytalk` at L0, in a target directory of its own), its report
+(`MANYTALK_BARRIER_STATS`) over the workloads P2.3 counted — the suite under each executor, G.5's
+program (10 µs bodies) outside a transaction on 15 and on one worker and inside one on 15, the
+stage-6 soak's selection over seeds 1..20 (`manytalk test --parallel --seeds 1..20` with the gate's
+40 filters) —, at the end of Hold H5 under the lock and without waiting for quiet readings; 0.6.0's
+in the last column:
+
+| workload | accesses | decided by the tag | probes of the read and write sets | misses, % of the probes | first use | after a flush | **collisions** | third set: hits / refills | never cached | refused | flushes | **collision rate** | `v0.6.0` (d3c22e8e): accesses; collisions, rate |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| the suite, reference executor | 591 210 879 | 79 118 525 | 512 092 354 | 195 261 (0.038 %) | 37 089 | 124 583 | **36** | 30 348 / 855 | 2 233 | 117 | 121 620 | **0.000 007 %** | 515 662 638; 36, 0.000 008 % |
+| the suite, parallel executor (15 workers) | 584 262 032 | 78 495 815 | 505 766 217 | 90 975 (0.018 %) | 37 147 | 40 503 | **47** | 10 067 / 860 | 2 233 | 118 | 57 718 | **0.000 009 %** | 509 193 156; 59, 0.000 013 % |
+| G.5's program, 15 workers | 200 153 | 100 033 | 100 120 | 4 (0.004 %) | 2 | 2 | **0** | 0 / 0 | 0 | 0 | 2 | **0** | 200 153; 0, 0 |
+| G.5's program, one worker | 200 180 | 100 035 | 100 145 | 4 (0.004 %) | 2 | 2 | **0** | 0 / 0 | 0 | 0 | 2 | **0** | 200 180; 0, 0 |
+| G.5's program inside one transaction, 15 workers | 200 181 | 100 036 | 100 145 | 4 (0.004 %) | 2 | 2 | **0** | 0 / 0 | 0 | 0 | 453 | **0** | 200 181; 0, 0 |
+| the stage-6 soak's selection, seeds 1..20 | 169 579 497 | 36 965 882 | 132 613 615 | 482 612 (0.364 %) | 124 922 | 88 363 | **927** | 204 709 / 16 991 | 44 621 | 2 079 | 438 058 | **0.000 699 %** | 172 973 947; 844, 0.000 618 % |
+
+No way forgot a tag (`forgotten` 0), so every collision is counted. **The highest rate is the
+soak's, 927 collisions in 132.6 million probes, 0.000 699 %** (0.6.0's 0.000 618 %), 715 times under
+E.4 (a)'s 0.5 %: the placement stays as decided. The counts are the program's, not the code's: a
+layout changes no access and no probe, and the counts read 0.6.0's within the soak's and the suites'
+own run-to-run variation (a parallel run's interleavings differ).
+
+### Transaction tracking: rollback and conflict detection (ADR-019 D.9: `tx_costs`, `tm_costs`)
+
+**Rollback coverage and conflict detection at the image level** (`tx_costs --runs 5 --only
+rollback,detection,failures --build L0=… --build L1=… --fi-manytalk <L0's fault-injection build>
+--fi-image <its image>`, the two layouts alternating round by round; Hold H1, 18:14, 1.7 / 2.0 and
+1.7 / 2.5 %): the loops outside and inside `Transaction atomic:` in ms, and the ns an operation adds
+inside, less the empty transaction's share; 0.6.0's added ns beside them.
+
+| operation | L0: outside / inside, ms | L1: outside / inside, ms | added, ns: L0 (L1) | `v0.6.0` (d3c22e8e): added, ns |
+|---|---:|---:|---:|---:|
+| an empty transaction (ns per attempt) (400 000 × 1) | 48 / 377 | 47 / 370 | 822.5 (807.5) | 832.5 (840.0) |
+| an owned write, first in the attempt (1 000 slots) (3 000 × 1 000) | 872 / 919 | 870 / 929 | 14.8 (18.9) | 22.2 (27.5) |
+| an owned write, repeated (the undo filter's hit) (3 000 × 1 000) | 882 / 893 | 885 / 895 | 2.8 (2.5) | 4.8 (7.5) |
+| an owned read (3 000 × 1 000) | 774 / 799 | 773 / 803 | 7.5 (9.2) | 5.5 (10.5) |
+| a `SharedStorage` read, `s at: i` (2 000 × 1 000) | 385 / 418 | 380 / 424 | 15.7 (21.2) | 14.7 (19.2) |
+| a `SharedStorage` write, its share of a commit of 1 000 (2 000 × 1 000) | 603 / 644 | 612 / 654 | 19.7 (20.2) | 24.7 (23.2) |
+| a `var` class variable read in a class method (2 000 × 1 000) | 567 / 593 | 567 / 612 | 12.2 (21.7) | 9.7 (16.2) |
+| a `var` class variable write, rewritten and committed (2 000 × 1 000) | 608 / 627 | 603 / 635 | 8.7 (15.2) | 3.2 (6.7) |
+| a class-side `var` slot read, a stripe (2 000 × 1 000) | 581 / 620 | 577 / 626 | 18.7 (23.7) | 10.2 (15.7) |
+| a class-side `var` slot write, rewritten and committed (2 000 × 1 000) | 713 / 737 | 717 / 747 | 11.2 (14.2) | 0.7 (10.2) |
+
+**An empty transaction costs 0.82 µs at L0 (0.81 at L1)**, 0.6.0's 0.83 (0.84). The added costs are
+differences of one-second loops; they spread by a few ns from run to run.
+
+**Conflict detection on the real heap** (`tm_costs`, in-process: each tree's own bench over its own
+crates, Hold H1, L1's invocation and then L0's): ns, L0 (L1); 0.6.0's beside them.
+
+| cost | cell: L0 (L1) | binding | stripe | `v0.6.0` (d3c22e8e): cell; binding; stripe |
+|---|---:|---:|---:|---:|
+| an ordinary read (`plain_read`) | 15.45 (14.23) | 5.00 (5.05) | 5.28 (5.24) | 14.75 (14.64); 4.73 (5.13); 5.22 (5.18) |
+| an ordinary write (`plain_write`) | 21.44 (19.13) | 6.59 (6.61) | 7.28 (7.11) | 19.09 (18.90); 7.13 (6.67); 7.27 (6.88) |
+| **an attempt's begin and read-only commit** | 4.94 (4.89) | 6.22 (6.24) | 5.93 (5.69) | 5.79 (5.14); 6.35 (5.40); 5.56 (5.45) |
+| a read with its read-set entry (8 per attempt) | 20.06 (19.23) | 12.02 (12.18) | 11.20 (11.03) | 19.37 (20.33); 11.71 (12.72); 11.17 (11.40) |
+| a read with its read-set entry (64 per attempt) | 20.60 (20.26) | 13.35 (13.29) | 11.49 (11.29) | 19.77 (20.49); 13.07 (14.02); 12.92 (11.81) |
+| a re-read of a recorded location | 19.72 (19.56) | 10.31 (10.09) | 10.15 (10.12) | 19.46 (19.83); 9.46 (10.62); 10.14 (10.52) |
+| a redo write (8 per attempt) | 10.73 (10.81) | 5.54 (5.70) | 5.97 (5.99) | 10.61 (10.77); 5.60 (5.61); 6.00 (5.97) |
+| a redo write (64 per attempt) | 11.51 (11.56) | 9.58 (9.86) | 11.38 (11.45) | 11.64 (11.64); 9.89 (9.86); 11.26 (11.31) |
+| a rewrite of a buffered location | 8.73 (8.79) | 4.27 (4.28) | 4.60 (4.54) | 8.82 (8.76); 4.28 (4.28); 4.32 (4.59) |
+| a commit of one written location | 15.56 (16.31) | 12.72 (12.91) | 12.00 (11.80) | 15.77 (16.11); 12.76 (13.27); 12.67 (12.02) |
+| the same without the tick | 14.46 (14.66) | 11.03 (11.62) | 10.48 (11.01) | 14.83 (13.81); 11.30 (11.03); 9.92 (11.24) |
+| a commit, per further written location | 12.81 (12.70) | 8.64 (9.58) | 8.90 (8.72) | 13.18 (12.86); 9.42 (9.54); 9.17 (8.99) |
+| a commit, per read location validated | 3.20 (3.13) | 2.30 (3.00) | 1.92 (1.92) | 3.22 (3.12); 3.51 (2.75); 1.99 (2.06) |
+| a read-version extension at a read set of 1 / 8 / 64 | 7.91 / 26.08 / 199.16 (7.50 / 25.50 / 254.00) | 7.54 / 25.74 / 270.52 (7.38 / 27.64 / 163.91) | 4.67 / 16.03 / 117.05 (4.63 / 17.83 / 121.49) | 7.63 / 21.90 / 192.53 (7.50 / 19.91 / 190.91); 7.38 / 31.51 / 174.30 (6.66 / 23.57 / 205.43); 4.29 / 19.11 / 113.91 (4.20 / 16.73 / 116.22) |
+
+**An attempt's begin and read-only commit** reads 4.94 to 6.22 ns at L0 (4.89 to 6.24 at L1),
+0.6.0's 5.56 to 6.35 (5.14 to 5.45). **Reads at 1, 4 and 16 threads** (`readers`): 1 000 `var`
+bindings 5.71 / 5.99 / 21.86 ns (5.70 / 5.93 / 22.49), cells 16.40 / 16.78 / 30.92 (16.94 / 17.44 /
+30.73); 0.6.0's 5.69 / 6.96 / 24.06 and 16.85 / 16.99 / 28.40 at L0. **The false-sharing probe**:
+neighbouring `var` bindings 108.1 ns a write at 15 writers (105.9; 0.6.0's 119.3), one class's
+neighbouring class-side slots 1 542.3 (1 543.1; 1 535.2), the kernel image's fixtures 40.6 and 96.0
+at three writers (39.6 and 101.1; 16.5 and 96.4): the contended rows spread by tens of per cent from
+run to run, as they always have, and neighbours still pay many times a private write.
+
+### Speculative bookkeeping (ADR-020 Q.1: `family_costs`)
+
+`family_costs --runs 5` at each layout, each tree's own bench over its own `manytalk` and image (the
+in-process sections over its own crates), L0's and L1's invocations back to back: `--only
+layers,members` (Hold H3, 19:21), `--only reads` (Hold H4, 19:34), `--only parks --parks-members
+2000,10000` (Hold H4, 19:38) and `--only acceptor,witness,heap` (Hold H3, 19:18); L0 (L1), 0.6.0's
+beside them:
+
+| measurement | L0 (L1) | `v0.6.0` (d3c22e8e): L0 (L1) |
+|---|---:|---:|
+| an empty `atomicNested:` layer over the block, ns | 720 (715) | 725 (735) |
+| a flattened `atomic:` inside the attempt over the block, ns | 450 (450) | 470 (465) |
+| a layer's undo-logged write, its merge included / the attempt's own / a discarded layer's, ns per entry | 50.5 / 36.0 / 50.0 (51.0 / 33.0 / 45.0) | 55.0 / 44.0 / 50.5 (55.5 / 40.0 / 49.0) |
+| a member's overhead, empty body, one worker: M4 / window 0 / window 16, µs | 0.40 / 0.80 / 0.84 (0.40 / 0.77 / 0.80) | 0.41 / 0.79 / 0.84 (0.41 / 0.82 / 0.83) |
+| the same on the reference executor, µs | 0.69 / 1.93 / 1.67 (0.69 / 1.86 / 1.61) | 0.68 / 1.84 / 1.55 (0.69 / 1.98 / 1.66) |
+| 2 000 000 reads over eight environment sizes: ordinary / outer attempt / own redo / D / P / base, ms | 414 / 418 / 390 / 403 / 407 / 440 (410 / 425 / 395 / 407 / 411 / 445) | 423 / 429 / 400 / 413 / 415 / 452 (423 / 436 / 407 / 419 / 422 / 458) |
+| an establishment: empty / 16 reads / 256 reads, ns | 12.4 / 179.0 / 1 721.7 (12.7 / 173.8 / 1 727.1) | 11.9 / 231.3 / 1 734.4 (11.4 / 168.0 / 1 884.7) |
+| an establishment: 16 / 256 redo entries, ns | 69.4 / 858.2 (68.4 / 850.8) | 67.5 / 1 046.2 (68.3 / 1 151.1) |
+| an establishment: 16 / 256 undo entries, ns | 73.0 / 575.9 (44.2 / 568.5) | 31.0 / 722.4 (29.3 / 610.6) |
+| an establishment: 16 / 256 verdict entries, ns | 18.6 / 256.9 (22.5 / 246.8) | 22.4 / 622.7 (23.3 / 571.9) |
+| a candidate's 16 / 256 reads with their datums, ns | 322.9 / 3 128.1 (329.7 / 3 165.3) | 366.9 / 3 240.7 (395.2 / 3 280.1) |
+| R_est's deduplication, 1 / 16 / 2 000 members per input, ns | 165.8 / 128.0 / 118.1 (161.7 / 121.9 / 117.4) | 174.2 / 124.4 / 124.2 (165.2 / 122.7 / 119.3) |
+| the fold of 256 / 4 096 members, µs | 24.08 / 250.92 (24.33 / 243.58) | 24.67 / 287.38 (24.88 / 276.38) |
+| a family extension, 0+0 / 64+0 / 0+64 / 512+512 / 4 096+4 096 retained reads, ns | 9.1 / 215.1 / 192.9 / 3 072.5 / 24 595.6 (9.1 / 216.1 / 193.9 / 3 065.7 / 24 570.0) | 8.2 / 202.9 / 193.8 / 3 080.0 / 25 022.6 (9.2 / 226.5 / 195.7 / 3 092.9 / 24 976.8) |
+| the witness: a verdict entry recorded / dropped, ns | 5.35 / 4.01 (5.26 / 4.15) | 5.32 / 4.32 (5.29 / 4.42) |
+| the witness: a datum recorded / dropped; D.2's item 3 / item 2 per entry, ns | 3.34 / 2.26 (3.31 / 2.47); 0.56 / 2.49 (0.51 / 2.71) | 3.11 / 2.35 (3.27 / 2.47); 0.52 / 2.71 (0.53 / 2.72) |
+| a relabel after 1 000 / 10 000 / 100 000 members, in order / interleaved, ns | 42.9 / 39.3 / 29.3 (41.0 / 35.2 / 30.6); 42.7 / 38.1 / 39.5 (47.0 / 44.1 / 40.2) | 43.2 / 40.1 / 30.4 (35.2 / 31.5 / 28.8); 39.7 / 35.8 / 41.5 (42.6 / 41.5 / 38.1) |
+
+**Candidates parked at a preceding position's grant** (`parks`): ms for the four operations,
+alternating run by run, and per member the parks' cost and the two denials under window 0; L0 (L1),
+0.6.0's beside them.
+
+| members | workers | predecessor's slot, window 0, ms | window 16 | successor's slot, window 0 | window 16 | the parks, µs per member | the predecessor's denial (window 0), µs per member | the successor's denial (window 0), µs per member | `v0.6.0` (d3c22e8e): the four ms; parks, denials |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 000 | 1 | 19.0 (19.0) | 21.0 (21.0) | 21.0 (21.0) | 21.0 (20.0) | 1.00 (1.50) | 9.50 (9.50) | 10.50 (10.50) | 20.0 / 21.0 / 22.0 / 21.0 (20.0 / 22.0 / 22.0 / 21.0); 1.00, 10.00, 11.00 (1.50, 10.00, 11.00) |
+| 2 000 | 15 | 34.0 (34.0) | 29.0 (29.0) | 36.0 (36.0) | 20.0 (20.0) | 5.50 (5.50) | 17.00 (17.00) | 18.00 (18.00) | 36.0 / 30.0 / 38.0 / 21.0 (36.0 / 29.0 / 37.0 / 21.0); 5.50, 18.00, 19.00 (4.50, 18.00, 18.50) |
+| 10 000 | 1 | 100.0 (98.0) | 109.0 (107.0) | 108.0 (107.0) | 105.0 (105.0) | 1.20 (1.10) | 10.00 (9.80) | 10.80 (10.70) | 104.0 / 111.0 / 110.0 / 107.0 (104.0 / 113.0 / 111.0 / 109.0); 1.00, 10.40, 11.00 (1.10, 10.40, 11.10) |
+| 10 000 | 15 | 172.0 (172.0) | 147.0 (147.0) | 187.0 (182.0) | 102.0 (102.0) | 6.00 (5.50) | 17.20 (17.20) | 18.70 (18.20) | 177.0 / 149.0 / 189.0 / 104.0 (179.0 / 151.0 / 190.0 / 104.0); 5.70, 17.70, 18.90 (5.80, 17.90, 19.00) |
+
+### Conflict recovery (ADR-019 B.6, D.8: `tx_costs`, `commit_clock`)
+
+**An internal retry** (`tx_costs --only retry`, in-process over each tree's own crates; Hold H1,
+18:20): µs, L0 (L1); 0.6.0's beside them.
+
+| attempt's logs | rollback, µs: L0 (L1) | re-entry, µs | backoff yields | `v0.6.0` (d3c22e8e): rollback; re-entry, µs |
+|---|---:|---:|---:|---:|
+| 1 undo entry | 0.08 (0.08) | 0.83 (1.00) | 64 (64) | 0.12 (0.12); 1.00 (1.00) |
+| 101 undo entries | 0.29 (0.33) | 1.00 (1.04) | 64 (64) | 0.33 (0.33); 0.96 (0.96) |
+| 1 001 undo entries | 2.17 (2.17) | 1.00 (1.04) | 64 (64) | 2.17 (2.21); 1.00 (1.08) |
+| 10 001 undo entries | 20.33 (20.33) | 1.08 (1.08) | 64 (64) | 20.83 (20.46); 1.08 (1.12) |
+| 1 undo entry, 8 KiB allocated | 0.08 (0.08) | 0.96 (1.00) | 64 (64) | 0.08 (0.08); 0.88 (1.00) |
+| 1 undo entry, 128 KiB allocated | 0.12 (0.08) | 1.00 (0.96) | 64 (64) | 0.12 (0.12); 0.92 (1.04) |
+| 1 undo entry, 1 MiB allocated | 0.08 (0.12) | 1.04 (0.96) | 64 (64) | 0.08 (0.12); 1.08 (1.04) |
+| 1 undo entry, 1 000 cells read and written | 0.25 (0.21) | 1.04 (1.08) | 64 (64) | 0.21 (0.25); 1.04 (1.08) |
+
+**A retry costs 0.08 µs plus 2.0 ns per undo entry replayed at L0** (0.08 plus 2.0 at L1; 0.6.0's
+0.12 plus 2.1).
+
+**D.8's workload** (`commit_clock`, the TM alone over each tree's own crates; Hold H1, 18:24 and
+18:27): M commits per second, L0 (L1); 0.6.0's beside them.
+
+| workload | workers | tick, M/s: L0 (L1) | no-tick, M/s | no-tick / tick | aborts + extensions per commit, tick / no-tick: L0 (L1) | `v0.6.0` (d3c22e8e): tick / no-tick, M/s; aborts + extensions |
+|---|---:|---:|---:|---:|---:|---:|
+| cells, disjoint | 1 | 3.13 (3.08) | 3.10 (3.08) | 0.99 (1.00) | 0.000 / 0.141 (0.000 / 0.141) | 3.02 / 2.99 (3.10 / 3.06); 0.000 / 0.141 (0.000 / 0.141) |
+| cells, disjoint | 15 | 13.32 (13.39) | 34.66 (32.29) | 2.60 (2.41) | 0.000 / 0.053 (0.000 / 0.054) | 13.32 / 30.17 (13.40 / 32.96); 0.000 / 0.054 (0.000 / 0.054) |
+| cells, 1 024 | 15 | 8.78 (8.77) | 11.12 (11.13) | 1.27 (1.27) | 0.359 / 0.535 (0.357 / 0.536) | 8.72 / 11.01 (8.71 / 10.90); 0.357 / 0.532 (0.354 / 0.524) |
+| cells, 64 | 15 | 1.44 (1.44) | 1.65 (1.64) | 1.14 (1.14) | 4.386 / 5.416 (4.390 / 5.409) | 1.44 / 1.64 (1.43 / 1.64); 4.381 / 5.377 (4.374 / 5.361) |
+| cells, one id per attempt, disjoint | 15 | 12.64 (12.68) | 15.98 (16.02) | 1.26 (1.26) | 0.000 / 0.039 (0.000 / 0.039) | 12.58 / 16.01 (12.65 / 16.00); 0.000 / 0.039 (0.000 / 0.039) |
+| cells, one id per attempt, 1 024 | 15 | 8.47 (8.50) | 10.25 (10.26) | 1.21 (1.21) | 0.342 / 0.486 (0.341 / 0.485) | 8.43 / 10.17 (8.48 / 10.20); 0.341 / 0.485 (0.341 / 0.485) |
+| stripes, disjoint | 1 | 4.99 (4.96) | 4.93 (4.98) | 0.99 (1.00) | 0.000 / 0.141 (0.000 / 0.141) | 4.80 / 4.81 (4.98 / 4.97); 0.000 / 0.141 (0.000 / 0.141) |
+| stripes, disjoint | 15 | 13.03 (12.88) | 36.34 (39.50) | 2.79 (3.07) | 0.003 / 0.060 (0.003 / 0.060) | 12.94 / 43.95 (13.02 / 35.80); 0.003 / 0.059 (0.003 / 0.061) |
+| stripes, 1 024 | 15 | 7.42 (7.70) | 9.00 (9.66) | 1.21 (1.25) | 0.315 / 0.492 (0.307 / 0.488) | 7.72 / 9.59 (7.54 / 9.25); 0.296 / 0.462 (0.311 / 0.487) |
+
+**D.8's rule decides as before: the tick stays** — no-tick multiplies the disjoint commits at 15
+workers by 2.60 at L0 (2.41 at L1; 0.6.0's 2.26), against the rule's 2.00, but raises aborts plus
+extensions by 49 % on the 1 024-location mix (50 %; 0.6.0's 49 %), where the rule allows 20 %.
+
+**Closed children** (`family_costs --runs 5 --only recovery`, each tree's own bench: re-executions
+in-process on the booted image, a doom through `manytalk run`; Hold H3, 19:17), L0 (L1), 0.6.0's
+beside them:
+
+| redo entries per execution | window | elapsed, ms: L0 (L1) | member executions | re-executions | µs per re-execution beyond window 0 | `v0.6.0` (d3c22e8e): elapsed, ms; µs per re-execution |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0 | 210.8 (211.0) | 20 000 (20 000) | 0 (0) | - | 218.9 (231.0); - |
+| 0 | 16 | 219.8 (219.6) | 20 000 (20 000) | 0 (0) | - | 220.3 (231.4); - |
+| 16 | 0 | 309.6 (308.9) | 20 000 (20 000) | 0 (0) | - | 322.3 (334.2); - |
+| 16 | 16 | 312.2 (311.3) | 20 000 (20 000) | 0 (0) | - | 323.9 (336.4); - |
+| 256 | 0 | 1 616.0 (1 606.3) | 20 000 (20 000) | 0 (0) | - | 1 691.7 (1 692.9); - |
+| 256 | 16 | 3 292.8 (3 247.9) | 39 999 (39 999) | 19 999 (19 999) | 83.84 (82.08) | 3 398.8 (3 383.2); 85.36 (84.52) |
+
+| members' redo entries | the write, ms after the start | members established at the write | elapsed without a doom, ms | elapsed with the doom, ms | retries | the doom's cost beyond the work it discards, ms | `v0.6.0` (d3c22e8e): without; with the doom; its cost, ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 55 (56) | 5 264 (5 392) | 213.0 (220.0) | 265.0 (267.0) | 1 (1) | −3.0 (−9.0) | 214.0 (217.0); 268.0 (272.0); −2.0 (−2.0) |
+| 0 | 108 (110) | 10 480 (10 544) | 207.0 (219.0) | 317.0 (318.0) | 1 (1) | 2.0 (−11.0) | 212.0 (219.0); 322.0 (331.0); 1.0 (1.0) |
+| 0 | 160 (164) | 15 280 (15 536) | 207.0 (212.0) | 371.0 (379.0) | 1 (1) | 4.0 (3.0) | 213.0 (213.0); 375.0 (377.0); 0.0 (−1.0) |
+| 64 | 148 (151) | 5 082 (5 091) | 577.0 (590.0) | 729.0 (748.0) | 1 (1) | 4.0 (7.0) | 589.0 (595.0); 738.0 (747.0); 1.0 (4.0) |
+| 64 | 295 (301) | 10 151 (10 255) | 587.0 (596.0) | 881.0 (885.0) | 1 (1) | −1.0 (−12.0) | 587.0 (600.0); 885.0 (898.0); 2.0 (3.0) |
+| 64 | 442 (451) | 15 356 (15 097) | 577.0 (594.0) | 1 025.0 (1 034.0) | 1 (1) | 6.0 (−11.0) | 592.0 (598.0); 1 032.0 (1 032.0); −3.0 (−8.0) |
+
+Under window 16 on the section's one worker, members of 0 and 16 redo entries never re-execute; 256
+redo entries re-execute 19 999 of 20 000 members, **83.8 µs a re-execution** beyond window 0 at L0
+(82.1 at L1; 0.6.0's 85.4 (84.5)); a doom costs the work it discards and nothing measurable beyond
+it. Under full conflict (`--only conflict`: 50 000 bodies of 10 µs each incrementing one counter,
+the inline loop 438–462 ms at L0) window 0 runs at 0.86, 0.90, 0.88, 0.89, 0.87× on 1, 2, 4, 8 and
+15 workers (0.89, 0.88, 0.84, 0.85, 0.86× at L1; 0.6.0's 0.89, 0.87, 0.87, 0.86, 0.89×) and window
+16 at 0.82, 0.75, 0.58, 0.51, 0.49× (0.85, 0.71, 0.57, 0.50, 0.49×; 0.90, 0.75, 0.58, 0.51, 0.49×):
+every candidate's datum of the counter is contradicted, so the window never beats serial readiness
+there (ADR-020 J.2), as before.
+
+### Fallback progress
+
+Not applicable to the flag-off rows: restricted Level 0 is off by default and enabled only by
+`--level0` (D49; ADR-022 A.2), broader Level 0 only by `--level0=broad` (ADR-028 A.2). L.1's
+`thrash-broad`, the flag's row of this category, is 0.3.0's (WS-P6.3's go/no-go rows), not
+re-measured since (the brief: Part 2 is the idle rows).
+
+### Result and failure publication (ADR-019 L.3–L.7: `tx_costs`' failures; children: `sched_costs`)
+
+**A failure across a transaction's boundary** (`tx_costs`' `failures`, the command of "Transaction
+tracking", Hold H1, 18:14, 4.8 / 1.5 %; the reserved failure with each layout's own fault-injection
+build, L1's from `tx_costs --only failures --build L1=… --fi-manytalk <L1's fault-injection build>`
+at 18:17): µs per failure, 20 000 failures per loop, the two layouts alternating round by round;
+0.6.0's beside them.
+
+| failure | L0: outside / inside, µs | L1: outside / inside, µs | added beyond the empty transaction, µs: L0 (L1) | `v0.6.0` (d3c22e8e): added, µs |
+|---|---:|---:|---:|---:|
+| `Error signal: 'boundary'` (typed) | 1.50 / 16.05 | 1.50 / 15.60 | 13.73 (13.29) | 13.87 (14.06) |
+| `ConformancePayloadFailure`, 0 elements | 2.65 / 18.90 | 2.60 / 18.55 | 15.43 (15.14) | 15.67 (15.51) |
+| … 64 elements | 2.65 / 19.35 | 2.65 / 19.10 | 15.88 (15.64) | 16.17 (16.36) |
+| … 1 024 elements | 2.55 / 29.25 | 2.55 / 28.80 | 25.88 (25.44) | 26.42 (26.36) |
+| the reserved failure (L.7), against the same abort under a governor that never fires: each layout's fault-injection build | 16.30 / 14.05 | 16.15 / 13.85 | −2.25 (−2.30) | −2.15 (−2.50) |
+
+**An independent child's result or failure**, observed (`sched_costs --runs 5 --only publication`,
+each tree's own bench; Hold H4, 19:42): 20 000 round trips on one parallel worker, each creating the
+child, running it, settling it and observing it; medians of 5, the rows alternating; 0.6.0's beside
+them.
+
+| publication | µs per round trip: L0 (L1) | beyond the plain future's, µs | `v0.6.0` (d3c22e8e): µs; beyond |
+|---|---:|---:|---:|
+| a SmallInteger through `value`, `([ i ] future) value` | 1.85 (1.85) | — | 1.90 (1.95); — |
+| the same through `awaitOutcome` (an `Outcome` as data) | 1.95 (1.85) | 0.10 (0.00) | 1.95 (1.95); 0.05 (0.00) |
+| a value validated for repeated sharing, `([ i -> 2 ] future) value` | 2.90 (2.95) | 1.05 (1.10) | 2.95 (3.00); 1.05 (1.05) |
+| a transfer result and its claim (`TransferResult build:`, the unit escrowed, `claim`) | 15.70 (15.25) | 13.85 (13.40) | 15.95 (15.95); 14.05 (14.00) |
+| a failed future's typed reconstruction (`Error signal:`, handled around `value`) | 8.75 (8.50) | 6.90 (6.65) | 8.60 (8.75); 6.70 (6.80) |
+| the same failure as data (`awaitOutcome`) | 7.25 (7.10) | 5.40 (5.25) | 7.20 (7.15); 5.30 (5.20) |
+| `ConformancePayloadFailure` with a bounded sequence of 64 elements, typed | 12.50 (12.40) | 10.65 (10.55) | 12.25 (12.15); 10.35 (10.20) |
+
+### Garbage collection (§29.1, D31: `gc_costs`)
+
+`gc_costs --runs 5` at each layout, each tree's own bench over its own `manytalk` and image (`roots`
+in-process over its own crates), L0's and L1's invocations back to back; Hold H5: `--only heap`
+(20:07), `roots` (20:08), `rate` (20:09), `serial` (20:10), `burst` (20:12) and `--runs 1 --only
+soak` (20:18); L0 (L1), 0.6.0's beside them.
+
+**Pauses over live heaps** (`heap`: a graph of 144-byte objects held by the invoker, one collection
+forced to settle it, then R forced and timed; medians of 5, the worker counts alternating):
+
+| graph | objects | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) | live after, MB | ms of pause per MB live | roots visited, 1 / 4 / 15 workers | `v0.6.0` (d3c22e8e): ms; per MB |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10.0 MB | 73 000 | 0.70 / 0.70 / 0.80 (0.70 / 0.70 / 0.80) | 11.4 (11.4) | 0.06–0.07 (0.06–0.07) | 25 990 / 26 107 / 26 536 | 0.70 / 0.70 / 0.80 (0.70 / 0.75 / 0.80); 0.06–0.07 (0.06–0.07) |
+| 100.1 MB | 729 000 | 4.50 / 4.60 / 4.70 (4.60 / 4.60 / 4.80) | 106.5 (106.5) | 0.04 (0.04–0.05) | 25 990 / 26 107 / 26 536 | 4.60 / 4.70 / 4.80 (4.60 / 4.60 / 4.70); 0.04–0.05 (0.04) |
+| 1000.0 MB | 7 282 000 | 42.00 / 42.00 / 42.60 (41.80 / 41.80 / 42.40) | 1056.5 (1056.5) | 0.04 (0.04) | 25 990 / 26 107 / 26 536 | 42.60 / 43.00 / 42.80 (42.00 / 42.60 / 43.20); 0.04 (0.04) |
+
+**Pauses against the root set** (`roots`, in-process on the booted image under the reference
+executor, each kind grown to a burst's peak and released; pauses the mean of 5 forced collections):
+
+| kind (records at the peak) | pause at the base / the peak / after the release, ms: L0 (L1) | ms per 10⁴ roots | the traces after the release beyond the base, µs | `v0.6.0` (d3c22e8e): pauses; per 10⁴; traces |
+|---|---:|---:|---:|---:|
+| children, futures parked on a gate (10 000) | 5.26 / 7.39 / 5.41 (5.23 / 7.28 / 5.37) | 0.10 (0.10) | 0.3 (0.3) | 5.40 / 7.55 / 5.33 (5.55 / 7.60 / 5.47); 0.10 (0.10); 0.3 (0.3) |
+| endpoints, pending `TransferReceiver`s (10 000) | 5.29 / 5.39 / 5.11 (5.24 / 5.45 / 5.11) | 0.03 (0.07) | 0.2 (0.2) | 5.23 / 5.39 / 5.19 (5.37 / 5.85 / 5.19); 0.05 (0.16); 0.3 (0.4) |
+| leases and grants, forks under a read-only borrow (10 000) | 5.25 / 7.83 / 5.19 (5.26 / 7.82 / 5.14) | 0.12 (0.12) | 0.4 (0.4) | 5.14 / 7.81 / 5.14 (5.24 / 8.36 / 5.36); 0.12 (0.14); 0.5 (0.5) |
+| actors, idle, then closed (4 000) | 5.24 / 5.51 / 5.15 (5.23 / 5.48 / 5.11) | 0.11 (0.10) | 1.5 (1.5) | 5.44 / 5.80 / 5.28 (5.42 / 5.83 / 5.31); 0.15 (0.17); 1.5 (1.6) |
+| regions, explicit `OwnedRegion`s (10 000) | 5.25 / 5.76 / 5.15 (5.25 / 5.72 / 5.14) | 0.51 (0.48) | 0.7 (0.7) | 5.38 / 6.11 / 5.17 (5.34 / 5.79 / 5.09); 0.72 (0.45); 0.8 (0.7) |
+
+**Collections against the allocation rate** (`rate`: G.5's 10 µs bodies, K = 100 000, each
+allocating 16 Arrays of 16 slots, 220 MB per operation; medians of 3):
+
+| bodies | workers | elapsed, ms: L0 (L1) | collections | allocated, MB/s | the pauses' share | `v0.6.0` (d3c22e8e): ms; share |
+|---|---|---:|---:|---:|---:|---:|
+| allocating callbacks | 1 worker | 1 349 (1 310) | 12 (12) | 163 (168) | 0.5 % (0.5 %) | 1 385 (1 377); 0.6 % (0.5 %) |
+|  | 2 workers | 698 (675) | 13 (13) | 315 (326) | 1.0 % (1.1 %) | 718 (704); 1.0 % (1.1 %) |
+|  | 4 workers | 355 (347) | 13 (12) | 619 (633) | 1.7 % (1.6 %) | 367 (364); 1.4 % (1.8 %) |
+|  | 8 workers | 194 (194) | 7 (7) | 1 133 (1 133) | 1.7 % (1.7 %) | 198 (194); 2.0 % (1.7 %) |
+|  | 15 workers | 128 (123) | 5 (4) | 1 717 (1 786) | 2.1 % (1.9 %) | 136 (126); 2.0 % (2.2 %) |
+| allocating futures | 1 worker | 1 576 (1 539) | 16 (16) | 139 (143) | 0.5 % (0.5 %) | 1 594 (1 603); 0.6 % (0.7 %) |
+|  | 2 workers | 830 (822) | 16 (16) | 265 (267) | 0.8 % (0.9 %) | 877 (870); 1.1 % (1.0 %) |
+|  | 4 workers | 468 (459) | 16 (16) | 470 (479) | 2.0 % (1.7 %) | 477 (497); 1.8 % (1.6 %) |
+|  | 8 workers | 424 (419) | 16 (16) | 518 (524) | 1.7 % (1.7 %) | 450 (436); 1.8 % (1.8 %) |
+|  | 15 workers | 467 (463) | 16 (16) | 470 (475) | 1.9 % (1.9 %) | 485 (473); 2.0 % (1.8 %) |
+
+**The pauses' share of G.5's run** (`serial`: G.5's program verbatim, compute-only callbacks;
+medians of 3, the rows alternating):
+
+| body | workers | inline, ms | elapsed, ms | speed-up | collections | pauses, ms | serial fraction of the operation | live after the last, MB | `v0.6.0` (d3c22e8e): elapsed, ms; serial fraction |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10 µs | 1 worker | 904.0 (875.0) | 919.0 (909.0) | 0.98× (0.96×) | 0 (0) | 0.00 (0.00) | 0.00 % (0.00 %) | 0.0 (0.0) | 965.0 (932.0); 0.00 % (0.00 %) |
+| 10 µs | 4 workers | 907.0 (893.0) | 245.0 (237.0) | 3.70× (3.77×) | 0 (0) | 0.00 (0.00) | 0.00 % (0.00 %) | 0.0 (0.0) | 251.0 (247.0); 0.00 % (0.00 %) |
+| 10 µs | 15 workers | 894.0 (922.0) | 89.0 (89.0) | 10.04× (10.36×) | 0 (0) | 0.00 (0.00) | 0.00 % (0.00 %) | 0.0 (0.0) | 87.0 (87.0); 0.00 % (0.00 %) |
+| 1 µs | 15 workers | 235.0 (234.0) | 49.0 (49.0) | 4.80× (4.78×) | 1 (1) | 0.88 (0.90) | 1.80 % (1.84 %) | 3.8 (3.8) | 48.0 (48.0); 2.59 % (2.15 %) |
+| 100 µs | 15 workers | 896.0 (879.0) | 76.0 (73.0) | 11.79× (12.04×) | 0 (0) | 0.00 (0.00) | 0.00 % (0.00 %) | 0.0 (0.0) | 74.0 (73.0); 0.00 % (0.00 %) |
+
+**The collection after a burst of G.5's members** (`burst`; E.4 g's row):
+
+| G.5's operation, K = 100000 | workers | operation, ms | collections during it | first collection after it, ms | the next, ms | the burst's residue, ms | its share of the first pause | roots visited, first / next | live after, MB | `v0.6.0` (d3c22e8e): operation; first; residue, ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| inside one transaction (window 16) | 15 | 126.0 (128.0) | 0 (0) | 0.49 (0.54) | 0.41 (0.40) | 0.07 (0.13) | 15.2 % (24.7 %) | 26529 / 26529 (26529 / 26529) | 1.5 (1.5) | 179.0 (128.0); 0.53 (0.59); 0.08 (0.18) |
+| outside a transaction (M4) | 15 | 88.0 (86.0) | 0 (0) | 0.39 (0.47) | 0.44 (0.46) | −0.05 (0.01) | −12.3 % (1.9 %) | 26528 / 26528 (26528 / 26528) | 1.5 (1.5) | 99.0 (87.0); 0.71 (0.48); 0.22 (0.09) |
+| inside one transaction (window 16) | 1 | 1 037.0 (1 033.0) | 0 (0) | 0.46 (0.49) | 0.39 (0.44) | 0.07 (0.05) | 14.4 % (10.8 %) | 25983 / 25983 (25983 / 25983) | 1.5 (1.5) | 1 060.0 (1 054.0); 0.49 (0.58); 0.11 (0.18) |
+| outside a transaction (M4) | 1 | 1 008.0 (970.0) | 0 (0) | 0.63 (0.52) | 0.48 (0.53) | 0.14 (−0.01) | 22.5 % (−1.1 %) | 25982 / 25982 (25982 / 25982) | 1.5 (1.5) | 1 047.0 (1 010.0); 0.62 (0.68); 0.25 (0.32) |
+
+**The pauses' share of the stage-6 soak's selection** (`gc_costs --runs 1 --only soak`, one pass
+composed as before — the 40 filters of `scripts/stage6-gate.sh`, 120 test classes, one `manytalk run
+--workers 15` per class, every selected test once as a `Task`, `RuntimeDiagnostics collections` read
+around each class's tests —, and since C.5 a class whose run spends the step budget followed by its
+tests one run each): 1049 tests (175 not succeeding here: skips and the plain build's injection
+tests) in 22.93 s of tests at L0 (23.04 at L1), 262 collections (260), 133.7 ms of pauses (172.2),
+0.51 ms each (0.66) — **0.58 % of the tests' time** (0.75 %); the tests run apart (C.5): 0 (0).
+0.6.0's candidate read 1047 tests in 24.20 s (23.56), 268 collections (268), 0.51 ms each, 0.56 %
+(0.67 %), the tests run apart 0 (0). The pause per collection reads 0.51 and 0.66 ms against 0.6.0's
+0.51 and 0.59, and the collections number 262 and 260 against 268 and 268. At the default ceiling
+`auto`'s test chose no compaction in any of the counted samples WS-P10.1 and WS-RC2d read (ADR-034
+E.5 (ii)); a compaction a test requests itself is the test's.
+
+### E.4's rows: the ASCII kind, the subdivisions' batch, class-side objects
+
+P1.3's E.4 decided its eight items and F.4; this baseline reads again the rows two of them built and
+the one F.4 recorded, as WS-P12.1 did, L0 and L1 alternating run by run where the bench takes two
+builds.
+
+**E.4 (b), constant-time indexing of long strings** (`sched_costs --runs 5 --only strings --offsets
+8 --build L1=… --build L0=…`, Hold H1, 18:28, 2.5 / 1.8 %): every row the median over eight word
+offsets of its String, the rows and the layouts alternating run by run, one worker; ns per call, L0
+(L1), 0.6.0's beside them.
+
+| string | send | characters | ns per call: L0 (L1) | `v0.6.0` (d3c22e8e): ns |
+|---|---|---:|---:|---:|
+| ASCII (`a`) | `at:` | 16 | 189.8 (180.2) | 194.5 (194.5) |
+| ASCII (`a`) | `at:` | 1 024 | 170.7 (166.9) | 186.9 (186.0) |
+| ASCII (`a`) | `at:` | 16 384 | 170.7 (166.9) | 187.9 (186.0) |
+| non-ASCII (`ä`) | `at:` | 16 | 220.3 (206.0) | 219.3 (218.4) |
+| non-ASCII (`ä`) | `at:` | 1 024 | 881.2 (869.8) | 862.1 (896.5) |
+| non-ASCII (`ä`) | `at:` | 16 384 | 10 864.3 (10 986.3) | 10 498.0 (10 559.1) |
+| ASCII (`a`) | `size` | 16 | 181.2 (177.4) | 186.0 (186.0) |
+| ASCII (`a`) | `size` | 1 024 | 160.2 (157.4) | 174.5 (174.5) |
+| ASCII (`a`) | `size` | 16 384 | 160.2 (152.6) | 175.5 (167.8) |
+| non-ASCII (`ä`) | `size` | 16 | 206.0 (202.2) | 205.0 (200.3) |
+| non-ASCII (`ä`) | `size` | 1 024 | 839.2 (869.8) | 839.2 (839.2) |
+| non-ASCII (`ä`) | `size` | 16 384 | 11 718.8 (11 352.5) | 11 718.8 (11 779.8) |
+| ASCII but the last (`ä` last) | `at:` | 16 384 | 234.6 (227.9) | 233.7 (231.7) |
+| ASCII but the last (`ä` last) | `size` | 16 384 | 4 760.7 (4 760.7) | 4 760.7 (4 760.7) |
+
+**The prefix check's share of the ASCII loop at 16 K: −11.2 % at L0** (−8.0 % at L1; 0.6.0's −3.5 %
+(−4.6 %)): at most 10 %, as E.4 (b) asks after its build.
+
+**E.4 (f), fresh subdivisions without the tables' write lock** (`sched_costs --runs 5 --only
+subdivisions --build L0=… --build L1=…`, Hold H1, 18:33, 2.6 / 3.1 %): G.5's program (K = 100 000
+bodies of L = 50) with compute-only callbacks and with callbacks that each allocate one small
+object, medians of 3, the programs and the layouts alternating run by run; each program's speed-up
+over its own inline loop.
+
+| workers | L0: compute-only (inline / elapsed, ms), allocating | share | L1: compute-only, allocating | share | 0.6.0's candidate (d3c22e8e): share, L0 (L1) |
+|---:|---|---:|---|---:|---:|
+| 1 | 0.96× (899 / 936), 0.93× (974 / 1 045) | 97.0 % | 0.99× (880 / 889), 0.98× (966 / 982) | 99.4 % | 105.2 % (97.3 %) |
+| 2 | 1.88× (903 / 480), 1.88× (1 017 / 541) | 99.9 % | 1.94× (894 / 461), 1.90× (983 / 517) | 98.0 % | 102.7 % (98.7 %) |
+| 4 | 3.77× (912 / 242), 3.69× (997 / 270) | 98.0 % | 3.68× (875 / 238), 3.67× (976 / 266) | 99.8 % | 102.0 % (97.4 %) |
+| 8 | 6.52× (900 / 138), 6.51× (1 003 / 154) | 99.9 % | 6.47× (886 / 137), 6.40× (960 / 150) | 99.0 % | 99.0 % (95.4 %) |
+| 15 | 10.17× (885 / 87), 9.74× (984 / 101) | **95.8 %** | 9.47× (871 / 92), 9.91× (981 / 99) | **104.7 %** | 95.9 % (98.7 %) |
+
+**Allocating callbacks reach 95.8 % of compute-only callbacks' speed-up on 15 workers at L0**
+(104.7 % at L1; 0.6.0's 95.9 % (98.7 %)): E.4 (f)'s 90 % holds.
+
+**F.4, shared allocation for class-side objects** (`sched_costs --runs 5 --only classSide`, Hold H4,
+19:43): the SmallInteger 42 read a million times through each form, one worker, medians of 5, the
+rows alternating; ns per read beyond the loop's, L0 (L1), 0.6.0's beside them.
+
+| the datum read through | ns per read beyond the loop's: L0 (L1) | `v0.6.0` (d3c22e8e): ns |
+|---|---:|---:|
+| item 4, a slot of a shared region's object | 175 (175) | 178 (177) |
+| a `var` class variable through its class method | 159 (157) | 157 (158) |
+| a class-side `var` slot | 164 (163) | 161 (166) |
+| item 1, a process-local value | 262 (259) | 263 (258) |
+| a dynamic binding's default | 135 (136) | 125 (129) |
+| item 2, a bound write-once cell | 266 (264) | 260 (263) |
+| item 3, a `SharedCache` lookup | 1 368 (1 354) | 1 372 (1 369) |
+| a `SharedDictionary` read | 1 489 (1 488) | 1 488 (1 472) |
+
+The shared region costs 1.3× a dynamic binding's default, gains 8× over a `SharedCache` lookup and
+1.5× over a process-local read — no 2× gain over items 1–3 —, so F.4's outcome stands: **recorded,
+nothing adopted**.
+
+### The tag budget's horizon and the soak's composition (E.4 h; ADR-022 J row 5)
+
+**The tags** (`sched_costs --runs 5 --only horizon`, each tree's own bench; Hold H4, 19:44 and
+19:57; the budget read around the operation; medians of 5, the workloads alternating run by run), L0
+(L1), 0.6.0's beside them:
+
+| workload | workers | operation, ms: L0 (L1) | tags issued | tags per second | horizon at that rate without a collection, hours | `v0.6.0` (d3c22e8e): ms; tags; per second |
+|---|---:|---:|---:|---:|---:|---:|
+| G.5's program, 10 µs bodies, compute-only callbacks (K = 100 000) | 1 | 927 (913) | 0 (0) | 0 (0) | - (-) | 951 (997); 0 (0); 0 (0) |
+|  | 15 | 88 (90) | 0 (0) | 0 (0) | - (-) | 86 (90); 0 (0); 0 (0) |
+| the same, each callback allocating one small object (E.4 f) | 1 | 1 025 (982) | 100 000 (100 000) | 97 561 (101 833) | 12.2 (11.7) | 1 051 (1 079); 100 000 (100 000); 95 148 (92 678) |
+|  | 15 | 101 (99) | 100 000 (100 000) | 990 099 (1 010 101) | 1.2 (1.2) | 103 (104); 100 000 (100 000); 970 874 (961 538) |
+| ADR-011's futures demo, 10 µs bodies (100 000 futures in batches of 10 000) | 1 | 1 175 (1 140) | 0 (0) | 0 (0) | - (-) | 1 168 (1 249); 0 (0); 0 (0) |
+|  | 15 | 445 (432) | 0 (0) | 0 (0) | - (-) | 440 (453); 0 (0); 0 (0) |
+
+The stage-6 soak's selection, composed as before (the 40 filters of `scripts/stage6-gate.sh`, 124
+test classes, a `manytalk run --workers 15` per class, every test a `Task`, 3 passes), issues
+**8 578 tags per pass** at L0 (8 578 at L1; 0.6.0's 8 575 (8 575)), 6 423 retired by the class's
+last reading (6 424; 6 424).
+
+**The composition's classes not counted** (data; the horizon composes three passes of a class in one
+`manytalk run`, which C.5 left as it was): at L0 none; at L1 none (WS-P12.1's runs on 0.6.0: at L0
+none; at L1 none). WS-P5.1 read the composition's outcome varying run by run, not by layout
+(ADR-027's notes of P5.1, C.5's answer). The passes' tests took 63.5 s at L0 and 64.2 at L1; the
+commands 375 and 371 s, neither marked.
+
+**The soak's own wall time** (`manytalk test --parallel --seeds 1..100` with the gate's filters,
+Hold H5, 20:32 and 20:28, from readings of 2.82 and 2.51 %, 3.4 and 1.56 % after): 1055 tests, 925
+passing and 130 skipped, in 223.5 s at L0 (221.8 at L1), **2.23 s a seed** (2.22; 0.6.0's 2.22
+(2.23)).
+
+### Rows beyond 0.6.0's range
+
+The brief, as ADR-028 L.4 had it for 0.3.0 and WS-P12.1 read it for 0.6.0: every row within its
+recorded spread at both layouts, a row beyond it named. A row's range is the span of its two layouts
+(C.2). Of the 537 values the tables above put beside 0.6.0's — every `L0 (L1)` cell with a 0.6.0
+cell beside it —, 310 read at the candidate's L0 outside 0.6.0's span, and **215 moved beyond their
+range**: the candidate's span and 0.6.0's do not meet, both of its layouts lying on one side of both
+of 0.6.0's. All 215 are named below, 83 of them by 3 % or more of 0.6.0's nearer end, the rest by
+less; the sign is the value's own (a time up is slower, a speed-up up faster). Each is a finding,
+named, not explained away (D75; the brief), the column `cause` giving a slice's reading where one
+explains it and "not traced" otherwise. Where 0.6.0's section marked the row "measured under load"
+(D150: 267 values beyond 0.5.0's range, all measured under load), 0.5.0's value stands beside it
+(172 of the 215); "0.6.0's under load" there says that this candidate's span meets 0.5.0's again.
+The scale against which the count reads: 0.4.0's own two runs, d8c09b63 and 2db0c934 — every
+`manytalk` of the two byte for byte the same, the sessions a night apart — put, read by the same
+code, 94 of their 537 values beyond each other's range, 14 of them by 3 % or more (WS-P11's count;
+no later version was measured twice on one binary).
+
+**By 3 % or more:**
+
+| table | row | column (value) | 88b60ca9: L0 (L1) | 0.6.0: L0 (L1) | the candidate's span beyond 0.6.0's | 0.5.0: L0 (L1), where 0.6.0's was measured under load | cause |
+|---|---|---|---:|---:|---:|---:|---|
+| family_costs | an establishment: 16 / 256 verdict entries, ns | L0 (L1) (2.) | 256.9 (246.8) | 622.7 (571.9) | −55.1 % | 413.0 (403.1) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | an establishment: 16 / 256 undo entries, ns | L0 (L1) | 73.00 (44.20) | 31.00 (29.30) | +42.6 % | 25.00 (23.30) | not traced; 0.6.0's was measured under load (D150) |
+| tx_costs | an owned write, repeated (the undo filter's hit) (3 000 × 1 000) | added, ns: L0 (L1) | 2.80 (2.50) | 4.80 (7.50) | −41.7 % | 3.20 (2.90) | not traced; 0.6.0's was measured under load (D150) |
+| retry | 1 undo entry | rollback, µs: L0 (L1) | 0.08 (0.08) | 0.12 (0.12) | −33.3 % | 0.08 (0.08) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| tx_costs | a `var` class variable write, rewritten and committed (2 000 × 1 000) | added, ns: L0 (L1) | 8.70 (15.20) | 3.20 (6.70) | +29.9 % | −1.30 (0.70) | not traced; 0.6.0's was measured under load (D150) |
+| tx_costs | a class-side `var` slot read, a stripe (2 000 × 1 000) | added, ns: L0 (L1) | 18.70 (23.70) | 10.20 (15.70) | +19.1 % | 8.70 (9.70) | not traced; 0.6.0's was measured under load (D150) |
+| futures demo | 10 µs (100 000, 10 000) · reference | µs of overhead per future | 2.95 (2.94) | 3.62 (3.92) | −18.5 % | 2.80 (3.15) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| family_costs | an establishment: 16 / 256 redo entries, ns | L0 (L1) (2.) | 858.2 (850.8) | 1 046.2 (1 151.1) | −18.0 % | — | not traced |
+| contexts | the primitive alone (`childCreate`) | µs: L0 (L1) | 1.45 (1.45) | 1.75 (1.95) | −17.1 % | 1.50 (1.45) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc rate | allocating futures · 1 worker | the pauses' share | 0.50 (0.50) | 0.60 (0.70) | −16.7 % | 1.40 (1.40) | not traced; 0.6.0's was measured under load (D150) |
+| tm_costs | a read-version extension at a read set of 1 / 8 / 64 | cell: L0 (L1) (2.) | 26.08 (25.50) | 21.90 (19.91) | +16.4 % | 26.56 (27.01) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `Plain` (the `Plain` loop of `tx_costs`, 1 000 000) (1) | ms | 2 817.0 (2 808.0) | 3 353.0 (3 371.0) | −16.0 % | 2 822.0 (2 790.0) | the method cache (WS-SC1, D153): 0.6.0's slot collision at `on` gone (D152) |
+| tx_costs | an owned write, first in the attempt (1 000 slots) (3 000 × 1 000) | added, ns: L0 (L1) | 14.80 (18.90) | 22.20 (27.50) | −14.9 % | 19.90 (16.20) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc serial | 1 µs · 15 workers | serial fraction of the operation | 1.80 (1.84) | 2.59 (2.15) | −14.4 % | 7.24 (6.06) | not traced; 0.6.0's was measured under load (D150) |
+| contexts | eight captured immutable bindings, `[ x1 + … + x8 ] future` | µs: L0 (L1) | 2.65 (2.65) | 3.05 (3.10) | −13.1 % | 2.65 (2.60) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| tx_costs | a `SharedStorage` write, its share of a commit of 1 000 (2 000 × 1 000) | added, ns: L0 (L1) | 19.70 (20.20) | 24.70 (23.20) | −12.9 % | 22.70 (21.20) | not traced; 0.6.0's was measured under load (D150) |
+| contexts | a fork of one scope, `scope fork: [ i ]`, joined (per fork) | µs: L0 (L1) | 3.40 (3.30) | 3.90 (3.90) | −12.8 % | 3.20 (3.30) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc serial | 1 µs · 15 workers | pauses, ms | 0.88 (0.90) | 1.24 (1.03) | −12.6 % | 3.62 (3.03) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `send` (`x := i yourself`, 4 000 000) (reference) | ms | 799.0 (806.0) | 710.0 (705.0) | +12.5 % | 702.0 (702.0) | not traced; 0.6.0's was measured under load (D150) |
+| contexts | an empty plan, `[ 7 ] futureUnder: #()` | µs: L0 (L1) | 2.50 (2.50) | 2.85 (2.90) | −12.3 % | 2.45 (2.35) | not traced; 0.6.0's was measured under load (D150) |
+| round trips | a fork of one scope of 20 000, one `join` (per fork) | 15 workers | 3.55 (3.60) | 4.10 (4.35) | −12.2 % | 3.30 (3.35) | not traced; 0.6.0's was measured under load (D150) |
+| round trips | an actor request, `(ref request: #yourself) value` | 15 workers | 5.42 (5.38) | 6.20 (6.14) | −11.7 % | 5.12 (5.18) | not traced; 0.6.0's was measured under load (D150) |
+| contexts | a future with no capture, `[ 7 ] future` | µs: L0 (L1) | 1.70 (1.65) | 1.90 (2.10) | −10.5 % | 1.60 (1.60) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | a candidate's 16 / 256 reads with their datums, ns | L0 (L1) | 322.9 (329.7) | 366.9 (395.2) | −10.1 % | 345.9 (333.0) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | a layer's undo-logged write, its merge included / the attempt's own / a discarded layer's, ns per entry | L0 (L1) (2.) | 36.00 (33.00) | 44.00 (40.00) | −10.0 % | 34.00 (33.50) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc rate | allocating futures · 2 workers | the pauses' share | 0.80 (0.90) | 1.10 (1.00) | −10.0 % | 3.40 (2.20) | not traced; 0.6.0's was measured under load (D150) |
+| tx_costs | a class-side `var` slot write, rewritten and committed (2 000 × 1 000) | added, ns: L0 (L1) | 11.20 (14.20) | 0.70 (10.20) | +9.8 % | 0.20 (0.20) | not traced; 0.6.0's was measured under load (D150) |
+| contexts | a turn's start: `ref send: #yourself` and the turn, pipelined (per message) | µs: L0 (L1) | 2.90 (2.95) | 3.25 (3.30) | −9.2 % | 2.75 (2.80) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | the fold of 256 / 4 096 members, µs | L0 (L1) (2.) | 250.9 (243.6) | 287.4 (276.4) | −9.2 % | 248.9 (244.4) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| strings | ASCII (`a`) · `at:` · 1 024 | ns per call: L0 (L1) | 170.7 (166.9) | 186.9 (186.0) | −8.2 % | 169.8 (169.8) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| strings | ASCII (`a`) · `at:` · 16 384 | ns per call: L0 (L1) | 170.7 (166.9) | 187.9 (186.0) | −8.2 % | 169.8 (169.8) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| contexts | one snapshot entry, `[ a1 ] futureUnder: #(a1)` | µs: L0 (L1) | 2.80 (2.75) | 3.10 (3.05) | −8.2 % | 2.65 (2.65) | not traced; 0.6.0's was measured under load (D150) |
+| strings | ASCII (`a`) · `size` · 1 024 | ns per call: L0 (L1) | 160.2 (157.4) | 174.5 (174.5) | −8.2 % | 158.3 (159.3) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| tm_costs | a read-version extension at a read set of 1 / 8 / 64 | stripe | 4.67 (4.63) | 4.29 (4.20) | +7.9 % | 4.76 (4.71) | not traced; 0.6.0's was measured under load (D150) |
+| contexts | eight snapshot entries | µs: L0 (L1) | 3.55 (3.55) | 3.85 (4.00) | −7.8 % | 3.40 (3.45) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `garbage` (`x := Array new: 1000`, 100 000) (reference) | ms | 72.00 (73.00) | 79.00 (86.00) | −7.6 % | — | not traced |
+| family_costs | a layer's undo-logged write, its merge included / the attempt's own / a discarded layer's, ns per entry | L0 (L1) | 50.50 (51.00) | 55.00 (55.50) | −7.3 % | 47.50 (48.00) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `object` (`x := Message basicNew`, 2 000 000) (1) | ms | 378.0 (372.0) | 347.0 (347.0) | +7.2 % | 342.0 (341.0) | not traced; 0.6.0's was measured under load (D150) |
+| futures demo | 1 ms (1 000, 1 000) · 1 worker | µs of overhead per future | −72.00 (−60.00) | −56.00 (12.00) | −7.1 % | — | not traced |
+| round trips | `(Task execute: [ i ]) value` | 15 workers | 5.02 (4.90) | 5.38 (5.40) | −6.7 % | 5.28 (5.18) | not traced; 0.6.0's was measured under load (D150) |
+| round trips | `([ i ] future) value` | 15 workers | 5.06 (5.06) | 5.44 (5.42) | −6.6 % | 5.36 (5.20) | not traced; 0.6.0's was measured under load (D150) |
+| futures demo | 10 µs (100 000, 10 000) · 4 workers | futures, ms | 358.0 (352.0) | 381.0 (387.0) | −6.0 % | 362.0 (361.0) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `Plain` (the `Plain` loop of `tx_costs`, 1 000 000) (reference) | ms | 3 148.0 (3 147.0) | 3 367.0 (3 342.0) | −5.8 % | 2 847.0 (2 886.0) | the method cache (WS-SC1, D153): 0.6.0's slot collision at `on` gone (D152) |
+| round trips | `TaskScope run:` with one `fork:` and its `join` | 15 workers | 8.24 (8.08) | 8.74 (8.88) | −5.7 % | — | not traced |
+| family_costs | an establishment: 16 / 256 undo entries, ns | L0 (L1) (2.) | 575.9 (568.5) | 722.4 (610.6) | −5.7 % | — | not traced |
+| futures demo | 10 µs (100 000, 10 000) · reference | speed-up | 0.75 (0.75) | 0.71 (0.69) | +5.6 % | 0.76 (0.74) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc rate | allocating futures · 8 workers | the pauses' share | 1.70 (1.70) | 1.80 (1.80) | −5.6 % | 2.30 (2.20) | not traced; 0.6.0's was measured under load (D150) |
+| parks | 2 000 · 15 | predecessor's slot, window 0, ms | 34.00 (34.00) | 36.00 (36.00) | −5.6 % | 34.00 (34.00) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 2 000 · 15 | the predecessor's denial (window 0), µs per member | 17.00 (17.00) | 18.00 (18.00) | −5.6 % | 17.00 (17.00) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| contexts | `asSafeCallable` construction, one captured binding | µs: L0 (L1) | 0.95 (0.95) | 1.00 (1.00) | −5.0 % | 0.90 (0.95) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc roots | actors, idle, then closed (4 000) | pause at the base / the peak / after the release, ms: L0 (L1) (2.) | 5.51 (5.48) | 5.80 (5.83) | −5.0 % | 4.35 (4.32) | not traced; 0.6.0's was measured under load (D150) |
+| parks | 2 000 · 1 | predecessor's slot, window 0, ms | 19.00 (19.00) | 20.00 (20.00) | −5.0 % | 19.00 (19.00) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 2 000 · 1 | the predecessor's denial (window 0), µs per member | 9.50 (9.50) | 10.00 (10.00) | −5.0 % | 9.50 (9.50) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| checks-warm | Q.2's 100 µs bodies inside one transaction | warm: speed-up of operations 2 and 3 | 9.25 (9.08) | 8.65 (8.60) | +5.0 % | 9.17 (9.00) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 2 000 · 15 | window 16 | 20.00 (20.00) | 21.00 (21.00) | −4.8 % | 20.00 (20.00) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| classSide | a dynamic binding's default | ns per read beyond the loop's: L0 (L1) | 135.0 (136.0) | 125.0 (129.0) | +4.7 % | — | not traced |
+| contexts | the same under `BorrowRequest readOnly:` of a region's whole footprint (per fork) | µs: L0 (L1) | 39.40 (38.40) | 41.60 (41.30) | −4.6 % | 39.60 (40.00) | not traced; 0.6.0's was measured under load (D150) |
+| gc rate | allocating futures · 2 workers | elapsed, ms: L0 (L1) | 830.0 (822.0) | 877.0 (870.0) | −4.6 % | 853.0 (845.0) | not traced; 0.6.0's was measured under load (D150) |
+| parks | 2 000 · 1 | successor's slot, window 0 | 21.00 (21.00) | 22.00 (22.00) | −4.5 % | 21.00 (21.00) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 2 000 · 1 | the successor's denial (window 0), µs per member | 10.50 (10.50) | 11.00 (11.00) | −4.5 % | 10.50 (10.50) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| strings | ASCII (`a`) · `size` · 16 384 | ns per call: L0 (L1) | 160.2 (152.6) | 175.5 (167.8) | −4.5 % | 152.6 (152.6) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| recovery | 256 · 0 | elapsed, ms: L0 (L1) | 1 616.0 (1 606.3) | 1 691.7 (1 692.9) | −4.5 % | 1 606.3 (1 608.3) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| futures demo | 100 µs (10 000, 10 000) · 8 workers | speed-up | 6.79 (6.81) | 7.29 (7.12) | −4.4 % | 6.82 (6.52) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| family_costs | an establishment: empty / 16 reads / 256 reads, ns | L0 (L1) | 12.40 (12.70) | 11.90 (11.40) | +4.2 % | 10.90 (10.40) | not traced; 0.6.0's was measured under load (D150) |
+| retry | 101 undo entries | re-entry, µs | 1.00 (1.04) | 0.96 (0.96) | +4.2 % | 1.04 (1.08) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| stack band | `garbage` (`x := Array new: 1000`, 100 000) (1) | ms | 72.00 (71.00) | 79.00 (75.00) | −4.0 % | — | not traced |
+| recovery | 16 · 0 | elapsed, ms: L0 (L1) | 309.6 (308.9) | 322.3 (334.2) | −3.9 % | 304.2 (304.2) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | the witness: a verdict entry recorded / dropped, ns | L0 (L1) (2.) | 4.01 (4.15) | 4.32 (4.42) | −3.9 % | 4.21 (4.26) | not traced; 0.6.0's was measured under load (D150) |
+| tm_costs | an attempt's begin and read-only commit | cell: L0 (L1) | 4.94 (4.89) | 5.79 (5.14) | −3.9 % | — | not traced |
+| parks | 10 000 · 1 | the predecessor's denial (window 0), µs per member | 10.00 (9.80) | 10.40 (10.40) | −3.8 % | 9.80 (9.70) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| futures demo | 1 ms (1 000, 1 000) · 2 workers | futures, ms | 425.0 (420.0) | 442.0 (446.0) | −3.8 % | 438.0 (433.0) | not traced; 0.6.0's was measured under load (D150) |
+| parks | 10 000 · 1 | predecessor's slot, window 0, ms | 100.0 (98.00) | 104.0 (104.0) | −3.8 % | 98.00 (97.00) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| futures demo | 10 µs (100 000, 10 000) · 2 workers | speed-up | 1.41 (1.39) | 1.34 (1.31) | +3.7 % | 1.40 (1.42) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| recovery | 16 · 16 | elapsed, ms: L0 (L1) | 312.2 (311.3) | 323.9 (336.4) | −3.6 % | 313.2 (314.0) | not traced; 0.6.0's was measured under load (D150) |
+| recovery | 0 · 0 | elapsed, ms: L0 (L1) | 210.8 (211.0) | 218.9 (231.0) | −3.6 % | 205.8 (206.7) | not traced; 0.6.0's was measured under load (D150) |
+| futures demo | 10 µs (100 000, 10 000) · 2 workers | futures, ms | 643.0 (628.0) | 675.0 (667.0) | −3.6 % | 640.0 (634.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| futures demo | 1 ms (1 000, 1 000) · 4 workers | futures, ms | 216.0 (212.0) | 225.0 (224.0) | −3.6 % | — | not traced |
+| tm_costs | a commit, per read location validated | stripe | 1.92 (1.92) | 1.99 (2.06) | −3.5 % | — | not traced |
+| tm_costs | a read-version extension at a read set of 1 / 8 / 64 | cell: L0 (L1) (3.) | 199.2 (254.0) | 192.5 (190.9) | +3.4 % | — | not traced |
+| gc roots | actors, idle, then closed (4 000) | pause at the base / the peak / after the release, ms: L0 (L1) | 5.24 (5.23) | 5.44 (5.42) | −3.3 % | 3.97 (3.95) | not traced; 0.6.0's was measured under load (D150) |
+| futures demo | 10 µs (100 000, 10 000) · reference | futures, ms | 1 204.0 (1 179.0) | 1 245.0 (1 282.0) | −3.3 % | 1 187.0 (1 217.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| family_costs | a flattened `atomic:` inside the attempt over the block, ns | L0 (L1) | 450.0 (450.0) | 470.0 (465.0) | −3.2 % | 450.0 (445.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| futures demo | 1 ms (1 000, 1 000) · 1 worker | futures, ms | 832.0 (819.0) | 859.0 (886.0) | −3.1 % | — | not traced |
+
+**By less than 3 %:**
+
+| table | row | column (value) | 88b60ca9: L0 (L1) | 0.6.0: L0 (L1) | the candidate's span beyond 0.6.0's | 0.5.0: L0 (L1), where 0.6.0's was measured under load | cause |
+|---|---|---|---:|---:|---:|---:|---|
+| strings | non-ASCII (`ä`) · `at:` · 16 384 | ns per call: L0 (L1) | 10 864.3 (10 986.3) | 10 498.0 (10 559.1) | +2.9 % | — | not traced |
+| contexts | the plan alone, `#(a1) asCapturePlan asIndependentPlan` | µs: L0 (L1) | 17.05 (17.00) | 17.55 (17.70) | −2.8 % | 17.80 (18.00) | not traced; 0.6.0's was measured under load (D150) |
+| checks-warm | Q.2's 100 µs bodies inside one transaction | inline loop, ms | 888.0 (872.0) | 848.0 (830.0) | +2.8 % | 880.0 (882.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 10 000 · 15 | predecessor's slot, window 0, ms | 172.0 (172.0) | 177.0 (179.0) | −2.8 % | 171.0 (172.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 10 000 · 15 | the predecessor's denial (window 0), µs per member | 17.20 (17.20) | 17.70 (17.90) | −2.8 % | 17.10 (17.20) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc rate | allocating futures · 8 workers | elapsed, ms: L0 (L1) | 424.0 (419.0) | 450.0 (436.0) | −2.8 % | 428.0 (427.0) | not traced; 0.6.0's was measured under load (D150) |
+| tm_costs | a read with its read-set entry (64 per attempt) | stripe | 11.49 (11.29) | 12.92 (11.81) | −2.7 % | 11.41 (11.39) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 2 000 · 15 | successor's slot, window 0 | 36.00 (36.00) | 38.00 (37.00) | −2.7 % | — | not traced |
+| parks | 2 000 · 15 | the successor's denial (window 0), µs per member | 18.00 (18.00) | 19.00 (18.50) | −2.7 % | — | not traced |
+| recovery | 256 · 16 | elapsed, ms: L0 (L1) | 3 292.8 (3 247.9) | 3 398.8 (3 383.2) | −2.7 % | 3 227.2 (3 255.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| publication | a SmallInteger through `value`, `([ i ] future) value` | µs per round trip: L0 (L1) | 1.85 (1.85) | 1.90 (1.95) | −2.6 % | — | not traced |
+| gc roots | children, futures parked on a gate (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) | 5.26 (5.23) | 5.40 (5.55) | −2.6 % | 4.03 (3.98) | not traced; 0.6.0's was measured under load (D150) |
+| strings | ASCII (`a`) · `size` · 16 | ns per call: L0 (L1) | 181.2 (177.4) | 186.0 (186.0) | −2.6 % | 168.8 (169.8) | not traced; 0.6.0's was measured under load (D150) |
+| horizon | G.5's program, 10 µs bodies, compute-only callbacks (K = 100 000) · 1 | operation, ms: L0 (L1) | 927.0 (913.0) | 951.0 (997.0) | −2.5 % | 905.0 (908.0) | not traced; 0.6.0's was measured under load (D150) |
+| horizon | the same, each callback allocating one small object (E.4 f) · 1 | operation, ms: L0 (L1) | 1 025.0 (982.0) | 1 051.0 (1 079.0) | −2.5 % | 996.0 (1 011.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc rate | allocating callbacks · 4 workers | elapsed, ms: L0 (L1) | 355.0 (347.0) | 367.0 (364.0) | −2.5 % | 358.0 (357.0) | not traced; 0.6.0's was measured under load (D150) |
+| gc roots | actors, idle, then closed (4 000) | pause at the base / the peak / after the release, ms: L0 (L1) (3.) | 5.15 (5.11) | 5.28 (5.31) | −2.5 % | 3.98 (3.96) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `Array` (`x := Array new: 16`, 2 000 000) (reference) | ms | 590.0 (587.0) | 549.0 (573.0) | +2.4 % | 544.0 (545.0) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | a member's overhead, empty body, one worker: M4 / window 0 / window 16, µs | L0 (L1) | 0.40 (0.40) | 0.41 (0.41) | −2.4 % | — | not traced |
+| strings | ASCII (`a`) · `at:` · 16 | ns per call: L0 (L1) | 189.8 (180.2) | 194.5 (194.5) | −2.4 % | 185.0 (183.1) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| tm_costs | an attempt's begin and read-only commit | stripe | 5.93 (5.69) | 5.56 (5.45) | +2.3 % | 6.00 (6.43) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | a candidate's 16 / 256 reads with their datums, ns | L0 (L1) (2.) | 3 128.1 (3 165.3) | 3 240.7 (3 280.1) | −2.3 % | 3 177.8 (3 092.2) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc serial | 10 µs · 15 workers | elapsed, ms | 89.00 (89.00) | 87.00 (87.00) | +2.3 % | — | not traced |
+| stack band | `object` (`x := Message basicNew`, 2 000 000) (reference) | ms | 344.0 (343.0) | 352.0 (355.0) | −2.3 % | 345.0 (345.0) | not traced; 0.6.0's was measured under load (D150) |
+| checks-warm | G.5's 10 µs bodies inside one transaction | warm: speed-up of operations 2 and 3 | 4.78 (4.74) | 4.64 (4.56) | +2.2 % | 4.85 (4.83) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | 2 000 000 reads over eight environment sizes: ordinary / outer attempt / own redo / D / P / base, ms | L0 (L1) | 414.0 (410.0) | 423.0 (423.0) | −2.1 % | 415.0 (416.0) | not traced; 0.6.0's was measured under load (D150) |
+| futures demo | 100 µs (10 000, 10 000) · reference | futures, ms | 876.0 (872.0) | 895.0 (933.0) | −2.1 % | — | not traced |
+| gc roots | children, futures parked on a gate (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (2.) | 7.39 (7.28) | 7.55 (7.60) | −2.1 % | 6.14 (6.07) | not traced; 0.6.0's was measured under load (D150) |
+| gc burst | outside a transaction (M4) · 15 | first collection after it, ms | 0.39 (0.47) | 0.71 (0.48) | −2.1 % | 1.03 (1.03) | not traced; 0.6.0's was measured under load (D150) |
+| gc serial | 1 µs · 15 workers | elapsed, ms | 49.00 (49.00) | 48.00 (48.00) | +2.1 % | 50.00 (50.00) | not traced; 0.6.0's was measured under load (D150) |
+| checks-warm | G.5's 10 µs bodies inside one transaction | operations 2 and 3, ms | 189.0 (187.5) | 196.0 (193.0) | −2.1 % | 185.5 (185.0) | not traced; 0.6.0's was measured under load (D150) |
+| futures demo | 10 µs (100 000, 10 000) · 4 workers | speed-up | 2.53 (2.47) | 2.42 (2.32) | +2.1 % | 2.50 (2.48) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| stack band | `loop` (`1 to: n do: [ :i | x := i ]`, 4 000 000) (1) | ms | 427.0 (419.0) | 438.0 (436.0) | −2.1 % | 423.0 (423.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc rate | allocating callbacks · 1 worker | elapsed, ms: L0 (L1) | 1 349.0 (1 310.0) | 1 385.0 (1 377.0) | −2.0 % | — | not traced |
+| scaling, M4 | 100 µs (10 000) · 1 | speed-up | 1.05 (1.05) | 0.99 (1.03) | +1.9 % | — | not traced |
+| horizon | the same, each callback allocating one small object (E.4 f) · 15 | operation, ms: L0 (L1) | 101.0 (99.00) | 103.0 (104.0) | −1.9 % | 102.0 (102.0) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `SmallInteger` (`x := x + i`, 4 000 000) (reference) | ms | 557.0 (552.0) | 568.0 (570.0) | −1.9 % | 555.0 (559.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| futures demo | 1 ms (1 000, 1 000) · 2 workers | speed-up | 2.16 (2.11) | 2.07 (1.97) | +1.9 % | — | not traced |
+| parks | 10 000 · 15 | window 16 | 102.0 (102.0) | 104.0 (104.0) | −1.9 % | 100.0 (100.0) | not traced; 0.6.0's was measured under load (D150) |
+| gc rate | allocating futures · 4 workers | elapsed, ms: L0 (L1) | 468.0 (459.0) | 477.0 (497.0) | −1.9 % | 467.0 (468.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 10 000 · 1 | window 16 | 105.0 (105.0) | 107.0 (109.0) | −1.9 % | 103.0 (102.0) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `send` (`x := i yourself`, 4 000 000) (1) | ms | 689.0 (688.0) | 704.0 (702.0) | −1.9 % | — | not traced |
+| stack band | `loop` (`1 to: n do: [ :i | x := i ]`, 4 000 000) (reference) | ms | 428.0 (424.0) | 443.0 (436.0) | −1.8 % | 426.0 (433.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| failures | … 1 024 elements | added beyond the empty transaction, µs: L0 (L1) | 25.88 (25.44) | 26.42 (26.36) | −1.8 % | 25.24 (25.53) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 10 000 · 1 | successor's slot, window 0 | 108.0 (107.0) | 110.0 (111.0) | −1.8 % | 106.0 (106.0) | not traced; 0.6.0's was measured under load (D150) |
+| parks | 10 000 · 1 | the successor's denial (window 0), µs per member | 10.80 (10.70) | 11.00 (11.10) | −1.8 % | 10.60 (10.60) | not traced; 0.6.0's was measured under load (D150) |
+| parks | 10 000 · 1 | window 16 | 109.0 (107.0) | 111.0 (113.0) | −1.8 % | 106.0 (105.0) | not traced; 0.6.0's was measured under load (D150) |
+| failures | … 64 elements | added beyond the empty transaction, µs: L0 (L1) | 15.88 (15.64) | 16.17 (16.36) | −1.8 % | 15.24 (15.23) | not traced; 0.6.0's was measured under load (D150) |
+| owned loops | an owned read, ns a loop iteration | ns | 258.0 (257.7) | 262.7 (264.0) | −1.8 % | — | not traced |
+| futures demo | 100 µs (10 000, 10 000) · 4 workers | futures, ms | 225.0 (222.0) | 229.0 (232.0) | −1.7 % | — | not traced |
+| checks | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | warm, medians of 5 | 9.10 (9.01) | 8.86 (8.83) | +1.7 % | 9.19 (9.21) | not traced; 0.6.0's was measured under load (D150) |
+| gc roots | regions, explicit `OwnedRegion`s (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) | 5.25 (5.25) | 5.38 (5.34) | −1.7 % | 3.97 (3.99) | not traced; 0.6.0's was measured under load (D150) |
+| round trips | `TaskScope run:` with one `fork:` and its `join` | 1 worker | 4.80 (4.80) | 4.88 (4.94) | −1.6 % | 4.72 (4.82) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc burst | inside one transaction (window 16) · 1 | operation, ms | 1 037.0 (1 033.0) | 1 060.0 (1 054.0) | −1.6 % | 1 028.0 (1 030.0) | not traced; 0.6.0's was measured under load (D150) |
+| futures demo | 100 µs (10 000, 10 000) · 1 worker | futures, ms | 863.0 (847.0) | 877.0 (932.0) | −1.6 % | 865.0 (854.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| publication | a transfer result and its claim (`TransferResult build:`, the unit escrowed, `claim`) | µs per round trip: L0 (L1) | 15.70 (15.25) | 15.95 (15.95) | −1.6 % | 14.70 (14.95) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | 2 000 000 reads over eight environment sizes: ordinary / outer attempt / own redo / D / P / base, ms | L0 (L1) (6.) | 440.0 (445.0) | 452.0 (458.0) | −1.5 % | 440.0 (439.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc roots | endpoints, pending `TransferReceiver`s (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (3.) | 5.11 (5.11) | 5.19 (5.19) | −1.5 % | 3.98 (3.97) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | a family extension, 0+0 / 64+0 / 0+64 / 512+512 / 4 096+4 096 retained reads, ns | L0 (L1) (5.) | 24 595.6 (24 570.0) | 25 022.6 (24 976.8) | −1.5 % | 25 068.6 (25 206.9) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `Array` (`x := Array new: 16`, 2 000 000) (1) | ms | 537.0 (529.0) | 552.0 (545.0) | −1.5 % | — | not traced |
+| family_costs | 2 000 000 reads over eight environment sizes: ordinary / outer attempt / own redo / D / P / base, ms | L0 (L1) (4.) | 403.0 (407.0) | 413.0 (419.0) | −1.5 % | 402.0 (403.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc heap | 1000.0 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) (2.) | 42.00 (41.80) | 43.00 (42.60) | −1.4 % | 49.60 (49.60) | not traced; 0.6.0's was measured under load (D150) |
+| gc serial | 10 µs · 1 worker | elapsed, ms | 919.0 (909.0) | 965.0 (932.0) | −1.4 % | 930.0 (914.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| family_costs | the fold of 256 / 4 096 members, µs | L0 (L1) | 24.08 (24.33) | 24.67 (24.88) | −1.4 % | 24.12 (23.88) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 10 000 · 15 | window 16 | 147.0 (147.0) | 149.0 (151.0) | −1.3 % | — | not traced |
+| gc rate | allocating futures · 15 workers | elapsed, ms: L0 (L1) | 467.0 (463.0) | 485.0 (473.0) | −1.3 % | — | not traced |
+| family_costs | 2 000 000 reads over eight environment sizes: ordinary / outer attempt / own redo / D / P / base, ms | L0 (L1) (3.) | 390.0 (395.0) | 400.0 (407.0) | −1.2 % | 391.0 (390.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| doom | 0 | elapsed with the doom, ms | 317.0 (318.0) | 322.0 (331.0) | −1.2 % | 307.0 (308.0) | not traced; 0.6.0's was measured under load (D150) |
+| publication | `ConformancePayloadFailure` with a bounded sequence of 64 elements, typed | µs per round trip: L0 (L1) | 12.50 (12.40) | 12.25 (12.15) | +1.2 % | 12.50 (12.45) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| family_costs | the witness: a datum recorded / dropped; D.2's item 3 / item 2 per entry, ns | L0 (L1) | 3.34 (3.31) | 3.11 (3.27) | +1.2 % | 3.33 (3.30) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| contexts | `TransferResult build: [ Array with: i ]` | µs: L0 (L1) | 12.20 (12.30) | 12.45 (12.50) | −1.2 % | 11.25 (11.30) | not traced; 0.6.0's was measured under load (D150) |
+| tx_costs | an empty transaction (ns per attempt) (400 000 × 1) | added, ns: L0 (L1) | 822.5 (807.5) | 832.5 (840.0) | −1.2 % | 812.5 (820.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| contexts | the plan alone, eight names | µs: L0 (L1) | 182.8 (178.9) | 186.1 (184.9) | −1.1 % | 183.9 (184.5) | not traced; 0.6.0's was measured under load (D150) |
+| classSide | item 4, a slot of a shared region's object | ns per read beyond the loop's: L0 (L1) | 175.0 (175.0) | 178.0 (177.0) | −1.1 % | 168.0 (168.0) | not traced; 0.6.0's was measured under load (D150) |
+| gc rate | allocating futures · 1 worker | elapsed, ms: L0 (L1) | 1 576.0 (1 539.0) | 1 594.0 (1 603.0) | −1.1 % | 1 578.0 (1 566.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| stack band | `SmallInteger` (`x := x + i`, 4 000 000) (1) | ms | 556.0 (541.0) | 572.0 (562.0) | −1.1 % | 551.0 (552.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 10 000 · 15 | successor's slot, window 0 | 187.0 (182.0) | 189.0 (190.0) | −1.1 % | 183.0 (187.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| parks | 10 000 · 15 | the successor's denial (window 0), µs per member | 18.70 (18.20) | 18.90 (19.00) | −1.1 % | 18.30 (18.70) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| futures demo | 1 ms (1 000, 1 000) · 8 workers | speed-up | 7.56 (7.70) | 7.99 (7.78) | −1.0 % | — | not traced |
+| futures demo | 100 µs (10 000, 10 000) · 4 workers | speed-up | 3.98 (4.03) | 3.94 (3.83) | +1.0 % | — | not traced |
+| contexts | a read-only borrow's plan alone, `TaskScope plan: … for: #fork` | µs: L0 (L1) | 30.00 (29.90) | 29.60 (29.20) | +1.0 % | 28.70 (28.70) | not traced; 0.6.0's was measured under load (D150) |
+| failures | `Error signal: 'boundary'` (typed) | added beyond the empty transaction, µs: L0 (L1) | 13.73 (13.29) | 13.87 (14.06) | −1.0 % | 12.69 (12.73) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | R_est's deduplication, 1 / 16 / 2 000 members per input, ns | L0 (L1) (3.) | 118.1 (117.4) | 124.2 (119.3) | −1.0 % | 118.7 (119.1) | not traced; 0.6.0's was measured under load (D150) |
+| tm_costs | a commit, per further written location | stripe | 8.90 (8.72) | 9.17 (8.99) | −1.0 % | 9.33 (9.20) | not traced; 0.6.0's was measured under load (D150) |
+| commit_clock | cells, 1 024 · 15 | no-tick, M/s | 11.12 (11.13) | 11.01 (10.90) | +1.0 % | 11.12 (11.09) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| round trips | `(Task execute: [ i ]) value` | reference: L0 (L1) | 2.02 (2.02) | 2.04 (2.08) | −1.0 % | 1.98 (2.00) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | 2 000 000 reads over eight environment sizes: ordinary / outer attempt / own redo / D / P / base, ms | L0 (L1) (5.) | 407.0 (411.0) | 415.0 (422.0) | −1.0 % | 405.0 (405.0) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | 2 000 000 reads over eight environment sizes: ordinary / outer attempt / own redo / D / P / base, ms | L0 (L1) (2.) | 418.0 (425.0) | 429.0 (436.0) | −0.9 % | 418.0 (417.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| tm_costs | an ordinary write (`plain_write`) | binding | 6.59 (6.61) | 7.13 (6.67) | −0.9 % | 6.62 (6.36) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc rate | allocating callbacks · 2 workers | elapsed, ms: L0 (L1) | 698.0 (675.0) | 718.0 (704.0) | −0.9 % | — | not traced |
+| scaling, M4 | 10 µs (100 000) · 4 | speed-up | 3.73 (3.71) | 3.64 (3.68) | +0.8 % | 3.72 (3.71) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc serial | 10 µs · 4 workers | elapsed, ms | 245.0 (237.0) | 251.0 (247.0) | −0.8 % | 245.0 (243.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| recovery | 256 · 16 | µs per re-execution beyond window 0 | 83.84 (82.08) | 85.36 (84.52) | −0.8 % | 81.05 (82.34) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc serial | 10 µs · 15 workers | inline, ms | 894.0 (922.0) | 882.0 (887.0) | +0.8 % | 894.0 (910.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| owned loops | an owned write repeated | ns | 294.0 (295.0) | 297.3 (298.7) | −0.8 % | 292.0 (291.3) | not traced; 0.6.0's was measured under load (D150) |
+| tm_costs | a read-version extension at a read set of 1 / 8 / 64 | stripe (3.) | 117.0 (121.5) | 113.9 (116.2) | +0.7 % | — | not traced |
+| family_costs | an empty `atomicNested:` layer over the block, ns | L0 (L1) | 720.0 (715.0) | 725.0 (735.0) | −0.7 % | 705.0 (700.0) | not traced; 0.6.0's was measured under load (D150) |
+| tm_costs | a redo write (64 per attempt) | cell: L0 (L1) | 11.51 (11.56) | 11.64 (11.64) | −0.7 % | 12.02 (12.11) | not traced; 0.6.0's was measured under load (D150) |
+| scaling, M4 | 100 µs (10 000) · 15 | speed-up | 12.00 (11.93) | 11.85 (11.29) | +0.7 % | 12.00 (11.96) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| commit_clock | cells, disjoint · 1 | no-tick, M/s | 3.10 (3.08) | 2.99 (3.06) | +0.7 % | — | not traced |
+| retry | 10 001 undo entries | rollback, µs: L0 (L1) | 20.33 (20.33) | 20.83 (20.46) | −0.6 % | 20.29 (20.38) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| round trips | an actor request, `(ref request: #yourself) value` | 1 worker | 3.16 (3.16) | 3.18 (3.26) | −0.6 % | 2.96 (2.98) | not traced; 0.6.0's was measured under load (D150) |
+| tm_costs | a redo write (64 per attempt) | stripe | 11.38 (11.45) | 11.26 (11.31) | +0.6 % | 11.64 (11.61) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `Float` (`f := f + 1.5`, 2 000 000) (reference) | ms | 645.0 (635.0) | 650.0 (649.0) | −0.6 % | 626.0 (632.0) | not traced; 0.6.0's was measured under load (D150) |
+| commit_clock | cells, 64 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) (2.) | 5.42 (5.41) | 5.38 (5.36) | +0.6 % | 5.41 (5.41) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| owned loops | an owned write first in an attempt's loop | ns | 290.7 (290.0) | 288.3 (288.3) | +0.6 % | — | not traced |
+| commit_clock | cells, 1 024 · 15 | tick, M/s: L0 (L1) | 8.78 (8.77) | 8.72 (8.71) | +0.6 % | 8.78 (8.83) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| commit_clock | cells, 1 024 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) (2.) | 0.54 (0.54) | 0.53 (0.52) | +0.6 % | 0.54 (0.54) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc roots | regions, explicit `OwnedRegion`s (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (2.) | 5.76 (5.72) | 6.11 (5.79) | −0.5 % | 4.58 (4.54) | not traced; 0.6.0's was measured under load (D150) |
+| checks-warm | Q.2's 100 µs bodies inside one transaction | operations 2 and 3, ms | 96.00 (96.00) | 98.00 (96.50) | −0.5 % | — | not traced |
+| failures | `ConformancePayloadFailure`, 0 elements | added beyond the empty transaction, µs: L0 (L1) | 15.43 (15.14) | 15.67 (15.51) | −0.5 % | 14.49 (14.48) | not traced; 0.6.0's was measured under load (D150) |
+| commit_clock | cells, one id per attempt, 1 024 · 15 | no-tick, M/s | 10.25 (10.26) | 10.17 (10.20) | +0.5 % | — | not traced |
+| doom | 0 | elapsed without a doom, ms | 207.0 (212.0) | 213.0 (213.0) | −0.5 % | 205.0 (204.0) | not traced; 0.6.0's was measured under load (D150) |
+| gc heap | 1000.0 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) (3.) | 42.60 (42.40) | 42.80 (43.20) | −0.5 % | 50.20 (50.20) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | an establishment: empty / 16 reads / 256 reads, ns | L0 (L1) (3.) | 1 721.7 (1 727.1) | 1 734.4 (1 884.7) | −0.4 % | — | not traced |
+| tm_costs | a commit, per further written location | cell: L0 (L1) | 12.81 (12.70) | 13.18 (12.86) | −0.4 % | — | not traced |
+| tm_costs | an ordinary read (`plain_read`) | stripe | 5.28 (5.24) | 5.22 (5.18) | +0.4 % | — | not traced |
+| classSide | item 2, a bound write-once cell | ns per read beyond the loop's: L0 (L1) | 266.0 (264.0) | 260.0 (263.0) | +0.4 % | — | not traced |
+| doom | 0 | elapsed with the doom, ms | 265.0 (267.0) | 268.0 (272.0) | −0.4 % | 256.0 (262.0) | not traced; 0.6.0's was measured under load (D150) |
+| stack band | `Float` (`f := f + 1.5`, 2 000 000) (1) | ms | 637.0 (631.0) | 639.0 (644.0) | −0.3 % | 629.0 (622.0) | not traced; 0.6.0's was measured under load (D150) |
+| futures demo | 1 ms (1 000, 1 000) · 15 workers | speed-up | 12.13 (11.92) | 11.78 (11.89) | +0.3 % | 11.56 (11.50) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | a family extension, 0+0 / 64+0 / 0+64 / 512+512 / 4 096+4 096 retained reads, ns | L0 (L1) (4.) | 3 072.5 (3 065.7) | 3 080.0 (3 092.9) | −0.2 % | 3 124.9 (3 130.9) | not traced; 0.6.0's was measured under load (D150) |
+| family_costs | a relabel after 1 000 / 10 000 / 100 000 members, in order / interleaved, ns | L0 (L1) (4.) | 42.70 (47.00) | 39.70 (42.60) | +0.2 % | — | not traced |
+| recovery | 0 · 16 | elapsed, ms: L0 (L1) | 219.8 (219.6) | 220.3 (231.4) | −0.2 % | 214.8 (215.1) | not traced; 0.6.0's was measured under load (D150) |
+| tm_costs | an ordinary write (`plain_write`) | cell: L0 (L1) | 21.44 (19.13) | 19.09 (18.90) | +0.2 % | 18.33 (18.40) | not traced; 0.6.0's was measured under load (D150) |
+| commit_clock | stripes, 1 024 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) (2.) | 0.49 (0.49) | 0.46 (0.49) | +0.2 % | — | not traced |
+| gc burst | outside a transaction (M4) · 1 | operation, ms | 1 008.0 (970.0) | 1 047.0 (1 010.0) | −0.2 % | 989.0 (1 001.0) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| gc roots | leases and grants, forks under a read-only borrow (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) | 5.25 (5.26) | 5.14 (5.24) | +0.2 % | 3.97 (3.98) | not traced; 0.6.0's was measured under load (D150) |
+| tm_costs | a commit of one written location | stripe | 12.00 (11.80) | 12.67 (12.02) | −0.2 % | 11.78 (11.94) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| family_costs | an establishment: 16 / 256 redo entries, ns | L0 (L1) | 69.40 (68.40) | 67.50 (68.30) | +0.1 % | — | not traced |
+| commit_clock | cells, 64 · 15 | aborts + extensions per commit, tick / no-tick: L0 (L1) | 4.39 (4.39) | 4.38 (4.37) | +0.1 % | 4.39 (4.38) | 0.6.0's reading under load (D150): back within 0.5.0's range |
+| classSide | item 3, a `SharedCache` lookup | ns per read beyond the loop's: L0 (L1) | 1 368.0 (1 354.0) | 1 372.0 (1 369.0) | −0.1 % | 1 410.0 (1 431.0) | not traced; 0.6.0's was measured under load (D150) |
+
+**0.6.0's rows measured under load, read again.** Of the 267 values 0.6.0's section named beyond
+0.5.0's range, every one measured under load (D150), this candidate's span meets 0.5.0's again in
+**103**; 145 lie beyond 0.5.0's range on the side 0.6.0's did, 19 on the other side. Those beyond,
+by how far this candidate's span lies from 0.5.0's nearer end, the sign the value's own:
+
+| table | row | column (value) | 88b60ca9: L0 (L1) | 0.6.0: L0 (L1), under load | 0.5.0: L0 (L1) | beyond 0.5.0's | side | cause |
+|---|---|---|---:|---:|---:|---:|---|---|
+| tx_costs | a class-side `var` slot write, rewritten and committed (2 000 × 1 000) | added, ns: L0 (L1) | 11.20 (14.20) | 0.70 (10.20) | 0.20 (0.20) | +5500.0 % | 0.6.0's | not traced |
+| tx_costs | a `var` class variable write, rewritten and committed (2 000 × 1 000) | added, ns: L0 (L1) | 8.70 (15.20) | 3.20 (6.70) | −1.30 (0.70) | +1142.9 % | 0.6.0's | not traced |
+| gc serial | 10 µs · 1 worker | pauses, ms | 0.000 (0.000) | 0.000 (0.000) | 1.88 (1.69) | −100.0 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc serial | 10 µs · 1 worker | serial fraction of the operation | 0.000 (0.000) | 0.000 (0.000) | 0.20 (0.18) | −100.0 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc serial | 10 µs · 4 workers | pauses, ms | 0.000 (0.000) | 0.000 (0.000) | 1.57 (1.96) | −100.0 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc serial | 10 µs · 4 workers | serial fraction of the operation | 0.000 (0.000) | 0.000 (0.000) | 0.64 (0.80) | −100.0 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc serial | 10 µs · 15 workers | pauses, ms | 0.000 (0.000) | 0.000 (0.000) | 1.60 (1.57) | −100.0 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc serial | 10 µs · 15 workers | serial fraction of the operation | 0.000 (0.000) | 0.000 (0.000) | 1.88 (1.73) | −100.0 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| tx_costs | a class-side `var` slot read, a stripe (2 000 × 1 000) | added, ns: L0 (L1) | 18.70 (23.70) | 10.20 (15.70) | 8.70 (9.70) | +92.8 % | 0.6.0's | not traced |
+| family_costs | an establishment: 16 / 256 undo entries, ns | L0 (L1) | 73.00 (44.20) | 31.00 (29.30) | 25.00 (23.30) | +76.8 % | 0.6.0's | not traced |
+| gc serial | 1 µs · 15 workers | pauses, ms | 0.88 (0.90) | 1.24 (1.03) | 3.62 (3.03) | −70.3 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc serial | 1 µs · 15 workers | serial fraction of the operation | 1.80 (1.84) | 2.59 (2.15) | 7.24 (6.06) | −69.6 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc rate | allocating futures · 1 worker | the pauses' share | 0.50 (0.50) | 0.60 (0.70) | 1.40 (1.40) | −64.3 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc rate | allocating callbacks · 1 worker | the pauses' share | 0.50 (0.50) | 0.60 (0.50) | 1.30 (1.40) | −61.5 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc rate | allocating futures · 2 workers | the pauses' share | 0.80 (0.90) | 1.10 (1.00) | 3.40 (2.20) | −59.1 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc burst | outside a transaction (M4) · 15 | first collection after it, ms | 0.39 (0.47) | 0.71 (0.48) | 1.03 (1.03) | −54.4 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc burst | inside one transaction (window 16) · 1 | first collection after it, ms | 0.46 (0.49) | 0.49 (0.58) | 1.07 (1.15) | −54.2 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc burst | outside a transaction (M4) · 1 | first collection after it, ms | 0.63 (0.52) | 0.62 (0.68) | 1.33 (1.20) | −47.5 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc heap | 10.0 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) | 0.70 (0.70) | 0.70 (0.70) | 1.30 (1.30) | −46.2 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc heap | 10.0 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) (2.) | 0.70 (0.70) | 0.70 (0.75) | 1.30 (1.30) | −46.2 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc rate | allocating callbacks · 2 workers | the pauses' share | 1.00 (1.10) | 1.00 (1.10) | 2.40 (2.00) | −45.0 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc heap | 10.0 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) (3.) | 0.80 (0.80) | 0.80 (0.80) | 1.50 (1.45) | −44.8 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc burst | inside one transaction (window 16) · 15 | first collection after it, ms | 0.49 (0.54) | 0.53 (0.59) | 0.97 (1.01) | −44.3 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| family_costs | an establishment: 16 / 256 verdict entries, ns | L0 (L1) (2.) | 256.9 (246.8) | 622.7 (571.9) | 413.0 (403.1) | −36.3 % | the other | not traced |
+| gc roots | leases and grants, forks under a read-only borrow (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) | 5.25 (5.26) | 5.14 (5.24) | 3.97 (3.98) | +31.9 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | actors, idle, then closed (4 000) | pause at the base / the peak / after the release, ms: L0 (L1) | 5.24 (5.23) | 5.44 (5.42) | 3.97 (3.95) | +31.7 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | regions, explicit `OwnedRegion`s (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) | 5.25 (5.25) | 5.38 (5.34) | 3.97 (3.99) | +31.6 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | children, futures parked on a gate (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) | 5.26 (5.23) | 5.40 (5.55) | 4.03 (3.98) | +29.8 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc rate | allocating callbacks · 8 workers | the pauses' share | 1.70 (1.70) | 2.00 (1.70) | 2.60 (2.40) | −29.2 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | leases and grants, forks under a read-only borrow (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (3.) | 5.19 (5.14) | 5.14 (5.36) | 4.00 (3.98) | +28.5 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | actors, idle, then closed (4 000) | pause at the base / the peak / after the release, ms: L0 (L1) (3.) | 5.15 (5.11) | 5.28 (5.31) | 3.98 (3.96) | +28.4 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | endpoints, pending `TransferReceiver`s (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (3.) | 5.11 (5.11) | 5.19 (5.19) | 3.98 (3.97) | +28.4 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | regions, explicit `OwnedRegion`s (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (3.) | 5.15 (5.14) | 5.17 (5.09) | 3.98 (4.03) | +27.5 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | endpoints, pending `TransferReceiver`s (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) | 5.29 (5.24) | 5.23 (5.37) | 4.15 (3.97) | +26.3 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | actors, idle, then closed (4 000) | pause at the base / the peak / after the release, ms: L0 (L1) (2.) | 5.51 (5.48) | 5.80 (5.83) | 4.35 (4.32) | +26.0 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | children, futures parked on a gate (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (3.) | 5.41 (5.37) | 5.33 (5.47) | 4.28 (4.21) | +25.5 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc rate | allocating callbacks · 15 workers | the pauses' share | 2.10 (1.90) | 2.00 (2.20) | 2.90 (2.80) | −25.0 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | regions, explicit `OwnedRegion`s (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (2.) | 5.76 (5.72) | 6.11 (5.79) | 4.58 (4.54) | +24.9 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc rate | allocating callbacks · 4 workers | the pauses' share | 1.70 (1.60) | 1.40 (1.80) | 2.20 (2.20) | −22.7 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc rate | allocating futures · 8 workers | the pauses' share | 1.70 (1.70) | 1.80 (1.80) | 2.30 (2.20) | −22.7 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | endpoints, pending `TransferReceiver`s (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (2.) | 5.39 (5.45) | 5.39 (5.85) | 4.44 (4.24) | +21.4 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc heap | 100.1 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) | 4.50 (4.60) | 4.60 (4.60) | 5.70 (5.70) | −19.3 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc heap | 100.1 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) (2.) | 4.60 (4.60) | 4.70 (4.60) | 5.70 (5.70) | −19.3 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc heap | 100.1 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) (3.) | 4.70 (4.80) | 4.80 (4.70) | 6.00 (5.90) | −18.6 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | children, futures parked on a gate (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (2.) | 7.39 (7.28) | 7.55 (7.60) | 6.14 (6.07) | +18.6 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc roots | leases and grants, forks under a read-only borrow (10 000) | pause at the base / the peak / after the release, ms: L0 (L1) (2.) | 7.83 (7.82) | 7.81 (8.36) | 6.65 (6.67) | +17.2 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| parks | 2 000 · 15 | the parks, µs per member | 5.50 (5.50) | 5.50 (4.50) | 6.50 (6.50) | −15.4 % | 0.6.0's | not traced |
+| gc heap | 1000.0 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) | 42.00 (41.80) | 42.60 (42.00) | 49.60 (49.60) | −15.3 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc heap | 1000.0 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) (2.) | 42.00 (41.80) | 43.00 (42.60) | 49.60 (49.60) | −15.3 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| gc heap | 1000.0 MB | wall per collection, ms, 1 / 4 / 15 workers: L0 (L1) (3.) | 42.60 (42.40) | 42.80 (43.20) | 50.20 (50.20) | −15.1 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| stack band | `send` (`x := i yourself`, 4 000 000) (reference) | ms | 799.0 (806.0) | 710.0 (705.0) | 702.0 (702.0) | +13.8 % | 0.6.0's | not traced |
+| family_costs | an establishment: empty / 16 reads / 256 reads, ns | L0 (L1) | 12.40 (12.70) | 11.90 (11.40) | 10.90 (10.40) | +13.8 % | 0.6.0's | not traced |
+| gc rate | allocating futures · 15 workers | the pauses' share | 1.90 (1.90) | 2.00 (1.80) | 2.10 (2.20) | −9.5 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| strings | non-ASCII (`ä`) · `size` · 16 | ns per call: L0 (L1) | 206.0 (202.2) | 205.0 (200.3) | 185.0 (185.0) | +9.3 % | 0.6.0's | not traced |
+| round trips | an actor request, `(ref request: #yourself) value` | reference: L0 (L1) | 3.62 (3.60) | 3.56 (3.62) | 3.30 (3.30) | +9.1 % | 0.6.0's | not traced |
+| stack band | `Plain` (the `Plain` loop of `tx_costs`, 1 000 000) (reference) | ms | 3 148.0 (3 147.0) | 3 367.0 (3 342.0) | 2 847.0 (2 886.0) | +9.0 % | 0.6.0's | the method cache (WS-SC1, D153) |
+| stack band | `object` (`x := Message basicNew`, 2 000 000) (1) | ms | 378.0 (372.0) | 347.0 (347.0) | 342.0 (341.0) | +8.8 % | 0.6.0's | not traced |
+| contexts | `TransferResult build: [ Array with: i ]` | µs: L0 (L1) | 12.20 (12.30) | 12.45 (12.50) | 11.25 (11.30) | +8.0 % | 0.6.0's | not traced |
+| family_costs | an establishment: empty / 16 reads / 256 reads, ns | L0 (L1) (2.) | 179.0 (173.8) | 231.3 (168.0) | 160.8 (161.2) | +7.8 % | 0.6.0's | not traced |
+| soak | the soak's wall time, s a seed | s | 2.23 (2.22) | 2.22 (2.23) | 2.05 (2.06) | +7.8 % | 0.6.0's | not traced |
+| stack band | `Array` (`x := Array new: 16`, 2 000 000) (reference) | ms | 590.0 (587.0) | 549.0 (573.0) | 544.0 (545.0) | +7.7 % | 0.6.0's | not traced |
+| round trips | an actor request, `(ref request: #yourself) value` | 1 worker | 3.16 (3.16) | 3.18 (3.26) | 2.96 (2.98) | +6.0 % | 0.6.0's | not traced |
+| round trips | a fork of one scope of 20 000, one `join` (per fork) | 15 workers | 3.55 (3.60) | 4.10 (4.35) | 3.30 (3.35) | +6.0 % | 0.6.0's | not traced |
+| round trips | a fork of one scope of 20 000, one `join` (per fork) | 1 worker | 2.85 (2.80) | 2.85 (2.80) | 2.65 (2.65) | +5.7 % | 0.6.0's | not traced |
+| round trips | a fork of one scope of 20 000, one `join` (per fork) | reference: L0 (L1) | 3.00 (2.95) | 2.95 (3.00) | 2.80 (2.80) | +5.4 % | 0.6.0's | not traced |
+| family_costs | a layer's undo-logged write, its merge included / the attempt's own / a discarded layer's, ns per entry | L0 (L1) | 50.50 (51.00) | 55.00 (55.50) | 47.50 (48.00) | +5.2 % | 0.6.0's | not traced |
+| family_costs | an establishment: 16 / 256 verdict entries, ns | L0 (L1) | 18.60 (22.50) | 22.40 (23.30) | 26.10 (23.70) | −5.1 % | 0.6.0's | not traced |
+| gc rate | allocating futures · 4 workers | the pauses' share | 2.00 (1.70) | 1.80 (1.60) | 2.40 (2.10) | −4.8 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| tx_costs | a `SharedStorage` write, its share of a commit of 1 000 (2 000 × 1 000) | added, ns: L0 (L1) | 19.70 (20.20) | 24.70 (23.20) | 22.70 (21.20) | −4.7 % | the other | not traced |
+| failures | `ConformancePayloadFailure`, 0 elements | added beyond the empty transaction, µs: L0 (L1) | 15.43 (15.14) | 15.67 (15.51) | 14.49 (14.48) | +4.5 % | 0.6.0's | not traced |
+| strings | ASCII (`a`) · `size` · 16 | ns per call: L0 (L1) | 181.2 (177.4) | 186.0 (186.0) | 168.8 (169.8) | +4.5 % | 0.6.0's | not traced |
+| failures | `Error signal: 'boundary'` (typed) | added beyond the empty transaction, µs: L0 (L1) | 13.73 (13.29) | 13.87 (14.06) | 12.69 (12.73) | +4.4 % | 0.6.0's | not traced |
+| contexts | the plan alone, `#(a1) asCapturePlan asIndependentPlan` | µs: L0 (L1) | 17.05 (17.00) | 17.55 (17.70) | 17.80 (18.00) | −4.2 % | 0.6.0's | not traced |
+| contexts | a read-only borrow's plan alone, `TaskScope plan: … for: #fork` | µs: L0 (L1) | 30.00 (29.90) | 29.60 (29.20) | 28.70 (28.70) | +4.2 % | 0.6.0's | not traced |
+| classSide | item 4, a slot of a shared region's object | ns per read beyond the loop's: L0 (L1) | 175.0 (175.0) | 178.0 (177.0) | 168.0 (168.0) | +4.2 % | 0.6.0's | not traced |
+| tm_costs | an ordinary write (`plain_write`) | cell: L0 (L1) | 21.44 (19.13) | 19.09 (18.90) | 18.33 (18.40) | +4.0 % | 0.6.0's | not traced |
+| futures demo | 10 µs (100 000, 10 000) · 1 worker | speed-up | 0.74 (0.74) | 0.76 (0.72) | 0.77 (0.79) | −3.9 % | 0.6.0's | not traced |
+| round trips | an actor request, `(ref request: #yourself) value` | 15 workers | 5.42 (5.38) | 6.20 (6.14) | 5.12 (5.18) | +3.9 % | 0.6.0's | not traced |
+| tm_costs | a redo write (64 per attempt) | cell: L0 (L1) | 11.51 (11.56) | 11.64 (11.64) | 12.02 (12.11) | −3.8 % | 0.6.0's | not traced |
+| contexts | one snapshot entry, `[ a1 ] futureUnder: #(a1)` | µs: L0 (L1) | 2.80 (2.75) | 3.10 (3.05) | 2.65 (2.65) | +3.8 % | 0.6.0's | not traced |
+| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | warm, medians of 5 | 5.93 (5.80) | 5.85 (5.81) | 6.15 (6.31) | −3.6 % | 0.6.0's | not traced |
+| contexts | a turn's start: `ref send: #yourself` and the turn, pipelined (per message) | µs: L0 (L1) | 2.90 (2.95) | 3.25 (3.30) | 2.75 (2.80) | +3.6 % | 0.6.0's | not traced |
+| tx_costs | an owned write, repeated (the undo filter's hit) (3 000 × 1 000) | added, ns: L0 (L1) | 2.80 (2.50) | 4.80 (7.50) | 3.20 (2.90) | −3.4 % | the other | not traced |
+| doom | 0 | elapsed without a doom, ms | 213.0 (220.0) | 214.0 (217.0) | 206.0 (204.0) | +3.4 % | 0.6.0's | not traced |
+| scaling, M4 | 10 µs (100 000) · 15 | elapsed, ms: L0 (L1) | 86.00 (85.00) | 88.00 (85.00) | 89.00 (89.00) | −3.4 % | 0.6.0's | not traced |
+| tm_costs | a commit, per further written location | stripe | 8.90 (8.72) | 9.17 (8.99) | 9.33 (9.20) | −3.3 % | 0.6.0's | not traced |
+| checks-warm | G.5's 10 µs bodies inside one transaction | first operation, ms | 196.0 (198.0) | 200.0 (196.0) | 190.0 (189.0) | +3.2 % | 0.6.0's | not traced |
+| contexts | a future with no capture, `[ 7 ] future` | µs: L0 (L1) | 1.70 (1.65) | 1.90 (2.10) | 1.60 (1.60) | +3.1 % | 0.6.0's | not traced |
+| futures demo | 1 ms (1 000, 1 000) · 15 workers | speed-up | 12.13 (11.92) | 11.78 (11.89) | 11.56 (11.50) | +3.1 % | 0.6.0's | not traced |
+| round trips | `(Task execute: [ i ]) value` | 15 workers | 5.02 (4.90) | 5.38 (5.40) | 5.28 (5.18) | −3.1 % | the other | not traced |
+| checks | G.5's 10 µs bodies inside one transaction on 15 workers, window 16 (D38's check of the administrator's target, at least 5× cold by D46) | measured | 5.83 (5.56) | 5.81 (5.73) | 6.12 (6.01) | −3.0 % | 0.6.0's | not traced |
+| classSide | item 3, a `SharedCache` lookup | ns per read beyond the loop's: L0 (L1) | 1 368.0 (1 354.0) | 1 372.0 (1 369.0) | 1 410.0 (1 431.0) | −3.0 % | 0.6.0's | not traced |
+| doom | 0 | elapsed with the doom, ms | 317.0 (318.0) | 322.0 (331.0) | 307.0 (308.0) | +2.9 % | 0.6.0's | not traced |
+| round trips | `TaskScope run:` with one `fork:` and its `join` | reference: L0 (L1) | 4.94 (4.94) | 4.86 (4.94) | 4.80 (4.78) | +2.9 % | 0.6.0's | not traced |
+| contexts | eight snapshot entries | µs: L0 (L1) | 3.55 (3.55) | 3.85 (4.00) | 3.40 (3.45) | +2.9 % | 0.6.0's | not traced |
+| family_costs | a relabel after 1 000 / 10 000 / 100 000 members, in order / interleaved, ns | L0 (L1) | 42.90 (41.00) | 43.20 (35.20) | 44.10 (44.20) | −2.7 % | 0.6.0's | not traced |
+| round trips | `([ i ] future) value` | 15 workers | 5.06 (5.06) | 5.44 (5.42) | 5.36 (5.20) | −2.7 % | the other | not traced |
+| failures | … 64 elements | added beyond the empty transaction, µs: L0 (L1) | 15.88 (15.64) | 16.17 (16.36) | 15.24 (15.23) | +2.6 % | 0.6.0's | not traced |
+| tm_costs | a read-version extension at a read set of 1 / 8 / 64 | cell: L0 (L1) | 7.91 (7.50) | 7.63 (7.50) | 6.59 (7.33) | +2.3 % | 0.6.0's | not traced |
+| tm_costs | an ordinary read (`plain_read`) | binding | 5.00 (5.05) | 4.73 (5.13) | 5.21 (5.16) | −2.1 % | 0.6.0's | not traced |
+| scaling, M4 | 1 µs (200 000) · 15 | speed-up | 4.96 (4.83) | 5.02 (4.88) | 4.69 (4.73) | +2.1 % | 0.6.0's | not traced |
+| recovery | 0 · 16 | elapsed, ms: L0 (L1) | 219.8 (219.6) | 220.3 (231.4) | 214.8 (215.1) | +2.1 % | 0.6.0's | not traced |
+| scaling, M4 | 1 µs (200 000) · 15 | elapsed, ms: L0 (L1) | 48.00 (48.00) | 47.00 (48.00) | 49.00 (49.00) | −2.0 % | 0.6.0's | not traced |
+| contexts | an empty plan, `[ 7 ] futureUnder: #()` | µs: L0 (L1) | 2.50 (2.50) | 2.85 (2.90) | 2.45 (2.35) | +2.0 % | 0.6.0's | not traced |
+| publication | a transfer result and its claim (`TransferResult build:`, the unit escrowed, `claim`) | µs per round trip: L0 (L1) | 15.70 (15.25) | 15.95 (15.95) | 14.70 (14.95) | +2.0 % | 0.6.0's | not traced |
+| parks | 10 000 · 15 | window 16 | 102.0 (102.0) | 104.0 (104.0) | 100.0 (100.0) | +2.0 % | 0.6.0's | not traced |
+| gc serial | 1 µs · 15 workers | elapsed, ms | 49.00 (49.00) | 48.00 (48.00) | 50.00 (50.00) | −2.0 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| recovery | 0 · 0 | elapsed, ms: L0 (L1) | 210.8 (211.0) | 218.9 (231.0) | 205.8 (206.7) | +2.0 % | 0.6.0's | not traced |
+| checks-warm | G.5's 10 µs bodies inside one transaction | warm: speed-up of operations 2 and 3 | 6.03 (5.95) | 5.95 (5.86) | 6.15 (6.20) | −2.0 % | 0.6.0's | not traced |
+| parks | 10 000 · 1 | window 16 | 105.0 (105.0) | 107.0 (109.0) | 103.0 (102.0) | +1.9 % | 0.6.0's | not traced |
+| doom | 0 | elapsed with the doom, ms | 371.0 (379.0) | 375.0 (377.0) | 364.0 (360.0) | +1.9 % | 0.6.0's | not traced |
+| family_costs | a family extension, 0+0 / 64+0 / 0+64 / 512+512 / 4 096+4 096 retained reads, ns | L0 (L1) (5.) | 24 595.6 (24 570.0) | 25 022.6 (24 976.8) | 25 068.6 (25 206.9) | −1.9 % | 0.6.0's | not traced |
+| futures demo | 1 ms (1 000, 1 000) · 2 workers | futures, ms | 425.0 (420.0) | 442.0 (446.0) | 438.0 (433.0) | −1.8 % | the other | not traced |
+| tm_costs | a read-version extension at a read set of 1 / 8 / 64 | cell: L0 (L1) (2.) | 26.08 (25.50) | 21.90 (19.91) | 26.56 (27.01) | −1.8 % | 0.6.0's | not traced |
+| gc rate | allocating futures · 2 workers | elapsed, ms: L0 (L1) | 830.0 (822.0) | 877.0 (870.0) | 853.0 (845.0) | −1.8 % | the other | not traced |
+| family_costs | a family extension, 0+0 / 64+0 / 0+64 / 512+512 / 4 096+4 096 retained reads, ns | L0 (L1) (4.) | 3 072.5 (3 065.7) | 3 080.0 (3 092.9) | 3 124.9 (3 130.9) | −1.7 % | 0.6.0's | not traced |
+| parks | 10 000 · 15 | the parks, µs per member | 6.00 (5.50) | 5.70 (5.80) | 6.10 (6.60) | −1.6 % | 0.6.0's | not traced |
+| recovery | 16 · 0 | elapsed, ms: L0 (L1) | 309.6 (308.9) | 322.3 (334.2) | 304.2 (304.2) | +1.5 % | 0.6.0's | not traced |
+| tm_costs | a redo write (8 per attempt) | stripe | 5.97 (5.99) | 6.00 (5.97) | 5.85 (5.88) | +1.5 % | 0.6.0's | not traced |
+| doom | 64 | elapsed with the doom, ms | 881.0 (885.0) | 885.0 (898.0) | 868.0 (860.0) | +1.5 % | 0.6.0's | not traced |
+| strings | non-ASCII (`ä`) · `at:` · 16 | ns per call: L0 (L1) | 220.3 (206.0) | 219.3 (218.4) | 202.2 (203.1) | +1.4 % | 0.6.0's | not traced |
+| family_costs | the witness: a verdict entry recorded / dropped, ns | L0 (L1) (2.) | 4.01 (4.15) | 4.32 (4.42) | 4.21 (4.26) | −1.4 % | the other | not traced |
+| family_costs | an empty `atomicNested:` layer over the block, ns | L0 (L1) | 720.0 (715.0) | 725.0 (735.0) | 705.0 (700.0) | +1.4 % | 0.6.0's | not traced |
+| classSide | a `SharedDictionary` read | ns per read beyond the loop's: L0 (L1) | 1 489.0 (1 488.0) | 1 488.0 (1 472.0) | 1 510.0 (1 533.0) | −1.4 % | 0.6.0's | not traced |
+| tm_costs | a redo write (64 per attempt) | stripe | 11.38 (11.45) | 11.26 (11.31) | 11.64 (11.61) | −1.4 % | 0.6.0's | not traced |
+| strings | ASCII but the last (`ä` last) · `size` · 16 384 | ns per call: L0 (L1) | 4 760.7 (4 760.7) | 4 760.7 (4 760.7) | 4 821.8 (4 821.8) | −1.3 % | 0.6.0's | not traced |
+| doom | 64 | elapsed with the doom, ms | 1 025.0 (1 034.0) | 1 032.0 (1 032.0) | 1 005.0 (1 013.0) | +1.2 % | 0.6.0's | not traced |
+| tm_costs | an attempt's begin and read-only commit | stripe | 5.93 (5.69) | 5.56 (5.45) | 6.00 (6.43) | −1.2 % | 0.6.0's | not traced |
+| doom | 0 | elapsed with the doom, ms | 265.0 (267.0) | 268.0 (272.0) | 256.0 (262.0) | +1.1 % | 0.6.0's | not traced |
+| checks-warm | G.5's 10 µs bodies inside one transaction | operations 2 and 3, ms | 189.0 (187.5) | 196.0 (193.0) | 185.5 (185.0) | +1.1 % | 0.6.0's | not traced |
+| checks-warm | G.5's 10 µs bodies inside one transaction | warm: speed-up of operations 2 and 3 | 4.78 (4.74) | 4.64 (4.56) | 4.85 (4.83) | −1.0 % | 0.6.0's | not traced |
+| doom | 64 | elapsed without a doom, ms | 587.0 (596.0) | 587.0 (600.0) | 581.0 (580.0) | +1.0 % | 0.6.0's | not traced |
+| scaling, M4 | 1 µs (200 000) · 4 | elapsed, ms: L0 (L1) | 96.00 (93.00) | 93.00 (96.00) | 99.00 (97.00) | −1.0 % | 0.6.0's | not traced |
+| scaling, M4 | 10 µs (100 000) · 1 | speed-up | 0.98 (0.96) | 0.96 (0.95) | 1.00 (0.99) | −1.0 % | 0.6.0's | not traced |
+| round trips | `(Task execute: [ i ]) value` | reference: L0 (L1) | 2.02 (2.02) | 2.04 (2.08) | 1.98 (2.00) | +1.0 % | 0.6.0's | not traced |
+| family_costs | a candidate's 16 / 256 reads with their datums, ns | L0 (L1) | 322.9 (329.7) | 366.9 (395.2) | 345.9 (333.0) | −1.0 % | the other | not traced |
+| horizon | the same, each callback allocating one small object (E.4 f) · 15 | operation, ms: L0 (L1) | 101.0 (99.00) | 103.0 (104.0) | 102.0 (102.0) | −1.0 % | the other | not traced |
+| checks | G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2, ratified) | warm, medians of 5 | 9.10 (9.01) | 8.86 (8.83) | 9.19 (9.21) | −1.0 % | 0.6.0's | not traced |
+| doom | 0 | elapsed without a doom, ms | 207.0 (212.0) | 213.0 (213.0) | 205.0 (204.0) | +1.0 % | 0.6.0's | not traced |
+| doom | 0 | elapsed without a doom, ms | 207.0 (219.0) | 212.0 (219.0) | 205.0 (203.0) | +1.0 % | 0.6.0's | not traced |
+| parks | 10 000 · 1 | window 16 | 109.0 (107.0) | 111.0 (113.0) | 106.0 (105.0) | +0.9 % | 0.6.0's | not traced |
+| parks | 10 000 · 1 | successor's slot, window 0 | 108.0 (107.0) | 110.0 (111.0) | 106.0 (106.0) | +0.9 % | 0.6.0's | not traced |
+| parks | 10 000 · 1 | the successor's denial (window 0), µs per member | 10.80 (10.70) | 11.00 (11.10) | 10.60 (10.60) | +0.9 % | 0.6.0's | not traced |
+| tm_costs | a read-version extension at a read set of 1 / 8 / 64 | stripe | 4.67 (4.63) | 4.29 (4.20) | 4.76 (4.71) | −0.8 % | 0.6.0's | not traced |
+| futures demo | 10 µs (100 000, 10 000) · 4 workers | futures, ms | 358.0 (352.0) | 381.0 (387.0) | 362.0 (361.0) | −0.8 % | the other | not traced |
+| checks-warm | G.5's 10 µs bodies outside a transaction | warm: speed-up of operations 2 and 3 | 6.90 (6.82) | 6.89 (6.51) | 7.09 (6.95) | −0.7 % | 0.6.0's | not traced |
+| gc rate | allocating futures · 8 workers | elapsed, ms: L0 (L1) | 424.0 (419.0) | 450.0 (436.0) | 428.0 (427.0) | −0.7 % | the other | not traced |
+| checks-warm | G.5's 10 µs bodies inside one transaction | operations 2 and 3, ms | 148.5 (146.0) | 150.0 (146.0) | 145.0 (144.0) | +0.7 % | 0.6.0's | not traced |
+| owned loops | an owned write repeated | ns | 294.0 (295.0) | 297.3 (298.7) | 292.0 (291.3) | +0.7 % | 0.6.0's | not traced |
+| contexts | the plan alone, eight names | µs: L0 (L1) | 182.8 (178.9) | 186.1 (184.9) | 183.9 (184.5) | −0.6 % | the other | not traced |
+| gc rate | allocating callbacks · 4 workers | elapsed, ms: L0 (L1) | 355.0 (347.0) | 367.0 (364.0) | 358.0 (357.0) | −0.6 % | the other | not traced |
+| horizon | G.5's program, 10 µs bodies, compute-only callbacks (K = 100 000) · 1 | operation, ms: L0 (L1) | 927.0 (913.0) | 951.0 (997.0) | 905.0 (908.0) | +0.6 % | 0.6.0's | not traced |
+| doom | 64 | elapsed without a doom, ms | 577.0 (594.0) | 592.0 (598.0) | 572.0 (574.0) | +0.5 % | 0.6.0's | not traced |
+| family_costs | R_est's deduplication, 1 / 16 / 2 000 members per input, ns | L0 (L1) (3.) | 118.1 (117.4) | 124.2 (119.3) | 118.7 (119.1) | −0.5 % | the other | not traced |
+| contexts | the same under `BorrowRequest readOnly:` of a region's whole footprint (per fork) | µs: L0 (L1) | 39.40 (38.40) | 41.60 (41.30) | 39.60 (40.00) | −0.5 % | the other | not traced |
+| family_costs | 2 000 000 reads over eight environment sizes: ordinary / outer attempt / own redo / D / P / base, ms | L0 (L1) (5.) | 407.0 (411.0) | 415.0 (422.0) | 405.0 (405.0) | +0.5 % | 0.6.0's | not traced |
+| stack band | `Float` (`f := f + 1.5`, 2 000 000) (reference) | ms | 645.0 (635.0) | 650.0 (649.0) | 626.0 (632.0) | +0.5 % | 0.6.0's | not traced |
+| checks-warm | Q.2's 100 µs bodies inside one transaction | operations 2 and 3, ms | 120.5 (123.0) | 124.0 (122.5) | 120.0 (119.0) | +0.4 % | 0.6.0's | not traced |
+| recovery | 16 · 16 | elapsed, ms: L0 (L1) | 312.2 (311.3) | 323.9 (336.4) | 313.2 (314.0) | −0.3 % | the other | not traced |
+| stack band | `Float` (`f := f + 1.5`, 2 000 000) (1) | ms | 637.0 (631.0) | 639.0 (644.0) | 629.0 (622.0) | +0.3 % | 0.6.0's | not traced |
+| gc burst | inside one transaction (window 16) · 1 | operation, ms | 1 037.0 (1 033.0) | 1 060.0 (1 054.0) | 1 028.0 (1 030.0) | +0.3 % | 0.6.0's | the frozen code region (D136), as 0.6.0's section named it |
+| stack band | `object` (`x := Message basicNew`, 2 000 000) (reference) | ms | 344.0 (343.0) | 352.0 (355.0) | 345.0 (345.0) | −0.3 % | the other | not traced |
+| doom | 64 | elapsed with the doom, ms | 729.0 (748.0) | 738.0 (747.0) | 727.0 (721.0) | +0.3 % | 0.6.0's | not traced |
+| family_costs | 2 000 000 reads over eight environment sizes: ordinary / outer attempt / own redo / D / P / base, ms | L0 (L1) | 414.0 (410.0) | 423.0 (423.0) | 415.0 (416.0) | −0.2 % | the other | not traced |
+
+### What moved since 0.6.0, and why where a slice explains it
+
+Read against WS-P12.1's section on 0.6.0's candidate (d3c22e8e) and WS-P11's on 0.5.0's (d8f129a0),
+their rows read again from their records by the same code, and against "Rows beyond 0.6.0's range"
+above:
+
+1. **The load: a quiet night against 0.6.0's working load** (D156 against D150): this section's
+   holds kept D55's rule — the holds' floors (the median of ten readings after the lock was taken)
+   2.85 to 3.47 %; the driver's 150 readings before and after its commands median 2.15 % (1.1 to
+   23.4 %), 11 of them at 5 % or more; the benches' 822 timed runs, each bracketed by two readings,
+   83 repeated after a reading at 5 % or more and 73 kept marked, their readings 1.1 to 40.4 % —,
+   where 0.6.0's ran under the working load, the whole machine at the holds' medians 8.68 to
+   14.73 %. Of the values 0.6.0's section named beyond 0.5.0's range, every one measured under load,
+   this candidate's span meets 0.5.0's again in 103 of 267 ("0.6.0's rows measured under load, read
+   again"); a row whose cause is given as 0.6.0's load is one that moved back, named, not dug into
+   (D75).
+2. **The code: 0.7.0's**, at two layouts ("The builds"): the method cache's lookup (WS-SC1) and
+   ADR-035's slices are new and the version's bump re-lays out the one-unit build (ADR-027's finding
+   P5.5-1), so no row here is compared on identical code, and L1's seed moved the dispatch loop by
+   8 276 bytes.
+3. **D39's three checks hold at both layouts** ("The checks" above), cold: 10.19×, 9.00× and 5.83×
+   (10.05×, 8.69×, 5.56×) against 8×, 7× and 5×.
+4. **C.1's `Plain` loop**: through e4b4bfb — each session's tree over its own session's e4b4bfb, the
+   same binary byte for byte in all three sessions — L0 takes 0.878 to 0.888 of 0.6.0's L0's time
+   over the three environment sizes and L1 0.888 to 0.909 of 0.6.0's L1's, and L0 0.995 to 1.003 of
+   0.5.0's; e4b4bfb itself took 0.965 to 0.969 of its time in WS-P12.1's session (under load) and
+   0.996 to 0.999 of its time in WS-P11's. The cause is the method cache (WS-SC1, D153): at
+   `--gc-frozen-code on`, the default, 0.6.0's direct-mapped cache put
+   `OrderedCollection>>removeFirst` and the inherited `isEmpty` in one slot (2 000 046 misses
+   against 70, about 13 % of the loop's time, D152; ADR-033's notes of WS-PL1), and WS-SC1's two
+   ways keep both (68 misses at every placement), its readings of the `Plain` path at `on` 0.881 to
+   0.905 of its base's (ADR-026's notes of WS-SC1). No size of the environment stands out at either
+   layout.
+5. **No layout landed in the stack band**: every `interp` row reads 0.833 to 1.143 of 0.6.0's at the
+   same layout, under both executors ("The stack band's rows"), against the band's 1.90; the `Plain`
+   rows lowest, by the method cache.
+6. **The collector's rows** (`gc_costs`): 32 of their values lie beyond 0.6.0's range, 8 by 3 % or
+   more, 8 of those lower and 0 higher. The collector is 0.6.0's (no slice since changed it); the
+   method cache is emptied at every collection as before (ADR-026 B.5 as amended: the epoch's stamp,
+   `clear` and the emptying unchanged).
+7. **The stack band's rows that moved up**, named, not traced (D75): `send` under the reference
+   executor at 1.125 (1.143) of 0.6.0's and 1.138 (1.148) of 0.5.0's, where on one worker it reads
+   0.979 (0.980) of 0.6.0's; `object` on one worker at 1.089 (1.072) of 0.6.0's and 1.105 (1.091) of
+   0.5.0's; `Array` under the reference executor at 1.075 (1.024) and 1.085 (1.077). Both layouts
+   agree in each. WS-SC1 read `send` at 0.999 to 1.019 of its base under both executors (its own
+   driver, the doits through `manytalk run`, on b61b203e against 95ff2b6a), so its reading does not
+   give these rows a cause; the identity hash's load on every lookup is its named cost there, about
+   3 ns of a send's 66 ns. The reference executor's `Plain` row reads 0.935 (0.942) of 0.6.0's but
+   1.106 (1.090) of 0.5.0's, where the one-worker row is back at 0.998 (1.006) of 0.5.0's: the
+   collision's end shows on both, the rest of the reference executor's gap to 0.5.0 is not traced.
+8. **The collector's rows at quiet holds**: of the 59 collector values 0.6.0's section named beyond
+   0.5.0's range, measured under load, 48 stay beyond it on 0.6.0's side in this night's quiet holds
+   — `gc roots`' pauses up (the region's outward slots are roots, G.3), `gc heap`, `gc rate`, `gc
+   serial` and `gc burst` down —, 3 lie beyond it on the other side and 8 meet 0.5.0's again
+   ("0.6.0's rows measured under load, read again"): the frozen code region's effect that 0.6.0's
+   section named (D136; WS-Z5r's readings), not its load.
+9. **The image**: 17 925 392 bytes against 0.6.0's 17 509 672 (+2.4 %, the corpus's growth with
+   ADR-035's slices), formed into the frozen code region at every load as in 0.6.0.
+10. **The flag's idle rows** ("ManyTalk 0.7: restricted's and broad's idle rows" below): G.5 (ii)'s
+   median of the five placements +3.12 % against 0.6.0's +2.85 % and 0.5.0's +2.98 %, within 0.6.0's
+   spread; `broad` − `restricted` −0.42 to +0.17 %, within L.5 (ii)'s 2 %.
+11. **215 values lie beyond 0.6.0's range, 83 of them by 3 % or more** ("Rows beyond 0.6.0's range",
+   the list, named): 15 up and 68 down at 3 % or more (the sign the value's own: a time up is
+   slower, a speed-up up faster), by table: family_costs 11 (2 up, 9 down), futures demo 11 (2 up, 9
+   down), contexts 10 (0 up, 10 down), parks 9 (0 up, 9 down), tx_costs 6 (3 up, 3 down), stack band
+   6 (2 up, 4 down), tm_costs 5 (3 up, 2 down), round trips 5 (0 up, 5 down), gc rate 4 (0 up, 4
+   down), strings 4 (0 up, 4 down), recovery 4 (0 up, 4 down), retry 2 (1 up, 1 down), gc serial 2
+   (0 up, 2 down), gc roots 2 (0 up, 2 down), checks-warm 1 (1 up, 0 down), classSide 1 (1 up, 0
+   down); by cause: not traced; 0.6.0's was measured under load (D150) 96; 0.6.0's reading under
+   load (D150): back within 0.5.0's range 74; not traced 43; the method cache (WS-SC1, D153):
+   0.6.0's slot collision at `on` gone (D152) 2. Where no slice's reading gives a cause, the row is
+   named "not traced" (D75: no per-row digging).
+
+### The moved rows, read against 0.6.0 interleaved (WS-P13b)
+
+A bounded look after the holds (D75, in D131's form; slice WS-P13b) asked one question: are the
+upward moves that the lists above name "not traced" real, or effects of the session and the layout?
+The rows: the stack band's `send`, `object` and `Array`; `family_costs`' establishment with 16 / 256
+undo entries (+42.6 %); `tx_costs`' class-variable rows (+9.8 to +29.9 % of their added ns);
+`tm_costs`' read-version extension (+16.4 %); and `classSide`'s dynamic binding's default (+4.7 %).
+The holds above read this candidate against 0.6.0's rows from another session (WS-P12.1's). This
+look reads both versions in one session, interleaved.
+
+- **Hold B1, 0.6.0 against the candidate.** The configurations: 0.6.0's candidate d3c22e8e, built
+  again from a `git archive` (its `manytalk` at L0 and L1 and its image byte for byte WS-P12.1's),
+  and this section's own L0 and L1 binaries and image. The commands:
+  - the `interp` doits of `platform_costs`, verbatim, each with the baseline's 300 ms warm wait,
+    timed through `manytalk run` over each configuration's own binary and image, six rounds;
+  - `tx_costs --only rollback,detection --runs 5`, one invocation over the four builds (`--build`);
+  - `family_costs --only acceptor,witness,heap`, `tm_costs --only transactional` and `sched_costs
+    --only classSide`, each `--runs 5` with each configuration's own bench, three rounds.
+
+  The configurations alternate run by run, the order reversed every other round. 2026-11-28
+  22:54:05 to 23:40:42, after 528 s of waiting for 60 s below 5 % (Time Machine's `backupd` at up
+  to 398 % of a core, Spotlight's `corespotlightd`: macOS's own, not touched). The floor was
+  2.14 %; the driver's 90 readings median 2.25 % (1.3 to 22.0 %), 9 of them at 5 % or more; 7 of
+  45 bench tries were marked and repeated. Of the `interp` rows' 73 tries, 25 were marked, and the
+  12 whose second try was marked too were kept marked. `tx_costs`' kept try followed a settle
+  guard without a quiet reading (`mediaanalysisd` at 284 %); its rollback section read 1.9 / 2.8 %,
+  and its first try, marked, agrees within 1.3 %. The bound deferred the benches' fourth round.
+- **A first attempt of B1**, 21:55:46, ended at 22:04, when the release machine was restarted. It
+  is void, and its four `interp` rounds stand below as data, not as a reading.
+- **σ**, ADR-026 A.1's: the larger of each version's layout move (|L1 / L0 − 1|) and the four
+  configurations' ranges over their medians. `tx_costs` prints medians only: for it σ is the layout
+  move and the two tries' difference. A row is **really slower** when the candidate over 0.6.0 lies
+  above 1 + σ at both layouts.
+
+B1's medians, `L0 (L1)`:
+
+| table | row | the baseline: the candidate's against 0.6.0's | 0.6.0 (d3c22e8e) | 88b60ca9 | 88b60ca9 over 0.6.0 | σ | B1's verdict |
+|---|---|---:|---:|---:|---:|---:|---|
+| stack band | `send`, reference executor, ms | 1.125 (1.143) | 693.0 (697.0) | 698.0 (693.5) | 1.007 (0.995) | 0.016 | within σ |
+| stack band | `send`, one worker, ms | 0.979 (0.980) | 690.0 (691.0) | 695.5 (693.5) | 1.008 (1.004) | 0.037 | within σ |
+| stack band | `object`, one worker, ms | 1.089 (1.072) | 384.5 (365.5) | 344.5 (341.5) | 0.896 (0.934) | 0.138 | within σ |
+| stack band | `Array`, reference executor, ms | 1.075 (1.024) | 571.5 (574.5) | 548.0 (539.5) | 0.959 (0.939) | 0.016 | faster beyond σ |
+| family_costs | an establishment, 16 undo entries, ns | +42.6 % | 25.60 (25.50) | 46.70 (44.10) | 1.824 (1.729) | 0.980 | within σ (two modes) |
+| family_costs | an establishment, 256 undo entries, ns | — | 563.0 (556.1) | 571.2 (562.7) | 1.015 (1.012) | 0.119 | within σ |
+| tm_costs | a read-version extension at a read set of 8, cell, ns | +16.4 % | 26.56 (25.94) | 26.14 (25.73) | 0.984 (0.992) | 0.160 | within σ |
+| tm_costs | a read-version extension at a read set of 1, stripe, ns | +7.9 % | 4.07 (4.71) | 5.22 (4.77) | 1.283 (1.012) | 0.597 | within σ |
+| classSide | a dynamic binding's default, ns per read beyond the loop's | +4.7 % | 127.0 (127.0) | 152.0 (156.0) | **1.197 (1.228)** | 0.039 | **slower** |
+| tx_costs | a `var` class variable write, inside, ms (added ns) | +29.9 % (added) | 617 (617) (3.69 (6.19)) | 669 (674) (29.66 (35.16)) | **1.084 (1.092)** | 0.008 | **slower** |
+| tx_costs | a class-side `var` slot read, a stripe, inside, ms (added ns) | +19.1 % (added) | 604 (611) (12.19 (14.19)) | 656 (662) (36.66 (40.16)) | **1.086 (1.083)** | 0.012 | **slower** |
+| tx_costs | a class-side `var` slot write, inside, ms (added ns) | +9.8 % (added) | 719 (730) (2.19 (8.69)) | 775 (787) (28.16 (35.66)) | **1.078 (1.078)** | 0.015 | **slower** |
+
+`tx_costs`' other rows inside one transaction moved with them: the `var` class variable read 1.084
+(1.090), the owned rows 1.050 to 1.081, the empty transaction 1.024 (1.027). Their outside rows
+and the `SharedStorage` rows, inside and out, read 0.991 to 1.012.
+
+**Across the restart.** The void attempt read the same files with the same driver, 21:57 to 22:02:
+`send` 1.113 (1.118) of 0.6.0's under the reference executor and 1.160 (1.167) on one worker,
+`Array` 1.084 (1.074). After the restart B1 reads 1.007 (0.995), 1.008 (1.004) and 0.959 (0.939).
+The candidate's L0 binary read `send` at 770.5 and 802.0 ms before the restart and 698.0 and 695.5
+after; 0.6.0's L0 read 692.5 and 691.5 before, 693.0 and 690.0 after. One file, one command line,
+moved by 10 to 15 % between two boots of the machine. That is the session's effect (not traced,
+D75), and so the baseline's `send` row is too.
+
+**Hold B2, the bisection** of the rows B1 found slower, at L0, over main's commits in order:
+- 95ff2b6a, whose `manytalk` is d3c22e8e's byte for byte;
+- 8857314c, WS-SC1's method cache alone on 0.6.0's image; its code sections are those of b61b203e,
+  WS-SC1's measured candidate, byte for byte;
+- e6e625be (batch N), 2480581d (batch O) and 106469ab (batch P, whose `manytalk` is b0c525d9's);
+- e2f8c3a1, the cut: its `manytalk` is 88b60ca9's, its image is not;
+- 88b60ca9;
+- two crossed configurations: 88b60ca9's `manytalk` on 0.6.0's image (`x88i06`), and 0.6.0's on
+  88b60ca9's image (`x06i88`).
+
+`tx_costs` ran once over the nine builds, unmarked. `sched_costs --only classSide` ran three
+rounds, alternating, the order reversed every other round. 2026-11-28 23:43:41 to 2026-11-29
+00:30:03, after 62 s of waiting. The floor was 2.41 %; the driver's 92 readings median 2.38 % (1.2
+to 19.3 %), 9 of them at 5 % or more; 11 of 46 tries were marked and repeated. A third command,
+`family_costs` (one round, data only), came last; the bound deferred its second round. The medians:
+
+| row | 95ff2b6a | 8857314c | e6e625be | 2480581d | 106469ab | e2f8c3a1 | 88b60ca9 | `x88i06` | `x06i88` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| classSide: a dynamic binding's default, ns beyond the loop's | 124 | **162** | 160 | 152 | 156 | 154 | 154 | 155 | 127 |
+| classSide: a bound write-once cell, ns beyond the loop's | 257 | **311** | 309 | 288 | 283 | 286 | 287 | 286 | 260 |
+| classSide: a process-local value, ns beyond the loop's | 261 | 260 | 260 | **282** | 281 | 281 | 280 | 281 | 262 |
+| classSide: the loop, ms | 125 | 124 | 125 | 125 | 124 | 125 | 124 | 124 | 125 |
+| tx_costs: a `var` class variable write, outside / inside, ms | 609 / 611 | **660 / 645** | 657 / 642 | **608 / 669** | 608 / 672 | 609 / 669 | 604 / 668 | 609 / 667 | 609 / 617 |
+| tx_costs: a class-side `var` slot read, outside / inside, ms | 576 / 599 | **632 / 631** | 629 / 630 | **590 / 663** | 583 / 652 | 578 / 661 | 580 / 653 | 580 / 660 | 579 / 603 |
+| tx_costs: an owned read, outside / inside, ms | 776 / 804 | 841 / 791 | 838 / **872** | 774 / **795** | 794 / 802 | 776 / **858** | 780 / 857 | 777 / 858 | 777 / 799 |
+| `step::<InAttempt>`, the transaction's dispatch loop (7 524 bytes in every build): its offset in a 16 KiB page | 15 440 | 15 632 | 1 936 | 272 | 2 512 | 2 576 | 2 576 | — | — |
+
+From 8857314c on, no source line of the interpreter's crates changed. Only these did: the
+`manytalk` crate (serve, MCP, the journal, the supervisor, takeover), mt-platform's owner-only
+directories (WS-W2) and, at 106469ab, mt-sched's scheduler; e2f8c3a1's Rust changed only the
+version. In those builds no function of `mt-interp` changed its size. Only the `manytalk` crate's
+implementations of its traits did, and at e2f8c3a1 nine functions changed by the version bump's
+inlining. `send_at::<InAttempt>` has 1 472 bytes in every build, 95ff2b6a's included.
+`x06i88` reads 0.6.0's values and `x88i06` the candidate's, so the image moves none of these
+rows.
+
+**The verdicts:**
+
+1. **`send`**: not real. Interleaved in one session it reads 1.007 (0.995) under the reference
+   executor and 1.008 (1.004) on one worker, within σ, as WS-SC1 read it (1.001 to 1.019). The
+   baseline's 1.125 (1.143) is a session effect: the same file read 1.113 (1.118) before the
+   machine's restart and 1.007 (0.995) after.
+2. **`object` on one worker**: not real. It reads 0.896 (0.934), within σ 0.138: 0.6.0's binaries
+   read it at about 340 or 384 to 394 ms, by run, as the candidate's did in the baseline (376 to
+   434).
+3. **`Array` under the reference executor**: not real. It reads faster beyond σ, 0.959 (0.939),
+   where the void attempt read 1.084 (1.074): the session's.
+4. **`family_costs`' establishment with 16 undo entries**: not real by A.1's rule (σ 0.98). The row
+   has two modes, about 25 and 45 ns, and both versions reach both: 0.6.0's L1 read 48.5 ns once in
+   B1, 95ff2b6a 42.8 and 8857314c 22.1 in B2. In B1 all six of the candidate's runs read the upper
+   mode. With 256 entries the row reads 1.015 (1.012).
+5. **`tm_costs`' read-version extension**: not real, 0.984 (0.992) at a read set of 8. The outlier
+   was 0.6.0's baseline reading, measured under load (D150). Quiet, its binary reads 26.56
+   (25.94) ns, and 0.5.0's read 26.56 (27.01).
+6. **`classSide`'s dynamic binding's default**: **real**, and larger read interleaved: 1.197
+   (1.228), 127 → 152 (156) ns. **It first moves at 8857314c**, WS-SC1's method cache alone (D153),
+   on 0.6.0's own image: 124 → 162 ns. The bound write-once cell's read moves with it (257 → 311
+   ns). The move is the binary's, not the image's. At 2480581d, where no interpreter source changed,
+   the row eased to 152 ns: part of it follows the code's placement. The cache misses nothing in the
+   loop: for 1 000 000 reads on one worker, 2 000 056 hits and 78 misses, the same under its
+   simulation of 0.6.0's cache (the measuring build `placement` of 88b60ca9, `MT_CACHE_SIMS=on`,
+   untimed). So the move is no conflict; it lies in the hit path or in the code's placement, and is
+   not traced further (D75). The process-local value's read moves at 2480581d instead (+8 %), with
+   the code's placement.
+7. **`tx_costs`' class-variable rows**: **real in this session at both layouts**: inside one
+   transaction 1.078 to 1.092 of 0.6.0's time, while the rows outside it read 0.6.0's. **But they
+   follow the build's code placement, not a code change**. They first move at 8857314c, outside and
+   inside the transaction alike (+5 to +10 %), and take their present reading **at 2480581d**,
+   inside alone (+9 to +11 %), where no interpreter source changed. The owned rows inside a
+   transaction move up and down between commits that change no interpreter source; the version bump
+   alone, at e2f8c3a1, moves the owned read from 802 to 858 ms. Meanwhile the dispatch loop's code
+   is the same size in every build, and only its page offset moves. This is ADR-027's finding P5.5-1
+   (the one-unit build re-laid out by a change elsewhere), reproduced in one session and on both of
+   this candidate's layouts.
+
+So one row moved with code: `classSide`'s dynamic binding's default, at WS-SC1's method cache,
+about 30 ns a read. Of the others, the `tx_costs` rows follow the code's placement. The `send`,
+`object` and `Array` rows, `family_costs`' 16 undo entries and the read-version extension are
+effects of the session or the run, not of the code.
+
+### `tools/baseline_check.py` on this section (J.1 step 5)
+
+Without `--with-benches`: "the §34.4 baseline is present, measured on this tree, every check holds"
+— 88b60ca9 an ancestor of `HEAD` with nothing measured changed since, the release machine, the nine
+categories, the recorded checks 10.19×, 9.00× and 5.83× with the warm 10.47×, 9.25× and 6.03× and
+the reshuffle 10.05×, 8.69× and 5.56× beside them, reported and never checked. With
+`--with-benches`, on the release machine after the holds, under the lock and after its own quiet
+start, 16.6 minutes of readings, 8 of them at 5 % or more (the busiest then, the administrator's and
+macOS's own processes, none touched: Little Snitch Agent, mediaanalysisd, searchpartyd,
+spotlightknowledged.updater, accountsd, corespotlightd, duetexpertd); the lock 21:34 to 21:38, 1.7 %
+before the bench: the same verdict, the gate's run of `family_costs --runs 3 --only scaling` reading
+9.64×, 8.91×, 6.01×, each passing.
+
+## ManyTalk 0.7: restricted's and broad's idle rows on the release candidate (88b60ca9)
+
+Slice WS-P13, as WS-P12.1's Part 2 measured 0.6.0's: the flag's rows the release states, measured on
+the candidate itself (88b60ca9, version 0.7.0) at both layouts — `restricted`'s idle cost on the
+`Plain` loop (ADR-022 G.5 (ii), which the administrator's decision D76 accepted for 0.3.0 at about
+3 %) and `idle-broad` on the `Plain` loop (ADR-028 L.5 (ii)) — beside 0.6.0's, WS-P12.1's section
+"ManyTalk 0.6: restricted's and broad's idle rows on the release candidate (d3c22e8e)" above (under
+the working load, D150), and 0.5.0's, WS-P11's (quiet holds), each read again from its records by
+the same code. This section's heading does not name the baseline (ADR-022 G.1's rule), which is the
+section above. The `corpus` section and the stream defaults are not re-measured, nor G.5 (i), (iii),
+`thrash-broad` or `segment`. `level0_costs` of the candidate's L0 tree over the trees' `manytalk`
+and images (`--build`), Hold G1 (the holds' table of the section above), medians of 5, the flag off,
+`restricted` and `broad` alternating run by run. **As for 0.5.0 and 0.6.0, G.5 (ii) runs over five
+placements**, L0, L1 and `-C metadata=placement-2`, `-3` and `-4` (L1's flags otherwise), WS-P9.3's
+departure from "both layouts" that the integrator approved for 0.4.0 and WS-P11 and WS-P12.1 kept,
+so that it compares with D76's reading and theirs, the median of five placements; L0 and L1 are rows
+of the same table. **Measured on a quiet night** (D156), as the section above states (Hold G1's load
+in its table "The load in each hold"). 0.7.0's method cache is new on this path: WS-SC1 read the
+idle rows at `--gc-frozen-code on` 0.89 to 0.92 of its base's and the idle cost (on − off) on the
+`Plain` row 0.92 to 1.95 points above the base's (ADR-026's notes of WS-SC1, finding 5).
+
+| row | the candidate (88b60ca9) | `v0.6.0` (d3c22e8e), under load | 0.5.0's candidate (d8f129a0) |
+|---|---|---|---|
+| G.5 (ii): `restricted`'s idle cost on the `Plain` loop, the median of the five placements (D76: about 3 % accepted for 0.3.0 alone; D82: reported, not a condition of a release) | **+3.12 %** (each placement's median of the three sizes, +2.56 to +3.72 %); all 15 readings median +3.23 % (+1.85 to +3.96 %) | +2.85 % (+1.94 to +3.00 %); all 15 +2.74 % (+0.64 to +4.77 %) | +2.98 % (+2.46 to +4.29 %); all 15 +3.06 % (+2.07 to +4.30 %) |
+| G.5 (ii) at the two layouts (each the median of its three sizes) | L0 +2.56 % (L1 +3.72 %) | L0 +1.94 % (L1 +3.00 %) | L0 +4.29 % (L1 +3.06 %) |
+| L.5 (ii): `idle-broad` on the `Plain` loop, `broad` − `restricted` (paired runs) | −0.42 to +0.17 % over three sizes and two layouts | −0.85 to +0.59 % | −0.61 to +0.28 % |
+| `restricted` − off in `idle-broad`'s runs (a second reading of G.5 (ii), not the one it is read on) | +2.24 to +3.46 %, median +3.16 % | +2.28 to +3.44 %, median +2.73 % | +1.94 to +4.33 %, median +2.37 % |
+
+**G.5 (ii): `restricted`'s idle cost on the `Plain` loop over the placements** (`level0_costs --runs
+5 --idle-runs 5 --only idle --idle-rows plain --pads 0,1280,2560`, Hold G1, five binaries in turn,
+the forms alternating run by run, medians of 5). The flag off against `--level0`, ms, the cost per
+environment size, each placement's median of the three sizes, and 0.6.0's and 0.5.0's medians of the
+same placement's (their placement-2 to -4 their own builds of those flags, other code):
+
+| placement | 0: off | on | % | 1 280: off | on | % | 2 560: off | on | % | median of the sizes | 0.6.0's median of the sizes | 0.5.0's |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| L0 | 2 970 | 3 066 | +3.23 | 2 975 | 3 045 | +2.35 | 2 969 | 3 045 | +2.56 | **+2.56 %** | +1.94 % | +4.29 % |
+| L1 | 2 905 | 3 013 | +3.72 | 2 920 | 3 017 | +3.32 | 2 907 | 3 016 | +3.75 | **+3.72 %** | +3.00 % | +3.06 % |
+| `placement-2` | 2 966 | 3 050 | +2.83 | 2 953 | 3 045 | +3.12 | 2 956 | 3 050 | +3.18 | **+3.12 %** | +1.96 % | +2.56 % |
+| `placement-3` | 2 925 | 3 021 | +3.28 | 2 905 | 3 020 | +3.96 | 2 920 | 3 024 | +3.56 | **+3.56 %** | +2.99 % | +2.46 % |
+| `placement-4` | 2 979 | 3 034 | +1.85 | 2 960 | 3 048 | +2.97 | 2 945 | 3 045 | +3.40 | **+2.97 %** | +2.85 % | +2.98 % |
+
+**The median of the five placements is +3.12 %**, from +2.56 to +3.72 % per placement (all 15
+readings: median +3.23 %, +1.85 to +3.96 %), against 0.6.0's +2.85 % (+1.94 to +3.00 %; all 15
++2.74 %) and 0.5.0's +2.98 % (+2.46 to +4.29 %). **Beyond 0.6.0's spread: no** — the two versions'
+per-placement ranges meet. It reads 0.27 points over 0.6.0's median, its range meeting 0.5.0's;
+WS-SC1's reading of the method cache, the one change on this path, put the idle cost on the `Plain`
+row 0.92 to 1.95 points above its base's (its finding 5); named, not explained away (D75). D76
+accepted "about 3 %" for 0.3.0's release alone. By D82 (the administrator, 2026-11-10: "We then
+defer idle cost to later tuning steps.") this row is reported and published with 0.7.0, as with
+0.6.0, not a condition of its release.
+
+The bench's own record of the section: 150 runs, 14 repeated, 13 kept marked; readings 1.2 to 25.7 %
+(0.6.0's: 150 runs, 49 repeated, 45 kept marked; readings 2.4 to 39.1 %; 0.5.0's: 150 runs, 24
+repeated, 21 kept marked; readings 1.3 to 23.7 %); a run read at 5 % or more before or after it was
+repeated once by the bench, the second try kept.
+
+**`idle-broad` on the `Plain` loop** (Hold G1, `--only idle-broad --ways 0`, one invocation at each
+of the three sizes of the environment, L0 and L1 alternating run by run, medians of 5), its rows in
+µs by WS-P7.2's vernier on the image's millisecond clock (ADR-029 K row 12), 0.6.0's too:
+
+| size, bytes | layout | flag off, µs | `restricted`, µs | `broad`, µs | `restricted` − off | `broad` − off | `broad` − `restricted` (paired) | `v0.6.0` (d3c22e8e), under load: off, `restricted`, `broad`, µs; `restricted` − off; `broad` − `restricted` |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | L0 | 2 957 371 | 3 023 495 | 3 021 875 | 2.24 % | 2.18 % | **-0.05 %** (-0.25 to 0.44 %) | 3 326 972, 3 402 750, 3 414 431; 2.28 %; 0.34 % (-0.99 to 0.91 %) |
+| 0 | L1 | 2 901 235 | 3 001 753 | 2 989 000 | 3.46 % | 3.03 % | **-0.42 %** (-1.00 to 0.13 %) | 3 291 944, 3 381 273, 3 389 566; 2.71 %; 0.25 % (-2.29 to 2.46 %) |
+| 1280 | L0 | 2 954 611 | 3 034 764 | 3 027 380 | 2.71 % | 2.46 % | **-0.24 %** (-0.56 to 0.32 %) | 3 342 878, 3 432 900, 3 418 945; 2.69 %; -0.41 % (-1.74 to 2.71 %) |
+| 1280 | L1 | 2 901 383 | 2 999 561 | 2 991 882 | 3.38 % | 3.12 % | **-0.26 %** (-3.78 to 1.00 %) | 3 293 809, 3 407 130, 3 378 256; 3.44 %; -0.85 % (-2.13 to -0.30 %) |
+| 2560 | L0 | 2 930 520 | 3 022 968 | 3 028 039 | 3.15 % | 3.33 % | **0.17 %** (-0.64 to 0.36 %) | 3 313 714, 3 405 000, 3 424 939; 2.75 %; 0.59 % (-0.33 to 2.78 %) |
+| 2560 | L1 | 2 902 453 | 2 994 397 | 2 993 979 | 3.17 % | 3.15 % | **-0.01 %** (-0.27 to 0.41 %) | 3 302 607, 3 413 680, 3 407 554; 3.36 %; -0.18 % (-1.80 to 1.89 %) |
+
+`broad` against `restricted` reads −0.42 to +0.17 % over the six cells (0.6.0: −0.85 to +0.59 %;
+0.5.0: −0.61 to +0.28 %), within L.5 (ii)'s 2 %; `restricted` against the flag off in the same runs
++2.24 to +3.46 % (0.6.0: +2.28 to +3.44 %; 0.5.0: +1.94 to +4.33 %), the second reading of G.5 (ii)
+beside G1's placements. The three invocations' timed runs: 0 bytes 30 runs, 4 repeated, 4 kept
+marked; readings 1.3 to 18.8 %; 1280 bytes 30 runs, 10 repeated, 8 kept marked; readings 1.4 to
+22.2 %; 2560 bytes 30 runs, 3 repeated, 2 kept marked; readings 1.1 to 17.1 % (0.6.0's: 0 bytes 30
+runs, 7 repeated, 5 kept marked; readings 2.1 to 15.5 %; 1280 bytes 30 runs, 4 repeated, 4 kept
+marked; readings 2.4 to 18.6 %; 2560 bytes 30 runs, 6 repeated, 4 kept marked; readings 2.3 to
+17.8 %).
+
 ## Commands
 
 ```

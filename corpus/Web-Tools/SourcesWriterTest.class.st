@@ -144,6 +144,92 @@ SourcesWriterTest >> testAddsReplacesAndRemovesOneMethodsChunk [
 ]
 
 { #category : #tests }
+SourcesWriterTest >> testASourceBeginningWithACommentIsWrittenAsAFileThatReadsBack [
+	"Slice WS-MC5 (0.7.0's walkthrough, D160): a method whose source begins with a comment — the browser's save of a comment above the pattern, one holding a [ and a line break here — and one with a comment between its keyword parts are rendered with the pattern alone on the definition line and the comments heading the body, in order; the file cuts as the reader cuts it, each chunk under its selector, its source (the pattern, a space, the body) parsing as the method with its comments; saved again, the method's chunk is the method's already, so nothing is written. Until 0.7.0 the pattern was the first two words, the comment's, and the next build could not read the file."
+	| original |
+	original := self fixtureFile.
+	files at: self classFile put: original.
+	[ | var answer text bytes split chunks |
+	self install: '"Edited in [
+	the browser."
+toolWriterCommented: aName
+	^ aName' in: ToolSessionEditFixture classified: #checks.
+	self install: 'toolWriterAt: i "the index" put: v ^ v' in: ToolSessionEditFixture classified: #checks.
+	writer syncMethod: #toolWriterCommented: side: #instance className: 'ToolSessionEditFixture' categories: #().
+	answer := writer syncMethod: #toolWriterAt:put: side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: #() equals: (answer at: 2).
+	text := files textAt: self classFile.
+	self assert: (text includesSubstring: (self tonel: 'ToolSessionEditFixture >> toolWriterCommented: aName [
+%"Edited in [
+%the browser."
+%^ aName
+]')).
+	self assert: (text includesSubstring: (self tonel: 'ToolSessionEditFixture >> toolWriterAt: i put: v [
+%"the index"
+%^ v
+]')).
+	bytes := text utf8Encoded.
+	split := writer chunksOf: bytes.
+	chunks := (split at: 2) select: [ :each | #(#toolWriterCommented: #toolWriterAt:put:) includes: (each at: 5) ].
+	self assert: 2 equals: chunks size.
+	chunks do: [ :each | | node |
+		node := Parser parseMethod: (writer sourceOfChunk: each of: bytes).
+		self assert: (each at: 5) equals: node selector.
+		self assert: 1 equals: node comments size ].
+	answer := writer syncMethod: #toolWriterCommented: side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: #() equals: (answer at: 1).
+	self assert: 2 equals: files writes size ]
+		ensure: [
+			self removeSelector: #toolWriterCommented:.
+			self removeSelector: #toolWriterAt:put: ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testACommentInAHandWrittenPatternIsNoSelector [
+	"Slice WS-MC5: mt_syntax's reader takes everything between >> and the first [ as the pattern, so a hand-written definition line may hold a comment before the pattern or between its parts; the cut names the selectors the reader parses, never the comment (until 0.7.0 a save into such a file added the method a second time, which the next build refused)."
+	| bytes split |
+	bytes := (self tonel: 'Class { #name : #X }
+
+X >> "a comment" unary [ ^ 1 ]
+
+X >> at: i "the index" put: v [ ^ v ]
+
+X >> "an operator" + other [ ^ other ]
+') utf8Encoded.
+	split := writer chunksOf: bytes.
+	self assert: #(#unary #at:put: #+) equals: ((split at: 2) collect: [ :each | each at: 5 ]).
+	self assert: nil equals: (writer selectorOfPattern: '"unterminated ').
+	self assert: #at:put: equals: (writer selectorOfPattern: 'at:i put:v')
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testATextThatWouldNotReadBackIsNotWritten [
+	"Slice WS-MC5's guard: before a file is written its new text is cut as the reader cuts it, and the changed method's chunk parsed: 0.7.0's rendering of a source that began with a comment — 'Farewell >> ""Edited in [' — does not read back, so the writer would refuse it, the image keeping the change, where the rendering of today reads back; a text holding a method twice does not read back either."
+	[ | method good broken |
+	self install: '"Edited in [
+	the browser."
+toolWriterCommented: aName
+	^ aName' in: ToolSessionEditFixture classified: #checks.
+	method := ToolSessionEditFixture compiledMethodAt: #toolWriterCommented:.
+	good := self fixtureFile, (String with: Character lf), (self rendering: #toolWriterCommented:).
+	broken := self fixtureFile, (self tonel: '
+{ #category : #checks }
+ToolSessionEditFixture >> "Edited in [
+%the browser."
+toolWriterCommented: aName
+%^ aName
+]
+').
+	self assert: (writer text: good readsBackAs: { method } only: { #instance. #toolWriterCommented: }).
+	self assert: (writer text: good readsBackAs: { method } only: nil).
+	self deny: (writer text: broken readsBackAs: { method } only: { #instance. #toolWriterCommented: }).
+	self deny: (writer text: broken readsBackAs: { method } only: nil).
+	"A method twice in a file, which the reader refuses (the review of slice WS-MC5, N6)."
+	self deny: (writer text: good, (String with: Character lf), (self rendering: #toolWriterCommented:) readsBackAs: { method } only: nil) ]
+		ensure: [ self removeSelector: #toolWriterCommented: ]
+]
+
+{ #category : #tests }
 SourcesWriterTest >> testAFileWithAByteOrderMarkIsEditedAndKeepsIt [
 	"Slice WS-MC4, its review's m1: a class file an editor saved with UTF-8's byte-order mark reads as without it (the build reads past it), so a method's sync edits it in place, as any file, and a header's sync too; the mark stays the file's first character, every other byte kept."
 	| mark original |
@@ -386,6 +472,112 @@ SourcesWriterTest >> testAFileTakenInIsItsBaseAgainAndAKeptTargetIsWritten [
 ]
 
 { #category : #tests }
+SourcesWriterTest >> testAPackageStIsComparedAsTheRecordItDeclares [
+	"Slice WS-K45 (ADR-035 K.8): a package.st is compared as the record it declares (ClassDefinitionReader readPackage:) — the requirements written as strings, the comment as #comment, the same record: no change, the file its base again —; a comment edited on disk is the target package <name> of state disk, announced once as #packageOnDisk with the disk's text and the image's rendering; the record changed in the image too makes it both; a text that does not read differs, as text."
+	| name path var record var seq var polled var target |
+	name := ('K45Probe', (Array new: 1) identityHash printString, 'x') asSymbol.
+	path := '/sources/', name, '/package.st'.
+	[ PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'The probe of SourcesWriterTest.') ifRefused: [ :refusal | self fail: refusal text ].
+	record := PackageManager packageNamed: name.
+	files at: path put: (writer tonelOfPackage: record).
+	files takeBases.
+	self assert: #() equals: writer poll.
+	files at: path put: 'Package { #name : ''', name, ''', #requires : [ ''Kernel-Objects'' ], #comment : ''The probe of SourcesWriterTest.'', #temporaries : #immutable }'.
+	self assert: #() equals: writer poll.
+	self assert: #() equals: writer poll.
+	files at: path put: '"Edited on disk."
+Package { #name : #', name, ', #requires : [ #''Kernel-Objects'' ] }'.
+	seq := SystemChangeNotifier latestSeq.
+	polled := writer poll.
+	self assert: 1 equals: polled size.
+	target := ((polled at: 1) at: 3) at: 1.
+	self assert: { 'package ', name. #package. name asString. #disk } equals: { target at: 1. target at: 2. target at: 3. target at: 6 }.
+	self assert: ((target at: 7) includesSubstring: 'Edited on disk.').
+	self assert: ((target at: 9) includesSubstring: 'The probe of SourcesWriterTest.').
+	SystemChangeNotifier flush.
+	self assert: 1 equals: (((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each kind == #packageOnDisk ]) size.
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Changed in the image.') ifRefused: [ :refusal | self fail: refusal text ].
+	target := ((writer poll at: 1) at: 3) at: 1.
+	self assert: #both equals: (target at: 6).
+	self assert: ((target at: 9) includesSubstring: 'Changed in the image.').
+	files at: path put: 'Package { #name : '.
+	target := ((writer poll at: 1) at: 3) at: 1.
+	self assert: #package equals: (target at: 2).
+	self assert: 'Package { #name : ' equals: (target at: 7) ]
+		ensure: [ PackageManager apply: (PackageRemoval name: name) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testADifferingPackageStStarvesNoLaterFile [
+	"The review of slice WS-K45 (2): a package.st that differs is compared again only once its package's record changed (comparisonKeyOf:epoch:, the record's state), not at every poll, so that under the host's bound of a few texts a poll (here one) a file after it is compared at the next poll, and the package.st again once the record changed in the image."
+	| name path b var first var second var third |
+	name := ('K45Starve', (Array new: 1) identityHash printString, 'x') asSymbol.
+	path := '/sources/', name, '/package.st'.
+	b := '/sources/Web-Tools/SourcesWriterProbeB.class.st'.
+	[ PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'The starving probe.') ifRefused: [ :refusal | self fail: refusal text ].
+	files at: path put: (writer tonelOfPackage: (PackageManager packageNamed: name)).
+	files at: b put: (self probeClassFile: 'SourcesWriterProbeB' methods: 2 changing: nil).
+	files takeBases.
+	files textFiles: 1.
+	files at: path put: '"Edited on disk."
+Package { #name : #', name, ', #requires : [ #''Kernel-Objects'' ] }'.
+	files at: b put: (self probeClassFile: 'SourcesWriterProbeB' methods: 2 changing: 2).
+	first := writer poll.
+	self assert: { name, '/package.st'. 'Web-Tools/SourcesWriterProbeB.class.st' } equals: (first collect: [ :entry | entry at: 1 ]) asArray.
+	self assert: #(1 0) equals: (first collect: [ :entry | (entry at: 3) size ]) asArray.
+	second := writer poll.
+	self assert: #(1 1) equals: (second collect: [ :entry | (entry at: 3) size ]) asArray.
+	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Changed in the image.') ifRefused: [ :refusal | self fail: refusal text ].
+	third := writer poll.
+	self assert: #both equals: ((((third at: 1) at: 3) at: 1) at: 6) ]
+		ensure: [ PackageManager apply: (PackageRemoval name: name) ifRefused: [ :each | each ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAFileBackAtItsBaseIsAnnouncedAsGone [
+	"The review of slice WS-K45 (6; since WS-MV5 the return published nothing): a file changed on disk and announced, then put back as its base had it, is no longer listed and its target is published once more as a change on disk whose disk version is the base's — the image's here —, so that a page's bar and a workspace told of the change hear that it went; a poll after it publishes nothing."
+	self withProbe: [ | seq var records |
+		self editOnDisk: '^ #image' to: '^ #disk'.
+		self assert: 1 equals: writer poll size.
+		seq := SystemChangeNotifier latestSeq.
+		self editOnDisk: '^ #disk' to: '^ #image'.
+		self assert: #() equals: writer poll.
+		SystemChangeNotifier flush.
+		records := ((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ].
+		self assert: 1 equals: records size.
+		self assert: #methodOnDisk equals: records first kind.
+		self assert: #toolWriterDisk equals: records first selector.
+		self assert: (records first sourceText includesSubstring: '^ #image').
+		"Since slice WS-K45b marked returned, the announcement before it not."
+		self assert: records first isReturned.
+		self assert: #() equals: writer poll.
+		SystemChangeNotifier flush.
+		self assert: 1 equals: (((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ]) size ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAnUnreadFileBackAtItsBaseIsAnnouncedReturned [
+	"Slice WS-K45b (3): a class file that no longer reads as Tonel — its keyword followed by no dictionary — is one target, the whole file (unreadTargetOf:hash:), announced as a change on disk with no version; put back as its base had it, it is announced once more, marked returned and with no version either — the poll's records of a file it could not read are told that it went as any other's."
+	self withProbe: [ | seq var records |
+		seq := SystemChangeNotifier latestSeq.
+		self editOnDisk: 'Class {' to: 'Class ('.
+		self assert: 1 equals: writer poll size.
+		SystemChangeNotifier flush.
+		records := ((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ].
+		self assert: 1 equals: records size.
+		self assert: #classOnDisk equals: records first kind.
+		self deny: records first isReturned.
+		self editOnDisk: 'Class (' to: 'Class {'.
+		self assert: #() equals: writer poll.
+		SystemChangeNotifier flush.
+		records := ((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ].
+		self assert: 2 equals: records size.
+		self assert: records last isReturned.
+		self assert: #classOnDisk equals: records last kind.
+		self assert: records last sourceText isNil ]
+]
+
+{ #category : #tests }
 SourcesWriterTest >> testAReadOnlyProcessRefusesEveryChangeNamingTheWriter [
 	"ADR-035 K6 (b) (slice WS-MV5): where another process writes the project, the check before every change answers readOnly naming it, and a write is refused by the host with the same words."
 	self withProbe: [ | refusal answer |
@@ -396,6 +588,41 @@ SourcesWriterTest >> testAReadOnlyProcessRefusesEveryChangeNamingTheWriter [
 		answer := writer syncPackage: 'Web-Tools'.
 		self assert: #() equals: (answer at: 1).
 		self assert: (((answer at: 2) at: 1) includesSubstring: 'process 7') ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testTheFloorFollowsTheHostAndWaitsForATakeOversJournal [
+	"ADR-035 K.7 (slice WS-MV10): every poll reads the floor again — a new writer named, then this process writing once it took writing over —, but while the host says takingOver (the take-over's change journal waits for the image) it still names the writer before and every write is refused; refloor reads it at once, and a file the writer before changed stays refused by its conflict: a write of it is refused by the host, the file never written over (the slice's review)."
+	self withProbe: [ | var refusal floorNow answer |
+		files readOnly: 'process 7 (manytalk mcp, over stdio)'.
+		self assert: 'process 7 (manytalk mcp, over stdio)' equals: writer readOnly.
+		files readOnly: 'process 8 (manytalk serve on port 8799)'.
+		writer poll.
+		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
+		self assert: #readOnly equals: (refusal at: 1).
+		self assert: ((refusal at: 2) includesSubstring: 'process 8').
+		files setAside: 'build/journal/previous/1'.
+		files takeOver: true.
+		writer poll.
+		floorNow := writer hostFloor.
+		self assert: 'process 8 (manytalk serve on port 8799)' equals: (floorNow at: 1).
+		self assert: true equals: (floorNow at: 2).
+		self assert: 'build/journal/previous/1' equals: (floorNow at: 3).
+		self assert: #readOnly equals: ((writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }) at: 1).
+		files journalStarted.
+		self assert: nil equals: writer refloor.
+		self assert: nil equals: (writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }).
+		"The writer before changed the class's file: the compare refuses it until it is taken in."
+		self editOnDisk: '^ #image' to: '^ #theirs'.
+		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
+		self assert: #conflict equals: (refusal at: 1).
+		answer := writer syncMethod: #toolWriterDisk side: #instance className: 'ToolSessionEditFixture' categories: #().
+		self assert: #() equals: (answer at: 1).
+		self assert: ((answer at: 2) anySatisfy: [ :each | each includesSubstring: 'changed on disk since the image read or wrote it' ]).
+		self assert: ((files textAt: self classFile) includesSubstring: '^ #theirs').
+		self assert: 'process 7' equals: (SourcesWriter holderOf: 'process 7 (manytalk mcp, over stdio)').
+		self assert: 'process 7' equals: (SourcesWriter holderOf: 'process 7 — manytalk serve on port 1').
+		self assert: 'another process' equals: (SourcesWriter holderOf: 'another process') ]
 ]
 
 { #category : #tests }

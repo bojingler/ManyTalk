@@ -18,10 +18,18 @@
 #   4. a fresh image with sources: manytalk build corpus -o kernel.mtimage;
 #   5. the contents staged under one directory of the archive's name — manytalk, kernel.mtimage,
 #      corpus/, README.md, CHANGELOG.md, SECURITY.md, LICENSE, docs/, since slice WS-K7 spec/ and
-#      CONTRIBUTING.md, which the README links, and since slice WS-CC1 claude-code/, the Claude
-#      Code plugin's marketplace (ADR-035 H.1); the sources and documents as the tracked files of
-#      the checkout (git ls-files: nothing untracked travels, an eval run's results/ among it) —
-#      and nothing else (no web/, no target/), checked against that list;
+#      CONTRIBUTING.md, which the README links, since slice WS-CC1 claude-code/, the Claude Code
+#      plugin's marketplace (ADR-035 H.1), and since slice WS-K48 THIRD-PARTY-NOTICES.txt beside
+#      LICENSE (the administrator's decision D154); the sources and documents as the tracked files
+#      of the checkout (git ls-files: nothing untracked travels, an eval run's results/ among it) —
+#      and nothing else (no web/, no target/), checked against that list. The notice comes first:
+#      python3 tools/third_party_notices.py write for the staged binary and the toolchain's host
+#      target — the Rust standard library, the crates built into it, compiler_builtins and core's
+#      Unicode data, from the toolchain's copyright records and tools/third_party_notices.toml —,
+#      generated, never tracked, and its refusal (the binary links a crate, a version or a commit the
+#      notice would not cover) ends the script before an archive is written. The repository's own
+#      THIRD-PARTY-NOTICES.txt beside LICENSE, every target's (D161; slice WS-K52), is no source of
+#      the archive: the archive carries its target's notice under the same name;
 #   6. the links (slice WS-K7): every relative link of the staged Markdown resolves inside the
 #      staged directory — python3 tools/docs_check.py --root <it> with the repository's allow-list,
 #      tools/docs_check_allow.txt —, so a document the archive lacks fails here, before the archive
@@ -31,7 +39,8 @@
 #   8. the smoke test of ADR-021 J.1 step 9 in a scratch directory: unpack, ./manytalk --version
 #      (step 2's line), ./manytalk run --eval '3 + 4' with no --image, no $MANYTALK_IMAGE and no
 #      build/ — the image found next to the executable (G.1), from the unpacked directory and from
-#      an unrelated working directory, nothing built —, and ./manytalk verify corpus kernel.mtimage.
+#      an unrelated working directory, nothing built —, ./manytalk verify corpus kernel.mtimage,
+#      and the notice unpacked beside LICENSE, its first line naming the version (D154).
 # The summary names the commit (and warns when the working tree has uncommitted changes), the
 # archive, its size, its SHA-256 and its top-level listing. Every manytalk run is under a time
 # limit, so a hang ends as a failure.
@@ -93,9 +102,11 @@ unset MANYTALK_IMAGE
 
 # ADR-021 G.1: what the archive holds, and nothing else; spec/ and CONTRIBUTING.md since slice
 # WS-K7, so the README's links resolve in the unpacked archive; claude-code/ since slice WS-CC1,
-# the plugin's marketplace, read in place from the unpacked release (ADR-035 H.1, H.3).
+# the plugin's marketplace, read in place from the unpacked release (ADR-035 H.1, H.3); the
+# third-party notice since slice WS-K48, generated for the binary, not a tracked file (D154).
 bin=manytalk$exe
-contents=( "$bin" kernel.mtimage corpus README.md CHANGELOG.md SECURITY.md LICENSE docs spec CONTRIBUTING.md claude-code )
+notice=THIRD-PARTY-NOTICES.txt
+contents=( "$bin" kernel.mtimage corpus README.md CHANGELOG.md SECURITY.md LICENSE "$notice" docs spec CONTRIBUTING.md claude-code )
 sources=( corpus docs README.md CHANGELOG.md SECURITY.md LICENSE spec CONTRIBUTING.md claude-code )
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || fail "not a git checkout: the archive takes the tracked files of one"
@@ -148,6 +159,11 @@ ls -l "$top/$bin"
 
 step "a fresh image with sources (manytalk build corpus -o kernel.mtimage)"
 limit 600 "$manytalk" build corpus -o "$top/kernel.mtimage" || fail "manytalk build failed"
+
+step "the third-party notice: $notice for $bin (tools/third_party_notices.py; D154)"
+limit 300 "$python" -B "$tools/third_party_notices.py" write --binary "$top/$bin" --version "$version" \
+    --out "$top/$notice" \
+    || fail "the third-party notice would not cover what $bin links (above): no archive is written (ADR-021 G.1, D154)"
 
 step "the sources and documents: the tracked files of ${sources[*]}"
 git ls-files -z -- "${sources[@]}" > "$stage/files.z" || fail "git ls-files failed"
@@ -202,6 +218,12 @@ result=$(cd "$smoke/elsewhere" && limit 120 "$unpacked/$bin" run --eval '3 + 4' 
 echo "$name/$bin run --eval '3 + 4' from an unrelated directory: $result"
 verified=$(cd "$unpacked" && limit 600 ./$bin verify corpus kernel.mtimage) || fail "./$bin verify corpus kernel.mtimage failed: $verified"
 echo "./$bin verify corpus kernel.mtimage: $(printf '%s\n' "$verified" | tail -1)"
+# D154: the notice travels beside LICENSE, written for this release.
+[[ -s $unpacked/$notice && -f $unpacked/LICENSE ]] || fail "$archive did not unpack $notice beside LICENSE"
+notice_line=$(head -1 "$unpacked/$notice")
+[[ $notice_line == "Third-party notices for ManyTalk $version, "* ]] \
+    || fail "$notice begins \"$notice_line\", not with ManyTalk $version"
+echo "$notice: $notice_line"
 if [[ -n $windows ]]; then
     # ADR-024 E.1 and A.4: no C runtime DLL imported, the main thread's 8 MiB stack.
     "$python" -B "$tools/pe_imports.py" --check "$unpacked/$bin" \

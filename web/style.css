@@ -129,6 +129,11 @@ body {
   display: none;
 }
 
+/* After a take-over (ADR-035 K.7; slice WS-MV10) the banner says that this server writes now. */
+.mt-floor-notice[data-state="writes"] {
+  border-color: var(--mt-ok);
+}
+
 .mt-token {
   display: flex;
   flex-wrap: wrap;

@@ -478,6 +478,56 @@ const input = document.getElementById('token');
 const status = document.getElementById('status');
 const notice = document.getElementById('session-notice');
 
+/** How long the notice of a take-over stays (slice WS-MV10). */
+const FLOOR_NOTICE_MS = 60000;
+let floorTimer = null;
+
+/**
+ * The banner of the project's floor (ADR-035 K6 (b), K.7): read-only, naming the process that
+ * writes the project; gone once this server writes — after a take-over (slice WS-MV10) it says so
+ * for a while, naming the writer that ended and where the files that writer changed are taken in.
+ */
+function showFloor(writer, before, setAside = null) {
+  const floor = document.getElementById('floor-notice');
+  if (!floor) {
+    return;
+  }
+  const text = floor.querySelector('.mt-floor-notice-text');
+  clearTimeout(floorTimer);
+  floor.dataset.state = writer === null ? 'writes' : 'readOnly';
+  if (writer !== null) {
+    floor.hidden = false;
+    if (text) {
+      text.textContent = before === null
+        ? `Read-only: ${writer}. This server browses, evaluates and tests; every save is refused.`
+        : `Read-only: the writer changed, ${writer} writes the project now. Every save here is still refused.`;
+    }
+    return;
+  }
+  if (before === null) {
+    floor.hidden = true;
+    if (text) {
+      text.textContent = '';
+    }
+    return;
+  }
+  floor.hidden = false;
+  if (text) {
+    // The review of slice WS-MV10: a session the writer left without its stop was set aside.
+    const aside = setAside === null ? ''
+      : ` It ended without its stop: its change journal was not recovered — what it installed by evaluation and did not write is gone — and is kept under ${setAside}.`;
+    text.textContent = `This server writes the project now: ${before} ended.${aside} Saves are written; a file the writer before changed is listed above the browser — Load from disk… takes it in.`;
+  }
+  floorTimer = setTimeout(() => { floor.hidden = true; }, FLOOR_NOTICE_MS);
+}
+
+// Slice WS-MV10 (ADR-035 K.7): the floor changed while this tab was attached.
+client.events.on('session.floor', (data) => {
+  showFloor(typeof data?.readOnly === 'string' ? data.readOnly : null,
+    typeof data?.before === 'string' ? data.before : null,
+    typeof data?.setAside === 'string' ? data.setAside : null);
+});
+
 if (form && input && status) {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -507,15 +557,7 @@ if (form && input && status) {
 
   client.events.on('session.attached', (session) => {
     // ADR-035 K6 (b) (slice WS-MV5): a server on a project another process writes serves it read-only.
-    const floor = document.getElementById('floor-notice');
-    if (floor) {
-      const writer = typeof session.readOnly === 'string' ? session.readOnly : null;
-      floor.hidden = writer === null;
-      const text = floor.querySelector('.mt-floor-notice-text');
-      if (text) {
-        text.textContent = writer === null ? '' : `Read-only: ${writer}. This server browses, evaluates and tests; every save is refused.`;
-      }
-    }
+    showFloor(typeof session.readOnly === 'string' ? session.readOnly : null, null);
     if (client.isConnected && Number.isInteger(session.number)) {
       status.textContent = `Connected, session ${session.number}`;
       status.title = session.resumed
