@@ -401,8 +401,12 @@ mod tests {
 
     #[test]
     fn a_record_reads_back_and_a_foreign_one_names_nothing() {
+        // An absolute path on the system at hand, with a space in its name.
+        let path = std::path::absolute(std::env::temp_dir().join("a b.token")).unwrap();
         let text = format!(
-            "{RECORD_HEADER}\npid 42\nfile mcp 1:2 /tmp/a b.token\nfile odd 1:2 /x\nfile page 3:4 rel\n"
+            "{RECORD_HEADER}\npid 42\nfile mcp 1:2 {}\nfile odd 1:2 {}\nfile page 3:4 rel\n",
+            path.display(),
+            path.display()
         );
         let record = parse_record(&text);
         assert_eq!(record.pid, Some(42));
@@ -411,7 +415,7 @@ mod tests {
             vec![Entry {
                 kind: Written::McpToken,
                 identity: "1:2".to_string(),
-                path: PathBuf::from("/tmp/a b.token"),
+                path,
             }]
         );
         assert_eq!(parse_record("pid 42\nfile mcp 1:2 /x\n"), Record::default());
