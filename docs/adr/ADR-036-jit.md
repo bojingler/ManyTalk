@@ -342,8 +342,8 @@ assumptions.").
 - *Ordering*: H7's handshake round orders the epoch's advance before any other worker runs the new
   code; a worker's inline caches are its own and need no round.
 - *Publication* (A.3's P2): the compiling worker writes the code into a fresh part of the region —
-  writable for its own thread alone on macOS, not yet executable on Windows (C) —, makes its
-  instructions coherent (`sys_icache_invalidate`, `FlushInstructionCache`) and publishes the
+  writable for its own thread alone on macOS, through the writable view on Windows (C.3) —, makes
+  its instructions coherent (`sys_icache_invalidate`, `FlushInstructionCache`) and publishes the
   code-table entry by a release store. Another worker reads the entry by an acquire load and, before
   its first jump into code of a generation it has not run, synchronises its instruction stream: on
   arm64 an `isb`, as the architecture asks of a processor executing instructions another wrote; on
@@ -427,8 +427,8 @@ ADR-034 A.5).
 
 **C.1 The rule, on both platforms.**
 
-- *W^X always*: no page is writable and executable at once for any thread, even where a system
-  would allow it.
+- *W^X at every address, for every thread*: no thread may write and execute one address at the same
+  time, even where a system would allow it (Windows allows an RWX page; it is never used).
 - *One region*, reserved when the JIT is on and only then, its size a budget (a judgement: 64 MiB of
   address space, committed as it fills); code appended into it and never written once published
   (A.3); a page given back only in a stop, when every code on it is dead. One region also because a
@@ -437,6 +437,9 @@ ADR-034 A.5).
 - *Instructions made coherent* after every write and before their first execution (C.2, C.3), and
   the instruction stream of every other executing worker synchronised once per code generation
   (B.6).
+- *Refused, the JIT is off*: where the system refuses executable memory — `MAP_JIT` under a
+  hardened runtime without the entitlement, a Windows process under ACG (C.3) —, the session runs
+  interpreted with one notice and no retry, as with `--jit off`.
 
 **C.2 macOS on arm64** (Apple's documentation, read on 2026-12-01).
 
@@ -464,41 +467,70 @@ ADR-034 A.5).
 - `mprotect` from writable to executable on a mapping without `MAP_JIT` is not documented for Apple
   silicon; C.5 records its answer, and the design does not use it.
 
-**C.3 Windows on x86-64** (Microsoft's documentation, read on 2026-12-01; WS-J0W's probe).
+**C.3 Windows on x86-64** (Microsoft's documentation, read on 2026-12-01; slice WS-J0W's probe on
+the administrator's Windows machine, Windows 11 Pro with Defender's defaults, 2026-12-01 00:18 to
+00:27: a program of the standard library alone, built with the release profile and `+crt-static`,
+run unsigned from a plain directory).
 
-- `VirtualAlloc` reserves and commits, as `mt-platform`'s `Reservation` does for the heap (ADR-024
-  B.6). Code is written into pages committed `PAGE_READWRITE`, which `VirtualProtect` then makes
-  `PAGE_EXECUTE_READ`. The protection is the process's, not a thread's, so a page is written only
-  before it first becomes executable and never again — A.3's write-once code is what makes that
-  work —, and `FlushInstructionCache` follows ("Applications should call FlushInstructionCache if
-  they generate or modify code in memory"). Changing a page's protection may cost every core running
-  the process a translation flush; WS-J0W reads the price at the machine's worker counts.
-- *Dual mapping*, the alternative: one section mapped twice, a writable view and an executable one
-  (`CreateFileMapping`, `MapViewOfFile`), so no protection ever changes; WS-J0W probes it.
-- *ACG*, the dynamic-code mitigation (`ProhibitDynamicCode`: "prevent the process from generating
-  dynamic code or modifying existing executable code"), is a policy a process or its launcher opts
-  into; ManyTalk sets none. Whether a default or a managed policy sets it is WS-J0W's reading.
-- *CFG*: rustc's `-C control-flow-guard` is off unless asked for ("do not enable Control Flow Guard
-  (the default)"), and the build asks for it nowhere (`.cargo/config.toml`). Were it on,
-  `VirtualAlloc` and `VirtualProtect` treat executable pages as valid call targets by default;
-  `PAGE_TARGETS_INVALID` and `SetProcessValidCallTargets` are a JIT's narrower form.
-- SmartScreen and Smart App Control judge the executable at its start (ADR-024 E.2), before any code
-  is generated. How Defender treats a running unsigned process that makes pages executable is
-  WS-J0W's reading.
-- *WS-J0W's readings* (the administrator's Windows machine, 2026-12-01): *[placeholder until its
-  hand-back: W^X by `VirtualProtect`, RWX, dual mapping, the default mitigation policies, the
-  0.7.0 executable's `DllCharacteristics`, Defender's reaction with and without a mark of the web,
-  and the costs.]*
+- *Two ways keep W^X, and both work by default*, as does an RWX page (recorded, never used):
+  - **dual mapping**: a section backed by the paging file and created with execute and write as its
+    maximum protection (`CreateFileMappingW` with `PAGE_EXECUTE_READWRITE | SEC_COMMIT`), mapped
+    once writable for the compiler and once executable for the workers (`MapViewOfFile3` with
+    `PAGE_READWRITE` and `PAGE_EXECUTE_READ`), the handle closed after mapping; code written through
+    the writable view, then `FlushInstructionCache` over the executable range ("Applications should
+    call FlushInstructionCache if they generate or modify code in memory"). A section created
+    `PAGE_READWRITE` refuses the executable view;
+  - **a protection change**: pages committed `PAGE_READWRITE` (`VirtualAlloc`, as `mt-platform`'s
+    `Reservation` commits the heap's, ADR-024 B.6), written, then made `PAGE_EXECUTE_READ` by
+    `VirtualProtect`, then flushed. The protection is the process's and a page's, so a worker
+    running code on a page would fault while it is writable: with it, a page is written only
+    before it first becomes executable (A.3's write-once code).
+
+  Both worked in a build with CFG, under a restricted medium-integrity token, from a freshly
+  unpacked directory and with a mark of the web on the executable (`Zone.Identifier`, `ZoneId=3`).
+- *The costs* (WS-J0W's loops, means over 1 000, data and not a measurement): a writable-executable
+  flip pair by `VirtualProtect` 1.7 to 1.9 µs for one page (3.4 to 3.8 µs with eight more threads of
+  the process busy), a whole patch cycle by it 1.9 to 2.2 µs (5.8 to 6.1 µs); a patch through dual
+  mapping 62 to 69 ns (66 ns with the threads busy); `FlushInstructionCache` 3 to 4 ns; setting up
+  and tearing down a 64 KiB dual mapping 5.0 to 5.8 µs.
+- *The design for Windows (J2): dual mapping*, the protection change its fallback. It keeps W^X at
+  every address, lets the other workers execute while code is written, and costs a patch about
+  65 ns against microseconds that grow with the busy threads (WS-J0W's conclusion, taken).
+- *The mitigation policies* of the shipped 0.7.0 `manytalk.exe`, read from its running process
+  (`GetProcessMitigationPolicy`), with and without a mark of the web: ACG
+  (`ProcessDynamicCodePolicy`) off, CFG off, the signature policy off, CET shadow stacks off, DEP
+  on; its `DllCharacteristics` `0x8160` (high-entropy addresses, a dynamic base, `NX_COMPAT`,
+  terminal server aware), no `GUARD_CF` — rustc's `-C control-flow-guard` is off unless asked for
+  ("do not enable Control Flow Guard (the default)") and the build asks nowhere
+  (`.cargo/config.toml`) —, no Authenticode certificate; no Exploit Protection override, Smart App
+  Control off and no attack surface reduction rule on that machine.
+- *ACG*, were it imposed from outside (`ProhibitDynamicCode`: "prevent the process from generating
+  dynamic code or modifying existing executable code"), refuses both ways alike with error 1655
+  (`ERROR_DYNAMIC_CODE_BLOCKED`), each refusal logged. The JIT reads `ProcessDynamicCodePolicy` at
+  its start and takes a set policy or a 1655 as C.1's refusal: the interpreter runs, with one
+  notice.
+- *CFG*, were it on: executable memory from `VirtualProtect`, `VirtualAlloc` or an executable view
+  is a valid call target by default, so calls work without `SetProcessValidCallTargets`; the
+  narrower form (`PAGE_TARGETS_INVALID`, then `PAGE_TARGETS_NO_UPDATE` and the call) works through a
+  static import, and fast-failed the process when called through a pointer from `GetProcAddress`
+  (`mt-platform` imports statically, `raw-dylib`). *CET shadow stacks*, were they on, ask that
+  generated code keep `call` and `ret` paired: T1's code is called once from the loop and returns
+  once, and links methods by jumps, never rewriting a return address.
+- *Defender and SmartScreen*: no detection, block or quarantine over about 100 probe processes and
+  more than 200 000 protection changes; the only events were two cloud submissions ("file uploaded
+  for further analysis") of the copies with a mark of the web at their first run. SmartScreen's
+  prompt belongs to a start from Explorer, before any code is generated (ADR-024 E.2; WS-J0W's
+  inference, not observable over a remote shell). No signing, entitlement or setting is needed.
 
 **C.4 The foreign functions, and the crate that holds the `unsafe`** (question 5).
 
 - *macOS* (`libSystem`): `mmap` with `PROT_EXEC` and `MAP_JIT` (D130's `mmap` maps "anonymous,
   private, readable and writable" pages today), `pthread_jit_write_protect_np`,
   `pthread_jit_write_protect_supported_np` and `sys_icache_invalidate`; `munmap` as today.
-- *Windows* (`kernel32`): `VirtualProtect` and `FlushInstructionCache` beside D52's `VirtualAlloc`
-  and `VirtualFree`, declared by hand and linked `raw-dylib` as the others; for dual mapping,
-  `CreateFileMappingW`, `MapViewOfFile3` or `MapViewOfFile` and `UnmapViewOfFile`, only if
-  question 5 chooses it.
+- *Windows* (`kernel32`, declared by hand and linked `raw-dylib` as D52's are): for dual mapping
+  `CreateFileMappingW`, `MapViewOfFile3` (or `MapViewOfFileEx`) and `UnmapViewOfFile`, beside
+  D62's `CloseHandle`; `FlushInstructionCache`; `GetProcessMitigationPolicy` for C.3's ACG test;
+  `VirtualProtect` only should the fallback be built.
 - Each behind a safe wrapper in `mt-platform`: a code region with a write of bytes at an offset
   above the published part and a publication of a range, whose contract keeps W^X and coherence.
   Entering the code is `mt-jit`'s `unsafe` (B.9).
@@ -526,12 +558,11 @@ untimed but for item 8):
 8. The costs: a pair of switches (off, on), the median of a million, in ns; `sys_icache_invalidate`
    of 4 KiB and of 64 KiB.
 
-*The administrator's Windows machine* (slice WS-J0W, 2026-12-01): an unsigned `+crt-static`
-executable built there; W^X by `VirtualProtect` with `FlushInstructionCache`; an RWX page; dual
-mapping; the default mitigation policies of its process (`GetProcessMitigationPolicy`: the dynamic
-code and CFG policies) and the 0.7.0 executable's `DllCharacteristics`; Defender's reaction, with
-and without a mark of the web on the executable; the costs of a protection change and of a flush
-at one and at 63 threads. J2 repeats the passing form in `manytalk.exe` itself.
+*The administrator's Windows machine*: read by WS-J0W on 2026-12-01 (C.3), every item the brief
+named — W^X by `VirtualProtect`, RWX, dual mapping, the default mitigation policies of the probe's
+process and of the 0.7.0 executable's, its `DllCharacteristics`, Defender's reaction with and
+without a mark of the web, and the costs. J2 repeats the passing form in `manytalk.exe` itself,
+with the ACG test of C.3.
 
 ### D. The modes (item 5)
 
@@ -753,19 +784,22 @@ release behind the flag after J2 is question 3's (a). Section 4's tuning steps r
      features need of the JIT only what B.1 states: a `become:` drops the inline caches in its stop,
      an edit is a new method under a new epoch, a persisted image holds no machine code. Nothing in
      M10 changes T1's design, and M10's parcels bring the larger corpus J5 and the levers want.
-5. **Executable memory while the archives are unsigned** (C).
+5. **Executable memory while the archives are unsigned, and its foreign functions** (C).
    - (a) C as designed: on macOS `MAP_JIT` with the per-thread switch in the linker-signed binary,
-     no hardened runtime and no entitlement; on Windows pages written, then made executable by
-     `VirtualProtect`, never written again; one region; the foreign functions of C.4 in
-     `mt-platform`; subject to C.5's checks on both machines.
-   - (b) As (a), with dual mapping on Windows in place of the protection change, should WS-J0W's
-     readings show the change's price at 63 workers or a policy that refuses it.
+     no hardened runtime and no entitlement; on Windows dual mapping, a section backed by the paging
+     file with one writable and one executable view, the protection change its fallback; one region;
+     the JIT off with one notice where a system refuses (ACG, a hardened runtime without the
+     entitlement); C.4's foreign functions in `mt-platform`. Windows' facts are read (WS-J0W), the
+     Mac's checks run with the spike (C.5).
+   - (b) As (a), with the protection change on Windows in place of dual mapping: two foreign
+     functions fewer (`VirtualProtect` and `FlushInstructionCache` beside D52's), at about 2 µs a
+     patch, 6 µs with busy threads, and a page never written once it is executable.
    - (c) Pages writable and executable at once: rejected (W^X; the engine plan's section 3).
    - (d) Signing: a Developer ID with the hardened runtime, the `allow-jit` entitlement and
-     notarisation on macOS, Authenticode on Windows — a reversal of D37 and D52, not needed for the
-     JIT.
-   - *Recommendation: (a)*, (b) if WS-J0W's readings ask for it. C.1's one region keeps (d) open
-     without a change of design.
+     notarisation on macOS, Authenticode on Windows — a reversal of D37 and D52, and not needed: no
+     signing, entitlement or setting is asked by either system for this (C.2, C.3).
+   - *Recommendation: (a).* It keeps W^X at every address on both systems at the lowest price per
+     patch, and C.1's one region keeps (d) open without a change of design.
 6. **The go/no-go's thresholds** (E.6, E.7).
    - (a) As fixed in E.6: go at r(`Plain`), r(`loop`) and r(`send`) at most 0.50 with no row above
      1.05; marginal up to 0.67; E.7's stop rule from WS-J0A's bound.
