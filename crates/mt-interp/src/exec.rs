@@ -974,8 +974,10 @@ fn exec<M: Mode>(
             #[cfg(feature = "interp-stats")]
             {
                 crate::interp_stats::count(crate::interp_stats::Counter::BytecodeSends);
-                let receiver = process.stack[process.stack.len() - 1 - arity as usize];
-                crate::interp_stats::site(heap, frame.bytecodes, pc, receiver);
+                let below = process.stack.len().checked_sub(1 + arity as usize);
+                if let Some(&receiver) = below.and_then(|k| process.stack.get(k)) {
+                    crate::interp_stats::site(heap, frame.bytecodes, pc, receiver);
+                }
             }
             if M::LEVEL0 {
                 // ADR-022 C.1: a candidate send at its site.
@@ -1018,8 +1020,10 @@ fn exec<M: Mode>(
             #[cfg(feature = "interp-stats")]
             {
                 crate::interp_stats::count(crate::interp_stats::Counter::BytecodeSends);
-                let receiver = process.stack[process.stack.len() - 1 - arity as usize];
-                crate::interp_stats::site(heap, frame.bytecodes, pc, receiver);
+                let below = process.stack.len().checked_sub(1 + arity as usize);
+                if let Some(&receiver) = below.and_then(|k| process.stack.get(k)) {
+                    crate::interp_stats::site(heap, frame.bytecodes, pc, receiver);
+                }
             }
             let home_method = match frame.kind {
                 FrameKind::Block => rt_slot(heap, frame.code, block::HOME_METHOD)?,

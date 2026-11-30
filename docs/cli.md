@@ -1177,6 +1177,7 @@ any other value names a file the lines are appended to, unset nothing.
 | `MANYTALK_GC_LOG` | `gc-log` | Report: one record per collection, then one `gc-rule:` line per step of the heap rule with its inputs and choice (r̂, ĉ, B*, the floor, the budget; ADR-032 E.2; slice WS-FC5's probe), in the records' order: the k-th line is the k-th record's collection. The count-up's copies of its scratch heap have neither a record nor a line (their lines, `clock=off`, came among the others until slice WS-K41 left them out); a fixed heap (`--heap-fixed`) takes no rule step, so its collections have records and no line; under `MANYTALK_GC_NURSERY` a copy's `budget=` is the rule's own, not the knob's budget in force, which the record's `nursery_words=` and `threshold_after_words=` give |
 | `MANYTALK_GC_WHATIF=1` | `gc-log` | Adds to each compaction's record the plan's chain without shadows (`chain_uncut=`) and WS-RC5's dense-prefix what-ifs, work the measured pause otherwise does not carry; any other value is off (ADR-034 A.4, B.6; slice WS-RC6) |
 | `MANYTALK_GC_CENSUS` | `gc-census` | Report: the census's counts |
+| `MANYTALK_INTERP_STATS` | `interp-stats` | Report: one JSON object a command — the interpreter's events by count, the bytecodes by opcode, the primitives by name, the send sites by degree, the barrier's checks |
 | `MANYTALK_GC_NURSERY=SIZE` | `gc-log`, `gc-census` | Places the collections every B_Y = max(N_Y, U) words carved above the last copy's top: bytes, or with `K`, `M`, `G`; at least 64K; a malformed value stops the start (ADR-033 D.2) |
 | `MANYTALK_COUNT_UP_SALT=<per mille>` | `count-up-knobs` | The share of the count-up's scratch graph's words in salt, 0 to 700 (D105) |
 | `MANYTALK_COUNT_UP_KNEE_TIMES=<n>` | `count-up-knobs` | Counts the knee on n times its copy as built, 1 to 16 |
@@ -1225,6 +1226,7 @@ and what it measures). The default build compiles none of them.
 | `level0-bound` | measuring | `MANYTALK_LEVEL0_BOUND`, `MANYTALK_LEVEL0_BOUND_TIMING` | ADR-029 A.2 to A.4, A.7 |
 | `gc-log` | measuring | `MANYTALK_GC_LOG`, `MANYTALK_GC_NURSERY` | ADR-031 I.1, J.1; ADR-033 D.2 |
 | `gc-census` | measuring | `MANYTALK_GC_CENSUS`, `MANYTALK_GC_NURSERY` | ADR-031 I.2, J.3 |
+| `interp-stats` | measuring | `MANYTALK_INTERP_STATS` | The engine plan's J0 (D163) |
 | `compact-regions` | measuring | The region size from `MANYTALK_COMPACT_REGION_WORDS` at compile time | ADR-034 E.2 |
 | `count-up-knobs` | measuring | `MANYTALK_COUNT_UP_SALT`, `MANYTALK_COUNT_UP_KNEE_TIMES`, `MANYTALK_COUNT_UP_REF_STRIDE`, `MANYTALK_COUNT_UP_NIL`, `MANYTALK_GC_PROBE`; `RuntimeDiagnostics copyThreads` gains a twelfth field | ADR-032 D.4, D.5; D105, D108 |
 | `placement` | measuring | `MT_PLACEMENT`, `MANYTALK_PLACEMENT_REPORT`, `MT_CACHE_SIMS` | ADR-025 H.4, H.5; ADR-026 B.5 |

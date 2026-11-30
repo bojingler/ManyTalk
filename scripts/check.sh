@@ -114,6 +114,11 @@ lane_l() {
         --features mt-heap/gc-census,mt-authority/gc-census,mt-interp/gc-census,manytalk/gc-census \
         --quiet -- -D warnings
 
+    step "cargo clippy --features interp-stats (J0's measuring build, D163, never shipped; WS-J0A)"
+    ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p mt-interp -p manytalk --all-targets \
+        --features mt-heap/interp-stats,mt-interp/interp-stats,manytalk/interp-stats \
+        --quiet -- -D warnings
+
     step "cargo clippy --features placement (ADR-025 H.4, H.5's measuring build, never shipped)"
     ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p mt-interp -p manytalk --all-targets \
         --features mt-heap/placement,mt-interp/placement,manytalk/placement --quiet -- -D warnings
