@@ -671,8 +671,8 @@ question 6).
 - **No-go** (J1 not recommended; T0 as a bounded look, or nothing): r(`Plain`) above 0.67, a row
   above 1.05 that the spike cannot explain and fix within its bound, or a difference in correctness
   it cannot fix.
-- *Why these numbers* (a judgement, written before the numbers). J1 to J5 come to about two slices
-  of size L and three of M to L (F), and their code — a second architecture's templates and a
+- *Why these numbers* (a judgement, written before the numbers). J1 to J5 come to two slices of
+  size L and three smaller ones (F), and their code — a second architecture's templates and a
   compiler beside the interpreter — is kept through every later change to the interpreter. A factor
   of two on dispatch-bound code is the least that pays for that; the engine plan's illustration,
   three, would be r = 0.33, and the go asks less because T1 is also the first step of T2 and T3. A
@@ -681,7 +681,8 @@ question 6).
   allows a measured row's noise and no harm.
 
 **E.7 The stop rule from WS-J0A** (fixed now). WS-J0A's headroom table bounds each workload's gain
-from above, against floors no baseline compiler reaches. If its bound for the `Plain` row is under
+from above, against floors fixed for any compiler (its plan, Context), so that no baseline tier
+can exceed it. If its bound for the `Plain` row is under
 2.0, the go cannot be met: the spike is not built, and J0's go/no-go reads no-go from the bound
 alone when it is under 1.5 and marginal from 1.5 to 2.0. If the bound for `Plain` is 2.0 or more but
 the bound for the reference suite's ten heaviest tests is under 1.5, the spike is built and the
