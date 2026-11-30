@@ -52,6 +52,12 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
 | TM7 | the security layer (TESSERA §6.5) |
 | TM8 | the merge into `main` |
 
+## Histories
+
+From TM2 on, the gate runs write what happened as a history in the format of
+[docs/history-format.md](docs/history-format.md), which a checker written apart from the
+implementation reads (TESSERA §7.1, §7.2, §7.8).
+
 ## Working on it
 
 The project is an application project (ADR-035 B): this directory's `project.st`, its packages
