@@ -16,22 +16,24 @@
 //!   never taken for the holder: the lock, not the pid, says it, and a process that took the dead
 //!   one's pid holds no lock on its record. This is the project's lock's own means (C.3; slice
 //!   WS-K35), and needs no foreign function.
-//! - `<pid>-<nonce>.holder` beside it, a few lines of text: the pid (for the notes alone), the token
-//!   file's kind, its identity — device and inode on POSIX; on Windows its creation and last-write
-//!   times and its length — and its absolute path. On Windows the locked file cannot be read by
-//!   another process, hence the two files (as the project's lock's `mcp.held` beside `mcp.lock`).
+//! - `<pid>-<nonce>.holder` beside it, a few lines of text: the pid (for the notes alone), the
+//!   token file's kind, its identity ([`identity`]) and its absolute path. On Windows the locked
+//!   file cannot be read by another process, hence the two files (as the project's lock's
+//!   `mcp.held` beside `mcp.lock`).
 //!
 //! Both are created afresh for their user alone (mode 0600 in a directory made 0700 on POSIX; on
-//! Windows the profile's owner-only ACL, as the token files', slice WS-MC4). A record names no token.
+//! Windows the profile's owner-only ACL, as the token files', slice WS-MC4). A record names no
+//! token.
 //!
 //! **The sweep** ([`sweep`]) runs at every `manytalk serve` start, every `manytalk mcp` start with
-//! `--web-port`, and in `manytalk mcp header`: each record whose lock it can take is a dead holder's,
-//! whose token file it removes — only while that file is still the one written (the same identity,
-//! a regular file holding what manytalk writes), so that a later server's file at the same path
-//! stays — and then the record. A live holder's lock refuses it, and its files stay. A token file of
-//! the directory that no live record names — written by manytalk 0.7.0 or earlier, or by a process
-//! that could not record itself — has a holder that cannot be told: it is left as it is, and the
-//! starts name it on standard error. A file is never removed for its pid alone.
+//! `--web-port`, in `manytalk mcp header`, and before every token file is written: each record
+//! whose lock it can take is a dead holder's, whose token file it removes — only while that file
+//! is still the one written (the same identity, a regular file holding what manytalk writes), so
+//! that a later server's file at the same path stays — and then the record. A live holder's lock
+//! refuses it, and its files stay. A token file of the directory that no live record names —
+//! written by manytalk 0.7.0 or earlier, or by a process that could not record itself — has a
+//! holder that cannot be told: it is left as it is, and the starts name it on standard error. A
+//! file is never removed for its pid alone.
 
 use std::fs::File;
 use std::io::Read;
@@ -512,9 +514,8 @@ mod tests {
     fn a_file_changed_since_is_left() {
         let dir = scratch("changed");
         let file = dir.join("page.url");
-        std::fs::write(&file, format!("http://127.0.0.1:1/?token={TOKEN_A}\n")).unwrap();
-        dead_record(&dir, 1, &file, Written::TokenFile);
-        // The record names the file as it is now, whose content is no longer manytalk's.
+        // The record names the file as it is now — its identity matching —, whose content is no
+        // longer what manytalk writes: written over in place by hand, say.
         std::fs::write(&file, "my own notes now\n").unwrap();
         dead_record(&dir, 1, &file, Written::TokenFile);
         let swept = sweep(&dir);
