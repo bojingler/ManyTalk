@@ -1,0 +1,281 @@
+"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore), written before I answer anything that depends on them; my log is my store's entries. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2956). A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none)."
+Class {
+	#name : #TesseraRaftNode,
+	#superclass : #IdentityObject,
+	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped' ],
+	#category : 'Tessera-Simulation'
+}
+
+{ #category : #'instance creation' }
+TesseraRaftNode class >> id: anId peers: someIds group: aGroup store: aStore incarnation: anIncarnation timing: anArray [
+	^ self new setId: anId peers: someIds group: aGroup store: aStore incarnation: anIncarnation timing: anArray
+]
+
+{ #category : #replication }
+TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into: someActions [
+	"AppendEntries: refused for an earlier term or a failed consistency check; otherwise a conflicting suffix truncated, the missing entries appended, the commit index raised to what the leader committed and I hold."
+	| term prevIndex ok entries match |
+	term := self term.
+	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0 } } ].
+	role := #follower.
+	leader := aMessage at: 3.
+	self resetDeadline: aTime random: aRandom into: someActions.
+	prevIndex := aMessage at: 4.
+	ok := prevIndex = 0 or: [ store lastIndex >= prevIndex and: [ (store entryAt: prevIndex) term = (aMessage at: 5) ] ].
+	ok ifFalse: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. store lastIndex min: prevIndex - 1 } } ].
+	entries := aMessage at: 6.
+	entries do: [ :each |
+		(store lastIndex >= each index and: [ (store entryAt: each index) term ~= each term ]) ifTrue: [ store truncateFrom: each index by: incarnation ].
+		store lastIndex < each index ifTrue: [ store append: each by: incarnation ] ].
+	match := prevIndex + entries size.
+	self advanceCommitTo: ((aMessage at: 7) min: match) into: someActions.
+	someActions add: { #send. aSender. { #appended. term. id. true. match } }
+]
+
+{ #category : #replication }
+TesseraRaftNode >> acknowledge: aMessage from: aSender into: someActions [
+	(role = #leader and: [ (aMessage at: 2) = self term ]) ifFalse: [ ^ self ].
+	(aMessage at: 4)
+		ifTrue: [
+			matchIndex at: aSender put: ((matchIndex at: aSender) max: (aMessage at: 5)).
+			nextIndex at: aSender put: (matchIndex at: aSender) + 1.
+			self advanceLeaderCommitInto: someActions ]
+		ifFalse: [
+			nextIndex at: aSender put: (((nextIndex at: aSender) - 1 min: (aMessage at: 5) + 1) max: 1).
+			self sendAppendTo: aSender into: someActions ]
+]
+
+{ #category : #replication }
+TesseraRaftNode >> advanceCommitTo: anIndex into: someActions [
+	anIndex > commitIndex ifTrue: [
+		commitIndex := anIndex.
+		someActions add: { #committed. anIndex } ]
+]
+
+{ #category : #replication }
+TesseraRaftNode >> advanceLeaderCommitInto: someActions [
+	"The highest index of my term that a majority holds is committed, and every entry before it; an earlier term's entry never by counting alone."
+	store lastIndex to: commitIndex + 1 by: -1 do: [ :n |
+		((store entryAt: n) term = self term and: [ (peers count: [ :each | (matchIndex at: each) >= n ]) + 1 >= self majority ])
+			ifTrue: [ ^ self advanceCommitTo: n into: someActions ] ]
+]
+
+{ #category : #elections }
+TesseraRaftNode >> becomeLeader: aTime into: someActions [
+	role := #leader.
+	leader := id.
+	peers do: [ :each |
+		nextIndex at: each put: store lastIndex + 1.
+		matchIndex at: each put: 0 ].
+	someActions add: { #leader. self term }.
+	self heartbeat: aTime into: someActions
+]
+
+{ #category : #elections }
+TesseraRaftNode >> campaign: aTime random: aRandom into: someActions [
+	"Begin an election in the next term, voting for myself (persisted first)."
+	| term |
+	term := self term + 1.
+	self persistTerm: term vote: id.
+	role := #candidate.
+	votes := Set with: id.
+	leader := nil.
+	self resetDeadline: aTime random: aRandom into: someActions.
+	peers do: [ :each | someActions add: { #send. each. { #requestVote. term. id. store lastIndex. store lastTerm } } ].
+	votes size >= self majority ifTrue: [ self becomeLeader: aTime into: someActions ]
+]
+
+{ #category : #accessing }
+TesseraRaftNode >> commitIndex [
+	^ commitIndex
+]
+
+{ #category : #reading }
+TesseraRaftNode >> committedEntriesFrom: anIndex [
+	"The committed entries from anIndex, each verified as it is read."
+	^ ((anIndex to: commitIndex) collect: [ :i | store entryAt: i ]) asArray
+]
+
+{ #category : #elections }
+TesseraRaftNode >> count: aMessage at: aTime into: someActions [
+	(role = #candidate and: [ (aMessage at: 2) = self term and: [ aMessage at: 4 ] ]) ifFalse: [ ^ self ].
+	votes add: (aMessage at: 3).
+	votes size >= self majority ifTrue: [ self becomeLeader: aTime into: someActions ]
+]
+
+{ #category : #running }
+TesseraRaftNode >> crash [
+	"The process ends: the store keeps what it acknowledged, the rest is gone."
+	store detach: incarnation.
+	role := #crashed
+]
+
+{ #category : #elections }
+TesseraRaftNode >> grant: aMessage from: aSender at: aTime random: aRandom into: someActions [
+	"RequestVote: a vote once per term, for a candidate whose log is at least as up to date as mine."
+	| term vote upToDate granted |
+	term := self term.
+	vote := self votedFor.
+	upToDate := (aMessage at: 5) > store lastTerm or: [ (aMessage at: 5) = store lastTerm and: [ (aMessage at: 4) >= store lastIndex ] ].
+	granted := (aMessage at: 2) = term and: [ (vote isNil or: [ vote = (aMessage at: 3) ]) and: [ upToDate ] ].
+	granted ifTrue: [
+		self persistTerm: term vote: (aMessage at: 3).
+		self resetDeadline: aTime random: aRandom into: someActions ].
+	someActions add: { #send. aSender. { #vote. term. id. granted } }
+]
+
+{ #category : #replication }
+TesseraRaftNode >> heartbeat: aTime into: someActions [
+	peers do: [ :each | self sendAppendTo: each into: someActions ].
+	heartbeatDue := aTime + (timing at: 3).
+	someActions add: { #timer. heartbeatDue }
+]
+
+{ #category : #accessing }
+TesseraRaftNode >> id [
+	^ id
+]
+
+{ #category : #accessing }
+TesseraRaftNode >> isLeader [
+	^ role = #leader
+]
+
+{ #category : #accessing }
+TesseraRaftNode >> isStopped [
+	^ stopped
+]
+
+{ #category : #accessing }
+TesseraRaftNode >> leader [
+	"The leader this node last heard of in its term, or nil."
+	^ leader
+]
+
+{ #category : #accessing }
+TesseraRaftNode >> majority [
+	^ peers size + 1 // 2 + 1
+]
+
+{ #category : #private }
+TesseraRaftNode >> persistTerm: aTerm vote: aVote [
+	store setTerm: aTerm vote: aVote by: incarnation
+]
+
+{ #category : #proposing }
+TesseraRaftNode >> propose: aType home: aHome payload: someBytes into: someActions [
+	"As leader, append an entry of my term and send it; answer { index. term }, or nil when I am not leader."
+	| index entry |
+	role = #leader ifFalse: [ ^ nil ].
+	index := store lastIndex + 1.
+	entry := TesseraLogEntry group: group term: self term index: index home: aHome type: aType payload: someBytes.
+	store append: entry by: incarnation.
+	peers do: [ :each | self sendAppendTo: each into: someActions ].
+	peers isEmpty ifTrue: [ self advanceLeaderCommitInto: someActions ].
+	^ { index. entry term }
+]
+
+{ #category : #messages }
+TesseraRaftNode >> receive: aMessage from: aSender at: aTime random: aRandom into: someActions [
+	"A message of another voter. One of a later term makes me a follower of that term first."
+	(stopped or: [ role = #crashed ]) ifTrue: [ ^ self ].
+	[ (aMessage at: 2) > self term ifTrue: [ self stepDownTo: (aMessage at: 2) into: someActions ].
+	aMessage first = #requestVote ifTrue: [ ^ self grant: aMessage from: aSender at: aTime random: aRandom into: someActions ].
+	aMessage first = #vote ifTrue: [ ^ self count: aMessage at: aTime into: someActions ].
+	aMessage first = #append ifTrue: [ ^ self accept: aMessage from: aSender at: aTime random: aRandom into: someActions ].
+	aMessage first = #appended ifTrue: [ ^ self acknowledge: aMessage from: aSender into: someActions ] ]
+		on: TesseraLogFault do: [ :e | e return: (self stopInto: someActions) ]
+]
+
+{ #category : #private }
+TesseraRaftNode >> resetDeadline: aTime random: aRandom into: someActions [
+	| span |
+	span := (timing at: 2) - (timing at: 1) + 1.
+	deadline := aTime + (timing at: 1) + (aRandom nextBelow: span).
+	someActions add: { #timer. deadline }
+]
+
+{ #category : #accessing }
+TesseraRaftNode >> role [
+	^ role
+]
+
+{ #category : #replication }
+TesseraRaftNode >> sendAppendTo: aPeer into: someActions [
+	| next prevIndex prevTerm last |
+	next := nextIndex at: aPeer.
+	prevIndex := next - 1.
+	prevTerm := prevIndex = 0 ifTrue: [ 0 ] ifFalse: [ (store entryAt: prevIndex) term ].
+	last := store lastIndex min: next + (timing at: 4) - 1.
+	someActions add: { #send. aPeer. { #append. self term. id. prevIndex. prevTerm. ((next to: last) collect: [ :i | store entryAt: i ]) asArray. commitIndex } }
+]
+
+{ #category : #initialization }
+TesseraRaftNode >> setId: anId peers: someIds group: aGroup store: aStore incarnation: anIncarnation timing: anArray [
+	id := anId.
+	peers := someIds asArray.
+	group := aGroup.
+	store := aStore.
+	incarnation := anIncarnation.
+	timing := anArray.
+	role := #follower.
+	commitIndex := 0.
+	votes := Set new.
+	nextIndex := Dictionary new.
+	matchIndex := Dictionary new.
+	deadline := 0.
+	heartbeatDue := 0.
+	leader := nil.
+	stopped := false.
+	store attach: anIncarnation
+]
+
+{ #category : #running }
+TesseraRaftNode >> start: aTime random: aRandom into: someActions [
+	"A node that starts, or restarts over its store, as a follower with an election deadline."
+	self resetDeadline: aTime random: aRandom into: someActions
+]
+
+{ #category : #elections }
+TesseraRaftNode >> stepDownTo: aTerm into: someActions [
+	| wasLeader |
+	wasLeader := role = #leader.
+	self persistTerm: aTerm vote: nil.
+	role := #follower.
+	votes := Set new.
+	leader := nil.
+	wasLeader ifTrue: [ someActions add: { #follower. aTerm } ]
+]
+
+{ #category : #private }
+TesseraRaftNode >> stopInto: someActions [
+	stopped := true.
+	role := #stopped.
+	someActions add: { #stopped }.
+	^ self
+]
+
+{ #category : #accessing }
+TesseraRaftNode >> store [
+	^ store
+]
+
+{ #category : #accessing }
+TesseraRaftNode >> term [
+	^ store termAndVote first
+]
+
+{ #category : #running }
+TesseraRaftNode >> timeout: aTime random: aRandom into: someActions [
+	"A timer: a leader's heartbeat when due, a follower's or candidate's election once its deadline passed; a timer that no longer applies does nothing."
+	(stopped or: [ role = #crashed ]) ifTrue: [ ^ self ].
+	[ role = #leader
+		ifTrue: [ aTime >= heartbeatDue ifTrue: [ self heartbeat: aTime into: someActions ] ]
+		ifFalse: [ aTime >= deadline ifTrue: [ self campaign: aTime random: aRandom into: someActions ] ] ]
+		on: TesseraLogFault do: [ :e | e return: (self stopInto: someActions) ]
+]
+
+{ #category : #accessing }
+TesseraRaftNode >> votedFor [
+	^ store termAndVote last
+]
