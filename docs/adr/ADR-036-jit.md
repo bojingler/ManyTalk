@@ -558,10 +558,10 @@ untimed but for item 8):
 8. The costs: a pair of switches (off, on), the median of a million, in ns; `sys_icache_invalidate`
    of 4 KiB and of 64 KiB.
 
-*The administrator's Windows machine*: read by WS-J0W on 2026-12-01 (C.3), every item the brief
-named — W^X by `VirtualProtect`, RWX, dual mapping, the default mitigation policies of the probe's
-process and of the 0.7.0 executable's, its `DllCharacteristics`, Defender's reaction with and
-without a mark of the web, and the costs. J2 repeats the passing form in `manytalk.exe` itself,
+*The administrator's Windows machine*: read by WS-J0W on 2026-12-01 (C.3) — W^X by
+`VirtualProtect`, RWX, dual mapping, the default mitigation policies of the probe's process and of
+the 0.7.0 executable's, its `DllCharacteristics`, Defender's reaction with and without a mark of
+the web, and the costs. J2 repeats the passing form in `manytalk.exe` itself,
 with the ACG test of C.3.
 
 ### D. The modes (item 5)
@@ -584,8 +584,8 @@ mode it runs in: the code epoch compared at sends, backward jumps and class-side
 B.10); a store into a `Context` older than the attempt undo-logged (ADR-019 C.3) and an owned store
 through the attempt's ownership test, constant time (`Attempt::owns`, ADR-028's slice WS-L2.2);
 shared locations and the effect gate on primitives (ADR-019 H.1) out of line, through the mode's
-access. Whether
-J3 pays is WS-J0A's share of time inside attempts (its modes' shares) against J3's size.
+access. Whether J3 pays is WS-J0A's share of time inside attempts (its modes' shares) against J3's
+size.
 
 **D.4 Level 0 (J4).** Two ways:
 
@@ -749,7 +749,7 @@ release behind the flag after J2 is question 3's (a). Section 4's tuning steps r
 - **ADR-022, ADR-028** (J4): D.4's decision.
 - **The engine plan and the roadmap** (this slice): J0's row and item 4, J0 under way.
 
-## Questions for the administrator (item 7)
+## Questions for the administrator (item 7; open)
 
 1. **The code generator, and the crate that holds the generated code's `unsafe`** (A.2, B.9).
    - (a) G1: hand-written templates per architecture through an encoder in the repository, no
