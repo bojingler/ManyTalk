@@ -178,8 +178,9 @@
 //! and Ctrl-Break and its window closed do the same through `SetConsoleCtrlHandler`, and the
 //! process ends with `0xC000013A`, the status the console's default handler gave it; a Ctrl-C the
 //! process inherited ignored stays ignored, Ctrl-Break never is. `SIGKILL` and a crash still end
-//! the process at once and leave the files: the next start on the port replaces a default MCP
-//! token file.
+//! the process at once and leave the files; since slice WS-K53 each file's holder is recorded in
+//! the default token directory, and every start first removes the files of holders that are gone
+//! ([`crate::token_holders`]).
 //!
 //! # Output policy (SECURITY.md)
 //!

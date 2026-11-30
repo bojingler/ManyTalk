@@ -45,7 +45,8 @@ The baseline protections, as implemented in milestones M1 to M9:
   machine. `--token-file <file>` (slice
   WS-MC3) also writes the URL, token included, to that file, for a script: created afresh,
   readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the
-  serving line and removed at a clean stop; it replaces only an empty file or one manytalk wrote.
+  serving line and removed at a clean stop — after a kill or a crash, by the next start (slice
+  WS-K53; below) —; it replaces only an empty file or one manytalk wrote.
 - **`Host` and `Origin`** (ADR-035 D.3; slice WS-MC3), a second line against DNS rebinding: every
   request — the page, the assets, `/ws` and `/mcp` — must name the server in its `Host` header,
   `127.0.0.1:<port>` or `localhost:<port>`, else `403` before its token is read: a page that DNS
@@ -422,13 +423,22 @@ The baseline protections, as implemented in milestones M1 to M9:
   run, by an exit with 130, 143 or 129, an exit code its parent tells from the signal; on Windows
   (D139; slice WS-MC4) a console's Ctrl-C and Ctrl-Break and its closed window do the same through
   `SetConsoleCtrlHandler`, the process ending with `0xC000013A`. A server ended otherwise —
-  `SIGKILL`, a crash, a console host that ends without its close event — leaves the file behind,
-  holding a
-  token no server accepts any more, and the next start on that port replaces it; meanwhile a
-  client's helper still presents that dead token to whatever listens on the port, which then also
-  receives the client's requests (their sources and arguments): another local process that took
-  the port could read them. Stop the server with `stop` or its Stop server button, or with Ctrl-C,
-  each of which removes the file. Under
+  `SIGKILL`, a crash, a console host that ends without its close event — removes nothing, and its
+  files hold a token no server accepts any more. Since slice WS-K53 each token file — the MCP
+  token's, a `--token-file`, `manytalk mcp --web-port`'s — has a holder record in
+  `~/.manytalk/tokens/`: a file its writer holds the operating system's lock on for as long as it
+  holds the token file, which the system releases with the process however it ended, and a record
+  naming the file's kind, identity and path (no token; created as the token files are, readable by
+  their user alone). Every `serve` start, every `manytalk mcp --web-port` start and `manytalk mcp
+  header` remove the files of every holder whose lock is free, each only while it is still the
+  file written — never for a pid alone, which another process may have taken —, and `manytalk mcp
+  header` refuses a token whose server is gone rather than print it. A token file whose holder
+  cannot be told — written by manytalk 0.7.0 or earlier, or where no record could be made (no home
+  directory, a file system without locks) — is left, and the starts name the default directory's:
+  until it is removed, a client's helper still presents its dead token to whatever listens on the
+  port, which then also receives the client's requests (their sources and arguments): another
+  local process that took the port could read them. Stop the server with `stop` or its Stop
+  server button, or with Ctrl-C, each of which removes the file. Under
   `--project` the server takes the project's lock (`build/mcp.lock`), as `manytalk mcp --project`
   does, so that one process writes a project's sources (slice WS-MC3b); since slice WS-MV5 a
   browser-only `serve --project` takes it too, as a marker that refuses no start (a second process

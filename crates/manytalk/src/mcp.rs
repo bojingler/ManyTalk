@@ -75,8 +75,9 @@
 //!
 //! `--web-port <n> --token-file <file>` also starts the browser tools' listener on 127.0.0.1, on
 //! the agent's image: the URL with the page's token goes to the file alone (created afresh,
-//! readable by its user alone, removed at a clean stop; D.3), and standard error names the file —
-//! or, with `--open` and no file, to the browser alone (below). A
+//! readable by its user alone, removed at a clean stop; D.3; after a kill or a crash removed by the
+//! next start, its holder recorded, slice WS-K53, [`crate::token_holders`]), and standard error
+//! names the file — or, with `--open` and no file, to the browser alone (below). A
 //! tab's **Cancel…** of a workspace's evaluation reaches the endpoint through the listener
 //! (`HttpServer >> cancelEvaluation:`; WS-MC1a's departure 12, m5 of its review).
 //!
@@ -107,7 +108,9 @@
 //! serve --mcp` — named, or the default file of a port ([`default_mcp_token_file`]) —, what
 //! Claude Code's `headersHelper` runs on every connection: the token is in no configuration file,
 //! and a restarted server, whose token is new, is reached without an edit. The token reaches its
-//! standard output alone, never standard error.
+//! standard output alone, never standard error. Since slice WS-K53 it first removes the token files
+//! of servers that ended without their stop ([`crate::token_holders`]) and refuses a token whose
+//! server is gone, as a `--web-port` start removes them before it writes its own.
 //!
 //! # `--list-tools`
 //!
