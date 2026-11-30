@@ -866,7 +866,7 @@ release behind the flag after J2 is question 3's (a). Section 4's tuning steps r
 
 ## Questions for the administrator (item 7; open)
 
-1. **The code generator, and the crate that holds the generated code's `unsafe`** (A.2, B.9).
+1. **The code generator, and the crate that holds the generated code's `unsafe`** (A.2, B.10).
    - (a) G1: hand-written templates per architecture through an encoder in the repository, no
      dependency; a fourth crate, `mt-jit`, opting into `unsafe` (ADR-007's amendment).
    - (b) G2: copy-and-patch, with stencils a compiler toolchain makes at build time or a tool makes
