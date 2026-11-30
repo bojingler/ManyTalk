@@ -312,22 +312,22 @@ its subset at its first activation.
 
 - One code-generation helper, `emit_ref_store` (ADR-030A T's name; ADR-033 B.9), emits every
   compiled store of a reference into a heap slot — an instance variable, an outer temporary, a
-  materialised frame's temporary, any compiled bulk store in its per-slot form or ADR-033 B.5's range
-  form —: the plain 64-bit store, then the site's body, empty while the shipped site is the no-op
-  (ADR-033 B.8),
-  so that today the compiled store is the store alone. Should zoning be decided, the helper emits
-  ADR-033 B.3's predicate inline and B.7's out-of-line call — the holder, the slot index and the new value,
-  the old value while the pre-write half is on; the worker's context in a register set at entry;
-  every register preserved but a documented scratch set; no stack map, since the call reaches no
-  safepoint — and nothing else changes.
-- The elisions ADR-033 B.9 allows and no other: a store into a holder the same compiled run allocated with
-  no GC point between, while every allocation is young; a store of an immediate known as such.
+  materialised frame's temporary, any compiled bulk store in its per-slot form or ADR-033 B.5's
+  range form —: the plain 64-bit store, then the site's body, empty while the shipped site is the
+  no-op (ADR-033 B.8), so that today the compiled store is the store alone. Should zoning be
+  decided, the helper emits ADR-033 B.3's predicate inline and B.7's out-of-line call — the holder,
+  the slot index and the new value, the old value while the pre-write half is on; the worker's
+  context in a register set at entry; every register preserved but a documented scratch set; no
+  stack map, since the call reaches no safepoint — and nothing else changes.
+- The elisions ADR-033 B.9 allows and no other: a store into a holder the same compiled run
+  allocated with no GC point between, while every allocation is young; a store of an immediate known
+  as such.
 - The tag-0 and tag-1 refusals that ADR-033 G.4 rests on stay: a compiled store reaches a slot only
   through B.4's dispatch, which refuses both, so the frozen region's argument for no barrier holds
   with compiled code.
 - *Test* (J1): the bypass test (`barrier-verify`, ADR-033 B.8: a slot whose word changed without a
-  record fails) and the region verifier's write guard (`frozen-verify`, ADR-033 G.8) run with the JIT
-  on, as ADR-033 B.9 asks.
+  record fails) and the region verifier's write guard (`frozen-verify`, ADR-033 G.8) run with the
+  JIT on, as ADR-033 B.9 asks.
 
 **B.6 The epoch, invalidation, and code as shared data** (ADR-006 hook 8; ADR-015 H7, §5 item 3;
 §28.3: "Code and layout modification establish synchronization boundaries and invalidate affected
@@ -369,15 +369,15 @@ ADR-034 A.5).
   safepoints, which in compiled code are exits (B.1). No address held in a register survives a move,
   and B.2's rule is the whole mechanism.
 - *The heap's access path.* An oop is `base + 8 × index` over four spaces — the two semispaces, the
-  region, an empty fourth: `locate`'s mask, ADR-033 G.2 —, each space's words lent by a mapping at an
-  address the system chose. Compiled code computes the space and the word's address as `locate`
+  region, an empty fourth: `locate`'s mask, ADR-033 G.2 —, each space's words lent by a mapping at
+  an address the system chose. Compiled code computes the space and the word's address as `locate`
   does, the space table read from the heap, and keeps `locate`'s two checks (an oop in the span, its
   index under the space's top) as exits to a fatal error. Windows' reservation arm reaches its words
   through views; how compiled code reaches them there is J2's.
 - *The region's stable addresses are a later lever*, not J1's: an address embedded in code (a
   Symbol, a method, `nil`) saves a load per literal and costs discarding or patching code at every
-  re-form (ADR-033 G.7; H.9's fold-in moves new code into the region). J1 keeps code free of references; the
-  spike's literal loads price the lever.
+  re-form (ADR-033 G.7; H.9's fold-in moves new code into the region). J1 keeps code free of
+  references; the spike's literal loads price the lever.
 
 **B.8 The reference executor stays the interpreter and the oracle** (ADR-011; ADR-032 C).
 
