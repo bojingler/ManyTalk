@@ -48,9 +48,7 @@ use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState, Ret
 
 use crate::blocks::HomeStatus;
 use crate::level0::{Resolution, SendSite};
-use crate::runtime::{
-    declares_var, require, rt_bytes, rt_int, rt_set_owned_slot, rt_slot, special,
-};
+use crate::runtime::{declares_var, require, rt_int, rt_set_owned_slot, rt_slot, special};
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
@@ -135,12 +133,19 @@ pub(crate) fn step<M: Mode>(
         return interp.step_native::<M>(heap, process, fi, kind);
     }
     let (bytecodes, pc) = (process.frames[fi].bytecodes, process.frames[fi].pc as usize);
-    let (instruction, next) =
-        match rt_bytes(heap, bytecodes).map(|code| Instruction::decode(code, pc)) {
-            Ok(Ok(decoded)) => decoded,
-            Ok(Err(e)) => return Step::Error(VmError::Decode(e)),
-            Err(e) => return Step::Error(e),
-        };
+    // Slice WS-T0 (ADR-036 question 7 (b), D164 (7)): the fetch reads the bytecodes at their known
+    // place (`fetch::CodePlaces`; located once per activation and after a round of the handshake,
+    // `rt_bytes`'s answer), and the decode is inlined (`Instruction::decode_inline`, `decode`'s
+    // answer). The slice ends here, before `exec` borrows the heap mutably.
+    let (instruction, next) = match interp
+        .code_places
+        .fetch(heap, bytecodes)
+        .map(|code| Instruction::decode_inline(code, pc))
+    {
+        Ok(Ok(decoded)) => decoded,
+        Ok(Err(e)) => return Step::Error(VmError::Decode(e)),
+        Err(e) => return Step::Error(e),
+    };
     process.frames[fi].pc = next as u32;
     // ADR-031 I.2 (measuring build `gc-census`): the instruction's row of the census.
     #[cfg(feature = "gc-census")]

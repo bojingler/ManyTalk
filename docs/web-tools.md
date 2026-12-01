@@ -31,7 +31,7 @@ spawnListenerOn:assetsDir:sourcesDir:`), and prints exactly one line with the UR
 to stop it:
 
 ```
-serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
+serving http://127.0.0.1:8765/?token=<32 hex digits>
 type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 ```
 

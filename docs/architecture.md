@@ -322,8 +322,10 @@ process-local storage, cancellation state (`requested`, `reason`, `mask_depth`),
 priority, trace, authority context, ledger link and transaction slot. Its continuation is a
 heap-allocated segmented logical stack of frames `{method, pc, receiver, temps, operands, home,
 epoch, marker}`; the interpreter is a flat loop and no native frame lives across a logical
-suspension point. Migration hands the `Process` to another worker; helping runs another process's
-continuation with that process's authority. `thisContext` is a lazy `ContextRef`.
+suspension point. A step reads its frame's bytecodes at the place its worker last located them,
+valid until the next round of the handshake, and decodes the instruction inline (slice WS-T0;
+ADR-005's amendment). Migration hands the `Process` to another worker; helping runs another
+process's continuation with that process's authority. `thisContext` is a lazy `ContextRef`.
 
 Cancellation requests are set by capability holders and delivered only at `park()`, explicit
 checks and safepoint polls when `mask_depth == 0`; only the runtime masks, during continuation
