@@ -97,12 +97,17 @@ TesseraWorld >> handle: anEvent [
 
 { #category : #faults }
 TesseraWorld >> inject: aFault [
-	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }."
+	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up)."
 	log add: { time. #fault } , aFault.
 	aFault first = #crash ifTrue: [ ^ self crash: (aFault at: 2) ].
 	aFault first = #restart ifTrue: [ ^ self boot: (aFault at: 2) ].
 	aFault first = #partition ifTrue: [ ^ groups := aFault at: 2 ].
-	aFault first = #heal ifTrue: [ ^ groups := nil ]
+	aFault first = #heal ifTrue: [ ^ groups := nil ].
+	aFault first = #corrupt ifTrue: [ ^ (stores at: (aFault at: 2)) damageEntry: (aFault at: 3) payload: #[0] ].
+	aFault first = #rebuild ifTrue: [
+		self crash: (aFault at: 2).
+		(stores at: (aFault at: 2)) rebuild.
+		^ self boot: (aFault at: 2) ]
 ]
 
 { #category : #network }
@@ -155,10 +160,12 @@ TesseraWorld >> pump [
 
 { #category : #inspecting }
 TesseraWorld >> roles [
-	"{ node. role. term. commitIndex. lastIndex } of every voter that is up, as read-only Arrays, which cross to the asker."
+	"{ node. role. term. commitIndex. lastIndex } of every voter that is up, as read-only Arrays, which cross to the asker; a voter whose store stopped it shows #stopped and no term, since its store hands back nothing."
 	^ ((voters select: [ :each | self isUp: each ]) collect: [ :each | | node |
 		node := nodes at: each.
-		{ each. node role. node term. node commitIndex. node store lastIndex } asReadOnlyCopy ]) asArray asReadOnlyCopy
+		(node isStopped
+			ifTrue: [ { each. #stopped. nil. node commitIndex. node store lastIndex } ]
+			ifFalse: [ { each. node role. node term. node commitIndex. node store lastIndex } ]) asReadOnlyCopy ]) asArray asReadOnlyCopy
 ]
 
 { #category : #running }
@@ -306,11 +313,12 @@ TesseraWorld >> arm: aName at: aNode [
 
 { #category : #homes }
 TesseraWorld >> committed: anIndex on: aNode [
-	"The voter committed through anIndex: its waiting proposal is answered — { index. term } when the entry at its index is still its own, #lost otherwise —, and its home replica is told to apply."
+	"The voter committed through anIndex: its waiting proposal is answered — { index. term } when the entry at its index is still its own, #lost otherwise (also when the voter's store cannot hand it back) —, and its home replica is told to apply."
 	| proposal |
 	proposal := pending at: aNode ifAbsent: [ nil ].
-	(proposal notNil and: [ proposal size = 3 and: [ anIndex >= proposal first ] ]) ifTrue: [
-		self answerProposalOf: aNode with: (((nodes at: aNode) store entryAt: proposal first) term = (proposal at: 2)
+	(proposal notNil and: [ proposal size = 3 and: [ anIndex >= proposal first ] ]) ifTrue: [ | own |
+		own := [ ((nodes at: aNode) store entryAt: proposal first) term = (proposal at: 2) ] on: TesseraLogFault do: [ :e | e return: false ].
+		self answerProposalOf: aNode with: (own
 			ifTrue: [ { proposal first. proposal at: 2 } asReadOnlyCopy ]
 			ifFalse: [ #lost ]) ].
 	(homes includesKey: aNode) ifTrue: [ self schedule: { #apply. aNode. anIndex } after: 0 ]
@@ -379,10 +387,10 @@ TesseraWorld >> committedIndexOf: aNode incarnation: anIncarnation replyTo: aQue
 
 { #category : #ports }
 TesseraWorld >> entriesFrom: anIndex node: aNode incarnation: anIncarnation replyTo: aQueue [
-	"The voter's committed entries from anIndex, each verified as it is read, read-only; answered at once."
+	"The voter's committed entries from anIndex, each verified as it is read, read-only; answered at once. A voter whose store fails a checksum answers none, and is silent from then on (§2.1)."
 	(SharedQueue on: aQueue) nextPut: ((nodes at: aNode ifAbsent: [ nil ])
 		ifNil: [ #() ]
-		ifNotNil: [ :node | (node committedEntriesFrom: anIndex) asReadOnlyCopy ])
+		ifNotNil: [ :node | [ (node committedEntriesFrom: anIndex) asReadOnlyCopy ] on: TesseraLogFault do: [ :e | e return: #() ] ])
 ]
 
 { #category : #ports }
@@ -428,12 +436,12 @@ TesseraWorld >> homeOf: aNode [
 
 { #category : #inspecting }
 TesseraWorld >> committedLog [
-	"The group's committed entries, from the voter that is up and has committed most, verified as they are read; read-only, so that they cross to the asker."
+	"The group's committed entries, from the voter that is up, has not stopped and has committed most, verified as they are read; read-only, so that they cross to the asker."
 	| best |
-	best := (voters select: [ :each | self isUp: each ]) inject: nil into: [ :found :each |
+	best := (voters select: [ :each | (self isUp: each) and: [ (nodes at: each) isStopped not ] ]) inject: nil into: [ :found :each |
 		(found isNil or: [ (nodes at: each) commitIndex > (nodes at: found) commitIndex ]) ifTrue: [ each ] ifFalse: [ found ] ].
 	best ifNil: [ ^ #() ].
-	^ ((nodes at: best) committedEntriesFrom: 1) asReadOnlyCopy
+	^ ([ (nodes at: best) committedEntriesFrom: 1 ] on: TesseraLogFault do: [ :e | e return: #() ]) asReadOnlyCopy
 ]
 
 { #category : #inspecting }
