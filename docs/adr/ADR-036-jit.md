@@ -1141,3 +1141,24 @@ Other systems:
 - PEP 744, JIT compilation (CPython): <https://peps.python.org/pep-0744/>
 - L. Peter Deutsch and Allan M. Schiffman, "Efficient Implementation of the Smalltalk-80 System",
   POPL 1984 (cited from the literature, not read on that day).
+
+## Implementation notes (slice WS-T0: T0 built, 2026-12-01)
+
+Question 7 (b) as decided (D164 (7)): the two fixes are in the shipped interpreter — the frame's
+bytecodes read at the place its worker last located them (`fetch::CodePlaces`, valid until the
+next round of the handshake) and the decode inlined (`Instruction::decode_inline`) —, behaviour,
+step counts and every layout unchanged ([ADR-005](ADR-005-bytecode-and-image-format.md)'s
+amendment of slice WS-T0). Their readings, `crates/mt-conformance/benches/RESULTS.md`, "T0: the
+interpreter's fetch and decode (WS-T0)": on the release machine `Plain` takes 0.70 of main's time
+(a step 14.7 ns where it was 21.0), the compiler 0.74, json 0.72, `loop` 0.62, at both layouts;
+on the administrator's Windows machine 0.83, 0.83, 0.80 and 0.75; the reference suite's ten
+heaviest tests 0.73 on the release machine; no row slower than its base.
+
+- **E.5's faster arm** is this interpreter: the spike's off arm and main's release build are
+  T0's, so r(row) credits T1 only with what T0 does not reach.
+- **E.7 read again**, as written there: the kept time is unchanged, so each zero-floor bound falls
+  by T0's own saving — `Plain`'s from 20.5× to about 14.4× at L0 (19.5× to about 13.8× at L1),
+  still far above 2.0: the spike is built. WS-J0C restates the bounds on its own readings.
+- **Not done in T0** (A.1): threaded dispatch, superinstructions, the frame record not copied;
+  dispatch's remaining share is J0C's denominator and, if the spike reads marginal or no-go, a
+  later bounded look (D75).
