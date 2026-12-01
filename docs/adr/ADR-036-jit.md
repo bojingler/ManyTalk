@@ -98,13 +98,17 @@ machine, the administrator's questions and a go/no-go.
   preempted at its quantum's end and unwinds, and only the frames in `Process` go with it.
 
 **WS-J0A's division** (`crates/mt-conformance/benches/RESULTS.md`, "Where the interpreter's time
-goes (J0; WS-J0A)", 2026-12-01; main 9f42adc8 under the reference executor, at L0 with L1 beside).
-**Measured under the night's background load** — 4 to 9 % total CPU from macOS's own services — in
-D150's form (start and settle below 10 %, a run read at 5 % or more marked and repeated once): the
-integrator's decision for the administrator's approval. Every figure below carries that caveat. A
-step's time is the doit's own clock over the steps a measuring build counts; a share is a category's
-fraction of the interpreter thread's samples (Instruments' time profiler at 100 µs over the
-line-table build, which reads the release rows within 4 % on ten of thirteen rows).
+goes (J0; WS-J0A)", 2026-12-01, as corrected after its review; main 9f42adc8 under the reference
+executor, at L0 with L1 beside). **Measured under the night's background load** — 4 to 9 % total CPU
+from macOS's own services — in D150's form (start and settle below 10 %, a run read at 5 % or more
+marked and repeated once): the integrator's decision for the administrator's approval. Every figure
+below carries that caveat. A step's time is the doit's own clock over the steps a measuring build
+counts; a share is a category's fraction of the interpreter thread's samples (Instruments' time
+profiler at 100 µs over the line-table build, which reads the release rows within 4 % on ten of
+thirteen rows). The split of dispatch, and dispatch's 58.1 % as a whole, rest on that build's inline
+frames, its text 320 bytes from the release build's (a rule of WS-J0A's plan relaxed before its
+first timed run, as the section states); counted by function alone, `Plain`'s decode reads 28.0 %
+and its fetch 12.7 %.
 
 | workload | ns a step | dispatch (fetch, decode, step) | operand | send | method cache | return | primitives | barrier | polls | allocation |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -118,8 +122,10 @@ line-table build, which reads the release rows within 4 % on ten of thirteen row
 
 - *Dispatch is most of a step and little of it is the jump*: decoding (`Instruction::decode` out of
   line) takes 17 to 28 % of the programs' time and fetching (the frame's bytecodes object located
-  again through the heap at every step) 10 to 14 %. Both are the interpreter's own work, which an
-  interpreter change could remove without a compiler — a confound for the JIT's case (question 7).
+  again through the heap at every step) 10 to 14 % by inline frames — by function alone decode 24.5
+  to 28.0 % and fetch 11.8 to 12.7 % in `Plain` and the two programs. Both are the interpreter's own
+  work, which an interpreter change could remove without a compiler — a confound for the JIT's case
+  (question 7).
 - *Per event*: about 32 to 35 ns a send with its lookup and return, the cache about 6 ns of it;
   about 6 ns a barrier check; 0.14 to 0.18 sends, 0.09 to 0.16 checks and 0.26 to 0.28 polls a step;
   a last-class inline cache would hit 99.6 % of `Plain`'s sends, 95.7 % of the ten tests', 94.5 % of
@@ -1002,23 +1008,24 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
 7. **A cheaper interpreter step first (T0)?** (A.1; the review's finding 10.)
    - (a) No: the spike and J1 as planned; the interpreter keeps its step.
    - (b) T0 first, bounded to two fixes of what WS-J0A locates: the frame's bytecodes located once
-     per activation instead of at every step (fetch, 14.3 % of `Plain`'s time) and the decode
-     inlined or driven by a table (27.9 %), in the shipped interpreter, kept by its rows at two
-     layouts; then the spike measured against it (E.5's faster arm), E.6's thresholds unchanged and
-     E.7 read again. Threaded dispatch and superinstructions not before the spike.
+     per activation instead of at every step (fetch, 14.3 % of `Plain`'s time by inline frames, 12.7
+     % by function alone) and the decode inlined or driven by a table (27.9 %), in the shipped
+     interpreter, kept by its rows at two layouts; then the spike measured against it (E.5's faster
+     arm), E.6's thresholds unchanged and E.7 read again. Threaded dispatch and superinstructions
+     not before the spike.
    - (c) Both side by side: the same two fixes as a prototype on a branch that never merges, read
      beside the spike as E.5's fourth arm, the go/no-go choosing among T0 alone, T0 then T1, or T1.
-   - *Recommendation: (b).* Fetching and decoding are 42 % of `Plain`'s time and 37 to 39 % of the
-     two programs' (Context), in two places the section locates — a decode out of line, the
-     bytecodes object located again at every step — and the interpreter itself could fix. Those
-     fixes help every mode — attempts, Level 0, the reference executor and the oracle's own runs —,
-     on both platforms at once, with no `unsafe` and no executable memory, and they belong in the
-     interpreter whatever J0 decides, so a prototype that never merges, (c), would be built twice.
-     With them in, the spike is judged against the interpreter that would ship beside it, the honest
-     denominator: T1 is credited only with what T0 does not reach. The price is one slice of size S
-     to M before the spike, and a ratio for T1 less flattering by design. If dispatch still
-     dominates after the two fixes, threaded dispatch and superinstructions are a later bounded look
-     (D75), not a precondition.
+   - *Recommendation: (b).* Fetching and decoding are about 41 % of `Plain`'s time (40.7 % by
+     function alone, 42.2 % by inline frames) and 36 to 39 % of the two programs' (Context), in two
+     places the section locates — a decode out of line, the bytecodes object located again at every
+     step — and the interpreter itself could fix. Those fixes help every mode — attempts, Level 0,
+     the reference executor and the oracle's own runs —, on both platforms at once, with no `unsafe`
+     and no executable memory, and they belong in the interpreter whatever J0 decides, so a
+     prototype that never merges, (c), would be built twice. With them in, the spike is judged
+     against the interpreter that would ship beside it, the honest denominator: T1 is credited only
+     with what T0 does not reach. The price is one slice of size S to M before the spike, and a
+     ratio for T1 less flattering by design. If dispatch still dominates after the two fixes,
+     threaded dispatch and superinstructions are a later bounded look (D75), not a precondition.
 8. **The spike's holds if the release machine does not reach quiet** (E.8).
    - (a) D55's rule alone (60 s below 5 %), waiting night after night if need be.
    - (b) D55's rule first; after 30 minutes of waiting in a booked slot, D150's form — start and
