@@ -124,9 +124,13 @@ answers `at:` with the byte at the index and `size` with its byte count, in O(1)
 byte at the index when the bytes before it are ASCII (checked a word at a time) and decodes up to
 the index otherwise, and `size` of an ASCII one is its byte count — O(index) and O(length) with a
 small constant, never a copy (WS-K2; before, every call copied and decoded the whole string, so
-every character loop was quadratic). The kind's rule and its numbers (`sched_costs --only
-strings`): before, `crates/mt-conformance/benches/RESULTS.md` (E.4 b); after the build, ADR-021's
-"Implementation notes of slice A11.3".
+every character loop was quadratic). Since slice WS-K54 `at:` on a completed String that is not
+of the kind decodes from the position each worker keeps for the last few such Strings it read
+(`CharPositions` in `mt-interp`, emptied at every collection like the method cache), forward or
+backward, so that a loop over its characters is linear; a byte object that is not a completed
+value keeps the path above. The kind's rule and its numbers (`sched_costs --only strings`):
+before, `crates/mt-conformance/benches/RESULTS.md` (E.4 b); after the build, ADR-021's
+"Implementation notes of slice A11.3"; the positions, ADR-021's notes of slice WS-K54.
 
 **Object IDs** (§2.1) are separate from hashes. A 64-bit ID is a 48-bit counter value in the low
 bits plus 16 high bits reserved for future use (zero today, preserved verbatim, never

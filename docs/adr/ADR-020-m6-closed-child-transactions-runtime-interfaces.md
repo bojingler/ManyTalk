@@ -389,7 +389,8 @@ read-set or redo entry, the object being owner-only for the record wherever it l
 `owns_innermost` — it carries the innermost open label — decides that a store needs no undo entry,
 since the innermost discard takes the object away. A layer's store into an object of an older label
 is therefore undo-logged in the layer's segment, replayed by the layer's discard and kept, after a
-merge, for the enclosing layer's. Quota charges coalesce only above the innermost layer's mark —
+merge, for the enclosing layer's — unless the enclosing label holds the object (slice WS-K54,
+amending this record: its amendment below). Quota charges coalesce only above the innermost layer's mark —
 `QuotaCharges::charge` adds to a lease's existing entry today, which a length mark cannot split —,
 so a discard refunds exactly the layer's charges. Each layer keeps its label's ranges
 (`Layer.chunks`), and a merge's relabel bumps the worker's stamp (A.5), so the enclosing record
@@ -4821,3 +4822,21 @@ seeds 100 001 to 300 000 passed too with the flag off and under `--level0=broad`
 all. The class's nine tests passed 20 000 seeds under `--level0`, and the image suite passed under
 both executors (1859 tests, 1729 passed, 130 skipped: the fault-injection build's and the Level 0
 flag's).
+
+## Amendment (slice WS-K54: a layer's merge drops its enclosing label's entries, 2026-12-01)
+
+B.2's merge kept the whole undo segment of the merged layer "for the enclosing layer's" discard,
+the entries for objects the enclosing label itself allocated among them. Those entries restore
+nothing anyone can see — the enclosing label's discard takes the objects away, and its own stores
+into them are never logged (`log_owned`, "Ownership inside layers") —, but they made a rollback
+write into such an object after it changed: an attempt that allocates a String, has a layer write
+its bytes, completes it after the merge and then fails restored the bytes of a completed value,
+which debug builds refuse (`SharedHeap::set_byte`; since slice WS-K54 for every completed value,
+before for one of the ASCII kind), the panic's message allocating inside the rollback's
+`NoAllocZone` and so aborting the process. Release builds were unaffected: the String lay in the
+discarded chunks. Since slice WS-K54 the merge, after the relabel, keeps from the layer's mark on
+only the entries whose object the new innermost label does not hold (`UndoLog::retain_from` with
+`Labels::owns_innermost`), in their order, and clears the filter, as a discard's truncation does.
+The segment is then what the enclosing label's own stores would have logged, and by induction no
+segment holds an entry for its own label's objects. The entries for older objects stay, for the
+enclosing label's discard; nothing else moves (ADR-021's notes of slice WS-K54).

@@ -9007,3 +9007,127 @@ release machine (no Windows run: `scripts/package.sh`'s Windows branch is unchan
    `combined --check` on the committed file, `tools/docs_check.py` and `tools/cli_doc_check.py`;
    `scripts/package.sh --out` into the slice's scratch, `package: ok`, the archive's notice the
    macOS one (24 198 bytes), the README's link to the notice resolving inside the archive.
+
+## Implementation notes of slice WS-K54 (`String >> at:` beyond the ASCII kind, 2026-12-01)
+
+Slice WS-K54 (E.4 b; the administrator's decision D131's bounded form; WS-J0A's finding) on branch
+`ws-k54` from main 9f55fc15, 05:12 to 05:55 and, after its review, 06:53 to 07:46 by `date`, on the
+shared Mac, nothing timed. WS-J0A's
+samples put 30 % of the reference suite's ten heaviest tests in `char_at`, behind `String >> at:`:
+E.4 (b) left a String with a byte from 0x80 on at O(index) a call ("Non-ASCII strings keep O(index)
+`at:`"), so a loop over its characters was quadratic in its length.
+
+**Which strings, and why they lack the kind** (a debug probe in `string_at`, never committed, over
+one untimed run of the ten tests, seed 1). Of about 5.57 million `at:` calls, 1.37 million read a
+value of the ASCII kind; the other 4.19 million — every one of them — read a **completed** String
+whose bytes hold a character beyond ASCII, so that completion rightly withheld the kind: the
+comments of packages (`Kernel-Tests`' 17 605 bytes and its section signs and dashes, 420 816 calls
+alone; the comments of the stage-7 and programming-model test packages next) and the texts made of
+them. 99.95 % of the calls read the character after the one the same String answered last; 99.3 %
+came from `ValueSequence >> do:`, under `String >> printOn:` and `ValueSequence >> ,` in
+`McpEndpoint >> textOfPackageRequiring:comment:` (`stateOfPackage:`), `ChangeJournal class >>
+textOfState:` and `partsText:` and `McpApproval class >> linesOf:` — the six `McpEndpointTest`
+tests among the ten.
+The sum of the indices, what the decoding from the start walked, was 12.5 × 10⁹ characters.
+`CorpusParseTest` and the `Scanner` never appear: the scanner reads the source's bytes since slice
+WS-B8.2. A wider run (every test of `McpEndpointTest`, `CorpusParseTest` and `ToolSessionTest`)
+found one other kind: 300 000 calls on Strings that are **not completed**, `(String new: 1000)
+collect:` in `McpEndpointTest >> testARunsReplyKeepsItsBound` — `String new:` answers construction
+storage, which no completion follows, so its bytes, ASCII as they are, never take the kind.
+With the fix, a second probe (never committed) counted 5.1 million units walked over the same
+ten tests' 4.26 million `at:` calls through the positions, where the decoding from the start had
+walked 12.5 × 10⁹.
+
+**What landed:**
+
+- **The positions** (`mt-interp/src/primitives/text.rs`, `CharPositions`): each interpreter — one
+  a worker — keeps, for up to four Strings, the character index `at:` read last and the byte
+  offset it begins at, and decodes the next `at:` of the same String from the nearer of that
+  position and the start: forward a unit at a time, an ASCII stretch a word at a time, or backward
+  a unit at a time. A loop over the characters, forward or backward, costs O(1) a character; a
+  search that steps back after a partial match (`String >> indexOfSubstring:`) what it steps; two
+  Strings read in turn (`compare:`) a way each. A String takes a way only when its first walk from
+  the start is 32 characters or more, so short Strings leave the ways to long ones; the ways are
+  taken in turn.
+- **Only a completed value** is read through them: `string_at` reads a value of the kind in O(1)
+  as before, another completed byte value through the positions, and a byte object that is not a
+  completed value — whose bytes may still change — through `char_at`'s word-at-a-time prefix check
+  and decoding, unchanged. A completed value's bytes never change (§1.3, ADR-015 §5.1), so a
+  position stays true for as long as its oop names the same object, in every process, attempt and
+  mode; the receiver is still read under the process's authority first, and the answer is the
+  character the decoding from the start answers.
+- **No invalidation but the collections'.** An oop names another object only after a collection
+  has moved or dropped the first — a discarded attempt's objects included, which the next
+  collection drops (`Heap::discard_attempt`); `basicResize:` refuses values; `become:` has no
+  primitive — §28.5 makes a public one optional and none is built, `Object >> become:` answering
+  `#refused` —; and a value's evolution constructs new values, never modifying a completed one
+  (§28.6.3). Every collection traces every interpreter, and `Interpreter`'s trace empties the
+  positions where it empties the method cache and the operation cache, which rest on the same
+  rule. Each way keeps its String's byte count too, compared at every use.
+- **The decoding is the lossy one, unit by unit.** `unit_at` reads the unit at a boundary as
+  `Utf8Chunks` reads it — one character, or one invalid sequence as U+FFFD —, from the four bytes
+  there: a unit is at most four bytes and the decoder decides it from its own bytes and at most the
+  next one, where `Utf8Chunks` over the rest would first validate the whole valid run ahead (so
+  `lossy_chars(bytes).nth(index)` was O(length) for a valid String, whatever the index).
+  `unit_before` steps back: a unit takes continuation bytes only after its first byte, so every
+  other byte begins one, and the unit before a boundary begins at the nearest such byte at most
+  three back — the decoding from there reaches the boundary within four bytes —, at the byte
+  before the boundary when there is none (a stray continuation byte), or at the start.
+- **Debug builds refuse a write into any completed value** (`mt-heap`: `set_byte`, `set_bytes`,
+  `update_unit_seqcst`), not only into one of the kind: the positions rest on it as the kind does.
+- **A layer's merge drops the enclosing label's own undo entries** (ADR-020 B.2's amendment of
+  this slice; the review's finding). A merge kept every entry of the layer's segment, so an
+  attempt that allocated a String, had a layer write its bytes, completed it after the merge and
+  then failed restored the bytes of a completed value: the stricter check refused it, its
+  message allocating inside the rollback's `NoAllocZone` and so aborting the process — as main's
+  check already did for ASCII bytes. Release builds were unaffected, the String lying in the
+  discarded chunks. The merge now keeps, from the layer's mark on, only the entries for objects
+  the enclosing label does not hold (`UndoLog::retain_from`).
+- **No layout changes.** The header, the format kinds, the image format and the runtime layout
+  version stay; the positions are the interpreter's, in no image and no process record.
+- **Documents:** `corpus/PRIMITIVES.md`'s `stringAt` row, `docs/architecture.md`, the class
+  comments of `String` and `AsciiKindTest`, and the CHANGELOG.
+
+**Tests.** Rust (`mt-interp`, `primitives::text`):
+`units_forward_and_backward_follow_the_lossy_decoding` (over 2 000 byte strings drawn from every
+kind of character and invalid sequence — stray continuation bytes, truncated, overlong and
+surrogate sequences, bytes no sequence holds —, `unit_at` reads what `from_utf8_lossy` reads and
+`unit_before` finds every boundary again),
+`positions_answer_what_the_decoding_answers_in_every_order` (forward, backward, by strides, past
+the end, two Strings in turn), `a_position_is_used_only_for_its_own_string_and_length` and
+`a_scan_through_positions_is_linear_by_the_units_walked` (the order by counts: over 16 384
+characters a forward scan walks one unit a character, a backward one at most twice the length, a
+search that steps back at most six units a character, where the decoding from the start walks about
+n² / 2), `string_at_reads_only_a_completed_string_not_of_the_kind_through_the_positions` (the
+primitive's choice of path over real objects: a completed String beyond ASCII followed, one of the
+kind and a byte object not completed not) and `a_collection_empties_the_positions`; `mt-interp`'s
+transaction tests
+`an_abort_restores_nothing_into_a_value_the_attempt_completed_after_a_layer_wrote_it` (the
+review's case, with ASCII bytes and others, aborting before the fix in a debug build) and
+`a_merge_keeps_the_undo_entries_of_older_objects_alone`; `mt-process`'s
+`a_merge_keeps_the_entries_it_is_told_to_from_the_mark_on_in_order`. SUnit: `AsciiKindTest >>
+testAtAnswersEveryCharacterOfALongPlainStringInAnyOrder` (16 384 characters of one to four bytes,
+forward, backward, by strides, across two collections and in turn with a second String, under both
+executors).
+
+**Checks** (untimed): `cargo test -p mt-interp` (218 passed after the review), `-p mt-heap` (259
+passed, 1 ignored), `-p mt-process` (42 passed) and `-p mt-conformance` (134 passed, 3 ignored);
+the review's case also in the release profile; clippy and rustdoc for macOS and
+`x86_64-pc-windows-msvc`, rustfmt, `tools/docs_check.py`; a release build's fresh image, `manytalk
+lint corpus` clean, `Kernel-Tests` under both executors (1 031 passed, 17 skipped), before the
+review the ten tests (10 passed) and `McpEndpointTest`, `ToolSessionTest` and `CorpusParseTest`
+under the parallel executor (285 passed).
+
+**Departures from the brief, decided conservatively:**
+
+1. **The callers are the MCP endpoint's, not the scanner's**: the brief named `CorpusParseTest` and
+   the `Scanner`; the probe found neither, and the fix is the primitive's, whoever calls it.
+2. **Per worker, not per process**: the brief's candidate was a per-process cache. A position is a
+   fact about an immutable value, true for every process, so the interpreter holds it — nothing in
+   `mt_process::Process`, which every process carries, and the collections that already empty the
+   interpreter's caches empty it.
+3. **The other two candidates do not apply**: the Strings lack the kind because their bytes are not
+   ASCII, and a String takes no `at:put:` — its only mutable form is `String new:`'s construction
+   storage, left on the unchanged path.
+4. **`size` stays O(length)** on such a String: no loop of the probe asked it per character
+   (`ValueSequence >> do:` asks it once); a position could carry the count if one does.

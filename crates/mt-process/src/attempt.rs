@@ -294,6 +294,25 @@ impl UndoLog {
         self.filter = [None; UNDO_FILTER_WAYS];
     }
 
+    /// A layer's merge (ADR-020 B.2 as slice WS-K54 amends it): among the entries from `len` on —
+    /// the merged layer's segment —, keeps those `keep` answers true for, in their order, and
+    /// drops the others; and clears the filter, which may remember a unit only a dropped entry
+    /// logged, as [`truncate`](Self::truncate) does. Allocation-free; a `len` at or past the end
+    /// drops no entry.
+    pub fn retain_from(&mut self, len: usize, mut keep: impl FnMut(&UndoEntry) -> bool) {
+        let from = len.min(self.entries.len());
+        let mut kept = from;
+        for read in from..self.entries.len() {
+            let entry = self.entries[read];
+            if keep(&entry) {
+                self.entries[kept] = entry;
+                kept += 1;
+            }
+        }
+        self.entries.truncate(kept);
+        self.filter = [None; UNDO_FILTER_WAYS];
+    }
+
     /// Visits every oop the entries hold, and clears the filter, whose oops a collection does
     /// not relocate (ADR-019 C.2).
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
@@ -1027,7 +1046,8 @@ impl Attempt {
     /// into the object **needs no undo entry**, since the innermost discard takes the object away.
     /// A store into an object of an older label — the attempt's, an enclosing layer's — is
     /// undo-logged in the innermost layer's segment, replayed by its discard and kept, after its
-    /// merge, for the enclosing layer's. Completing construction storage asks it too, a header
+    /// merge, for the enclosing layer's, unless the enclosing label holds the object
+    /// ([`UndoLog::retain_from`]; ADR-020 B.2 as slice WS-K54 amends it). Completing construction storage asks it too, a header
     /// rewrite having no undo entry (ADR-019 C.11). Ranges are read again under a new stamp as
     /// [`owns`](Self::owns) reads them; without a layer it is [`owns`](Self::owns).
     pub fn owns_innermost(&mut self, heap: &Heap, oop: Oop) -> bool {
@@ -1316,6 +1336,37 @@ mod tests {
         let ranges = ChunkRanges::new();
         assert!(!ranges.contains(int(1)) && ranges.is_empty());
         assert_eq!(QuotaCharges::new().charged(LeaseIdx::new(0, 0)), 0);
+    }
+
+    #[test]
+    fn a_merge_keeps_the_entries_it_is_told_to_from_the_mark_on_in_order() {
+        // ADR-020 B.2 as slice WS-K54 amends it: `retain_from` drops, from the mark on, the
+        // entries the merge names — the enclosing label's objects —, keeps the rest in their
+        // order and everything below the mark, and forgets the filter.
+        let mut log = UndoLog::new();
+        let slot = |object: i64, slot: usize| Location::Slot {
+            object: int(object),
+            slot,
+        };
+        for (k, object) in [10, 20, 10, 30, 20, 10].into_iter().enumerate() {
+            assert!(log.log(slot(object, k), Undone::Oop(int(k as i64)), object as u32));
+        }
+        log.retain_from(2, |entry| entry.location.object() != int(10));
+        let kept: Vec<(Oop, usize)> = log
+            .entries()
+            .iter()
+            .map(|e| (e.location.object(), e.location.unit()))
+            .collect();
+        assert_eq!(
+            kept,
+            [(int(10), 0), (int(20), 1), (int(30), 3), (int(20), 4)]
+        );
+        assert!(
+            log.log(slot(20, 1), Undone::Oop(int(9)), 20),
+            "the filter forgot"
+        );
+        log.retain_from(99, |_| false);
+        assert_eq!(log.len(), 5, "a mark past the end drops nothing");
     }
 
     #[test]

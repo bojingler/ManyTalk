@@ -1120,6 +1120,10 @@ pub struct Interpreter {
     /// The operation cache, entry selectors and spare native processes of the per-invocation
     /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
     pub(crate) operations: invocations::OperationCache,
+    /// The last positions `String >> at:` read in the characters of completed Strings that are
+    /// not of the ASCII kind (slice WS-K54; `primitives::text`): emptied at every collection,
+    /// like `cache`.
+    pub(crate) char_positions: primitives::CharPositions,
     pub(crate) yield_requested: bool,
     /// Set by `exec`'s `chain_barrier` when the chain closed before the instruction (ADR-028 B.5):
     /// `step`'s `Exec::Control` arm then restores `pc` and the step count (`M::CHAIN` only).
@@ -1285,6 +1289,7 @@ impl Interpreter {
             known: None,
             cache: send::Cache::new(),
             operations: invocations::OperationCache::default(),
+            char_positions: primitives::CharPositions::default(),
             yield_requested: false,
             level0_chain_switch: false,
             pending_renewed: false,
@@ -2308,9 +2313,11 @@ impl Roots for Interpreter {
         }
         // Entries are keyed by selector oops and hold method oops: cheaper to drop than to
         // relocate; the next sends refill them. The operation views and entry selectors of the
-        // per-invocation path likewise (ADR-018 G.4).
+        // per-invocation path likewise (ADR-018 G.4), and the positions in Strings, keyed by
+        // oops a collection may move or drop (slice WS-K54).
         self.cache.clear();
         self.operations.clear();
+        self.char_positions.clear();
     }
 }
 
