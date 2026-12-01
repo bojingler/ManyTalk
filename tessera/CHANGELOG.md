@@ -26,6 +26,17 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   of the log) is cut, and any other damage stops the voter until it is rebuilt from its peers
   (§2.1, §7.3). Its tests run over a disk in memory with injected faults and again over real
   files in `manytalk test`'s scratch directory, and Raft's tests run over it too.
+- **A node in a process** (TM3's third slice): the package `Tessera-Node`. One loop per node
+  (`TesseraNodeLoop`) owns its voter over its file store, the listener its peers connect to, its
+  connections to them and its deadlines, and polls without waiting. Raft's messages travel as
+  checksummed frames (`TesseraPeerWire`), each taken only once it has arrived whole
+  (`TesseraFrameReader`). The home's replica reaches its loop through a queue
+  (`TesseraNodeLogPort`) and never waits on a loop that has stopped. `TesseraNodeMain` starts a
+  node under `manytalk run --data-dir --connect`; the home opens on whichever node leads
+  (`TesseraHome openIfLeading`). Fixed on the way: a new leader no longer publishes a second root
+  after applying an earlier leader's opening, and a redirect's leader now crosses the wire.
+  Three loops in one image elect, commit and apply on every replica over real loopback
+  connections.
 - **TESSERA for application developers** (the branch's decisions T34 to T36): the pages
   [`docs/guide.md`](docs/guide.md) (programming with TESSERA) and
   [`docs/answers.md`](docs/answers.md) (every answer and the caller's next step), and the Claude

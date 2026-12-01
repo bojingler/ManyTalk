@@ -16,7 +16,8 @@ Appendix B are beyond this plan's horizon.
 ## Where it stands (2026-12-01)
 
 - TM0, TM1 and TM2 are complete.
-- TM3 is under way: two `manytalk` processes exchange a request over a loopback connection.
+- TM3 is under way: a node runs as a process of its own over its files, and three of them
+  elect, commit and apply over loopback connections; the gate's harness is next.
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -47,14 +48,14 @@ Appendix B are beyond this plan's horizon.
   vote in two copies replaced atomically, a torn tail cut on open and any other damage stopping
   the voter (§2.1, §7.3). Full checkpoints wait for TM4's compaction: until then a node recovers
   by replaying its log.
-- **The node:** one voter per process, made of:
-  - Raft over sockets;
-  - timers on the monotonic clock;
-  - the home's log port.
-
-  Peers sit on fixed ports, which the harness chooses and grants with `--connect`.
-- **The harness:** three nodes, killed and restarted by pid, run §8's decisive test across
-  processes. Their histories go to the checker written apart (T27).
+- **Done: the node** (`Tessera-Node`): one loop per process owns the voter over its file
+  store, Raft's connections and the deadlines on the monotonic clock; the home reaches it
+  through its log port. `TesseraNodeMain` starts a node; peers sit on fixed ports, which the
+  harness chooses and grants with `--connect`. Three loops in one image elect, commit and apply.
+- **The harness** (written, to run): three node processes and a caller; the leader is killed
+  after its commit, the caller's retry under the same key is answered from the record, and the
+  killed node restarts over its files (`crates/manytalk/tests/tessera_nodes.rs`). Still to come:
+  their histories to the checker written apart (T27), and more of §8's faults across processes.
 
 ## TM4: Phase 0a complete
 

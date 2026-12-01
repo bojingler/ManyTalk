@@ -1458,6 +1458,58 @@ push follows the full check of the first slice (T33, T21's moment).
     the cases are skipped.
   - **Open:** two processes on one data directory (§2.1, "two processes act as one voter") are
     kept apart by the deployment for now, one directory per node.
+- **The third slice: a node in a process** (`Tessera-Node`, 2026-12-01 21:4x to 22:3x).
+  - **One loop per node.** `TesseraNodeLoop` owns everything of a node that blocks: its voter
+    over its file store, the listener its peers connect to, its connections to them and its
+    deadlines. It runs in the one process that holds them, since a connection is its process's
+    (WS-MV3b), and not in an actor, whose waiting turn would block its mailbox. Each pass answers
+    the questions on its inbox, takes new connections, reads every whole frame its peers sent and
+    steps the voter on each, fires the voter's deadlines, performs what the voter asks, reconnects
+    to peers after a backoff (250 ms) and tells the home to apply what committed (§2.2). A message
+    to a peer it holds no connection to is lost, as Raft allows. Time is milliseconds since the
+    loop started; the timing is 400 to 800 ms for elections, 100 ms heartbeats and at most eight
+    entries an append, so that an append at the entry bound fits a frame.
+  - **Whole frames only.** `TesseraFrameReader` takes a frame once it has arrived whole, reading
+    what has arrived through `NetSocket tesseraPull:` (an extension in the package) and waiting at
+    most a millisecond. The read primitive answers a time limit of 0 as passed before it reads,
+    and `poll:` reads nothing while bytes are buffered, so neither can complete a frame without
+    waiting; a read under a time limit (`next:timeout:`) can stop in the middle of one.
+  - **The peer wire.** `TesseraPeerWire` writes a voter's message as TCE-1 with its name as a code
+    (1 to 4) and an append's entries as their seven fields. `TesseraLogEntry fields` and
+    `fromFields:` are now the one mapping of an entry's fields, which the file store's records
+    use too. A payload that is no message of its shape, or an entry that fails its checksum, is
+    refused and closes the connection (§7.3). A connection's first frame is a hello naming the
+    group and the sender's node id.
+  - **The home's port.** The home reaches its loop through `TesseraNodeAddress`, a value holding
+    the node id, the loop's inbox (a queue of many producers) and a life cell.
+    `TesseraNodeLogPort` puts a question with a reply cell on the inbox and waits, as TM2's
+    world port does. The loop sets the life cell to 2 when it stops; from then on the port
+    answers itself (`TesseraCrash` for a proposal, the node being down). Without it a home would
+    spin forever on a cell nobody answers.
+  - **The home opens once.** `TesseraHome openIfLeading` opens the home when its replica leads
+    and answers nil otherwise. Every node of a process deployment asks its own replica until it
+    holds the root, so the home is opened on whichever node leads. `open` now looks for the root
+    again after its readiness: a new leader applies an earlier leader's genesis there, and before
+    the fix it would have published a second root. A turn that fails answers its error to the
+    requester and the actor goes on, but the failure is logged as unhandled, which is why the
+    deployment asks `openIfLeading` and not `open`.
+  - **A node in a process.** `TesseraNodeMain runNode:peerPorts:clientPorts:deployment:root:classes:`
+    builds the home's configuration as every node builds it. Phase 0's authority is
+    deterministic: a fresh one over the same deployment issues the same home ID, reservations,
+    credential and floor. It then spawns the home's replica, starts the loop over a file store in
+    the process's data directory (H5) and serves callers on the client port in a `Task` of their
+    own, after the home is open. A caller asks one node for its sessions, since each process
+    holds its own copy of the authority. `TesseraNodeServer`'s hello asks the home for its root
+    when it was given none, and a delivery the home fails on is answered as a refusal.
+    `TesseraWire` gained a response text of form 3, an Integer: a redirect names its leader by
+    node id, which the wire refused before.
+  - **Tests in one image:** three loops in one `Task`, over memory disks and real loopback
+    connections, elect a leader, open the home there, commit a request and reach the same state
+    digest on every replica, in about a second (`TesseraNodeLoopTest`, 4 cases; the wire and
+    the frame reader in `TesseraPeerWireTest`, 4).
+  - **Open:** a write to a peer that does not read blocks the loop until the write's time limit
+    (H7's ground); a follower's home reads the whole committed suffix it has not applied in one
+    answer.
 - **Found on the way.**
   - A value class compares an Array or ByteArray field by identity, so two equal requests decoded
     apart are not `=`; the wire's tests compare field by field.
