@@ -1,0 +1,28 @@
+//! What `tessera_oracle.rs` and `tessera_model.rs` share: the checker of TESSERA's gate histories,
+//! written from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
+//! `spec/TESSERA-A1-edition-16.md`) and the history format (`tessera/docs/history-format.md`)
+//! alone, never from the implementation (the branch's decision T27; TESSERA §7.1: "a checker
+//! written independently of the implementation"). `tessera/docs/checker.md` says what it checks,
+//! on what assumptions, and how to run it on a directory of histories.
+//!
+//! - [`json`]: a JSON reader of its own (ADR-007);
+//! - [`history`]: the format's JSON Lines into Rust values, malformed input an error naming the
+//!   line;
+//! - [`tce`]: edition 16's canonical encoding, for receipts (R1, R2, R7);
+//! - [`oracle`]: the oracle of TESSERA §7.2 for one home and `stock-1`.
+
+#![allow(dead_code)]
+
+pub mod history;
+pub mod json;
+pub mod oracle;
+pub mod tce;
+
+use std::path::Path;
+
+/// Reads and checks one history file: `Err` names a malformed line.
+pub fn check_file(path: &Path) -> Result<oracle::Verdict, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let h = history::History::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(oracle::check(&h))
+}

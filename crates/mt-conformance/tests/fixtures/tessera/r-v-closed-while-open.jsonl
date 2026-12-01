@@ -1,0 +1,6 @@
+{"format": "tessera-history", "version": 1, "operations": "stock-1", "timeline": 1, "home": 2, "initial": {"count": 0}, "voters": 3, "maxBatch": 1, "profile": {"blockSerials": 16384, "blockEffects": 256, "reserveSerials": 1048576, "reserveEffects": 65536}}
+{"seq": 1, "kind": "entry", "index": 1, "term": 1, "home": 2, "type": "installation", "revision": 1, "record": {"root": "00000000000000020000000000000001", "published": []}}
+{"seq": 2, "kind": "entry", "index": 2, "term": 1, "home": 2, "type": "allocationBlock", "revision": 2, "record": {"term": 1, "serials": [1, 16384], "effects": [1, 256]}}
+{"seq": 3, "kind": "invoke", "caller": "alice", "connection": 1, "attempt": "a-1", "op": "lookup", "key": {"caller": "alice", "session": 5, "token": "order-x"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "sellOneFor:", "args": ["order-x"]}}
+{"seq": 4, "kind": "entry", "index": 3, "term": 1, "home": 2, "type": "strictObservation", "revision": 3, "record": {"observation": "status", "key": {"caller": "alice", "session": 5, "token": "order-x"}, "answer": "closedSession"}}
+{"seq": 5, "kind": "reply", "connection": 1, "attempt": "a-1", "response": {"kind": "closedSession"}}
