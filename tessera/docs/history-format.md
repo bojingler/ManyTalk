@@ -81,8 +81,10 @@ as `{"hex": "<lowercase hex>"}`; an Array as a JSON array; `nil`, `true`, `false
 for the reader; the checker must not need it.
 
 **`fault`**: a fault the harness injected, for the reader.
-`{"seq", "kind": "fault", "what": "crash" | "restart" | "partition" | "heal" | "crashPoint",
-"node": 1, "detail": "..."}`. A checker must not rely on these either.
+`{"seq", "kind": "fault", "what": "crash" | "restart" | "partition" | "heal" | "crashPoint" |
+"corrupt" | "rebuild", "node": 1, "detail": "..."}`: `corrupt` is storage handing back other bytes
+for an acknowledged entry (§2.1), `rebuild` a stopped voter rebuilt from its peers. A checker must
+not rely on these either.
 
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be
 committed. The log is evidence where §7.2 says the oracle decides from the committed prefix (an
@@ -122,12 +124,12 @@ This is TESSERA §1.2's example, as `Tessera-Examples` runs it.
   "signal"}, {"sym": "Error"}, "the buyer changed their mind"]`; nothing changes.
 - **Query `count`:** answers `count`.
 
-A key runs at most once (§1.4).
+A key runs at most once (§1.4). A retry of a key presenting its binding gets the key's recorded
+response, receipt byte for byte; one presenting another binding gets `requestIdConflict`.
 
 ## How the histories are made
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history
 to `tessera/build/histories/<scenario>.jsonl` (or the directory `--out` names), for the checker's
-`TESSERA_HISTORIES`. A retry of a key presenting its binding gets the key's recorded
-response, receipt byte for byte; one presenting another binding gets `requestIdConflict`.
+`TESSERA_HISTORIES`.
