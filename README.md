@@ -1,8 +1,10 @@
 # ManyTalk
 
 ManyTalk is a parallel Smalltalk: several CPU cores execute Smalltalk `Process` instances
-simultaneously inside one image. Images are headless and expose a web application for
-interaction. The first outcome is a Smalltalk image corpus and a VM for macOS.
+simultaneously inside one image. Images are headless: each serves its own browser-based tools and
+an MCP server through which Claude Code develops applications in the live image. ManyTalk runs on
+macOS on Apple Silicon and on Windows 11 on x86_64, as a VM with its image and the Smalltalk corpus
+the image is built from.
 
 If you are interested in the motivation and history of the project, please visit [Background and Technical Overview](docs/history.md)
 
