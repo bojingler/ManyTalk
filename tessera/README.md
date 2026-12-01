@@ -15,10 +15,12 @@ done on branch `TESSERA`, whose outcome is its merge into `main`.
 
 ## Status
 
-Milestone TM1, one home in one image, is complete (2026-11-27; ADR-T01's notes of milestone TM1);
-TM2, three replicas simulated in one image, is under way: TESSERA §8's decisive test passes on a
-simulated group of three, with §6.2's coalescing by key, §7.2's receipt and coalescing cases,
-§7.3's crash and corruption cases and stale reads (§2.3). The design record is
+Milestone TM1, one home in one image, is complete (2026-11-27; ADR-T01's notes of milestone TM1),
+and so is TM2, three replicas simulated in one image (2026-12-01; ADR-T01's notes of milestone
+TM2): TESSERA §8's decisive test passes on a simulated group of three, with §6.2's coalescing by
+key, §7.2's receipt, coalescing, allocation and leader-change cases, §7.3's crash and corruption
+cases, stale reads (§2.3) and expected versions (§2.1). TM3, three processes on one machine, is
+next. The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package with
 its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
@@ -61,7 +63,7 @@ From TM2 on, the gate runs write what happened as a history in the format of
 [docs/history-format.md](docs/history-format.md), which a checker written apart from the
 implementation reads (TESSERA §7.1, §7.2, §7.8). `python3 tessera/tools/export_histories.py`
 writes the simulated scenarios' histories to `tessera/build/histories/`, and the checker in
-`crates/mt-conformance` ([docs/checker.md](docs/checker.md)) accepts all five.
+`crates/mt-conformance` ([docs/checker.md](docs/checker.md)) accepts all six.
 
 ## Working on it
 

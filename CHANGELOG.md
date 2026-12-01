@@ -819,7 +819,8 @@ by the administrator (D151).
   ADR-T01's notes of milestone TM1). A home refuses, as NotAdmitted and recording nothing, an
   evaluation that passes a bound of the profile P0-default-22: sixteen effects or 64 KiB of encoded
   instructions, the result, the transition (charged as R5.5 counts it), the entry. Milestone TM2
-  (three replicas, simulated) has begun with §1.1.1's allocation by term: a home allocates only
+  (three replicas, simulated; complete, ADR-T01's notes of milestone TM2) adds §1.1.1's allocation
+  by term: a home allocates only
   from blocks it commits in its own term, the first its readiness entry, and an OID under which
   nothing is published is spent when it lies in a block of an earlier term; a group of three
   simulated in one image (`Tessera-Simulation`: Raft's voters over checksummed stores, a world

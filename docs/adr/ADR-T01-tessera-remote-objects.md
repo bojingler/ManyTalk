@@ -1202,5 +1202,38 @@ its first slice (allocation by term, above):
   about 3.5 ms too; a probe never committed, not a timed hold).
   `testAStoreIntoACollectionsArrayIsAChangeOfTheCollection` pins the stores that write only a
   collection's array.
-- **Left in TM2:** the allocation cases that need the authority unavailable or ranges extended
-  (L2381, L2417–L2421); then TM2's close-out.
+- **A failure from a deposed leader** (§7.2; `TesseraGroupTest`): a cut-off leader's strict
+  queries — one that fails, one that would store, one that reads — are answered `Unavailable` or
+  redirected, never with what their uncommitted `NoOp` or observation would have ordered; its
+  history is the sixth the checker accepts.
+
+## Notes of milestone TM2 (three replicas, simulated; 2026-12-01)
+
+TM2 is the plan's decisive test: a home on a Raft group of three, simulated in one image so that
+a run replays from its script and seed. Its gate is met. §8's decisive test passes, with §7.2's
+receipt at the result bound across a change of leader, the election cases (one leader a term, a
+stale log that cannot win, an earlier term's entry never committed by counting alone, a
+partitioned leader deposed, a restarted voter voting once a term) and §2.2's crash case (a crash
+at each point of an entry's life). Beyond the gate: §6.2's attempt queue and §7.2's coalescing
+cases, stale reads (T25), the failed query's `NoOp`, expected versions with quarantine, allocation
+by term across changes of leader, a deposed leader's queries, §7.3's crash and corruption cases,
+and the turn cost's two halves. The project's 158 tests are green from the files under both
+executors, and the group's tests under the parallel executor over five seeds. The six exported
+histories are accepted by the checker written apart (T27). The milestone closes with one full
+`scripts/check.sh` on its close-out tree, which merges main a642ef5f.
+
+- **Moved, by name.** §7.2's allocation cases with the authority away (L2381, L2417–L2421) need
+  §6.4.3's leases under mechanism 3 and the authority's further ranges, and go to TM4 with fencing
+  (T26). Everything staged (declared reads, `UndeclaredRead` from a deposed leader, a leader
+  replaced between staging and evaluation) goes to TM5. Files, sockets and processes go to TM3.
+- **Left open, for the administrator.** §7.2 L2186 runs the price list rejected after its
+  publication "against the implementation and against an interpreter written apart from it",
+  with every early stop that §1.3 permits. The branch has no evaluator written apart from
+  ManyTalk's (T1: turns run ManyTalk bytecode); the checker written apart judges histories and
+  evaluates no code.
+- **Findings against the text**, collected for the administrator and not acted on: §2.1
+  L910–911 (a rebuilt voter's vote, above); Appendix A's coalescing row bounds waiting attempts
+  per key where §6.2 bounds each group (G 14); §6.2 sheds past the group bound with
+  `NotAdmitted(QueueFull)` (L1493), which L1094 lets conform only while the queue is full.
+- **Decisions** taken within TM2: the branch's T25 (stale reads in TM2), T26 (fencing stays in
+  TM4) and T27 (the checker written apart, by an agent, from the text and the history format).
