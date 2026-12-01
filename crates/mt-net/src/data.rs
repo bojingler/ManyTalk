@@ -41,9 +41,8 @@
 //!
 //! A directory is synced by opening it and syncing that handle, on Unix. On Windows `File::open`
 //! opens no directory (it would need the backup-semantics flag), and NTFS journals its metadata, so
-//! there the step is left out. A temporary
-//! file a crash left behind is listed under its name, which the rules admit, so that the store can
-//! delete it. Error messages name no path (SECURITY.md).
+//! there the step is left out. A temporary file a crash left behind is listed under its name, which
+//! the rules admit, so that the store can delete it. Error messages name no path (SECURITY.md).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
