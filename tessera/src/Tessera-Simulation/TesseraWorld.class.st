@@ -425,3 +425,19 @@ TesseraWorld >> homeOf: aNode [
 	"The home replica actor of the voter's current incarnation, or nil: to be asked only while no run is under way."
 	^ homes at: aNode ifAbsent: [ nil ]
 ]
+
+{ #category : #inspecting }
+TesseraWorld >> committedLog [
+	"The group's committed entries, from the voter that is up and has committed most, verified as they are read."
+	| best |
+	best := (voters select: [ :each | self isUp: each ]) inject: nil into: [ :found :each |
+		(found isNil or: [ (nodes at: each) commitIndex > (nodes at: found) commitIndex ]) ifTrue: [ each ] ifFalse: [ found ] ].
+	best ifNil: [ ^ #() ].
+	^ (nodes at: best) committedEntriesFrom: 1
+]
+
+{ #category : #inspecting }
+TesseraWorld >> historyLines [
+	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27)."
+	^ (TesseraHistoryWriter new linesFor: history log: log entries: self committedLog configuration: configuration voters: voters size) asReadOnlyCopy
+]

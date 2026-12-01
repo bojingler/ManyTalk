@@ -1,0 +1,241 @@
+"I write a simulated run as a history in the format of tessera/docs/history-format.md (version 1), the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; the branch's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq —, then the committed log's entries, each record decoded. linesFor:log:entries:configuration:voters: answers the lines, one JSON object each. Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}."
+Class {
+	#name : #TesseraHistoryWriter,
+	#superclass : #IdentityObject,
+	#instVars : [ 'published', 'revisions' ],
+	#category : 'Tessera-Simulation'
+}
+
+{ #category : #'instance creation' }
+TesseraHistoryWriter class >> new [
+	^ self basicNew setUp
+]
+
+{ #category : #json }
+TesseraHistoryWriter >> array: someValues [
+	^ TesseraJsonText text: '[' , (self join: (someValues collect: [ :each | self render: each ])) , ']'
+]
+
+{ #category : #records }
+TesseraHistoryWriter >> binding: aBinding [
+	"BIND [11, receiver, operation, arguments, preconditions, declared]."
+	| operation pairs |
+	operation := aBinding at: 3.
+	pairs := OrderedCollection new.
+	pairs add: 'receiver' -> (TesseraTce hexOf: ((aBinding at: 2) at: 3)).
+	operation first = 1
+		ifTrue: [ pairs add: 'selector' -> (operation at: 2) asString ]
+		ifFalse: [
+			pairs add: 'selector' -> '<block>'.
+			pairs add: 'block' -> (TesseraTce hexOf: ((operation at: 2) at: 2)) ].
+	pairs add: 'args' -> (self array: ((aBinding at: 4) collect: [ :each | self structure: each ])).
+	^ self object: pairs asArray
+]
+
+{ #category : #records }
+TesseraHistoryWriter >> entry: anEntry [
+	"A committed entry and its record decoded."
+	| payload revision |
+	payload := TesseraTce decode: anEntry payload.
+	revision := (revisions at: anEntry home ifAbsent: [ 0 ]) + 1.
+	revisions at: anEntry home put: revision.
+	^ { 'kind' -> 'entry'. 'index' -> anEntry index. 'term' -> anEntry term. 'home' -> anEntry home. 'type' -> anEntry type asString. 'revision' -> revision. 'record' -> (self record: payload) }
+]
+
+{ #category : #writing }
+TesseraHistoryWriter >> eventPairs: anEvent [
+	"The pairs of a history event, or nil for one the format does not carry."
+	| kind |
+	kind := anEvent at: 2.
+	kind = #invoke ifTrue: [ ^ self invocation: anEvent ].
+	kind = #reply ifTrue: [
+		(anEvent at: 4) class == TesseraResponse ifFalse: [ ^ nil ].
+		^ { 'kind' -> 'reply'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'response' -> (self response: (anEvent at: 4)) } ].
+	kind = #dropped ifTrue: [ ^ { 'kind' -> 'dropped'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'what' -> 'reply' } ].
+	kind = #undelivered ifTrue: [ ^ { 'kind' -> 'dropped'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'what' -> 'delivery' } ].
+	^ nil
+]
+
+{ #category : #writing }
+TesseraHistoryWriter >> faultPairs: aLogLine [
+	"{ time. #fault. what. ... }: a fault, for the reader."
+	| what |
+	what := aLogLine at: 3.
+	^ { 'kind' -> 'fault'. 'what' -> what asString. 'node' -> ((aLogLine size >= 4 and: [ (aLogLine at: 4) isInteger ]) ifTrue: [ aLogLine at: 4 ] ifFalse: [ nil ]). 'detail' -> (aLogLine copyFrom: 3 to: aLogLine size) printString }
+]
+
+{ #category : #records }
+TesseraHistoryWriter >> invocation: anEvent [
+	"{ time. #invoke. delivery. node. operation. request }: the pairs of an invoke event; nil for the opening of the home, which no caller sends."
+	| request op |
+	(anEvent at: 5) = #open ifTrue: [ ^ nil ].
+	request := anEvent at: 6.
+	op := anEvent at: 5.
+	op = #query: ifTrue: [ | query |
+		query := TesseraTce decode: request.
+		^ { 'kind' -> 'invoke'. 'caller' -> 'query'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'op' -> 'query'. 'node' -> (anEvent at: 4). 'query' -> (self binding: { 11. query at: 2. query at: 3. query at: 4. #(). #() }) } ].
+	^ { 'kind' -> 'invoke'.
+		'caller' -> ((TesseraTce decode: request key) at: 4) asString.
+		'connection' -> (anEvent at: 3).
+		'attempt' -> ('d' , (anEvent at: 3) printString).
+		'op' -> (op = #lookUp: ifTrue: [ 'lookup' ] ifFalse: [ 'request' ]).
+		'node' -> (anEvent at: 4).
+		'key' -> (self key: (TesseraTce decode: request key)).
+		'binding' -> (self binding: (TesseraTce decode: request binding)) }
+]
+
+{ #category : #json }
+TesseraHistoryWriter >> join: someStrings [
+	"someStrings separated by commas."
+	| var out var first |
+	out := ''.
+	first := true.
+	someStrings do: [ :each |
+		out := first ifTrue: [ each ] ifFalse: [ out , ',' , each ].
+		first := false ].
+	^ out
+]
+
+{ #category : #records }
+TesseraHistoryWriter >> key: aKey [
+	"KEY [10, timeline, home, caller, session, token]."
+	^ self object: { 'caller' -> (aKey at: 4) asString. 'session' -> (aKey at: 5). 'token' -> (aKey at: 6) asString }
+]
+
+{ #category : #writing }
+TesseraHistoryWriter >> linesFor: aHistory log: aLog entries: someEntries configuration: aConfiguration voters: aCount [
+	"The history's lines: the header; the invocations, replies, drops and faults in the order of their time (and of their record at one time); then the committed entries."
+	| var timed var seq lines |
+	timed := OrderedCollection new.
+	aHistory doWithIndex: [ :each :i | | pairs |
+		pairs := self eventPairs: each.
+		pairs ifNotNil: [ timed add: { each first. i. pairs } ] ].
+	aLog doWithIndex: [ :each :i |
+		(each at: 2) = #fault ifTrue: [ timed add: { each first. aHistory size + i. self faultPairs: each } ] ].
+	timed := timed asArray sorted: [ :a :b | a first < b first or: [ a first = b first and: [ (a at: 2) <= (b at: 2) ] ] ].
+	lines := OrderedCollection new.
+	lines add: (self object: {
+		'format' -> 'tessera-history'. 'version' -> 1. 'operations' -> 'stock-1'.
+		'timeline' -> aConfiguration timeline. 'home' -> aConfiguration home.
+		'initial' -> (self object: { 'count' -> 0 }). 'voters' -> aCount. 'maxBatch' -> 1.
+		'profile' -> (self object: { 'blockSerials' -> aConfiguration blockSerials. 'blockEffects' -> aConfiguration blockEffects. 'reserveSerials' -> aConfiguration reserveSerials. 'reserveEffects' -> aConfiguration reserveEffects }) }) text.
+	seq := 0.
+	timed do: [ :each |
+		seq := seq + 1.
+		lines add: (self object: { 'seq' -> seq. 'time' -> each first } , (each at: 3)) text ].
+	someEntries do: [ :each |
+		seq := seq + 1.
+		lines add: (self object: { 'seq' -> seq } , (self entry: each)) text ].
+	^ lines asArray
+]
+
+{ #category : #json }
+TesseraHistoryWriter >> object: somePairs [
+	"A JSON object of key -> value associations, in their order."
+	^ TesseraJsonText text: '{' , (self join: (somePairs collect: [ :each | (self string: each key) , ':' , (self render: each value) ])) , '}'
+]
+
+{ #category : #records }
+TesseraHistoryWriter >> outcome: anOutcome [
+	"RES [20, 1, 1, value] or REJ [21, reason, detail]."
+	anOutcome first = 20 ifTrue: [ ^ self object: { 'kind' -> 'committed'. 'result' -> (self structure: (anOutcome at: 4)) } ].
+	^ self object: { 'kind' -> 'rejected'. 'reason' -> (anOutcome at: 2). 'detail' -> (self structure: (anOutcome at: 3)) }
+]
+
+{ #category : #records }
+TesseraHistoryWriter >> record: aPayload [
+	| code |
+	code := aPayload first.
+	code = 68 ifTrue: [ ^ self object: { 'term' -> (aPayload at: 3). 'serials' -> (self value: { aPayload at: 4. aPayload at: 5 }). 'effects' -> (self value: { aPayload at: 6. aPayload at: 7 }) } ].
+	code = 65 ifTrue: [ | oids |
+		oids := (aPayload at: 4) collect: [ :each | TesseraObjectVersions oidOf: each ].
+		published addAll: oids.
+		^ self object: { 'root' -> (TesseraTce hexOf: (aPayload at: 3)). 'published' -> (self array: (oids collect: [ :each | TesseraTce hexOf: each ])) } ].
+	code = 64 ifTrue: [ | oids fresh |
+		oids := ((aPayload at: 5) collect: [ :each | TesseraObjectVersions oidOf: each ]) asArray.
+		fresh := oids reject: [ :each | published includes: each ].
+		published addAll: oids.
+		^ self object: {
+			'key' -> (self key: (aPayload at: 2)).
+			'binding' -> (self binding: (aPayload at: 3)).
+			'outcome' -> (self outcome: (aPayload at: 4)).
+			'published' -> (self array: (fresh collect: [ :each | TesseraTce hexOf: each ])).
+			'changed' -> (self array: ((oids reject: [ :each | fresh includes: each ]) collect: [ :each | TesseraTce hexOf: each ])).
+			'effects' -> (self array: ((aPayload at: 6) collect: [ :each | self object: { 'ordinal' -> each first. 'effectId' -> (TesseraTce hexOf: (each at: 2)). 'instruction' -> (self structure: (each at: 3)) } ])) } ].
+	code = 66 ifTrue: [ | observation |
+		observation := aPayload at: 2.
+		(observation at: 2) = 1 ifTrue: [ ^ self object: { 'observation' -> 'status'. 'key' -> (self key: (observation at: 3)). 'answer' -> (observation at: 5) } ].
+		^ self object: { 'observation' -> 'read'. 'query' -> (TesseraTce hexOf: (observation at: 3)). 'result' -> (self outcome: (observation at: 5)) } ].
+	^ self object: { 'code' -> code }
+]
+
+{ #category : #json }
+TesseraHistoryWriter >> render: aValue [
+	"A piece of JSON: rendered text as it stands, a number, or a string quoted."
+	(aValue isKindOf: TesseraJsonText) ifTrue: [ ^ aValue text ].
+	aValue isNil ifTrue: [ ^ 'null' ].
+	aValue == true ifTrue: [ ^ 'true' ].
+	aValue == false ifTrue: [ ^ 'false' ].
+	aValue isInteger ifTrue: [ ^ aValue printString ].
+	^ self string: aValue asString
+]
+
+{ #category : #records }
+TesseraHistoryWriter >> response: aResponse [
+	"A response the caller received, as the format writes it."
+	| kind |
+	kind := aResponse kind.
+	kind = #committed ifTrue: [ ^ self object: { 'kind' -> 'committed'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision. 'receipt' -> (self value: aResponse receipt) } ].
+	kind = #rejected ifTrue: [ ^ self object: { 'kind' -> 'rejected'. 'reason' -> aResponse reason. 'detail' -> (self structure: (aResponse outcomeRecord at: 3)). 'revision' -> aResponse revision. 'receipt' -> (self value: aResponse receipt) } ].
+	kind = #unrecorded ifTrue: [ ^ self object: { 'kind' -> 'unrecorded'. 'revision' -> aResponse revision } ].
+	kind = #redirect ifTrue: [ ^ self object: { 'kind' -> 'redirect'. 'leader' -> aResponse text } ].
+	kind = #notAdmitted ifTrue: [ ^ self object: { 'kind' -> 'notAdmitted'. 'reason' -> aResponse text asString } ].
+	kind = #read ifTrue: [ ^ self object: { 'kind' -> 'read'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision } ].
+	kind = #queryFailed ifTrue: [ ^ self object: { 'kind' -> 'queryFailed'. 'reason' -> aResponse reason. 'detail' -> (self structure: (aResponse outcomeRecord at: 3)) } ].
+	^ self object: { 'kind' -> kind asString }
+]
+
+{ #category : #initialization }
+TesseraHistoryWriter >> setUp [
+	published := Set new.
+	revisions := Dictionary new
+]
+
+{ #category : #json }
+TesseraHistoryWriter >> string: aString [
+	"aString as a JSON string: quotes, backslashes and control characters escaped."
+	| var out |
+	out := '"'.
+	aString do: [ :each | | code |
+		code := each asInteger.
+		out := out , (each = $" ifTrue: [ '\"' ] ifFalse: [
+			each = $\ ifTrue: [ '\\' ] ifFalse: [
+				code < 32 ifTrue: [ '\u00' , (#('0' '1') at: code // 16 + 1) , ('0123456789abcdef' copyFrom: code \\ 16 + 1 to: code \\ 16 + 1) ] ifFalse: [ each asString ] ] ]) ].
+	^ out , '"'
+]
+
+{ #category : #values }
+TesseraHistoryWriter >> structure: aStructure [
+	"An R2 structure as the format writes its value."
+	(aStructure isArray and: [ aStructure notEmpty and: [ aStructure first = 7 ] ]) ifTrue: [
+		^ self object: { 'ref' -> (TesseraTce hexOf: (aStructure at: 3)). 'timeline' -> (aStructure at: 2) } ].
+	^ self value: (TesseraValues valueOf: aStructure)
+]
+
+{ #category : #values }
+TesseraHistoryWriter >> value: aValue [
+	"A ManyTalk value as the format writes it."
+	aValue isNil ifTrue: [ ^ TesseraJsonText text: 'null' ].
+	(aValue == true or: [ aValue == false ]) ifTrue: [ ^ TesseraJsonText text: aValue printString ].
+	aValue isInteger ifTrue: [
+		^ aValue abs < (1 bitShift: 53)
+			ifTrue: [ TesseraJsonText text: aValue printString ]
+			ifFalse: [ self object: { 'int' -> aValue printString } ] ].
+	aValue isSymbol ifTrue: [ ^ self object: { 'sym' -> aValue asString } ].
+	aValue isString ifTrue: [ ^ TesseraJsonText text: (self string: aValue) ].
+	aValue class == ByteArray ifTrue: [ ^ self object: { 'hex' -> (TesseraTce hexOf: aValue) } ].
+	aValue isArray ifTrue: [ ^ self array: (aValue collect: [ :each | self value: each ]) ].
+	(aValue isKindOf: TesseraQualifiedReference) ifTrue: [ ^ self object: { 'ref' -> (TesseraTce hexOf: aValue oid). 'timeline' -> aValue timeline } ].
+	((aValue isKindOf: RemoteObject) and: [ aValue isRemote ]) ifTrue: [ ^ self object: { 'ref' -> (TesseraTce hexOf: aValue oid). 'timeline' -> aValue timeline } ].
+	^ TesseraJsonText text: (self string: aValue printString)
+]

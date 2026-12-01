@@ -151,3 +151,24 @@ TesseraGroupTest >> testTheHomeOpensOnTheLeaderAndEveryReplicaAppliesIt [
 	self assert: (self ask: #roles) size equals: 3.
 	self assert: self digests asSet size = 1 description: 'every replica applied the block and the root, and nothing else'
 ]
+
+{ #category : #helpers }
+TesseraGroupTest >> historyLines [
+	"The run so far, as the checker's history (TesseraWorld historyLines)."
+	^ (world request: #historyLines) observation value
+]
+
+{ #category : #histories }
+TesseraGroupTest class >> exportHistories [
+	"Run each of my tests and write its history to the Transcript, framed by a line '>>> tessera-history <name>' and a line '<<< tessera-history', for the checker written apart (T27; tessera/tools/export_histories.py splits them into files). Answers how many were written. Opt-in: no test calls it."
+	| names |
+	names := #(#testTheDecisiveTest #testARequestCommitsOnceThroughTheGroup #testTheHomeOpensOnTheLeaderAndEveryReplicaAppliesIt).
+	names do: [ :each | | test |
+		test := self selector: each.
+		test setUp.
+		test perform: each.
+		Transcript show: '>>> tessera-history ' , each asString; cr.
+		test historyLines do: [ :line | Transcript show: line; cr ].
+		Transcript show: '<<< tessera-history'; cr ].
+	^ names size
+]
