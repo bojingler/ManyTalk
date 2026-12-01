@@ -1253,7 +1253,7 @@ branch until the merge (decision T29).
   (`InvalidArgument`). With a timeout each attempt is a `TcpStream::connect_timeout` of at most
   `WAIT_SLICE` (25 ms), made again while the deadline lasts, so that the pool's stop and the
   deadline are looked at as every other wait looks at them; a timeout of 0 makes one attempt of a
-  millisecond. Without one (`nil`, the brief's "the OS default") the one attempt is a blocking
+  millisecond. Without one (`nil`, the brief's "OS default") the one attempt is a blocking
   `TcpStream::connect` under the operating system's own limit (on macOS `net.inet.tcp.keepinit`,
   75 s): the one wait of the pool besides Windows' send that no slice bounds, so a shutdown may
   wait that long for it. On loopback it answers at once — connected or refused — unless the
@@ -1291,18 +1291,18 @@ branch until the merge (decision T29).
   bytes both ways with each direction shut and read to its end, a closed port `None` with and
   without a limit, port 0 and four other addresses refused, `::1` never by the rule, the limit
   honoured against 127.0.0.2 — loopback to the rule, on macOS configured on no interface, so an
-  attempt is never answered —, the read after both directions are shut) and `pool` (a submitted connect and
-  its connection's read and close, a refused one, a timed connect ended by the pool's stop on
-  macOS); the CLI host's argument test and its waker test, which connects through the synchronous
-  path; Web-Server's `NetConnectTest` (a listener on port 0 reached at its `localPort`, bytes both
-  ways, a request and its response each ending its direction, the connecting process holding the
-  connection against another process's read, a closed port `nil` with and without a limit, ports
-  and timeouts out of range).
+  attempt is never answered —, the read after both directions are shut) and `pool` (a submitted
+  connect and its connection's read and close, a refused one, a timed connect ended by the pool's
+  stop on macOS); the CLI host's argument test and its waker test, which connects through the
+  synchronous path; Web-Server's `NetConnectTest` (a listener on port 0 reached at its `localPort`,
+  bytes both ways, a request and its response each ending its direction, the connecting process
+  holding the connection against another process's read, a closed port `nil` with and without a
+  limit, ports and timeouts out of range).
 - **Checks**: @CHECKS@
 - **For the threat model** (SECURITY.md): code running in the image now reaches every service
   that listens on the machine's loopback, as a local process does, and still no other host. The
   primitive needs no grant; whether TM3's nodes should be given one (ports named on the command
-  line) before the merge is a question for the TESSERA session.
+  line) before the merge is left open.
 - **How TM3 calls it**: `NetSocket connectToPort: aPeerPort timeoutMillis: 1000` in the
   transport's reconnect loop, `nil` meaning "try again after the backoff"; the socket then reads
   and writes frames as an accepted one does, in short polls until H7.

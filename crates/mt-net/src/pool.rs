@@ -1152,6 +1152,9 @@ impl Shared {
                 "a connection needs a port from 1 to 65535",
             ));
         }
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(pool_shut_down());
+        }
         let stream = match timeout {
             None => match TcpStream::connect(addr) {
                 Ok(stream) => stream,
@@ -1164,9 +1167,6 @@ impl Shared {
             Some(timeout) => {
                 let deadline = Instant::now() + timeout;
                 loop {
-                    if self.stopping.load(Ordering::Acquire) {
-                        return Err(pool_shut_down());
-                    }
                     let left = deadline.saturating_duration_since(Instant::now());
                     match TcpStream::connect_timeout(&addr, slice(Some(left), WAIT_SLICE)) {
                         Ok(stream) => break stream,
@@ -1174,6 +1174,9 @@ impl Shared {
                         Err(error) if is_retry(&error) => {
                             if Instant::now() >= deadline {
                                 return Ok(Outcome::ConnectTimedOut);
+                            }
+                            if self.stopping.load(Ordering::Acquire) {
+                                return Err(pool_shut_down());
                             }
                         }
                         Err(error) => return Err(error.into()),
