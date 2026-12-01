@@ -44808,6 +44808,13 @@ reads 5 386 to 6 529 MiB at `on` against 4 563 to 5 042, the working set 4 469 t
 saving (no overshoot at `on`), the commit charge does not. Its source was not looked into (D75); it
 stays within the default ceiling, which bounds the commit charge (D124).
 
+*WS-W3's look (2026-12-01; ADR-033's section "WS-W3's look at the Windows commit charge")* found the
+source, counted on main 9f42adc8 (6 777 against 4 613 MiB of peak commit, the working set 4 463
+against 4 481): not the region, whose commit is 16.3 MiB, but the copy's commit ahead of its
+to-space, up to the from-space's carved words (ADR-024 B.6, ADR-034 C.6). At `on` the heap rule
+puts the largest copy at the request after the loop, whose from-space holds 3 347 MiB; 2 260 MiB of
+its to-space are committed and never touched.
+
 *Rung 11* reads as on the Linux machine: every program copies 4.6 to 19.4 % of `off`'s MiB at both
 executors (S 348.4 against 3 729.6 MiB and 320.8 against 3 767.3; F 476.6 against 2 450.7 and 90.0
 against 549.1), its share is lower beyond its runs' range in every cell (S 0.12 against 0.30 % and
