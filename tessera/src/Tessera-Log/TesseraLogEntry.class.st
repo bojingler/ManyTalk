@@ -94,3 +94,18 @@ TesseraLogEntry >> term [
 TesseraLogEntry >> type [
 	^ self class typeNames at: type
 ]
+
+{ #category : #encoding }
+TesseraLogEntry >> fields [
+	"My seven fields as storage and the wire carry them (TesseraFileStore, TesseraPeerWire): the group, the term, the index, the home, the type's code, the payload and the checksum. fromFields: takes them back."
+	^ { group. term. index. home. type. payload. checksum }
+]
+
+{ #category : #encoding }
+TesseraLogEntry class >> fromFields: anArray [
+	"The entry whose seven fields (fields) anArray holds, as storage or the wire hands them back, verified: nil when they are not an entry's — another shape, a type code no type has — or fail the entry's checksum (isIntact), so that nothing damaged is acted on (§2.1, §7.3)."
+	((anArray isKindOf: Array) and: [ anArray size = 7 ]) ifFalse: [ ^ nil ].
+	^ [ | entry |
+		entry := self group: (anArray at: 1) term: (anArray at: 2) index: (anArray at: 3) home: (anArray at: 4) typeCode: (anArray at: 5) payload: (anArray at: 6) checksum: (anArray at: 7).
+		(entry isIntact and: [ entry type notNil ]) ifTrue: [ entry ] ifFalse: [ nil ] ] on: Error do: [ :e | e return: nil ]
+]

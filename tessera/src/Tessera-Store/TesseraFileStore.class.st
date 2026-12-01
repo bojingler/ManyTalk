@@ -8,8 +8,8 @@ Class {
 
 { #category : #records }
 TesseraFileStore class >> bodyOf: anEntry [
-	"The canonical encoding (TCE-1) of anEntry's fields, its checksum among them."
-	^ TesseraTce encode: { anEntry group. anEntry term. anEntry index. anEntry home. (TesseraLogEntry typeCode: anEntry type). anEntry payload. anEntry checksum }
+	"The canonical encoding (TCE-1) of anEntry's seven fields (TesseraLogEntry fields), its checksum among them."
+	^ TesseraTce encode: anEntry fields
 ]
 
 { #category : #records }
@@ -38,15 +38,12 @@ TesseraFileStore class >> checksumOf: someBytes size: aCount [
 
 { #category : #records }
 TesseraFileStore class >> entryOfRecord: aRecord [
-	"The entry a whole record holds, verified: the record's checksum, then the entry's own (isIntact); nil when anything fails."
+	"The entry a whole record holds, verified: the record's checksum, then the entry's own (TesseraLogEntry fromFields:); nil when anything fails."
 	| body fields |
 	body := self bodyOfRecord: aRecord.
 	body isNil ifTrue: [ ^ nil ].
-	fields := [ TesseraTce decode: body ] on: Error do: [ :e | nil ].
-	((fields isKindOf: Array) and: [ fields size = 7 ]) ifFalse: [ ^ nil ].
-	^ [ | entry |
-		entry := TesseraLogEntry group: (fields at: 1) term: (fields at: 2) index: (fields at: 3) home: (fields at: 4) typeCode: (fields at: 5) payload: (fields at: 6) checksum: (fields at: 7).
-		(entry isIntact and: [ entry type notNil ]) ifTrue: [ entry ] ifFalse: [ nil ] ] on: Error do: [ :e | nil ]
+	fields := [ TesseraTce decode: body ] on: Error do: [ :e | e return: nil ].
+	^ TesseraLogEntry fromFields: fields
 ]
 
 { #category : #records }
