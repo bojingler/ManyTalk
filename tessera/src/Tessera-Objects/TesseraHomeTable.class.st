@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraHomeTable,
 	#superclass : #IdentityObject,
-	#instVars : [ 'home', 'oids', 'objects', 'nextSerial', 'limit', 'immutable' ],
+	#instVars : [ 'home', 'oids', 'objects', 'nextSerial', 'limit', 'immutable', 'ordered' ],
 	#category : 'Tessera-Objects'
 }
 
@@ -66,6 +66,7 @@ TesseraHomeTable >> oidOf: anObject [
 { #category : #registering }
 TesseraHomeTable >> register: anObject as: anOid [
 	(TesseraOids homeOf: anOid) = home ifFalse: [ ^ TesseraEncodingError new signal: 'an OID of home ' , (TesseraOids homeOf: anOid) printString , ' registered in home ' , home printString ].
+	(objects includesKey: anOid) ifFalse: [ self insertOrdered: anOid ].
 	oids at: anObject put: anOid.
 	objects at: anOid put: anObject.
 	^ anOid
@@ -83,7 +84,8 @@ TesseraHomeTable >> setHome: aHome [
 	objects := Dictionary new.
 	nextSerial := 1.
 	limit := 0.
-	immutable := Set new
+	immutable := Set new.
+	ordered := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -91,10 +93,10 @@ TesseraHomeTable >> size [
 	^ objects size
 ]
 
-{ #category : #'looking up' }
+{ #category : #accessing }
 TesseraHomeTable >> objectsInOidOrder [
-	"The home's objects in the order of their OIDs' bytes, which within one home is the order of their serials: a turn's trace and its versions follow it, so that they do not depend on the image's hashes."
-	^ ((objects keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ]) collect: [ :oid | objects at: oid ]) asArray
+	"The home's objects in the order of their OIDs' bytes, which within one home is the order of their serials: a turn's trace and its versions follow it, so that they do not depend on the image's hashes. The order is kept as OIDs are registered (insertOrdered:), not sorted at each call."
+	^ (ordered collect: [ :oid | objects at: oid ]) asArray
 ]
 
 { #category : #immutability }
@@ -114,4 +116,19 @@ TesseraHomeTable >> markImmutable: anOid [
 	"Give the object of anOid the immutable flag (§1.1.3), for good."
 	immutable add: anOid.
 	^ anOid
+]
+
+{ #category : #registering }
+TesseraHomeTable >> insertOrdered: anOid [
+	"Keep the OIDs in the order of their bytes as they are registered (objectsInOidOrder): a new OID is most often the highest, appended; any other goes where a binary search puts it."
+	| var low var high |
+	(ordered isEmpty or: [ TesseraRecords isBytes: ordered last before: anOid ]) ifTrue: [ ^ ordered addLast: anOid ].
+	low := 1.
+	high := ordered size.
+	[ low <= high ] whileTrue: [ | mid |
+		mid := (low + high) // 2.
+		(TesseraRecords isBytes: (ordered at: mid) before: anOid)
+			ifTrue: [ low := mid + 1 ]
+			ifFalse: [ high := mid - 1 ] ].
+	ordered add: anOid beforeIndex: low
 ]

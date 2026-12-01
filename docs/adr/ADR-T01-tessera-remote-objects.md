@@ -1181,5 +1181,10 @@ its first slice (allocation by term, above):
   lies above the burned ones.
 - **The checker merged** (c1cbd167, `tessera/docs/checker.md`): it accepts the five exported
   histories.
+- **Turn cost, the first half** (TM1's notes, Cost): the object table keeps its OIDs in byte
+  order as they are registered (`TesseraHomeTable >> insertOrdered:`, appending in the common
+  case), so `objectsInOidOrder` no longer sorts at each call: at 2,000 objects about 10 ms a call
+  where the sort took about 160 ms (release build, reference executor).
 - **Left in TM2:** the allocation cases that need the authority unavailable or ranges extended
-  (L2381, L2417–L2421), and the turn-cost item of TM1's notes; then TM2's close-out.
+  (L2381, L2417–L2421), and the turn cost's second half (`candidateObjects` encodes every kernel
+  collection of the home at each turn); then TM2's close-out.
