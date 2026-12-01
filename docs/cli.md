@@ -775,8 +775,9 @@ then a summary; exit 1 when a test failed or errored, or when no test matches. E
 grants the image a scratch data directory of its own, as `run --data-dir` grants one
 ([above](#a-data-directory); on the branch TESSERA): `manytalk-data-<pid>-<n>` in the system's
 temporary directory (`TMPDIR` on Unix, `TEMP` on Windows), made owner-only when the run starts and
-removed with its files when it ends; the run's tests and seeds share it, as they share the session,
-so a test names files of its own and removes them (`SystemDataTest`). Every failure
+removed with its files when it ends, also when a reader of its output that went away ends it early
+(exit 141); a run stopped by a signal leaves it behind. The run's tests and seeds share it, as they
+share the session, so a test names files of its own and removes them (`SystemDataTest`). Every failure
 message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`)
 is `skipped` with its reason; a test stopped by its budget is an `error` naming the budget. After
 each test the `Transcript` service is drained. The runner closes no actor: a collection reclaims a

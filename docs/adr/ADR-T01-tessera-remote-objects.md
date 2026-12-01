@@ -1503,7 +1503,9 @@ and stays on the branch until the merge (T29).
   option. `manytalk test` grants every run a scratch directory (`host::ScratchData`):
   `manytalk-data-<pid>-<n>` in the system's temporary directory, made exclusively and owner-only on
   Unix before the session opens, granted once the session is there, and removed with its files when
-  the guard is dropped at the run's end — after the session, whose workers are stopped by then.
+  the guard is dropped at the run's end — after the session, whose workers are stopped by then —,
+  or by output's hook when a reader that went away ends the run early (exit 141, slice WS-K7); a
+  run stopped by a signal leaves it, as `test` installs no signal handler.
   `serve`, `mcp` and the others grant none, and every `data*` primitive then fails
   (`host::DATA_NOT_GRANTED`).
 - **One scratch directory per run, shared by its tests and seeds** (the brief's choice to make).
