@@ -34,7 +34,8 @@ read-only process taking writing over when the writer ends.
 What it leaves out, stage 9 among it, is refused
 before effect with a test
 ([the staged-conformance statement](conformance.md)). The [README](../README.md) gives the status
-in full and the [CHANGELOG](../CHANGELOG.md) the release's known limits.
+in short, a line per release, and the [CHANGELOG](../CHANGELOG.md) each release in full with its
+known limits.
 
 ## What comes next
 
