@@ -1226,14 +1226,16 @@ histories are accepted by the checker written apart (T27). The milestone closes 
   §6.4.3's leases under mechanism 3 and the authority's further ranges, and go to TM4 with fencing
   (T26). Everything staged (declared reads, `UndeclaredRead` from a deposed leader, a leader
   replaced between staging and evaluation) goes to TM5. Files, sockets and processes go to TM3.
-- **Left open, for the administrator.** §7.2 L2186 runs the price list rejected after its
-  publication "against the implementation and against an interpreter written apart from it",
-  with every early stop that §1.3 permits. The branch has no evaluator written apart from
-  ManyTalk's (T1: turns run ManyTalk bytecode); the checker written apart judges histories and
-  evaluates no code.
+- **Dismissed** (the branch's decision T31, the administrator, 2026-12-01). §7.2 L2186 runs the
+  price list rejected after its publication "against the implementation and against an
+  interpreter written apart from it", with every early stop that §1.3 permits. There is no
+  evaluator written apart from ManyTalk's (T1: turns run ManyTalk bytecode), and the checker
+  written apart judges histories and evaluates no code. The case is out of the branch's scope,
+  and not needed while no other implementation of TESSERA exists.
 - **Findings against the text**, collected for the administrator and not acted on: §2.1
   L910–911 (a rebuilt voter's vote, above); Appendix A's coalescing row bounds waiting attempts
   per key where §6.2 bounds each group (G 14); §6.2 sheds past the group bound with
   `NotAdmitted(QueueFull)` (L1493), which L1094 lets conform only while the queue is full.
 - **Decisions** taken within TM2: the branch's T25 (stale reads in TM2), T26 (fencing stays in
-  TM4) and T27 (the checker written apart, by an agent, from the text and the history format).
+  TM4), T27 (the checker written apart, by an agent, from the text and the history format) and
+  T31 (L2186's interpreter written apart dismissed).
