@@ -48566,6 +48566,27 @@ none of the interpreter's hot ones: `exec::step::<Plain>` (7 296 bytes), `send_a
 (1 344) and every other instantiation of both are the same size in both builds. It is read as a
 third layout of the same code; its own doit clocks stand beside the release rows below.
 
+**A rule changed after the plan, before the first timed run.** The plan (2026-12-01 00:17)
+accepted the `profiling` build for samples only if its `__TEXT,__text` was the release build's
+byte for byte, and otherwise allowed attribution by function alone. The comparison failed at
+00:25; the slice (no one else) then kept the line-table attribution, recording it as a departure
+by 00:38, about three hours before H1, its first timed run: attribution by function alone cannot
+divide `step::<Plain>`, which inlines the instruction arms and most of the time, and the hot
+functions are the same size in both builds. **What stands on the stricter rule** is every share
+that is a function of its own, read from the physical frames' symbols alone (each sampled
+address's outermost frame, no line tables; recomputed from the same samples, `Plain` L0 (L1)):
+**decode**, the out-of-line `Instruction::decode` and `Opcode::from_byte`, **28.0 % (27.3 %)**
+against the inline frames' 27.9 %; **fetch**, the samples under `bytes_trusted` called from the
+step, **12.7 % (12.4 %)** against 14.3 % — the inline frames add the accessor's parts inlined into
+the step —; and the samples in `step::<Plain>`'s own code, everything it inlines, **20.1 %
+(20.0 %)**. The compiler reads 24.5, 11.8 and 18.6 %, json 25.1, 12.6 and 19.9 %. All three
+functions are out of line in the shipped build too. **What rests on the relaxed rule** is the
+division of the step's own code among dispatch's step part, operand work, inline arithmetic, the
+polls and the inlined parts of sends and the barrier's fast path: so dispatch as a whole, 58.1 %
+for `Plain`, is a line-level number; by functions alone the same samples give decode, fetch and
+the step's own code together 60.8 % (59.7 %), an upper bound that includes the operand work and
+the rest the step inlines.
+
 **Why xctrace and not `sample`.** macOS's `sample`, which earlier sections used, merges a
 function's leaf addresses into one line of its call graph (`+ 312,252,... [0x…,0x…,...]`), which
 loses the address, and with it the inlined frame, of most samples inside `step::<Plain>`, where
@@ -48748,8 +48769,10 @@ the counted steps, L0 (L1); then **each category's share of the execution sample
 | the ten tests | 30.5 (30.2) | 38.6 (38.7) | 3.8 (3.8) | 1.1 (1.1) | 11.2 (11.3) | 3.3 (3.2) | 1.9 (1.9) | 35.7 (35.6) | 2.8 (2.7) | 0.3 (0.3) | 0.0 (0.0) | 1.3 (1.3) | 0.1 (0.1) |
 
 **Dispatch's three parts** (% of the execution samples at L0), dispatch's ns a step, and the
-samples' own reading of ns a step (the execution samples × 100 µs over the steps, which agrees
-with the doit's clock within 5 % but on `send` at L0):
+samples' own reading of ns a step (the execution samples × 100 µs over the steps, the mean of the
+three runs, where the doit's ns a step is their median; at L0 the two agree within 1.3 % but on
+`send`, whose bimodal runs put the median above the mean (5 %; below), and on the ten tests (4 %:
+their runner's clock includes time outside execution)):
 
 | workload | execution samples, L0 (L1) | fetch | decode | step | dispatch, ns a step | sampled ns a step |
 |---|---:|---:|---:|---:|---:|---:|
@@ -48789,11 +48812,16 @@ H1's release rows, ns an iteration (the sampled runs at their larger iteration c
 | `poly` | 427.0 (428.0) | 425.8 (421.2) | 0.997 (0.984) |
 | `send` | 177.5 (179.0) | 208.0 (179.9) | 1.172 (1.005) |
 
-Ten of thirteen rows read the release build within 4 %. `loop` reads 1.21 at both layouts and
-`send` 1.17 at L0, most likely a layout's effect on the two tightest loops (the line tables move
-320 bytes of code); `garbage` reads 0.89 at its twentyfold
-iteration count, which amortises its collections differently. The shares of those three rows are
-the profiling build's.
+Ten of thirteen rows read the release build within 4 %. `loop` reads 1.21 at both layouts, its
+three runs at each within 2 % of one another (1 587 to 1 607 ms at L0), most likely the line
+tables' layout of the tightest loop. **`send`'s 1.17 at L0 is not a layout's**: the one L0
+profiling binary ran 1 600, 1 872 and 1 880 ms, its first run at the release build's time (1.00),
+the other two 17 % slower — run-to-run bimodality of one binary; at L1 its three runs read 1 594
+to 1 621 ms. The slow runs' extra samples all fall in the step's own code (dispatch's step part
+25.8 % of the first run's samples, 35.5 and 34.0 % of the others', every other category within a
+few percent in samples), so that row's L0 shares mix both modes. `garbage` reads 0.89 at its
+twentyfold iteration count, which amortises its collections differently. The shares of these
+three rows are the profiling build's.
 
 **What the division says.**
 
@@ -48874,7 +48902,7 @@ the callee's `pushSelf` and `returnMethod` —, a send, an activation, a return 
 **What the rows say**, beside the samples:
 
 - **An instance variable's read through the barrier costs 6.8 ns (7.5 at L1) more than a
-  temporary's, its write 7.3 (6.3)** — the samples' 6 ns a check, read two independent ways.
+  temporary's, its write 7.2 (6.2)** — the samples' 6 ns a check, read two independent ways.
   Compiled, a checked load costs `jit-floors`' 0.6 ns, and the authority-barrier spike's check
   0.3 ns over the load.
 - **A monomorphic send and its return cost 68 (71) ns over `loop`**: three more bytecodes at
@@ -48960,10 +48988,11 @@ share), at L0 (L1):
 
 "Unbounded": the three loops keep nothing a compiler must (no primitive, no collection), so the
 zero-floor bound is set by a handful of samples and says only that everything is removable; their
-floors bound is the meaningful one. **The ten tests' 2.79× is a primitive's**: `char_at` alone is 30
-% of their time (71 496 of one run's 238 342 execution samples at L0); were it constant-time, a
-derived reading (labelled so: the same samples without that function's), the ten tests would keep
-5.9 % of 70 % of today's time and their zero-floor bound would read about 11.9×.
+floors bound is the meaningful one. **The ten tests' 2.79× is a primitive's**: `char_at` alone is
+30 % of their time (71 496 of one run's 238 342 execution samples at L0). Were it constant-time —
+a derived reading, labelled so: the same samples without that function's — the ten tests would
+take 70 % of today's time, of which the kept part would be 5.9 % of today's: a zero-floor bound of
+70 / 5.9, about 11.9×.
 
 ### The modes: Level 0 and a transaction's attempt (J3, J4)
 
@@ -48989,7 +49018,7 @@ the bounds:
 | `json` | 21.1 | 1.000 | 55.6 | 5.4 | 1.2 | 18.4 | 4.9 | 3.4 | 5.5 | 3.1 | 0.5 | 0.0 | 1.8 | 0.0 | 17.84× | 10.29× |
 | level0-json | 22.3 | 1.058 | 53.6 | 7.0 | 1.2 | 18.4 | 4.9 | 3.3 | 6.5 | 2.9 | 0.4 | 0.0 | 1.8 | 0.1 | 15.22× | 9.56× |
 
- **What the modes say.** Restricted Level 0 costs 2 % a step on `Plain` and 6 % on the two programs,
+**What the modes say.** Restricted Level 0 costs 2 % a step on `Plain` and 6 % on the two programs,
 its division the flag-off run's within a point and its counts the flag-off run's but for the native
 steps it adds (under 0.01 %). An attempt costs **28 to 29 % more a step**, and almost all of it is
 one function: **20.7 % of `Plain`'s attempt time (18.0 % of the compiler's) is `other`, the modes'
@@ -49023,9 +49052,9 @@ measuring lock without a quiet wait (2026-12-01 00:32:29 to 00:35:12 and 00:35:3
   is one string primitive); in the `interp` rows 10 to 13 ns without allocation, 15 to 16 with a
   small one, 25 with a Float's — WS-P7.4's "about 23 ns" holds for real code.
 - **It divides** (`Plain`, the compiler, json): dispatch 53 to 58 % (decode 24 to 28, fetch 13 to
-  14, step 16), operand work 5 to 7, inline arithmetic 1 to 2, send 14 to 18, the method cache 4
-  to 5, return 3, primitives 5 to 7, the barrier 2.5 to 4.7, allocation under 1.3, GC under 0.1,
-  polls 2.
+  14, step 16, by inline frames; by functions alone decode 24.5 to 28.0, fetch 11.8 to 12.7),
+  operand work 5 to 7, inline arithmetic 1 to 2, send 14 to 18, the method cache 4 to 5, return 3,
+  primitives 5 to 7, the barrier 2.5 to 4.7, allocation at most 1.3, GC at most 0.1, polls 2.
 - **A compiler could remove** at most 1 / (1 − the removable share): **20.5× on `Plain`, 13.6×
   on the compiler, 17.8× on json, 2.79× on the ten tests** (11.9× without their string
   primitive), 1.95× on `Float`, 4.1× inside an attempt; meeting the floors of `jit-floors` and of

@@ -31,7 +31,7 @@ order), after one warm-up of each.
 
 Run on the release machine (the Apple M4 Max of the benches' sections; macOS 27.2.1) in WS-J0A's
 Hold H1, 2026-12-01 03:47:03 to 03:47:13 (its first try marked by a reading of 5.4 % before it,
-run once more; the second read 4.9 % / 4.4 %), `--rounds 21 --n 50000000`, the release build of
+run once more; the second read 4.9 % / 4.3 %), `--rounds 21 --n 50000000`, the release build of
 a `git archive` of `bad7c563`, SHA-256
 `cb0099f00530e9275ded2e413150bbbc08f5d4f8226ebb09047c8a92000fc507`. The hold ran under D150's
 form of the quiet rule (the integrator's decision of 2026-12-01 02:48, for the administrator's
