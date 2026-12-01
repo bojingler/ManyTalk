@@ -290,6 +290,23 @@ fn start_node(
     child
 }
 
+/// Every process's standard error under `dir` (`<name>.err`), for a failure's message: a node that
+/// ended on an error says why there.
+fn errors(dir: &Path) -> String {
+    let mut names: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .unwrap_or_default();
+    names.retain(|path| path.extension().is_some_and(|extension| extension == "err"));
+    names.sort();
+    names
+        .iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            format!("--- {}\n{text}", path.display())
+        })
+        .collect()
+}
+
 /// Waits until node `id` says it is ready.
 fn wait_until_ready(
     received: &Receiver<(usize, String)>,
@@ -330,7 +347,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
             |tag, line| line.trim() == format!("tessera node {tag} ready"),
         );
         let Some((id, _)) = said else {
-            panic!("the nodes did not all start: {seen:#?}");
+            panic!("the nodes did not all start: {seen:#?}\n{}", errors(&dir));
         };
         ready.insert(id);
     }
@@ -359,7 +376,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         &mut seen,
         |tag, line| tag == 0 && line.starts_with("committed at node "),
     ) else {
-        panic!("the caller committed nothing: {seen:#?}");
+        panic!("the caller committed nothing: {seen:#?}\n{}", errors(&dir));
     };
     let leader: usize = committed["committed at node ".len()..]
         .trim()
@@ -376,12 +393,16 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         &mut seen,
         |tag, line| tag == 0 && line.contains(" ended; retry at node "),
     ) else {
-        panic!("the caller's retry was not answered: {seen:#?}");
+        panic!(
+            "the caller's retry was not answered: {seen:#?}\n{}",
+            errors(&dir)
+        );
     };
     assert!(
         answer.contains(&format!("'leader {leader} ended; retry at node "))
             && answer.contains(": committed, same receipt true; read 2'"),
-        "the caller's line: {answer}\n{seen:#?}"
+        "the caller's line: {answer}\n{seen:#?}\n{}",
+        errors(&dir)
     );
     println!("the caller: {answer}");
     // The node that ended restarts over its data directory, and its replica holds the home again.
@@ -389,7 +410,8 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     processes.0[leader - 1] = Some(child);
     assert!(
         wait_until_ready(&received, &mut seen, leader),
-        "node {leader} did not restart: {seen:#?}"
+        "node {leader} did not restart: {seen:#?}\n{}",
+        errors(&dir)
     );
     let port = clients[leader - 1].to_string();
     let ask = format!("TesseraNodeExample rootAtPort: {port} within: 120000");
@@ -404,8 +426,9 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     let printed = String::from_utf8_lossy(&second.stdout);
     assert!(
         printed.contains(&format!("'root known at port {port}'")),
-        "the restarted node: {printed}\n{}\n{seen:#?}",
-        String::from_utf8_lossy(&second.stderr)
+        "the restarted node: {printed}\n{}\n{seen:#?}\n{}",
+        String::from_utf8_lossy(&second.stderr),
+        errors(&dir)
     );
     drop(processes);
     let _ = std::fs::remove_dir_all(&dir);

@@ -38,15 +38,16 @@ TesseraNodeLoop class >> passMillis [
 
 { #category : #running }
 TesseraNodeLoop class >> run: someLoops [
-	"Start the loops, then run them pass after pass until each is stopped; answer how many passes ran. However the run ends — a failure, a cancellation — every loop is stopped, so that no home's port waits on a loop that is gone."
+	"Start the loops, then run them pass after pass until each is stopped; answer how many passes ran. A pass shorter than passMillis is followed by a sleep for the rest, the clock read once for it: read twice, a pass that ends at its limit could ask for a sleep of no time or less, which SystemClock refuses (the gate's first full check, 2026-12-02, lost two loops so). However the run ends — a failure, a cancellation — every loop is stopped, so that no home's port waits on a loop that is gone."
 	| var passes |
 	passes := 0.
 	[ someLoops do: [ :each | each start ].
-	[ someLoops allSatisfy: [ :each | each isStopped ] ] whileFalse: [ | began |
+	[ someLoops allSatisfy: [ :each | each isStopped ] ] whileFalse: [ | began rest |
 		began := SystemClock monotonicMillis.
 		someLoops do: [ :each | each isStopped ifFalse: [ each pass ] ].
 		passes := passes + 1.
-		(SystemClock monotonicMillis - began) < self passMillis ifTrue: [ SystemClock sleepMillis: self passMillis - (SystemClock monotonicMillis - began) ] ] ]
+		rest := self passMillis - (SystemClock monotonicMillis - began).
+		rest > 0 ifTrue: [ SystemClock sleepMillis: rest ] ] ]
 		ensure: [ someLoops do: [ :each | each isStopped ifFalse: [ each stop ] ] ].
 	^ passes
 ]
