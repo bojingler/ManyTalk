@@ -72,10 +72,13 @@ pub enum Counter {
     /// `store[Pop]ReceiverVariable`, `pushGlobal`, `store[Pop]Global`); the rest of the barrier's
     /// checks come from primitives and the runtime.
     BytecodeBarrierAccesses,
+    /// A step's fetch that located its frame's bytecodes object (slice WS-T0): the object had no
+    /// valid place among the interpreter's known ones (`mt_interp`'s `fetch::CodePlaces`).
+    CodeLocates,
 }
 
 /// Counters.
-pub const COUNTERS: usize = Counter::BytecodeBarrierAccesses as usize + 1;
+pub const COUNTERS: usize = Counter::CodeLocates as usize + 1;
 
 /// The counters' names in the report, by index.
 pub const NAMES: [&str; COUNTERS] = [
@@ -104,6 +107,7 @@ pub const NAMES: [&str; COUNTERS] = [
     "safepoints",
     "quanta",
     "bytecode_barrier_accesses",
+    "code_locates",
 ];
 
 static COUNTS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
@@ -148,6 +152,7 @@ mod tests {
             NAMES[Counter::BytecodeBarrierAccesses as usize],
             "bytecode_barrier_accesses"
         );
+        assert_eq!(NAMES[Counter::CodeLocates as usize], "code_locates");
         let before = totals()[Counter::StoreSite as usize];
         count(Counter::StoreSite);
         add(Counter::StoreSite, 2);

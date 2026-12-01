@@ -44,6 +44,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   layer it merges into ([ADR-020](docs/adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md)
   B.2's amendment): an attempt that completed such an object after the layer and then failed
   restored its bytes, which a debug build refused by aborting.
+- **A cheaper interpreter step: the bytecodes located once per activation, the decode inlined**
+  (ADR-036 question 7 (b), the administrator's decision D164 (7); slice WS-T0). WS-J0A's division
+  put a third to two fifths of `Plain`'s and the two programs' time into locating the frame's
+  bytecodes object again at every step and decoding the instruction out of line. Each worker's
+  interpreter now keeps the places of the bytecodes it ran last, stamped with the round of the
+  handshake they were read in, and reads the bytes there while no round has opened since (objects
+  move only in one); the decode is one match on the opcode byte, inlined into the step, falling back
+  to the full decoder for the `ext` prefix and malformed code, and `Opcode::from_byte` reads a
+  table. On the release machine `Plain`'s loop takes 0.70 of its time (a step 14.7 ns where it was
+  21.0), the compiler 0.74, json 0.72, the reference suite's ten heaviest tests 0.73 and the
+  tightest loops 0.58 to 0.63, at both layouts; on the administrator's Windows machine `Plain`, the
+  compiler, json and the tightest loops 0.83, 0.83, 0.80 and 0.75 to 0.82; no row is slower. The
+  release machine's readings were taken under its background load, in D150's form (the
+  administrator's decision D164 (8)), the arms alternating within each hold. Behaviour, step counts,
+  polls, safepoints, the bytecode, the image format and the frame record are unchanged; the readings
+  are in `crates/mt-conformance/benches/RESULTS.md`, "T0: the interpreter's fetch and decode
+  (WS-T0)" (ADR-005's amendment of slice WS-T0).
 
 ### Fixed
 

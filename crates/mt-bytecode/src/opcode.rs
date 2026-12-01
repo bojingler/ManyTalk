@@ -97,6 +97,56 @@ pub enum Opcode {
     Ext = 0xF0,
 }
 
+/// The opcode of each byte, `None` where the byte is no opcode ([`Opcode::from_byte`]), built from
+/// [`Opcode::ALL`] at compile time.
+const OPCODE_OF_BYTE: [Option<Opcode>; 256] = {
+    let mut table = [None; 256];
+    let mut i = 0;
+    while i < Opcode::ALL.len() {
+        table[Opcode::ALL[i] as usize] = Some(Opcode::ALL[i]);
+        i += 1;
+    }
+    table
+};
+
+/// The opcode bytes as constants, for [`Instruction::decode_inline`]'s match.
+mod byte {
+    use super::Opcode;
+
+    pub(super) const PUSH_RECEIVER_VARIABLE: u8 = Opcode::PushReceiverVariable as u8;
+    pub(super) const PUSH_TEMPORARY: u8 = Opcode::PushTemporary as u8;
+    pub(super) const PUSH_OUTER_TEMPORARY: u8 = Opcode::PushOuterTemporary as u8;
+    pub(super) const PUSH_LITERAL: u8 = Opcode::PushLiteral as u8;
+    pub(super) const PUSH_GLOBAL: u8 = Opcode::PushGlobal as u8;
+    pub(super) const PUSH_SELF: u8 = Opcode::PushSelf as u8;
+    pub(super) const PUSH_NIL: u8 = Opcode::PushNil as u8;
+    pub(super) const PUSH_TRUE: u8 = Opcode::PushTrue as u8;
+    pub(super) const PUSH_FALSE: u8 = Opcode::PushFalse as u8;
+    pub(super) const PUSH_THIS_CONTEXT: u8 = Opcode::PushThisContext as u8;
+    pub(super) const STORE_RECEIVER_VARIABLE: u8 = Opcode::StoreReceiverVariable as u8;
+    pub(super) const STORE_TEMPORARY: u8 = Opcode::StoreTemporary as u8;
+    pub(super) const STORE_OUTER_TEMPORARY: u8 = Opcode::StoreOuterTemporary as u8;
+    pub(super) const STORE_GLOBAL: u8 = Opcode::StoreGlobal as u8;
+    pub(super) const POP_STORE_RECEIVER_VARIABLE: u8 = Opcode::PopStoreReceiverVariable as u8;
+    pub(super) const POP_STORE_TEMPORARY: u8 = Opcode::PopStoreTemporary as u8;
+    pub(super) const POP_STORE_OUTER_TEMPORARY: u8 = Opcode::PopStoreOuterTemporary as u8;
+    pub(super) const POP_STORE_GLOBAL: u8 = Opcode::PopStoreGlobal as u8;
+    pub(super) const POP_BIND_TEMPORARY: u8 = Opcode::PopBindTemporary as u8;
+    pub(super) const SEND: u8 = Opcode::Send as u8;
+    pub(super) const SUPER_SEND: u8 = Opcode::SuperSend as u8;
+    pub(super) const SEND_SPECIAL: u8 = Opcode::SendSpecial as u8;
+    pub(super) const JUMP: u8 = Opcode::Jump as u8;
+    pub(super) const JUMP_IF_TRUE: u8 = Opcode::JumpIfTrue as u8;
+    pub(super) const JUMP_IF_FALSE: u8 = Opcode::JumpIfFalse as u8;
+    pub(super) const JUMP_BACKWARD: u8 = Opcode::JumpBackward as u8;
+    pub(super) const RETURN_METHOD: u8 = Opcode::ReturnMethod as u8;
+    pub(super) const RETURN_BLOCK: u8 = Opcode::ReturnBlock as u8;
+    pub(super) const RETURN_NON_LOCAL: u8 = Opcode::ReturnNonLocal as u8;
+    pub(super) const CREATE_BLOCK: u8 = Opcode::CreateBlock as u8;
+    pub(super) const POP: u8 = Opcode::Pop as u8;
+    pub(super) const DUP: u8 = Opcode::Dup as u8;
+}
+
 /// How many operand bytes follow an opcode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OperandLayout {
@@ -148,9 +198,11 @@ impl Opcode {
         Opcode::Ext,
     ];
 
-    /// The opcode for a byte, if the byte is one.
+    /// The opcode for a byte, if the byte is one: a load from a table of the 256 bytes (slice
+    /// WS-T0; a search of [`Opcode::ALL`] before).
+    #[inline]
     pub fn from_byte(byte: u8) -> Option<Opcode> {
-        Opcode::ALL.iter().copied().find(|op| *op as u8 == byte)
+        OPCODE_OF_BYTE[usize::from(byte)]
     }
 
     /// The operand layout.
@@ -745,6 +797,122 @@ impl Instruction {
         Ok((instruction, pos))
     }
 
+    /// [`Instruction::decode`] for the interpreter's step (slice WS-T0; ADR-036 question 7 (b)):
+    /// one `match` on the opcode byte, each arm reading its own operands with one bounds check —
+    /// none of them a search for the opcode, a match over the operand layout, or a second match to
+    /// build the instruction —, inlined into its caller. An `ext` prefix, which the compiler emits
+    /// only past 255 temporaries, literals or arguments, and everything `decode` refuses go to
+    /// `decode` out of line, so the answer is always `decode`'s (a test compares the two over
+    /// every sequence of up to three bytes, the third from a sample, and every `ext` form over a
+    /// sample).
+    #[inline(always)]
+    pub fn decode_inline(code: &[u8], pc: usize) -> Result<(Instruction, usize), DecodeError> {
+        use Instruction as I;
+        let Some(&opcode) = code.get(pc) else {
+            return Instruction::decode_out_of_line(code, pc);
+        };
+        match opcode {
+            byte::PUSH_RECEIVER_VARIABLE => Self::one_byte(code, pc, I::PushReceiverVariable),
+            byte::PUSH_TEMPORARY => Self::one_byte(code, pc, I::PushTemporary),
+            byte::PUSH_OUTER_TEMPORARY => Self::two_bytes(code, pc, |level, index| {
+                I::PushOuterTemporary { level, index }
+            }),
+            byte::PUSH_LITERAL => Self::one_byte(code, pc, I::PushLiteral),
+            byte::PUSH_GLOBAL => Self::one_byte(code, pc, I::PushGlobal),
+            byte::PUSH_SELF => Ok((I::PushSelf, pc + 1)),
+            byte::PUSH_NIL => Ok((I::PushNil, pc + 1)),
+            byte::PUSH_TRUE => Ok((I::PushTrue, pc + 1)),
+            byte::PUSH_FALSE => Ok((I::PushFalse, pc + 1)),
+            byte::PUSH_THIS_CONTEXT => Ok((I::PushThisContext, pc + 1)),
+            byte::STORE_RECEIVER_VARIABLE => Self::one_byte(code, pc, I::StoreReceiverVariable),
+            byte::STORE_TEMPORARY => Self::one_byte(code, pc, I::StoreTemporary),
+            byte::STORE_OUTER_TEMPORARY => Self::two_bytes(code, pc, |level, index| {
+                I::StoreOuterTemporary { level, index }
+            }),
+            byte::STORE_GLOBAL => Self::one_byte(code, pc, I::StoreGlobal),
+            byte::POP_STORE_RECEIVER_VARIABLE => {
+                Self::one_byte(code, pc, I::PopStoreReceiverVariable)
+            }
+            byte::POP_STORE_TEMPORARY => Self::one_byte(code, pc, I::PopStoreTemporary),
+            byte::POP_STORE_OUTER_TEMPORARY => Self::two_bytes(code, pc, |level, index| {
+                I::PopStoreOuterTemporary { level, index }
+            }),
+            byte::POP_STORE_GLOBAL => Self::one_byte(code, pc, I::PopStoreGlobal),
+            byte::POP_BIND_TEMPORARY => Self::one_byte(code, pc, I::PopBindTemporary),
+            byte::SEND => Self::two_bytes(code, pc, |selector, arity| I::Send { selector, arity }),
+            byte::SUPER_SEND => {
+                Self::two_bytes(code, pc, |selector, arity| I::SuperSend { selector, arity })
+            }
+            byte::SEND_SPECIAL => match code
+                .get(pc + 1)
+                .and_then(|&n| SpecialSelector::from_index(u16::from(n)))
+            {
+                Some(selector) => Ok((I::SendSpecial(selector), pc + 2)),
+                None => Instruction::decode_out_of_line(code, pc),
+            },
+            byte::JUMP => Self::jump_distance(code, pc, I::Jump),
+            byte::JUMP_IF_TRUE => Self::jump_distance(code, pc, I::JumpIfTrue),
+            byte::JUMP_IF_FALSE => Self::jump_distance(code, pc, I::JumpIfFalse),
+            byte::JUMP_BACKWARD => Self::jump_distance(code, pc, I::JumpBackward),
+            byte::RETURN_METHOD => Ok((I::ReturnMethod, pc + 1)),
+            byte::RETURN_BLOCK => Ok((I::ReturnBlock, pc + 1)),
+            byte::RETURN_NON_LOCAL => Ok((I::ReturnNonLocal, pc + 1)),
+            byte::CREATE_BLOCK => {
+                Self::two_bytes(code, pc, |block, copied| I::CreateBlock { block, copied })
+            }
+            byte::POP => Ok((I::Pop, pc + 1)),
+            byte::DUP => Ok((I::Dup, pc + 1)),
+            // `ext`, and a byte that is no opcode.
+            _ => Instruction::decode_out_of_line(code, pc),
+        }
+    }
+
+    /// [`Instruction::decode_inline`]'s instruction of one operand byte, two bytes long.
+    #[inline(always)]
+    fn one_byte(
+        code: &[u8],
+        pc: usize,
+        make: impl FnOnce(u16) -> Instruction,
+    ) -> Result<(Instruction, usize), DecodeError> {
+        match code.get(pc + 1) {
+            Some(&a) => Ok((make(u16::from(a)), pc + 2)),
+            None => Instruction::decode_out_of_line(code, pc),
+        }
+    }
+
+    /// [`Instruction::decode_inline`]'s instruction of two operand bytes, three bytes long.
+    #[inline(always)]
+    fn two_bytes(
+        code: &[u8],
+        pc: usize,
+        make: impl FnOnce(u16, u16) -> Instruction,
+    ) -> Result<(Instruction, usize), DecodeError> {
+        match code.get(pc + 1..pc + 3) {
+            Some(&[a, b]) => Ok((make(u16::from(a), u16::from(b)), pc + 3)),
+            _ => Instruction::decode_out_of_line(code, pc),
+        }
+    }
+
+    /// [`Instruction::decode_inline`]'s jump, its little-endian distance, three bytes long.
+    #[inline(always)]
+    fn jump_distance(
+        code: &[u8],
+        pc: usize,
+        make: impl FnOnce(u16) -> Instruction,
+    ) -> Result<(Instruction, usize), DecodeError> {
+        match code.get(pc + 1..pc + 3) {
+            Some(&[lo, hi]) => Ok((make(u16::from_le_bytes([lo, hi])), pc + 3)),
+            _ => Instruction::decode_out_of_line(code, pc),
+        }
+    }
+
+    /// [`Instruction::decode`], out of line and cold: [`Instruction::decode_inline`]'s rare arms.
+    #[cold]
+    #[inline(never)]
+    fn decode_out_of_line(code: &[u8], pc: usize) -> Result<(Instruction, usize), DecodeError> {
+        Instruction::decode(code, pc)
+    }
+
     /// Decodes a whole code vector into `(pc, instruction)` pairs.
     pub fn decode_all(code: &[u8]) -> Result<Vec<(usize, Instruction)>, (usize, DecodeError)> {
         let mut out = Vec::new();
@@ -942,6 +1110,70 @@ mod tests {
                 .to_string()
                 .contains("special selector 3")
         );
+    }
+
+    /// Slice WS-T0: the table answers what the search of `Opcode::ALL` it replaced answered, for
+    /// every byte.
+    #[test]
+    fn from_byte_answers_the_search_for_every_byte() {
+        for byte in 0..=u8::MAX {
+            let searched = Opcode::ALL.iter().copied().find(|op| *op as u8 == byte);
+            assert_eq!(Opcode::from_byte(byte), searched, "byte {byte:#04x}");
+        }
+    }
+
+    /// Slice WS-T0: `decode_inline` answers `decode`'s instruction, next `pc` or error for every
+    /// sequence of up to three bytes whose third is one of a sample, for every `ext`-prefixed
+    /// sequence of up to six bytes over a sample, at `pc` 0 and after a leading byte, and past the
+    /// end.
+    #[test]
+    fn decode_inline_answers_decode() {
+        const SAMPLE: [u8; 11] = [0, 1, 2, 13, 14, 0x22, 0x30, 0x7F, 0x80, 0xF0, 0xFF];
+        let same = |code: &[u8], pc: usize| {
+            assert_eq!(
+                Instruction::decode_inline(code, pc),
+                Instruction::decode(code, pc),
+                "{code:02x?} at {pc}"
+            );
+        };
+        let mut code = Vec::with_capacity(8);
+        for b0 in 0..=u8::MAX {
+            for b1 in 0..=u8::MAX {
+                for b2 in SAMPLE {
+                    let all = [0x05, b0, b1, b2];
+                    for len in 1..=all.len() {
+                        same(&all[1..len], 0);
+                        same(&all[..len], 1);
+                    }
+                }
+            }
+        }
+        for hi_a in [0, 1, 0xFF] {
+            for hi_b in [0, 1, 0xFF] {
+                for op in 0..=u8::MAX {
+                    for lo_a in SAMPLE {
+                        for lo_b in SAMPLE {
+                            code.clear();
+                            code.extend_from_slice(&[0xF0, hi_a, hi_b, op, lo_a, lo_b]);
+                            for len in 0..=code.len() {
+                                same(&code[..len], 0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for instruction in all_instructions() {
+            let bytes = instruction.encoded();
+            same(&bytes, 0);
+            assert_eq!(
+                Instruction::decode_inline(&bytes, 0),
+                Ok((instruction, bytes.len()))
+            );
+        }
+        same(&[], 0);
+        same(&[0x05, 0x06], 2);
+        same(&[0x05, 0x06], 7);
     }
 
     #[test]

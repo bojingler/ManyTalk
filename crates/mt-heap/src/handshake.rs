@@ -343,6 +343,26 @@ impl Handshake {
         self.epoch.load(Ordering::Acquire)
     }
 
+    /// [`Handshake::epoch`] read with `Relaxed`, for a running worker's check that no round opened
+    /// since it read a place ([`crate::BytesAt`]; slice WS-T0). Objects move only while every
+    /// other worker is parked or held, and a worker runs again only after it acquired the leader's
+    /// stores of the round's close — `HELD` back to `IDLE`, or `released` —, which follow its
+    /// bump of the epoch: the bump happens before the worker's next load, so the plain load sees
+    /// it. A leader bumped it itself. A stale read while the worker runs is harmless: nothing has
+    /// moved while it runs.
+    #[inline(always)]
+    pub(crate) fn epoch_relaxed(&self) -> u64 {
+        self.epoch.load(Ordering::Relaxed)
+    }
+
+    /// The last round released, read with `Relaxed`: below [`Handshake::epoch_relaxed`] while a
+    /// round is open — a worker may still run between the round's opening and its own park, and a
+    /// place it reads then may move before it runs again, so it keeps none (slice WS-T0).
+    #[inline(always)]
+    pub(crate) fn released_relaxed(&self) -> u64 {
+        self.released.load(Ordering::Relaxed)
+    }
+
     /// Whether a round is open (requested and not yet released).
     pub(crate) fn in_progress(&self) -> bool {
         self.released.load(Ordering::Acquire) < self.epoch.load(Ordering::Acquire)

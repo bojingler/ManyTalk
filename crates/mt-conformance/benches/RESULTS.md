@@ -49067,6 +49067,246 @@ measuring lock without a quiet wait (2026-12-01 00:32:29 to 00:35:12 and 00:35:3
   primitive), 1.95× on `Float`, 4.1× inside an attempt; meeting the floors of `jit-floors` and of
   the authority-barrier spike (modelled), 11.3×, 9.0×, 10.3×, 2.59×, 1.83× and 3.6×.
 
+## T0: the interpreter's fetch and decode (WS-T0)
+
+**Measured under the evening's background load (D150's form, D164 (8)).** Hold H1 waited from
+19:00 for D55's rule (60 s below 5 %) and never met it — macOS's own `mds_stores` and then
+`mediaanalysisd` (about three cores) held the release machine at 5 to 17 % — and started under
+D150's form after its 30 minutes, at 19:55: the start and every settle guard below 10 %, every
+run read at 5 % or more before or after it marked and repeated once, the load recorded through
+the hold. Hold H2 likewise waited from 21:55 (5 to 20 %) and started under D150's form at 22:27;
+through it the machine read about 5.6 % (WindowServer's 9 % of a core among the recurring
+processes), so most of its runs were marked and repeated, and 192 of its 220 kept their mark. The
+ratios are taken run by run within one hold, the arms alternating, so a steady load falls on both
+arms alike; every reading carries that caveat. The readings on the administrator's Windows machine
+(below) ran under that machine's own rule.
+
+ADR-036's question 7 (b), the administrator's decision D164 (7) (2026-12-01, about 11:20: "T0
+first"): before the JIT's spike, the two fixes of what "Where the interpreter's time goes (J0;
+WS-J0A)" above locates go into the shipped interpreter, and the spike is measured against that
+interpreter. WS-J0A put `Plain`'s step at 21.2 ns, 58 % of it dispatch, and within dispatch two
+parts an interpreter can fix: the **fetch** — the frame's bytecodes object located again at every
+step (`rt_bytes`, then `SharedHeap::format` and `SharedHeap::bytes`, each with the heap's locate
+of the object and a header's decode), 14.3 % of `Plain`'s time by inline frame — and the
+**decode** — `Instruction::decode` out of line, with its bounds-checked byte reads, the search of
+`Opcode::from_byte` and the operand layout's match, 27.9 %. Threaded dispatch and
+superinstructions are not part of T0.
+
+**What changed** ([ADR-005](../../../docs/adr/ADR-005-bytecode-and-image-format.md)'s amendment
+of slice WS-T0; the bytecode, the image format, the runtime layout and the frame record are
+unchanged):
+
+- *The fetch*: each worker's interpreter keeps the places of the bytecodes objects it ran last
+  (`mt_interp`'s `fetch::CodePlaces`, 256 ways of one line each, indexed by a multiplicative hash
+  of the object's address). A place (`mt_heap::BytesAt`) is the space, the body's first word and
+  the length, stamped with the heap's serial and the round of the handshake it was read in. A
+  step whose frame's object has a place still stamped with the heap's round reads the bytes there
+  (`SharedHeap::bytes_there`); any other step locates the object as `rt_bytes` did, with the same
+  tests and the same error. Objects move only inside a round (ADR-034 A.5), every round bumps the
+  epoch before anything moves, and a place read while a round is open is not kept.
+- *The decode*: `Instruction::decode_inline`, one match on the opcode byte, each arm reading its
+  own operands, inlined into `exec::step`; the `ext` prefix and malformed code go to
+  `Instruction::decode`, so the answer is always its answer. `Opcode::from_byte` reads a table.
+
+**Fixed before the first timed number** (the slice's records, 2026-12-01 11:29): the rows —
+`platform_costs`' eight `interp` rows, `Plain` among them (`tx_costs`' loop verbatim), WS-J0A's
+two programs (the compiler over `OrderedCollection`'s methods, json's rendering and parsing), and
+the reference suite's ten heaviest tests (WS-J0A's ranking); the arms — main's `a642ef5f`, the
+commit the slice is rebased on, against the slice, both at L0 and L1; the success rule — **no row
+slower than 1 + σ of the base**, σ the base's relative standard deviation over its five runs in
+the same hold; a gain is reported, not required.
+
+**The builds.** Each a release build of a `git archive` of its commit in a tree of its own, L1
+with `-C metadata=placement-1` (ADR-026 C.1; it moves `step::<Plain>` from page offset 2 932 to
+11 104 in the base and from 5 436 to 13 548 in the slice's), the image built by each binary from
+its own corpus (the four images byte for byte one: SHA-256 `ca13d796…`). The slice's arm is its
+head after the review, `586a95f9`, whose fixes add a debug assertion, a test and comments: its
+binaries differ from those of `90c7e7f8`, the head the review read, in 118 bytes outside the
+code, and their `__TEXT,__text` sections are byte for byte the same.
+
+| build | SHA-256 |
+|---|---|
+| `a642ef5f` L0 (base) | `3dd165fcfa486434b007312111e322b14cc020ad7ffe4486e699b4983c3aa08b` |
+| `a642ef5f` L1 (base) | `b64a4c4e641dd5c3a6e29a6a0e1711d9a4c37b67110d3688ce70ead5a6ec10ff` |
+| `586a95f9` L0 (ws-t0) | `1eec93bfdd33fdd9878fbc262541ea7ae92eb5be42b3bd77ff8b7464b8395633` |
+| `586a95f9` L1 (ws-t0) | `a6376ac56f4970fdcc9da1c036b70f5ac76d2ee2997451b32051afadb9172158` |
+| the image (all four) | `ca13d7967181e2a7b2dfb8f75b9893ad007194228b3ca6a8844ca9fd224fe0ff` |
+
+### The rows, the reference executor (hold H1)
+
+`manytalk run --eval` of each row's doit, its own clock (milliseconds over the timed loop), the
+four arms in turn run by run (the order rotated every round and reversed every other), a
+warm-up of each first, medians of five runs; the steps are the bytecodes the measuring build
+`interp-stats` counts for the row (the same in both arms, below), the nanoseconds a step the
+median over them:
+
+| row | steps (M) | layout | base, ms | base σ | ws-t0, ms | ws-t0 / base | base, ns a step | ws-t0, ns a step |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| `loop` | 44.0 | L0 | 444 | 1.0 % | 275 | 0.619 | 10.1 | 6.2 |
+| `loop` | 44.0 | L1 | 437 | 3.4 % | 275 | 0.629 | 9.9 | 6.2 |
+| `send` | 56.0 | L0 | 783 | 1.0 % | 496 | 0.633 | 14.0 | 8.9 |
+| `send` | 56.0 | L1 | 792 | 5.6 % | 492 | 0.621 | 14.1 | 8.8 |
+| `SmallInteger` | 52.0 | L0 | 580 | 0.7 % | 335 | 0.578 | 11.2 | 6.4 |
+| `SmallInteger` | 52.0 | L1 | 568 | 1.6 % | 336 | 0.592 | 10.9 | 6.5 |
+| `Float` | 26.0 | L0 | 669 | 3.0 % | 551 | 0.824 | 25.7 | 21.2 |
+| `Float` | 26.0 | L1 | 663 | 2.2 % | 539 | 0.813 | 25.5 | 20.7 |
+| `object` | 24.0 | L0 | 364 | 1.4 % | 264 | 0.725 | 15.2 | 11.0 |
+| `object` | 24.0 | L1 | 351 | 0.3 % | 265 | 0.755 | 14.6 | 11.0 |
+| `Array` | 34.0 | L0 | 554 | 1.1 % | 432 | 0.780 | 16.3 | 12.7 |
+| `Array` | 34.0 | L1 | 555 | 5.3 % | 420 | 0.757 | 16.3 | 12.4 |
+| `garbage` | 1.7 | L0 | 76 | 2.0 % | 69 | 0.908 | 44.7 | 40.6 |
+| `garbage` | 1.7 | L1 | 78 | 5.0 % | 69 | 0.885 | 45.9 | 40.6 |
+| `Plain` | 141.8 | L0 | 2980 | 0.9 % | 2090 | 0.701 | 21.0 | 14.7 |
+| `Plain` | 141.8 | L1 | 2957 | 1.1 % | 2095 | 0.708 | 20.9 | 14.8 |
+| `compiler` | 66.4 | L0 | 1556 | 1.7 % | 1149 | 0.738 | 23.4 | 17.3 |
+| `compiler` | 66.4 | L1 | 1562 | 1.7 % | 1144 | 0.732 | 23.5 | 17.2 |
+| `json` | 138.6 | L0 | 2909 | 1.4 % | 2099 | 0.722 | 21.0 | 15.1 |
+| `json` | 138.6 | L1 | 2902 | 0.3 % | 2097 | 0.723 | 20.9 | 15.1 |
+
+**Every row holds the rule** (20 of 20). The fixes take 3.9 ns from a step of `loop` (38 %), about
+6 ns from a step of `Plain`, the compiler and json (30 %, 26 % and 28 %), and 3.6 to 4.5 ns from
+the rows whose step does more besides — `Float`'s boxed result, the allocations of `object`,
+`Array` and `garbage` —, where that is a smaller share. A step of `Plain` reads 14.7 ns where it
+read 21.0.
+
+### The rows on one worker of the parallel executor, and the ten tests (hold H2)
+
+The same rows through `manytalk run --workers 1` (ADR-036 E.5's executor for the spike), then the
+reference suite's ten heaviest tests (WS-J0A's ranking: six of `McpEndpointTest`, three of
+`CorpusParseTest`, one of `ToolSessionTest`) through `manytalk test --seed 1 --filter …` under
+the reference executor, timed by the command's wall clock; the arms and the order as in H1:
+
+| row | steps (M) | layout | base, ms | base σ | ws-t0, ms | ws-t0 / base | base, ns a step | ws-t0, ns a step |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| `loop` | 44.0 | L0 | 445 | 1.0 % | 275 | 0.618 | 10.1 | 6.2 |
+| `loop` | 44.0 | L1 | 439 | 1.6 % | 274 | 0.624 | 10.0 | 6.2 |
+| `send` | 56.0 | L0 | 720 | 1.1 % | 490 | 0.681 | 12.9 | 8.7 |
+| `send` | 56.0 | L1 | 713 | 2.6 % | 492 | 0.690 | 12.7 | 8.8 |
+| `SmallInteger` | 52.0 | L0 | 586 | 0.9 % | 334 | 0.570 | 11.3 | 6.4 |
+| `SmallInteger` | 52.0 | L1 | 573 | 1.2 % | 335 | 0.585 | 11.0 | 6.4 |
+| `Float` | 26.0 | L0 | 665 | 1.4 % | 541 | 0.814 | 25.6 | 20.8 |
+| `Float` | 26.0 | L1 | 661 | 1.8 % | 544 | 0.823 | 25.4 | 20.9 |
+| `object` | 24.0 | L0 | 355 | 1.3 % | 264 | 0.744 | 14.8 | 11.0 |
+| `object` | 24.0 | L1 | 351 | 1.1 % | 264 | 0.752 | 14.6 | 11.0 |
+| `Array` | 34.0 | L0 | 552 | 0.8 % | 428 | 0.775 | 16.2 | 12.6 |
+| `Array` | 34.0 | L1 | 551 | 0.6 % | 418 | 0.759 | 16.2 | 12.3 |
+| `garbage` | 1.7 | L0 | 73 | 2.3 % | 68 | 0.932 | 42.9 | 40.0 |
+| `garbage` | 1.7 | L1 | 71 | 1.6 % | 66 | 0.930 | 41.7 | 38.8 |
+| `Plain` | 141.8 | L0 | 2934 | 1.4 % | 2079 | 0.709 | 20.7 | 14.7 |
+| `Plain` | 141.8 | L1 | 2918 | 0.8 % | 2070 | 0.709 | 20.6 | 14.6 |
+| `compiler` | 66.4 | L0 | 1534 | 1.1 % | 1144 | 0.746 | 23.1 | 17.2 |
+| `compiler` | 66.4 | L1 | 1529 | 1.2 % | 1142 | 0.747 | 23.0 | 17.2 |
+| `json` | 138.6 | L0 | 2889 | 0.6 % | 2088 | 0.723 | 20.8 | 15.1 |
+| `json` | 138.6 | L1 | 2879 | 0.8 % | 2078 | 0.722 | 20.8 | 15.0 |
+| the ten tests (wall clock) | — | L0 | 17703 | 0.4 % | 12957 | 0.732 | — | — |
+| the ten tests (wall clock) | — | L1 | 17829 | 1.4 % | 13002 | 0.729 | — | — |
+
+**Every row holds the rule** (22 of 22). On one worker the gains are H1's but for `send` (0.68 to
+0.69, against 0.62 to 0.63 under the reference executor, whose sends cost more besides); the ten
+tests take 0.73 of their time, 13.0 s where they took 17.7.
+
+### On the administrator's Windows machine (hold W2)
+
+The same rows on x86-64, the machine idle but for its own services (about 1 % through this
+hold), every arm built there from the same two commits: a release build of a `git archive` in a
+tree of its own, `RUSTFLAGS` the repository's flags for the target (the static C runtime, the
+8 MiB main stack; `.cargo/config.toml`, which `RUSTFLAGS` would drop) with the linker's map for
+the layout check, L1 with `-C metadata=placement-1` besides (it moves `step::<Plain>` from page
+offset 3 472 to 3 168 in the base and from 3 760 to 3 424 in the slice's; 4 KiB pages), the image
+built by each binary (the same SHA-256 as the release machine's). **The rule** (D55 for this
+machine, as the coordinator's ruling of 2026-11-27 applies it): ProBalance off, no `cargo`, `rustc`
+or `manytalk` process running, then the floor rule — ten readings of `tools/machine.py`'s total
+CPU, their median below 1 % —; every run read at 1 % or more before or after it marked and
+repeated once, the second kept. The machine idled near the mark, so most runs were repeated.
+
+| build | SHA-256 |
+|---|---|
+| `a642ef5f` L0 (base) | `08918d802b713cf478518dc9ccc90d376952033e40ead25242cbe4b8fc48369a` |
+| `a642ef5f` L1 (base) | `1d4ade6fd9fd3ac97e6ab18955e847d89f1f81c2e8a01afcd7812d2c9f13b9d3` |
+| `586a95f9` L0 (ws-t0) | `a2a48326e11933ab538e6275d0e5a7cd7273100aaf370632c20b106b0c216327` |
+| `586a95f9` L1 (ws-t0) | `aeb6d10657ff619848af4e255b27cbbc236cfb817bdfcecf2b75aa852a51e429` |
+
+The steps are the release machine's counts (the same programs on the same image):
+
+| row | steps (M) | layout | base, ms | base σ | ws-t0, ms | ws-t0 / base | base, ns a step | ws-t0, ns a step |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| `loop` | 44.0 | L0 | 488 | 1.2 % | 366 | 0.750 | 11.1 | 8.3 |
+| `loop` | 44.0 | L1 | 483 | 3.2 % | 361 | 0.747 | 11.0 | 8.2 |
+| `send` | 56.0 | L0 | 829 | 0.7 % | 679 | 0.819 | 14.8 | 12.1 |
+| `send` | 56.0 | L1 | 852 | 1.5 % | 672 | 0.789 | 15.2 | 12.0 |
+| `SmallInteger` | 52.0 | L0 | 573 | 2.2 % | 439 | 0.766 | 11.0 | 8.4 |
+| `SmallInteger` | 52.0 | L1 | 570 | 1.6 % | 439 | 0.770 | 11.0 | 8.4 |
+| `Float` | 26.0 | L0 | 1064 | 0.6 % | 933 | 0.877 | 40.9 | 35.9 |
+| `Float` | 26.0 | L1 | 1052 | 0.6 % | 987 | 0.938 | 40.5 | 38.0 |
+| `object` | 24.0 | L0 | 443 | 0.7 % | 367 | 0.828 | 18.5 | 15.3 |
+| `object` | 24.0 | L1 | 444 | 0.7 % | 376 | 0.847 | 18.5 | 15.7 |
+| `Array` | 34.0 | L0 | 684 | 1.3 % | 572 | 0.836 | 20.1 | 16.8 |
+| `Array` | 34.0 | L1 | 691 | 0.7 % | 585 | 0.847 | 20.3 | 17.2 |
+| `garbage` | 1.7 | L0 | 78 | 0.9 % | 73 | 0.936 | 45.9 | 42.9 |
+| `garbage` | 1.7 | L1 | 79 | 1.1 % | 74 | 0.937 | 46.4 | 43.5 |
+| `Plain` | 141.8 | L0 | 3187 | 1.0 % | 2628 | 0.825 | 22.5 | 18.5 |
+| `Plain` | 141.8 | L1 | 3203 | 0.5 % | 2665 | 0.832 | 22.6 | 18.8 |
+| `compiler` | 66.4 | L0 | 1800 | 0.3 % | 1497 | 0.832 | 27.1 | 22.6 |
+| `compiler` | 66.4 | L1 | 1818 | 0.8 % | 1504 | 0.827 | 27.4 | 22.7 |
+| `json` | 138.6 | L0 | 3457 | 1.8 % | 2746 | 0.794 | 24.9 | 19.8 |
+| `json` | 138.6 | L1 | 3446 | 0.5 % | 2762 | 0.802 | 24.9 | 19.9 |
+
+**Every row holds the rule here too** (20 of 20), with smaller gains than on arm64: 2.8 ns from a
+step of `loop` (a quarter), 4 to 5 ns from a step of `Plain`, the compiler and json (17 %, 17 %
+and 20 %).
+
+### The same behaviour
+
+- **Counts**: the measuring build `interp-stats` of both commits, untimed, under the reference
+  executor, on the eight `interp` rows, `Plain`, the compiler and json, each also under
+  `--level0` (20 runs at a tenth of the rows' sizes): every counter — bytecodes, sends, the
+  method cache's hits and misses, activations, returns, primitives by name, the barrier's checks,
+  polls, safepoints, allocations, the send sites — and every opcode's count are the same in both,
+  so the step counts, the polls and the safepoints are where they were. (The ten tests are not
+  deterministic under this build: the base differs from itself.) The fetch located its object
+  at 0.0 % of the frame changes of `Plain`, 3.5 % of the compiler's and 2.5 % of json's
+  (`code_locates`; 54, 482 636 and 732 476 at the rows' sizes).
+- **Outcomes**: the whole image suite, 2 139 tests, under the reference executor and the parallel
+  one, also under `MANYTALK_GC_STRESS=10000`, 2 009 passed and 130 skipped in each, the base's
+  outcomes and the slice's compared by `tools/level0_diff.py results` (none disagreeing); the
+  differential of Level 0 (`level0_diff.py tests` over Conformance-LevelZero, seeds 1 and 2,
+  restricted and broad: 328 outcomes; `workloads`, seeds 1 to 5: 35 runs) agrees with the oracle.
+- **On x86-64** (the administrator's Windows machine, untimed): the touched crates' tests, the
+  two-worker test in a release build three times, and the suite under both executors on both
+  commits, compared (4 278 outcomes, none disagreeing).
+
+### The holds
+
+Three holds, each planned in the slice's records before it: two of the release machine's
+measuring lock under D150's form (above), every reading there the second sample of `top -l 2 -n 0
+-s 2`, user + sys, and the load through each recorded every 10 s by `iostat -C -w 10` (user + sys,
+whole percent, the hold's own one-thread run among it: one core is 6.25 % of sixteen) with the
+processes above 1 % by `ps`; and one on the administrator's Windows machine under its rule, its
+readings `tools/machine.py`'s over two seconds:
+
+| hold | taken – released | the start | what ran | runs (repeated after a mark, kept marked) | readings around the runs | the load through the hold, recurring processes |
+|---|---|---|---|---|---|---|
+| H1 | 19:55:15 – 20:13:10 (17.9 min) | 60 s below 10 % at 19:54:52, after 55 min of waiting since 19:00 (D55's 5 % never met: `mds_stores`, then `mediaanalysisd`); floor 4.30 % (3.3–5.7) | the ten rows, four arms | 200 timed runs and 40 warm-ups (52 repeated, 42 kept marked) | 3.1 to 19.5 %, median 4.10 % | median 6.0 %, 4 to 16 %; manytalk, Little Snitch Agent, macmon, Terminal, claude, powermetrics, WindowServer, top (the readings), Stream Deck, iStat Menus |
+| W2 (the administrator's Windows machine) | 20:06:20 – 20:49:07 (42.8 min) | ProBalance off, no `cargo`, `rustc` or `manytalk` running; the floor rule met at 20:06:20, after 80 s (0.91 %, 0.45–1.51) | the ten rows, four arms | 200 timed runs and 40 warm-ups (120 repeated, 78 kept marked; marks at 1 %) | 0.54 to 2.28 %, median 0.95 % | not recorded beyond the readings |
+| H2 | 22:27:28 – 23:10:54 (43.8 min) | 60 s below 10 % at 22:27:05, after 32 min of waiting since 21:55; floor 5.57 % (4.3–18.7) | the ten rows on one worker, then the ten tests, four arms | 220 timed runs and 44 warm-ups (200 repeated, 192 kept marked) | 3.4 to 26.0 %, median 5.59 % | median 9.0 %, 5 to 30 %; manytalk, WindowServer, macmon, Little Snitch Agent, sharingd, bluetoothd, Terminal, claude, powermetrics, Stream Deck, iStat Menus |
+
+Every process not the slice's was left alone. The counts ran untimed, outside the holds; the
+correctness runs on the administrator's Windows machine (above) ran before W2, untimed.
+
+### What it adds up to
+
+- **The release machine**: T0 takes 29 to 30 % from `Plain` under either executor (a step 14.7
+  ns where it was 21.0), 25 to 27 % from the compiler, 28 % from json and 27 % from the reference
+  suite's ten heaviest tests; 37 to 42 % from the tightest loops (`loop`, `SmallInteger`, `send`
+  under the reference executor), and less where a step does more besides (`Float` 0.81 to 0.82,
+  `garbage` 0.89 to 0.93).
+- **The administrator's Windows machine**: 17 % from `Plain` and the compiler, 20 % from json, 25
+  % from `loop`.
+- **No row is slower than 1 + σ of its base**: 62 of 62 rows and layouts (H1 20, H2 22, W2 20).
+- **For the spike** (WS-J0C): E.5's faster arm is this interpreter; the division of its step was
+  not measured again (no samples were taken), so ADR-036 E.7's bounds fall by T0's saving alone
+  (ADR-036's notes of slice WS-T0).
+
 ## Commands
 
 ```
@@ -49392,6 +49632,17 @@ xctrace export --input <run>.trace \
 atos -o <manytalk.dSYM>/Contents/Resources/DWARF/manytalk -arch arm64 -l <load address> -i \
     -fullPath <addresses>
 (cd spikes/jit-floors && cargo run --release -- --rounds 21)                        # the floors
+# T0: the interpreter's fetch and decode (slice WS-T0): base a642ef5f against the slice's head,
+# each a release build of a `git archive` in a tree of its own, L1 with the seed's flag.
+(cd <tree> && cargo build --release -p manytalk)                     # L0 (RUSTFLAGS unset)
+(cd <tree> && RUSTFLAGS='-C metadata=placement-1' cargo build --release -p manytalk)   # L1
+<tree>/target/release/manytalk build corpus -o <tree>/image.mtimage
+<manytalk> run --image <image> --eval <doit>                          # a row: its clock, ms
+<manytalk> run --workers 1 --image <image> --eval <doit>              # the rows on one worker
+<manytalk> test --image <image> --seed 1 --filter <test>…             # the ten tests: wall clock
+MANYTALK_INTERP_STATS=<file> <counts>/manytalk run --image <image> --eval <doit>   # the counts
+# On the administrator's Windows machine the same, RUSTFLAGS the target's flags of
+# .cargo/config.toml with '-C link-arg=/MAP' (and the seed's flag at L1).
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`

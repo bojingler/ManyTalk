@@ -808,7 +808,13 @@ pub struct SharedHeap {
     /// The frozen code region's outward list and counts (ADR-033 stage C, G.3), boxed as `rule` is;
     /// its words are `spaces[REGION]`, empty where the load formed no region.
     frozen: Box<frozen::region::Region>,
+    /// This heap's number among the process's heaps, from 1, never reused: a [`BytesAt`] names the
+    /// heap it was read in (slice WS-T0), so that one heap never reads another's place.
+    serial: u64,
 }
+
+/// The process's heaps numbered from 1 ([`SharedHeap::serial`]); 0 names no heap.
+static HEAP_SERIALS: AtomicU64 = AtomicU64::new(1);
 
 // ADR-032 A.1 (slice WS-R1P.1's finding, kept by WS-R1P.3): the fields the allocation path loads
 // with acquire stay within an acquire load's immediate offset (`LDAPUR`, at most 255 bytes on
@@ -854,6 +860,56 @@ impl Drop for SharedHeap {
         // ADR-032 E.3, F item 3: the work between rounds reads the spaces through a pointer; it
         // stops before they are freed (the fields drop after this).
         self.copiers.background().cancel_and_join();
+    }
+}
+
+/// Where a byte object's bytes lie ([`SharedHeap::bytes_and_place`]; slice WS-T0, the interpreter's
+/// fetch once per activation): the space, the body's first word and the length in bytes, stamped
+/// with the heap it was read in and the round of the handshake that was the last when it was read,
+/// none being open. Objects move only inside a round (ADR-034 A.5; ADR-011 A.2's handshake), and
+/// every round bumps the epoch before anything moves, so a place whose stamp is still the heap's
+/// names the object's bytes; [`SharedHeap::bytes_there`] reads them only then. A byte object's
+/// format and length are fixed at its allocation, and no operation rewrites them in place.
+///
+/// Plain data: it borrows nothing, so it may be kept from one step to the next, where a slice of
+/// the bytes may not (the borrow of the heap it was read through ends before the heap is borrowed
+/// mutably, by an allocation, which may collect).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BytesAt {
+    /// The heap's [`SharedHeap::serial`]; 0, which no heap has, in [`BytesAt::NOWHERE`].
+    serial: u64,
+    /// The round of the handshake the place was read in ([`SharedHeap::epoch`]).
+    epoch: u64,
+    /// The space, `spaces`' index.
+    space: usize,
+    /// The index of the body's first word in the space.
+    first: usize,
+    /// The length in bytes.
+    len: usize,
+}
+
+impl BytesAt {
+    /// A place that names no bytes: [`SharedHeap::bytes_there`] answers `None` for it in every
+    /// heap (a reader's place before its first [`SharedHeap::bytes_and_place`], and the place
+    /// read while a round is open).
+    pub const NOWHERE: BytesAt = BytesAt {
+        serial: 0,
+        epoch: 0,
+        space: 0,
+        first: 0,
+        len: 0,
+    };
+
+    /// The length in bytes.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the object has no bytes.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
 }
 
@@ -1039,6 +1095,7 @@ impl SharedHeap {
             #[cfg(feature = "barrier-verify")]
             verify: Box::new(barrier_verify::Verifier::new()),
             frozen: Box::default(),
+            serial: HEAP_SERIALS.fetch_add(1, Ordering::Relaxed),
         };
         heap.warm_locks();
         // ADR-032 B.4: the tests' heaps that read the copy at N threads from the start.
@@ -2127,16 +2184,91 @@ impl SharedHeap {
 
     /// The bytes of the byte object whose header is at word `i` of `space`, of shape `shape`.
     fn byte_view<'s>(space: View<'s>, i: usize, shape: &Shape) -> &'s [u8] {
-        let words = &space.words[i + shape.body_offset..i + shape.total_words()];
+        Self::body_bytes(
+            &space.words[i + shape.body_offset..i + shape.total_words()],
+            shape.len,
+        )
+    }
+
+    /// The first `len` bytes of `words`, the body of a byte object ([`SharedHeap::byte_view`],
+    /// [`SharedHeap::bytes_there`]).
+    #[inline(always)]
+    fn body_bytes(words: &[AtomicU64], len: usize) -> &[u8] {
         // SAFETY: `AtomicU64` has the layout of `u64`; `u8` has alignment 1 and no invalid bit
         // patterns; the view covers exactly the `words.len() * 8` initialised bytes of `words`
         // and borrows them for the same lifetime. The bytes have one writer (their owner, or the
         // allocator while under construction) and the collector moves nothing while the reader
-        // is running, so no other thread writes them during the borrow. Byte order within a
-        // word is the host's, pinned to little-endian by the `compile_error!` above.
+        // is running, so no other thread writes them during the borrow. On `bytes_there`'s path
+        // the words are a place read earlier, and freedom from data races rests on its stamp
+        // check: the place was read in this heap while no round was open, and no round has
+        // opened since, so the words are still that byte object's body and nothing has been
+        // copied or slid over them (a place read in another heap or before a round answers
+        // nothing). Byte order within a word is the host's, pinned to little-endian by the
+        // `compile_error!` above.
         let all =
             unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), words.len() * 8) };
-        &all[..shape.len]
+        &all[..len]
+    }
+
+    /// This heap's number among the process's heaps (from 1, never reused; slice WS-T0).
+    #[inline]
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// The bytes of `oop`, as [`SharedHeap::bytes`] answers them, and where they lie, for a reader
+    /// that reads them again and again — the interpreter's fetch, once per activation (slice
+    /// WS-T0) —: `None` when `oop` is not a byte object (an immediate, the null word, another
+    /// format), as [`SharedHeap::format`] tells; a reference outside the heap panics as there.
+    /// Read them again with [`SharedHeap::bytes_there`], which answers them while no round of the
+    /// handshake has opened since.
+    ///
+    /// The place is stamped with the round only when none is open: between a round's opening and
+    /// this worker's park the object has not moved yet but may before this worker runs again,
+    /// while the epoch it would be stamped with stays the same, so the place answered then is
+    /// [`BytesAt::NOWHERE`] (the bytes are this call's to read; the next read locates the object
+    /// again). The epoch is read before `released`: a round opened between the two reads is
+    /// either seen open or bumps the epoch past the stamp.
+    pub fn bytes_and_place(&self, oop: Oop) -> Option<(&[u8], BytesAt)> {
+        if !oop.is_reference() {
+            return None;
+        }
+        let epoch = self.handshake.epoch_relaxed();
+        let open = self.handshake.released_relaxed() != epoch;
+        let (space, i, shape) = self.object(oop);
+        if shape.format != Format::Bytes {
+            return None;
+        }
+        debug_assert!(space.covers(oop.raw()), "{oop:?} lies outside its space");
+        let at = if open {
+            BytesAt::NOWHERE
+        } else {
+            BytesAt {
+                serial: self.serial,
+                epoch,
+                space: ((oop.raw() - self.spaces[0].base) >> SPACE_SHIFT) as usize & (SPACES - 1),
+                first: i + shape.body_offset,
+                len: shape.len,
+            }
+        };
+        Some((Self::byte_view(space, i, &shape), at))
+    }
+
+    /// The bytes at `at`, as [`SharedHeap::bytes`] answers them for the object whose place
+    /// [`SharedHeap::bytes_and_place`] read; `None` when `at` was read in another heap or a round
+    /// of the handshake has opened since (the object may have moved: read its place again), and
+    /// for [`BytesAt::NOWHERE`]. No header is read: the stamp's two compares, then a borrow of the
+    /// space's words, checked once against their length.
+    #[inline(always)]
+    pub fn bytes_there(&self, at: &BytesAt) -> Option<&[u8]> {
+        if at.serial != self.serial || at.epoch != self.handshake.epoch_relaxed() {
+            return None;
+        }
+        let space = &self.spaces[at.space & (SPACES - 1)];
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let space = space.view();
+        let words = space.words.get(at.first..at.first + at.len.div_ceil(8))?;
+        Some(Self::body_bytes(words, at.len))
     }
 
     /// Copies `data` into a byte object of exactly `data.len()` bytes: construction storage or
@@ -3861,6 +3993,86 @@ mod tests {
         assert_eq!(value, Oop::small_integer(42).unwrap());
         assert_eq!(heap.stats().collections, 0, "a stop moves nothing");
         drop(other);
+    }
+
+    /// Slice WS-T0: a byte object's place answers its bytes while no round opened since it was
+    /// read, in its own heap only; a round of either kind, another format, an immediate and the
+    /// place of no object answer none; a place read while a round is open is none; and the place
+    /// read again after a collection answers the moved object's bytes.
+    #[test]
+    fn a_place_answers_the_bytes_until_a_round_opens() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        let bytes_of = |heap: &mut Heap, roots: &mut RootSet, data: &[u8]| {
+            let request = AllocRequest::new(class, Format::Bytes, data.len());
+            let oop = heap.alloc(WorkerId(0), roots, request).unwrap();
+            heap.set_bytes(oop, data);
+            roots.push(oop);
+            oop
+        };
+        let code = bytes_of(
+            &mut heap,
+            &mut roots,
+            &[0x05, 0x40, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        );
+        let empty = bytes_of(&mut heap, &mut roots, &[]);
+        let pointers = heap_alloc(&mut heap, &mut roots, class);
+        let place = |heap: &Heap, oop: Oop| {
+            heap.bytes_and_place(oop).map(|(bytes, at)| {
+                assert_eq!(bytes, heap.bytes(oop));
+                at
+            })
+        };
+        let at = place(&heap, code).unwrap();
+        assert_eq!((at.len(), at.is_empty()), (11, false));
+        assert_eq!(heap.bytes_there(&at), Some(heap.bytes(code)));
+        let none = place(&heap, empty).unwrap();
+        assert_eq!(heap.bytes_there(&none), Some(&[][..]));
+        assert!(none.is_empty());
+        assert_eq!(heap.bytes_and_place(pointers), None);
+        assert_eq!(heap.bytes_and_place(Oop::small_integer(3).unwrap()), None);
+        assert_eq!(heap.bytes_and_place(Oop::NULL), None);
+        assert_eq!(heap.bytes_there(&BytesAt::NOWHERE), None);
+        // Another heap never reads this one's place, whatever its epoch.
+        let other = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        assert_ne!(other.serial(), heap.serial());
+        assert_eq!(other.bytes_there(&at), None);
+        // While a round is open the bytes are answered and no place is kept: the object may move
+        // before the reader runs again, the epoch staying the round's.
+        {
+            let stop = heap.stop_world(&mut []);
+            assert_eq!(heap_bytes_and_place_in(&stop, code), BytesAt::NOWHERE);
+        }
+        // The quiescence moved nothing but opened a round: the place is read again.
+        assert_eq!(heap.bytes_there(&at), None);
+        let at = place(&heap, code).unwrap();
+        assert_eq!(heap.bytes_there(&at), Some(heap.bytes(code)));
+        // A collection moves the object: the old place answers nothing, the new one its bytes.
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(heap.bytes_there(&at), None);
+        let moved = roots[0];
+        assert_ne!(moved, code, "the collection moved the object");
+        let there = place(&heap, moved).unwrap();
+        assert_eq!(
+            heap.bytes_there(&there),
+            Some(&[0x05, 0x40, 1, 2, 3, 4, 5, 6, 7, 8, 9][..])
+        );
+    }
+
+    /// The place `bytes_and_place` answers inside a world stop, its bytes checked.
+    fn heap_bytes_and_place_in(heap: &Heap, oop: Oop) -> BytesAt {
+        let (bytes, at) = heap.bytes_and_place(oop).unwrap();
+        assert_eq!(bytes, heap.bytes(oop));
+        at
     }
 
     #[test]

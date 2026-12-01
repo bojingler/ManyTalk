@@ -172,6 +172,7 @@ pub mod defaults;
 pub mod exec;
 pub mod executor;
 pub mod families;
+mod fetch;
 #[cfg(feature = "interp-stats")]
 pub mod interp_stats;
 mod invocations;
@@ -1117,6 +1118,10 @@ pub struct Interpreter {
     /// numeric primitives; `None` when the image lacks one of them.
     pub(crate) known: Option<KnownClasses>,
     pub(crate) cache: send::Cache,
+    /// The places of the bytecodes objects this worker ran last (slice WS-T0; `fetch`): the
+    /// step's fetch, located once per activation. No root: its oops are keys, and a round of the
+    /// handshake invalidates every place.
+    pub(crate) code_places: fetch::CodePlaces,
     /// The operation cache, entry selectors and spare native processes of the per-invocation
     /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
     pub(crate) operations: invocations::OperationCache,
@@ -1288,6 +1293,7 @@ impl Interpreter {
             parked: Vec::new(),
             known: None,
             cache: send::Cache::new(),
+            code_places: fetch::CodePlaces::new(),
             operations: invocations::OperationCache::default(),
             char_positions: primitives::CharPositions::default(),
             yield_requested: false,
