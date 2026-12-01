@@ -126,7 +126,8 @@ Recorded in the documents, each for the stream that next works there:
   the CHANGELOG's 0.7.0 known limits) are fixed for the next release by slice WS-MC5 (the
   CHANGELOG's `[Unreleased]`); the walkthrough's parts 5.5 to 6 — the take-over's notice to a
   session attached before the writer ends, a third start and kill, an approval left unanswered —
-  await the administrator's next session, with those fixes in place;
+  await the administrator's next session, with those fixes in place; the token files a kill or a
+  crash leaves (a known limit since 0.5.0) are removed by the next start, by slice WS-K53;
 - the method cache, two ways a set by the selectors' identity hashes in 0.7.0 (D153; ADR-026 B.5
   as amended, slice WS-SC1), is still emptied at every collection: sparing the entries whose
   selector and method lie in the frozen code region, which no ordinary collection moves, is J0's

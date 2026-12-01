@@ -178,8 +178,9 @@
 //! and Ctrl-Break and its window closed do the same through `SetConsoleCtrlHandler`, and the
 //! process ends with `0xC000013A`, the status the console's default handler gave it; a Ctrl-C the
 //! process inherited ignored stays ignored, Ctrl-Break never is. `SIGKILL` and a crash still end
-//! the process at once and leave the files: the next start on the port replaces a default MCP
-//! token file.
+//! the process at once and leave the files; since slice WS-K53 each file's holder is recorded in
+//! the default token directory, and every start first removes the files of holders that are gone
+//! ([`crate::token_holders`]).
 //!
 //! # Output policy (SECURITY.md)
 //!
@@ -651,22 +652,33 @@ struct TokenFiles {
     catch_signals: bool,
     /// Whether the signals are caught already.
     caught: bool,
+    /// Where each file's holder is recorded (slice WS-K53; [`crate::token_holders`]): the default
+    /// token directory for the command's files, none for a unit test's.
+    records: Option<PathBuf>,
 }
 
 impl TokenFiles {
-    /// The command's files, whose first write catches `SIGHUP`, `SIGINT` and `SIGTERM` (D134).
+    /// The command's files, whose first write catches `SIGHUP`, `SIGINT` and `SIGTERM` (D134), and
+    /// whose holder is recorded in the default token directory (slice WS-K53).
     fn catching_signals() -> TokenFiles {
         TokenFiles {
             catch_signals: true,
+            records: crate::token_holders::records_dir(),
             ..TokenFiles::default()
         }
     }
 
-    /// Writes `line` to `path` for `flag` and keeps the file for its removal; a path one of the
-    /// files written already names is refused, so that the two tokens never share a file. Before
-    /// the first file is written the signals are caught, so that a signal at any moment after it
-    /// finds the file in the list (D134).
-    fn write(&mut self, path: &Path, flag: &str, line: &str) -> Result<(), String> {
+    /// Writes `line` to `path` for `flag` as `kind` and keeps the file for its removal, its holder
+    /// recorded (slice WS-K53); a path one of the files written already names is refused, so that
+    /// the two tokens never share a file. Before the first file is written the signals are caught,
+    /// so that a signal at any moment after it finds the file in the list (D134).
+    fn write(
+        &mut self,
+        path: &Path,
+        flag: &str,
+        line: &str,
+        kind: crate::mcp::Written,
+    ) -> Result<(), String> {
         if self.catch_signals && !self.caught {
             self.caught = true;
             self.catch_signals();
@@ -682,7 +694,13 @@ impl TokenFiles {
                 other.path().display()
             ));
         }
-        files.push(crate::mcp::OwnFile::write(path, flag, line)?);
+        files.push(crate::mcp::OwnFile::write_held(
+            path,
+            flag,
+            line,
+            kind,
+            self.records.as_deref(),
+        )?);
         Ok(())
     }
 
@@ -849,6 +867,9 @@ enum Ended {
 }
 
 fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
+    // Slice WS-K53: the token files of servers that ended without their stop — killed, crashed —
+    // go first, so that a dead one at this start's own path is gone before it is checked.
+    crate::token_holders::sweep_at_start("serve");
     // A file the command would replace is one it wrote there, or an empty one (as `manytalk
     // mcp`'s, its review's n4).
     if let Some(path) = &args.token_file {
@@ -1001,7 +1022,7 @@ fn announce(
         crate::mcp::describe_writer(build, &writer_description(args.mcp, port));
     }
     if let Some(path) = &args.token_file {
-        files.write(path, "--token-file", url)?;
+        files.write(path, "--token-file", url, crate::mcp::Written::TokenFile)?;
     }
     if let Some(token) = &tokens.mcp {
         let path = match &args.mcp_token_file {
@@ -1015,7 +1036,12 @@ fn announce(
                 path
             }
         };
-        files.write(&path, "--mcp-token-file", token)?;
+        files.write(
+            &path,
+            "--mcp-token-file",
+            token,
+            crate::mcp::Written::McpToken,
+        )?;
         errln!(
             "manytalk serve: the MCP endpoint serves http://127.0.0.1:{port}/mcp; its token is in {}",
             path.display()
@@ -1776,24 +1802,34 @@ mod tests {
         // The review of slice WS-MC3, m2.
         let dir = std::env::temp_dir().join(format!("manytalk-serve-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut files = TokenFiles::default();
+        // Slice WS-K53: each file's holder recorded in a records directory of the test's own, and
+        // the record removed with the file.
+        let records = dir.join("records");
+        let mut files = TokenFiles {
+            records: Some(records.clone()),
+            ..TokenFiles::default()
+        };
         files
             .write(
                 &dir.join("page.token"),
                 "--token-file",
                 "http://127.0.0.1:1/?token=00",
+                crate::mcp::Written::TokenFile,
             )
             .unwrap();
+        assert_eq!(std::fs::read_dir(&records).unwrap().count(), 2);
         let error = files
             .write(
                 &dir.join(".").join("page.token"),
                 "--mcp-token-file",
                 &"c".repeat(32),
+                crate::mcp::Written::McpToken,
             )
             .unwrap_err();
         assert!(error.contains("a file of its own"), "{error}");
         files.remove();
         assert!(!dir.join("page.token").exists());
+        assert_eq!(std::fs::read_dir(&records).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

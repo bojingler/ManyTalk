@@ -69,6 +69,7 @@ mod sources;
 mod supervisor;
 mod takeover;
 mod test;
+mod token_holders;
 
 use std::process::ExitCode;
 

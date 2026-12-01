@@ -569,7 +569,13 @@ binds no port unless `--web-port` asks.
   the directory and the files; a file named outside the profile takes its directory's access). The
   page's token goes to a file only when `--token-file <file>` asks (with the page's URL, under the
   same rules), for a script or for `mcp --web-port`; nothing in the agent's configuration names that
-  file.
+  file. *As built by WS-K53:* a server ended without its stop — `SIGKILL`, a crash, a console host
+  that ends without its close event — leaves its token files, and each has a holder record in the
+  default token directory (a file the server holds the operating system's lock on, which goes with
+  the process however it ends, and the token file's kind, identity and path, no token): every later
+  `serve` start, `manytalk mcp --web-port` start and `manytalk mcp header` remove the files of
+  holders whose lock is free, each only while it is still the file written; a file no record names
+  (written by 0.7.0 or earlier) is left and named.
 - *Delivery*: Claude Code's `headersHelper` runs
   `manytalk mcp header --token-file <the MCP token's file>` — or, as built by WS-MC3,
   `manytalk mcp header --port <n>` for the default file of the server on port *n*, which keeps the
@@ -581,7 +587,9 @@ binds no port unless `--web-port` asks.
   header from PowerShell and from `cmd`, so either shell serves; which one Claude Code uses is the
   administrator's to read). A client without a helper may expand `${MANYTALK_MCP_TOKEN}` in its
   configured headers, set by its user from the file — unconfirmed for Claude Code, which reads some
-  credential variables as empty in remote headers (WS-MC3).
+  credential variables as empty in remote headers (WS-MC3). *As built by WS-K53:* the helper
+  refuses, exit 1, a token whose server ended without its stop, with a text that says so, and
+  removes its file, rather than print a header no server accepts.
 - *Rotation*: both tokens are made afresh at every start and die with the server, neither reused nor
   derived from the other; a restarted server is reached without an edit, since the helper reads the
   new file.
@@ -9386,3 +9394,175 @@ outside the repository).
 troubleshooting table), `docs/cli.md` (`--token-file`, `--open`, the supervisor), the plugin's
 `browser` option and the rewind command, the workflow skill's tool texts (`tools/plugin_check.py
 --write`), ADR-021's notes of the slice, the CHANGELOG's `[Unreleased]`, the roadmap.
+
+## Implementation notes of slice WS-K53 (ADR-035 D.3; 2026-12-01)
+
+Two items of the backlog after 0.7.0, on branch `ws-k53` from main 9f42adc8 (the integrator's brief
+of 2026-12-01, kept outside the repository), 00:05 to 00:33 on the release machine, its Windows
+half on the administrator's Windows machine (00:27 to 00:32). D.3 is amended above as built.
+Neither item needed a decision of the administrator.
+
+**1. The token files a kill or a crash leaves** (0.7.0's known limit, since 0.5.0: "A crash,
+`SIGKILL` and a console host that ends without its close event leave `serve`'s token files"). A
+clean stop, `SIGINT`, `SIGTERM`, `SIGHUP` and a Windows console's events remove them (WS-MC3b,
+WS-K38, WS-MC4); a kill left `<port>.mcp.token`, and the page's `--token-file`, holding a token
+of a dead server, which `manytalk mcp header --port` handed a client for whatever listened on the
+port next.
+
+- *The holder's identity is a lock* (`crates/manytalk/src/token_holders.rs`). Each token file the
+  commands write — `serve`'s MCP token's and `--token-file`, `manytalk mcp --web-port`'s
+  `--token-file` — gets a holder record in the default token directory, `~/.manytalk/tokens/`:
+  `<pid>-<nonce>.held` (the nonce 16 hex digits of operating-system entropy), which the writing
+  process locks with `File::try_lock` — `flock` on POSIX, `LockFileEx` on Windows — and holds as
+  long as the token file (`mcp::OwnFile`'s `holder`), and beside it `<pid>-<nonce>.holder`, the
+  lines `manytalk token holder 1`, `pid <n>` and `file <page|mcp> <identity> <absolute path>`; no
+  token. The system releases the lock with the process however it ended, so a lock a sweep can take
+  is a holder that is gone; a process that took the dead holder's pid holds no lock on its record,
+  and the pid is read for the notes alone. Both files are made by `mcp::create_private_file`, mode
+  0600 in a directory made 0700 on POSIX, on Windows under the profile's owner-only ACL as the token
+  files (WS-MC4). Two files because `LockFileEx` keeps every other process from reading the locked
+  file — the project's lock's `mcp.held` beside `mcp.lock` (WS-K35) —, and a live record's content
+  must be readable, so that a file it names is not taken for one whose holder cannot be told.
+- *The identity* of the token file when written: on POSIX its device, inode, modification time (to
+  the nanosecond) and length — a file system may give a new file the inode a removed one had
+  (ext4 does) —; on Windows its creation and last-write times and its length, std having no stable
+  file index there yet and NTFS giving a file made again under a removed one's name, within 15 s,
+  the old creation time (its file-name tunnelling).
+- *The sweep* (`token_holders::sweep`): for every `*.held` whose lock it takes, it removes each file
+  the record names that is still the one written — a regular file, the same identity, holding
+  what manytalk writes as that kind (`mcp::is_written_as`) —, then the record, then the lock file,
+  holding the lock to the end so that two sweeps never act on one record; a lock it cannot take —
+  held, or refused by the file system — keeps the record's files. A token file of the directory no
+  live record names and that holds what manytalk writes is one whose holder cannot be told: left as
+  it is, and named. It runs at every `serve` start (the front, before its own files are checked),
+  every `manytalk mcp` start with `--web-port` (the front, before its checks), naming what it
+  removed and what it left on standard error (`manytalk serve: removed <file>, a token file of
+  process <pid> that ended without its stop (killed or crashed)`; `left <file>: which process wrote
+  it cannot be told (manytalk 0.7.0 or earlier); remove it once no server of its port runs`), and,
+  quietly, in `manytalk mcp header` and before every token file's write (`OwnFile::write_held`).
+- *Before every write*, because a supervised `manytalk mcp`'s restarted child writes the page's
+  token file again where the killed child's record still names it, perhaps with the inode the
+  removed file had: the writer's sweep removes that record first, so that no gone holder's record
+  names a live file.
+- *`manytalk mcp header`* sweeps first; when the file it was asked for is among those removed it
+  prints no header but `manytalk mcp header: the manytalk serve --mcp on port <n> (process <pid>)
+  that wrote <file> ended without its stop (killed or crashed), so its token opens nothing; the file
+  is removed: start the server again`, exit 1. A file no record names is read as before.
+- *A file outside the default directory* — a `--token-file` anywhere, an `--mcp-token-file` — has
+  its record in the default directory all the same, naming its absolute path, so the next start
+  removes it too. Without a home directory nothing is recorded, as nothing was.
+- *The tests' home*: `tests/common`'s `command_at` gives every command a test starts a scratch
+  home of the test process (`HOME` and `USERPROFILE`), so that no test writes records into the
+  user's real token directory or sweeps it; a test that names its own home sets both after.
+
+*Known limits, stated.* (a) A sweep that has checked a gone holder's file removes it a moment later:
+a new server that replaced the file at the same path in that moment loses its file — the window of
+`OwnFile`'s own stop check, two processes on one path at one instant. (b) The token file is written
+before its record: a kill between the two leaves a file whose holder cannot be told. (c) Microsoft's
+page on `LockFileEx` (read 2026-12-01): when a process ends with a file locked "the locks are
+unlocked by the operating system. However, the time it takes for the operating system to unlock
+these locks depends upon available system resources" — a start in that moment leaves the files to
+the next one. (d) A file system without locks, or no home directory, records nothing.
+
+**Departure 1, a lock in place of the brief's example** ("a sidecar with the pid and the process's
+start time"). A start time is no foreign function only through a process listing — `ps -o lstart=`
+on macOS, PowerShell's `Get-Process` on Windows (`tasklist` shows none) —, a process per record per
+sweep, too slow for a helper Claude Code runs on every connection, or else `GetProcessTimes`, a
+foreign function of `kernel32` that ADR-007 does not list. The lock is told by the system at no
+cost, needs nothing new, is the project's lock's own means (C.3; WS-K35), and is immune to a reused
+pid by construction: the pid is not the identity.
+
+**2. Release variants of WS-MC5's browser tests** (its re-check's nit). WS-MC5's two tests in
+`tests/supervisor.rs` drive `--browser on` with the debug build's stub opener and are ignored in a
+release build. Beside them, kept: `the_page_of_the_token_file_outlives_a_rewind_and_a_restart` and
+`a_rewind_that_gives_way_writes_the_moved_page_to_the_token_file`, with `--web-port 0 --token-file
+<file>` and no opener, run in every build. Each reads the page's URL from the file once standard
+error says an image's bind wrote it (`page_of_file`, counting the note), checks the page answers,
+and again after a `rewind_image` and after the child's crash and restart: the first on the same
+port under the same token each time, the second on the port and fresh token the rewound image gave
+way to while another process held the first port, which the restarted child serves again; both
+check the clean stop removes the file and no token reaches standard error.
+
+**Tests** (item 1). Unit (`token_holders`): a record read back and a foreign one naming nothing; a
+live holder's file surviving a sweep, and once its lock is released — the handle dropped, as a
+killed process's — removed with its record, the directory left empty, modes 0600; a reused pid (the
+test's own, alive) with a free lock taken for gone; a later file at a gone holder's path kept and,
+with a file nothing records, named; a file whose content is no longer manytalk's kept; `serve`'s
+`the_two_tokens_never_share_a_file` with its records made and removed. `tests/serve.rs`'s
+`the_token_files_of_a_killed_server_go_at_the_next_start`: a server killed (`Child::kill`, `SIGKILL`
+or `TerminateProcess`) leaves both files; its records' pid rewritten to the test's own, a live
+process — the reused pid simulated —; the next start removes both and names them with that pid; a
+live server's files survive two other starts' sweeps and `mcp header`'s, its token still opening
+`/mcp` and the helper printing it; a `manytalk mcp --web-port 0 --token-file` start removes a
+killed server's files and names a 0.7.0 file; `mcp header --port` of a killed server refuses, exit
+1, nothing on standard output, the file removed; a planted file of 0.7.0 left as it was and named.
+
+**On Windows** (the administrator's Windows machine, quiet and the project's, D158; a work
+directory of the slice's own, the branch as a git bundle, removed after; debug builds unless
+named). At d101c8ce: `manytalk`'s unit tests 155 of 156 — the record's unit test named `/tmp/…`,
+no absolute path there, fixed in 4494438e —, `tests/serve.rs` 40, `tests/mcp.rs` 16,
+`tests/supervisor.rs` 23 (the two variants among them), all passing. At 4494438e: the unit tests
+156; `the_token_files_of_a_killed_server_go_at_the_next_start` and the other token-file legs (4)
+in a debug and a release build — `Child::kill` is `TerminateProcess` there, and the next start
+found the killed server's lock released each time (limit (c) did not show); WS-MC5's two debug
+tests and both variants (4) in a debug build, the variants (2) and `token_holders`' five in a
+release build; all passing.
+
+**Checks** (the release machine, each run under the lock test of the slice's guard, inside the
+same command): debug — the binary's unit tests 154, `tests/serve.rs` 45, `tests/mcp.rs` 21,
+`tests/supervisor.rs` 24 (WS-MC5's two debug-only tests and both variants among them),
+`tests/cli.rs` 4; release — `token_holders`' five, the token-file legs of `tests/serve.rs` (7 with
+the signals'), the variants (2; WS-MC5's two ignored as before); clippy (`-D warnings`, all
+targets) of `manytalk` for macOS and `x86_64-pc-windows-msvc`; rustdoc (`-D warnings`) for both;
+rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py` and their unit tests;
+`tools/plugin_check.py --static`.
+
+**Documents**: `docs/cli.md` (the section "Token files a kill leaves", `mcp header`'s refusal, the
+`--token-file` rows, the endpoint's stop), the command line's help, `SECURITY.md`'s token lines, the
+guide's troubleshooting rows, `docs/architecture.md`, `docs/getting-started.md`,
+`docs/web-tools.md`, the roadmap's smaller items, the CHANGELOG's `[Unreleased]` under Fixed,
+rustdoc (`token_holders`, `serve`'s and `mcp`'s module documentation).
+
+**After the review** (the slice review and the integrator's message of 2026-12-01, 00:4x: merge; no
+path removes a live server's token file, its live probe confirming the supervised `serve --project
+--mcp`; one should-fix and four nits, all fixed).
+
+- *Item 1, a sweep between the lock file's making and its lock.* A sweep — another start, or the
+  helper Claude Code runs on every connection — could take the new `.held` file's lock in that
+  instant and remove it; the writer then locked a removed file and wrote a record no sweep reads,
+  so its files were taken for 0.7.0's at every start and, after a kill, never removed, the helper
+  printing the dead token again. The lock file is now made as `<pid>-<nonce>.taking`, locked, the
+  record written, and only then renamed `.held`; a sweep leaves a `.taking` alone while it is
+  younger than a minute, and takes an older, unlocked one for a writer that ended before its rename.
+  The test `a_sweep_racing_a_start_never_takes_its_record` runs a sweep, as another process, at that
+  very instant (a test's hook between the making and the lock): it fails with the old order and
+  passes now; `a_young_lock_file_being_taken_stays_and_a_stale_one_goes` beside it.
+- *Nit 2*: a sweep leaves this process's own records alone (`OWN`, its names while each `Holder`
+  lives), rather than rely on its own lock refusing it — std's lock per open file, which a network
+  file system may not keep.
+- *Nit 3*: a sweep trusts what it checked. The records directory must be a directory, not a link,
+  and on POSIX one others may not write into (no group or other write), a directory that already
+  existed included — else nothing is recorded there or removed; every file it reads — a lock file,
+  a record, a token file — is opened only when the path names a regular file and the file opened is
+  that one, for reading and writing, which on POSIX does not wait as a reading open of a FIFO
+  would; a record must be on POSIX its directory owner's alone (mode without group or other bits)
+  and at most 64 KiB is read. Test: `what_a_sweep_reads_is_checked` (a 0644 record naming nothing,
+  FIFOs where a lock file, a record and a token file would be, a 0777 directory).
+- *Nit 4*: the CHANGELOG and `docs/cli.md` said `manytalk mcp header` names what it removes; the
+  starts name it, the helper removes it quietly, and the texts now say so.
+- *Nit 5*: the tests' scratch home is one directory of the build, `manytalk-tests-home` in Cargo's
+  `CARGO_TARGET_TMPDIR`, which the runs' own sweeps keep empty of what killed servers left, and
+  nothing is left in the system's temporary directory.
+- *Found on the way*: a process another test spawns holds a copy of every descriptor from its fork
+  to its exec, so a lock its holder closed may outlive the close by that moment; a sweep then leaves
+  the files to the next one. `a_live_holders_file_stays_and_a_gone_holders_goes` sweeps again until
+  the lock is free (it failed 8 times in 30 beside the FIFO test, which spawns `mkfifo`, before).
+- *Checks after the fixes* (at 5143b46f; the release machine, each run under the lock test of the
+  slice's guard): debug — the binary's unit tests 157, `tests/serve.rs` 45, `tests/mcp.rs` 21,
+  `tests/supervisor.rs` 24, `tests/cli.rs` 4; release — `token_holders`' eight, the token-file legs
+  (7), the variants (2); clippy (`-D warnings`, all targets) for macOS and `x86_64-pc-windows-msvc`;
+  rustdoc for both; rustfmt; `docs_check`, `cli_doc_check`. On the administrator's Windows machine
+  (01:01 to 01:04, its work directory removed after): the unit tests 158 — `token_holders`' seven,
+  the FIFO test being POSIX's —, `tests/serve.rs` 40, the page tests (4), and in a release build
+  `token_holders`' seven, the token-file legs (4) and the variants (2), all passing: the lock file
+  renamed while locked keeps its lock there too.

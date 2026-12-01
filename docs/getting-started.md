@@ -442,7 +442,8 @@ connection, closes the listener and exits with status 0 (`manytalk serve: stoppe
 Ctrl-C still ends the process at once, and it first removes the token files a server with
 `--token-file` or `--mcp` wrote (the administrator's decision D134), as `SIGTERM` and, since slice
 WS-K38, the terminal's closing (`SIGHUP`) do — on Windows since slice WS-MC4 a console's Ctrl-C,
-Ctrl-Break and closed window (D139). On Windows the
+Ctrl-Break and closed window (D139). A kill or a crash leaves them, until the next start removes
+them (slice WS-K53). On Windows the
 hint says
 `type stop to stop the server cleanly; Ctrl-C ends it at once` — the end-of-input key differs
 between consoles (Ctrl-Z and Enter in a Windows console, Ctrl-D in Git Bash) —, `NUL` is Windows'
