@@ -216,7 +216,7 @@ compiles every method of its subset at its first activation.
 | `pushLiteral`, `pushSelf`, `pushNil`, `pushTrue`, `pushFalse` | read through the frame's method and the worker's constants (B.2) | — |
 | `pushGlobal` | a sealed binding's value read plainly (ADR-015 §1) | a `var` binding (the versioned protocol) |
 | `storeGlobal`, `popStoreGlobal`, `pushThisContext`, `returnNonLocal` | — | always: boundary validation, `materialise`, the unwinder |
-| `send`, `superSend` | the poll (B.3); the inline cache (B.6) and its recorded resolution (B.1): a compiled body's frame pushed and jumped to, a primitive by a helper call, then `yield_requested` tested | a miss, an uncompiled callee, a marker method, an unknown primitive, `doesNotUnderstand:`, a park, a yield |
+| `send`, `superSend` | the poll (B.3); the inline cache (B.6) and its recorded resolution (B.1): a compiled body's frame pushed and jumped to, a primitive by a helper call, then `yield_requested` tested | a miss, an uncompiled callee, a marker method, an unknown primitive, a primitive that pushes a frame or answers a control step, `doesNotUnderstand:`, a park, a yield |
 | `sendSpecial` | the poll; SmallInteger arithmetic and comparisons with overflow tests, `==` and `~~` | an operand that is no SmallInteger, an overflow |
 | `jump`, `jumpIfTrue`, `jumpIfFalse` | branches | a non-Boolean (`mustBeBoolean`) |
 | `jumpBackward` | the poll and the quantum's count (B.3) | attention, cancellation, the budget spent |
@@ -246,23 +246,24 @@ compiles every method of its subset at its first activation.
   an inline cache's fill). Both are GC points (B.2) and safepoints for B.4's argument.
 - *The way back: a run loop for the JIT, chosen once per quantum.* With the JIT on, `run_for` runs a
   `Plain` process's quantum in `run_jit` instead of `run_mode::<Plain>` (one test of the session's
-  flag, so the flag-off path is unchanged, B.9). `run_jit` spends the same budget: at each turn it
-  looks at the top frame — its compiled code (B.10's code field, else a lookup in the code table by
-  the method's identity hash, the answer written into the frame) and that code's entry for the
-  frame's `pc` — and enters the code there, or else executes one interpreter step and looks again.
-  *Entry points* are the `pc`s at which the interpreter can find a frame after an exit: 0, every
-  backward jump's target, every poll instruction's own `pc` (an exit for attention leaves it there),
-  and the `pc` after every send and after every instruction left to the interpreter (A.5) — the
-  continuations, where an interpreted callee's return, the unwinder's landing after `^ e` and the
-  end of a primitive's native frame leave the frame below. At an entry point every operand is in the
-  value stack; between two entry points a straight-line run may keep operands in registers. Each
-  compiled method carries its entries as a table of `pc`s and offsets, sorted. *Their cost*: an exit
-  and the re-entry are a return to the loop, a turn's look (a load of the frame's code field, a
-  search of the entry table) and a call back into the code with its context registers set, some
-  nanoseconds against a step's 10 to 20 (WS-J0A's preliminary counts, Context), paid only after an
-  exit; the spike measures the pair (E.3, E.5). So after `^ e`, an uncompiled callee, a primitive's
-  native frame or a barrier's miss the caller resumes compiled code at its next entry, the next
-  instruction, not at the next quantum.
+  flag: the flag-off path's control flow is unchanged, its data layout not, B.9). `run_jit` spends
+  the same budget: at each turn it looks at the top frame — its compiled code (B.10's code field,
+  else a lookup in the code table by the method's identity hash, the answer written into the frame)
+  and that code's entry for the frame's `pc` — and enters the code there, or else executes one
+  interpreter step and looks again. *Entry points* are the `pc`s at which the interpreter can find a
+  frame after an exit: 0, every backward jump's target, every poll instruction's own `pc` (an exit
+  for attention leaves it there), and the `pc` after every send and after every instruction left to
+  the interpreter (A.5) — the continuations, where an interpreted callee's return, the unwinder's
+  landing after `^ e`, an exception's resumption or return — at the `pc` after the signalling send
+  or after `on:do:` — and the end of a primitive's native frame leave the frame below. At an entry
+  point every operand is in the value stack; between two entry points a straight-line run may keep
+  operands in registers. Each compiled method carries its entries as a table of `pc`s and offsets,
+  sorted. *Their cost*: an exit and the re-entry are a return to the loop, a turn's look (a load of
+  the frame's code field, a search of the entry table) and a call back into the code with its
+  context registers set, some nanoseconds against a step's 10 to 20 (WS-J0A's preliminary counts,
+  Context), paid only after an exit; the spike measures the pair (E.3, E.5). So after `^ e`, an
+  uncompiled callee, a primitive's native frame or a barrier's miss the caller resumes compiled code
+  at its next entry, the next instruction, not at the next quantum.
 - *Sends' resolutions* (B.6's inline cache records what the lookup resolved to): a method body
   pushes its frame and jumps; a primitive runs through a helper call, after which compiled code
   tests `yield_requested` (`processYield`, a Level 0 arrival) and exits if it is set; a marker
@@ -401,12 +402,14 @@ assumptions.").
   code-table entry by a release store. Another worker reads the entry by an acquire load and, before
   its first jump into code of a generation it has not run, synchronises its instruction stream: on
   arm64 an `isb`, as the architecture asks of a processor executing instructions another wrote; on
-  x86-64 the serialising instruction of Intel's rule for cross-modifying code, J2's to confirm.
-  Every path that takes code from the code table checks: a quantum's start, `run_jit`'s lookup and
-  an inline cache's fill compare the entry's generation with the last the worker synchronised, and a
-  newer one costs the `isb` before the jump; a cache's hit needs no check, since its entry was
-  filled after one. A new row of ADR-015's hand-over table records it, "H11 compiled code" (J1's
-  amendment; H9 and H10 are ADR-020's and ADR-022's).
+  x86-64 the serialising instruction of Intel's rule for cross-modifying code, J2's to confirm. The
+  generation is the code table's global count, which every publication advances; each worker keeps
+  the count it last synchronised at and compares it on every path that takes code: at a quantum's
+  start against the global count — which covers the lower frames' code of a process that moved from
+  another worker —, and at `run_jit`'s lookup and an inline cache's fill against the entry's
+  generation; a newer one costs the `isb` before the jump. A cache's hit needs no check, since its
+  entry was filled after one. A new row of ADR-015's hand-over table records it, "H11 compiled code"
+  (J1's amendment; H9 and H10 are ADR-020's and ADR-022's).
 - *The method cache* is unchanged with the flag off; compiled code uses it only on an inline cache's
   miss. Inline caches hold no oop, so a collection need not empty them. Not emptying the
   interpreter's method cache for entries in the frozen region (ADR-033 H.7: "J0's to weigh") is not
@@ -453,9 +456,12 @@ ADR-034 A.5).
   every sequentially consistent operation — shared cells, the versioned protocol, the exchanges —
   stays in the runtime's accessors, out of line.
 - *The flag-off rows*: `run_jit` is chosen in `run_for`'s dispatch, one test of a session flag per
-  quantum beside `World::level0` (B.1), so the step loop's code is unchanged with the flag off. The
-  frame record grows by B.10's fields, which every frame push initialises; J1 reads the guard rows
-  at two layouts, since code layout alone can move them (ADR-030 R).
+  quantum beside `World::level0` (B.1), so the step loop's control flow is unchanged with the flag
+  off. Its data layout is not: B.10 replaces both `Vec`s by `mt-core`'s stack type and gives `Frame`
+  and its enums C layouts, which give up Rust's niche packing, so the frame record that `exec`
+  copies at every step grows by more than its new fields, and every frame push initialises them. The
+  flag-off build changes layout; E.5's off arm over main's build is the first reading of its cost,
+  and J1 reads the guard rows at two layouts, since layout alone can move them (ADR-030 R).
 - *The platforms*: arm64 macOS first, the release machine binding the checks (D39); x86-64 Windows
   second (J2); Windows on arm64 keeps compiling (ADR-024 A.5), with the JIT compiled out or with the
   arm64 templates over Windows' memory calls, J2's choice; nothing ships for Linux.
@@ -507,7 +513,7 @@ ADR-003's and ADR-007's amendments).
 | Polls and masking | the interpreter's poll points and `accept`'s order; the steps exact at exits | counts equal; cancellation masked and unmasked | J1 |
 | The access barrier | ADR-002's fast path inline, misses re-executed; no removal but by construction | barrier counts; a seeded removal | J1 |
 | The store site | `emit_ref_store`, empty today | `barrier-verify`, `frozen-verify` with the JIT on | J1 |
-| The epoch and invalidation | write-once code; inline caches stamped with the epoch; H9's publication | a method replaced under a compiled loop | J1 |
+| The epoch and invalidation | write-once code; inline caches stamped with the epoch; H11's publication | a method replaced under a compiled loop | J1 |
 | Stable addresses, moves in a stop | moves only at exits; `locate`'s computation and checks | as for roots | J1 |
 | The reference executor and oracle | `--reference` never compiles | the differential in `check.sh` | J1 |
 | Executable memory | W^X, one region, write-once pages (C) | C.5's checks | J0C, J1, J2 |
@@ -735,8 +741,9 @@ underestimate.
 - Code shared between workers (the rows run on one worker), the code's budget and the freeing of
   dead code, the trigger (A.4).
 - Primitives inlined: the spike calls every primitive through the registry, a gain J1 may add that
-  the spike's ratio does not count; and the closures' activations compiled as sends (J1b), which the
-  rows do not meet.
+  the spike's ratio does not count; and the closures' activations compiled as sends (J1b): the
+  `block` row meets one every iteration and goes through `value:`'s primitive and an exit instead,
+  so its ratio counts an exit that J1 removes.
 - The barrier's removal (B.4), embedded region addresses (B.7) and polymorphic inline caches (the
   spike's are monomorphic; WS-J0A's simulated hit rates say what more entries would add).
 
@@ -802,9 +809,15 @@ WS-J0A's floors, 0.6 ns a bytecode among them, is read beside).
   for a gain the corpus cannot reach; the record states the corpus's bound beside the rows'.
 
 **E.8 Its bound.** Size M. At most three holds of at most 60 minutes each (planned at most 48) under
-the measuring lock, D55's quiet rule first (60 s below 5 %), on the release machine; every binary
-built from a `git archive` of the branch's commit, its SHA-256 recorded. If the subset does not run
-correctly within the slice, WS-J0C reports what it has, and the go/no-go reads marginal at best.
+the measuring lock, D55's quiet rule first (60 s below 5 %), booked in the measuring schedule beside
+the other sessions that measure, on the release machine. The plan, by the 0.7.0 rows' times on one
+worker (about 7 s for the nine rows' loops, start-ups and readings besides): hold 1 at L0, every arm
+(three or four) through the nine rows, a warm-up and five runs each, then the exit stress over the
+eight rows on the JIT's arm, about 15 to 25 minutes with the bench's readings and settle guards;
+hold 2 the same at L1; hold 3 kept for a row read under load (5 % or more) and repeated, or a fourth
+arm that missed the first two; every binary built from a `git archive` of the branch's commit, its
+SHA-256 recorded. If the subset does not run correctly within the slice, WS-J0C reports what it has,
+and the go/no-go reads marginal at best.
 
 ### F. The slices J1 to J5 (item 8)
 
@@ -831,11 +844,15 @@ release behind the flag after J2 is question 3's (a). Section 4's tuning steps r
   and the lookup on a hit, and keeps the frame push, the value stack's traffic and the primitives'
   calls. If WS-J0A puts most of the step there, the gain is a later tier's (T2, T3), which
   deoptimises to T1's frames.
-- The flag-off build changes in `run_for`'s dispatch and in the frame record's size alone; J1 reads
-  the guard rows at two layouts.
-- Process records change in J1 (the frame record's fields and `#[repr(C)]`; ADR-003), a fourth crate
-  holds `unsafe` (`mt-jit`; ADR-007), and `mt-platform` gains executable memory on both platforms
-  (ADR-007, ADR-024): each the administrator's decision (questions 1 and 5).
+- The flag-off build changes: `run_for`'s dispatch, the stacks' type and the frame record's layout
+  (B.10), the record larger by more than its new fields since C layouts give up Rust's niche
+  packing. E.5's off arm over main's build reads the cost first, and J1's guard rows at two layouts
+  read it again.
+- Process records change in J1 (the frame record's fields and C layouts, the two stacks' type;
+  ADR-003). `unsafe` grows in three places, each an amendment of ADR-007: a fourth crate opting in,
+  `mt-jit`, with its shims; a new `unsafe` item inside a crate that already opts in, `mt-core`'s
+  stack type, so no fifth crate; and `mt-platform`'s executable memory on both platforms (also
+  ADR-024). The first two are question 1's, the third question 5's.
 - The reference executor, replay, the stage gates' oracle and the image format stay as they are;
   machine code is never saved.
 - The collector's share of the time grows as the mutator's shrinks (Context; the engine plan's
@@ -868,7 +885,8 @@ release behind the flag after J2 is question 3's (a). Section 4's tuning steps r
 
 1. **The code generator, and the crate that holds the generated code's `unsafe`** (A.2, B.10).
    - (a) G1: hand-written templates per architecture through an encoder in the repository, no
-     dependency; a fourth crate, `mt-jit`, opting into `unsafe` (ADR-007's amendment).
+     dependency; a fourth crate, `mt-jit`, opting into `unsafe`, and the stacks' type as a new
+     `unsafe` item in `mt-core`, which already opts in (B.10; ADR-007's list amended for both).
    - (b) G2: copy-and-patch, with stencils a compiler toolchain makes at build time or a tool makes
      for the repository to keep.
    - (c) G3: Cranelift, a normal dependency of a runtime crate with its own dependencies (about
