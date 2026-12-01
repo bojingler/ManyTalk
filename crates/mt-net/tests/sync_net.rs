@@ -419,10 +419,17 @@ fn a_port_nothing_listens_on_answers_none_and_other_addresses_are_refused() {
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.local_addr().unwrap().port()
     };
-    let started = Instant::now();
-    assert_eq!(net.connect_loopback(closed, PATIENT).unwrap(), None);
-    assert_eq!(net.connect_loopback(closed, None).unwrap(), None);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    // Answered before the limit, each: at once on macOS and Linux, after about two seconds of its
+    // own retries on Windows.
+    for timeout in [PATIENT, None] {
+        let started = Instant::now();
+        assert_eq!(net.connect_loopback(closed, timeout).unwrap(), None);
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            started.elapsed()
+        );
+    }
     assert_eq!(
         net.connect_loopback(0, PATIENT).unwrap_err().kind,
         NetErrorKind::InvalidArgument
@@ -451,10 +458,16 @@ fn a_connect_ends_at_its_time_limit() {
     // ADR-T01 F row H4: an attempt not made in time answers `None` once the limit has passed, and
     // not much later. On macOS an address of 127/8 other than 127.0.0.1 is loopback to the rule
     // but configured on no interface, so an attempt there is never answered: the limit ends it.
-    // Linux answers it at once (a refusal), which the test admits.
+    // Linux answers it at once (a refusal), which the test admits; Windows refuses it only after
+    // two seconds, so the limit ends it there too. The port is one nothing listens on: a fixed
+    // one may be served (port 9 is, on one Windows machine).
     let net = SyncNet::new(1);
     let limit = Duration::from_millis(150);
-    let unanswered: SocketAddr = "127.0.0.2:9".parse().unwrap();
+    let port = {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let unanswered = SocketAddr::from((Ipv4Addr::new(127, 0, 0, 2), port));
     let started = Instant::now();
     let outcome = net.connect(unanswered, Some(limit)).unwrap();
     let elapsed = started.elapsed();

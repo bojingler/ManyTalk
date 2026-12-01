@@ -46,7 +46,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   or one not made within the time limit (`nil`: the operating system's own), answers `nil`; any
   other failure signals `NetError`. Fixed on the way: on macOS a read of a connection whose both
   directions are shut failed with `Invalid argument` instead of answering its last bytes and the
-  end of its input.
+  end of its input; and on Windows, where a refusal comes only after the system's own retries of
+  the attempt, a connect with a time limit is one attempt for the whole time, so that a refused
+  connection is answered `nil` as soon as Windows refuses it, not at the limit.
 - **`manytalk run` for long-running processes** (ADR-T01 F row H12; the branch's decision T28;
   slice tessera-hood-run), so that a node of TM3 is `run --project … --eval …`:
   `--no-step-limit` runs the evaluation without the budget of 200 million steps of its own, until
