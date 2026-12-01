@@ -313,11 +313,14 @@ twice its 1 GiB ceiling. Now the heap's charge, both semispaces' committed pages
 tables', is held within the ceiling: a pause whose charge, with what the heap commits before its
 next collection, passes the ceiling gives back the excess alone, the pages never touched first,
 and a copy commits ahead only within the room the ceiling leaves, committing past it on demand;
-a pause within the ceiling gives nothing back. A copy may pass the ceiling by the words it
-copies and one 16 MiB commit step, the pause returning within it. Where the system refuses a
-commit past that room, the process's out-of-memory report comes inside the copy, not before it
-(ADR-024 B.6 as amended). Nothing changes on macOS and Linux, which charge touched pages, nor
-under `--heap-fixed`, which has no ceiling.
+a pause within the ceiling gives nothing back. Within the room, a copy commits its to-space
+up to the from-space's allocated words before anything moves and touches the survivors alone, so
+the peak commit charge may reach about twice the largest copy's from-space while the working set
+stays near the live data ([ADR-033](adr/ADR-033-zoning.md)'s look of WS-W3). A copy may pass the
+ceiling by the words it copies and one 16 MiB commit step, the pause returning within it. Where the
+system refuses a commit past that room, the process's out-of-memory report comes inside the copy,
+not before it (ADR-024 B.6 as amended). Nothing changes on macOS and Linux, which charge touched
+pages, nor under `--heap-fixed`, which has no ceiling.
 
 **The pages touched ahead** ([ADR-032 F item 3](adr/ADR-032-parallel-copying.md) as amended; the
 administrator's decision D138; slice WS-FC6): between collections a copying heap touches its idle
@@ -734,7 +737,7 @@ not on the terminal.
 | `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
 | `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); it first takes the project's lock, as `manytalk mcp --project` does, and serves the project read-only while another process holds it (slice WS-MV5; [below](#the-mcp-endpoint-at-mcp)); not with `--image` or `--sources-dir` |
 | `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../SECURITY.md)), so opening it is opt-in. Under `--project --mcp` the supervisor opens it once, when its first child serves; a restarted child serves the same URL and opens nothing (slice WS-CC3). Since slice WS-CC3 a URL of any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` is refused before the launcher runs, on every platform, a note on standard error. In a debug build `MANYTALK_OPEN_STUB` stands in for the browser in the tests ([section 4](#4-environment-variables)) |
-| `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own. It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
+| `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own —, and after a kill or a crash by the next start ([below](#token-files-a-kill-leaves)). It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
 | `--mcp` | Also serves the image's MCP endpoint at `/mcp` ([below](#the-mcp-endpoint-at-mcp)) |
 | `--mcp-token-file <file>` | With `--mcp`: the file the MCP token is written to, alone — by default `~/.manytalk/tokens/<port>.mcp.token`, in the user's home and outside every project —, under `--token-file`'s rules; standard error names the file, never the token. Without `--mcp` a usage error |
 | `--mcp-tools all\|read` | With `--mcp`: every tool (the default), or the read-only profile ([ADR-035 D.5](adr/ADR-035-claude-code-mcp.md)) — browsing, the transcript, `image_info`, the diagnostics, `checkpoint` (which writes the journal, not code) and, since slice WS-MV3, `notices` (the hook's count) alone —, a boundary here: no request on `/mcp` evaluates, changes code or cancels, and the MCP token opens nothing else. Without `--mcp` a usage error |
@@ -768,11 +771,33 @@ through it, as before. On Windows (the administrator's decision D139; slice WS-M
 Ctrl-C and Ctrl-Break and its window closed remove the files too, through `SetConsoleCtrlHandler`,
 and the process then ends with status `0xC000013A`, as the console's default handler ended it
 before; a server started with Ctrl-C ignored (its parent ignored it) keeps serving through one,
-and Ctrl-Break, which nothing ignores, still stops it. `SIGKILL` and a crash leave the files.
+and Ctrl-Break, which nothing ignores, still stops it. `SIGKILL` and a crash leave the files,
+until the next start removes them ([below](#token-files-a-kill-leaves)).
 A standard output or standard error whose reader went away ends the server quietly with status
 141 (slice WS-K7) at whichever write meets it — the serving line, the MCP token's note, the
 `stopped` line —, since slice WS-K38 only after it has removed its token files and released the
 project's lock.
+
+#### Token files a kill leaves
+
+A server ended by `SIGKILL`, a crash or a console host that ends without its close event removes
+nothing ([ADR-035 D.3](adr/ADR-035-claude-code-mcp.md); slice WS-K53). So each token file `serve`
+and `manytalk mcp --web-port` write has a **holder record** in the default token directory,
+`~/.manytalk/tokens/`: a file the writing process holds the operating system's lock on
+(`<pid>-<nonce>.held`, made as `<pid>-<nonce>.taking` and renamed once locked) and a record beside
+it (`<pid>-<nonce>.holder`) naming the token file's kind, its identity and its path — no token —,
+both readable by their user alone, removed with the token file. The system releases the lock with
+its process, however that process ended, so every `serve` start, every `manytalk mcp --web-port`
+start and `manytalk mcp header` remove the token files of every holder whose lock is free — each
+only while it is still the file that holder wrote —, the starts naming them on standard error,
+`manytalk serve: removed <file>, a token file of process <pid> that ended without its stop (killed
+or crashed)`, the helper quietly; a live server's files stay, and a reused pid is never taken for
+the holder, since the lock, not the pid, tells. A directory others may write into (on POSIX, a
+mode with group or other write), and a record that is not the directory owner's alone, are not
+trusted: nothing is recorded or removed there. A file in the directory that no
+record names — written by manytalk 0.7.0 or earlier — is left as it is and named, `manytalk serve:
+left <file>: which process wrote it cannot be told …`: remove it once no server of its port runs.
+Without a home directory nothing is recorded, and the files stay as before.
 
 **Connections that send no request** ([ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md); slice
 WS-RJ3) never reach the image. The port answers a connection only once it has sent its request's
@@ -865,8 +890,9 @@ is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp
   server button — closes every workspace with it and removes both token files (each only while it
   is still this server's). `SIGINT` (Ctrl-C), `SIGTERM` and `SIGHUP` end the process at once, as
   before, and remove both files first (D134; [above](#serve)); what ends it otherwise — `SIGKILL`,
-  a crash, a Windows console's Ctrl-C — leaves them, and until the next start on that port
-  `manytalk mcp header --port` prints a token no server accepts.
+  a crash, a console host that ends without its close event — leaves them, until the next start of
+  `serve` or `manytalk mcp --web-port`, or `manytalk mcp header`, removes them (slice WS-K53;
+  [above](#token-files-a-kill-leaves)); `manytalk mcp header` then refuses the dead token.
 - **Supervised under `--project`** ([ADR-035 J.6](adr/ADR-035-claude-code-mcp.md), the
   administrator's decision D122, J5 (b); slice WS-RJ2): the command binds the port once and keeps
   it, with both tokens, their files and the lock, and runs the image in a child process of the same
@@ -938,7 +964,7 @@ its `writer` option.
 | `--project <dir>`, `--kernel <dir>` | With a `project.st` in the directory: takes the project's lock, `<dir>/build/mcp.lock` — since slice WS-MV5 a marker that refuses no start (ADR-035 K.7, K6 (b)): while another `manytalk mcp` or a `manytalk serve --project` holds it, this one serves the project read-only, naming that process on standard error, in `image_info`'s `readOnly` and in the refusal of every write, keeps no change journal and builds and loads an image of its own (`<dir>/build/<name>.readonly-<pid>.mtimage`, the pid the supervised child's, which removes it at its stop; a dead child's is removed at the restart); the supervisor takes the marker and tells its child, whose start line must say explicitly that it writes, else it serves read-only; since slice WS-MV10 a read-only supervisor tries the marker every two seconds and, once the writer ended, takes writing over — `mcp.writer` written, the leftovers removed, its child told (`{"floor": …}`), which opens the change journal before it writes, a session the writer before left without its stop kept as the previous one rather than recovered under the running image —, and `image_info` answers `readOnly` null and `tookOverFrom`; a lock whose holder is gone is taken over, since the operating system releases it with its process (on Windows the system's lock is held on `<dir>/build/mcp.held` beside it, so that the pid in `mcp.lock` stays readable while the lock holds; slice WS-K35) —, removes the temporary files an interrupted write left in the sources root (`.<name>.writing-<pid>-<n>` of a process that is gone, each named on standard error), builds the project's image afresh from both roots ([application projects](#application-projects)) and grants the endpoint's code tools the project's sources root, confined as `serve --project` confines the browser's ([serving a project](#serving-a-project)). Without a `project.st` there, the kernel image with no write grant and no lock, which `image_info`'s `note` says; never a failure for want of a project. Not with `--image` |
 | `--image <image>` | Without `--project`: the image to serve, found otherwise as `run` finds it ([where the image comes from](#where-the-image-comes-from)) |
 | `--web-port <n>` | Also serves the browser tools on 127.0.0.1 at the port (0 picks a free one) on the same image, sharing its sources writer, so that the developer watches the agent's work; a tab's **Cancel…** of a workspace's evaluation reaches the endpoint. Needs `--token-file` or `--open` (else a usage error, exit 2): standard output carries MCP messages alone, so the URL goes to the file, the browser or both. A connection that sends no request is held as `serve`'s are (slice WS-RJ3; [above](#serve)) |
-| `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop; standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error. Without `--web-port` (or `--browser on`) a usage error. Optional with `--open` (slice WS-CC3): its readers are a script that connects to the page and the person; since slice WS-MC5 a restart of the image — a crash's, a hang's or `rewind_image`'s — writes the same URL again (the same port and token), or a new port's when the old one was taken; nothing else reads it, neither the plugin nor the image |
+| `--token-file <file>` | With `--web-port`: the file the browser tools' URL, with the page's token, is written to — created afresh, readable by its user alone (mode 0600 on POSIX), removed at a clean stop, and after a kill or a crash by the next start of `serve` or `manytalk mcp --web-port` ([token files a kill leaves](#token-files-a-kill-leaves)); standard error names the file, never the token ([SECURITY.md](../SECURITY.md)). It replaces only an empty file or one it wrote; a link, a directory or another file at the path is a usage error. Without `--web-port` (or `--browser on`) a usage error. Optional with `--open` (slice WS-CC3): its readers are a script that connects to the page and the person; since slice WS-MC5 a restart of the image — a crash's, a hang's or `rewind_image`'s — writes the same URL again (the same port and token), or a new port's when the old one was taken; nothing else reads it, neither the plugin nor the image |
 | `--open` | With `--web-port` (slice WS-CC3; ADR-021 G.4, as `serve --open`): once the browser tools serve, launches the default browser on their URL with `serve`'s launcher — `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows, a URL the image's setup answered in any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` refused first — and says so on standard error, naming the port, never the token; a launch that fails is a note there, not an error. **Once per command**: for the first image of the first supervised child alone — a child restarted after a crash or a hang, and the image a `rewind_image` restarts, serve the page on the same port under the same token (slice WS-MC5), so that the tab opened first reconnects to them, and open nothing, standard error saying `… serve the page on port <n> again, under the same token`; only when the port could not be bound again (another program took it meanwhile, and may have received the tab's reconnection) does the new image take a free one under a fresh token and the browser open on its URL ([SECURITY.md](../SECURITY.md)). Off by default: the URL carries the page's token, and the launcher's argument is visible to local processes for a moment ([SECURITY.md](../SECURITY.md)), so opening it is opt-in. Without `--web-port` (or `--browser on`) a usage error |
 | `--browser on\|off` | `on`: the browser tools on a free port and the browser opened on them — `--web-port 0 --open` in one word, a `--web-port` given beside it keeping its port, a `--token-file` optional (slice WS-CC3) —; `off`, the default: neither, and nothing undone that `--web-port` or `--open` asked. `true` and `false` are taken too, and a value that begins with `${` — a placeholder Claude Code left unexpanded, a plugin installed before the option — is `off`, as `--watch` reads it. The plugin's `browser` option ([Claude Code](claude-code.md#2-the-plugin)), a string flag its `.mcp.json` always passes |
 | `--trace-file <file>` | Copies every line read and every message written, each after the milliseconds since the start and `<` or `>`, to the file, created afresh and readable by its user alone: what the client sent and was answered, sources and print strings among them. It replaces only an empty file or a trace; anything else at the path is a usage error |
@@ -1073,7 +1099,12 @@ slice WS-MC3) prints `{"Authorization": "Bearer <token>"}` from the MCP token's 
 `manytalk serve --mcp`, exit 0: the header a client presents on `/mcp`, for Claude Code's
 `headersHelper` — the token is in no configuration file, and `--port` keeps a project's committed
 `.mcp.json` free of the user's home path. A file that cannot be read or holds no token is a message
-on standard error naming the file, exit 1. It takes no runtime option.
+on standard error naming the file, exit 1. Since slice WS-K53 it first removes the token files whose
+server ended without its stop ([token files a kill leaves](#token-files-a-kill-leaves)), quietly;
+when the file asked for is one of them it prints no header, but `manytalk mcp header: the manytalk
+serve --mcp on port <n> (process <pid>) that wrote <file> ended without its stop (killed or
+crashed), so its token opens nothing; the file is removed: start the server again`, exit 1. A file
+no record names — a server of 0.7.0 or earlier — is read as before. It takes no runtime option.
 
 ### `convert`
 

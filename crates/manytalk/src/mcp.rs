@@ -75,8 +75,9 @@
 //!
 //! `--web-port <n> --token-file <file>` also starts the browser tools' listener on 127.0.0.1, on
 //! the agent's image: the URL with the page's token goes to the file alone (created afresh,
-//! readable by its user alone, removed at a clean stop; D.3), and standard error names the file —
-//! or, with `--open` and no file, to the browser alone (below). A
+//! readable by its user alone, removed at a clean stop; D.3; after a kill or a crash removed by the
+//! next start, its holder recorded, slice WS-K53, [`crate::token_holders`]), and standard error
+//! names the file — or, with `--open` and no file, to the browser alone (below). A
 //! tab's **Cancel…** of a workspace's evaluation reaches the endpoint through the listener
 //! (`HttpServer >> cancelEvaluation:`; WS-MC1a's departure 12, m5 of its review).
 //!
@@ -107,7 +108,9 @@
 //! serve --mcp` — named, or the default file of a port ([`default_mcp_token_file`]) —, what
 //! Claude Code's `headersHelper` runs on every connection: the token is in no configuration file,
 //! and a restarted server, whose token is new, is reached without an edit. The token reaches its
-//! standard output alone, never standard error.
+//! standard output alone, never standard error. Since slice WS-K53 it first removes the token files
+//! of servers that ended without their stop ([`crate::token_holders`]) and refuses a token whose
+//! server is gone, as a `--web-port` start removes them before it writes its own.
 //!
 //! # `--list-tools`
 //!
@@ -428,7 +431,10 @@ pub(crate) fn is_token(text: &str) -> bool {
 
 /// `manytalk mcp header` (D.3): prints `{"Authorization": "Bearer <token>"}` from the MCP token's
 /// file, exit 0; a file that cannot be read or holds no token is a message on standard error that
-/// names the file, never a token, exit 1.
+/// names the file, never a token, exit 1. Since slice WS-K53 it sweeps the default token directory
+/// first, quietly ([`crate::token_holders`]): a file whose server ended without its stop — killed,
+/// crashed — is removed, and when it is the file asked for, refused so, exit 1, rather than a
+/// header no server accepts printed.
 pub fn header(source: &HeaderSource) -> ExitCode {
     let path = match source {
         HeaderSource::File(path) => path.clone(),
@@ -440,6 +446,25 @@ pub fn header(source: &HeaderSource) -> ExitCode {
             }
         },
     };
+    if let Some(dir) = crate::token_holders::records_dir() {
+        let swept = crate::token_holders::sweep(&dir);
+        if let Some((_, pid)) = swept
+            .removed
+            .iter()
+            .find(|(removed, _)| same_path(removed, &path))
+        {
+            let server = match source {
+                HeaderSource::Port(port) => format!("the manytalk serve --mcp on port {port}"),
+                HeaderSource::File(_) => "the manytalk serve --mcp".to_string(),
+            };
+            errln!(
+                "manytalk mcp header: {server}{} that wrote {} ended without its stop (killed or crashed), so its token opens nothing; the file is removed: start the server again",
+                pid.map_or_else(String::new, |pid| format!(" (process {pid})")),
+                path.display()
+            );
+            return ExitCode::from(1);
+        }
+    }
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) => {
@@ -717,6 +742,11 @@ fn run_diverted(args: &McpArgs) -> ExitCode {
     if crate::supervisor::child_role() == Some(crate::supervisor::Role::Mcp) {
         return child(args);
     }
+    // Slice WS-K53: the token files of servers that ended without their stop go first, so that a
+    // dead one at this start's own path is gone before it is checked.
+    if args.web_port.is_some() && !args.list_tools {
+        crate::token_holders::sweep_at_start("mcp");
+    }
     // The review's n4: a file the command would replace is one it wrote, or an empty one.
     for (path, flag, kind) in [
         (&args.token_file, "--token-file", Written::TokenFile),
@@ -759,7 +789,7 @@ pub(crate) enum Written {
 }
 
 /// Whether `text`, a file's first bytes, is what the command writes as `kind`.
-fn is_written_as(text: &[u8], kind: Written) -> bool {
+pub(crate) fn is_written_as(text: &[u8], kind: Written) -> bool {
     let Ok(text) = std::str::from_utf8(text) else {
         return false;
     };
@@ -1377,31 +1407,65 @@ pub(crate) fn create_private_file(path: &Path, flag: &str) -> Result<File, Strin
     options.open(path).map_err(failed)
 }
 
-/// Writes the browser tools' URL to `path` (D.3): created afresh, readable by its user alone.
-fn write_token_file(path: &Path, url: &str) -> Result<OwnFile, String> {
-    OwnFile::write(path, "--token-file", url)
+/// Writes the browser tools' URL to `path` (D.3): created afresh, readable by its user alone, its
+/// holder recorded in `records` (slice WS-K53; [`crate::token_holders`]).
+fn write_token_file(path: &Path, url: &str, records: Option<&Path>) -> Result<OwnFile, String> {
+    OwnFile::write_held(path, "--token-file", url, Written::TokenFile, records)
 }
 
 /// A private file the command wrote — a token file (D.3) —, removed at its stop only while it
 /// still is the file the command wrote, holding what it wrote (the review of slice WS-MC3, m2): a
-/// second server given the same path since keeps its own live file.
+/// second server given the same path since keeps its own live file. Since slice WS-K53 a token
+/// file's holder is recorded ([`crate::token_holders`]), so that a start after this process was
+/// killed or crashed removes the file.
 #[derive(Debug)]
 pub(crate) struct OwnFile {
     path: PathBuf,
     line: String,
     identity: Option<(u64, u64)>,
+    /// The record of this process as the file's holder (slice WS-K53), when one was made; its lock
+    /// lives as long as this value.
+    holder: Option<crate::token_holders::Holder>,
 }
 
 impl OwnFile {
     /// Writes `line` to a file created afresh at `path` for `flag` ([`write_private_line`]) and
-    /// keeps what identifies it.
+    /// keeps what identifies it; no holder is recorded.
     pub(crate) fn write(path: &Path, flag: &str, line: &str) -> Result<OwnFile, String> {
         write_private_line(path, flag, line)?;
         Ok(OwnFile {
             path: path.to_path_buf(),
             line: line.to_string(),
             identity: file_identity(path),
+            holder: None,
         })
+    }
+
+    /// [`write`](Self::write)s a token file of `kind` and records this process as its holder in
+    /// the records directory `records` (slice WS-K53; [`crate::token_holders`]), with `None` none.
+    /// The records of holders that are gone are swept first, quietly, so that none of them can name
+    /// the file this writes — a file system may give it the inode of the file it replaces.
+    pub(crate) fn write_held(
+        path: &Path,
+        flag: &str,
+        line: &str,
+        kind: Written,
+        records: Option<&Path>,
+    ) -> Result<OwnFile, String> {
+        if let Some(dir) = records {
+            crate::token_holders::sweep(dir);
+        }
+        let mut file = Self::write(path, flag, line)?;
+        file.holder = records.and_then(|dir| crate::token_holders::Holder::record(dir, path, kind));
+        Ok(file)
+    }
+
+    /// The holder's record, when one was made.
+    #[cfg(test)]
+    pub(crate) fn holder_record(&self) -> Option<&Path> {
+        self.holder
+            .as_ref()
+            .map(crate::token_holders::Holder::record_path)
     }
 
     /// The file's path.
@@ -1416,9 +1480,14 @@ impl OwnFile {
             && file_identity(&self.path) == self.identity
     }
 
-    /// Removes the file when it is still this one; answers whether it did.
+    /// Removes the file when it is still this one, and then its holder's record (slice WS-K53);
+    /// answers whether it removed the file.
     pub(crate) fn remove(self) -> bool {
-        self.is_ours() && std::fs::remove_file(&self.path).is_ok()
+        let removed = self.is_ours() && std::fs::remove_file(&self.path).is_ok();
+        if let Some(holder) = self.holder {
+            holder.remove();
+        }
+        removed
     }
 }
 
@@ -1744,7 +1813,7 @@ fn serve_body(
     });
     let token_file = match (&url, &config.token_file) {
         (Some(url), Some(path)) => {
-            let file = write_token_file(path, url)?;
+            let file = write_token_file(path, url, tokens_dir().as_deref())?;
             errln!(
                 "manytalk mcp: the browser tools serve this image; their URL, with its token, is in {}",
                 path.display()
@@ -2351,8 +2420,8 @@ mod tests {
     fn the_token_file_is_made_afresh_for_its_user_alone() {
         let dir = scratch("token");
         let file = dir.join("tokens").join("page.token");
-        write_token_file(&file, "http://127.0.0.1:1/?token=00").unwrap();
-        write_token_file(&file, "http://127.0.0.1:2/?token=11").unwrap();
+        write_token_file(&file, "http://127.0.0.1:1/?token=00", None).unwrap();
+        write_token_file(&file, "http://127.0.0.1:2/?token=11", None).unwrap();
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             "http://127.0.0.1:2/?token=11\n"

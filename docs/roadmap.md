@@ -126,7 +126,8 @@ Recorded in the documents, each for the stream that next works there:
   the CHANGELOG's 0.7.0 known limits) are fixed for the next release by slice WS-MC5 (the
   CHANGELOG's `[Unreleased]`); the walkthrough's parts 5.5 to 6 — the take-over's notice to a
   session attached before the writer ends, a third start and kill, an approval left unanswered —
-  await the administrator's next session, with those fixes in place;
+  await the administrator's next session, with those fixes in place; the token files a kill or a
+  crash leaves (a known limit since 0.5.0) are removed by the next start, by slice WS-K53;
 - the method cache, two ways a set by the selectors' identity hashes in 0.7.0 (D153; ADR-026 B.5
   as amended, slice WS-SC1), is still emptied at every collection: sparing the entries whose
   selector and method lie in the frozen code region, which no ordinary collection moves, is J0's
@@ -140,7 +141,15 @@ Recorded in the documents, each for the stream that next works there:
   dropped clears two of the allocator's zeroed blocks whole: the class table's 40 MiB as it is made
   (a second default heap 42.7 MiB resident, made in 1.7 ms) and, where heaps compact, the side
   tables' about 46 MiB at its first compaction; the semispaces' 4.1 GiB went with D130, and
-  mappings for these tables would widen it (ADR-032's notes of WS-K30 and WS-K37).
+  mappings for these tables would widen it (ADR-032's notes of WS-K30 and WS-K37);
+- on Windows the peak commit charge follows the from-space rather than the live words: a copy
+  commits its to-space ahead up to the from-space's carved words and touches the survivors alone,
+  so within the ceiling the charge peaks at about twice the largest copy's from-space (rung 10 at
+  1 GiB under `--gc-frozen-code on`: 2 260 MiB committed and never touched; ADR-033's section of
+  WS-W3). Committing ahead only an estimate, the copy's carves past it on demand (option c), or
+  that with a test of the system's available commit (option d) would let it follow the working
+  set, but a commit refused mid-copy would then end the process where it now compacts (ADR-034
+  B.2): the administrator's to decide.
 
 ## Open questions for the administrator
 

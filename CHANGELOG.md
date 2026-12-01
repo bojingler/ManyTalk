@@ -52,6 +52,22 @@ administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by 
   right after the user answered its approval in the page could be asked again (`approvalPending`):
   the endpoint took the call before the answer queued ahead of it. Found as two flaky tests.
 
+0.7.0's known limit "A crash, `SIGKILL` and a console host that ends without its close event leave
+`serve`'s token files", by slice WS-K53:
+
+- **The token files of a killed or crashed server are removed at the next start**, rather than
+  left holding a token no server accepts, which `manytalk mcp header --port` handed a client for
+  whatever then listened on the port. Each token file — `serve`'s MCP token's and `--token-file`,
+  `manytalk mcp --web-port`'s `--token-file` — has a holder record in `~/.manytalk/tokens/`, a file
+  its server holds the operating system's lock on, which the system releases however the server
+  ended; every `serve` start and every `manytalk mcp --web-port` start remove the files of servers
+  that are gone and name them on standard error, `manytalk mcp header` removes them quietly —
+  never a live server's, and never for a pid that another process has taken since —, and it
+  refuses a dead server's token with a text that says so, exit 1. A file written by 0.7.0 or
+  earlier, whose server cannot be told, is left and named
+  ([docs/cli.md](docs/cli.md#token-files-a-kill-leaves),
+  [SECURITY.md](SECURITY.md), [ADR-035](docs/adr/ADR-035-claude-code-mcp.md)'s notes of the slice).
+
 ## [0.7.0] - 2026-11-29
 
 ManyTalk 0.7, MCP's own release (ADR-035; the administrator's decisions D136, question 4, and D148):

@@ -4516,6 +4516,232 @@ fn the_token_files_and_the_header_helper() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The holder records of a home's default token directory (slice WS-K53).
+fn holder_records(tokens: &Path) -> Vec<PathBuf> {
+    let mut records: Vec<PathBuf> = std::fs::read_dir(tokens)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|e| e == "holder"))
+                .collect()
+        })
+        .unwrap_or_default();
+    records.sort();
+    records
+}
+
+/// Slice WS-K53 (0.7.0's known limit: "A crash, `SIGKILL` and a console host that ends without its
+/// close event leave `serve`'s token files"). A server killed — `SIGKILL`; `TerminateProcess` on
+/// Windows — leaves its page's `--token-file` and its MCP token's default file; the next start
+/// removes both and names them, though the records' pid now names a live process — a reused pid,
+/// simulated: this test's own —; a live server's files survive other starts' sweeps, its token
+/// still opening `/mcp` and `manytalk mcp header --port` printing it; a `manytalk mcp --web-port`
+/// start sweeps too; `manytalk mcp header --port` of a killed server refuses its dead token, the
+/// file removed; and a token file no record names — a server of 0.7.0 — is left and named.
+#[test]
+fn the_token_files_of_a_killed_server_go_at_the_next_start() {
+    let Some(image) = kernel("killed-files") else {
+        return;
+    };
+    let dir = image.parent().unwrap().to_path_buf();
+    let home = dir.join("home");
+    let tokens = home.join(".manytalk").join("tokens");
+    std::fs::create_dir_all(&tokens).unwrap();
+    // Its user's alone, as the command makes it, whatever the umask: a directory others may write
+    // into is neither swept nor recorded in.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let image_arg = image.to_str().unwrap();
+    let untold = tokens.join("8799.mcp.token");
+    std::fs::write(&untold, format!("{}\n", "7".repeat(32))).unwrap();
+    let mcp_file = |port: u16| tokens.join(format!("{port}.mcp.token"));
+    let header = |port: u16| {
+        manytalk_at_home(&home)
+            .args(["mcp", "header", "--port", &port.to_string()])
+            .output()
+            .unwrap()
+    };
+
+    // A: killed, its files left; its records' pid then a live process's.
+    let page_a = dir.join("a.url");
+    let a = Server::start_from(
+        manytalk_at_home(&home),
+        &[
+            "--image",
+            image_arg,
+            "--mcp",
+            "--token-file",
+            page_a.to_str().unwrap(),
+        ],
+        false,
+    );
+    let (port_a, pid_a) = (a.port, a.child.id());
+    let _ = a.finish();
+    assert!(
+        page_a.exists() && mcp_file(port_a).exists(),
+        "a kill leaves the token files"
+    );
+    let records = holder_records(&tokens);
+    assert_eq!(records.len(), 2, "{records:?}");
+    for record in &records {
+        let text = std::fs::read_to_string(record).unwrap();
+        assert!(text.contains(&format!("\npid {pid_a}\n")), "{text}");
+        let reused = text.replace(
+            &format!("\npid {pid_a}\n"),
+            &format!("\npid {}\n", std::process::id()),
+        );
+        std::fs::write(record, reused).unwrap();
+    }
+
+    // B: its start removes A's files; it stays, serving.
+    let page_b = dir.join("b.url");
+    let mut b = Server::start_from(
+        manytalk_at_home(&home),
+        &[
+            "--image",
+            image_arg,
+            "--mcp",
+            "--token-file",
+            page_b.to_str().unwrap(),
+        ],
+        true,
+    );
+    assert!(
+        !page_a.exists() && !mcp_file(port_a).exists(),
+        "the next start removes a killed server's token files"
+    );
+    assert!(untold.exists(), "a file no record names is left");
+
+    // C: killed; a `manytalk mcp --web-port` start removes its files.
+    let page_c = dir.join("c.url");
+    let c = Server::start_from(
+        manytalk_at_home(&home),
+        &[
+            "--image",
+            image_arg,
+            "--mcp",
+            "--token-file",
+            page_c.to_str().unwrap(),
+        ],
+        false,
+    );
+    let port_c = c.port;
+    let _ = c.finish();
+    assert!(page_c.exists() && mcp_file(port_c).exists());
+    let page_m = dir.join("m.url");
+    let mut mcp = manytalk_at_home(&home)
+        .args([
+            "mcp",
+            "--image",
+            image_arg,
+            "--web-port",
+            "0",
+            "--token-file",
+            page_m.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    while !page_m.exists() {
+        assert!(Instant::now() < deadline, "manytalk mcp never served");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(mcp.stdin.take());
+    let output = mcp.wait_with_output().unwrap();
+    let mcp_errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{mcp_errors}");
+    assert!(
+        !page_c.exists() && !mcp_file(port_c).exists(),
+        "manytalk mcp --web-port's start removes them: {mcp_errors}"
+    );
+    for removed in [&page_c, &mcp_file(port_c)] {
+        assert!(
+            mcp_errors.contains(&format!("manytalk mcp: removed {}", removed.display())),
+            "{mcp_errors}"
+        );
+    }
+    assert!(
+        mcp_errors.contains(&format!("manytalk mcp: left {}", untold.display())),
+        "{mcp_errors}"
+    );
+
+    // D: killed; `mcp header --port` refuses its dead token and removes the file.
+    let d = Server::start_from(
+        manytalk_at_home(&home),
+        &["--image", image_arg, "--mcp"],
+        false,
+    );
+    let port_d = d.port;
+    let _ = d.finish();
+    assert!(mcp_file(port_d).exists());
+    let refused = header(port_d);
+    let refusal = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert_eq!(refused.status.code(), Some(1), "{refusal}");
+    assert!(refused.stdout.is_empty(), "a dead token was printed");
+    assert!(
+        refusal.contains(&format!("on port {port_d}"))
+            && refusal.contains("ended without its stop"),
+        "{refusal}"
+    );
+    assert!(
+        !mcp_file(port_d).exists(),
+        "the dead token's file is removed"
+    );
+
+    // B, live through every sweep: its files there, its token opening /mcp, the helper printing it.
+    let token_b = std::fs::read_to_string(mcp_file(b.port))
+        .unwrap()
+        .trim()
+        .to_string();
+    assert!(page_b.exists());
+    let helper = header(b.port);
+    assert!(helper.status.success());
+    assert!(
+        String::from_utf8_lossy(&helper.stdout)
+            == format!("{{\"Authorization\": \"Bearer {token_b}\"}}\n"),
+        "mcp header does not print the live server's header (not shown: it holds the token)"
+    );
+    let reply = modern(b.port, &token_b, 1, "tools/list", None, "");
+    assert_eq!(reply.status, 200, "{reply:?}");
+    let port_b = b.port;
+    let mut stdin = b.stdin.take().unwrap();
+    writeln!(stdin, "stop").unwrap();
+    stdin.flush().unwrap();
+    let (status, _, err) = b.wait_for_exit();
+    drop(stdin);
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    for removed in [&page_a, &mcp_file(port_a)] {
+        assert!(
+            err.contains(&format!(
+                "manytalk serve: removed {}, a token file of process {}",
+                removed.display(),
+                std::process::id()
+            )),
+            "{err}"
+        );
+    }
+    assert!(
+        err.contains(&format!("manytalk serve: left {}", untold.display())),
+        "{err}"
+    );
+    assert!(!page_b.exists() && !mcp_file(port_b).exists());
+    assert_eq!(holder_records(&tokens), Vec::<PathBuf>::new());
+    assert_eq!(
+        std::fs::read_to_string(&untold).unwrap(),
+        format!("{}\n", "7".repeat(32)),
+        "the file no record names is left as it is"
+    );
+    assert_no_token(&[&err, &mcp_errors, &refusal], &[&token_b]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The review of slice WS-MC3, m2: two servers given the same `--mcp-token-file` — the second
 /// replaces the first's file — each remove only their own file at their stop, so the first's stop
 /// leaves the second's live token in place; and one path for both tokens is refused.

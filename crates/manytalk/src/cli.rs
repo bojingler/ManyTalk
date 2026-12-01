@@ -459,8 +459,9 @@ Options:
                              session token (SECURITY.md), so opening it is opt-in
   --token-file <file>        also write the URL with the page's token to <file>, for a script:
                              created afresh, readable by its user alone, removed at a clean stop
-                             and at SIGHUP, SIGINT and SIGTERM; a file there is replaced only
-                             when empty or written by manytalk
+                             and at SIGHUP, SIGINT and SIGTERM, after a kill or a crash by the
+                             next start; a file there is replaced only when empty or written by
+                             manytalk
   --mcp                      also serve the MCP endpoint at /mcp (ADR-035 C.5), with a token of
                              its own; under --project its code tools write the project's sources
                              root, as the browser does (every --project takes the project's lock,
@@ -469,8 +470,8 @@ Options:
   --mcp-token-file <file>    with --mcp: the file the MCP token is written to, alone (default
                              ~/.manytalk/tokens/<port>.mcp.token, outside every project): created
                              afresh, readable by its user alone, removed at a clean stop and at
-                             SIGHUP, SIGINT and SIGTERM; standard error names the file, never
-                             the token
+                             SIGHUP, SIGINT and SIGTERM, after a kill or a crash by the next
+                             start; standard error names the file, never the token
   --mcp-tools all|read       with --mcp: the endpoint's tools — all (the default), or read, the
                              read-only profile (ADR-035 D.5): browsing, the transcript, image_info
                              and the diagnostics alone; with the MCP token of its own a boundary:
@@ -562,7 +563,8 @@ Options:
                              needs --token-file or --open
   --token-file <file>        with --web-port: the file the browser tools' URL, with its token,
                              is written to — created afresh, readable by its user alone, removed
-                             at a clean stop; standard error names the file, never the token;
+                             at a clean stop, after a kill or a crash by the next start; standard
+                             error names the file, never the token;
                              optional with --open, but then the URL after a restart of the image
                              (a crash's, a hang's, rewind_image's) is in no file
   --open                     with --web-port: launch the default browser on the browser tools
@@ -607,7 +609,9 @@ Prints `{\"Authorization\": \"Bearer <token>\"}`, the header a client presents o
 manytalk serve --mcp, read from the MCP token's file — <file>, or the default file of the server on
 port <n>, ~/.manytalk/tokens/<n>.mcp.token —, for Claude Code's headersHelper, which runs it on
 every connection: the token is in no configuration file, and a restarted server, whose token is
-new, is reached without an edit (ADR-035 D.3). Exit status 1 when the file cannot be read.
+new, is reached without an edit (ADR-035 D.3). Exit status 1 when the file cannot be read, and when
+its server ended without its stop (killed or crashed): the dead token is not printed, and the file
+is removed with the other token files of servers that are gone (slice WS-K53).
 ";
 
 /// The subcommands the CLI knows about, in the order they become available.

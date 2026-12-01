@@ -90,7 +90,9 @@ Ctrl-C (or any signal) still ends the process at once: the operating system clos
 and the connections, and the image file is untouched either way. Since the administrator's
 decision D134 (slice WS-MC3b) `SIGINT` and `SIGTERM` — since slice WS-K38 `SIGHUP` too, the
 terminal closed — first remove the token files a server with `--token-file` or `--mcp` wrote ([the
-command line](cli.md#serve)). Under `nohup`, as above, `SIGHUP` stays ignored.
+command line](cli.md#serve)). Under `nohup`, as above, `SIGHUP` stays ignored. What a kill or a
+crash leaves, the next start removes (slice WS-K53; [token files a kill
+leaves](cli.md#token-files-a-kill-leaves)).
 
 ## The main menu
 

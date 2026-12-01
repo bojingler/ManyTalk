@@ -880,6 +880,170 @@ fn a_rewind_that_gives_way_to_a_free_port_tells_the_next_child() {
     );
 }
 
+/// The note a `manytalk mcp --web-port --token-file` image's every bind gives on standard error:
+/// the browser tools' URL is in the file again.
+const PAGE_IN_FILE: &str = "the browser tools serve this image; their URL, with its token, is in";
+
+/// The port and the token of the page's URL, `http://127.0.0.1:<port>/?token=<hex>`.
+fn page_parts(url: &str) -> (u16, String) {
+    let rest = url
+        .strip_prefix("http://127.0.0.1:")
+        .unwrap_or_else(|| panic!("not the page's URL ({} bytes)", url.len()));
+    let (port, token) = rest.split_once("/?token=").expect("the page's URL");
+    assert!(
+        token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()),
+        "the page's token is 32 hex digits"
+    );
+    (port.parse().unwrap(), token.to_string())
+}
+
+/// The URL `--token-file` holds once standard error has given [`PAGE_IN_FILE`] `count` times — the
+/// `count`-th image's bind —: the file's one line, read as the page's port and token.
+fn page_of_file(mcp: &Mcp, file: &Path, count: usize) -> (u16, String) {
+    let deadline = Instant::now() + PATIENCE;
+    while mcp.stderr_until(PAGE_IN_FILE).matches(PAGE_IN_FILE).count() < count {
+        assert!(
+            Instant::now() < deadline,
+            "bind {count} never wrote the file"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = std::fs::read_to_string(file).expect("the token file is there");
+    let line = text.strip_suffix('\n').expect("one line");
+    assert!(!line.contains('\n'), "one line");
+    page_parts(line)
+}
+
+/// Slice WS-K53 (WS-MC5's re-check, its nit): the test above without the stub opener, so that it
+/// runs in a release build too — `--web-port 0 --token-file <file>`, the browser opened by no one.
+/// The page answers on the URL the file holds; after a `rewind_image` and after a crash's restart
+/// the file holds the same URL again — the port kept, the page's token the front's — and the page
+/// answers there; the clean stop removes the file, and the token reaches no line of standard error.
+#[test]
+fn the_page_of_the_token_file_outlives_a_rewind_and_a_restart() {
+    let Some(project) = shapes("page-file") else {
+        return;
+    };
+    let file = project.parent().unwrap().join("page.url");
+    let mut args = project_args(&project);
+    args.extend([
+        "--web-port".to_string(),
+        "0".to_string(),
+        "--token-file".to_string(),
+        file.to_str().unwrap().to_string(),
+    ]);
+    let mut mcp = Mcp::start(&args);
+    mcp.initialize();
+    let (port, token) = page_of_file(&mcp, &file, 1);
+    let (status, page) = http(port, "GET", &format!("/?token={token}"), &[], "");
+    assert_eq!(status, 200, "{page}");
+    // A rewind restarts the image in the same child: the same port under the same token.
+    let rewound = mcp.ask(1, &call(1, "rewind_image", "{}"));
+    assert!(rewound.contains("recovered to unit"), "{rewound}");
+    let info = mcp.ask(2, &call(2, "image_info", "{}"));
+    assert!(info.contains("\"isError\":false"), "{info}");
+    assert_eq!(page_of_file(&mcp, &file, 2), (port, token.clone()));
+    let (status, page) = http(port, "GET", &format!("/?token={token}"), &[], "");
+    assert_eq!(status, 200, "after the rewind: {page}");
+    // A crash restarts the child: the parent hands it the port and the token.
+    kill(mcp.child_pid(1));
+    mcp.stderr_until("restarting it (restart 1 of at most 3");
+    let info = mcp.ask(3, &call(3, "image_info", "{}"));
+    assert!(info.contains("after the image crashed"), "{info}");
+    assert_eq!(page_of_file(&mcp, &file, 3), (port, token.clone()));
+    let (status, page) = http(port, "GET", &format!("/?token={token}"), &[], "");
+    assert_eq!(status, 200, "after the restart: {page}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(!errors.contains(&token), "the token reached standard error");
+    assert!(!file.exists(), "the clean stop removes the token file");
+}
+
+/// Slice WS-K53 (WS-MC5's re-check, its nit): the second test above without the stub opener, so
+/// that it runs in a release build too. Another process takes the kept port the moment the rewound
+/// image lets it go: the image gives way to a free port under a fresh token, which the file then
+/// holds and the page answers on; after a crash the next child serves that moved page — the file
+/// holding its URL again —, never the first port under the first token.
+#[test]
+fn a_rewind_that_gives_way_writes_the_moved_page_to_the_token_file() {
+    let Some(project) = shapes("page-file-moved") else {
+        return;
+    };
+    let file = project.parent().unwrap().join("page.url");
+    let mut args = project_args(&project);
+    args.extend([
+        "--web-port".to_string(),
+        "0".to_string(),
+        "--token-file".to_string(),
+        file.to_str().unwrap().to_string(),
+    ]);
+    let mut mcp = Mcp::start(&args);
+    mcp.initialize();
+    let (first_port, first_token) = page_of_file(&mcp, &file, 1);
+    let (status, page) = http(
+        first_port,
+        "GET",
+        &format!("/?token={first_token}"),
+        &[],
+        "",
+    );
+    assert_eq!(status, 200, "{page}");
+    // Another process takes the port the moment the rewound image's listener lets it go.
+    let grab = std::thread::spawn(move || {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", first_port)) {
+                return Some(listener);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let rewound = mcp.ask(1, &call(1, "rewind_image", "{}"));
+    assert!(rewound.contains("recovered to unit"), "{rewound}");
+    let holder = grab.join().unwrap().expect("the port was taken over");
+    let (moved_port, moved_token) = page_of_file(&mcp, &file, 2);
+    assert_ne!(moved_port, first_port);
+    assert_ne!(moved_token, first_token, "the token was not fresh");
+    let (status, page) = http(
+        moved_port,
+        "GET",
+        &format!("/?token={moved_token}"),
+        &[],
+        "",
+    );
+    assert_eq!(status, 200, "the moved page: {page}");
+    // A crash: the next child serves the page where it moved, under its token.
+    kill(mcp.child_pid(1));
+    mcp.stderr_until("restarting it (restart 1 of at most 3");
+    let info = mcp.ask(2, &call(2, "image_info", "{}"));
+    assert!(info.contains("after the image crashed"), "{info}");
+    assert_eq!(
+        page_of_file(&mcp, &file, 3),
+        (moved_port, moved_token.clone())
+    );
+    let (status, page) = http(
+        moved_port,
+        "GET",
+        &format!("/?token={moved_token}"),
+        &[],
+        "",
+    );
+    assert_eq!(status, 200, "the moved page after the restart: {page}");
+    drop(holder);
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(
+        !errors.contains(&first_token) && !errors.contains(&moved_token),
+        "a token reached standard error"
+    );
+    assert!(!file.exists(), "the clean stop removes the token file");
+}
+
 /// The journal's lines of `project`'s session.
 fn journal_text(project: &Path) -> String {
     std::fs::read_to_string(project.join("build/journal/journal.jsonl")).unwrap_or_default()
