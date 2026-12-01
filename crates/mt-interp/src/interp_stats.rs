@@ -12,7 +12,8 @@
 //!   `doesNotUnderstand:`; method and block activations, local returns and unwinds; primitive
 //!   calls, failures and parks; contexts materialised and closures created; the objects and
 //!   words allocated and the store site's calls (ADR-033 B.1), both counted in `mt-heap`; the
-//!   attention polls, the safepoints' cancellation checks and the quanta; and the barrier's
+//!   attention polls, the safepoints' cancellation checks and the quanta; the step's locates of
+//!   its frame's bytecodes object (`fetch::CodePlaces`' misses; slice WS-T0); and the barrier's
 //!   accesses an instruction makes itself (instance variables, globals).
 //! - **The bytecodes by opcode** (`bytecode`), by their mnemonic.
 //! - **The primitives by name** (`primitive`): calls, failures (the body ran instead).

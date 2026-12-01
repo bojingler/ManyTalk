@@ -708,3 +708,41 @@ superclass of the sending method's `CLASS`, so every method a receiver runs is c
 ancestor of its class. The boot's and the load step's lowering give every method its owner as
 `CLASS`, so an image holds no other. **Bytecode version 2, image format 1 and runtime layout version
 10 are unchanged**; ADR-021 C.2's install records the refusal beside `ProtectedSemanticsError`.
+
+## Amendment (the interpreter's fetch and decode, T0; slice WS-T0, 2026-12-01)
+
+ADR-036's question 7 (b), the administrator's decision D164 (7): before the JIT's spike, two fixes
+of what WS-J0A's division of the step locates go into the shipped interpreter
+(`crates/mt-conformance/benches/RESULTS.md`, "Where the interpreter's time goes (J0; WS-J0A)" and
+"T0: the interpreter's fetch and decode (WS-T0)"). **Bytecode version 2, image format 1 and runtime
+layout version 10 are unchanged**; no instruction, encoding, record or frame field changes.
+
+- **The decode** (`Instruction::decode_inline`, `mt-bytecode`): one `match` on the opcode byte,
+  each arm reading its own operands with one bounds check, inlined into `exec::step`; before it the
+  step called `Instruction::decode` out of line, which searched `Opcode::ALL` for the byte, matched
+  the operand layout and then the opcode again. An `ext` prefix and every byte sequence `decode`
+  refuses go to `decode`, so the answer — the instruction, the next `pc` or the error — is always
+  `decode`'s; a test compares the two over every sequence of up to three bytes (the third from a
+  sample) and every `ext` form over a sample. `Opcode::from_byte` reads a table of the 256 bytes,
+  built from `Opcode::ALL` at compile time, instead of searching it.
+- **The fetch** (`mt_interp`'s `fetch::CodePlaces`, `mt_heap::BytesAt`): the step no longer
+  locates its frame's bytecodes object at every step. Each worker's interpreter keeps the places of
+  the bytecodes objects it ran last — 64 ways, an object and its place, a place being the space,
+  the body's first word and the length, stamped with the heap's serial and the round of the
+  handshake it was read in — and a step reads the bytes there (`SharedHeap::bytes_there`: two
+  compares and a borrow of the space's words) when the frame's `bytecodes` oop is the way's and the
+  stamp is still the heap's; otherwise it locates the object as `rt_bytes` did, with the same tests
+  and the same error, and keeps the place. Objects move only inside a round (ADR-034 A.5), and
+  every round bumps the epoch before anything moves, so no place survives a move. A worker runs on
+  between a round's opening and its own park at its next poll, and an object it locates then may
+  move under that same epoch, so a place read while a round is open is not kept
+  (`SharedHeap::bytes_and_place` answers the bytes with `BytesAt::NOWHERE`); the parallel
+  executor's collector-stress tests caught a first version that kept them. Frame changes,
+  process switches, quanta, unwinds and `thisContext`'s changes need no hook, since the place is
+  keyed by the object and validated at every use. The slice of the bytes lives only in the step's
+  decode, before `exec` borrows the heap mutably. No new `unsafe`: `mt-heap`'s accessor reuses its
+  byte view's block (ADR-007).
+- **Behaviour**: the same instructions, errors, step counts, polls and safepoints, so the same
+  results, Level 0 clock (ADR-032 E.7), replay and determinism; `--reference` and the oracle's
+  differential (`tools/level0_diff.py`) agree with the change as before it. The measuring build
+  `interp-stats` counts the fetch's locates (`code_locates`).

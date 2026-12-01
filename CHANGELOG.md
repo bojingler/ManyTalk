@@ -44,6 +44,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   layer it merges into ([ADR-020](docs/adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md)
   B.2's amendment): an attempt that completed such an object after the layer and then failed
   restored its bytes, which a debug build refused by aborting.
+- **A cheaper interpreter step: the bytecodes located once per activation, the decode inlined**
+  (ADR-036 question 7 (b), the administrator's decision D164 (7); slice WS-T0). WS-J0A's division
+  put a third to two fifths of `Plain`'s and the two programs' time into locating the frame's
+  bytecodes object again at every step and decoding the instruction out of line. Each worker's
+  interpreter now keeps the places of the bytecodes it ran last, stamped with the round of the
+  handshake they were read in, and reads the bytes there while no round has opened since (objects
+  move only in one); the decode is one match on the opcode byte, inlined into the step, falling
+  back to the full decoder for the `ext` prefix and malformed code, and `Opcode::from_byte` reads a
+  table. Behaviour, step counts, polls, safepoints, the bytecode, the image format and the frame
+  record are unchanged; the readings are in `crates/mt-conformance/benches/RESULTS.md`, "T0: the
+  interpreter's fetch and decode (WS-T0)" (ADR-005's amendment of slice WS-T0).
 
 ### Fixed
 
