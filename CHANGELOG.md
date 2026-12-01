@@ -18,6 +18,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   toolchain is not the list's (D154). The README's Documentation section names it. Each archive
   still carries its own target's notice beside its `LICENSE`, written at packaging.
 
+### Changed
+
+- **`String >> at:` costs constant time a character in a loop over a String with characters beyond
+  ASCII** (slice WS-K54; [ADR-021](docs/adr/ADR-021-m7-first-outcome.md)'s notes of the slice).
+  Such a String, which never has the ASCII kind, was decoded from its first byte at every `at:`,
+  so that a loop over its characters was quadratic in its length: 30 % of the time of the
+  reference suite's ten heaviest tests went to the MCP endpoint's rendering of package comments
+  holding a section sign or a dash, character by character. Each worker now keeps its last
+  position in the last few such Strings it read and decodes from there, forward or backward,
+  forgetting the positions at every collection; the answers are the same, an invalid UTF-8
+  sequence still one U+FFFD, and a String of the ASCII kind is read as before. Debug builds now
+  refuse a write into the bytes of any completed value, not only of one of the ASCII kind.
+
 ### Fixed
 
 0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the

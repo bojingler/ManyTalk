@@ -136,16 +136,22 @@ AsciiKindTest >> testAtAnswersEveryCharacterOfALongPlainStringInAnyOrder [
 	other := String withAll: others.
 	self deny: (RuntimeDiagnostics isAscii: text).
 	self assert: n equals: text size.
-	1 to: n do: [ :i | (text at: i) == (characters at: i) ifFalse: [ self fail: 'forward at: ' , i printString ] ].
-	n to: 1 by: -1 do: [ :i | (text at: i) == (characters at: i) ifFalse: [ self fail: 'backward at: ' , i printString ] ].
-	1 to: n by: 37 do: [ :i | (text at: i) == (characters at: i) ifFalse: [ self fail: 'by 37 at: ' , i printString ] ].
-	1 to: n // 2 do: [ :i | (text at: i) == (characters at: i) ifFalse: [ self fail: 'first half at: ' , i printString ] ].
+	1 to: n do: [ :i |
+		(text at: i) == (characters at: i) ifFalse: [ self fail: 'forward at: ' , i printString ] ].
+	n to: 1 by: -1 do: [ :i |
+		(text at: i) == (characters at: i) ifFalse: [ self fail: 'backward at: ' , i printString ] ].
+	1 to: n by: 37 do: [ :i |
+		(text at: i) == (characters at: i) ifFalse: [ self fail: 'by 37 at: ' , i printString ] ].
+	1 to: n // 2 do: [ :i |
+		(text at: i) == (characters at: i) ifFalse: [ self fail: 'first half at: ' , i printString ] ].
 	RuntimeDiagnostics collectGarbage.
 	RuntimeDiagnostics collectGarbage.
 	n // 2 + 1 to: n do: [ :i |
 		(text at: i) == (characters at: i) ifFalse: [ self fail: 'second half at: ' , i printString ].
 		(other at: i) == (others at: i) ifFalse: [ self fail: 'the other at: ' , i printString ] ].
-	self assert: (String withAll: (characters copyFrom: 9001 to: 9010)) equals: (text copyFrom: 9001 to: 9010).
+	self
+		assert: (String withAll: (characters copyFrom: 9001 to: 9010))
+		equals: (text copyFrom: 9001 to: 9010).
 	self should: [ text at: 0 ] raise: SubscriptOutOfBounds.
 	self should: [ text at: n + 1 ] raise: SubscriptOutOfBounds
 ]

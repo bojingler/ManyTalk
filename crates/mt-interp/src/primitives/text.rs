@@ -905,7 +905,7 @@ mod tests {
 
     /// Byte strings of every kind of unit — ASCII, two-, three- and four-byte characters, and
     /// invalid sequences: stray continuation bytes, truncated sequences, overlong and surrogate
-    /// leads, bytes no sequence holds —, drawn from a fixed xorshift so that each run sees the same.
+    /// leads, bytes no sequence holds —, drawn from a fixed xorshift, the same at every run.
     fn mixed(seed: u64, count: usize) -> Vec<Vec<u8>> {
         const UNITS: [&[u8]; 16] = [
             b"a",
@@ -936,7 +936,11 @@ mod tests {
             .map(|_| {
                 let units = (next() % 40) as usize;
                 (0..units)
-                    .flat_map(|_| UNITS[(next() % UNITS.len() as u64) as usize].iter().copied())
+                    .flat_map(|_| {
+                        UNITS[(next() % UNITS.len() as u64) as usize]
+                            .iter()
+                            .copied()
+                    })
                     .collect()
             })
             .collect()
@@ -961,7 +965,12 @@ mod tests {
             assert_eq!(read, expected, "{bytes:?}");
             assert_eq!(boundaries.last(), Some(&bytes.len()), "{bytes:?}");
             for pair in boundaries.windows(2) {
-                assert_eq!(unit_before(&bytes, pair[1]), pair[0], "{bytes:?} before {}", pair[1]);
+                assert_eq!(
+                    unit_before(&bytes, pair[1]),
+                    pair[0],
+                    "{bytes:?} before {}",
+                    pair[1]
+                );
             }
         }
     }
@@ -993,7 +1002,10 @@ mod tests {
             let other_string = Oop::from_address(0x20_0000 + 64 * k as u64);
             let other_expected: Vec<char> = String::from_utf8_lossy(other).chars().collect();
             for i in 0..n.max(other_expected.len()) {
-                assert_eq!(positions.char_at(string, bytes, i), expected.get(i).copied());
+                assert_eq!(
+                    positions.char_at(string, bytes, i),
+                    expected.get(i).copied()
+                );
                 assert_eq!(
                     positions.char_at(other_string, other, i),
                     other_expected.get(i).copied()
@@ -1011,14 +1023,26 @@ mod tests {
         let first = "\u{e4}".repeat(100);
         let longer = format!("a{}", "\u{2192}".repeat(100));
         let mut positions = CharPositions::default();
-        assert_eq!(positions.char_at(string, first.as_bytes(), 60), Some('\u{e4}'));
-        assert_eq!(positions.char_at(string, longer.as_bytes(), 61), Some('\u{2192}'));
+        assert_eq!(
+            positions.char_at(string, first.as_bytes(), 60),
+            Some('\u{e4}')
+        );
+        assert_eq!(
+            positions.char_at(string, longer.as_bytes(), 61),
+            Some('\u{2192}')
+        );
         assert_eq!(positions.char_at(string, longer.as_bytes(), 0), Some('a'));
         positions.clear();
         let same_count = format!("{}{}", "b".repeat(100), "\u{fc}".repeat(50));
         assert_eq!(same_count.len(), first.len());
-        assert_eq!(positions.char_at(string, same_count.as_bytes(), 60), Some('b'));
-        assert_eq!(positions.char_at(string, same_count.as_bytes(), 120), Some('\u{fc}'));
+        assert_eq!(
+            positions.char_at(string, same_count.as_bytes(), 60),
+            Some('b')
+        );
+        assert_eq!(
+            positions.char_at(string, same_count.as_bytes(), 120),
+            Some('\u{fc}')
+        );
     }
 
     #[test]
@@ -1046,14 +1070,20 @@ mod tests {
         // The first `RECORD_FROM` indices walk from the start, a constant.
         let head = (CharPositions::RECORD_FROM * CharPositions::RECORD_FROM) as u64;
         let forward = positions.walked;
-        assert!(forward <= n as u64 + head, "forward: one unit a character, {forward}");
+        assert!(
+            forward <= n as u64 + head,
+            "forward: one unit a character, {forward}"
+        );
         positions.walked = 0;
         positions.clear();
         for i in (0..n).rev() {
             assert_eq!(positions.char_at(string, bytes, i), Some(expected[i]));
         }
         let backward = positions.walked;
-        assert!(backward <= 2 * n as u64, "backward: the first index, then one, {backward}");
+        assert!(
+            backward <= 2 * n as u64,
+            "backward: the first index, then one, {backward}"
+        );
         positions.walked = 0;
         for start in 0..n - 4 {
             for offset in 0..4 {
@@ -1063,7 +1093,11 @@ mod tests {
                 );
             }
         }
-        assert!(positions.walked <= 6 * n as u64, "a search: {}", positions.walked);
+        assert!(
+            positions.walked <= 6 * n as u64,
+            "a search: {}",
+            positions.walked
+        );
         assert!((n * n / 2) as u64 > 1_000 * (forward + backward));
     }
 }
