@@ -604,8 +604,8 @@ pub trait Host {
         op: &str,
         args: &[Oop],
     ) -> Result<Oop, HostError>;
-    /// Submits a blocking-service operation (`netAccept`, `netRead`, `netWrite`, `fileRead`,
-    /// `fileWrite`; ADR-011 B.3) and answers its id at once; the primitive parks on
+    /// Submits a blocking-service operation (`netAccept`, `netConnect`, `netRead`, `netWrite`,
+    /// `fileRead`, `fileWrite`; ADR-011 B.3) and answers its id at once; the primitive parks on
     /// `WaitReason::Service(id)` and the host's completion waker wakes it. The default declines,
     /// which makes the primitive fall back to [`net_operation`](Self::net_operation).
     fn submit(

@@ -342,3 +342,127 @@ fn wrong_handles_and_arguments_are_refused() {
     );
     assert_eq!(net.write(connection, &[], PATIENT).unwrap(), 0);
 }
+
+/// Reads from `connection` until end of file.
+fn read_to_end(net: &SyncNet, connection: Handle) -> Vec<u8> {
+    let mut received = Vec::new();
+    loop {
+        let chunk = net
+            .read(connection, 1024, PATIENT)
+            .unwrap()
+            .expect("data before the deadline");
+        if chunk.is_empty() {
+            return received;
+        }
+        received.extend(chunk);
+    }
+}
+
+#[test]
+fn a_connection_reaches_a_loopback_listener_and_carries_bytes_both_ways() {
+    // ADR-T01 F row H4: `netConnect`'s connection is held in the handle table as an accepted one
+    // is, so that reads, writes, the shutdown and the close serve it alike — here against a
+    // listener of the same pool, the image's own case, and against one bound outside it.
+    let net = SyncNet::new(2);
+    let (listener, port) = net.listen_loopback(0).unwrap();
+    let dialled = net
+        .connect_loopback(port, PATIENT)
+        .unwrap()
+        .expect("a connection to the listener");
+    let (accepted, peer) = net.accept(listener, PATIENT).unwrap().unwrap();
+    assert!(peer.ip().is_loopback());
+    assert_ne!(dialled, accepted);
+    net.write_all(dialled, b"request", PATIENT).unwrap();
+    net.shutdown(dialled).unwrap();
+    assert_eq!(read_to_end(&net, accepted), b"request");
+    net.write_all(accepted, b"response", PATIENT).unwrap();
+    net.shutdown(accepted).unwrap();
+    assert_eq!(read_to_end(&net, dialled), b"response");
+    net.close(dialled).unwrap();
+    net.close(accepted).unwrap();
+    assert_eq!(
+        net.read(dialled, 1, PATIENT).unwrap_err().kind,
+        NetErrorKind::InvalidHandle
+    );
+    // A connection is no listener: an accept on it is refused as on an accepted one.
+    let again = net.connect_loopback(port, PATIENT).unwrap().unwrap();
+    assert_eq!(
+        net.accept(again, PATIENT).unwrap_err().kind,
+        NetErrorKind::InvalidHandle
+    );
+    net.close(again).unwrap();
+    net.close(listener).unwrap();
+
+    // A listener the pool does not hold, over IPv4 and no time limit (the operating system's).
+    let outside = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = outside.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = outside.accept().unwrap();
+        let mut request = Vec::new();
+        stream.read_to_end(&mut request).unwrap();
+        stream.write_all(&request.repeat(2)).unwrap();
+    });
+    let connection = net.connect_loopback(port, None).unwrap().unwrap();
+    net.write_all(connection, b"echo", PATIENT).unwrap();
+    net.shutdown(connection).unwrap();
+    assert_eq!(read_to_end(&net, connection), b"echoecho");
+    net.close(connection).unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn a_port_nothing_listens_on_answers_none_and_other_addresses_are_refused() {
+    // ADR-T01 F row H4: a refusal is an outcome, not an error — a peer that is down is normal —,
+    // with or without a time limit; ADR-008: nothing but loopback is connected to, port 0 never.
+    let net = SyncNet::new(1);
+    let closed = {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let started = Instant::now();
+    assert_eq!(net.connect_loopback(closed, PATIENT).unwrap(), None);
+    assert_eq!(net.connect_loopback(closed, None).unwrap(), None);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(
+        net.connect_loopback(0, PATIENT).unwrap_err().kind,
+        NetErrorKind::InvalidArgument
+    );
+    for addr in [
+        "0.0.0.0:80",
+        "[::]:80",
+        "192.0.2.1:80",
+        "[::ffff:127.0.0.1]:80",
+    ] {
+        let addr: SocketAddr = addr.parse().unwrap();
+        let error = net.connect(addr, PATIENT).unwrap_err();
+        assert_eq!(error.kind, NetErrorKind::RemoteBindingRefused, "{addr}");
+        assert!(error.message.contains("loopback"), "{error}");
+    }
+    // IPv6 loopback is loopback: refused by nothing listening, never by the rule.
+    let v6: SocketAddr = format!("[::1]:{closed}").parse().unwrap();
+    match net.connect(v6, PATIENT) {
+        Ok(connection) => assert_eq!(connection, None),
+        Err(error) => assert_ne!(error.kind, NetErrorKind::RemoteBindingRefused),
+    }
+}
+
+#[test]
+fn a_connect_ends_at_its_time_limit() {
+    // ADR-T01 F row H4: an attempt not made in time answers `None` once the limit has passed, and
+    // not much later. On macOS an address of 127/8 other than 127.0.0.1 is loopback to the rule
+    // but configured on no interface, so an attempt there is never answered: the limit ends it.
+    // Linux answers it at once (a refusal), which the test admits.
+    let net = SyncNet::new(1);
+    let limit = Duration::from_millis(150);
+    let unanswered: SocketAddr = "127.0.0.2:9".parse().unwrap();
+    let started = Instant::now();
+    let outcome = net.connect(unanswered, Some(limit)).unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(outcome, None);
+    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    if cfg!(target_os = "macos") {
+        assert!(elapsed >= limit, "{elapsed:?}");
+    }
+    // A limit of zero still makes an attempt: never an error.
+    assert_eq!(net.connect(unanswered, Some(Duration::ZERO)).unwrap(), None);
+}

@@ -105,6 +105,32 @@ impl SyncNet {
         }
     }
 
+    /// Connects to a loopback address ([`Operation::Connect`]; ADR-T01 F row H4) and answers the
+    /// connection's handle; `Ok(None)` when the connection is refused or not made before
+    /// `timeout` (`None`: the operating system's own limit). Any other address fails with
+    /// [`NetErrorKind::RemoteBindingRefused`](crate::NetErrorKind), port `0` with
+    /// [`NetErrorKind::InvalidArgument`](crate::NetErrorKind).
+    pub fn connect(
+        &self,
+        addr: SocketAddr,
+        timeout: Option<Duration>,
+    ) -> Result<Option<Handle>, NetError> {
+        match self.run(Operation::Connect { addr, timeout })? {
+            Outcome::Connected { connection } => Ok(Some(connection)),
+            Outcome::ConnectRefused | Outcome::ConnectTimedOut => Ok(None),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Connects to `127.0.0.1:port` ([`connect`](Self::connect)).
+    pub fn connect_loopback(
+        &self,
+        port: u16,
+        timeout: Option<Duration>,
+    ) -> Result<Option<Handle>, NetError> {
+        self.connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port)), timeout)
+    }
+
     /// Reads up to `max` bytes; `Ok(None)` when `timeout` passes first, `Ok(Some(empty))` at end
     /// of file.
     pub fn read(

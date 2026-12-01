@@ -72,6 +72,9 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     ("netListen", PrimitiveEffect::ExternalEffect),
     ("netLocalPort", PrimitiveEffect::ExternalEffect),
     ("netAccept", PrimitiveEffect::ExternalEffect),
+    // ADR-T01 F row H4 (slice tessera-hood-connect, branch TESSERA): an outgoing connection to a
+    // loopback port, the listener's rule held (ADR-008).
+    ("netConnect", PrimitiveEffect::ExternalEffect),
     ("netRead", PrimitiveEffect::ExternalEffect),
     ("netWrite", PrimitiveEffect::ExternalEffect),
     ("netShutdown", PrimitiveEffect::ExternalEffect),
@@ -89,7 +92,13 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
 /// The primitives whose completion is asynchronous: the logical process that invoked them is
 /// parked until the pool delivers the completion. Every other primitive in [`PRIMITIVES`]
 /// completes in bounded time and may be executed inline by the interpreter.
-pub static SUSPENDING: &[&str] = &["netAccept", "netRead", "netWrite", "clockSleepMillis"];
+pub static SUSPENDING: &[&str] = &[
+    "netAccept",
+    "netConnect",
+    "netRead",
+    "netWrite",
+    "clockSleepMillis",
+];
 
 /// Looks a primitive up by its selector.
 pub fn primitive_effect(name: &str) -> Option<PrimitiveEffect> {
@@ -144,6 +153,11 @@ mod tests {
         );
         assert!(!primitive_may_suspend("fileWrite"));
         assert!(primitive_may_suspend("netRead"));
+        assert_eq!(
+            primitive_effect("netConnect"),
+            Some(PrimitiveEffect::ExternalEffect)
+        );
+        assert!(primitive_may_suspend("netConnect"));
         assert!(!primitive_may_suspend("netListen"));
         assert!(PrimitiveEffect::ExternalEffect.is_irrevocable());
         assert!(!PrimitiveEffect::Suspension.is_irrevocable());

@@ -16,6 +16,7 @@
 //! | `netListen` | port | `listen_loopback(port)` | listener handle (SmallInteger) |
 //! | `netLocalPort` | listener | `local_port` | SmallInteger |
 //! | `netAccept` (submitted) | listener, ms or nil | `Operation::Accept` | connection handle, or `nil` on timeout |
+//! | `netConnect` (submitted) | port (1–65535), ms or nil (the operating system's own limit) | `Operation::Connect` to `127.0.0.1:port` (ADR-T01 F row H4) | connection handle, or `nil` when refused or not made in time |
 //! | `netRead` (submitted) | connection, max, ms or nil | `Operation::Read` | `ByteArray` (empty at end of file), or `nil` on timeout |
 //! | `netWrite` (submitted) | connection, bytes (ByteArray or String), ms or nil | `Operation::Write` | SmallInteger count sent |
 //! | `netShutdown` | connection | `shutdown` | `nil` |
@@ -285,8 +286,8 @@ pub struct HostSettings {
     /// ([`mt_interp::Host::admits`]), so that none forges a message to the client or takes one of
     /// its requests.
     pub channel_owner: Shared<Option<u64>>,
-    /// Who holds each socket handle the image opened or accepted (slice WS-MV3b, its review's M1;
-    /// [`NetOwners`]): every net primitive on a handle is refused to any other caller.
+    /// Who holds each socket handle the image opened, accepted or connected (slice WS-MV3b, its
+    /// review's M1; [`NetOwners`]): every net primitive on a handle is refused to any other caller.
     pub net_owners: Shared<NetOwners>,
 }
 
@@ -294,7 +295,8 @@ pub struct HostSettings {
 /// its handles 1, 2, 3, … in one namespace, and before this table every process could use any of
 /// them — an evaluation took the web server's page requests from its listener and wrote frames
 /// into a tab's socket. Now a handle is held by the caller ([`mt_interp::HostCaller`]) that opened
-/// (`netListen`) or accepted (`netAccept`) it — an actor's turns as the actor, so that the
+/// (`netListen`), accepted (`netAccept`) or connected (`netConnect`, ADR-T01 F row H4) it — an
+/// actor's turns as the actor, so that the
 /// listener actor's every turn holds its listener — and every primitive on it from another caller
 /// is refused before effect, as `admits` refuses the stdio channel. A holder passes a handle on as
 /// a capability: `netHandOver` answers a fresh key of 16 bytes of operating-system entropy, and the
@@ -319,7 +321,7 @@ impl NetOwners {
         *self.holders.entry(handle.0).or_insert(caller) == caller
     }
 
-    /// `caller` holds `handle` from now on (it opened, accepted or claimed it).
+    /// `caller` holds `handle` from now on (it opened, accepted, connected or claimed it).
     fn hold(&mut self, handle: Handle, caller: Option<HostCaller>) {
         if let Some(caller) = caller {
             self.holders.insert(handle.0, caller);
@@ -549,6 +551,11 @@ impl CliHost {
                 listener: self.held(arg(1)?)?,
                 timeout: timeout(heap, arg(2)?)?,
             },
+            // ADR-T01 F row H4: the port is the only address the image names (ADR-008).
+            "netConnect" => Operation::Connect {
+                addr: loopback(connect_port(arg(1)?)?),
+                timeout: timeout(heap, arg(2)?)?,
+            },
             "netRead" => Operation::Read {
                 connection: self.held(arg(1)?)?,
                 max: usize::try_from(integer(arg(2)?)?).map_err(|_| HostError::Unsupported)?,
@@ -591,7 +598,7 @@ impl CliHost {
             Ok(handle)
         } else {
             Err(HostError::Io(
-                "the socket handle is not this process's: it is held by the process that opened, accepted or claimed it".to_string(),
+                "the socket handle is not this process's: it is held by the process that opened, accepted, connected or claimed it".to_string(),
             ))
         }
     }
@@ -613,7 +620,21 @@ impl CliHost {
                     .hold(connection, self.caller);
                 small(u64::from(connection.0))
             }
-            Outcome::AcceptTimedOut | Outcome::ReadTimedOut => Ok(nil),
+            Outcome::Connected { connection } => {
+                // The caller that connected holds the connection, as one that accepted does
+                // (ADR-T01 F row H4; slice WS-MV3b).
+                self.settings
+                    .net_owners
+                    .borrow()
+                    .hold(connection, self.caller);
+                small(u64::from(connection.0))
+            }
+            // A refusal or a connection not made in time: a peer that is down is normal, and
+            // the caller tries again (ADR-T01 F row H4).
+            Outcome::AcceptTimedOut
+            | Outcome::ReadTimedOut
+            | Outcome::ConnectRefused
+            | Outcome::ConnectTimedOut => Ok(nil),
             Outcome::Data(bytes) | Outcome::FileContents(bytes) | Outcome::Entropy(bytes) => {
                 self.byte_array(heap, roots, &bytes)
             }
@@ -697,6 +718,21 @@ fn handle(oop: Oop) -> Result<Handle, HostError> {
     u32::try_from(integer(oop)?)
         .map(Handle)
         .map_err(|_| HostError::Unsupported)
+}
+
+/// The port `netConnect` connects to: 1 to 65535 (ADR-T01 F row H4); anything else fails the
+/// primitive, whose body signals `NetError`.
+fn connect_port(oop: Oop) -> Result<u16, HostError> {
+    match u16::try_from(integer(oop)?) {
+        Ok(port) if port != 0 => Ok(port),
+        _ => Err(HostError::Unsupported),
+    }
+}
+
+/// `127.0.0.1` at `port`: the one address `netConnect` reaches, as `netListen` binds it
+/// (ADR-008).
+fn loopback(port: u16) -> std::net::SocketAddr {
+    std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port))
 }
 
 fn millis(oop: Oop) -> Result<u64, HostError> {
@@ -1166,6 +1202,21 @@ impl Host for CliHost {
                     None => Ok(nil),
                 }
             }
+            // ADR-T01 F row H4: a process outside the scheduler connects synchronously.
+            "netConnect" => {
+                let port = connect_port(arg(1)?)?;
+                let timeout = timeout(heap, arg(2)?)?;
+                match self.net().connect(loopback(port), timeout).map_err(io)? {
+                    Some(connection) => {
+                        self.settings
+                            .net_owners
+                            .borrow()
+                            .hold(connection, self.caller);
+                        small(u64::from(connection.0))
+                    }
+                    None => Ok(nil),
+                }
+            }
             "netRead" => {
                 let max = usize::try_from(integer(arg(2)?)?).map_err(|_| HostError::Unsupported)?;
                 let timeout = timeout(heap, arg(3)?)?;
@@ -1485,6 +1536,17 @@ mod tests {
             Err(HostError::Unsupported)
         );
         assert_eq!(millis(Oop::small_integer(250).unwrap()), Ok(250));
+        // ADR-T01 F row H4: `netConnect`'s port, 1 to 65535, on loopback alone.
+        assert_eq!(connect_port(Oop::small_integer(1).unwrap()), Ok(1));
+        assert_eq!(connect_port(Oop::small_integer(65535).unwrap()), Ok(65535));
+        for refused in [0, -1, 65536] {
+            assert_eq!(
+                connect_port(Oop::small_integer(refused).unwrap()),
+                Err(HostError::Unsupported),
+                "{refused}"
+            );
+        }
+        assert!(loopback(8765).ip().is_loopback());
         assert_eq!(small(42).unwrap().small_integer_value(), Some(42));
         assert_eq!(small(u64::MAX), Err(HostError::Unsupported));
     }
@@ -1503,13 +1565,12 @@ mod tests {
         let pool = NetPool::default();
         let net = pool.get(&sched);
         for _ in 0..ROUNDS {
-            // `net_operation` over one connection: `netListen`, `netLocalPort`, the accept of a
-            // process outside the scheduler (`host_service`'s fallback), `netShutdown`,
-            // `netClose`, the clocks and `entropyBytes`.
+            // `net_operation` over one connection: `netListen`, `netLocalPort`, the accept and
+            // the connect (ADR-T01 F row H4) of a process outside the scheduler (`host_service`'s
+            // fallback), `netShutdown`, `netClose`, the clocks and `entropyBytes`.
             let (listener, port) = net.listen_loopback(0).unwrap();
             assert_eq!(net.local_port(listener).unwrap(), port);
-            let client =
-                std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
+            let client = net.connect(loopback(port), patient).unwrap().unwrap();
             let (connection, _) = net.accept(listener, patient).unwrap().unwrap();
             net.shutdown(connection).unwrap();
             net.close(connection).unwrap();
@@ -1517,7 +1578,7 @@ mod tests {
             net.monotonic_millis().unwrap();
             net.wall_millis().unwrap();
             net.entropy(16).unwrap();
-            drop(client);
+            net.close(client).unwrap();
         }
         // Operations submitted as `submit` submits them, not yet registered: the pool's waker
         // still hands each completion to the scheduler.

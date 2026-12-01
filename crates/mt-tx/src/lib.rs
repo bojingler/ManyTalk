@@ -305,12 +305,14 @@ mod tests {
         // transactional; slice tessera-hood-sha384 (ADR-T01 F row H6): `sha384Digest`, pure
         // (transactional), in the kernel table's third column; slice tessera-hood-bytes (ADR-T01
         // F row H11): `byteBufferReplaceFrom`, a managed write with its attempt's function, and
-        // `byteArrayCopyFrom`, pure — both transactional, both in the third column.
+        // `byteArrayCopyFrom`, pure — both transactional, both in the third column; slice
+        // tessera-hood-connect (ADR-T01 F row H4): `netConnect`, an outgoing connection to a
+        // loopback port, an external effect (forbidden).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 300);
+        assert_eq!(entries.len(), 301);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -319,7 +321,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 42),
-                ("forbidden", 88),
+                ("forbidden", 89),
                 ("transactional", 170),
             ])
         );

@@ -1,6 +1,8 @@
-"A TCP connection accepted by a NetListener, identified by the small integer handle mt-net hands out. Reads are buffered so readUntilDoubleCrlf:timeout: (the HTTP head) and next:timeout: (bodies and WebSocket frames) can be mixed freely. The buffer is a ByteBuffer, made at the first read, whose bytes position to limit are read and not yet consumed: a chunk is copied once behind them, the buffer sliding them to its front or doubling when the chunk does not fit, and a count longer than a chunk beyond what is buffered is read in chunks kept as they arrive and copied once into one ByteBuffer of that count when the last has arrived, so that a read costs time in proportion to its length (the re-check of slice WS-MC3, m8: a copy of the whole buffer per 4 KiB chunk made a 1 MiB body take minutes) and holds memory in proportion to what has arrived, never to what a peer declared (the review of slice WS-MC3b, m1). poll: asks whether input is waiting without consuming it (a read of at most the given time, which parks the calling process, ADR-011 B.3), which is how a connection task serves its transcript queue between messages and how the acceptor's turn stays short; a write either sends everything or signals NetError. Timeouts are milliseconds, nil waits indefinitely. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError.
+"A TCP connection accepted by a NetListener, or made by connectToPort:timeoutMillis: to a port of 127.0.0.1, identified by the small integer handle mt-net hands out. Reads are buffered so readUntilDoubleCrlf:timeout: (the HTTP head) and next:timeout: (bodies and WebSocket frames) can be mixed freely. The buffer is a ByteBuffer, made at the first read, whose bytes position to limit are read and not yet consumed: a chunk is copied once behind them, the buffer sliding them to its front or doubling when the chunk does not fit, and a count longer than a chunk beyond what is buffered is read in chunks kept as they arrive and copied once into one ByteBuffer of that count when the last has arrived, so that a read costs time in proportion to its length (the re-check of slice WS-MC3, m8: a copy of the whole buffer per 4 KiB chunk made a 1 MiB body take minutes) and holds memory in proportion to what has arrived, never to what a peer declared (the review of slice WS-MC3b, m1). poll: asks whether input is waiting without consuming it (a read of at most the given time, which parks the calling process, ADR-011 B.3), which is how a connection task serves its transcript queue between messages and how the acceptor's turn stays short; a write either sends everything or signals NetError. Timeouts are milliseconds, nil waits indefinitely. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError.
 
-Since slice WS-MV3b (its review's M1) a handle is held by the process that opened or accepted it — an actor's every turn as the actor — and the host refuses every net primitive on it from any other process before effect. handOver: answers a key that passes the handle on (netHandOver), and claim:key: makes the calling process its holder (netClaim), the key spent: the capability is the key, given only to the process meant to take the handle."
+Since slice WS-MV3b (its review's M1) a handle is held by the process that opened, accepted or connected it — an actor's every turn as the actor — and the host refuses every net primitive on it from any other process before effect. handOver: answers a key that passes the handle on (netHandOver), and claim:key: makes the calling process its holder (netClaim), the key spent: the capability is the key, given only to the process meant to take the handle.
+
+On the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect) connectToPort:timeoutMillis: makes an outgoing connection (netConnect), to 127.0.0.1 only: the port is the only address the image names, so no other host can be reached, under the rule that binds every listener to loopback (ADR-008). The socket it answers is the one an accepted connection is — read, written, shut down, closed, handed over alike — and the connecting process holds it. A connection refused (nothing listens on the port) or not made in time answers nil, not an error: a peer that is down is normal, and the caller tries again."
 Class {
 	#name : #NetSocket,
 	#superclass : #IdentityObject,
@@ -34,6 +36,22 @@ NetSocket class >> claim: aHandleOrNil key: aKeyOrNil [
 	"Hold aHandleOrNil with the key its holder handed out (primClaim:key:); nothing without a key. Answers whether it was claimed: a refused claim leaves the handle its holder's, and this process's every use of it fails."
 	(aHandleOrNil isInteger and: [ aKeyOrNil isKindOf: String ]) ifFalse: [ ^ false ].
 	^ [ self primClaim: aHandleOrNil key: aKeyOrNil utf8Encoded. true ] on: NetError do: [ :error | error return: false ]
+]
+
+{ #category : #'instance creation' }
+NetSocket class >> connectToPort: aPort timeoutMillis: millisecondsOrNil [
+	"A NetSocket connected to 127.0.0.1 at aPort (1 to 65535), held by the calling process, or nil when the connection is refused — nothing listens there — or is not made within millisecondsOrNil (nil leaves the limit to the operating system); a peer that is down is normal, and the caller tries again (ADR-T01 F row H4). Any other failure — a port out of range, a timeout that is no SmallInteger of at least 0, no descriptor left — signals NetError. External effect: inside a transaction the effect gate refuses it before any effect."
+	| handle |
+	handle := self primConnect: aPort timeout: millisecondsOrNil.
+	handle isNil ifTrue: [ ^ nil ].
+	^ self onHandle: handle
+]
+
+{ #category : #primitives }
+NetSocket class >> primConnect: aPort timeout: milliseconds [
+	"An outgoing connection to 127.0.0.1 at aPort: its handle, or nil when refused or not made in time (netConnect; ADR-T01 F row H4)."
+	<primitive: #netConnect>
+	^ NetError signal: 'cannot connect to 127.0.0.1 port ', aPort printString
 ]
 
 { #category : #'instance creation' }

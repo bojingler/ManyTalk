@@ -1185,6 +1185,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("fileWrite", E::External, system::host_service),
     entry("netAccept", E::Suspension, system::host_service),
     entry("netClose", E::External, system::host_operation),
+    // ADR-T01 F row H4 (slice tessera-hood-connect, branch TESSERA): an outgoing connection to a
+    // loopback port, submitted as `netAccept` is; an external effect, forbidden in a transaction.
+    entry("netConnect", E::External, system::host_service),
     entry("netListen", E::External, system::host_operation),
     entry("netLocalPort", E::External, system::host_operation),
     entry("netRead", E::Suspension, system::host_service),
@@ -1846,7 +1849,9 @@ mod tests {
         // (ADR-T01 F row H10), `blockCleanRefusal`, `blockCleanParts` and
         // `methodCleanBlockAtCopying`; slice tessera-hood-sha384's one of the digest (ADR-T01 F
         // row H6), `sha384Digest`; slice tessera-hood-bytes' two of the bulk byte copies (ADR-T01
-        // F row H11), `byteBufferReplaceFrom` and `byteArrayCopyFrom`.
+        // F row H11), `byteBufferReplaceFrom` and `byteArrayCopyFrom`; slice tessera-hood-connect's
+        // one of an outgoing connection (ADR-T01 F row H4), `netConnect`, among the `Web-*` host
+        // primitives.
         const MAIN_ROWS: usize =
             137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2;
         const FLOAT_BYTES_ROWS: usize = 2;
@@ -1854,6 +1859,7 @@ mod tests {
         const CLEAN_BLOCK_ROWS: usize = 3;
         const SHA384_ROWS: usize = 1;
         const BYTES_ROWS: usize = 2;
+        const CONNECT_ROWS: usize = 1;
         assert_eq!(
             PRIMITIVES.len(),
             MAIN_ROWS
@@ -1862,6 +1868,7 @@ mod tests {
                 + CLEAN_BLOCK_ROWS
                 + SHA384_ROWS
                 + BYTES_ROWS
+                + CONNECT_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

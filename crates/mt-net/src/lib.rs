@@ -22,10 +22,14 @@
 //!
 //! # Invariants
 //!
-//! - A listener binds a loopback address only; any other address is refused with
+//! - A listener binds a loopback address only, and a connection (`netConnect`, ADR-T01 F row H4)
+//!   is made to a loopback address only; any other address is refused with
 //!   [`NetErrorKind::RemoteBindingRefused`], and there is no switch that allows one (ADR-008).
+//!   A connection made is held in the handle table as an accepted one is.
 //! - Every wait inside a pool thread is bounded by a slice ([`WAIT_SLICE`], [`ACCEPT_POLL`]),
-//!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users.
+//!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users — but
+//!   for a connect without a timeout, one blocking attempt under the operating system's own
+//!   limit ([`Operation::Connect`]), and a Windows send under its timeout (the `pool` module).
 //! - A listener's accept never fails for lack of descriptors: it closes the oldest connection
 //!   that waits for its request, if any, and backs off up to [`EXHAUSTED_BACKOFF`]; and a host
 //!   may hold the listeners it has the image bind to an [`AdmissionRule`]
