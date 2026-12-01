@@ -432,6 +432,11 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
 12. "Effects: 64 KiB in total" is read as the sum of a request's encoded instructions (R8), and
    passing it is `NotAdmitted(…, LimitExceeded(effectBytes))`, the port's name, as
    `effectsPerRequest`, `resultBytes` and `entryBytes` are (edition 16 names `transitionBytes`).
+13. TM2's group is simulated in one image (`Tessera-Simulation`): three voters, their failure
+   domains simulated; Raft's timing values are the port's, in simulated ticks (elections after
+   150 to 300, heartbeats every 50, messages taking 1 to 10, 64 entries a message; Appendix A
+   gives none, L1116); and a commit is plain Raft's, a current-term entry on a majority, until
+   fencing mechanism 3 comes in TM4 (the branch's decision T26).
 
 ### H. The security layer: late, with its seam from the start
 
@@ -1062,3 +1067,47 @@ back, so the next turn took the same OIDs again.
   refuses only work that allocates, and a new leader gets ready with an empty block. The open
   test pins the block as the first entry; `TesseraLocalLogTest` pins the terms. The project:
   119 tests, green in the image and from its files under both executors.
+
+## Implementation notes of TM2 (three replicas, simulated; from 2026-12-01)
+
+TM2's design (the TESSERA session's design notes; decisions T25 to T27) builds the group in one
+image, deterministic so that a run replays from its script and seed under both executors. After
+its first slice (allocation by term, above):
+
+- **The simulation** (`Tessera-Simulation`): `TesseraSeededRandom` (splitmix64: a seed decides
+  faults, never the scheduler), `TesseraEventQueue` (by time, then arrival), `TesseraMemoryStore`
+  (a node's durable state: entries and the term-and-vote record with checksums verified on read,
+  a quota, one writer, corruption hooks; a rebuild empties the log, keeps a verified vote and
+  counts an epoch, so that a rebuilt voter never votes twice in a term and is told apart from a
+  reverted disk — a finding for the administrator on §2.1 L910–911).
+- **Raft** (`TesseraRaftNode`): a plain object the world steps, which appends the actions it
+  wants (messages, timers, became leader, stepped down, committed through); one vote a term, the
+  log-up-to-date rule, the consistency check and suffix truncation, a leader's commit of the
+  highest index of its own term a majority holds (never an earlier term's by counting alone,
+  §7.8 L2956), a store that fails its checksum silencing its node.
+- **The world** (`TesseraWorld`, one actor): time, the network (seeded delays, cut links,
+  partitions), the voters, scripted faults (crash, restart, partition, heal, a dropped reply, an
+  armed crash point), the callers' deliveries and replies (its history), and the homes — one
+  `TesseraHome` actor per voter, reached through a port. Since ManyTalk's actors answer from the
+  turn that ran a request and the parallel executor interleaves freely, the world hands one home
+  an event at a time (**the baton**) and takes no further event until that home yields — by
+  waiting for its proposal, or at its turn's end — or crashes; a home whose turn waits takes no
+  other turn, and its proposal stays waiting until the answer is delivered (two deadlocks the
+  first runs found taught both rules).
+- **The home's ports** (`TesseraLocalLogPort` over TM1's log, `TesseraWorldLogPort`, found by a
+  `TesseraWorldAddress`): `propose:home:payload:`, `leaderTermFor:`, `leaderHint`,
+  `committedIndex`, `entriesFrom:`, `crashPoint:`. The home applies every committed entry in index
+  order (`applyThrough:`), so a new leader applies the inherited prefix before its block; a
+  follower answers a redirect; a proposal whose voter leaves leadership answers `OutcomeUnknown`
+  (§2.5); crash points are armed in the port and checked in the home without a send, since an
+  actor's send is refused inside a transaction (`#afterInstall` is §2.2's case: the installing
+  transaction aborts, nothing half installed).
+- **The decisive test** (`TesseraGroupTest`, §8): reserve the last item, lose the reply, crash
+  during application, replace the leader, retry — the recorded outcome, no second reservation,
+  one shipment instruction, the next buyer sold out, the crashed replica replayed to the others'
+  state digest. Green in the image and from the files under both executors, and under the
+  parallel executor over ten scheduling seeds.
+- **Left in TM2:** the history export for the checker written apart (T27; its format in
+  `tessera/docs/history-format.md`), §7.2's receipt and leader-change cases on the group, §6.2's
+  queue with its waiting groups, `readStale` (T25), §7.3's cases, the stopped voter's rebuild in
+  the world, and the turn-cost item of TM1's notes.

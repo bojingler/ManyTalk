@@ -65,6 +65,8 @@ as `{"hex": "<lowercase hex>"}`; an Array as a JSON array; `nil`, `true`, `false
 - `requestIdConflict`.
 - `unrecorded`: with `revision`.
 - `outcomeUnknown`.
+- `redirect`: with `leader`, the voter the replica last heard of as leader, or `null` (§2.3: a
+  follower redirects; the delivery proposed nothing).
 - `notAdmitted`: with `reason` (a string, e.g. `"QueueFull"`, `"LimitExceeded(transitionBytes)"`,
   `"AllocationExhausted"`).
 - `bindingNotRetained`, `malformed`, `unauthorized`.

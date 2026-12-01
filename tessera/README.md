@@ -16,7 +16,8 @@ done on branch `TESSERA`, whose outcome is its merge into `main`.
 ## Status
 
 Milestone TM1, one home in one image, is complete (2026-11-27; ADR-T01's notes of milestone TM1);
-TM2, three replicas simulated in one image, is next. The design record is
+TM2, three replicas simulated in one image, is under way: TESSERA §8's decisive test passes on a
+simulated group of three. The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package with
 its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
@@ -29,7 +30,7 @@ its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 | `Tessera-Objects` | `TesseraObject`, the application's remote objects, under the kernel's third root `RemoteObject` (hood item H1), a home's object table and allocation block with the immutable flag, the object codec of R3 and the copy of a graph |
 | `Tessera-Homes` | a home as an actor that allocates from blocks committed in its own term (§1.1.1, its readiness entry the term's first block): one keyed request as one turn that evaluates in a transaction it abandons and applies the committed transition, its operation a send or a clean block found by its code identity (`TesseraCode`, decision T22) and run after its preconditions, TESSERA §1.1.3's deeply immutable objects (`publishDeeplyImmutable`, `deeplyImmutableCopy`, `isDeeplyImmutable`; T23), recorded rejections, refusals that record nothing, sessions verified by their statement of issuance, logged status lookups and strict queries, effects as self-contained outbox items, recovery from the log |
 | `Tessera-Requests` | the caller's side: the router (stand-ins' forwarded messages as strict queries, or as Rejected(UndeclaredRead) inside a turn), sessions and request IDs, the façade: §1.2's block form `Tessera atomicOn:requestId:do:` (with preconditions `atomicOn:requestId:provided:do:`) and edition 16's send form `atomicOn:requestId:send:withArguments:` |
-| `Tessera-Simulation` | TM2's simulated deployment, deterministic so that a schedule replays: a seeded generator that decides faults (splitmix64), the simulated time's event queue, a node's durable store (checksummed entries and vote, a quota, one writer, corruption and rebuild) |
+| `Tessera-Simulation` | TM2's simulated deployment, deterministic so that a schedule replays: a seeded generator that decides faults (splitmix64), the simulated time's event queue, a node's durable store (checksummed entries and vote, a quota, one writer, corruption and rebuild), Raft's voter (`TesseraRaftNode`), and `TesseraWorld`, the actor that owns time, the network, the voters, the faults and the callers and hands the home replicas the baton one at a time; its tests include §8's decisive test |
 | `Tessera-Examples` | TESSERA §1.2's example: a stock whose last item two buyers race for, each sale with its shipment instruction in one transition, deployed in one image by `TesseraExampleDeployment`, the request in §1.2's own text; its tests are §7.2's one-home cases, with a sequential model that explains the log's history |
 | `Tessera-Spikes` | TM0's spikes, which tested the design's load-bearing assumptions |
 
