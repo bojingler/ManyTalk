@@ -320,13 +320,20 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         let child = start_node(&tessera, &corpus, &dir, id, (peers, clients), &lines);
         processes.0.push(Some(child));
     }
+    // The nodes build their images side by side and say they are ready in any order.
     let mut ready = BTreeSet::new();
-    for id in 1..=3 {
-        if wait_until_ready(&received, &mut seen, id) {
-            ready.insert(id);
-        }
+    while ready.len() < 3 {
+        let said = wait_for_line(
+            &received,
+            Duration::from_secs(300),
+            &mut seen,
+            |tag, line| line.trim() == format!("tessera node {tag} ready"),
+        );
+        let Some((id, _)) = said else {
+            panic!("the nodes did not all start: {seen:#?}");
+        };
+        ready.insert(id);
     }
-    assert_eq!(ready.len(), 3, "the nodes did not all start: {seen:#?}");
     // The caller, tagged 0, granted the three client ports.
     let mut more = Vec::new();
     for port in clients {
