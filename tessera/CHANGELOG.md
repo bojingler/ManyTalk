@@ -24,7 +24,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   each synced before it is acknowledged, and the term and vote in two copies, each replaced
   atomically. Every record is verified when read; on open, a torn tail (a short record at the end
   of the log) is cut, and any other damage stops the voter until it is rebuilt from its peers
-  (§2.1, §7.3). Raft's tests run over it too.
+  (§2.1, §7.3). Its tests run over a disk in memory with injected faults and again over real
+  files in `manytalk test`'s scratch directory, and Raft's tests run over it too.
 - **TESSERA for application developers** (the branch's decisions T34 to T36): the pages
   [`docs/guide.md`](docs/guide.md) (programming with TESSERA) and
   [`docs/answers.md`](docs/answers.md) (every answer and the caller's next step), and the Claude

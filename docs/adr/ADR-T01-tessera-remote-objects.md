@@ -1438,9 +1438,13 @@ push follows the full check of the first slice (T33, T21's moment).
     `TesseraRaftNodeTest`'s eight cases again over file stores, a restarted voter reopening its
     store from its disk. `TesseraRaftNodeTest` gained three hooks for it (`newStoreFor:`,
     `reopenStoreOf:`, `damageEntry:of:`).
-  - **Open:** the same over real files once H5 is merged (`manytalk test`'s scratch directory);
-    two processes on one data directory (§2.1, "two processes act as one voter") are kept apart
-    by the deployment for now, one directory per node.
+  - **Over real files** (after H5's merge, 2026-12-01 17:1x): `TesseraFileStoreOnFilesTest` runs
+    the 27 cases again on `SystemData`, each test in a directory of its own (`TesseraScratchDisk`,
+    `store-<n>`) of the scratch directory `manytalk test` grants the run; 26 pass, and the power
+    loss, which real files cannot be made to suffer, is skipped. Where no directory is granted
+    the cases are skipped.
+  - **Open:** two processes on one data directory (§2.1, "two processes act as one voter") are
+    kept apart by the deployment for now, one directory per node.
 - **Found on the way.**
   - A value class compares an Array or ByteArray field by identity, so two equal requests decoded
     apart are not `=`; the wire's tests compare field by field.

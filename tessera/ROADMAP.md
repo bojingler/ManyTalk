@@ -42,11 +42,11 @@ Appendix B are beyond this plan's horizon.
 - **Done: a data directory** (H5): `run --data-dir <dir>` grants one directory per process, with
   append-and-sync, ranged read, size, listing, delete, atomic replace and truncate
   (`SystemData`); `test` grants each run a scratch one.
-- **A voter's state in files** (`Tessera-Store`, built over a disk in memory; next over real
-  files): `TesseraFileStore`, the log as segments of checksummed records, the term and vote in two
-  copies replaced atomically, a torn tail cut on open and any other damage stopping the voter
-  (§2.1, §7.3). Full checkpoints wait for TM4's compaction: until then a node recovers by
-  replaying its log.
+- **Done: a voter's state in files** (`Tessera-Store`, tested over a disk in memory and over
+  real files): `TesseraFileStore`, the log as segments of checksummed records, the term and
+  vote in two copies replaced atomically, a torn tail cut on open and any other damage stopping
+  the voter (§2.1, §7.3). Full checkpoints wait for TM4's compaction: until then a node recovers
+  by replaying its log.
 - **The node:** one voter per process, made of:
   - Raft over sockets;
   - timers on the monotonic clock;
