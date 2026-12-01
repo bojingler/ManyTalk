@@ -172,7 +172,6 @@ pub mod defaults;
 pub mod exec;
 pub mod executor;
 pub mod families;
-/// The measuring build `interp-stats` (the engine plan's J0, D163; slice WS-J0A).
 #[cfg(feature = "interp-stats")]
 pub mod interp_stats;
 mod invocations;

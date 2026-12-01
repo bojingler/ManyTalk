@@ -14,9 +14,9 @@
 //!   words allocated and the store site's calls (ADR-033 B.1), both counted in `mt-heap`; the
 //!   attention polls, the safepoints' cancellation checks and the quanta; and the barrier's
 //!   accesses an instruction makes itself (instance variables, globals).
-//! - **The bytecodes by opcode** ([`bytecode`]), by their mnemonic.
-//! - **The primitives by name** ([`primitive`]): calls, failures (the body ran instead).
-//! - **The send sites** ([`site`]): every `send`, `superSend` and special-selector fallback by its
+//! - **The bytecodes by opcode** (`bytecode`), by their mnemonic.
+//! - **The primitives by name** (`primitive`): calls, failures (the body ran instead).
+//! - **The send sites** (`site`): every `send`, `superSend` and special-selector fallback by its
 //!   site — the identity hash of the frame's bytecodes object (`H1`, given at its allocation, so
 //!   the same wherever a collection moves it) and the instruction's `pc` — and the receiver's
 //!   class index. Per site the distinct classes (up to [`SITE_CLASSES`]), the sends, and two
