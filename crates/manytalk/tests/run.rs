@@ -652,3 +652,136 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
     }
     let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }
+
+/// ADR-T01 F row H12 (the branch's decision T28): `--no-step-limit` lifts the step budget and
+/// changes nothing else about `run` — an answer printed as before under either executor, the
+/// Transcript first, an unhandled exception and a deadlock reported with exit status 1. That an
+/// evaluation now runs past 200 million steps of its own is the parser's and `run`'s pass-through
+/// (`cli::tests::parses_runs_long_running_options`, `Session::run_own_unbounded`): spending the
+/// budget takes over a minute in a debug build, too long for this suite.
+#[test]
+fn without_the_step_limit_run_answers_as_before() {
+    let Some(image) = kernel("no-step-limit") else {
+        return;
+    };
+    let image_arg = image.to_str().unwrap();
+    for executor in [&[][..], &["--parallel"][..]] {
+        let unlimited = |expression: &str| {
+            let output = manytalk(
+                &[
+                    &[
+                        "run",
+                        "--no-step-limit",
+                        "--image",
+                        image_arg,
+                        "--eval",
+                        expression,
+                    ][..],
+                    executor,
+                ]
+                .concat(),
+            );
+            assert!(
+                !stderr(&output).contains("panicked"),
+                "{expression}: {}",
+                stderr(&output)
+            );
+            output
+        };
+        let answered = unlimited(
+            "| var n | n := 0. 1 to: 100000 do: [ :i | n := n + i ]. \
+             Transcript show: 'counted'; cr. n",
+        );
+        assert!(
+            answered.status.success(),
+            "{executor:?}: {}",
+            stderr(&answered)
+        );
+        assert_eq!(stdout(&answered), "counted\n5000050000\n", "{executor:?}");
+        let failed = unlimited("nil foo");
+        assert_eq!(failed.status.code(), Some(1), "{executor:?}");
+        assert!(
+            stderr(&failed).contains("doesNotUnderstand")
+                || stderr(&failed).contains("MessageNotUnderstood"),
+            "{executor:?}: {}",
+            stderr(&failed)
+        );
+        let parked = unlimited("Checkpoint await: #never");
+        assert_eq!(parked.status.code(), Some(1), "{executor:?}");
+        assert!(
+            stderr(&parked).contains("deadlock: "),
+            "{executor:?}: {}",
+            stderr(&parked)
+        );
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// ADR-T01 F row H12 (T28): an evaluation that serves runs until the process is stopped, its
+/// Transcript on standard output while it runs; `SIGTERM` and `SIGINT` stop it with their default
+/// action (`run` installs no handler), under either executor.
+#[cfg(unix)]
+#[test]
+fn a_serving_evaluation_runs_until_a_signal_stops_it() {
+    use std::io::BufRead;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    let Some(image) = kernel("serving") else {
+        return;
+    };
+    for (signal, number, executor) in [("-TERM", 15, None), ("-INT", 2, Some("--parallel"))] {
+        let mut node = common::manytalk_command()
+            .args([
+                "run",
+                "--no-step-limit",
+                "--image",
+                image.to_str().unwrap(),
+                "--eval",
+                "Transcript show: 'node up'; cr. \
+                 [ true ] whileTrue: [ SystemClock sleepMillis: 20 ]",
+            ])
+            .args(executor)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the manytalk binary runs");
+        let (lines, received) = std::sync::mpsc::channel();
+        let out = node.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(out).lines() {
+                let Ok(line) = line else { break };
+                if lines.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let first = received.recv_timeout(Duration::from_secs(60));
+        if first.as_deref() != Ok("node up") {
+            let _ = node.kill();
+            let output = node.wait_with_output().unwrap();
+            panic!("{signal}: {first:?}\n{}", stderr(&output));
+        }
+        // Still serving a while later.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(node.try_wait().unwrap().is_none(), "{signal}: it ended");
+        let killed = std::process::Command::new("/bin/kill")
+            .arg(signal)
+            .arg(node.id().to_string())
+            .status()
+            .unwrap();
+        assert!(killed.success());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = node.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                let _ = node.kill();
+                panic!("{signal} did not stop the process");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.signal(), Some(number), "{signal}: {status:?}");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

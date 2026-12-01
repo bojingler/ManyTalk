@@ -10,14 +10,16 @@
 //! --project` running the application's tests alone, `run --project`, `lint --project` reporting
 //! the application's findings alone, the load step announcing nothing while the primitives' own
 //! selectors announce in the running image (ADR-035 K.9, slice WS-MV1), the binary Cargo built
-//! finding the checkout's corpus with no `--kernel` (B.2's note, slice WS-CC3), and the usage rules
-//! of `--project` and `--kernel`. The
+//! finding the checkout's corpus with no `--kernel` (B.2's note, slice WS-CC3), `run --project`
+//! processes started together with build directories of their own and without the step limit
+//! (ADR-T01 F row H12, the branch's decision T28), and the usage rules of `--project`, `--kernel`
+//! and `--build-dir`. The
 //! browser's write-back under `serve --project` is `serve.rs`'s. Standard library only (ADR-007).
 
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 
 fn manytalk() -> Command {
     common::manytalk_command()
@@ -471,8 +473,166 @@ fn the_load_step_announces_nothing_and_the_primitives_own_selectors_do() {
     let _ = std::fs::remove_dir_all(project.parent().unwrap_or(&project));
 }
 
+/// `run --project … --build-dir <dir>` processes started at once on one project, each with its own
+/// directory (ADR-T01 F row H12, the branch's decision T28).
+fn start_in_build_dir(project: &Path, kernel: &Path, dir: &Path, more: &[&str]) -> Child {
+    manytalk()
+        .args([
+            "run",
+            "--project",
+            project.to_str().unwrap(),
+            "--kernel",
+            kernel.to_str().unwrap(),
+            "--build-dir",
+            dir.to_str().unwrap(),
+        ])
+        .args(more)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs")
+}
+
+/// What a build directory holds, sorted.
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// ADR-T01 F row H12 (the branch's decision T28): two `run --project … --build-dir` processes
+/// started at once on one project each build the project's image into their own directory — one
+/// made by the build, one that exists — and answer from it; nothing lands in the project's
+/// `build/`, and each directory holds its image alone, the atomic write's temporary file renamed.
+#[test]
+fn processes_with_build_directories_of_their_own_share_a_project() {
+    let Some(kernel) = kernel() else { return };
+    let project = shapes("build-dirs");
+    let nodes = project.parent().unwrap().join("nodes");
+    let (a, b) = (nodes.join("a"), nodes.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    let expression = ["--eval", "{ (Square side: 4) area. ShapeCatalog kinds }"];
+    let started = [
+        start_in_build_dir(&project, &kernel, &a, &expression),
+        start_in_build_dir(&project, &kernel, &b, &expression),
+    ];
+    for (child, dir) in started.into_iter().zip([&a, &b]) {
+        let output = child.wait_with_output().unwrap();
+        let err = text(&output.stderr);
+        assert!(output.status.success(), "{}: {err}", dir.display());
+        assert_eq!(text(&output.stdout), "#(16 #(#Square #Rect))\n");
+        assert!(
+            err.contains(&format!(
+                "manytalk run: built {}",
+                dir.join("Shapes.mtimage").display()
+            )),
+            "{err}"
+        );
+        assert_eq!(entries(dir), ["Shapes.mtimage"]);
+    }
+    assert!(
+        !project.join("build").exists(),
+        "the project's build/ is untouched"
+    );
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
+/// ADR-T01 F row H12 (T28), TESSERA's TM3 node as it is started: `run --project … --build-dir
+/// <dir> --no-step-limit --eval <serve>`, two at once on one project, one under the parallel
+/// executor. Each serves — its Transcript on standard output while it runs — until a signal stops
+/// it with the signal's default action (`SIGTERM`, `SIGINT`); the project's `build/` stays
+/// untouched and each directory holds its image alone.
+#[cfg(unix)]
+#[test]
+fn nodes_serve_until_a_signal_stops_them() {
+    use std::io::BufRead;
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::{Duration, Instant};
+    let Some(kernel) = kernel() else { return };
+    let project = shapes("nodes");
+    let nodes = project.parent().unwrap().join("nodes");
+    let serve = |name: &str| {
+        format!(
+            "Transcript show: 'node {name} up'; cr. \
+             [ true ] whileTrue: [ SystemClock sleepMillis: 20 ]"
+        )
+    };
+    let (serve_1, serve_2) = (serve("1"), serve("2"));
+    let started = [
+        (
+            "1",
+            "-TERM",
+            15,
+            start_in_build_dir(
+                &project,
+                &kernel,
+                &nodes.join("1"),
+                &["--no-step-limit", "--eval", &serve_1],
+            ),
+        ),
+        (
+            "2",
+            "-INT",
+            2,
+            start_in_build_dir(
+                &project,
+                &kernel,
+                &nodes.join("2"),
+                &["--no-step-limit", "--parallel", "--eval", &serve_2],
+            ),
+        ),
+    ];
+    for (name, signal, number, mut node) in started {
+        let (lines, received) = std::sync::mpsc::channel();
+        let out = node.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(out).lines() {
+                let Ok(line) = line else { break };
+                if lines.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let first = received.recv_timeout(Duration::from_secs(120));
+        if first.as_deref() != Ok(format!("node {name} up").as_str()) {
+            let _ = node.kill();
+            let output = node.wait_with_output().unwrap();
+            panic!("node {name}: {first:?}\n{}", text(&output.stderr));
+        }
+        assert!(node.try_wait().unwrap().is_none(), "node {name} ended");
+        let killed = Command::new("/bin/kill")
+            .arg(signal)
+            .arg(node.id().to_string())
+            .status()
+            .unwrap();
+        assert!(killed.success());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = node.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                let _ = node.kill();
+                panic!("{signal} did not stop node {name}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.signal(), Some(number), "node {name}: {status:?}");
+        assert_eq!(entries(&nodes.join(name)), ["Shapes.mtimage"]);
+    }
+    assert!(
+        !project.join("build").exists(),
+        "the project's build/ is untouched"
+    );
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
 /// The usage rules (exit status 2): `--kernel` needs `--project`; `--image` and `--sources-dir`
-/// are no `--project` options; `--project` names the roots, so a root beside it is refused; a
+/// are no `--project` options; `--project` names the roots, so a root beside it is refused;
+/// `run`'s `--build-dir` needs `--project` and is `run`'s alone (ADR-T01 F row H12); a
 /// directory without `project.st` is no project (exit status 1).
 #[test]
 fn the_project_options_and_their_usage_errors() {
@@ -507,6 +667,23 @@ fn the_project_options_and_their_usage_errors() {
             "at most an image path",
         ),
         (vec!["run", "--project"], "--project needs a directory"),
+        // ADR-T01 F row H12 (T28): `run`'s build directory belongs to a project.
+        (
+            vec!["run", "--build-dir", "b", "--eval", "3"],
+            "`--build-dir` needs `--project`",
+        ),
+        (
+            vec!["run", "--build-dir", "b", "--image", "i", "--eval", "3"],
+            "`--build-dir` needs `--project`",
+        ),
+        (
+            vec!["run", "--project", "p", "--build-dir", "b", "--image", "i"],
+            "`--image` is not a --project option",
+        ),
+        (
+            vec!["test", "--project", "p", "--build-dir", "b"],
+            "unknown test option `--build-dir`",
+        ),
     ] {
         let output = run(&args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");

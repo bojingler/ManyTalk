@@ -19,6 +19,34 @@
 //! `parallelCollect:`'s children, a helped producer — spends none of it, so a long parallel doit
 //! answers. An endless loop of the doit's own ends at the budget ("step budget exhausted"); one in
 //! a process it waits for runs until the command is stopped.
+//!
+//! # Long-running processes (ADR-T01 F row H12; the branch's decision T28)
+//!
+//! A node of TESSERA's TM3 is a `run --project … --eval …` whose evaluation serves until the
+//! process is stopped. Two options of `run` make that possible; everything else stays as it is:
+//! the executor (the reference one on the monotonic clock, or `--parallel`), the Transcript echoed
+//! to standard output as it is written and drained before a result line, the exit statuses.
+//!
+//! - **`--no-step-limit`** runs the evaluation without the step budget
+//!   ([`Session::run_own_unbounded`]): it ends when it answers, when it fails, at a deadlock, or
+//!   when the process is stopped, never with "step budget exhausted". Such a process keeps no copy
+//!   of its Transcript in memory ([`crate::host::HostSettings::discard_transcript`]); the echo
+//!   on standard output is unchanged.
+//! - **`--build-dir <dir>`**, under `--project` alone, builds the project's image into
+//!   `<dir>/<name>.mtimage` ([`crate::project::ResolvedProject::image_in`]; the directory made
+//!   when it is missing) instead of `<project>/build/<name>.mtimage`, so that processes started
+//!   together on one project each write and load an image of their own and nothing lands in the
+//!   project's `build/`. `run` takes no lock and writes no other file: the build's temporary
+//!   file, `.<name>.mtimage.writing-<pid>-<n>`, is beside the image and renamed over it. Given
+//!   without `--project` (with `--image`, or with neither), it is a usage error.
+//!
+//! **Stopping.** `run` installs no signal handler and reads no standard input: `SIGINT` and
+//! `SIGTERM` (and `SIGKILL`) end the process with the signal's default action, which is its
+//! stop — a shell reports 130 and 143 —, and the end of standard input changes nothing. Nothing
+//! is left to clean up: no lock, no token file; the Transcript's lines were flushed as they were
+//! written. The image stays in the build directory, replaced by the next start's build; a process
+//! stopped during its build leaves its temporary file, which a later build into the same
+//! directory removes once it is ten minutes old.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -41,12 +69,22 @@ pub struct RunArgs {
     pub project: crate::project::ProjectArgs,
     /// The runtime flags (`--seed`, ...).
     pub runtime: RuntimeOptions,
+    /// `--no-step-limit` (ADR-T01 F row H12, the branch's decision T28): the evaluation runs
+    /// without [`STEP_BUDGET`](crate::session::STEP_BUDGET), until it answers or the process is
+    /// stopped.
+    pub no_step_limit: bool,
+    /// `--build-dir <dir>` (H12, T28): under `--project`, the directory the project's image is
+    /// built into instead of `<project>/build/`.
+    pub build_dir: Option<PathBuf>,
 }
 
 /// Runs the command.
 pub fn run(args: &RunArgs) -> ExitCode {
     let image = match crate::project::resolve(&args.project).and_then(|project| match project {
-        Some(project) => crate::project::build_for(&project, "run"),
+        Some(project) => match &args.build_dir {
+            Some(dir) => crate::project::build_for_at(&project, "run", &project.image_in(dir)),
+            None => crate::project::build_for(&project, "run"),
+        },
         None => ensure_image(args.image.as_deref(), "run"),
     }) {
         Ok(image) => image,
@@ -68,6 +106,11 @@ pub fn run(args: &RunArgs) -> ExitCode {
         }
     };
     session.warn_if_pre_boot("run");
+    if args.no_step_limit {
+        // A process that runs until it is stopped keeps no copy of its Transcript: the host's
+        // buffer, which nothing under `run` reads, would grow with every line (H12).
+        session.settings.discard_transcript.set(true);
+    }
     let nil = session.interp.nil();
     if let Some(source) = &args.eval {
         for warning in session.doit_warnings(source) {
@@ -103,7 +146,11 @@ pub fn run(args: &RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let outcome = session.run_own_bounded(pid);
+    let outcome = if args.no_step_limit {
+        session.run_own_unbounded(pid)
+    } else {
+        session.run_own_bounded(pid)
+    };
     let printed = match &outcome {
         Outcome::Step(Step::Done(value)) => Some(session.print_string(pid, *value)),
         _ => None,
