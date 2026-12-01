@@ -212,6 +212,11 @@ administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by 
   default action, and nothing is left to clean up
   ([docs/cli.md](docs/cli.md#a-long-running-process)).
 
+- **TESSERA for application developers** (the branch's decisions T34 to T36): the pages
+  `tessera/docs/guide.md` (programming with TESSERA) and `tessera/docs/answers.md` (every answer
+  and the caller's next step), and the Claude Code plugin `tessera` in a marketplace of its own,
+  `tessera/claude-code`, beside ManyTalk's `manytalk` plugin, which it needs: its skill `requests`
+  and a first graded case, a checkout that retries under the same request ID.
 - **TESSERA across processes, TM3's first slice** (ADR-T01's TM3 notes; the branch's decisions
   T28 to T30): the project's `Tessera-Net` frames a payload with its length and its checksum C,
   verified on read (§7.3), encodes a caller's deliveries and a home's answers, and serves a home

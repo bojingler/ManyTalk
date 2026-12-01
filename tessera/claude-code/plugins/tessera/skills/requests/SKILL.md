@@ -1,0 +1,110 @@
+---
+name: requests
+description: >-
+  Writing TESSERA requests and handling their answers in a ManyTalk application: remote objects
+  (TesseraObject subclasses) in homes and the stand-ins callers hold; Tessera
+  atomicOn:requestId:do:, its provided: preconditions and its send form; sessions and request IDs
+  and retrying under the same request ID; the rules of a turn (no effect but Tessera outbox
+  enqueue:, no message to another home's object, clean blocks, results that are values or live
+  references); strict queries and stale reads; and every answer — a recorded result,
+  TesseraRejected, TesseraRequestIdConflict, TesseraUnavailable, TesseraMutationRequiresRequest,
+  and a home's raw responses (committed, rejected, outcomeUnknown, notAdmitted, redirect, read,
+  queryFailed, unavailable, stale) — with the caller's next step. Use when code sends to a remote
+  object, writes, sends or retries a TESSERA request, or handles a TESSERA answer or error.
+---
+
+# TESSERA requests and their answers
+
+TESSERA keeps an application's objects in **homes**, each with one serial history that a group of
+replicas agrees on. A **request** changes a home's objects **at most once per key**, however often
+it is sent, and every answer says honestly what is known (TESSERA §1.2, §1.4). This skill is how
+to write requests and read their answers. The image is reached through the `manytalk` plugin's
+server; its workflow (`manytalk:workflow`) and its language rules (`manytalk:language`) hold here
+too.
+
+## The one rule
+
+**An operation that is not answered authoritatively is retried under the same request ID.** Never
+make a fresh token or a fresh session for a retry: that is a new request, and it may run a second
+time. The same request ID can be retried as often as needed; the home answers a recorded key from
+its record and never runs it again.
+
+## Writing a request
+
+```smalltalk
+| alice id |
+alice := TesseraSession issuedBy: anAuthority to: 'alice' utf8Encoded.
+"The token names the operation: an order ID, never time or chance."
+id := alice requestId: anOrderId.
+Tessera atomicOn: stock requestId: id do: [
+    | remaining |
+    remaining := stock reserveOneOrFail.
+    Tessera outbox enqueue: (TesseraShipOrder for: anOrderId).
+    remaining ]
+```
+
+- `stock` is a **stand-in**: the caller's form of a remote object, a value of its OID and timeline.
+- The block form ships the block by its code identity and its captured values; the send form
+  is `Tessera atomicOn: stock requestId: id send: #sellOneFor: withArguments: { anOrderId }`.
+- `Tessera atomicOn:requestId:provided:do:` adds preconditions, blocks that must answer `true`;
+  one that does not records a rejection.
+
+## The rules of a turn
+
+| Inside the request's block | Because |
+|---|---|
+| Change the home's objects freely | the turn runs in a transaction that is abandoned; its change is committed as an entry and applied by every replica |
+| No I/O, clock, entropy, spawn or message to another actor: refused, the request `NotAdmitted` | a turn must be replayable |
+| Effects only through `Tessera outbox enqueue: aValue` (a value or a live reference) | each becomes an outbox item recorded with the change |
+| No message to another home's object: recorded as `Rejected(UndeclaredRead)` | declared dependencies come later (staging) |
+| A clean block: no `self`, `super`, instance or class-side variable, `thisContext`, outer `var` cell or non-local return (`isClean`); otherwise `CleanBlockError` before sending | it is rebuilt at the home from its code and captured values |
+| Answer a value or a remote object; anything else is recorded as a rejection | only values and remote objects leave a home |
+| `publishDeeplyImmutable`, `deeplyImmutableCopy`, `isDeeplyImmutable` for immutable graphs | TESSERA §1.1.3 |
+| Stay within the profile's bounds (`TesseraProfile`: 16 effects, a 64 KiB result, a 960 KiB transition, a 1 MiB entry); past one the request is `NotAdmitted`, nothing recorded | Appendix A |
+
+## Reading the answers
+
+| You get | Next |
+|---|---|
+| a value or a stand-in | the recorded result: done |
+| `TesseraRejected` (`reason`, `detail`) | recorded as rejected: done, it stays so under this ID |
+| `TesseraRequestIdConflict` | the ID completed under another operation: fix the caller |
+| `TesseraUnavailable` | not known now (the outcome may be unknown, or the home did not admit it): **retry under the same ID**, later; a text naming `malformed` or `LimitExceeded` will not change by retrying, so fix the request |
+
+Retry with backoff under the same request ID:
+
+```smalltalk
+sell: anOrderId for: aSession
+    | id |
+    id := aSession requestId: anOrderId.
+    1 to: 5 do: [ :attempt |
+        [ ^ Tessera atomicOn: stock requestId: id send: #sellOneFor: withArguments: { anOrderId } ]
+            on: TesseraUnavailable
+            do: [ :e |
+                SystemClock sleepMillis: 100 * attempt.
+                e return: nil ] ].
+    ^ TesseraUnavailable new signal: 'no answer yet: retry later under the same request ID'
+```
+
+## Reading without changing
+
+- A message to a stand-in from outside a turn is a **strict query**, logged at the home. A query
+  that would store, publish or enqueue answers `TesseraMutationRequiresRequest`: send a request
+  instead. A failing one signals `TesseraRejected`; `TesseraUnavailable` means read again later.
+- A **stale read** (the home's `readStale:minimum:`) reads one replica without the log and names
+  the revision it read; with a minimum position it answers `NoCachedValue` until the replica has
+  reached it.
+
+## Below the façade
+
+A raw delivery (`Tessera attemptOn:…`) or a caller in another process (`TesseraNodeClient`) sees
+the home's `TesseraResponse` itself. [references/answers.md](references/answers.md) has every
+`kind`, whether it is authoritative, and the next step: above all, `#outcomeUnknown` and
+`#notAdmitted` are retried under the same key, `#redirect` goes to the leader it names, and
+`#unavailable` to a query is no failure of the query.
+
+## Proving it
+
+Test a request the way TESSERA's own tests do: the request, its retry under the same ID (the same
+receipt, no second effect), a rejection that stays rejected, a query after it. Run them in the
+image (`run_tests`), then from the files with `manytalk test --project .` (`manytalk:testing`).

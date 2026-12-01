@@ -1,0 +1,112 @@
+# Programming with TESSERA
+
+TESSERA puts an application's objects in **homes**. Each home keeps **one serial history**,
+replicated by a group of voters. A request changes a home's objects **at most once per key**,
+however often it is sent, and every answer says honestly what is known. The specification is
+[`spec/TESSERA_foundation_specification.md`](../../spec/TESSERA_foundation_specification.md);
+this page is how to use it on ManyTalk. The design record is
+[ADR-T01](../../docs/adr/ADR-T01-tessera-remote-objects.md). How to read each answer is
+[answers.md](answers.md).
+
+## The model
+
+- **A home** holds a root object and everything it reaches. Its objects change only through its
+  history: one entry after the other, the same on every replica (§1.2, §2.2).
+- **A remote object** is an instance of a `TesseraObject` subclass, under the third root
+  `RemoteObject`. It lives in one home and is the only kind of object that other homes and
+  callers may reference. Kernel collections, values and other objects inside it are the home's
+  own and never leave it (decision T16).
+- **A stand-in** is how a caller holds a remote object: its OID and timeline, a value that crosses
+  every boundary. A message sent to a stand-in from outside a turn is a **strict query** at its
+  home (§1.1.4, §2.3).
+- **A request** is a keyed change: a block, or a selector with arguments, run at the home in one
+  turn, at most once under its **key** (timeline, home, caller, session, token; §1.4). Its result
+  and effects are recorded in the home's history; a retry under the same key is answered from
+  that record, never run again.
+- **A turn** runs inside a transaction that is always abandoned. What it changed is encoded and
+  committed as an entry, and every replica, the leader too, applies that entry (§1.2, ADR-T01 C).
+
+## A first request
+
+TESSERA §1.2's example is deployed in one image by `TesseraExampleDeployment`: a stock whose last
+item two buyers race for. In a workspace of the image:
+
+```smalltalk
+| d alice |
+d := TesseraExampleDeployment withStock: 1.
+alice := d sessionFor: 'alice'.
+d sell: 'order-1' for: alice.
+d stock count
+```
+
+`sell:for:` is a keyed request of the send form:
+
+```smalltalk
+Tessera atomicOn: stock
+    requestId: (aSession requestId: anOrderId)
+    send: #sellOneFor:
+    withArguments: { anOrderId }
+```
+
+and `TesseraExampleDeployment class >> reserveFrom:requestId:orderId:` shows the block form:
+
+```smalltalk
+Tessera atomicOn: stock requestId: requestId do: [
+    | remaining |
+    remaining := stock reserveOneOrFail.
+    Tessera outbox enqueue: (TesseraShipOrder for: orderId).
+    remaining ]
+```
+
+The reservation, the recorded value of `remaining` and the shipment instruction are one
+transition, made at most once under `requestId`. A second buyer is answered with the recorded
+rejection (`TesseraRejected`, sold out). `TesseraExampleDeployment walk` walks the example in the
+browser tools.
+
+## The rules of a turn
+
+| Inside a turn | Why |
+|---|---|
+| Change the home's objects freely; they are private until the entry commits | The turn's transaction is abandoned and its change applied from the entry (§1.2) |
+| No I/O, clock, entropy, spawn or send to another actor: refused before effect, the request `NotAdmitted` | A turn must be replayable; effects go through the outbox (§1.5) |
+| Effects: `Tessera outbox enqueue: aValue` (a value or a live reference) | Each becomes a self-contained outbox item, recorded with the entry (§6.4.1) |
+| A message to another home's object is `Rejected(UndeclaredRead)` | Declared dependencies come with staging (TESSERA §1.2 rule 3; TM5) |
+| A block request's block must be clean: no `self`, `super`, instance or class-side variable, no `thisContext`, no captured `var` cell of an outer scope, no non-local return (`BlockClosure >> isClean`); otherwise `CleanBlockError` before anything is sent | It is shipped by its code identity and its captured values (decisions T18, T22) |
+| A result is a value or a live reference to a remote object; anything else is recorded as a rejection (`#resultNotAValue`) | Only values and remote objects cross (T16) |
+| A precondition (`atomicOn:requestId:provided:do:`) that does not answer `true` records a rejection | §1.2, REJ reason 2 |
+| `publishDeeplyImmutable`, `deeplyImmutableCopy`, `isDeeplyImmutable` | Deep immutability (§1.1.3, T23) |
+
+## Keys, sessions and retries
+
+- A **session** is issued to a caller by the identity authority:
+  `TesseraSession issuedBy: anAuthority to: aCallerName utf8Encoded`.
+- A **request ID** is the session and a token: `aSession requestId: aToken`. Choose the token
+  from what identifies the operation in your domain (an order ID), never from time or chance.
+- **Retry under the same request ID**, as often as needed, until the answer is final. A fresh token
+  or session is a new request and may run a second time. `Tessera` already sends a delivery the
+  home did not admit again under the same key, up to `Tessera attemptBound` times.
+- Another binding under a key that completed is `TesseraRequestIdConflict`: a token names one
+  operation.
+
+## Reading without changing
+
+- A message to a stand-in outside a turn is a strict query: logged, read on the leader, against
+  everything committed before it (§2.3). A query that would store is refused
+  (`TesseraMutationRequiresRequest`); a failing one signals `TesseraRejected`.
+- A stale read (`TesseraHome >> readStale:minimum:`) reads one replica's applied state without the
+  log, naming the revision it read; with a minimum position it waits for nothing and answers
+  `NoCachedValue` when the replica has not reached it (T25).
+
+## Limits
+
+The profile P0-default-22's bounds hold (`TesseraProfile`), and a turn that passes one is
+`NotAdmitted` and records nothing: at most sixteen effects or 64 KiB of encoded instructions, a
+result of 64 KiB, a transition charged 960 KiB (R5.5), an entry of 1 MiB. A turn's cost grows
+with what it writes, not with the size of its home (ADR-T01's TM2 notes).
+
+## Where to go next
+
+- [answers.md](answers.md): every answer and the caller's next step.
+- The project's [README](../README.md): the packages and the milestones.
+- [history-format.md](history-format.md) and [checker.md](checker.md): the histories the gate runs
+  write and the checker written apart that reads them.
