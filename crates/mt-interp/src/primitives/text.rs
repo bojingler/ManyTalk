@@ -324,6 +324,12 @@ impl CharPositions {
         (offset < bytes.len()).then(|| (unit_at(bytes, offset).0, offset))
     }
 
+    /// Whether a way holds a position in `string`, in test builds.
+    #[cfg(test)]
+    fn follows(&self, string: Oop) -> bool {
+        self.ways.iter().any(|w| w.string == string)
+    }
+
     #[cfg(test)]
     fn count(&mut self, units: usize) {
         self.walked += units as u64;
@@ -365,6 +371,27 @@ pub fn character_code_point(
     })
 }
 
+/// The character at the 0-based character `index` of the byte object `receiver`, whose bytes the
+/// process read as `bytes`, `None` past the end — `String >> at:`'s choice of path: the byte at
+/// `index` for a value of the ASCII kind (ADR-021 E.4 b); the worker's `positions` for another
+/// completed value, whose bytes never change (slice WS-K54); [`char_at`]'s prefix check and
+/// decoding for a byte object that is not a completed value, whose bytes may still change.
+fn string_char(
+    positions: &mut CharPositions,
+    heap: &Heap,
+    receiver: Oop,
+    bytes: &[u8],
+    index: usize,
+) -> Option<char> {
+    if heap.is_ascii(receiver) {
+        char_at(bytes, index, true)
+    } else if heap.is_completed(receiver) {
+        positions.char_at(receiver, bytes, index)
+    } else {
+        char_at(bytes, index, false)
+    }
+}
+
 /// `String >> at:` (1-based character index into UTF-8; no copy): in O(1) for a value of the
 /// ASCII kind (ADR-021 E.4 b; [`char_at`]); for another completed value from the worker's last
 /// position in it ([`CharPositions`], slice WS-K54), so that a loop over its characters is
@@ -382,17 +409,13 @@ pub fn string_at(
     };
     let receiver = call.receiver(process);
     let found = match app_bytes_in(interp, heap, process, receiver) {
-        Ok(bytes) if index >= 1 => {
-            let index = index as usize - 1;
-            if heap.is_ascii(receiver) {
-                char_at(&bytes, index, true)
-            } else if heap.is_completed(receiver) {
-                // Slice WS-K54: a completed value's bytes never change; the worker's positions.
-                interp.char_positions.char_at(receiver, &bytes, index)
-            } else {
-                char_at(&bytes, index, false)
-            }
-        }
+        Ok(bytes) if index >= 1 => string_char(
+            &mut interp.char_positions,
+            heap,
+            receiver,
+            &bytes,
+            index as usize - 1,
+        ),
         Ok(_) | Err(AccessFault::NoSuchSlot) => return Ok(PrimResult::Fail),
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
@@ -827,8 +850,12 @@ pub fn byte_buffer_as_byte_array(
 
 #[cfg(test)]
 mod tests {
-    use super::{CharPositions, char_at, char_count, lossy_chars, unit_at, unit_before};
-    use mt_core::Oop;
+    use super::{
+        CharPositions, char_at, char_count, lossy_chars, string_char, unit_at, unit_before,
+    };
+    use crate::Interpreter;
+    use mt_core::{Branch, ClassIndex, Oop, WorkerId};
+    use mt_heap::{AllocRequest, Heap, HeapConfig, RootSet};
 
     /// Byte strings covering ASCII, multi-byte characters before, after and around an index,
     /// and invalid sequences (each one U+FFFD under `from_utf8_lossy`).
@@ -1099,5 +1126,78 @@ mod tests {
             positions.walked
         );
         assert!((n * n / 2) as u64 > 1_000 * (forward + backward));
+    }
+
+    /// A heap of its own for the tests that need real objects.
+    fn small_heap() -> Heap {
+        Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        })
+    }
+
+    #[test]
+    fn string_at_reads_only_a_completed_string_not_of_the_kind_through_the_positions() {
+        // Slice WS-K54: `String >> at:`'s choice of path. A completed String with characters
+        // beyond ASCII is read through the positions, which then follow it; a completed ASCII
+        // String has the kind and a byte object not completed keeps the prefix check and the
+        // decoding, neither taking a way; all three answer the decoding's characters.
+        let mut heap = small_heap();
+        let mut roots = RootSet::new();
+        let class = ClassIndex::new(1).unwrap();
+        let plain = "\u{e4}\u{2192}".repeat(30);
+        let ascii = "ab".repeat(30);
+        for (bytes, complete) in [
+            (plain.as_bytes(), true),
+            (ascii.as_bytes(), true),
+            (plain.as_bytes(), false),
+        ] {
+            let request = AllocRequest::bytes(class, bytes.len()).in_branch(Branch::Value);
+            let oop = heap.alloc(WorkerId(0), &mut roots, request).unwrap();
+            heap.set_bytes(oop, bytes);
+            if complete {
+                heap.complete_value(oop, 7).unwrap();
+            }
+            roots.oops.push(oop);
+        }
+        let [completed, kind, construction] = roots.oops[..] else {
+            panic!("three objects");
+        };
+        assert!(!heap.is_ascii(completed) && heap.is_ascii(kind));
+        assert!(!heap.is_completed(construction));
+        let mut positions = CharPositions::default();
+        for (oop, text, followed) in [
+            (completed, &plain, true),
+            (kind, &ascii, false),
+            (construction, &plain, false),
+        ] {
+            let bytes = text.as_bytes();
+            for (i, c) in text.chars().enumerate() {
+                assert_eq!(string_char(&mut positions, &heap, oop, bytes, i), Some(c));
+            }
+            assert_eq!(
+                string_char(&mut positions, &heap, oop, bytes, bytes.len()),
+                None
+            );
+            assert_eq!(positions.follows(oop), followed, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_collection_empties_the_positions() {
+        // Slice WS-K54: every collection traces the interpreter, whose trace forgets the
+        // positions with the method cache — an oop may name another object afterwards.
+        let mut heap = small_heap();
+        let mut interp = Interpreter::new(&heap);
+        let text = "\u{e4}".repeat(100);
+        let string = Oop::from_address(0x50_0000);
+        assert_eq!(
+            interp.char_positions.char_at(string, text.as_bytes(), 40),
+            Some('\u{e4}')
+        );
+        assert!(interp.char_positions.follows(string));
+        heap.collect(&mut [&mut interp]);
+        assert!(!interp.char_positions.follows(string));
     }
 }

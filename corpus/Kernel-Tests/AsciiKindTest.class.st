@@ -1,9 +1,9 @@
 "Tests of the ASCII kind (ADR-021 E.4 b, slice WS-A11.3; the ADR-001 amendment): completion
 records that a String, Symbol or ByteArray value's bytes are all ASCII in the header's format kind
 (variableByteAscii), so that String >> at: and size answer such a value in constant time — each
-byte one character —, where at: on a String with other bytes decodes from the position it read
-last in that String (slice WS-K54: a loop over its characters is linear) and size decodes the
-whole. Observed through the section 31 diagnostic RuntimeDiagnostics isAscii:. The kind is
+byte one character —, where at: on a completed String with other bytes decodes from the position
+the runtime kept for that String (slice WS-K54: past its first 32 characters a loop over them
+costs constant time a character) and size decodes the whole. Observed through the section 31 diagnostic RuntimeDiagnostics isAscii:. The kind is
 set at completion only (ADR-015 section 5.1), by every path that completes a byte value — the image
 builder's literals, the live compiler's, the primitives that answer a String, Symbol or ByteArray
 — and never by a reader; at: and size answer the same characters for either kind, and equality

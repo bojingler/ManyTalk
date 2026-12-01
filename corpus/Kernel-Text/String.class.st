@@ -3,12 +3,13 @@ ADR-004): two strings are equal exactly when they hold the same characters, and 
 because Symbol has its own domain. The literal 'text' denotes a String. My representation
 (encoding, indexing structure) belongs to the runtime; at: and size are primitives, in constant
 time when every character is ASCII — the runtime records it when the string is completed (ADR-021
-E.4 b). Otherwise at: decodes from the position it read last in the string, so that a loop over
-the characters, forward or backward, costs constant time a character (slice WS-K54), and size
-takes time proportional to the length. Mutable text
-is built with StringBuilder, and every derived string (collect:, copyFrom:to:, , reversed,
-asUppercase) is a fresh value produced by a builder. Ordering (<, <=, >, >=) compares code
-points lexicographically and is a separate protocol from equality."
+E.4 b). Otherwise at: on a completed string decodes from the position the runtime kept for it
+when an index from 32 on was read last, so that a loop over the characters, forward or backward,
+costs constant time a character past the first 32 (slice WS-K54); a string not yet completed is
+decoded from its start, and size takes time proportional to the length. Mutable text is built
+with StringBuilder, and every derived string (collect:, copyFrom:to:, , reversed, asUppercase) is
+a fresh value produced by a builder. Ordering (<, <=, >, >=) compares code points
+lexicographically and is a separate protocol from equality."
 Class {
 	#name : #String,
 	#superclass : #ValueSequence,

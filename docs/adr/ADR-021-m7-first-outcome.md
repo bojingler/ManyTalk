@@ -9011,7 +9011,8 @@ release machine (no Windows run: `scripts/package.sh`'s Windows branch is unchan
 ## Implementation notes of slice WS-K54 (`String >> at:` beyond the ASCII kind, 2026-12-01)
 
 Slice WS-K54 (E.4 b; the administrator's decision D131's bounded form; WS-J0A's finding) on branch
-`ws-k54` from main 9f55fc15, 05:12 to 05:55 by `date`, on the shared Mac, nothing timed. WS-J0A's
+`ws-k54` from main 9f55fc15, 05:12 to 05:55 and, after its review, 06:53 to TIME2 by `date`, on the
+shared Mac, nothing timed. WS-J0A's
 samples put 30 % of the reference suite's ten heaviest tests in `char_at`, behind `String >> at:`:
 E.4 (b) left a String with a byte from 0x80 on at O(index) a call ("Non-ASCII strings keep O(index)
 `at:`"), so a loop over its characters was quadratic in its length.
@@ -9057,9 +9058,11 @@ walked 12.5 × 10⁹.
   character the decoding from the start answers.
 - **No invalidation but the collections'.** An oop names another object only after a collection
   has moved or dropped the first — a discarded attempt's objects included, which the next
-  collection drops (`Heap::discard_attempt`); `basicResize:` refuses values, and public `become:`
-  is refused (§28.5). Every collection traces every interpreter, and `Interpreter`'s trace empties
-  the positions where it empties the method cache and the operation cache, which rest on the same
+  collection drops (`Heap::discard_attempt`); `basicResize:` refuses values; `become:` has no
+  primitive — §28.5 makes a public one optional and none is built, `Object >> become:` answering
+  `#refused` —; and a value's evolution constructs new values, never modifying a completed one
+  (§28.6.3). Every collection traces every interpreter, and `Interpreter`'s trace empties the
+  positions where it empties the method cache and the operation cache, which rest on the same
   rule. Each way keeps its String's byte count too, compared at every use.
 - **The decoding is the lossy one, unit by unit.** `unit_at` reads the unit at a boundary as
   `Utf8Chunks` reads it — one character, or one invalid sequence as U+FFFD —, from the four bytes
@@ -9072,7 +9075,14 @@ walked 12.5 × 10⁹.
   before the boundary when there is none (a stray continuation byte), or at the start.
 - **Debug builds refuse a write into any completed value** (`mt-heap`: `set_byte`, `set_bytes`,
   `update_unit_seqcst`), not only into one of the kind: the positions rest on it as the kind does.
-  `mt-heap`'s, `mt-interp`'s and `mt-conformance`'s suites met no such write.
+- **A layer's merge drops the enclosing label's own undo entries** (ADR-020 B.2's amendment of
+  this slice; the review's finding). A merge kept every entry of the layer's segment, so an
+  attempt that allocated a String, had a layer write its bytes, completed it after the merge and
+  then failed restored the bytes of a completed value: the stricter check refused it, its
+  message allocating inside the rollback's `NoAllocZone` and so aborting the process — as main's
+  check already did for ASCII bytes. Release builds were unaffected, the String lying in the
+  discarded chunks. The merge now keeps, from the layer's mark on, only the entries for objects
+  the enclosing label does not hold (`UndoLog::retain_from`).
 - **No layout changes.** The header, the format kinds, the image format and the runtime layout
   version stay; the positions are the interpreter's, in no image and no process record.
 - **Documents:** `corpus/PRIMITIVES.md`'s `stringAt` row, `docs/architecture.md`, the class
@@ -9088,9 +9098,17 @@ the end, two Strings in turn), `a_position_is_used_only_for_its_own_string_and_l
 `a_scan_through_positions_is_linear_by_the_units_walked` (the order by counts: over 16 384
 characters a forward scan walks one unit a character, a backward one at most twice the length, a
 search that steps back at most six units a character, where the decoding from the start walks about
-n² / 2). SUnit: `AsciiKindTest >> testAtAnswersEveryCharacterOfALongPlainStringInAnyOrder` (16 384
-characters of one to four bytes, forward, backward, by strides, across two collections and in turn
-with a second String, under both executors).
+n² / 2), `string_at_reads_only_a_completed_string_not_of_the_kind_through_the_positions` (the
+primitive's choice of path over real objects: a completed String beyond ASCII followed, one of the
+kind and a byte object not completed not) and `a_collection_empties_the_positions`; `mt-interp`'s
+transaction tests
+`an_abort_restores_nothing_into_a_value_the_attempt_completed_after_a_layer_wrote_it` (the
+review's case, with ASCII bytes and others, aborting before the fix in a debug build) and
+`a_merge_keeps_the_undo_entries_of_older_objects_alone`; `mt-process`'s
+`a_merge_keeps_the_entries_it_is_told_to_from_the_mark_on_in_order`. SUnit: `AsciiKindTest >>
+testAtAnswersEveryCharacterOfALongPlainStringInAnyOrder` (16 384 characters of one to four bytes,
+forward, backward, by strides, across two collections and in turn with a second String, under both
+executors).
 
 **Checks** (untimed): `cargo test -p mt-interp` (214 passed), `-p mt-heap` (259 passed, 1
 ignored) and `-p mt-conformance` (134 passed, 3 ignored); clippy and rustdoc for macOS and

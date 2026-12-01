@@ -29,7 +29,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   position in the last few such Strings it read and decodes from there, forward or backward,
   forgetting the positions at every collection; the answers are the same, an invalid UTF-8
   sequence still one U+FFFD, and a String of the ASCII kind is read as before. Debug builds now
-  refuse a write into the bytes of any completed value, not only of one of the ASCII kind.
+  refuse a write into the bytes of any completed value, not only of one of the ASCII kind, and an
+  `atomicNested:` layer's merge no longer keeps undo entries for the objects of the attempt or
+  layer it merges into ([ADR-020](docs/adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md)
+  B.2's amendment): an attempt that completed such an object after the layer and then failed
+  restored its bytes, which a debug build refused by aborting.
 
 ### Fixed
 
