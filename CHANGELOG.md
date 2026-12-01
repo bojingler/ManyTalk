@@ -851,6 +851,15 @@ by the administrator (D151).
   `byteArrayCopyFrom` (pure), transactional and admitted in Level 0's speculative attempts. In a
   release build a replace of 1 MiB takes about 0.55 ms where the loop took 0.50 s, and a copy of
   1 MiB about 0.85 ms where the inherited method took 2.24 s.
+- **A checker of TESSERA's gate histories, written apart from the implementation** (the branch's
+  decision T27; TESSERA §7.1, §7.2, §7.8; slice tessera-checker): in `crates/mt-conformance`, from
+  the specification and `tessera/docs/history-format.md` alone, the oracle of §7.2 for one home and
+  `stock-1` — every outcome, read, status and receipt computed again, never taken from the log; one
+  serial history in real time; §1.4's status order; spent decided from the committed prefix — on
+  51 generated fixtures (`tessera_oracle`, with `TESSERA_HISTORIES` for a directory of gate
+  histories), and the executable model of §7.8 for Phase 0a on `stateright` with its seeded
+  defects and a progress check under a published fairness assumption (`tessera_model`).
+  [tessera/docs/checker.md](tessera/docs/checker.md) says what it checks and assumes.
 
 ## [0.5.0] - 2026-11-21
 

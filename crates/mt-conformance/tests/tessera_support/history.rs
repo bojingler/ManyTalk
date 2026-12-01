@@ -1,0 +1,963 @@
+//! The history reader: `tessera/docs/history-format.md` (version 1) into Rust values. Malformed
+//! input is an error naming its line.
+//!
+//! Beside version 1 the reader takes what the format does not yet name and the oracle needs for
+//! the orders of TESSERA §7.2 (L2136–L2141, L2143–L2144), as `tessera/docs/checker.md` proposes
+//! them for its next version: the responses `closedSession`, `retiredRequest` (with
+//! `disposition` `"wasCommitted"` or `"wasRejected"`) and `sessionRetired` (with `disposition`
+//! `"noAdmissions"`, `"hadAdmissions"` or `null`), and the entries `retirement` (`key`),
+//! `sessionClose` (`session`) and `sessionCompact` (`session`, `disposition`). Nothing of version
+//! 1 changes meaning by them.
+//!
+//! Where version 1 leaves a form open, the reader takes each that the specification allows: a
+//! committed reply and a committed outcome may leave out their instructions (the entry's
+//! `effects` hold them); a read observation names its query as the query or as the hex of
+//! `H(TCE(QUERY))`, R8's subject, and its result as a value or as `{"kind": "committed",
+//! "result": …}`. `time`, `node` and other fields the checker does not use are ignored.
+
+use std::fmt;
+
+use super::json::Json;
+
+/// A malformed history: the line (from 1) and what is wrong with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl fmt::Display for HistoryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+/// A 16-byte OID or effect ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Oid(pub [u8; 16]);
+
+impl Oid {
+    /// The serial the allocation blocks count in: the low 64 bits, big-endian. The format names
+    /// no mapping from an OID to the `serials` of a block; this is the checker's reading
+    /// (`tessera/docs/checker.md`, "Assumptions").
+    pub fn serial(&self) -> u64 {
+        u64::from_be_bytes(self.0[8..].try_into().expect("8 bytes"))
+    }
+
+    /// The ID whose 16 bytes are `n`, big-endian.
+    pub fn from_serial(n: u64) -> Oid {
+        let mut b = [0u8; 16];
+        b[8..].copy_from_slice(&n.to_be_bytes());
+        Oid(b)
+    }
+
+    pub fn hex(&self) -> String {
+        hex(&self.0)
+    }
+}
+
+impl fmt::Display for Oid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.hex())
+    }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A ManyTalk value as the format writes it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Value {
+    Nil,
+    True,
+    False,
+    Int(i128),
+    /// An integer beyond 128 bits: its decimal digits, normalized (no `+`, no leading zero).
+    BigInt(String),
+    Str(String),
+    Sym(String),
+    Bytes(Vec<u8>),
+    Array(Vec<Value>),
+    Ref {
+        oid: Oid,
+        timeline: u64,
+    },
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::Nil => f.write_str("nil"),
+            Value::True => f.write_str("true"),
+            Value::False => f.write_str("false"),
+            Value::Int(n) => write!(f, "{n}"),
+            Value::BigInt(s) => f.write_str(s),
+            Value::Str(s) => write!(f, "{s:?}"),
+            Value::Sym(s) => write!(f, "#{s}"),
+            Value::Bytes(b) => write!(f, "#[{}]", hex(b)),
+            Value::Array(items) => {
+                f.write_str("{")?;
+                for (i, v) in items.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(". ")?;
+                    }
+                    write!(f, "{v}")?;
+                }
+                f.write_str("}")
+            }
+            Value::Ref { oid, timeline } => write!(f, "ref({timeline}, {oid})"),
+        }
+    }
+}
+
+/// A request key (§1.4): the caller, the session and the token; the timeline and the home are
+/// the header's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Key {
+    pub caller: String,
+    pub session: u64,
+    pub token: Value,
+}
+
+impl fmt::Display for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({}, {}, {})", self.caller, self.session, self.token)
+    }
+}
+
+/// A binding as the format writes it: the receiver, the selector (`<block>` for a block request,
+/// which names the block's code identity) and the arguments.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Binding {
+    pub receiver: Oid,
+    /// The receiver's timeline where it was written as a live reference, `None` for a bare OID.
+    pub receiver_timeline: Option<u64>,
+    pub selector: String,
+    pub args: Vec<Value>,
+    pub block: Option<String>,
+}
+
+/// A strict query (the format's `query`): receiver, selector and arguments.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Query {
+    pub receiver: Oid,
+    pub receiver_timeline: Option<u64>,
+    pub selector: String,
+    pub args: Vec<Value>,
+}
+
+/// What an invocation asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Op {
+    Request { key: Key, binding: Binding },
+    Lookup { key: Key, binding: Binding },
+    Query(Query),
+}
+
+/// The disposition of a retired request (§1.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Retired {
+    WasCommitted,
+    WasRejected,
+}
+
+/// The disposition of a compacted session (§1.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Disposition {
+    NoAdmissions,
+    HadAdmissions,
+}
+
+/// A response the caller received.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Response {
+    Committed {
+        revision: u64,
+        receipt: Vec<u8>,
+        result: Value,
+        /// The instructions, where the reply carries them (the format's later wording leaves them
+        /// to the entry).
+        effects: Option<Vec<Value>>,
+    },
+    Rejected {
+        revision: u64,
+        receipt: Vec<u8>,
+        reason: u32,
+        detail: Value,
+    },
+    RequestIdConflict,
+    Unrecorded {
+        revision: u64,
+    },
+    OutcomeUnknown,
+    NotAdmitted {
+        reason: String,
+    },
+    BindingNotRetained,
+    Malformed,
+    Unauthorized,
+    Read {
+        result: Value,
+        revision: u64,
+    },
+    QueryFailed {
+        reason: u32,
+        detail: Value,
+    },
+    Unavailable,
+    MutationRequiresRequest,
+    /// A follower's redirect (§2.3): the delivery proposed nothing.
+    Redirect,
+    /// Proposed for the format's next version.
+    ClosedSession,
+    /// Proposed for the format's next version.
+    RetiredRequest {
+        disposition: Retired,
+    },
+    /// Proposed for the format's next version.
+    SessionRetired {
+        disposition: Option<Disposition>,
+    },
+}
+
+impl Response {
+    /// The format's name of the response's kind.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Response::Committed { .. } => "committed",
+            Response::Rejected { .. } => "rejected",
+            Response::RequestIdConflict => "requestIdConflict",
+            Response::Unrecorded { .. } => "unrecorded",
+            Response::OutcomeUnknown => "outcomeUnknown",
+            Response::NotAdmitted { .. } => "notAdmitted",
+            Response::BindingNotRetained => "bindingNotRetained",
+            Response::Malformed => "malformed",
+            Response::Unauthorized => "unauthorized",
+            Response::Read { .. } => "read",
+            Response::QueryFailed { .. } => "queryFailed",
+            Response::Unavailable => "unavailable",
+            Response::Redirect => "redirect",
+            Response::MutationRequiresRequest => "mutationRequiresRequest",
+            Response::ClosedSession => "closedSession",
+            Response::RetiredRequest { .. } => "retiredRequest",
+            Response::SessionRetired { .. } => "sessionRetired",
+        }
+    }
+}
+
+/// The outcome a completion records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Committed { result: Value, effects: Vec<Value> },
+    Rejected { reason: u32, detail: Value },
+}
+
+/// One effect of a completion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffectRecord {
+    pub ordinal: u64,
+    pub effect_id: Oid,
+    pub instruction: Value,
+}
+
+/// The durable status a logged status observation records, as R8's `OBS` answer: 0
+/// `Unrecorded`, 1 `Committed`, 2 `Rejected`, 3 `ClosedSession`, 4 `RetiredRequest`, 5
+/// `SessionRetired` with no disposition, 6 with `NoAdmissions`, 7 with `HadAdmissions`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatusCode(pub u8);
+
+/// The query a read observation names: the query itself, or `H(TCE(QUERY))` (R8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueryRef {
+    Query(Query),
+    Digest(Vec<u8>),
+}
+
+/// What a logged strict observation observed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Observation {
+    Status { key: Key, answer: StatusCode },
+    Read { query: QueryRef, result: Value },
+}
+
+/// An entry's record, by the entry's `type`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Record {
+    AllocationBlock {
+        term: u64,
+        serials: Option<(u64, u64)>,
+        effects: Option<(u64, u64)>,
+    },
+    Installation {
+        root: Oid,
+        published: Vec<Oid>,
+    },
+    MutationCompletion {
+        key: Key,
+        binding: Binding,
+        outcome: Outcome,
+        published: Vec<Oid>,
+        changed: Vec<Oid>,
+        effects: Vec<EffectRecord>,
+    },
+    StrictObservation(Observation),
+    NoOp,
+    /// Proposed for the format's next version.
+    Retirement {
+        key: Key,
+    },
+    /// Proposed for the format's next version.
+    SessionClose {
+        session: u64,
+    },
+    /// Proposed for the format's next version.
+    SessionCompact {
+        session: u64,
+        disposition: Disposition,
+    },
+}
+
+/// An entry of the home's committed log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub index: u64,
+    pub term: u64,
+    pub home: u64,
+    pub revision: u64,
+    pub record: Record,
+}
+
+/// An event's body, by its `kind`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Body {
+    Invoke {
+        caller: String,
+        connection: u64,
+        attempt: String,
+        op: Op,
+    },
+    Reply {
+        connection: u64,
+        attempt: String,
+        response: Response,
+    },
+    Dropped {
+        connection: u64,
+        attempt: String,
+    },
+    Fault,
+    Entry(Entry),
+}
+
+/// An event with its `seq` and its line in the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub seq: u64,
+    pub line: usize,
+    pub body: Body,
+}
+
+/// The header's allocation values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub block_serials: u64,
+    pub block_effects: u64,
+    pub reserve_serials: u64,
+    pub reserve_effects: u64,
+}
+
+/// The header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub operations: String,
+    pub timeline: u64,
+    pub home: u64,
+    pub initial_count: i128,
+    pub voters: u64,
+    pub max_batch: u64,
+    pub profile: Profile,
+}
+
+/// A history: its header and its events in order of observation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct History {
+    pub header: Header,
+    pub events: Vec<Event>,
+}
+
+type R<T> = Result<T, String>;
+
+fn field<'a>(j: &'a Json, name: &str) -> R<&'a Json> {
+    j.get(name).ok_or_else(|| format!("no \"{name}\""))
+}
+
+fn uint(j: &Json, name: &str) -> R<u64> {
+    match field(j, name)? {
+        Json::Num(n) if *n >= 0 => Ok(*n as u64),
+        Json::Obj(_) => {
+            let v = value(field(j, name)?).map_err(|e| format!("\"{name}\": {e}"))?;
+            match v {
+                Value::Int(n) if (0..=i128::from(u64::MAX)).contains(&n) => Ok(n as u64),
+                _ => Err(format!("\"{name}\" is not an unsigned integer of 64 bits")),
+            }
+        }
+        other => Err(format!(
+            "\"{name}\" is {}, not an unsigned integer",
+            other.kind()
+        )),
+    }
+}
+
+fn string(j: &Json, name: &str) -> R<String> {
+    match field(j, name)? {
+        Json::Str(s) => Ok(s.clone()),
+        other => Err(format!("\"{name}\" is {}, not a string", other.kind())),
+    }
+}
+
+/// A string or a number, as an ID (`attempt`).
+fn ident(j: &Json, name: &str) -> R<String> {
+    match field(j, name)? {
+        Json::Str(s) => Ok(s.clone()),
+        Json::Num(n) => Ok(n.to_string()),
+        other => Err(format!("\"{name}\" is {}, not an ID", other.kind())),
+    }
+}
+
+fn bytes_of_hex(s: &str) -> R<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return Err(format!("hex of odd length: {s:?}"));
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| {
+            let pair = &s[i..i + 2];
+            if pair
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            {
+                u8::from_str_radix(pair, 16).map_err(|e| e.to_string())
+            } else {
+                Err(format!("not lowercase hex: {s:?}"))
+            }
+        })
+        .collect()
+}
+
+fn oid_of_hex(s: &str) -> R<Oid> {
+    let b = bytes_of_hex(s)?;
+    let a: [u8; 16] = b
+        .try_into()
+        .map_err(|_| format!("an OID is the hex of 16 bytes: {s:?}"))?;
+    Ok(Oid(a))
+}
+
+/// An OID written as its hex, or a live reference `{"ref", "timeline"}`.
+fn oid_or_ref(j: &Json) -> R<(Oid, Option<u64>)> {
+    match j {
+        Json::Str(s) => Ok((oid_of_hex(s)?, None)),
+        Json::Obj(_) if j.get("ref").is_some() => match value(j)? {
+            Value::Ref { oid, timeline } => Ok((oid, Some(timeline))),
+            _ => unreachable!("a ref"),
+        },
+        other => Err(format!("{} where an OID was expected", other.kind())),
+    }
+}
+
+fn oid_field(j: &Json, name: &str) -> R<Oid> {
+    match field(j, name)? {
+        Json::Str(s) => oid_of_hex(s),
+        other => Err(format!("\"{name}\" is {}, not an OID", other.kind())),
+    }
+}
+
+/// An effect ID: the hex of 16 bytes, or a number (its serial).
+fn effect_id(j: &Json) -> R<Oid> {
+    match j {
+        Json::Str(s) => oid_of_hex(s),
+        Json::Num(n) if *n >= 0 => Ok(Oid::from_serial(*n as u64)),
+        other => Err(format!("an effect ID is {}", other.kind())),
+    }
+}
+
+fn oids(j: &Json, name: &str) -> R<Vec<Oid>> {
+    match j.get(name) {
+        None => Ok(Vec::new()),
+        Some(Json::Arr(items)) => items
+            .iter()
+            .map(|i| match i {
+                Json::Str(s) => oid_of_hex(s),
+                other => Err(format!("\"{name}\" holds {}, not an OID", other.kind())),
+            })
+            .collect(),
+        Some(other) => Err(format!("\"{name}\" is {}, not an array", other.kind())),
+    }
+}
+
+fn normalize_decimal(s: &str) -> R<(bool, String)> {
+    let (neg, digits) = match s.strip_prefix('-') {
+        Some(d) => (true, d),
+        None => (false, s),
+    };
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(format!("{{\"int\"}} holds no decimal integer: {s:?}"));
+    }
+    let digits = digits.trim_start_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    Ok((neg && digits != "0", digits.to_string()))
+}
+
+/// A ManyTalk value (the format's "Values").
+pub fn value(j: &Json) -> R<Value> {
+    Ok(match j {
+        Json::Null => Value::Nil,
+        Json::Bool(true) => Value::True,
+        Json::Bool(false) => Value::False,
+        Json::Num(n) => Value::Int(i128::from(*n)),
+        Json::Str(s) => Value::Str(s.clone()),
+        Json::Arr(items) => Value::Array(items.iter().map(value).collect::<R<_>>()?),
+        Json::Obj(members) => {
+            let only = |name: &str| members.len() == 1 && members[0].0 == name;
+            if only("int") {
+                let Json::Str(s) = &members[0].1 else {
+                    return Err("{\"int\"} holds no string".into());
+                };
+                let (neg, digits) = normalize_decimal(s)?;
+                let text = if neg { format!("-{digits}") } else { digits };
+                match text.parse::<i128>() {
+                    Ok(n) => Value::Int(n),
+                    Err(_) => Value::BigInt(text),
+                }
+            } else if only("sym") {
+                let Json::Str(s) = &members[0].1 else {
+                    return Err("{\"sym\"} holds no string".into());
+                };
+                Value::Sym(s.clone())
+            } else if only("hex") {
+                let Json::Str(s) = &members[0].1 else {
+                    return Err("{\"hex\"} holds no string".into());
+                };
+                Value::Bytes(bytes_of_hex(s)?)
+            } else if members.len() == 2 && j.get("ref").is_some() && j.get("timeline").is_some() {
+                let Some(Json::Str(s)) = j.get("ref") else {
+                    return Err("{\"ref\"} holds no string".into());
+                };
+                Value::Ref {
+                    oid: oid_of_hex(s)?,
+                    timeline: uint(j, "timeline")?,
+                }
+            } else {
+                return Err(format!(
+                    "an object that is no value of the format: {:?}",
+                    members.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>()
+                ));
+            }
+        }
+    })
+}
+
+fn values(j: &Json, name: &str) -> R<Vec<Value>> {
+    match field(j, name)? {
+        Json::Arr(items) => items.iter().map(value).collect(),
+        other => Err(format!("\"{name}\" is {}, not an array", other.kind())),
+    }
+}
+
+fn key(j: &Json) -> R<Key> {
+    let k = field(j, "key")?;
+    Ok(Key {
+        caller: string(k, "caller").map_err(|e| format!("key: {e}"))?,
+        session: uint(k, "session").map_err(|e| format!("key: {e}"))?,
+        token: value(field(k, "token").map_err(|e| format!("key: {e}"))?)?,
+    })
+}
+
+fn binding(j: &Json) -> R<Binding> {
+    let b = field(j, "binding")?;
+    let (receiver, receiver_timeline) =
+        oid_or_ref(field(b, "receiver")?).map_err(|e| format!("binding: receiver: {e}"))?;
+    let selector = string(b, "selector").map_err(|e| format!("binding: {e}"))?;
+    let block = match b.get("block") {
+        None => None,
+        Some(Json::Str(s)) => {
+            bytes_of_hex(s).map_err(|e| format!("binding: block: {e}"))?;
+            Some(s.clone())
+        }
+        Some(other) => return Err(format!("binding: \"block\" is {}", other.kind())),
+    };
+    if (selector == "<block>") != block.is_some() {
+        return Err(
+            "binding: a block request names \"<block>\" and its \"block\", and only it".into(),
+        );
+    }
+    Ok(Binding {
+        receiver,
+        receiver_timeline,
+        selector,
+        args: values(b, "args").map_err(|e| format!("binding: {e}"))?,
+        block,
+    })
+}
+
+fn query(q: &Json) -> R<Query> {
+    let (receiver, receiver_timeline) = oid_or_ref(field(q, "receiver")?)?;
+    Ok(Query {
+        receiver,
+        receiver_timeline,
+        selector: string(q, "selector")?,
+        args: values(q, "args")?,
+    })
+}
+
+fn range(j: &Json, name: &str) -> R<Option<(u64, u64)>> {
+    match field(j, name)? {
+        Json::Arr(items) if items.is_empty() => Ok(None),
+        Json::Arr(items) if items.len() == 2 => {
+            let n = |i: usize| match value(&items[i])? {
+                Value::Int(n) if (0..=i128::from(u64::MAX)).contains(&n) => Ok(n as u64),
+                _ => Err(format!("\"{name}\" holds no unsigned integer")),
+            };
+            let (lo, hi) = (n(0)?, n(1)?);
+            Ok((lo <= hi).then_some((lo, hi)))
+        }
+        _ => Err(format!("\"{name}\" is not [low, high]")),
+    }
+}
+
+fn reason_number(j: &Json, name: &str) -> R<u32> {
+    match field(j, name)? {
+        Json::Num(n) if (1..=11).contains(n) => Ok(*n as u32),
+        Json::Str(s) => match s.as_str() {
+            "applicationFailure" | "signal" => Ok(1),
+            "failedPrecondition" => Ok(2),
+            "CrossHomeTransaction" | "CrossHomeQuery" => Ok(3),
+            "ImmutabilityViolation" => Ok(4),
+            "UnpublishedForkObject" => Ok(5),
+            "UndeclaredRead" => Ok(9),
+            "NotYetPublished" => Ok(10),
+            "ObjectGone" => Ok(11),
+            _ => Err(format!("\"{name}\" names no reason of R7: {s:?}")),
+        },
+        other => Err(format!(
+            "\"{name}\" is {}, not one of R7's reasons 1 to 11",
+            other.kind()
+        )),
+    }
+}
+
+fn status_code(j: &Json) -> R<StatusCode> {
+    let named = |s: &str, disposition: Option<&Json>| -> R<u8> {
+        Ok(match (s, disposition) {
+            ("unrecorded", None) => 0,
+            ("committed", None) => 1,
+            ("rejected", None) => 2,
+            ("closedSession", None) => 3,
+            ("retiredRequest", _) => 4,
+            ("sessionRetired", None | Some(Json::Null)) => 5,
+            ("sessionRetired", Some(Json::Str(d))) if d == "noAdmissions" => 6,
+            ("sessionRetired", Some(Json::Str(d))) if d == "hadAdmissions" => 7,
+            _ => return Err(format!("an answer that names no durable status: {s:?}")),
+        })
+    };
+    Ok(StatusCode(match j {
+        Json::Num(n) if (0..=7).contains(n) => *n as u8,
+        Json::Str(s) => named(s, None)?,
+        Json::Obj(_) => named(&string(j, "kind")?, j.get("disposition"))?,
+        other => return Err(format!("\"answer\" is {}", other.kind())),
+    }))
+}
+
+fn disposition(j: &Json) -> R<Option<Disposition>> {
+    match field(j, "disposition")? {
+        Json::Null => Ok(None),
+        Json::Str(s) if s == "noAdmissions" => Ok(Some(Disposition::NoAdmissions)),
+        Json::Str(s) if s == "hadAdmissions" => Ok(Some(Disposition::HadAdmissions)),
+        _ => Err("\"disposition\" is not \"noAdmissions\", \"hadAdmissions\" or null".into()),
+    }
+}
+
+fn response(r: &Json) -> R<Response> {
+    let kind = string(r, "kind")?;
+    let receipt = |r: &Json| -> R<Vec<u8>> {
+        match value(field(r, "receipt")?)? {
+            Value::Bytes(b) => Ok(b),
+            _ => Err("\"receipt\" is not {\"hex\": ...}".into()),
+        }
+    };
+    Ok(match kind.as_str() {
+        "committed" => Response::Committed {
+            revision: uint(r, "revision")?,
+            receipt: receipt(r)?,
+            result: value(field(r, "result")?)?,
+            effects: match r.get("effects") {
+                None => None,
+                Some(_) => Some(values(r, "effects")?),
+            },
+        },
+        "rejected" => Response::Rejected {
+            revision: uint(r, "revision")?,
+            receipt: receipt(r)?,
+            reason: reason_number(r, "reason")?,
+            detail: value(field(r, "detail")?)?,
+        },
+        "requestIdConflict" => Response::RequestIdConflict,
+        "unrecorded" => Response::Unrecorded {
+            revision: uint(r, "revision")?,
+        },
+        "outcomeUnknown" => Response::OutcomeUnknown,
+        "notAdmitted" => Response::NotAdmitted {
+            reason: string(r, "reason")?,
+        },
+        "bindingNotRetained" => Response::BindingNotRetained,
+        "malformed" => Response::Malformed,
+        "unauthorized" => Response::Unauthorized,
+        "read" => Response::Read {
+            result: value(field(r, "result")?)?,
+            revision: uint(r, "revision")?,
+        },
+        "queryFailed" => Response::QueryFailed {
+            reason: reason_number(r, "reason")?,
+            detail: value(field(r, "detail")?)?,
+        },
+        "unavailable" => Response::Unavailable,
+        "redirect" => {
+            match field(r, "leader")? {
+                Json::Null | Json::Num(_) => {}
+                other => return Err(format!("\"leader\" is {}", other.kind())),
+            }
+            Response::Redirect
+        }
+        "mutationRequiresRequest" => Response::MutationRequiresRequest,
+        "closedSession" => Response::ClosedSession,
+        "retiredRequest" => Response::RetiredRequest {
+            disposition: match string(r, "disposition")?.as_str() {
+                "wasCommitted" => Retired::WasCommitted,
+                "wasRejected" => Retired::WasRejected,
+                other => return Err(format!("a retired disposition {other:?}")),
+            },
+        },
+        "sessionRetired" => Response::SessionRetired {
+            disposition: disposition(r)?,
+        },
+        other => return Err(format!("a response of an unknown kind {other:?}")),
+    })
+}
+
+fn outcome(j: &Json) -> R<Outcome> {
+    let o = field(j, "outcome")?;
+    match string(o, "kind")?.as_str() {
+        "committed" => Ok(Outcome::Committed {
+            result: value(field(o, "result")?)?,
+            // Left out, the instructions are the record's `effects` (filled in by `record`).
+            effects: match o.get("effects") {
+                None => Vec::new(),
+                Some(_) => values(o, "effects")?,
+            },
+        }),
+        "rejected" => Ok(Outcome::Rejected {
+            reason: reason_number(o, "reason")?,
+            detail: value(field(o, "detail")?)?,
+        }),
+        other => Err(format!("an outcome of an unknown kind {other:?}")),
+    }
+}
+
+fn record(kind: &str, r: &Json) -> R<Record> {
+    Ok(match kind {
+        "allocationBlock" => Record::AllocationBlock {
+            term: uint(r, "term")?,
+            serials: range(r, "serials")?,
+            effects: range(r, "effects")?,
+        },
+        "installation" => Record::Installation {
+            root: oid_field(r, "root")?,
+            published: oids(r, "published")?,
+        },
+        "mutationCompletion" => {
+            let effects: Vec<EffectRecord> = match r.get("effects") {
+                None => Vec::new(),
+                Some(Json::Arr(items)) => items
+                    .iter()
+                    .map(|e| {
+                        Ok(EffectRecord {
+                            ordinal: uint(e, "ordinal")?,
+                            effect_id: effect_id(field(e, "effectId")?)?,
+                            instruction: value(field(e, "instruction")?)?,
+                        })
+                    })
+                    .collect::<R<_>>()?,
+                Some(other) => return Err(format!("\"effects\" is {}", other.kind())),
+            };
+            let mut outcome = outcome(r)?;
+            if let Outcome::Committed { effects: ins, .. } = &mut outcome
+                && field(r, "outcome")?.get("effects").is_none()
+            {
+                *ins = effects.iter().map(|e| e.instruction.clone()).collect();
+            }
+            Record::MutationCompletion {
+                key: key(r)?,
+                binding: binding(r)?,
+                outcome,
+                published: oids(r, "published")?,
+                changed: oids(r, "changed")?,
+                effects,
+            }
+        }
+        "strictObservation" => {
+            Record::StrictObservation(match string(r, "observation")?.as_str() {
+                "status" => Observation::Status {
+                    key: key(r)?,
+                    answer: status_code(field(r, "answer")?)?,
+                },
+                "read" => Observation::Read {
+                    query: match field(r, "query")? {
+                        Json::Str(s) => {
+                            let digest = bytes_of_hex(s)?;
+                            if digest.len() != 48 {
+                                return Err("a query digest is the hex of 48 bytes (H, R0)".into());
+                            }
+                            QueryRef::Digest(digest)
+                        }
+                        q => QueryRef::Query(query(q)?),
+                    },
+                    result: {
+                        let j = field(r, "result")?;
+                        match (j.get("kind"), j.get("result")) {
+                            (Some(Json::Str(k)), Some(v)) if k == "committed" => value(v)?,
+                            _ => value(j)?,
+                        }
+                    },
+                },
+                other => return Err(format!("an observation of an unknown kind {other:?}")),
+            })
+        }
+        "noOp" => Record::NoOp,
+        "retirement" => Record::Retirement { key: key(r)? },
+        "sessionClose" => Record::SessionClose {
+            session: uint(r, "session")?,
+        },
+        "sessionCompact" => Record::SessionCompact {
+            session: uint(r, "session")?,
+            disposition: disposition(r)?.ok_or(
+                "a compaction records a disposition, \"noAdmissions\" or \"hadAdmissions\"",
+            )?,
+        },
+        other => return Err(format!("an entry of an unknown type {other:?}")),
+    })
+}
+
+fn header(j: &Json) -> R<Header> {
+    if string(j, "format")? != "tessera-history" {
+        return Err("the header's \"format\" is not \"tessera-history\"".into());
+    }
+    if uint(j, "version")? != 1 {
+        return Err("the header's \"version\" is not 1".into());
+    }
+    let initial = field(j, "initial")?;
+    let count = match value(field(initial, "count")?)? {
+        Value::Int(n) => n,
+        _ => return Err("\"initial\": \"count\" is not an Integer".into()),
+    };
+    let p = field(j, "profile")?;
+    Ok(Header {
+        operations: string(j, "operations")?,
+        timeline: uint(j, "timeline")?,
+        home: uint(j, "home")?,
+        initial_count: count,
+        voters: uint(j, "voters")?,
+        max_batch: uint(j, "maxBatch")?,
+        profile: Profile {
+            block_serials: uint(p, "blockSerials")?,
+            block_effects: uint(p, "blockEffects")?,
+            reserve_serials: uint(p, "reserveSerials")?,
+            reserve_effects: uint(p, "reserveEffects")?,
+        },
+    })
+}
+
+fn event(j: &Json) -> R<(u64, Body)> {
+    let seq = uint(j, "seq")?;
+    let body = match string(j, "kind")?.as_str() {
+        "invoke" => {
+            let op = match string(j, "op")?.as_str() {
+                "request" => Op::Request {
+                    key: key(j)?,
+                    binding: binding(j)?,
+                },
+                "lookup" => Op::Lookup {
+                    key: key(j)?,
+                    binding: binding(j)?,
+                },
+                "query" => Op::Query(query(field(j, "query")?).map_err(|e| format!("query: {e}"))?),
+                other => return Err(format!("an invocation of an unknown op {other:?}")),
+            };
+            Body::Invoke {
+                caller: string(j, "caller")?,
+                connection: uint(j, "connection")?,
+                attempt: ident(j, "attempt")?,
+                op,
+            }
+        }
+        "reply" => Body::Reply {
+            connection: uint(j, "connection")?,
+            attempt: ident(j, "attempt")?,
+            response: response(field(j, "response")?).map_err(|e| format!("response: {e}"))?,
+        },
+        "dropped" => Body::Dropped {
+            connection: uint(j, "connection")?,
+            attempt: ident(j, "attempt")?,
+        },
+        "fault" => Body::Fault,
+        "entry" => {
+            let kind = string(j, "type")?;
+            Body::Entry(Entry {
+                index: uint(j, "index")?,
+                term: uint(j, "term")?,
+                home: uint(j, "home")?,
+                revision: uint(j, "revision")?,
+                record: record(&kind, field(j, "record")?).map_err(|e| format!("{kind}: {e}"))?,
+            })
+        }
+        other => return Err(format!("an event of an unknown kind {other:?}")),
+    };
+    Ok((seq, body))
+}
+
+impl History {
+    /// Reads a history from its JSON Lines. Blank lines are skipped; any other line that is not
+    /// the format's is an error naming it.
+    pub fn parse(text: &str) -> Result<History, HistoryError> {
+        let mut header_line = None;
+        let mut events = Vec::new();
+        for (i, raw) in text.lines().enumerate() {
+            let line = i + 1;
+            if raw.trim().is_empty() {
+                continue;
+            }
+            let err = |message: String| HistoryError { line, message };
+            let j = Json::parse(raw).map_err(|e| err(e.to_string()))?;
+            if !matches!(j, Json::Obj(_)) {
+                return Err(err(format!("a line holds {}, not an object", j.kind())));
+            }
+            match header_line {
+                None => header_line = Some(header(&j).map_err(err)?),
+                Some(_) => {
+                    let (seq, body) = event(&j).map_err(err)?;
+                    let expected = events.len() as u64 + 1;
+                    if seq != expected {
+                        return Err(err(format!("\"seq\" is {seq}, expected {expected}")));
+                    }
+                    events.push(Event { seq, line, body });
+                }
+            }
+        }
+        Ok(History {
+            header: header_line.ok_or(HistoryError {
+                line: 1,
+                message: "no header".into(),
+            })?,
+            events,
+        })
+    }
+}
