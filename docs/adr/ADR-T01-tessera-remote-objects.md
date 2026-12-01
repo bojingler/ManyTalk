@@ -1405,6 +1405,42 @@ push follows the full check of the first slice (T33, T21's moment).
     the port the system chose on standard output, and SIGTERM stops it. The caller's request
     commits once, its retry is answered with the same receipt and a read follows it. The test
     takes about 30 s in a debug build, most of it the two image builds.
+- **The second slice, first part: a voter's state in files** (`Tessera-Store`, 2026-12-01
+  16:40 to 16:56). `TesseraFileStore` answers `TesseraMemoryStore`'s protocol, so
+  `TesseraRaftNode` runs over either, over a *disk*. A disk is the class `SystemData` of H5's
+  data directory, or any object with its class-side protocol; the tests use `TesseraMemoryDisk`,
+  which keeps synced and unsynced bytes apart and injects faults.
+  - **Layout.** Under a prefix (`raft`): the term-and-vote record `{ term. vote. epoch }` in two
+    copies, `vote-1` and `vote-2`, each replaced atomically, the first before the second; the log
+    as segments `log/<first index in 12 digits>`, a new one begun when the next record would take
+    the last past `segmentBytes` (8 MiB).
+  - **A record** is its body's length in four bytes, the first 8 bytes of their checksum, the
+    body — TCE-1 of the entry's fields, its own checksum among them — and the body's C. The
+    header's own check keeps a damaged length from being taken for a torn tail. Every append is
+    synced before it is acknowledged; an entry that fails its own checksum is refused before
+    effect.
+  - **Open (§7.3).** Every record is read and verified. A record cut short at the end of the
+    last segment — what a process killed in an append leaves, never acknowledged — is cut away.
+    Anything else stops the store, **the tail included**: a full-length record that fails its
+    checksum may be a torn write or damage to the last acknowledged entry, and only stopping is
+    safe (§2.1: never skip, truncate or guess; a stop is a lost domain, rebuilt from peers). So
+    do a short record before the end, an entry out of place, a segment that does not continue
+    the log, an unknown file, log entries without a term-and-vote record, and a damaged or
+    missing first copy of that record. A second copy that is missing or behind the first — a
+    crash between the two writes, whose answer was never given — is written again.
+  - **Truncation** empties the later segments, then deletes them, the last first, then cuts the
+    segment that holds the index; a delete that a power loss undoes leaves an empty segment,
+    which open deletes.
+  - **rebuild** keeps the term and vote of an intact copy, so that the voter never votes twice
+    in a term, counts the epoch, and refuses when neither copy is intact: then the terms it voted
+    in are unknown, and the node needs its operator. This is why the record has two copies.
+  - **Tests:** `TesseraFileStoreTest` (27), and `TesseraRaftNodeOverFilesTest`, which runs
+    `TesseraRaftNodeTest`'s eight cases again over file stores, a restarted voter reopening its
+    store from its disk. `TesseraRaftNodeTest` gained three hooks for it (`newStoreFor:`,
+    `reopenStoreOf:`, `damageEntry:of:`).
+  - **Open:** the same over real files once H5 is merged (`manytalk test`'s scratch directory);
+    two processes on one data directory (§2.1, "two processes act as one voter") are kept apart
+    by the deployment for now, one directory per node.
 - **Found on the way.**
   - A value class compares an Array or ByteArray field by identity, so two equal requests decoded
     apart are not `=`; the wire's tests compare field by field.

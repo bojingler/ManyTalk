@@ -18,6 +18,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   example as a node and its caller. `crates/manytalk/tests/tessera_nodes.rs` starts both as TM3
   starts its nodes: the request commits once, its retry is answered with the same receipt (§1.4),
   the read follows it (§2.3); the server stops on `SIGTERM`.
+- **A voter's state in files** (TM3's second slice, first part): the package `Tessera-Store` and
+  its `TesseraFileStore`, the memory store's protocol over a disk — `SystemData`'s data
+  directory, or any object with its protocol. The log is kept as segments of checksummed records,
+  each synced before it is acknowledged, and the term and vote in two copies, each replaced
+  atomically. Every record is verified when read; on open, a torn tail (a short record at the end
+  of the log) is cut, and any other damage stops the voter until it is rebuilt from its peers
+  (§2.1, §7.3). Raft's tests run over it too.
 - **TESSERA for application developers** (the branch's decisions T34 to T36): the pages
   [`docs/guide.md`](docs/guide.md) (programming with TESSERA) and
   [`docs/answers.md`](docs/answers.md) (every answer and the caller's next step), and the Claude

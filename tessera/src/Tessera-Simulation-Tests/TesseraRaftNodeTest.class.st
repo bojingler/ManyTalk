@@ -48,17 +48,18 @@ TesseraRaftNodeTest >> propose: someBytes at: anId [
 
 { #category : #helpers }
 TesseraRaftNodeTest >> restart: anId [
-	"A crash and a restart over the node's store: a new incarnation, a follower."
+	"A crash and a restart over the node's store: a new incarnation, a follower, over the store as storage kept it (reopenStoreOf:)."
 	| incarnation |
 	(nodes at: anId) crash.
-	incarnation := (nodes at: anId) store epoch * 100 + time.
+	self reopenStoreOf: anId.
+	incarnation := (stores at: anId) epoch * 100 + time.
 	nodes at: anId put: (self nodeAt: anId incarnation: incarnation).
 	^ nodes at: anId
 ]
 
 { #category : #running }
 TesseraRaftNodeTest >> setUp [
-	stores := ((1 to: 3) collect: [ :i | TesseraMemoryStore node: i quota: 1000000 ]) asArray.
+	stores := ((1 to: 3) collect: [ :i | self newStoreFor: i ]) asArray.
 	nodes := ((1 to: 3) collect: [ :i | self nodeAt: i incarnation: 1 ]) asOrderedCollection.
 	pending := OrderedCollection new.
 	notices := OrderedCollection new.
@@ -142,7 +143,7 @@ TesseraRaftNodeTest >> testAStoreThatFailsItsChecksumSilencesItsNode [
 	self elect: 1.
 	self propose: #[1] at: 1.
 	self deliverAll.
-	(stores at: 2) damageEntry: 1 payload: #[9].
+	self damageEntry: 1 of: (stores at: 2).
 	self propose: #[2] at: 1.
 	self deliverAll.
 	self assert: (nodes at: 2) isStopped.
@@ -204,4 +205,22 @@ TesseraRaftNodeTest >> timeout: anId [
 	actions := OrderedCollection new.
 	(nodes at: anId) timeout: time random: random into: actions.
 	self dispatch: actions from: anId
+]
+
+{ #category : #stores }
+TesseraRaftNodeTest >> newStoreFor: aNode [
+	"The store of aNode's voter: in memory here; TesseraRaftNodeOverFilesTest gives each node a file store."
+	^ TesseraMemoryStore node: aNode quota: 1000000
+]
+
+{ #category : #stores }
+TesseraRaftNodeTest >> reopenStoreOf: anId [
+	"After a crash, the store as storage kept it: a memory store is the same object."
+	^ stores at: anId
+]
+
+{ #category : #stores }
+TesseraRaftNodeTest >> damageEntry: anIndex of: aStore [
+	"Storage hands back other bytes for the acknowledged entry anIndex of aStore."
+	^ aStore damageEntry: anIndex payload: #[9]
 ]

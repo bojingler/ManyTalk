@@ -1,0 +1,376 @@
+"TesseraFileStore over a TesseraMemoryDisk (TESSERA §2.1's storage fault model, §7.3): what it acknowledged survives a reopen and a power loss; its log rolls over into segments and a truncation leaves a prefix across them; a record cut short at the end of the log is cut away on open, and nothing else is — damage anywhere, the tail included, an entry out of place, a segment that does not continue the log, an unknown file, stop it, and a stopped store serves nothing; an entry that fails its own checksum is refused before effect; one writer, and the quota; the term and vote in two copies, a second copy behind the first written again, a damaged or missing first copy stopping the store, rebuild keeping the term and vote of an intact copy and refusing without one; files a crashed replace left are deleted. Records here are 57 bytes, so that a segment of 200 bytes holds three."
+Class {
+	#name : #TesseraFileStoreTest,
+	#superclass : #TestCase,
+	#instVars : [ 'disk' ],
+	#category : 'Tessera-Store-Tests'
+}
+
+{ #category : #helpers }
+TesseraFileStoreTest >> assertEntry: anEntry is: anIndex term: aTerm [
+	| expected |
+	expected := self entry: anIndex term: aTerm.
+	self assert: anEntry index equals: anIndex.
+	self assert: anEntry term equals: aTerm.
+	self assert: anEntry payload equals: expected payload.
+	self assert: anEntry checksum equals: expected checksum
+]
+
+{ #category : #helpers }
+TesseraFileStoreTest >> entry: anIndex term: aTerm [
+	^ TesseraLogEntry group: #[7 7] term: aTerm index: anIndex home: 1 type: #noOp payload: (ByteArray withAll: { anIndex. anIndex. anIndex })
+]
+
+{ #category : #helpers }
+TesseraFileStoreTest >> fill: aStore count: aCount [
+	aStore attach: #w.
+	1 to: aCount do: [ :i | aStore append: (self entry: i term: 1) by: #w ].
+	^ aStore
+]
+
+{ #category : #running }
+TesseraFileStoreTest >> setUp [
+	disk := TesseraMemoryDisk empty
+]
+
+{ #category : #helpers }
+TesseraFileStoreTest >> store [
+	^ self storeWith: 1000000
+]
+
+{ #category : #helpers }
+TesseraFileStoreTest >> storeWith: aSegmentSize [
+	^ TesseraFileStore node: 1 disk: disk prefix: 'raft' segmentBytes: aSegmentSize quota: 1000000
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testADamagedCopyOfTheVoteStopsAndRebuildKeepsIt [
+	| store again rebuilt |
+	store := self fill: self store count: 2.
+	store setTerm: 4 vote: 3 by: #w.
+	disk damage: 'raft/vote-1' at: 15.
+	again := self store.
+	self assert: again isStopped.
+	self assert: again rebuild equals: 1.
+	self deny: again isStopped.
+	self assert: again lastIndex equals: 0.
+	self assert: again termAndVote first equals: 4.
+	self assert: again termAndVote last equals: 3.
+	self assert: (disk list: 'raft/log') isEmpty.
+	rebuilt := self store.
+	self deny: rebuilt isStopped.
+	self assert: rebuilt epoch equals: 1.
+	self assert: rebuilt termAndVote last equals: 3
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testADamagedHeaderStops [
+	| store again |
+	store := self fill: self store count: 3.
+	disk damage: store segmentPaths first at: 57 + 2.
+	again := self store.
+	self assert: again isStopped.
+	self assert: (again fault includesSubstring: 'header')
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testADeletedSegmentThatComesBackEmptyIsDeleted [
+	"A delete that a crash undoes leaves the segment truncate emptied before it."
+	| store again |
+	store := self fill: (self storeWith: 200) count: 4.
+	store truncateFrom: 4 by: #w.
+	disk put: 'raft/log/000000000004' bytes: ByteArray new.
+	again := self storeWith: 200.
+	self deny: again isStopped.
+	self assert: again lastIndex equals: 3.
+	self assert: (disk sizeOf: 'raft/log/000000000004') isNil
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testAFreshStoreWritesItsTermAndVote [
+	| store |
+	store := self store.
+	self deny: store isStopped.
+	self assert: store lastIndex equals: 0.
+	self assert: store lastTerm equals: 0.
+	self assert: store termAndVote first equals: 0.
+	self assert: store termAndVote last isNil.
+	self assert: (disk sizeOf: 'raft/vote-1') notNil.
+	self assert: (disk bytesOf: 'raft/vote-1') equals: (disk bytesOf: 'raft/vote-2')
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testAMissingFirstCopyStops [
+	| store |
+	store := self store.
+	disk delete: 'raft/vote-1'.
+	self assert: self store isStopped
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testAPowerLossKeepsWhatWasSynced [
+	| store again |
+	store := self fill: self store count: 3.
+	disk append: store segmentPaths last bytes: (TesseraFileStore recordOf: (TesseraFileStore bodyOf: (self entry: 4 term: 1))) sync: false.
+	disk powerLoss.
+	again := self store.
+	self deny: again isStopped.
+	self assert: again lastIndex equals: 3
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testASecondCopyBehindTheFirstIsWrittenAgain [
+	"A crash between the two writes of the record leaves the second copy behind; the answer that depended on the first was never given, so the first holds."
+	| store older again |
+	store := self store.
+	store attach: #w.
+	store setTerm: 3 vote: 1 by: #w.
+	older := disk bytesOf: 'raft/vote-2'.
+	store setTerm: 4 vote: 3 by: #w.
+	disk put: 'raft/vote-2' bytes: older.
+	again := self store.
+	self deny: again isStopped.
+	self assert: again termAndVote last equals: 3.
+	self assert: (disk bytesOf: 'raft/vote-2') equals: (disk bytesOf: 'raft/vote-1').
+	disk delete: 'raft/vote-2'.
+	self deny: self store isStopped.
+	self assert: (disk bytesOf: 'raft/vote-2') equals: (disk bytesOf: 'raft/vote-1')
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testASegmentThatDoesNotContinueTheLogStops [
+	| store |
+	store := self fill: (self storeWith: 200) count: 7.
+	disk delete: 'raft/log/000000000004'.
+	self assert: (self storeWith: 200) isStopped
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testAShortRecordBeforeTheEndStops [
+	| store again |
+	store := self fill: (self storeWith: 200) count: 4.
+	disk cut: 'raft/log/000000000001' by: 5.
+	again := self storeWith: 200.
+	self assert: again isStopped.
+	self assert: (disk sizeOf: 'raft/log/000000000001') equals: 166
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testATornFirstRecordRemovesItsSegment [
+	| store again |
+	store := self fill: (self storeWith: 200) count: 4.
+	disk cut: 'raft/log/000000000004' by: 3.
+	again := self storeWith: 200.
+	self deny: again isStopped.
+	self assert: again lastIndex equals: 3.
+	self assert: again segmentPaths equals: #('raft/log/000000000001').
+	self assert: (disk sizeOf: 'raft/log/000000000004') isNil
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testATornHeaderIsCutOnOpen [
+	| store again path |
+	store := self fill: self store count: 3.
+	path := store segmentPaths last.
+	disk cut: path by: 57 - 5.
+	again := self store.
+	self deny: again isStopped.
+	self assert: again lastIndex equals: 2.
+	self assert: (disk sizeOf: path) equals: 114
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testATornTailIsCutOnOpen [
+	| store again path |
+	store := self fill: self store count: 3.
+	path := store segmentPaths last.
+	disk cut: path by: 5.
+	again := self store.
+	self deny: again isStopped.
+	self assert: again lastIndex equals: 2.
+	self assert: (disk sizeOf: path) equals: 114.
+	again attach: #v.
+	again append: (self entry: 3 term: 2) by: #v.
+	self assertEntry: (self store entryAt: 3) is: 3 term: 2
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testAnAbstentionSurvivesAReopen [
+	| store |
+	store := self store.
+	store attach: #w.
+	store setTerm: 5 vote: #abstain by: #w.
+	self assert: self store termAndVote last equals: #abstain
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testAnEntryOutOfPlaceStops [
+	| store |
+	store := self fill: self store count: 3.
+	disk append: store segmentPaths last bytes: (TesseraFileStore recordOf: (TesseraFileStore bodyOf: (self entry: 5 term: 1))) sync: true.
+	self assert: self store isStopped
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testAnEntryThatFailsItsChecksumIsRefusedBeforeEffect [
+	| store good bad |
+	store := self store.
+	store attach: #w.
+	good := self entry: 1 term: 1.
+	bad := TesseraLogEntry group: good group term: 1 index: 1 home: 1 typeCode: (TesseraLogEntry typeCode: #noOp) payload: #[9 9 9] checksum: good checksum.
+	self should: [ store append: bad by: #w ] raise: TesseraStoreRefused.
+	self assert: store lastIndex equals: 0.
+	self assert: (disk list: 'raft/log') isEmpty.
+	self deny: store isStopped
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testAnUnknownFileInTheLogStops [
+	| store |
+	store := self fill: self store count: 1.
+	disk put: 'raft/log/notes' bytes: #[1 2 3].
+	self assert: self store isStopped
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testDamageAtTheTailStopsAndIsNotCut [
+	"A full-length record that fails its checksum at the end of the log may be a torn write or damage to an acknowledged entry; only stopping is safe (§2.1)."
+	| store again path |
+	store := self fill: self store count: 3.
+	path := store segmentPaths first.
+	disk damage: path at: 170.
+	again := self store.
+	self assert: again isStopped.
+	self assert: (disk sizeOf: path) equals: 171
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testDamageFoundOnReadStops [
+	| store |
+	store := self fill: self store count: 3.
+	self assertEntry: (store entryAt: 2) is: 2 term: 1.
+	disk damage: store segmentPaths first at: 57 + 40.
+	self should: [ store entryAt: 2 ] raise: TesseraLogFault.
+	self assert: store isStopped.
+	self should: [ store entryAt: 1 ] raise: TesseraLogFault
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testDamageInTheLogStopsTheStore [
+	| store again |
+	store := self fill: self store count: 3.
+	disk damage: store segmentPaths first at: 57 + 30.
+	again := self store.
+	self assert: again isStopped.
+	self should: [ again entryAt: 1 ] raise: TesseraLogFault.
+	self should: [ again termAndVote ] raise: TesseraLogFault.
+	again attach: #v.
+	self should: [ again append: (self entry: 4 term: 1) by: #v ] raise: TesseraLogFault
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testEntriesWithoutATermAndVoteStop [
+	| store |
+	store := self fill: self store count: 2.
+	disk delete: 'raft/vote-1'.
+	disk delete: 'raft/vote-2'.
+	self assert: self store isStopped
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testFilesACrashedReplaceLeftAreDeleted [
+	| store again |
+	store := self fill: self store count: 1.
+	disk put: 'raft/.vote-1.replacing-7-1' bytes: #[1 2 3].
+	disk put: 'raft/log/.000000000001.replacing-7-2' bytes: #[1 2 3].
+	again := self store.
+	self deny: again isStopped.
+	self assert: (disk sizeOf: 'raft/.vote-1.replacing-7-1') isNil.
+	self assert: (disk sizeOf: 'raft/log/.000000000001.replacing-7-2') isNil.
+	self assert: again lastIndex equals: 1
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testOneWriterAndTheQuota [
+	| store small |
+	store := self store.
+	store attach: #w.
+	self should: [ store attach: #v ] raise: TesseraStoreRefused.
+	self should: [ store append: (self entry: 1 term: 1) by: #v ] raise: TesseraStoreRefused.
+	self should: [ store append: (self entry: 2 term: 1) by: #w ] raise: TesseraStoreRefused.
+	store detach: #w.
+	store attach: #v.
+	store append: (self entry: 1 term: 1) by: #v.
+	small := TesseraFileStore node: 2 disk: disk prefix: 'small' segmentBytes: 1000 quota: 5.
+	small attach: #w.
+	small append: (self entry: 1 term: 1) by: #w.
+	self should: [ small append: (self entry: 2 term: 1) by: #w ] raise: TesseraStoreRefused.
+	self assert: small lastIndex equals: 1
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testTheLogRollsOverIntoSegments [
+	| store again |
+	store := self fill: (self storeWith: 200) count: 7.
+	self assert: store segmentPaths equals: #('raft/log/000000000001' 'raft/log/000000000004' 'raft/log/000000000007').
+	again := self storeWith: 200.
+	self assert: again segmentPaths equals: store segmentPaths.
+	self assert: again lastIndex equals: 7.
+	1 to: 7 do: [ :i | self assertEntry: (again entryAt: i) is: i term: 1 ]
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testTruncationAcrossSegmentsLeavesAPrefix [
+	| store again |
+	store := self fill: (self storeWith: 200) count: 7.
+	self assert: (store truncateFrom: 3 by: #w) equals: 2.
+	self assert: store segmentPaths equals: #('raft/log/000000000001').
+	self assert: (disk list: 'raft/log') size equals: 1.
+	self assert: (disk sizeOf: 'raft/log/000000000001') equals: 114.
+	self assert: store used equals: 6.
+	store append: (self entry: 3 term: 2) by: #w.
+	again := self storeWith: 200.
+	self assert: again lastIndex equals: 3.
+	self assertEntry: (again entryAt: 3) is: 3 term: 2
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testTruncationAtASegmentsFirstEntryDropsTheSegment [
+	| store again |
+	store := self fill: (self storeWith: 200) count: 7.
+	self assert: (store truncateFrom: 4 by: #w) equals: 3.
+	self assert: store segmentPaths equals: #('raft/log/000000000001').
+	store append: (self entry: 4 term: 2) by: #w.
+	self assert: store segmentPaths equals: #('raft/log/000000000001' 'raft/log/000000000004').
+	again := self storeWith: 200.
+	self assert: again lastIndex equals: 4.
+	self assertEntry: (again entryAt: 4) is: 4 term: 2
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testWhatWasAcknowledgedSurvivesAReopen [
+	| store again |
+	store := self fill: self store count: 3.
+	store setTerm: 4 vote: 2 by: #w.
+	again := self store.
+	self deny: again isStopped.
+	self assert: again lastIndex equals: 3.
+	self assert: again lastTerm equals: 1.
+	self assert: again termAndVote first equals: 4.
+	self assert: again termAndVote last equals: 2.
+	self assert: again used equals: 9.
+	1 to: 3 do: [ :i | self assertEntry: (again entryAt: i) is: i term: 1 ].
+	self assert: (again entriesFrom: 2) size equals: 2
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testWithNeitherCopyIntactRebuildIsRefused [
+	| store again |
+	store := self fill: self store count: 2.
+	disk damage: 'raft/vote-1' at: 15.
+	disk damage: 'raft/vote-2' at: 15.
+	again := self store.
+	self assert: again isStopped.
+	self should: [ again rebuild ] raise: TesseraStoreRefused.
+	self assert: again isStopped
+]
