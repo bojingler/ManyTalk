@@ -4918,8 +4918,10 @@ fn a_signal_removes_the_token_files(signal: &str, name: &str) {
     let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
     let Some(uncaught) = status_of_an_uncaught(signal) else {
         send_signal(signal, first.child.id());
+        // The first server's own MCP token: the shared file holds the second's since it started,
+        // which the first never accepts (slice WS-K53b).
         assert!(
-            still_serving(&mut first, tokens[3]) && first_page.is_file(),
+            still_serving(&mut first, tokens[2]) && first_page.is_file(),
             "{signal}, which this environment ignores, ended the server or took its file"
         );
         println!("{signal} is ignored here: the server ignores it too, as before");
