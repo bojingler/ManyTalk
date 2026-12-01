@@ -1238,7 +1238,7 @@ histories are accepted by the checker written apart (T27). The milestone closes 
 - **Decisions** taken within TM2: the branch's T25 (stale reads in TM2), T26 (fencing stays in
   TM4) and T27 (the checker written apart, by an agent, from the text and the history format).
 
-## Implementation notes of slice tessera-hood-connect (H4, an outgoing loopback connection; 2026-12-01 12:21 to @END@)
+## Implementation notes of slice tessera-hood-connect (H4, an outgoing loopback connection; 2026-12-01 12:21 to 13:55)
 
 Built on the slice's branch from `TESSERA` feba0a5e, TM3's first hood item: TM3's replicas run as
 three processes on one machine and talk over loopback TCP, so each connects to its peers'
@@ -1298,7 +1298,16 @@ branch until the merge (decision T29).
   bytes both ways, a request and its response each ending its direction, the connecting process
   holding the connection against another process's read, a closed port `nil` with and without a
   limit, ports and timeouts out of range).
-- **Checks**: @CHECKS@
+- **Checks** (targeted, D137; 12:2x to 12:50 and 13:28 to 13:55, around the TESSERA session's
+  `MEASURING` hold of 12:50 to 13:27): rustfmt; `cargo test` for `mt-net` (50 tests, five runs of
+  its two network suites), `manytalk` (every binary, 369 tests), `mt-interp` (every binary, 236) and
+  `mt-tx` (9); `-p mt-syntax --test corpus_syntax`; clippy (`--all-targets`, `-D warnings`) and
+  rustdoc (`-D warnings`) for the four crates; the image built (0 errors, 0 warnings) and `manytalk
+  lint corpus` at 0; Web-Server's 109 tests with the release binary under the reference executor,
+  `--parallel`, `--level0` and `--level0=broad`, `NetConnectTest` over seeds 1..50 under both
+  executors — all green; with the debug binary one `--parallel` run met the 10 s limit in
+  `WebSocketFrameTest`, which passed under a longer limit and in every release run; `docs_check`,
+  `cli_doc_check`, `spec_matrix --check` and `conformance_sync --check`.
 - **For the threat model** (SECURITY.md): code running in the image now reaches every service
   that listens on the machine's loopback, as a local process does, and still no other host. The
   primitive needs no grant; whether TM3's nodes should be given one (ports named on the command

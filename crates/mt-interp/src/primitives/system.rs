@@ -933,13 +933,13 @@ fn host_caller(interp: &Interpreter, process: &Process) -> crate::traits::HostCa
 }
 
 /// The blocking-service primitives (`netAccept`, `netConnect`, `netRead`, `netWrite`, `fileRead`,
-/// `fileWrite`; ADR-011 B.3): submitted, not performed. The first execution submits through `Host::submit`, records
-/// the service against the process and parks on `WaitReason::Service`; the re-executed send
-/// finds `last_wait == Service(id)`, takes the completion and answers. A host without a pool
-/// (`submit` unsupported) and a process outside the scheduler fall back to the synchronous
-/// `net_operation`. The arguments are authorized before the first submission
-/// ([`authorize_host_arguments`]); the host copies what it needs into the operation then, so
-/// the re-executed send reads no argument.
+/// `fileWrite`; ADR-011 B.3): submitted, not performed. The first execution submits through
+/// `Host::submit`, records the service against the process and parks on `WaitReason::Service`; the
+/// re-executed send finds `last_wait == Service(id)`, takes the completion and answers. A host
+/// without a pool (`submit` unsupported) and a process outside the scheduler fall back to the
+/// synchronous `net_operation`. The arguments are authorized before the first submission
+/// ([`authorize_host_arguments`]); the host copies what it needs into the operation then, so the
+/// re-executed send reads no argument.
 pub fn host_service(
     interp: &mut Interpreter,
     heap: &mut Heap,
