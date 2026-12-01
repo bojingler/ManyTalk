@@ -736,9 +736,10 @@ manytalk run --project <dir> --kernel <corpus> --build-dir <caller-dir> --connec
 
 #### A data directory
 
-`--data-dir <dir>` (on the branch TESSERA; [ADR-T01 F row H5](adr/ADR-T01-tessera-remote-objects.md))
-grants the image one directory to keep files in, through `SystemData`'s class side: a node keeps
-its log, its term-and-vote record and its checkpoints there. The directory is made, with its
+`--data-dir <dir>` (on the branch TESSERA;
+[ADR-T01 F row H5](adr/ADR-T01-tessera-remote-objects.md)) grants the image one directory to keep
+files in, through `SystemData`'s class side: a node keeps its log, its term-and-vote record and its
+checkpoints there. The directory is made, with its
 parents, when it is missing, and its canonical path is fixed when the process starts. Every path
 the image names is relative to it: one to four names joined by `/`, each of 1 to 128 ASCII
 letters, digits, `.`, `_` and `-`, neither `.` nor `..`; anything else signals `SystemDataError`
@@ -777,8 +778,8 @@ grants the image a scratch data directory of its own, as `run --data-dir` grants
 temporary directory (`TMPDIR` on Unix, `TEMP` on Windows), made owner-only when the run starts and
 removed with its files when it ends, also when a reader of its output that went away ends it early
 (exit 141); a run stopped by a signal leaves it behind. The run's tests and seeds share it, as they
-share the session, so a test names files of its own and removes them (`SystemDataTest`). Every failure
-message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`)
+share the session, so a test names files of its own and removes them (`SystemDataTest`). Every
+failure message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`)
 is `skipped` with its reason; a test stopped by its budget is an `error` naming the budget. After
 each test the `Transcript` service is drained. The runner closes no actor: a collection reclaims a
 finished test's idle actors that nothing reaches, as outside the runner, the runner collecting

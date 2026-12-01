@@ -54,8 +54,8 @@
 //! on the branch TESSERA): made fresh in the system's temporary directory before the session opens
 //! ([`crate::host::ScratchData`]), granted to the image as `run --data-dir` grants one, and removed
 //! with its files when the run ends — also when a reader of the run's output that went away ends
-//! the process early (slice WS-K7's hook). The run's tests and seeds share it, as they share the session
-//! and the image's other state: a test names its own files and removes them.
+//! the process early (slice WS-K7's hook). The run's tests and seeds share it, as they share the
+//! session and the image's other state: a test names its own files and removes them.
 //!
 //! Under either form of the Level 0 flag the runner starts the predictor afresh before each
 //! test's seed (ADR-028 J.4 item 3, R.1; slice WS-L2.3): its lessons last until their method

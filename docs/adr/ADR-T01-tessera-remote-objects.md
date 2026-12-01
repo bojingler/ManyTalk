@@ -1486,7 +1486,7 @@ from `TESSERA` b4dd0d79; it stays on the branch until the merge (T29).
   --project tessera --kernel corpus`) under both executors; `tessera_nodes` (29 s); `docs_check`,
   `cli_doc_check`, `spec_matrix --check` and `conformance_sync --check` — all green.
 
-## Implementation notes of slice tessera-hood-data (H5)
+## Implementation notes of slice tessera-hood-data (H5, a data directory for a process; 2026-12-01 15:30 to 17:05)
 
 TM3's second hood item (the plan's item 2): a node keeps its Raft log, its term-and-vote record and
 its checkpoints in files, every read verified and a torn tail cut on open (TESSERA §2.1, §7.3).
@@ -1570,6 +1570,41 @@ and stays on the branch until the merge (T29).
   `SystemDataError` naming the operation, the path and what the host may have refused (its reason
   does not reach the image). Bytes are a ByteArray or a String (its UTF-8). `SystemDataTest` skips
   where no directory is granted (a test run from the browser or the MCP endpoint).
+- **Tests**: `mt-net`'s `data` module (the path rules: four names, 128 bytes, every refused shape,
+  messages naming no path, Windows' device names on Windows alone; only a listing names the
+  directory; a read's bound) and `tests/data.rs` (appends making directories, with and without
+  sync; reads of a range, at the end, past it, of 16 MiB + 5 bytes in two parts; sizes; a listing
+  sorted bytewise with a directory, a name the rules refuse left out; deletes; a directory or a file
+  in the wrong place refused for every kind; a replace whole, twice, empty, nothing beside it; a
+  truncate, to its own size, beyond it refused, an append after it; a submitted operation and
+  `SyncNet::data`; on Unix a link out and a link in, where a directory and where the file stands,
+  refused for every kind, the target untouched and links left out of a listing); `effect.rs` and
+  `pool.rs`' tables; the CLI's `parses_runs_data_directory`, the host's
+  `a_data_directory_is_granted_by_run_and_by_test_alone` (none by default; made, canonical, a file
+  refused; the scratch directory fresh, owner-only, removed with its files) and its listing's lines;
+  `tests/run.rs`'s `a_data_directory_is_granted_by_data_dir_and_outlives_the_process` (the built
+  binary: no grant names the option; under both executors what one process appends, truncates and
+  replaces the next reads back, deletes and sizes, the bytes on disk as written; the usage errors;
+  a path below a file exit 1; on Unix a link put in the directory never followed);
+  `tests/test_cmd.rs`'s `a_runs_scratch_data_directory_is_granted_and_removed_at_its_end`
+  (`SystemDataTest` passing under both executors with a temporary directory of the test's own,
+  empty afterwards, and after a reader that closed after the first line, exit 141); Web-Server's
+  `SystemDataTest` (seven cases: an append read back, a missing file, a listing, a delete, a
+  replace, a truncate, the refusals before the host is asked).
+- **Checks** (targeted, D137; 15:30 to 16:05, then on the final tree from 16:40 to 17:00, after
+  the TESSERA session's `MEASURING` hold): rustfmt; `cargo test` for `mt-net` (60 tests), `mt-tx`
+  (9), `mt-interp` (every binary, 236; on the slice's second commit, only comments of its crates
+  changed since) and `manytalk` (every binary, 383 passed, 2 ignored as before); `-p mt-syntax
+  --test corpus_syntax`; clippy (`--all-targets`, `-D warnings`) for the four crates natively, for
+  `x86_64-pc-windows-msvc` and with `--all-features` for `aarch64-pc-windows-msvc`, and rustdoc
+  (`-D warnings`) natively and for `x86_64-pc-windows-msvc`; the image built (0 errors, 0
+  warnings) and `manytalk lint corpus` at 0; Web-Server's 117 tests with the release binary under
+  the reference executor, `--parallel`, `--level0` and `--level0=broad`, and `SystemDataTest` over
+  seeds 1..30 under both executors; the project's 163 tests (`manytalk test --project tessera
+  --kernel corpus`) under both executors, unchanged; `docs_check`, `cli_doc_check`, `spec_matrix
+  --check` and `conformance_sync --check` — all green. In a debug build every `manytalk test` run
+  spends about 30 s before its first test whatever it runs (`Base64Test` alone as long), so the
+  new `test_cmd` case takes about 100 s.
 - **For the threat model** (SECURITY.md): code running in the image under `run --data-dir`
   reads, replaces and deletes the files of that one directory, and nothing outside it; a node
   should be given a directory of its own. ADR-021 D.6 is amended: D.6's grant is unchanged, and

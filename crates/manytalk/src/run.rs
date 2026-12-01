@@ -50,10 +50,11 @@
 //! **A data directory** (ADR-T01 F row H5; slice tessera-hood-data). **`--data-dir <dir>`**, at
 //! most once, grants the image one directory to read and write files in through `SystemData`
 //! (the `data*` primitives): the directory is made when it is missing, its canonical path fixed
-//! before anything runs ([`crate::host::data_directory`], [`crate::host::HostSettings::data_root`]),
-//! and every path the image names stays inside it — relative, at most four plain names, no
-//! symbolic link followed. Without the option the image has no data directory, and every `data*`
-//! primitive fails. A node keeps its log, its term-and-vote record and its checkpoints there.
+//! before anything runs ([`crate::host::data_directory`],
+//! [`crate::host::HostSettings::data_root`]), and every path the image names stays inside it —
+//! relative, at most four plain names, no symbolic link followed. Without the option the image has
+//! no data directory, and every `data*` primitive fails. A node keeps its log, its term-and-vote
+//! record and its checkpoints there.
 //!
 //! **Stopping.** `run` installs no signal handler and reads no standard input: `SIGINT` and
 //! `SIGTERM` (and `SIGKILL`) end the process with the signal's default action, which is its
