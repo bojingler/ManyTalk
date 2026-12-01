@@ -144,3 +144,25 @@ TesseraGroupCase >> setUp [
 TesseraGroupCase >> submit: anAttempt at: aNode [
 	^ self request: anAttempt operation: #submit: at: aNode
 ]
+
+{ #category : #helpers }
+TesseraGroupCase >> deliver: aRequest operation: aSelector at: aNode after: someTicks [
+	"Have aRequest delivered to aNode someTicks from now, without running the world; answers the queue its response comes back on (responseOn:)."
+	| replies |
+	replies := SharedQueue new: 4.
+	(world request: #invoke:operation:node:at:replyTo: withArguments: { aRequest. aSelector. aNode. self now + someTicks. replies reference } asReadOnlyCopy) observation value.
+	^ replies
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> responseOn: aQueue [
+	"The response that came back on aQueue, or nil when none reached its caller."
+	aQueue size = 0 ifTrue: [ ^ nil ].
+	^ aQueue next
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> countOf: aType [
+	"How many entries of aType the group's committed log holds."
+	^ ((self ask: #committedLog) select: [ :each | each type = aType ]) size
+]

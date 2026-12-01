@@ -1,4 +1,4 @@
-"TESSERA §1.2's example on a simulated group of three voters (TesseraGroupCase; TesseraWorld; the TESSERA session's TM2 design): the home opens on the leader and every replica applies what commits; a request commits once through the group and its retry answers its receipt; and the decisive Phase 0 test of §8 — reserve the last item, lose the reply, crash during application, replace the leader, retry: the caller obtains the recorded outcome without a second reservation or shipment instruction, the crashed replica recovers by replay to the others' state, and the next buyer is sold out. exportHistories writes these runs as the checker's histories."
+"TESSERA §1.2's example on a simulated group of three voters (TesseraGroupCase; TesseraWorld; the TESSERA session's TM2 design): the home opens on the leader and every replica applies what commits; a request commits once through the group and its retry answers its receipt; and the decisive Phase 0 test of §8 — reserve the last item, lose the reply, crash during application, replace the leader, retry: the caller obtains the recorded outcome without a second reservation or shipment instruction, the crashed replica recovers by replay to the others' state, and the next buyer is sold out. exportHistories writes these runs, and TesseraGroupRecoveryTest's, as the checker's histories."
 Class {
 	#name : #TesseraGroupTest,
 	#superclass : #TesseraGroupCase,
@@ -61,15 +61,20 @@ TesseraGroupTest >> testTheHomeOpensOnTheLeaderAndEveryReplicaAppliesIt [
 
 { #category : #histories }
 TesseraGroupTest class >> exportHistories [
-	"Run each of my tests and write its history to the Transcript, framed by a line '>>> tessera-history <name>' and a line '<<< tessera-history', for the checker written apart (T27; tessera/tools/export_histories.py splits them into files). Answers how many were written. Opt-in: no test calls it."
-	| names |
-	names := #(#testTheDecisiveTest #testARequestCommitsOnceThroughTheGroup #testTheHomeOpensOnTheLeaderAndEveryReplicaAppliesIt).
-	names do: [ :each | | test |
-		test := self selector: each.
+	"Run each scenario of the operation specification stock-1 on the group — my tests, and TesseraGroupRecoveryTest's crash and corruption cases — and write its history to the Transcript, framed by a line '>>> tessera-history <name>' and a line '<<< tessera-history', for the checker written apart (T27; tessera/tools/export_histories.py splits them into files). A test that runs several scenarios leaves the last one's history. Answers how many were written. Opt-in: no test calls it."
+	| scenarios |
+	scenarios := {
+		{ self. #testTheDecisiveTest }.
+		{ self. #testARequestCommitsOnceThroughTheGroup }.
+		{ self. #testTheHomeOpensOnTheLeaderAndEveryReplicaAppliesIt }.
+		{ TesseraGroupRecoveryTest. #testACrashAtEachPointOfAnEntryLeavesAllOfItOrNone }.
+		{ TesseraGroupRecoveryTest. #testACorruptedEntryStopsItsVoterUntilItIsRebuiltFromItsPeers } }.
+	scenarios do: [ :each | | test |
+		test := each first selector: each last.
 		test setUp.
-		test perform: each.
-		Transcript show: '>>> tessera-history ' , each asString; cr.
+		test perform: each last.
+		Transcript show: '>>> tessera-history ' , each last asString; cr.
 		test historyLines do: [ :line | Transcript show: line; cr ].
 		Transcript show: '<<< tessera-history'; cr ].
-	^ names size
+	^ scenarios size
 ]

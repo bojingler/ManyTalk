@@ -437,6 +437,17 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
    150 to 300, heartbeats every 50, messages taking 1 to 10, 64 entries a message; Appendix A
    gives none, L1116); and a commit is plain Raft's, a current-term entry on a majority, until
    fencing mechanism 3 comes in TM4 (the branch's decision T26).
+14. Coalescing (§6.2): Appendix A's "at most 64 waiting attempts per key or query key" is read as
+   64 members per waiting group (a request key has at most two); a delivery past it is shed with
+   `NotAdmitted(…, QueueFull)` as §6.2 sheds it (L1493), although L1094 lets `QueueFull` conform
+   only while the queue is full (a finding for the administrator). Both bounds and the queue's
+   1,024 positions are the configuration's, so a gate run may scale them and report it.
+15. A query key is the digest of the query's canonical form: strict queries carry no caller's
+   identity yet, so the queries of all callers of a home share it (Appendix A.1 adds the caller).
+16. In the simulated group a leader receives a delivery when the world hands it over, between the
+   home's turns: those that arrive while a turn waits for its commit are received together after
+   it, which is when §6.2's "received before the entry was evaluated" is decided.
+17. One recovery lineage until restoration (TM4): a stale read names lineage 1.
 
 ### H. The security layer: late, with its seam from the start
 
@@ -1107,7 +1118,58 @@ its first slice (allocation by term, above):
   one shipment instruction, the next buyer sold out, the crashed replica replayed to the others'
   state digest. Green in the image and from the files under both executors, and under the
   parallel executor over ten scheduling seeds.
-- **Left in TM2:** the history export for the checker written apart (T27; its format in
-  `tessera/docs/history-format.md`), §7.2's receipt and leader-change cases on the group, §6.2's
-  queue with its waiting groups, `readStale` (T25), §7.3's cases, the stopped voter's rebuild in
-  the world, and the turn-cost item of TM1's notes.
+- **The history export** (T27): `TesseraHistoryWriter` writes a run in the format of
+  `tessera/docs/history-format.md` — the callers' invocations and replies, what was dropped, the
+  faults, and the committed entries with their records decoded —, and
+  `tessera/tools/export_histories.py` writes each scenario's history for the checker written
+  apart (`crates/mt-conformance`, `tessera/docs/checker.md`). Written from the specification and
+  the format alone, the checker rejected one of the first three histories: a retry of a recorded
+  key had been answered from the completion without a logged observation (§2.3, §6.2), which the
+  queue below corrects.
+- **Receipts, crashes and corruption on the group** (`TesseraGroupReceiptTest`,
+  `TesseraGroupRecoveryTest`): the largest receipt answered byte for byte after the leader's
+  replacement, a lookup lost with its leader answered by a new observation, an attempt during an
+  election answered honestly (§7.2); a crash at each point of an entry's life leaving all of it or
+  none, and a voter whose acknowledged entry fails its checksum stopping until it is rebuilt from
+  its peers (§7.3; the world's `#corrupt` and `#rebuild` faults).
+- **The attempt queue** (§6.2; `TesseraAttemptQueue`, `TesseraWaitingGroup`): every delivery is
+  received into the leader's queue (`TesseraHome >> receive:`): a request key has at most its
+  attempt in progress and its group of lookups, a query key one group, each holding one position
+  (1,024) and at most 64 members (the configuration's `queuePositions` and `groupBound`, which a
+  gate run may scale). A mutating delivery joins its key's attempt in progress, or, where there is
+  none and the applied state records the key, the group of lookups; a lookup always the group of
+  lookups. Of every member the leader keeps the delivery and the digest of its binding, the full
+  request only of the group's head. The first group is served in the slot (`serveNext`) and its one
+  entry answers every member by its digest (`completion responseFor:`): a completion, or one
+  status observation for a group of lookups — so a retry of a recorded key is answered by a logged
+  observation, one for all the deliveries that wait together; an attempt that proposes nothing
+  answers the members of its digest as it is answered and the others
+  `NotAdmitted(BindingNotRetained)`; a full queue or group sheds with `NotAdmitted(QueueFull)`
+  (`Unavailable` for a query). The world makes deliveries that arrive while a home's turn waits
+  for its proposal wait in the home's inbox, received together once the turn is over (so
+  "received before the entry was evaluated" is "in the queue when the turn began"), and serves
+  the home again while groups wait. TM1's direct `submit:` and `lookUp:` are one delivery received
+  and served at once, on the same path. In Phase 0a nothing stages, so every group is ready at
+  once and no attempt awaits another machine; a full queue refuses the delivery itself.
+- **Stale reads** (§2.3, T25; `TesseraHome >> readStale:minimum:`): a strict query's canonical
+  form evaluated against one replica's applied state, leader or follower, outside the queue and
+  the log, its reply naming the revision, timeline and recovery lineage read (one lineage until
+  TM4's restoration); a minimum position not reached, or of another lineage or timeline, is
+  `NoCachedValue` at once.
+- **A failure is ordered as a result is** (§2.3): a strict query that fails, or stops with
+  `MutationRequiresRequest`, commits a `NOP [69]` (log type `noOp`) where its observation would
+  stand and is answered only then; an `Unavailable` is no answer and logs nothing; a stale read
+  never logs.
+- **No turn waits forever.** A reply cell is polled (`SharedQueue >> next`), so a home left
+  waiting on an answer that never comes spins: the world answers a gone incarnation's proposal,
+  and a proposal waiting when its voter crashes, `#crashed`, which ends the abandoned replica's
+  turn (`TesseraCrash`).
+- **Allocation across a change of leader** (`TesseraGroupAllocationTest`, §7.2 L2405, L2411): a
+  leader cut off while it evaluates a request that publishes is replaced; the next leader commits a
+  block of its own above every committed block and publishes from it alone, and the old leader
+  commits nothing; after a refused evaluation that burned OIDs and a crash, the next leader's block
+  lies above the burned ones.
+- **Left in TM2:** expected versions in transitions (L928, L930; a change of the TRN layout), the
+  allocation cases that need the authority unavailable or ranges extended (L2381, L2417–L2421),
+  the checker merged and run on the exported histories, and the turn-cost item of TM1's notes; then
+  TM2's close-out.

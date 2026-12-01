@@ -17,7 +17,8 @@ done on branch `TESSERA`, whose outcome is its merge into `main`.
 
 Milestone TM1, one home in one image, is complete (2026-11-27; ADR-T01's notes of milestone TM1);
 TM2, three replicas simulated in one image, is under way: TESSERA §8's decisive test passes on a
-simulated group of three. The design record is
+simulated group of three, with §6.2's coalescing by key, §7.2's receipt and coalescing cases,
+§7.3's crash and corruption cases and stale reads (§2.3). The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package with
 its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
@@ -58,7 +59,8 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
 
 From TM2 on, the gate runs write what happened as a history in the format of
 [docs/history-format.md](docs/history-format.md), which a checker written apart from the
-implementation reads (TESSERA §7.1, §7.2, §7.8).
+implementation reads (TESSERA §7.1, §7.2, §7.8). `python3 tessera/tools/export_histories.py`
+writes the simulated scenarios' histories to `tessera/build/histories/`.
 
 ## Working on it
 

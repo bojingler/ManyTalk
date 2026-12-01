@@ -120,7 +120,7 @@ TesseraExampleTest >> testTheExampleInItsOwnText [
 	self assert: self instructionsInOutbox equals: { TesseraShipOrder for: 'order-1' }.
 	entries := deployment entries size.
 	self assert: (deployment reserve: 'order-1' for: alice) = 0 description: 'the same request again answers its recorded result'.
-	self assert: deployment entries size = entries description: 'and is not run or logged again'.
+	self assert: deployment entries size = (entries + 1) description: 'and is not run again: one logged observation of its status answers it (§6.2)'.
 	sold := [ deployment reserve: 'order-2' for: bob ] on: TesseraRejected do: [ :e | e return: e detail ].
 	self assert: sold equals: #(#signal #TesseraSoldOut 'sold out').
 	self assert: deployment stock count equals: 0.
@@ -135,7 +135,7 @@ TesseraExampleTest >> tearDown [
 
 { #category : #tests }
 TesseraExampleTest >> testABurstOfRetriesWhileTheCompletionIsInFlight [
-	"TESSERA §7.2, the coalescing cases: a burst of retries of one key while its completion is in flight; the log gains the completion and no other entry, and every attempt receives the same recorded outcome. The home's one serial actor holds the slot across the commit, so each retry queued behind the first finds the completion (ADR-T01 C.4; §6.2's waiting groups come with TM2)."
+	"TESSERA §7.2, the coalescing cases, on TM1's one-replica home: a burst of retries of one key while its completion is in flight; every attempt receives the same recorded outcome. The one serial actor receives each delivery in a turn of its own and its log commits at once, so each retry finds the key recorded and is answered by an observation of its status — one per commit round (§6.2); retries that wait together are answered by one observation on a group (TesseraGroupCoalescingTest)."
 	| entries deliveries responses |
 	deployment replenish: 4 token: 'more'.
 	entries := deployment entries size.
@@ -143,7 +143,7 @@ TesseraExampleTest >> testABurstOfRetriesWhileTheCompletionIsInFlight [
 	responses := (deliveries collect: [ :each | each observation value ]) asArray.
 	self assert: (responses allSatisfy: [ :each | each isCommitted ]).
 	self assert: (responses allSatisfy: [ :each | each receipt = responses first receipt ]) description: 'one key, one transition, one receipt (§1.4)'.
-	self assert: deployment entries size = (entries + 1) description: 'the log gains the completion and nothing else'.
+	self assert: deployment entries size = (entries + 8) description: 'the completion, and one observation for each retry, each in a commit round of its own'.
 	self assert: deployment stock count equals: 4.
 	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') }
 ]
@@ -157,7 +157,7 @@ TesseraExampleTest >> testAnotherBindingBesideTheAttemptIsAConflict [
 	other := self deliver: alice token: 'order-a' send: #sellOneFor: withArguments: { 'order-b' } attempt: 2.
 	self assert: first observation value isCommitted.
 	self assert: other observation value kind equals: #requestIdConflict.
-	self assert: deployment entries size = (entries + 1) description: 'the conflict records nothing'.
+	self assert: deployment entries size = (entries + 2) description: 'the conflict is answered by an observation of the key''s status, and records nothing of its own (§6.2)'.
 	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') }
 ]
 

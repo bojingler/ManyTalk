@@ -110,7 +110,8 @@ TesseraHomeTest >> testARequestCommitsOnceAndItsRetryAnswersTheSameReceipt [
 	again := self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
 	self assert: again isCommitted.
 	self assert: again receipt = first receipt description: 'a retry answers the exact receipt (§1.4)'.
-	self assert: self entries = 3 description: 'and proposes nothing'.
+	self assert: self entries = 4 description: 'the retry of a recorded key is answered by a logged observation of its status (§6.2), and nothing runs again'.
+	self assert: (self ask: log to: #entriesFrom: with: 4) first type equals: #strictObservation.
 	self assert: (self query: #countOf: with: { 'widget' }) result equals: 5
 ]
 
@@ -231,7 +232,9 @@ TesseraHomeTest >> testStrictQueriesReadAndAMutatingQueryIsRefused [
 	self assert: read revision equals: 4.
 	self assert: (self query: #bump with: #()) kind equals: #mutationRequiresRequest.
 	self assert: (self query: #sold with: #()) result = 0 description: 'the refused query changed nothing'.
-	self assert: (self query: #countOf: with: { 'gadget' }) kind = #queryFailed description: 'a failing query records nothing'
+	self assert: (self query: #countOf: with: { 'gadget' }) kind = #queryFailed description: 'a failing query records nothing of itself'.
+	self assert: (self ask: log to: #entriesFrom: with: 1) last type equals: #noOp.
+	self assert: ((self ask: log to: #entriesFrom: with: 1) select: [ :each | each type = #noOp ]) size = 2 description: 'the refused query and the failure each ordered by a NoOp where its observation would stand (§2.3)'
 ]
 
 { #category : #tests }

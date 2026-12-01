@@ -1,4 +1,4 @@
-"I am a home's answer (TESSERA §1.4, ""One meaning per response""; §2.3). The authoritative kinds: #committed and #rejected (outcome the canonical bytes of the RES or REJ record, receipt those of the RCPT, revision the home revision of the completion), #requestIdConflict, #unrecorded (to a status lookup, at the revision of its observation). The non-authoritative #notAdmitted (text the reason: SessionUnverified, AllocationExhausted, LimitExceeded(transitionBytes), …), which says that this delivery proposed nothing. Refusals before acceptance: #malformed, #unauthorized. To a strict query: #read (outcome a RES, revision that of its observation), #mutationRequiresRequest, #unavailable, #queryFailed (outcome the REJ it would have recorded). references names the class of every live reference of the outcome, { oid. className } (edition 16's RES carries [7, timeline, oid] alone), which the home adds from its table. result, reason and detail decode the outcome; value decodes the result as a caller uses it, each live reference as a stand-in of its object's class (ADR-T01 D.4)."
+"I am a home's answer (TESSERA §1.4, ""One meaning per response""; §2.3). The authoritative kinds: #committed and #rejected (outcome the canonical bytes of the RES or REJ record, receipt those of the RCPT, revision the home revision of the completion), #requestIdConflict, #unrecorded (to a status lookup, at the revision of its observation). The non-authoritative #notAdmitted (text the reason: SessionUnverified, AllocationExhausted, LimitExceeded(transitionBytes), …), which says that this delivery proposed nothing. Refusals before acceptance: #malformed, #unauthorized. To a strict query: #read (outcome a RES, revision that of its observation), #mutationRequiresRequest, #unavailable, #queryFailed (outcome the REJ it would have recorded). To a stale read: #stale (outcome a RES, revision the one read, text { timeline. recovery lineage }; timelineRead, lineageRead) and #noCachedValue, the others as a strict query's. A #redirect names in text the voter last heard of as leader. references names the class of every live reference of the outcome, { oid. className } (edition 16's RES carries [7, timeline, oid] alone), which the home adds from its table. result, reason and detail decode the outcome; value decodes the result as a caller uses it, each live reference as a stand-in of its object's class (ADR-T01 D.4)."
 Class {
 	#name : #TesseraResponse,
 	#superclass : #ValueObject,
@@ -198,4 +198,28 @@ TesseraResponse class >> outcomeUnknown [
 TesseraResponse class >> redirect: aLeaderOrNil [
 	"Non-authoritative (§2.3, L993): this replica does not lead its group; text names the leader it last heard of, nil when it knows none. The delivery proposed nothing and its caller tries the leader."
 	^ self kind: #redirect outcome: nil receipt: nil revision: nil text: aLeaderOrNil
+]
+
+{ #category : #'instance creation' }
+TesseraResponse class >> stale: outcomeBytes revision: aRevision timeline: aTimeline lineage: aLineage [
+	"A stale read's result (§2.3, 'Stale reads'): the RES, and the state it was read at — the revision, the timeline and the recovery lineage, kept as text."
+	^ self kind: #stale outcome: outcomeBytes receipt: nil revision: aRevision text: { aTimeline. aLineage } asReadOnlyCopy
+]
+
+{ #category : #'instance creation' }
+TesseraResponse class >> noCachedValue [
+	"A stale read that the replica cannot answer at the minimum position asked for, or without its code (§2.3): answered at once, without waiting."
+	^ self kind: #noCachedValue outcome: nil receipt: nil revision: nil text: nil
+]
+
+{ #category : #accessing }
+TesseraResponse >> timelineRead [
+	"The timeline a stale read read (#stale)."
+	^ text first
+]
+
+{ #category : #accessing }
+TesseraResponse >> lineageRead [
+	"The recovery lineage a stale read read (#stale)."
+	^ text last
 ]

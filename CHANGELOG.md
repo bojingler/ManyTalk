@@ -781,9 +781,13 @@ by the administrator (D151).
   nothing is published is spent when it lies in a block of an earlier term; a group of three
   simulated in one image (`Tessera-Simulation`: Raft's voters over checksummed stores, a world
   actor that owns time, the network and the faults and hands the home replicas the baton one at a
-  time), on which §8's decisive test passes. A request is
-  §1.2's block
-  form, `Tessera atomicOn: stock requestId: id do: [ … ]`, or edition 16's send form; its block,
+  time), on which §8's decisive test passes, with §7.2's receipt cases that replace the leader,
+  §7.3's crash and corruption cases, §6.2's attempt queue — waiting groups by key, every member
+  answered by the digest of its binding, a retry of a recorded key answered by one logged
+  observation for all the deliveries that wait together, `BindingNotRetained` and `QueueFull` —,
+  stale reads (§2.3, the branch's decision T25), and each run's history exported for the checker
+  written apart (T27). A request is §1.2's block form,
+  `Tessera atomicOn: stock requestId: id do: [ … ]`, or edition 16's send form; its block,
   and each precondition, is a clean block (H10) shipped by its code identity, the port's record 67
   (the branch's decision T22), and its captured inputs, and the home runs it only when the code it
   finds has that identity. TESSERA §1.1.3's deeply immutable objects work in one home: the three

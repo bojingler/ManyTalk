@@ -62,9 +62,11 @@ TesseraWorldLogPort >> leaderTermFor: aTermOrNil [
 
 { #category : #proposing }
 TesseraWorldLogPort >> propose: aType home: aHome payload: someBytes [
+	"Propose to the voter through the world and wait: { index. term } once committed; TesseraLeadershipLost when the voter left leadership first (#lost); TesseraCrash when this replica's incarnation is gone (#crashed), which ends its turn."
 	| answer |
 	answer := self ask: #propose:home:payload:node:incarnation:replyTo: with: { aType. aHome. someBytes. node. incarnation }.
 	answer = #lost ifTrue: [ ^ TesseraLeadershipLost new signal: 'node ' , node printString , ' left leadership before its entry committed' ].
+	answer = #crashed ifTrue: [ ^ TesseraCrash new signal: 'node ' , node printString , ' is gone' ].
 	^ answer
 ]
 
@@ -84,4 +86,10 @@ TesseraWorldLogPort >> setWorld: aWorld node: aNode incarnation: anIncarnation [
 { #category : #world }
 TesseraWorldLogPort >> yield [
 	world send: #yieldFrom:incarnation: withArguments: { node. incarnation } asReadOnlyCopy
+]
+
+{ #category : #world }
+TesseraWorldLogPort >> yieldServing: aBoolean [
+	"The home's turn that served its queue is over: the baton goes back, saying whether groups still wait in its queue."
+	world send: #yieldFrom:incarnation:more: withArguments: { node. incarnation. aBoolean } asReadOnlyCopy
 ]

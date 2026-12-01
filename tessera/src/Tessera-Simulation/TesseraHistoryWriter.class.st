@@ -71,6 +71,9 @@ TesseraHistoryWriter >> invocation: anEvent [
 	(anEvent at: 5) = #open ifTrue: [ ^ nil ].
 	request := anEvent at: 6.
 	op := anEvent at: 5.
+	op = #readStale: ifTrue: [ | query |
+		query := TesseraTce decode: request first.
+		^ { 'kind' -> 'invoke'. 'caller' -> 'query'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'op' -> 'readStale'. 'node' -> (anEvent at: 4). 'query' -> (self binding: { 11. query at: 2. query at: 3. query at: 4. #(). #() }). 'minimum' -> (request last ifNotNil: [ :position | self object: { 'lineage' -> position first. 'timeline' -> (position at: 2). 'revision' -> (position at: 3) } ]) } ].
 	op = #query: ifTrue: [ | query |
 		query := TesseraTce decode: request.
 		^ { 'kind' -> 'invoke'. 'caller' -> 'query'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'op' -> 'query'. 'node' -> (anEvent at: 4). 'query' -> (self binding: { 11. query at: 2. query at: 3. query at: 4. #(). #() }) } ].
@@ -146,6 +149,7 @@ TesseraHistoryWriter >> outcome: anOutcome [
 TesseraHistoryWriter >> record: aPayload [
 	| code |
 	code := aPayload first.
+	code = 69 ifTrue: [ ^ self object: #() ].
 	code = 68 ifTrue: [ ^ self object: { 'term' -> (aPayload at: 3). 'serials' -> (self value: { aPayload at: 4. aPayload at: 5 }). 'effects' -> (self value: { aPayload at: 6. aPayload at: 7 }) } ].
 	code = 65 ifTrue: [ | oids |
 		oids := (aPayload at: 4) collect: [ :each | TesseraObjectVersions oidOf: each ].
@@ -191,6 +195,7 @@ TesseraHistoryWriter >> response: aResponse [
 	kind = #redirect ifTrue: [ ^ self object: { 'kind' -> 'redirect'. 'leader' -> aResponse text } ].
 	kind = #notAdmitted ifTrue: [ ^ self object: { 'kind' -> 'notAdmitted'. 'reason' -> aResponse text asString } ].
 	kind = #read ifTrue: [ ^ self object: { 'kind' -> 'read'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision } ].
+	kind = #stale ifTrue: [ ^ self object: { 'kind' -> 'stale'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision. 'timeline' -> aResponse timelineRead. 'lineage' -> aResponse lineageRead } ].
 	kind = #queryFailed ifTrue: [ ^ self object: { 'kind' -> 'queryFailed'. 'reason' -> aResponse reason. 'detail' -> (self structure: (aResponse outcomeRecord at: 3)) } ].
 	^ self object: { 'kind' -> kind asString }
 ]

@@ -29,7 +29,8 @@ entry also carries `time`, the simulated time it happened at, for the reader; th
 A ManyTalk value is written as: an Integer as a JSON number (one beyond ±2^53 as
 `{"int": "<decimal>"}`); a String as a JSON string; a Symbol as `{"sym": "<name>"}`; a ByteArray
 as `{"hex": "<lowercase hex>"}`; an Array as a JSON array; `nil`, `true`, `false` as JSON
-`null`, `true`, `false`. An OID is the hex of its 16 bytes; a live reference is
+`null`, `true`, `false`. An OID is the hex of its 16 bytes, its serial (the
+number §1.1.1's blocks and ranges count) the low 64 bits of those 128; a live reference is
 `{"ref": "<oid hex>", "timeline": 1}`.
 
 ## Events
@@ -43,9 +44,10 @@ as `{"hex": "<lowercase hex>"}`; an Array as a JSON array; `nil`, `true`, `false
 ```
 
 - `node` is the replica the delivery was handed to.
-- `op` is `request` (a keyed request), `lookup` (a status lookup of `key` presenting `binding`) or
+- `op` is `request` (a keyed request), `lookup` (a status lookup of `key` presenting `binding`),
   `query` (a strict query, with `query` in place of `key` and `binding`: `{"receiver", "selector",
-  "args"}`).
+  "args"}`) or `readStale` (a stale read, §2.3: `query` as a strict query's, and `minimum`, the
+  minimum position `{"lineage", "timeline", "revision"}` or `null`).
 - `attempt` is the delivery's attempt ID (§1.4: fresh per delivery). `connection` is the channel
   the reply comes back on.
 - A block request names its operation as `"selector": "<block>"` and `"block": "<the code
@@ -75,6 +77,11 @@ as `{"hex": "<lowercase hex>"}`; an Array as a JSON array; `nil`, `true`, `false
 - `bindingNotRetained`, `malformed`, `unauthorized`.
 - For a query: `read` (with `result` and `revision`), `queryFailed` (with `reason` and `detail`),
   `unavailable` and `mutationRequiresRequest`.
+- For a stale read: `stale` (with `result`, and the state it was read at: `revision`, `timeline`,
+  `lineage`; §2.3: the query's result at that revision of the serial history, never an entry not
+  committed or two revisions mixed), `noCachedValue` (the replica has not reached the minimum
+  position, or it names another lineage or timeline), and a query's other answers. A stale read
+  proposes no entry.
 
 **`dropped`**: the harness dropped a reply (or a delivery) on its way, so the caller saw nothing.
 `{"seq", "kind": "dropped", "connection", "attempt", "what": "reply" | "delivery"}`. It is there
@@ -98,13 +105,17 @@ and the outbox. It is never a source of expected answers (§7.2, L2131).
 
 `record` by `type`:
 - `allocationBlock`: `term`, `serials`, `effects` (each `[low, high]`, empty when low > high).
-- `installation`: `root` (oid) and `published` (the OIDs).
-- `mutationCompletion`: `key`, `binding`, `outcome` (`{"kind": "committed", "result", "effects"}`
-  or `{"kind": "rejected", "reason", "detail"}`), `published` (OIDs of objects published),
+- `installation`: `root` (oid) and `published` (the OIDs, the root among them).
+- `mutationCompletion`: `key`, `binding`, `outcome` (`{"kind": "committed", "result"}` or
+  `{"kind": "rejected", "reason", "detail"}`; a committed request's instructions are the record's
+  `effects`), `published` (OIDs of objects published),
   `changed` (OIDs of published objects changed), `effects` (`[{"ordinal", "effectId",
   "instruction"}]`).
 - `strictObservation`: `{"observation": "status", "key", "answer"}` or `{"observation": "read",
-  "query", "result"}`.
+  "query", "result"}`. A status `answer` is R8's answer code: 0 Unrecorded, 1 Committed, 2
+  Rejected, 3 ClosedSession, 4 RetiredRequest, 5 SessionRetired, 6 SessionRetiredNoAdmissions, 7
+  SessionRetiredHadAdmissions. A read's `query` is the hex of `H(TCE(QUERY))`, R8's subject, and its
+  `result` an outcome as a completion's is.
 - `noOp`: `{}`.
 
 `revision` is the home revision the entry advanced the home to: every entry of the home advances

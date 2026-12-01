@@ -107,3 +107,15 @@ TesseraProfile class >> privateAllocationObjects [
 	"Appendix A, Private allocation: at most 10,000 objects per turn, so the most OIDs one turn may take: a leader holds that many before it admits a turn (§1.1.1)."
 	^ 10000
 ]
+
+{ #category : #admission }
+TesseraProfile class >> attemptQueuePositions [
+	"Appendix A, Attempt queue: at most 1,024 queue positions per home (§6.2, §2.5); overflow answers QueueFull."
+	^ 1024
+]
+
+{ #category : #admission }
+TesseraProfile class >> waitingAttemptsPerKey [
+	"Appendix A, Coalescing: at most 64 waiting attempts per key or query key (§6.2); the port bounds each waiting group by it."
+	^ 64
+]
