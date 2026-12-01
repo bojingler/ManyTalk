@@ -143,4 +143,5 @@ response, receipt byte for byte; one presenting another binding gets `requestIdC
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history
 to `tessera/build/histories/<scenario>.jsonl` (or the directory `--out` names), for the checker's
-`TESSERA_HISTORIES`.
+`TESSERA_HISTORIES`: `TESSERA_HISTORIES=$PWD/tessera/build/histories cargo test -p mt-conformance
+--test tessera_oracle -- --nocapture` checks each one ([checker.md](checker.md)).
