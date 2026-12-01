@@ -1411,7 +1411,7 @@ push follows the full check of the first slice (T33, T21's moment).
   - The phase 0 authority issues a session to anyone who asks the node (`session:`) until TM7's
     security layer.
 
-## Implementation notes of slice tessera-hood-grant (T32; 2026-12-01 14:07 to END)
+## Implementation notes of slice tessera-hood-grant (T32; 2026-12-01 14:07 to 14:42)
 
 The administrator's decision T32 (2026-12-01 14:04, "Own listeners + granted ports"): a process
 may connect to the ports it listens on itself and to the ports named when it starts; every other
@@ -1474,4 +1474,14 @@ from `TESSERA` b4dd0d79; it stays on the branch until the merge (T29).
   with its bytes, `nil` for a granted port nothing listens on, an own listener and its closing);
   Web-Server's `NetConnectTest` (the refusal, a listener another process of the image holds reached,
   the range errors naming their argument); `tessera_nodes.rs` with the grant.
-- **Checks**: CHECKS.
+- **Checks** (targeted, D137; 14:08 to 14:39, before the TESSERA session's `MEASURING` hold from
+  14:40): rustfmt; `cargo test` for `mt-net` (51 tests) and `manytalk` (every binary, 378 tests;
+  in the first run `the_session_counts_its_copy_threads_up_at_its_start` spent its count-up's
+  budget before a step while the binary's other tests loaded the machine, and passed alone — the
+  copy threads' count-up, which the slice does not touch); `-p mt-syntax --test corpus_syntax`;
+  clippy (`--all-targets`, `-D warnings`) and rustdoc (`-D warnings`) for both crates; the image
+  built (0 errors, 0 warnings) and `manytalk lint corpus` at 0; Web-Server's 110 tests with the
+  release binary under the reference executor, `--parallel`, `--level0` and `--level0=broad`, and
+  `NetConnectTest` over seeds 1..30 under both executors; the project's 163 tests (`manytalk test
+  --project tessera --kernel corpus`) under both executors; `tessera_nodes` (29 s); `docs_check`,
+  `cli_doc_check`, `spec_matrix --check` and `conformance_sync --check` — all green.

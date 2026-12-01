@@ -249,7 +249,8 @@ impl PendingReports {
 
 /// Host policy a command may change after the session is wired (shared between the hosts and
 /// the command through an `Arc`): whether transcript output is kept, which directories the
-/// image may read files from and write Tonel files into, and where unhandled-error reports go.
+/// image may read files from and write Tonel files into, which loopback ports `netConnect` may
+/// reach besides its own listeners' (T32), and where unhandled-error reports go.
 #[derive(Debug, Default)]
 pub struct HostSettings {
     /// Drop transcript output instead of keeping it in [`ReportSink::transcript`]: set by
