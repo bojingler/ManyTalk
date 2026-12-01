@@ -785,3 +785,106 @@ fn a_serving_evaluation_runs_until_a_signal_stops_it() {
     }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// The branch's decision T32: `netConnect` reaches the ports of the image's own open listeners and
+/// the ports `run --connect` grants, nothing else. Another program's listener — here the test's —
+/// is refused before any attempt with a `NetError` that names the rule, and it never sees a
+/// connection; granted, it is reached. A granted port nothing listens on answers `nil`, as before
+/// the grant. An own listener needs no grant, and once closed its port is refused again. Under
+/// both executors, whose workers' hosts share the grant.
+#[test]
+fn a_connect_reaches_own_listeners_and_granted_ports_alone() {
+    use std::io::Read;
+    let Some(image) = kernel("connect") else {
+        return;
+    };
+    let image_arg = image.to_str().unwrap();
+    let other = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    other.set_nonblocking(true).unwrap();
+    let other_port = other.local_addr().unwrap().port().to_string();
+    let closed_port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+        .to_string();
+    for executor in [&[][..], &["--parallel"][..]] {
+        let run = |grants: &[&str], expression: &str| {
+            let output = manytalk(
+                &[
+                    &["run", "--image", image_arg][..],
+                    grants,
+                    executor,
+                    &["--eval", expression][..],
+                ]
+                .concat(),
+            );
+            assert!(
+                output.status.success(),
+                "{executor:?} {grants:?} {expression}: {}",
+                stderr(&output)
+            );
+            stdout(&output)
+        };
+        // Not granted: refused before any attempt, the error naming the rule.
+        let refused = run(
+            &[],
+            &format!(
+                "[ (NetSocket connectToPort: {other_port} timeoutMillis: 2000) printString ] \
+                 on: NetError do: [ :e | e return: e messageText ]"
+            ),
+        );
+        assert!(
+            refused.contains("not granted")
+                && refused.contains(&format!("manytalk run --connect {other_port}")),
+            "{executor:?}: {refused}"
+        );
+        assert!(
+            other.accept().is_err(),
+            "{executor:?}: the refused connect reached the listener"
+        );
+        // Granted: reached, and the bytes written arrive.
+        let granted = run(
+            &["--connect", &closed_port, "--connect", &other_port],
+            &format!(
+                "| s | s := NetSocket connectToPort: {other_port} timeoutMillis: 5000. \
+                 s write: 'hi' utf8Encoded. s close. s isNil"
+            ),
+        );
+        assert_eq!(granted, "false\n", "{executor:?}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut accepted = loop {
+            match other.accept() {
+                Ok((stream, _)) => break stream,
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("{executor:?}: the granted connect never arrived: {error}"),
+            }
+        };
+        accepted.set_nonblocking(false).unwrap();
+        accepted
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        accepted.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"hi", "{executor:?}");
+        // Granted, nothing listening: `nil`, a peer that is down.
+        let nothing = run(
+            &["--connect", &closed_port],
+            &format!("(NetSocket connectToPort: {closed_port} timeoutMillis: 2000) isNil"),
+        );
+        assert_eq!(nothing, "true\n", "{executor:?}");
+        // An own listener without a grant; closed since, refused.
+        let own = run(
+            &[],
+            "| l p s closed | l := NetListener on: 0. p := l port. \
+             s := NetSocket connectToPort: p timeoutMillis: 5000. s close. l close. \
+             closed := [ NetSocket connectToPort: p timeoutMillis: 2000. 'reached' ] \
+             on: NetError do: [ :e | e return: 'refused' ]. \
+             s isNil printString , ' ' , closed",
+        );
+        assert_eq!(own, "'false refused'\n", "{executor:?}");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

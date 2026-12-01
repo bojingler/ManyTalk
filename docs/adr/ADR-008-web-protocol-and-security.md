@@ -1486,15 +1486,25 @@ as processes on one machine and talk over loopback (ADR-T01, milestone TM3).
 - **The connection** is the one an accepted connection is: the same handle table, the same reads,
   writes, shutdown, close and hand-over, held by the process that connected (slice WS-MV3b's
   holders), so that no other process of the image can use it.
-- **A refusal is an answer.** A port nothing listens on, or an attempt the listener resets, answers
-  `nil`, and so does an attempt not made within the caller's time limit or, without one, the
-  operating system's own; any other failure signals `NetError`. The messages name no address, as
-  every `mt-net` message.
+- **A refusal is an answer.** A granted port nothing listens on, or an attempt the listener
+  resets, answers `nil`, and so does an attempt not made within the caller's time limit or,
+  without one, the operating system's own; any other failure signals `NetError`. The messages
+  name no address, as every `mt-net` message.
+- **A port must be granted** (the branch's decision T32, 2026-12-01; slice tessera-hood-grant,
+  which amends this amendment). Before any attempt the host admits a port only when one of the
+  image's own open listeners is bound to it — whichever of its processes bound it, from the
+  `netListen` until its close; one closed since no longer counts, since another program may bind
+  its port the next moment — or when the process was started with `manytalk run --connect <port>`
+  (repeatable: a node's peers, a caller's server). Every other port fails the primitive, and
+  `NetSocket` signals `NetError` naming the rule — never `nil`, which says "try again". A grant
+  names a port, never an address; `test`, `serve`, `mcp` and every other command grant none.
 - **What it adds to the threat model** (SECURITY.md): code that runs in the image — an evaluation
-  is remote code execution by design — can now reach any service that listens on the machine's
-  loopback, as a local process can, and is still refused every other host. The grant-free
-  primitive is a loopback client, not a way out of the machine; a service on loopback that trusts
-  every local connection trusts the image's too.
+  is remote code execution by design — reaches the image's own listeners and the loopback ports
+  its process was started with, and is refused every other local service and every other host.
+  Slice tessera-hood-connect built the primitive without a grant, so that code in the image
+  reached any service on the machine's loopback, as a local process can; T32 closed that. A
+  service on a granted port that trusts every local connection trusts the image's too.
 
 Unchanged: the loopback binding of every listener, the tokens, `Host` and `Origin`, the bounds of a
-request. The rest is ADR-T01's implementation notes of slice tessera-hood-connect.
+request. The rest is ADR-T01's implementation notes of slices tessera-hood-connect and
+tessera-hood-grant.

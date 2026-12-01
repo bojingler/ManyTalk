@@ -7,7 +7,7 @@
 //! | `build <corpus-dir> -o <image> [--no-sources] [--no-boot] [--salt N] [--id-key N]` | M1 |
 //! | `inspect <image>` / `inspect <corpus-dir>` | M1b / ADR-012 |
 //! | `verify <corpus-dir> <image> [--fixpoint [--package <name>]]` | M1b; `--fixpoint` M7 (ADR-021 B.4) |
-//! | `run --eval <expression> [--image <image>]` / `run <image>` | M1; `--no-step-limit` and `--project <dir> --build-dir <dir>` ADR-T01 F row H12 (TESSERA) |
+//! | `run --eval <expression> [--image <image>]` / `run <image>` | M1; `--no-step-limit` and `--project <dir> --build-dir <dir>` ADR-T01 F row H12, `--connect <port>` decision T32 (TESSERA) |
 //! | `serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]` | M1; `--sources-dir` and `--open` M7 (ADR-021 D.6, G.4) |
 //! | `mcp [--project <dir> [--kernel <dir>] \| --image <image>] [--web-port <n>] [--token-file <file>] [--open] [--browser on\|off] [--trace-file <file>] [--list-tools]` | ADR-035 C.3 (slice WS-MC1b); `--open`, `--browser` slice WS-CC3 |
 //! | `test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]` | M1 |

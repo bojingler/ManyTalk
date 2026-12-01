@@ -40,6 +40,13 @@
 //!   file, `.<name>.mtimage.writing-<pid>-<n>`, is beside the image and renamed over it. Given
 //!   without `--project` (with `--image`, or with neither), it is a usage error.
 //!
+//! **Connecting** (the branch's decision T32). `netConnect` reaches a loopback port only when one
+//! of the image's own open listeners is bound to it or when the port was granted at the start:
+//! **`--connect <port>`**, repeatable, a port from 1 to 65535 — a node's peers, a caller's server
+//! ([`crate::host::HostSettings::connect_ports`]). Every other port is refused with a `NetError`
+//! before any attempt. No other command takes the option, so their images reach their own
+//! listeners alone.
+//!
 //! **Stopping.** `run` installs no signal handler and reads no standard input: `SIGINT` and
 //! `SIGTERM` (and `SIGKILL`) end the process with the signal's default action, which is its
 //! stop — a shell reports 130 and 143 —, and the end of standard input changes nothing. Nothing
@@ -76,6 +83,10 @@ pub struct RunArgs {
     /// `--build-dir <dir>` (H12, T28): under `--project`, the directory the project's image is
     /// built into instead of `<project>/build/`.
     pub build_dir: Option<PathBuf>,
+    /// `--connect <port>`, repeatable (the branch's decision T32): the loopback ports `netConnect`
+    /// may reach besides those of the image's own listeners
+    /// ([`crate::host::HostSettings::connect_ports`]), in the order given.
+    pub connect: Vec<u16>,
 }
 
 /// Runs the command.
@@ -111,6 +122,12 @@ pub fn run(args: &RunArgs) -> ExitCode {
         // buffer, which nothing under `run` reads, would grow with every line (H12).
         session.settings.discard_transcript.set(true);
     }
+    // T32: the ports granted besides the image's own listeners', before anything runs.
+    session
+        .settings
+        .connect_ports
+        .borrow_mut()
+        .extend(args.connect.iter().copied());
     let nil = session.interp.nil();
     if let Some(source) = &args.eval {
         for warning in session.doit_warnings(source) {

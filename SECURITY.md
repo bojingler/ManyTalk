@@ -14,9 +14,13 @@ The baseline protections, as implemented in milestones M1 to M9:
   `netListen` primitive binds loopback and nothing else, and `mt-net` refuses every other
   address: there is no switch, flag or parameter that allows one (ADR-008). On the branch TESSERA
   the image also connects out (`netConnect`, ADR-T01 F row H4), under the same rule: to
-  `127.0.0.1` only, the port being the only address it names, every other address refused. So code
-  running in the image reaches the services that listen on the machine's loopback, as a local
-  process does, and no other host (ADR-008's amendment of slice tessera-hood-connect).
+  `127.0.0.1` only, the port being the only address it names, every other address refused, and
+  only to a port it is granted (the branch's decision T32): one its own open listeners are bound
+  to, or one `manytalk run --connect <port>` names when the process starts. Every other port —
+  another local service's — is refused before any attempt, and every command but `run` grants
+  none. So code running in the image reaches no loopback service it was not pointed at, and no
+  other host (ADR-008's amendment of slice tessera-hood-connect, and its grant of slice
+  tessera-hood-grant).
 - **A per-launch session token.** 128 bits of operating-system entropy, 32 hex digits, made at
   start (since slice WS-MC3 by `manytalk serve` itself, apart from the image's body, and handed
   to the image). The tool page (`GET /`) is served only with `?token=…`, and the

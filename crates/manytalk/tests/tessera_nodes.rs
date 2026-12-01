@@ -4,7 +4,8 @@
 //! connections (H4) in frames of the project's `Tessera-Net`. The first case is decision T21's
 //! moment, two processes exchanging a request: one serves TESSERA §1.2's example home
 //! (`TesseraNodeExample serveStock:port:`, on a port the system chooses, which it announces on
-//! standard output), the other is its caller (`TesseraNodeExample exchangeWithPort:`), which asks
+//! standard output), the other is its caller (`TesseraNodeExample exchangeWithPort:`, granted the
+//! announced port with `run --connect <port>`, decision T32), which asks
 //! the node's facts and a session, replenishes the stock under one key, retries the key and reads
 //! the count: the request runs once, its retry is answered from the record with the same receipt
 //! (§1.4), the read follows it (§2.3). The server is stopped by `SIGTERM`, as a node is. Standard
@@ -135,11 +136,13 @@ fn two_processes_exchange_a_request() {
         }
     };
     let exchange = format!("TesseraNodeExample exchangeWithPort: {port}");
+    // The caller is granted the server's port (the branch's decision T32): without the grant its
+    // connect would be refused, the port being no listener of its own.
     let caller = node(
         &tessera,
         &corpus,
         &dir.join("caller"),
-        &["--eval", &exchange],
+        &["--connect", &port, "--eval", &exchange],
     )
     .output()
     .expect("the manytalk binary runs");

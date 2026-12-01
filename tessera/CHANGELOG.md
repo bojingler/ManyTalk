@@ -49,6 +49,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   `build/`. `run` installs no signal handler: `SIGTERM` or `SIGINT` stops such a process with its
   default action, and nothing is left to clean up
   ([docs/cli.md](../docs/cli.md#a-long-running-process)).
+- **`netConnect` needs a grant: `manytalk run --connect <port>`** (the branch's decision T32;
+  slice tessera-hood-grant): a process connects to the ports its own open listeners are bound to
+  — whichever of its processes bound them; a listener closed since no longer counts — and to the
+  ports `--connect` names, repeatable, 1 to 65535 (a node's peers, a caller's server). Every other
+  port, another local service's included, signals `NetError` naming the rule before any attempt,
+  never `nil`; `test`, `serve`, `mcp` and the other commands grant none. TM3's caller is started
+  with `--connect <the node's port>` ([docs/cli.md](../docs/cli.md#connecting-out); ADR-008's
+  amendment, SECURITY.md).
 
 ## TM2 — three replicas, simulated (2026-12-01)
 
