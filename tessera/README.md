@@ -62,6 +62,8 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
 
 ## For application developers
 
+- [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md): what changed, milestone by milestone,
+  and what comes next.
 - [docs/guide.md](docs/guide.md): programming with TESSERA — homes, remote objects, requests, the
   rules of a turn, keys and retries, reading without changing, the limits.
 - [docs/answers.md](docs/answers.md): every answer, whether it is authoritative, and the caller's
