@@ -28,8 +28,8 @@
 //! Connections (ADR-T01 F row H4): [`Operation::Connect`] (`netConnect`) connects to a loopback
 //! address — any other is refused, as a listen is (ADR-008) — and enters the connection in the
 //! handle table as an accepted one is, so that every operation on a connection serves it alike.
-//! A refusal — nothing listens on the port, or a reset, which macOS answers some attempts on a
-//! listener whose backlog is full with — and an attempt not made in time are outcomes, not errors:
+//! A refusal — nothing listens on the port, or the attempt is reset, as macOS resets some attempts
+//! on a listener whose backlog is full — and an attempt not made in time are outcomes, not errors:
 //! a peer that is down is normal, and the caller tries again.
 //!
 //! On Windows (ADR-024 B.12) a socket's read and write timeouts are not used as on Unix: Windows

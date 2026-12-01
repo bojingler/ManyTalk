@@ -95,6 +95,18 @@ administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by 
   ([docs/cli.md](docs/cli.md#token-files-a-kill-leaves),
   [SECURITY.md](SECURITY.md), [ADR-035](docs/adr/ADR-035-claude-code-mcp.md)'s notes of the slice).
 
+### TESSERA (branch)
+
+- **`NetSocket class >> connectToPort:timeoutMillis:`, an outgoing connection to a port of
+  `127.0.0.1`** (ADR-T01 F row H4; slice tessera-hood-connect), in Web-Server over the primitive
+  `netConnect`, submitted to the blocking pool as `netAccept` is: the port is the only address the
+  image names, every other address refused (`RemoteBindingRefused`, ADR-008's amendment), and the
+  socket is an accepted connection's twin, held by the connecting process. A refused connection,
+  or one not made within the time limit (`nil`: the operating system's own), answers `nil`; any
+  other failure signals `NetError`. Fixed on the way: on macOS a read of a connection whose both
+  directions are shut failed with `Invalid argument` instead of answering its last bytes and the
+  end of its input.
+
 ## [0.7.0] - 2026-11-29
 
 ManyTalk 0.7, MCP's own release (ADR-035; the administrator's decisions D136, question 4, and D148):

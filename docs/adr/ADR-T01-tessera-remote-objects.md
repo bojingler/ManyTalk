@@ -398,7 +398,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H1 | The third root and the stand-in (B.1, D.1 to D.4; T10). `RemoteObject` under `Object`: the Foundation §1 and the glossary, the boot planner's name test, `isAbstract` and the refusal's text, the receiver kind of both compilers, `PackageManager`'s text, row R-1-01 with its test and documents. The stand-in: H0.6 named `REMOTE` (ADR-001 amended), the test and the protocol's lookup with the forward in `send_at`, a primitive that makes a stand-in, `identityEqual` and `identityHash` by OID (and a resident's identity hash from its OID at allocation), the boundary engine's admission by the bit, runtime layout version 11 | early in TM1, after a spike in a hood worktree | M |
 | H2 | `Transaction class >> writtenObjects`: the distinct objects of the current attempt's undo log and redo targets, kept already for rollback (ADR-006) | TM1 | S |
 | H3 | A work budget on an attempt that ends it at the boundary with a typed failure | TM4 | S–M |
-| H4 | `netConnect`, an outgoing connection, loopback only | TM3 | S |
+| H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect | TM3 | S |
 | H5 | A data directory grant with append and sync, ranged read, listing, delete (beside main's journal primitives) | TM3 | M |
 | H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
 | H7 | Waiting on many long-lived links without one pool thread each | TM3 or later | M |
@@ -1237,3 +1237,72 @@ histories are accepted by the checker written apart (T27). The milestone closes 
   `NotAdmitted(QueueFull)` (L1493), which L1094 lets conform only while the queue is full.
 - **Decisions** taken within TM2: the branch's T25 (stale reads in TM2), T26 (fencing stays in
   TM4) and T27 (the checker written apart, by an agent, from the text and the history format).
+
+## Implementation notes of slice tessera-hood-connect (H4, an outgoing loopback connection; 2026-12-01 12:21 to @END@)
+
+Built on the slice's branch from `TESSERA` feba0a5e, TM3's first hood item: TM3's replicas run as
+three processes on one machine and talk over loopback TCP, so each connects to its peers'
+listeners. The change lies in main's areas (mt-net, the CLI's host, Web-Server) and stays on the
+branch until the merge (decision T29).
+
+- **The operation** (`mt_net::Operation::Connect { addr, timeout }`, the primitive `netConnect`):
+  a connection to a loopback address, entered in the pool's handle table as an accepted connection
+  is, so that `netRead`, `netWrite`, `netShutdown`, `netClose`, `netHandOver` and `netClaim` serve
+  it unchanged. An address other than loopback is refused before any attempt with
+  `RemoteBindingRefused`, as a listen is (ADR-008, amended by this slice), and so is port 0
+  (`InvalidArgument`). With a timeout each attempt is a `TcpStream::connect_timeout` of at most
+  `WAIT_SLICE` (25 ms), made again while the deadline lasts, so that the pool's stop and the
+  deadline are looked at as every other wait looks at them; a timeout of 0 makes one attempt of a
+  millisecond. Without one (`nil`, the brief's "the OS default") the one attempt is a blocking
+  `TcpStream::connect` under the operating system's own limit (on macOS `net.inet.tcp.keepinit`,
+  75 s): the one wait of the pool besides Windows' send that no slice bounds, so a shutdown may
+  wait that long for it. On loopback it answers at once — connected or refused — unless the
+  attempt goes unanswered. std only (ADR-007), as the supervisor's hop already connects.
+- **What answers `nil`**: `Outcome::ConnectRefused` — `ConnectionRefused` (nothing listens), and
+  `ConnectionReset`, macOS's answer to some attempts on a listener whose backlog is full (the
+  slice's probe: the 134th of 400 attempts on a backlog of 128 was reset at once, and a later
+  attempt was taken) — and `Outcome::ConnectTimedOut`. A Raft peer that is down is normal, and its
+  caller tries again. Any other failure (no descriptor, no ephemeral port) is the `NetError` of
+  the primitive's body.
+- **The host** submits `netConnect` (`host_service`, as `netAccept`) and serves it synchronously
+  for a process outside the scheduler; it builds `127.0.0.1:port` from a port of 1 to 65535 — the
+  only address input, so the image cannot name another host — and refuses anything else, and a
+  timeout that is no SmallInteger ≥ 0 or `nil`, before effect. The connecting caller holds the
+  connection as an accepting one holds its own (slice WS-MV3b's `NetOwners`).
+- **The rows.** `mt_net::PRIMITIVES` and `SUSPENDING` name `netConnect` (external effect, may
+  suspend); the interpreter's row is `external`, `host_service`, among the `Web-*` host rows in
+  their alphabetical order (an index after it moves; images are build artefacts), forbidden inside
+  a transaction and a guard in Level 0's speculative attempts; `mt-tx`'s registry counts 301
+  entries (diagnostic 42, forbidden 89, transactional 170).
+- **The class side** (`corpus/Web-Server`): `NetSocket class >> connectToPort:timeoutMillis:`
+  answers a NetSocket (`onHandle:`) or `nil`, over `primConnect:timeout:`, built as
+  `NetListener >> acceptTimeout:` is; the class comment, `PRIMITIVES.md`'s row, conventions and
+  callers' table, SECURITY.md and ADR-008's amendment say what changed.
+- **Found on the way** (its own commit): macOS refuses a socket's receive timeout (`setsockopt
+  SO_RCVTIMEO`, `EINVAL`) once both directions are shut — the peer's end of file arrived and this
+  side shut its own sending direction, as a client that sends its request whole and then reads the
+  answer does —, so the pool's read failed there with `Invalid argument` and lost the bytes still
+  buffered. Such a read never blocks, so on macOS the pool now reads without the timeout; held for
+  accepted connections too.
+- **Not run on Windows.** The timed attempts are slices there too; whether Windows reports a
+  refused loopback attempt within one slice was not measured — if it does not, a refused port
+  answers `nil` at the deadline instead of at once.
+- **Tests**: `mt-net`'s `sync_net` (a connection to a listener of the pool and to one outside it,
+  bytes both ways with each direction shut and read to its end, a closed port `None` with and
+  without a limit, port 0 and four other addresses refused, `::1` never by the rule, the limit
+  honoured against 127.0.0.2 — loopback to the rule, on macOS configured on no interface, so an
+  attempt is never answered —, the read after both directions are shut) and `pool` (a submitted connect and
+  its connection's read and close, a refused one, a timed connect ended by the pool's stop on
+  macOS); the CLI host's argument test and its waker test, which connects through the synchronous
+  path; Web-Server's `NetConnectTest` (a listener on port 0 reached at its `localPort`, bytes both
+  ways, a request and its response each ending its direction, the connecting process holding the
+  connection against another process's read, a closed port `nil` with and without a limit, ports
+  and timeouts out of range).
+- **Checks**: @CHECKS@
+- **For the threat model** (SECURITY.md): code running in the image now reaches every service
+  that listens on the machine's loopback, as a local process does, and still no other host. The
+  primitive needs no grant; whether TM3's nodes should be given one (ports named on the command
+  line) before the merge is a question for the TESSERA session.
+- **How TM3 calls it**: `NetSocket connectToPort: aPeerPort timeoutMillis: 1000` in the
+  transport's reconnect loop, `nil` meaning "try again after the backoff"; the socket then reads
+  and writes frames as an accepted one does, in short polls until H7.

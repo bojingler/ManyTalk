@@ -296,15 +296,14 @@ pub struct HostSettings {
 /// them — an evaluation took the web server's page requests from its listener and wrote frames
 /// into a tab's socket. Now a handle is held by the caller ([`mt_interp::HostCaller`]) that opened
 /// (`netListen`), accepted (`netAccept`) or connected (`netConnect`, ADR-T01 F row H4) it — an
-/// actor's turns as the actor, so that the
-/// listener actor's every turn holds its listener — and every primitive on it from another caller
-/// is refused before effect, as `admits` refuses the stdio channel. A holder passes a handle on as
-/// a capability: `netHandOver` answers a fresh key of 16 bytes of operating-system entropy, and the
-/// caller that presents it with `netClaim` holds the handle from then on, the key spent — the
-/// listener actor's init turn claims the listener its spawner bound, a connection task the
-/// connection the listener accepted, a durable session the socket another connection task hands
-/// it. A handle the table never saw — one the host itself bound and handed to the image — is held
-/// by its first caller.
+/// actor's turns as the actor, so that the listener actor's every turn holds its listener — and
+/// every primitive on it from another caller is refused before effect, as `admits` refuses the
+/// stdio channel. A holder passes a handle on as a capability: `netHandOver` answers a fresh key
+/// of 16 bytes of operating-system entropy, and the caller that presents it with `netClaim` holds
+/// the handle from then on, the key spent — the listener actor's init turn claims the listener its
+/// spawner bound, a connection task the connection the listener accepted, a durable session the
+/// socket another connection task hands it. A handle the table never saw — one the host itself
+/// bound and handed to the image — is held by its first caller.
 #[derive(Debug, Default)]
 pub struct NetOwners {
     holders: HashMap<u32, HostCaller>,

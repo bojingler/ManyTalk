@@ -19,13 +19,15 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   valid. A handle is valid from the primitive that answers it until `netClose` on it; any
   other use fails. Wrappers: `NetListener` (listener handles), `NetSocket` (connection handles).
 - **Holders** (slice WS-MV3b, its review's M1): a handle is held by the caller that opened
-  (`netListen`), accepted (`netAccept`) or claimed (`netClaim`) it — an actor's turns as the
-  actor, every other process by itself —, and every primitive on it from another caller fails
-  before effect, as `stdioReadLine` fails for any process but the channel's. A holder passes a
-  handle on with `netHandOver`, whose key the receiving process presents to `netClaim`; the key
-  is the capability, given to that process alone (`NetSocket class >> handOver:`, `claim:key:`).
-- **Timeouts** are milliseconds (`SmallInteger`) or `nil` for no limit. A timeout that passes is
-  a normal outcome where the table says so (a `nil` answer, or a short count), never a failure.
+  (`netListen`), accepted (`netAccept`), connected (`netConnect`, on the branch TESSERA) or
+  claimed (`netClaim`) it — an actor's turns as the actor, every other process by itself —, and
+  every primitive on it from another caller fails before effect, as `stdioReadLine` fails for any
+  process but the channel's. A holder passes a handle on with `netHandOver`, whose key the
+  receiving process presents to `netClaim`; the key is the capability, given to that process
+  alone (`NetSocket class >> handOver:`, `claim:key:`).
+- **Timeouts** are milliseconds (`SmallInteger`) or `nil` for no limit — for `netConnect` the
+  operating system's own limit. A timeout that passes is a normal outcome where the table says so
+  (a `nil` answer, or a short count), never a failure.
 - **Failure**: a primitive that fails falls through to its Smalltalk method body, which signals
   `NetError` (socket primitives) or a plain `Error` (clock and entropy). The Rust side
   classifies every failure (`mt_net::NetErrorKind`: invalid handle, connection closed, refused
@@ -36,17 +38,17 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   the read first, under the calling process's authority (ADR-002, the note on primitives; §4.1).
   A byte object the process may not read (another principal's, through a retained alias)
   signals `OwnershipError` before anything is read, sent, written or submitted.
-- **Suspension**: `netAccept`, `netRead` and `netWrite` block in the operating system; the
-  interpreter submits them to the bounded blocking-service pool (§27.1) and parks the invoking
+- **Suspension**: `netAccept`, `netConnect`, `netRead` and `netWrite` block in the operating system;
+  the interpreter submits them to the bounded blocking-service pool (§27.1) and parks the invoking
   logical process until the completion arrives (ADR-011 B.3), so the server's acceptor and every
-  connection task wait without holding the interpreter. `clockSleepMillis` parks the process
-  until a deadline on the scheduler's clock (ADR-011 B.3 and its notes "WS-K3"): the monotonic
-  clock under `manytalk run`, `manytalk serve` and `--parallel`, so the sleep lasts its duration;
-  under `manytalk test`'s reference executor a virtual clock, on which it ends as soon as nothing
-  else can run and no service operation is pending. A submitted operation holds one pool thread for its wait,
-  which is why the server waits in short slices (`HttpServer pollTimeoutMillis`) rather than
-  without a timeout. Every other primitive completes in bounded time and may run inline
-  (`fileRead` and `fileWrite` run on the pool too, but a local file read or write is bounded).
+  connection task wait without holding the interpreter. `clockSleepMillis` parks the process until a
+  deadline on the scheduler's clock (ADR-011 B.3 and its notes "WS-K3"): the monotonic clock under
+  `manytalk run`, `manytalk serve` and `--parallel`, so the sleep lasts its duration; under
+  `manytalk test`'s reference executor a virtual clock, on which it ends as soon as nothing else can
+  run and no service operation is pending. A submitted operation holds one pool thread for its wait,
+  which is why the server waits in short slices (`HttpServer pollTimeoutMillis`) rather than without
+  a timeout. Every other primitive completes in bounded time and may run inline (`fileRead` and
+  `fileWrite` run on the pool too, but a local file read or write is bounded).
 - **The change journal's six** (`fileAppend`, `sourcesSnapshot`, `sourcesCompare`,
   `sourcesWritten`, `journalRecovery`, `journalEntry`; ADR-035 J; slice WS-RJ1) are granted by
   `manytalk mcp --project` and `manytalk serve --project --mcp` alone, and then to every process of
@@ -59,8 +61,10 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   read are the ones the host compares every `fileWrite` into the root with: a file changed since
   the image read or wrote it is refused with a conflict, and in a process that serves the project
   read-only (another process holds its lock, K6 (b)) every write is refused.
-- **Address policy** (ADR-008, SECURITY.md): `netListen` binds `127.0.0.1` only, and `mt-net`
-  refuses every address other than loopback (`RemoteBindingRefused`); no switch allows one.
+- **Address policy** (ADR-008, SECURITY.md): `netListen` binds `127.0.0.1` only, `netConnect`
+  (on the branch TESSERA, ADR-T01 F row H4) connects to `127.0.0.1` only — its port is the only
+  address the image names —, and `mt-net` refuses every address other than loopback for either
+  (`RemoteBindingRefused`); no switch allows one.
 - **Logging**: no primitive prints or logs; error messages carry no addresses, tokens or data.
 
 ## Table
@@ -70,6 +74,7 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | `netListen` | `port` (0–65535; 0 = any free port) | Binds `127.0.0.1:port` and answers the listener handle. | Port in use or not permitted → `NetError`. | external effect |
 | `netLocalPort` | `listener` | Answers the port the listener is bound to (needed after `netListen` with port 0). | Not an open listener → `NetError`. | external effect |
 | `netAccept` | `listener`, `ms` or `nil` | Waits for a connection and answers its connection handle; answers `nil` when the timeout passes first. | Listener closed meanwhile → `NetError`. | external effect (suspends) |
+| `netConnect` | `port` (1–65535), `ms` or `nil` | On the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect): connects to `127.0.0.1:port` and answers the connection handle, held by the caller and served by every primitive on a connection as an accepted one is; answers `nil` when the connection is refused — nothing listens on the port, or the attempt is reset, as macOS resets some on a listener whose backlog is full — or is not made within `ms` (attempts of at most 25 ms each, the first made even for 0) or, for `nil`, within the operating system's own limit (one blocking attempt, 75 s by default on macOS): a peer that is down is normal. The port is the only address the image names: no other host can be reached. Inside a transaction the effect gate signals `TransactionEffectError` before any effect. | A port outside 1–65535, a timeout that is no `SmallInteger` ≥ 0 or `nil`, no descriptor or ephemeral port left → `NetError`. | external effect (suspends) |
 | `netRead` | `connection`, `max` (1–1 048 576), `ms` or `nil` | Answers a `ByteArray` of 1 to `max` bytes as soon as any arrive; an empty `ByteArray` at end of file; `nil` when the timeout passes first. | Closed handle, reset connection, `max` out of range → `NetError`. | external effect (suspends) |
 | `netWrite` | `connection`, `ByteArray`, `ms` or `nil` | Sends the bytes and answers how many were sent; fewer than the size only when the timeout passes. On Windows a send that times out fails instead and shuts the connection down, since Windows does not say how many of its bytes left, and `nil` means 30 s (ADR-024 B.12). Bytes the process may not read signal `OwnershipError` first. | Peer gone, closed handle, on Windows a send timed out → `NetError`. | external effect (suspends) |
 | `netShutdown` | `connection` | Closes the sending direction; the peer reads end of file. | Closed handle → `NetError`. | external effect |
@@ -98,7 +103,7 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | Class | Primitives |
 |---|---|
 | `NetListener` | `netListen`, `netLocalPort`, `netAccept`, `netClose` |
-| `NetSocket` | `netRead`, `netWrite`, `netShutdown`, `netClose`, `netHandOver`, `netClaim` |
+| `NetSocket` | `netConnect` (on the branch TESSERA), `netRead`, `netWrite`, `netShutdown`, `netClose`, `netHandOver`, `netClaim` |
 | `SystemClock` | `clockMonotonicMillis`, `clockWallMillis`, `clockSleepMillis` |
 | `SystemChange` (`System`, slice WS-MV1) | `clockWallMillis` (a change record's time) |
 | `SystemEntropy` | `entropyBytes` |
