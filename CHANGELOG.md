@@ -47,6 +47,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **On macOS, a read of a network connection shut in both directions answers the bytes still
+  buffered**, then end of file, as on the other systems (slice WS-K55). macOS refuses a socket's
+  receive timeout once the peer's end of file has arrived and this side has shut its own sending
+  direction, as a client does that sends its request whole and then reads the answer; the pool's
+  read failed there, and the bytes it had not yet answered were lost to the image. Such a read
+  never blocks, so the pool now reads without the timeout. Connections opened and accepted alike.
+
 0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the
 administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by slice WS-MC5:
 
