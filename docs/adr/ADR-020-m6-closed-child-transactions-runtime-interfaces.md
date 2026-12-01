@@ -390,9 +390,9 @@ read-set or redo entry, the object being owner-only for the record wherever it l
 since the innermost discard takes the object away. A layer's store into an object of an older label
 is therefore undo-logged in the layer's segment, replayed by the layer's discard and kept, after a
 merge, for the enclosing layer's — unless the enclosing label holds the object (slice WS-K54,
-amending this record: its amendment below). Quota charges coalesce only above the innermost layer's mark —
-`QuotaCharges::charge` adds to a lease's existing entry today, which a length mark cannot split —,
-so a discard refunds exactly the layer's charges. Each layer keeps its label's ranges
+amending this record: its amendment below). Quota charges coalesce only above the innermost layer's
+mark — `QuotaCharges::charge` adds to a lease's existing entry today, which a length mark cannot
+split —, so a discard refunds exactly the layer's charges. Each layer keeps its label's ranges
 (`Layer.chunks`), and a merge's relabel bumps the worker's stamp (A.5), so the enclosing record
 reads its ranges again before its next test.
 

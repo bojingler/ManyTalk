@@ -1041,15 +1041,16 @@ impl Attempt {
         })
     }
 
-    /// Whether the innermost open label holds `oop` — the innermost `atomicNested:` layer's, or
-    /// the attempt's own without a layer (ADR-020 B.2, "Ownership inside layers"): then a store
-    /// into the object **needs no undo entry**, since the innermost discard takes the object away.
-    /// A store into an object of an older label — the attempt's, an enclosing layer's — is
+    /// Whether the innermost open label holds `oop` — the innermost `atomicNested:` layer's, or the
+    /// attempt's own without a layer (ADR-020 B.2, "Ownership inside layers"): then a store into
+    /// the object **needs no undo entry**, since the innermost discard takes the object away. A
+    /// store into an object of an older label — the attempt's, an enclosing layer's — is
     /// undo-logged in the innermost layer's segment, replayed by its discard and kept, after its
     /// merge, for the enclosing layer's, unless the enclosing label holds the object
-    /// ([`UndoLog::retain_from`]; ADR-020 B.2 as slice WS-K54 amends it). Completing construction storage asks it too, a header
-    /// rewrite having no undo entry (ADR-019 C.11). Ranges are read again under a new stamp as
-    /// [`owns`](Self::owns) reads them; without a layer it is [`owns`](Self::owns).
+    /// ([`UndoLog::retain_from`]; ADR-020 B.2 as slice WS-K54 amends it). Completing construction
+    /// storage asks it too, a header rewrite having no undo entry (ADR-019 C.11). Ranges are read
+    /// again under a new stamp as [`owns`](Self::owns) reads them; without a layer it is
+    /// [`owns`](Self::owns).
     pub fn owns_innermost(&mut self, heap: &Heap, oop: Oop) -> bool {
         if !oop.is_reference() {
             return false;
