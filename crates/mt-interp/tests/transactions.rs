@@ -1432,6 +1432,78 @@ fn a_layers_label_is_attached_above_the_attempts_only_while_its_process_runs() {
 }
 
 #[test]
+fn an_abort_restores_nothing_into_a_value_the_attempt_completed_after_a_layer_wrote_it() {
+    // ADR-020 B.2 as slice WS-K54 amends it: a layer writes the bytes of a String the attempt
+    // allocated, which the attempt completes after the layer's merge, then fails. The layer's undo
+    // entries for the String went with the merge — the attempt's discard takes the String away —,
+    // so the rollback writes no byte of a completed value, which debug builds refuse (the panic's
+    // message allocating inside the rollback's `NoAllocZone` made it an abort), with ASCII bytes
+    // and with others alike; the handler answers.
+    for (first, second) in [(195, 164), (97, 98)] {
+        let mut s = Session::open(1);
+        assert_eq!(
+            s.int(&format!(
+                "[ Transaction atomic: [ | t | t := String new: 2. \
+                   Transaction atomicNested: [ t basicAt: 1 put: {first}. \
+                     t basicAt: 2 put: {second} ]. \
+                   t complete. Error signal: 'abort' ]. 0 ] \
+                 on: Error do: [ :e | e return: 7 ]"
+            )),
+            7,
+            "bytes {first} {second}"
+        );
+        assert_eq!(
+            s.int(&format!(
+                "Transaction atomic: [ | t | t := String new: 2. \
+                   Transaction atomicNested: [ t basicAt: 1 put: {first}. \
+                     t basicAt: 2 put: {second} ]. \
+                   t complete. (t at: 1) codePoint ]"
+            )),
+            if first < 128 { first } else { 228 },
+            "committed, bytes {first} {second}"
+        );
+        assert_eq!(s.collect(), 0, "nothing left for the collector to clear");
+    }
+}
+
+#[test]
+fn a_merge_keeps_the_undo_entries_of_older_objects_alone() {
+    // ADR-020 B.2 as slice WS-K54 amends it: after a layer's merge the attempt's undo log holds
+    // the layer's entry for an object older than the attempt and none for an object the attempt
+    // allocated, which no store of the attempt itself would have logged either.
+    let mut s = Session::open(1);
+    let holder = s.admit(
+        "| old | old := Array new: 2. \
+         Transaction atomic: [ | mine | mine := Array new: 2. \
+           Transaction atomicNested: [ mine at: 1 put: 3. old at: 1 put: 4 ]. \
+           Checkpoint await: #merged. (mine at: 1) + (old at: 1) ]",
+    );
+    assert!(matches!(s.run(holder), Run::Deadlock(_)));
+    let (id, entries) = s
+        .sched
+        .with_process(holder, |p| {
+            p.attempt.as_ref().map(|a| {
+                assert!(a.layers.is_empty(), "the layer merged");
+                (a.id, a.undo.entries().to_vec())
+            })
+        })
+        .flatten()
+        .expect("parked inside its attempt");
+    let labels: Vec<Option<AttemptId>> = entries
+        .iter()
+        .map(|entry| s.heap.attempt_of(entry.location.object()))
+        .collect();
+    assert!(!labels.contains(&Some(id)), "{labels:?}");
+    assert!(
+        labels.contains(&None),
+        "the older Array's entry: {labels:?}"
+    );
+    let go = s.admit("Checkpoint reach: #merged. 0");
+    assert_eq!(s.run(go), Run::Done(int(0)));
+    assert_eq!(s.run(holder), Run::Done(int(7)));
+}
+
+#[test]
 fn a_layers_discard_allocates_nothing_and_leaves_nothing_for_the_collector_to_clear() {
     // ADR-020 B.2 (§27.6.8, as ADR-019 B.7's rollback): a layer stores fresh objects into two
     // thousand slots of an Array the enclosing attempt allocated and of an older one, writes

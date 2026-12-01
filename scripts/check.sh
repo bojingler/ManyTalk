@@ -114,6 +114,11 @@ lane_l() {
         --features mt-heap/gc-census,mt-authority/gc-census,mt-interp/gc-census,manytalk/gc-census \
         --quiet -- -D warnings
 
+    step "cargo clippy --features interp-stats (J0's measuring build, D163, never shipped; WS-J0A)"
+    ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p mt-interp -p manytalk --all-targets \
+        --features mt-heap/interp-stats,mt-interp/interp-stats,manytalk/interp-stats \
+        --quiet -- -D warnings
+
     step "cargo clippy --features placement (ADR-025 H.4, H.5's measuring build, never shipped)"
     ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p mt-interp -p manytalk --all-targets \
         --features mt-heap/placement,mt-interp/placement,manytalk/placement --quiet -- -D warnings
@@ -326,6 +331,10 @@ cargo test -p manytalk --test level0_bound --features manytalk/level0-bound
 
 step "cargo test --features gc-log (the per-collection record's unit test; since WS-Z1 the knob's)"
 cargo test -p mt-heap --lib --features mt-heap/gc-log -- gc_log nursery
+
+step "cargo test --features interp-stats (J0's measuring build's unit tests; slice WS-J0A)"
+cargo test -p mt-heap --lib --features mt-heap/interp-stats -- interp_stats
+cargo test -p mt-interp --lib --features mt-interp/interp-stats -- interp_stats
 
 step "cargo test --features gc-census (its unit test and J.3's test against the hand counts)"
 cargo test -p mt-heap --lib --features mt-heap/gc-census -- gc_census

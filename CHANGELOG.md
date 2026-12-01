@@ -17,6 +17,33 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   writes for the toolchain, the list and the records, and warns, naming the refresh, while the
   toolchain is not the list's (D154). The README's Documentation section names it. Each archive
   still carries its own target's notice beside its `LICENSE`, written at packaging.
+- **The measuring build `interp-stats` and J0's first reading: where the interpreter's time
+  goes** (the engine plan's step J0, the administrator's decision D163; slice WS-J0A). A Cargo
+  feature, off in every shipped build, counts the interpreter's events — bytecodes by opcode,
+  sends with the method cache's hits and misses and every send site's receiver classes, primitives
+  by name, activations, returns, allocations, the store site's calls, polls and safepoints — and
+  the barrier's checks, reported under `MANYTALK_INTERP_STATS`. With the release machine's
+  samples it divides an average step's time among dispatch, sends, returns, barriers,
+  primitives, allocation, polls and the method cache, and gives the headroom a compiler could
+  take (`crates/mt-conformance/benches/RESULTS.md`, "Where the interpreter's time goes (J0;
+  WS-J0A)"). The spike `spikes/jit-floors` measures the floors compiled code would pay.
+
+### Changed
+
+- **`String >> at:` costs constant time a character in a loop over a String with characters beyond
+  ASCII** (slice WS-K54; [ADR-021](docs/adr/ADR-021-m7-first-outcome.md)'s notes of the slice).
+  Such a String, which never has the ASCII kind, was decoded from its first byte at every `at:`,
+  so that a loop over its characters was quadratic in its length: 30 % of the time of the
+  reference suite's ten heaviest tests went to the MCP endpoint's rendering of package comments
+  holding a section sign or a dash, character by character. Each worker now keeps its last
+  position in the last few such Strings it read and decodes from there, forward or backward,
+  forgetting the positions at every collection; the answers are the same, an invalid UTF-8
+  sequence still one U+FFFD, and a String of the ASCII kind is read as before. Debug builds now
+  refuse a write into the bytes of any completed value, not only of one of the ASCII kind, and an
+  `atomicNested:` layer's merge no longer keeps undo entries for the objects of the attempt or
+  layer it merges into ([ADR-020](docs/adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md)
+  B.2's amendment): an attempt that completed such an object after the layer and then failed
+  restored its bytes, which a debug build refused by aborting.
 
 ### Fixed
 

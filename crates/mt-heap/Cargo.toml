@@ -106,3 +106,9 @@ frozen-knobs = []
 # requested collections under `MANYTALK_FROZEN_REPORT` — with the heap verifier, and the seeded
 # defects of `MANYTALK_FROZEN_DEFECT`.
 frozen-verify = ["frozen-knobs", "heap-verify"]
+# A measuring build (the engine plan's step J0, the administrator's decision D163; slice WS-J0A;
+# never shipped): the counters of `interp_stats` — the objects and words a mutator allocates, the
+# store site's calls (ADR-033 B.1) and the interpreter's events that `mt_interp::interp_stats`
+# counts here —, reported by `manytalk --features interp-stats` under `MANYTALK_INTERP_STATS`.
+# The default build compiles none of it.
+interp-stats = []

@@ -1,0 +1,15 @@
+[package]
+name = "jit-floors"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: what a step's operations cost when compiled code does them directly (J0)"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+
+# Standalone spike: the empty table keeps it out of the parent workspace (`crates/*`).
+[workspace]

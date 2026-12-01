@@ -424,6 +424,9 @@ pub(crate) fn activate_method(
     arity: usize,
     marker: Marker,
 ) -> Result<(), VmError> {
+    // The measuring build `interp-stats` (slice WS-J0A): an activation.
+    #[cfg(feature = "interp-stats")]
+    crate::interp_stats::count(crate::interp_stats::Counter::MethodActivations);
     let num_args = rt_int(heap, method, method::NUM_ARGS)?;
     if num_args != arity as i64 {
         return Err(VmError::WrongArity {
@@ -512,6 +515,8 @@ impl Interpreter {
         let k = selector_key(heap, selector);
         let epoch = self.code_epoch();
         if let Some((method, resolved, slot)) = self.cache.get(key, selector, k, epoch) {
+            #[cfg(feature = "interp-stats")]
+            crate::interp_stats::count(crate::interp_stats::Counter::CacheHits);
             return Ok(Some((method, resolved, key, slot)));
         }
         Ok(self
@@ -578,6 +583,8 @@ impl Interpreter {
         let k = selector_key(heap, selector);
         let epoch = self.code_epoch();
         if let Some((method, resolved, _)) = self.cache.get(key, selector, k, epoch) {
+            #[cfg(feature = "interp-stats")]
+            crate::interp_stats::count(crate::interp_stats::Counter::CacheHits);
             return Ok(Some((method, resolved)));
         }
         Ok(self
@@ -607,6 +614,9 @@ impl Interpreter {
         // is counted, its loads apart from execution's (`mt_heap::gc_census::lookup_begins`).
         #[cfg(feature = "gc-census")]
         let _lookup = mt_heap::gc_census::lookup_begins();
+        // The measuring build `interp-stats` (slice WS-J0A): a miss.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::CacheMisses);
         let Some(method) = self.lookup_for_fill(heap, class, key, selector)? else {
             return Ok(None);
         };
@@ -717,6 +727,9 @@ impl Interpreter {
         lookup_class: Option<Oop>,
         site: Option<crate::level0::SendSite>,
     ) -> Step {
+        // The measuring build `interp-stats` (slice WS-J0A): every send.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::Sends);
         if M::IN_ATTEMPT && self.code_changed(process) {
             if M::SPECULATIVE {
                 return self.level0_drop(heap, process, mt_process::DropCause::Epoch);
@@ -792,6 +805,9 @@ impl Interpreter {
             Resolved::Marker(m) => m,
             Resolved::Primitive(id) => {
                 let entry = self.registry.entry(id);
+                // The measuring build `interp-stats` (slice WS-J0A): the primitive's call.
+                #[cfg(feature = "interp-stats")]
+                crate::interp_stats::primitive(id, entry.name);
                 // ADR-029 A.2 (`level0-bound`): `g` for a primitive an attempt cannot run.
                 #[cfg(feature = "level0-bound")]
                 crate::level0_bound::primitive(entry);
@@ -961,6 +977,8 @@ impl Interpreter {
                     PrimResult::Pushed => return Step::Continue,
                     PrimResult::Control(step) => return step,
                     PrimResult::Park(reason) => {
+                        #[cfg(feature = "interp-stats")]
+                        crate::interp_stats::count(crate::interp_stats::Counter::PrimitiveParks);
                         // ADR-011 B.2: receiver and arguments stay in place under a `Resend`
                         // frame; the scheduler records the wait edge.
                         let selector = self.scratch[mark + 1];
@@ -978,6 +996,8 @@ impl Interpreter {
                         return Step::Parked(reason);
                     }
                     PrimResult::Fail => {
+                        #[cfg(feature = "interp-stats")]
+                        crate::interp_stats::primitive_failed(id);
                         return match activate_method(
                             self,
                             heap,
@@ -1085,6 +1105,9 @@ impl Interpreter {
         selector: Oop,
         arity: usize,
     ) -> Step {
+        // The measuring build `interp-stats` (slice WS-J0A).
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::DoesNotUnderstand);
         // ADR-022 B.2 (slice WS-L1.1): `doesNotUnderstand:` inside a speculative attempt is a
         // signal before any handler search: the attempt is dropped, and the inline send signals it
         // at its position into the continuation's handlers.

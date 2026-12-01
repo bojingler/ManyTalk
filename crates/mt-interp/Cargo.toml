@@ -45,6 +45,13 @@ gc-census = ["mt-authority/gc-census", "mt-heap/gc-census"]
 # more copy threads on the observed collections (`mt_heap::count_up::GcProbe`): the count in use,
 # the step armed and every probe's reading. `manytalk --features count-up-knobs` turns it on.
 count-up-knobs = ["mt-heap/count-up-knobs"]
+# A measuring build, never shipped (the engine plan's step J0, the administrator's decision D163;
+# slice WS-J0A): the interpreter's events by count (`interp_stats`) — bytecodes by opcode, sends
+# with the method cache's hits and misses and every send site's receiver classes, primitives by
+# name, activations, returns, allocations, the store site's calls, polls and safepoints — and the
+# barrier's checks, through `barrier-stats`'s counters; `manytalk --features interp-stats` reports
+# them under `MANYTALK_INTERP_STATS`. The default build compiles none of it.
+interp-stats = ["mt-heap/interp-stats", "mt-authority/barrier-stats"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }

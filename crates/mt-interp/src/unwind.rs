@@ -71,6 +71,9 @@ impl Interpreter {
         process: &mut Process,
         value: Oop,
     ) -> Step {
+        // The measuring build `interp-stats` (slice WS-J0A): a local return.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::LocalReturns);
         let Some(top) = process.top_index() else {
             return Step::Error(VmError::NotRunnable);
         };
@@ -107,6 +110,9 @@ impl Interpreter {
     /// the doomed operation, which sets the operation's word, and a candidate running beside the
     /// detector accepts it at a cancellation point before its next quantum's poll.
     pub fn unwind(&mut self, heap: &mut Heap, process: &mut Process, pending: Pending) -> Step {
+        // The measuring build `interp-stats` (slice WS-J0A): an unwind.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::Unwinds);
         if matches!(pending, Pending::Terminate(Termination::Cancelled))
             && process.attempt.is_some()
             && let Some(step) = self.abandon_doomed_member(heap, process)
@@ -261,6 +267,9 @@ impl Interpreter {
         index: usize,
         kind: NativeKind,
     ) -> Step {
+        // The measuring build `interp-stats` (slice WS-J0A): a native frame's step.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::NativeSteps);
         match kind {
             NativeKind::HandlerSearch { exception, cursor } => {
                 self.step_handler_search::<M>(heap, process, index, exception, cursor as usize)

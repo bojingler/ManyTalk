@@ -257,7 +257,7 @@ use mt_core::no_alloc::NoAllocZone;
 use mt_core::{AttemptId, Format, Oop};
 use mt_heap::Heap;
 use mt_ledger::MinimalFailure;
-use mt_process::attempt::{ChunkRanges, EntryCheckpoint, UndoEntry, Undone};
+use mt_process::attempt::{ChunkRanges, EntryCheckpoint, Labels, UndoEntry, Undone};
 use mt_process::family::{MemberOutcome, SlotView, TxFamily};
 use mt_process::{
     AtomicPhase, Attempt, ChildPhase, ExitTransfer, FaultCompletion, FrameKind, Layer, Marker,
@@ -3850,6 +3850,23 @@ impl Interpreter {
         }
         let merged = heap.commit_attempt(layer.label, Some(enclosing));
         debug_assert!(merged.is_ok(), "the layer's label is open on no worker");
+        // ADR-020 B.2 as slice WS-K54 amends it: the segment's entries for objects the enclosing
+        // label holds go — its discard takes them away, and its own stores into them are never
+        // logged (`log_owned`) —, so that no rollback restores a unit of an object the attempt
+        // completed after the layer wrote it (a completed value's bytes never change; debug
+        // builds refuse the write). The entries for older objects stay, for the enclosing
+        // label's discard. The relabel bumped the worker's stamp: the ranges are read again.
+        let Attempt {
+            id,
+            chunks,
+            layers,
+            undo,
+            ..
+        } = &mut *attempt;
+        let mut labels = Labels::new(*id, chunks, layers);
+        undo.retain_from(layer.marks.undo as usize, |entry| {
+            !labels.owns_innermost(heap, entry.location.object())
+        });
         // `pop_layer` made the enclosing layer's marks the record's: 0 for the attempt's own.
         attempt
             .redo

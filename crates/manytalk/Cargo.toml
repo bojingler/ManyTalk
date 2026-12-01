@@ -67,6 +67,11 @@ heap-verify = ["mt-heap/heap-verify"]
 # and the objects and words allocated, written as the command returns under `MANYTALK_GC_CENSUS`
 # (`1` or `stderr`: standard error; else a file to append to). Timing is never read from it (J.1).
 gc-census = ["mt-interp/gc-census"]
+# A measuring binary (the engine plan's step J0, the administrator's decision D163; slice WS-J0A;
+# never shipped): the interpreter's events by count and the barrier's checks
+# (`mt_interp::interp_stats`), reported as the command returns when `MANYTALK_INTERP_STATS` is set
+# (`1` or `stderr`: standard error; else a file to append to), one JSON object a command.
+interp-stats = ["mt-interp/interp-stats"]
 # A measuring binary (ADR-025 V3, slice WS-P3.1; never shipped): on Windows `main` asks for a 1 ms
 # system timer for the process's life (`mt_platform::TimerPeriod`, `timeBeginPeriod(1)`), so the
 # platform study prices the 15.6 ms tick in the timed waits, the idle workers' park and the

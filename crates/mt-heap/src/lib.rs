@@ -171,6 +171,8 @@ pub mod guard;
 mod handshake;
 mod ids;
 mod image;
+#[cfg(feature = "interp-stats")]
+pub mod interp_stats;
 #[cfg(any(feature = "gc-log", feature = "gc-census"))]
 pub mod nursery;
 pub mod roots;
@@ -2050,15 +2052,16 @@ impl SharedHeap {
 
     /// Writes byte `index` of a byte object as an atomic read-modify-write of its word (ADR-011
     /// A.2 step 2): the other seven bytes of the word are never lost to a concurrent writer of
-    /// a neighbouring byte. Never into a value of the ASCII kind (ADR-021 E.4 b), whose bytes
-    /// completion vouched for — debug builds check it; a completed value's bytes never change.
+    /// a neighbouring byte. Never into a completed value (§1.3), whose bytes never change — the
+    /// ASCII kind (ADR-021 E.4 b) and `String >> at:`'s positions (slice WS-K54) rely on it —,
+    /// which debug builds check.
     pub fn set_byte(&self, oop: Oop, index: usize, value: u8) {
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
         #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         debug_assert!(
-            !self.header0(oop).ascii(),
-            "writing byte {index} of {oop:?}, a completed value of the ASCII kind"
+            !self.header0(oop).completed(),
+            "writing byte {index} of {oop:?}, a completed value"
         );
         let (space, b) = self.body(oop, &[Format::Bytes], index);
         // ADR-031 I.2 (measuring build `gc-census`).
@@ -2100,8 +2103,8 @@ impl SharedHeap {
     /// Stores the bits of `bits` that `mask` selects into unit `unit` of a byte or word object,
     /// one sequentially consistent read-modify-write of its word (ADR-019 D.2, D.5): the bits
     /// `mask` leaves out — another writer's bytes of the unit — are kept, and a byte object's
-    /// bytes past its end stay zero whatever `mask` selects. Never into a value of the ASCII kind
-    /// (ADR-021 E.4 b), which is no shared location — debug builds check it.
+    /// bytes past its end stay zero whatever `mask` selects. Never into a completed value (§1.3),
+    /// which is no shared location — debug builds check it (ADR-021 E.4 b; slice WS-K54).
     ///
     /// # Panics
     ///
@@ -2111,8 +2114,8 @@ impl SharedHeap {
         #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
         debug_assert!(
-            !self.header0(oop).ascii(),
-            "writing unit {unit} of {oop:?}, a completed value of the ASCII kind"
+            !self.header0(oop).completed(),
+            "writing unit {unit} of {oop:?}, a completed value"
         );
         let (space, word, valid) = self.unit_word(oop, unit);
         // ADR-031 I.2 (measuring build `gc-census`).
@@ -2174,8 +2177,8 @@ impl SharedHeap {
     }
 
     /// Copies `data` into a byte object of exactly `data.len()` bytes: construction storage or
-    /// an identity object, never a value of the ASCII kind (ADR-021 E.4 b), which debug builds
-    /// check.
+    /// an identity object, never a completed value (§1.3; ADR-021 E.4 b, slice WS-K54), which
+    /// debug builds check.
     ///
     /// # Panics
     ///
@@ -2188,8 +2191,8 @@ impl SharedHeap {
         assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
         assert_eq!(data.len(), shape.len, "byte length mismatch for {oop:?}");
         debug_assert!(
-            !shape.header.ascii(),
-            "writing the bytes of {oop:?}, a completed value of the ASCII kind"
+            !shape.header.completed(),
+            "writing the bytes of {oop:?}, a completed value"
         );
         let body = i + shape.body_offset;
         for (k, chunk) in data.chunks(8).enumerate() {

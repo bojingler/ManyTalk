@@ -1,13 +1,15 @@
 "Tests of the ASCII kind (ADR-021 E.4 b, slice WS-A11.3; the ADR-001 amendment): completion
 records that a String, Symbol or ByteArray value's bytes are all ASCII in the header's format kind
 (variableByteAscii), so that String >> at: and size answer such a value in constant time — each
-byte one character —, where a String with other bytes keeps the word-at-a-time prefix check and
-the decoding. Observed through the section 31 diagnostic RuntimeDiagnostics isAscii:. The kind is
-set at completion only (ADR-015 section 5.1), by every path that completes a byte value — the image
-builder's literals, the live compiler's, the primitives that answer a String, Symbol or ByteArray
-— and never by a reader; at: and size answer the same characters for either kind, and equality
-and hashing never observe it (the twins of the two kinds are mt-values' test, since only an image
-of layout 8 holds an ASCII value of the plain kind). Runs under both executors."
+byte one character —, where at: on a completed String with other bytes decodes from the position
+the runtime kept for that String (slice WS-K54: past its first 32 characters a loop over them costs
+constant time a character) and size decodes the whole. Observed through the section 31 diagnostic
+RuntimeDiagnostics isAscii:. The kind is set at completion only (ADR-015 section 5.1), by every path
+that completes a byte value — the image builder's literals, the live compiler's, the primitives that
+answer a String, Symbol or ByteArray — and never by a reader; at: and size answer the same
+characters for either kind, and equality and hashing never observe it (the twins of the two kinds
+are mt-values' test, since only an image of layout 8 holds an ASCII value of the plain kind). Runs
+under both executors."
 Class {
 	#name : #AsciiKindTest,
 	#superclass : #TestCase,
@@ -117,6 +119,42 @@ AsciiKindTest >> testAtAndSizeAnswerTheCharactersOfEitherKind [
 	self assert: 4 equals: 'tête' size.
 	self assert: (Character value: 234) equals: ('tête' at: 2).
 	self assert: $e equals: ('tête' at: 4)
+]
+
+{ #category : #tests }
+AsciiKindTest >> testAtAnswersEveryCharacterOfALongPlainStringInAnyOrder [
+	"A String of 16384 characters of one to four bytes has the plain kind: at: answers each of its
+	characters forward, backward, by strides, in turn with a second such String and across
+	collections, decoded from the position it read last in each String rather than from the first
+	byte (slice WS-K54), so that every scan here is linear in the length; an index outside 1..size
+	still signals SubscriptOutOfBounds."
+	| codes n characters others text other |
+	codes := #(97 228 8594 119070 10 122).
+	n := 16384.
+	characters := (1 to: n) collect: [ :i | Character value: (codes at: i \\ codes size + 1) ].
+	others := (1 to: n) collect: [ :i | Character value: (codes at: i + 3 \\ codes size + 1) ].
+	text := String withAll: characters.
+	other := String withAll: others.
+	self deny: (RuntimeDiagnostics isAscii: text).
+	self assert: n equals: text size.
+	1 to: n do: [ :i |
+		(text at: i) == (characters at: i) ifFalse: [ self fail: 'forward at: ' , i printString ] ].
+	n to: 1 by: -1 do: [ :i |
+		(text at: i) == (characters at: i) ifFalse: [ self fail: 'backward at: ' , i printString ] ].
+	1 to: n by: 37 do: [ :i |
+		(text at: i) == (characters at: i) ifFalse: [ self fail: 'by 37 at: ' , i printString ] ].
+	1 to: n // 2 do: [ :i |
+		(text at: i) == (characters at: i) ifFalse: [ self fail: 'first half at: ' , i printString ] ].
+	RuntimeDiagnostics collectGarbage.
+	RuntimeDiagnostics collectGarbage.
+	n // 2 + 1 to: n do: [ :i |
+		(text at: i) == (characters at: i) ifFalse: [ self fail: 'second half at: ' , i printString ].
+		(other at: i) == (others at: i) ifFalse: [ self fail: 'the other at: ' , i printString ] ].
+	self
+		assert: (String withAll: (characters copyFrom: 9001 to: 9010))
+		equals: (text copyFrom: 9001 to: 9010).
+	self should: [ text at: 0 ] raise: SubscriptOutOfBounds.
+	self should: [ text at: n + 1 ] raise: SubscriptOutOfBounds
 ]
 
 { #category : #tests }
