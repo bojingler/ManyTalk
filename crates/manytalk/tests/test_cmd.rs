@@ -384,8 +384,9 @@ fn a_seed_of_the_transcript_service_tests_costs_the_same_however_many_ran_before
 }
 
 /// ADR-T01 F row H5: every `manytalk test` run grants the image a scratch data directory of its
-/// own, in the system's temporary directory, and removes it with its files when the run ends.
-/// The temporary directory is the test's own here, so that what the run leaves there shows.
+/// own, in the system's temporary directory, and removes it with its files when the run ends —
+/// also when a reader of its output that went away ends it early. The temporary directory is the
+/// test's own here, so that what the run leaves there shows.
 #[test]
 fn a_runs_scratch_data_directory_is_granted_and_removed_at_its_end() {
     let Some(image) = kernel("scratch-data") else {
@@ -430,5 +431,39 @@ fn a_runs_scratch_data_directory_is_granted_and_removed_at_its_end() {
             "{executor:?}: the scratch directory is removed at the run's end"
         );
     }
+    // A reader that goes away after the first line ends the run at the next (exit 141, slice
+    // WS-K7), and the scratch directory goes with it: 20 seeds a test keep the run busy long
+    // after the first line, so the next one meets the closed pipe.
+    let mut child = common::manytalk_command()
+        .args([
+            "test",
+            "--image",
+            image.to_str().unwrap(),
+            "--filter",
+            "SystemDataTest",
+            "--seeds",
+            "1..20",
+        ])
+        .env("TMPDIR", &temporary)
+        .env("TMP", &temporary)
+        .env("TEMP", &temporary)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the manytalk binary runs");
+    let mut first = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(child.stdout.take().unwrap()),
+        &mut first,
+    )
+    .unwrap();
+    assert!(first.contains("SystemDataTest>>"), "{first}");
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(141), "{status:?}");
+    assert_eq!(
+        std::fs::read_dir(&temporary).unwrap().count(),
+        0,
+        "the scratch directory is removed when a closed reader ends the run"
+    );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

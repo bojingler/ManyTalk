@@ -496,9 +496,11 @@ pub fn data_directory(dir: &Path) -> Result<PathBuf, String> {
 /// The scratch data directory `manytalk test` grants every run (ADR-T01 F row H5): made fresh in
 /// the system's temporary directory when the run starts — `manytalk-data-<pid>-<n>`, created
 /// exclusively, owner-only on Unix — and removed with everything in it when the guard is dropped,
-/// at the run's end. One directory for the whole run: the run's tests and seeds share one session,
-/// and so the directory, as they share the image's other state; a test that uses it names its own
-/// files and removes them.
+/// at the run's end, or when a reader of the run's output that went away ends the process at once
+/// (the hook of [`crate::output::before_broken_pipe_exit`], slice WS-K7). One directory for the
+/// whole run: the run's tests and seeds share one session, and so the directory, as they share the
+/// image's other state; a test that uses it names its own files and removes them. A process has
+/// one such guard at a time: the hook is one.
 #[derive(Debug)]
 pub struct ScratchData {
     path: PathBuf,
@@ -514,13 +516,15 @@ impl ScratchData {
             let path = base.join(format!("manytalk-data-{pid}-{attempt}"));
             match owner_only_directory(&path) {
                 Ok(()) => {
-                    return path
-                        .canonicalize()
-                        .map(|path| Self { path })
-                        .map_err(|error| {
-                            let _ = std::fs::remove_dir(&path);
-                            format!("cannot make the scratch data directory: {error}")
-                        });
+                    let path = path.canonicalize().map_err(|error| {
+                        let _ = std::fs::remove_dir(&path);
+                        format!("cannot make the scratch data directory: {error}")
+                    })?;
+                    let removed = path.clone();
+                    crate::output::before_broken_pipe_exit(Some(Box::new(move || {
+                        let _ = std::fs::remove_dir_all(&removed);
+                    })));
+                    return Ok(Self { path });
                 }
                 // A directory a run of an earlier process of this pid left (it was stopped):
                 // another name.
@@ -556,6 +560,7 @@ fn owner_only_directory(path: &Path) -> std::io::Result<()> {
 
 impl Drop for ScratchData {
     fn drop(&mut self) {
+        crate::output::before_broken_pipe_exit(None);
         if let Err(error) = std::fs::remove_dir_all(&self.path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
