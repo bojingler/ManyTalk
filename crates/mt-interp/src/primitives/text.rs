@@ -91,16 +91,18 @@ fn lossy_chars(bytes: &[u8]) -> impl Iterator<Item = char> + '_ {
 }
 
 /// The character at the 0-based character `index` of the UTF-8 `bytes` (as [`lossy_chars`]
-/// counts them), `None` past the end. `ascii` says the bytes are those of a value of the ASCII
-/// kind (`variableByteAscii`, ADR-021 E.4 b: completion found every byte below 0x80,
-/// [`mt_heap::SharedHeap::is_ascii`]): each byte is one character, so the answer is the byte at
-/// `index`, in O(1). Otherwise — a String with other bytes, or one completed before the kind
-/// existed — when every byte up to `index` is ASCII, checked a word at a time, it is the byte at
-/// `index`; otherwise the bytes are decoded up to it. That cost is proportional to `index` with a
-/// small constant, and nothing is allocated: `String >> at:` used to copy and decode the whole
-/// string, so a loop over the characters of a string was quadratic in its length with a large
-/// constant (a search through the `Transcript` service's 16 KB of recent output took over a
-/// second; ADR-017, "Fix notes (WS-K2, M4)").
+/// counts them), `None` past the end, with no position kept. `ascii` says the bytes are those of
+/// a value of the ASCII kind (`variableByteAscii`, ADR-021 E.4 b: completion found every byte
+/// below 0x80, [`mt_heap::SharedHeap::is_ascii`]): each byte is one character, so the answer is
+/// the byte at `index`, in O(1). Otherwise, when every byte up to `index` is ASCII, checked a
+/// word at a time, it is the byte at `index`; otherwise the bytes are decoded up to it. That cost
+/// is proportional to `index` with a small constant, and nothing is allocated: `String >> at:`
+/// used to copy and decode the whole string, so a loop over the characters of a string was
+/// quadratic in its length with a large constant (a search through the `Transcript` service's 16
+/// KB of recent output took over a second; ADR-017, "Fix notes (WS-K2, M4)"). Since slice WS-K54
+/// `String >> at:` reads a completed String that is not of the kind through the worker's
+/// [`CharPositions`], so that a loop over its characters is linear; this path is left to a byte
+/// object that is not a completed value, whose bytes may still change.
 fn char_at(bytes: &[u8], index: usize, ascii: bool) -> Option<char> {
     if ascii {
         return bytes.get(index).map(|&b| char::from(b));
@@ -121,6 +123,215 @@ fn char_count(bytes: &[u8], ascii: bool) -> usize {
     } else {
         lossy_chars(bytes).count()
     }
+}
+
+/// Whether `byte` is a UTF-8 continuation byte (`0b10xx_xxxx`).
+fn is_continuation(byte: u8) -> bool {
+    byte & 0xC0 == 0x80
+}
+
+/// The character of the unit of the lossy decoding that begins at byte `offset` of `bytes` (a
+/// unit boundary below `bytes.len()`), and the unit's length: one valid character, or one invalid
+/// sequence read as U+FFFD, as [`lossy_chars`] reads them. A unit is at most four bytes, and the
+/// decoder decides it from its own bytes and at most the one after an invalid sequence, so the
+/// first unit of the four bytes from `offset` is the unit of the whole — `Utf8Chunks` over the
+/// rest of the bytes would validate the whole valid run ahead before answering.
+fn unit_at(bytes: &[u8], offset: usize) -> (char, usize) {
+    let lead = bytes[offset];
+    if lead < 0x80 {
+        return (char::from(lead), 1);
+    }
+    let window = &bytes[offset..bytes.len().min(offset + 4)];
+    let chunk = window
+        .utf8_chunks()
+        .next()
+        .expect("a unit boundary below the end");
+    match chunk.valid().chars().next() {
+        Some(c) => (c, c.len_utf8()),
+        None => (char::REPLACEMENT_CHARACTER, chunk.invalid().len()),
+    }
+}
+
+/// The offset of the unit that ends at the unit boundary `offset` (`0 < offset <= bytes.len()`)
+/// in the lossy decoding of `bytes`. A unit takes continuation bytes after its first byte only,
+/// so every byte that is not a continuation byte begins one; a unit is at most four bytes, so
+/// the unit holding the byte before `offset` begins at the nearest such byte at most three
+/// before it — found, the decoding from there reaches `offset` within four bytes —, or at that
+/// byte itself when there is none (a stray continuation byte, one U+FFFD), or at the start.
+fn unit_before(bytes: &[u8], offset: usize) -> usize {
+    let last = offset - 1;
+    if bytes[last] < 0x80 {
+        return last;
+    }
+    let floor = offset.saturating_sub(4);
+    let mut start = last;
+    while start > floor && is_continuation(bytes[start]) {
+        start -= 1;
+    }
+    if start > 0 && is_continuation(bytes[start]) {
+        return last;
+    }
+    let mut at = start;
+    loop {
+        let next = at + unit_at(bytes, at).1;
+        if next >= offset {
+            return at;
+        }
+        at = next;
+    }
+}
+
+/// One way of [`CharPositions`]: a character index of a String and the byte offset its
+/// character begins at.
+#[derive(Clone, Copy)]
+struct CharPosition {
+    /// The String, compared and never read through; [`Oop::NULL`] in an empty way.
+    string: Oop,
+    /// Its byte count, compared at every use as well.
+    len: usize,
+    /// The 0-based character index.
+    index: usize,
+    /// The offset of the first byte of that character.
+    offset: usize,
+}
+
+impl CharPosition {
+    const EMPTY: CharPosition = CharPosition {
+        string: Oop::NULL,
+        len: 0,
+        index: 0,
+        offset: 0,
+    };
+}
+
+/// A worker's last positions in the characters of Strings that are not of the ASCII kind (slice
+/// WS-K54; ADR-021 E.4 b's notes): for each of a few Strings the character `String >> at:` read
+/// last and the byte offset it begins at, so that the next `at:` decodes from there — forward, or
+/// backward a character at a time — rather than from the first byte. A loop over the characters
+/// of such a String, which `ValueSequence >> do:` and every enumeration built on it is, costs
+/// O(1) a character instead of O(index), and a search that steps back a little after a partial
+/// match, as `String >> indexOfSubstring:` does, costs what it steps; the first `at:` far into a
+/// String still decodes from the start, a word at a time over an ASCII stretch.
+///
+/// Only a **completed** value is looked up here (`string_at`): its bytes never change (§1.3,
+/// ADR-015 §5.1), so a position stays true for as long as the oop names the same object, in any
+/// process, attempt or mode — the answer is the character the decoding from the start answers,
+/// and the receiver is still read under the process's authority first. An oop names another
+/// object only after a collection has moved or dropped the first — a discarded attempt's objects
+/// included, which the next collection drops (`Heap::discard_attempt`) —, and every collection
+/// traces the interpreter, whose trace empties these ways as it empties the method cache. Each
+/// way also keeps the String's byte count, compared at every use. Nothing else invalidates.
+pub(crate) struct CharPositions {
+    ways: [CharPosition; CharPositions::WAYS],
+    /// The way the next String with none takes.
+    victim: usize,
+    /// The units walked over, forward or backward, in test builds: the order's measure.
+    #[cfg(test)]
+    walked: u64,
+}
+
+impl Default for CharPositions {
+    fn default() -> Self {
+        CharPositions {
+            ways: [CharPosition::EMPTY; CharPositions::WAYS],
+            victim: 0,
+            #[cfg(test)]
+            walked: 0,
+        }
+    }
+}
+
+impl CharPositions {
+    /// The Strings followed at once: a loop over one String, a comparison of two, a search of
+    /// one in another, with room for a process or two switched in between.
+    const WAYS: usize = 4;
+
+    /// The least index whose walk from the start gives a String a way: a short String's
+    /// characters cost little to reach, and the ways stay with the long ones.
+    const RECORD_FROM: usize = 32;
+
+    /// Forgets every position: at every collection, which may move or drop the Strings.
+    pub(crate) fn clear(&mut self) {
+        self.ways = [CharPosition::EMPTY; Self::WAYS];
+    }
+
+    /// The character at the 0-based character `index` of the completed value `string`, whose
+    /// bytes are `bytes` (as [`lossy_chars`] reads them), `None` past the end: what [`char_at`]
+    /// answers, decoded from the nearest of the start and the String's position.
+    pub(crate) fn char_at(&mut self, string: Oop, bytes: &[u8], index: usize) -> Option<char> {
+        // A String never has more characters than bytes.
+        if index >= bytes.len() {
+            return None;
+        }
+        let way = self
+            .ways
+            .iter()
+            .position(|w| w.string == string && w.len == bytes.len());
+        let (from_index, from_offset) = match way.map(|w| self.ways[w]) {
+            Some(p) if index >= p.index || p.index - index < index => (p.index, p.offset),
+            _ => (0, 0),
+        };
+        let (c, offset) = self.walk(bytes, from_index, from_offset, index)?;
+        let w = match way {
+            Some(w) => w,
+            None if index >= Self::RECORD_FROM => {
+                let w = self.victim;
+                self.victim = (w + 1) % Self::WAYS;
+                w
+            }
+            None => return Some(c),
+        };
+        self.ways[w] = CharPosition {
+            string,
+            len: bytes.len(),
+            index,
+            offset,
+        };
+        Some(c)
+    }
+
+    /// From the character `from_index`, which begins at byte `from_offset`, to the character
+    /// `index`: that character and its offset, `None` past the end.
+    fn walk(
+        &mut self,
+        bytes: &[u8],
+        from_index: usize,
+        from_offset: usize,
+        index: usize,
+    ) -> Option<(char, usize)> {
+        let mut offset = from_offset;
+        if index < from_index {
+            for _ in index..from_index {
+                offset = unit_before(bytes, offset);
+            }
+            self.count(from_index - index);
+        } else {
+            let ahead = index - from_index;
+            self.count(ahead);
+            // An ASCII stretch is passed a word at a time, each byte a character.
+            if let Some(stretch) = bytes.get(offset..=offset.checked_add(ahead)?)
+                && stretch.is_ascii()
+            {
+                return Some((char::from(stretch[ahead]), offset + ahead));
+            }
+            for _ in 0..ahead {
+                if offset >= bytes.len() {
+                    return None;
+                }
+                offset += unit_at(bytes, offset).1;
+            }
+        }
+        (offset < bytes.len()).then(|| (unit_at(bytes, offset).0, offset))
+    }
+
+    #[cfg(test)]
+    fn count(&mut self, units: usize) {
+        self.walked += units as u64;
+    }
+
+    #[cfg(not(test))]
+    #[inline(always)]
+    fn count(&mut self, _units: usize) {}
 }
 
 /// `Character class >> value:`.
@@ -154,9 +365,12 @@ pub fn character_code_point(
     })
 }
 
-/// `String >> at:` (1-based character index into UTF-8; [`char_at`]: no copy, in O(1) for a
-/// value of the ASCII kind, ADR-021 E.4 b, the prefix checked a word at a time otherwise). The
-/// receiver is read under the process's authority first, whatever its kind.
+/// `String >> at:` (1-based character index into UTF-8; no copy): in O(1) for a value of the
+/// ASCII kind (ADR-021 E.4 b; [`char_at`]); for another completed value from the worker's last
+/// position in it ([`CharPositions`], slice WS-K54), so that a loop over its characters is
+/// linear; for a byte object that is not a completed value the prefix checked a word at a time,
+/// then decoded ([`char_at`]). The receiver is read under the process's authority first,
+/// whatever its kind.
 pub fn string_at(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -168,7 +382,17 @@ pub fn string_at(
     };
     let receiver = call.receiver(process);
     let found = match app_bytes_in(interp, heap, process, receiver) {
-        Ok(bytes) if index >= 1 => char_at(&bytes, index as usize - 1, heap.is_ascii(receiver)),
+        Ok(bytes) if index >= 1 => {
+            let index = index as usize - 1;
+            if heap.is_ascii(receiver) {
+                char_at(&bytes, index, true)
+            } else if heap.is_completed(receiver) {
+                // Slice WS-K54: a completed value's bytes never change; the worker's positions.
+                interp.char_positions.char_at(receiver, &bytes, index)
+            } else {
+                char_at(&bytes, index, false)
+            }
+        }
         Ok(_) | Err(AccessFault::NoSuchSlot) => return Ok(PrimResult::Fail),
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
@@ -603,7 +827,8 @@ pub fn byte_buffer_as_byte_array(
 
 #[cfg(test)]
 mod tests {
-    use super::{char_at, char_count, lossy_chars};
+    use super::{CharPositions, char_at, char_count, lossy_chars, unit_at, unit_before};
+    use mt_core::Oop;
 
     /// Byte strings covering ASCII, multi-byte characters before, after and around an index,
     /// and invalid sequences (each one U+FFFD under `from_utf8_lossy`).
@@ -676,5 +901,169 @@ mod tests {
             assert_eq!(char_at(&bytes, bytes.len(), true), None);
             assert_eq!(char_at(&bytes, usize::MAX, true), None);
         }
+    }
+
+    /// Byte strings of every kind of unit — ASCII, two-, three- and four-byte characters, and
+    /// invalid sequences: stray continuation bytes, truncated sequences, overlong and surrogate
+    /// leads, bytes no sequence holds —, drawn from a fixed xorshift so that each run sees the same.
+    fn mixed(seed: u64, count: usize) -> Vec<Vec<u8>> {
+        const UNITS: [&[u8]; 16] = [
+            b"a",
+            b"\n",
+            "\u{e4}".as_bytes(),
+            "\u{2192}".as_bytes(),
+            "\u{1d11e}".as_bytes(),
+            &[0x80],
+            &[0xBF, 0x80],
+            &[0xC3],
+            &[0xE2, 0x86],
+            &[0xF0, 0x9D, 0x84],
+            &[0xC0, 0xAF],
+            &[0xE0, 0x80, 0x80],
+            &[0xED, 0xA0, 0x80],
+            &[0xF4, 0x90, 0x80, 0x80],
+            &[0xFF],
+            &[0xF8, 0x88, 0x80, 0x80, 0x80],
+        ];
+        let mut state = seed | 1;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        (0..count)
+            .map(|_| {
+                let units = (next() % 40) as usize;
+                (0..units)
+                    .flat_map(|_| UNITS[(next() % UNITS.len() as u64) as usize].iter().copied())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn units_forward_and_backward_follow_the_lossy_decoding() {
+        // Slice WS-K54: `unit_at` from each boundary reads the characters `from_utf8_lossy` reads,
+        // and `unit_before` finds every boundary again from the next one, over byte strings that
+        // hold every kind of invalid sequence next to every kind of character.
+        let mut all = samples();
+        all.extend(mixed(0x5eed, 2_000));
+        for bytes in all {
+            let expected: Vec<char> = String::from_utf8_lossy(&bytes).chars().collect();
+            let mut boundaries = vec![0];
+            let mut read = Vec::new();
+            while let Some(&at) = boundaries.last().filter(|&&at| at < bytes.len()) {
+                let (c, len) = unit_at(&bytes, at);
+                read.push(c);
+                boundaries.push(at + len);
+            }
+            assert_eq!(read, expected, "{bytes:?}");
+            assert_eq!(boundaries.last(), Some(&bytes.len()), "{bytes:?}");
+            for pair in boundaries.windows(2) {
+                assert_eq!(unit_before(&bytes, pair[1]), pair[0], "{bytes:?} before {}", pair[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn positions_answer_what_the_decoding_answers_in_every_order() {
+        // Slice WS-K54: through the positions, forward, backward, by strides and two Strings in
+        // turn, every character is the one the decoding from the start answers — U+FFFD for each
+        // invalid sequence —, and an index past the end answers `None`.
+        let mut all = samples();
+        all.extend(mixed(0xc0ffee, 300));
+        let mut positions = CharPositions::default();
+        for (k, bytes) in all.iter().enumerate() {
+            let string = Oop::from_address(0x10_0000 + 64 * k as u64);
+            let expected: Vec<char> = String::from_utf8_lossy(bytes).chars().collect();
+            let n = expected.len();
+            let mut order: Vec<usize> = (0..n).chain((0..n).rev()).collect();
+            order.extend((0..n).step_by(7).chain((0..n).rev().step_by(3)));
+            order.extend([n, n + 1, bytes.len(), usize::MAX, 0]);
+            for &i in &order {
+                assert_eq!(
+                    positions.char_at(string, bytes, i),
+                    expected.get(i).copied(),
+                    "{bytes:?} at {i}"
+                );
+            }
+            // Two Strings in turn, as a comparison reads them.
+            let other = &all[(k + 1) % all.len()];
+            let other_string = Oop::from_address(0x20_0000 + 64 * k as u64);
+            let other_expected: Vec<char> = String::from_utf8_lossy(other).chars().collect();
+            for i in 0..n.max(other_expected.len()) {
+                assert_eq!(positions.char_at(string, bytes, i), expected.get(i).copied());
+                assert_eq!(
+                    positions.char_at(other_string, other, i),
+                    other_expected.get(i).copied()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_position_is_used_only_for_its_own_string_and_length() {
+        // Slice WS-K54: a way is the oop's and the byte count's; another String at the same oop
+        // with another count is decoded from the start, and after `clear` (every collection) a
+        // String of the same count at the same oop is too.
+        let string = Oop::from_address(0x30_0000);
+        let first = "\u{e4}".repeat(100);
+        let longer = format!("a{}", "\u{2192}".repeat(100));
+        let mut positions = CharPositions::default();
+        assert_eq!(positions.char_at(string, first.as_bytes(), 60), Some('\u{e4}'));
+        assert_eq!(positions.char_at(string, longer.as_bytes(), 61), Some('\u{2192}'));
+        assert_eq!(positions.char_at(string, longer.as_bytes(), 0), Some('a'));
+        positions.clear();
+        let same_count = format!("{}{}", "b".repeat(100), "\u{fc}".repeat(50));
+        assert_eq!(same_count.len(), first.len());
+        assert_eq!(positions.char_at(string, same_count.as_bytes(), 60), Some('b'));
+        assert_eq!(positions.char_at(string, same_count.as_bytes(), 120), Some('\u{fc}'));
+    }
+
+    #[test]
+    fn a_scan_through_positions_is_linear_by_the_units_walked() {
+        // Slice WS-K54, the order by counts: over a String of 16 384 characters with a two-byte
+        // character first — never of the ASCII kind —, a forward scan walks one unit a character,
+        // a backward scan as much after its first index, and a search that steps back after
+        // each partial match what it steps; from the start every `at:` would walk its index, about
+        // n * n / 2 units for the scan.
+        let n = 16_384;
+        let text: String = std::iter::once('\u{e4}')
+            .chain((1..n).map(|i| match i % 5 {
+                0 => '\u{2192}',
+                1 => '\u{1d11e}',
+                _ => char::from(b'a' + (i % 26) as u8),
+            }))
+            .collect();
+        let bytes = text.as_bytes();
+        let expected: Vec<char> = text.chars().collect();
+        let string = Oop::from_address(0x40_0000);
+        let mut positions = CharPositions::default();
+        for (i, &c) in expected.iter().enumerate() {
+            assert_eq!(positions.char_at(string, bytes, i), Some(c));
+        }
+        // The first `RECORD_FROM` indices walk from the start, a constant.
+        let head = (CharPositions::RECORD_FROM * CharPositions::RECORD_FROM) as u64;
+        let forward = positions.walked;
+        assert!(forward <= n as u64 + head, "forward: one unit a character, {forward}");
+        positions.walked = 0;
+        positions.clear();
+        for i in (0..n).rev() {
+            assert_eq!(positions.char_at(string, bytes, i), Some(expected[i]));
+        }
+        let backward = positions.walked;
+        assert!(backward <= 2 * n as u64, "backward: the first index, then one, {backward}");
+        positions.walked = 0;
+        for start in 0..n - 4 {
+            for offset in 0..4 {
+                assert_eq!(
+                    positions.char_at(string, bytes, start + offset),
+                    Some(expected[start + offset])
+                );
+            }
+        }
+        assert!(positions.walked <= 6 * n as u64, "a search: {}", positions.walked);
+        assert!((n * n / 2) as u64 > 1_000 * (forward + backward));
     }
 }

@@ -38,6 +38,8 @@ mod speculative;
 mod system;
 mod text;
 
+pub(crate) use text::CharPositions;
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
