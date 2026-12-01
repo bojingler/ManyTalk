@@ -1375,6 +1375,19 @@ branch until the merge (decision T29).
 - **How TM3 calls it**: `NetSocket connectToPort: aPeerPort timeoutMillis: 1000` in the
   transport's reconnect loop, `nil` meaning "try again after the backoff"; the socket then reads
   and writes frames as an accepted one does, in short polls until H7.
+- **On Windows** (2026-12-01 18:3x, the first run there, on the administrator's machine; slice
+  tessera-hood-connect-win): Windows answers a loopback connect to a port nothing listens on only
+  after its own retries of the attempt, and each new attempt starts them over. So the attempts of
+  a slice (25 ms) never saw the refusal, and every such connect with a time limit ended at its
+  deadline as not made in time — three of `mt-net`'s tests failed, and a TM3 node would have
+  waited out its whole limit for a peer that is down. On Windows a connect with a time limit is
+  now one attempt for the whole time (`connect_attempt`); the pool's `shutdown` may wait for it, as
+  for a connect without one. `a_connect_ends_at_its_time_limit` no longer assumes nothing listens
+  on port 9 (something does on that machine): it takes a port nothing listens on. The refusal
+  test bounds each attempt (4 s) instead of both together. Run there: `mt-net` (every binary),
+  `manytalk`'s `run` tests, the scratch directory's test and the binary's, Web-Server's 117 tests
+  and the project's 225 under both executors — all green, with H5 (whose directory sync Windows
+  skips).
 
 ## Implementation notes of TM3 (three processes on one machine; from 2026-12-01)
 
