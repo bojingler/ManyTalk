@@ -1,11 +1,12 @@
 # ADR-036: The JIT compiler: a baseline tier on the interpreter's frames, a spike, slices J1 to J5
 
-Status: Proposed (2026-12-01; the engine plan's step J0, the administrator's decision D163).
-Written by slice WS-J0B beside WS-J0A, which measures where the interpreter's time goes; documents
-only, no code changed. Reviewed and revised the same day, the findings and their resolution at the
-end. Its seven questions (the section "Questions for the administrator") are open, and defaults
-apply until the administrator decides. The spike of E is slice WS-J0C's, after this record and
-WS-J0A; J0's go/no-go follows the spike.
+Status: Proposed (2026-12-01; the engine plan's step J0, the administrator's decision D163). Written
+by slice WS-J0B beside WS-J0A, which measured where the interpreter's time goes; documents only, no
+code changed. Reviewed and revised the same day, the findings and their resolution at the end;
+WS-J0A's numbers cited and E.7 applied the same day (05:13 onward), which added question 8. Its
+eight questions (the section "Questions for the administrator") are open, and defaults apply until
+the administrator decides. The spike of E is slice WS-J0C's, after this record and WS-J0A; J0's
+go/no-go follows the spike.
 Date: 2026-12-01
 Spec: §3.3, §4.10, §5.2, §6, §8.2, §8.3, §16 to §20, §21 to §26, §28.3, §28.5, §29, §32, §34.4.
 ADR-001, -002, -003, -004, -006, -007, -011, -015, -019, -020, -021, -022, -023, -024, -026, -028,
@@ -96,27 +97,58 @@ machine, the administrator's questions and a go/no-go.
   development guide's conventions). A process parks, migrates between workers (ADR-015 H1), is
   preempted at its quantum's end and unwinds, and only the frames in `Process` go with it.
 
-**WS-J0A's division.** *[Placeholder for the timed shares and the headroom table until WS-J0A hands
-back its section "Where the interpreter's time goes (J0; WS-J0A)" of RESULTS.md.]* Its plan, fixed
-before its timed runs: ten categories — barrier, allocation, collection, method cache, primitives,
-return, send, polls, dispatch with operand work, other — read by sampling the program counter over
-the `interp` rows, the reference suite's ten heaviest tests and two application-like programs (the
-in-image compiler, `Json`), with counts from a measuring build, and a bound per workload on what a
-compiler can remove, at floors of zero and at floors fixed beforehand (0.6 ns a bytecode, 0.3 ns a
-check, a direct call with an inline cache's compare, a poll's load, an inline bump allocation); E.7
-reads the bound at zero. Its preliminary readings (its working notes of 2026-12-01; the counts
-deterministic, the shares a pipeline test under load, no measurement):
+**WS-J0A's division** (`crates/mt-conformance/benches/RESULTS.md`, "Where the interpreter's time
+goes (J0; WS-J0A)", 2026-12-01; main 9f42adc8 under the reference executor, at L0 with L1 beside).
+**Measured under the night's background load** — 4 to 9 % total CPU from macOS's own services — in
+D150's form (start and settle below 10 %, a run read at 5 % or more marked and repeated once): the
+integrator's decision for the administrator's approval. Every figure below carries that caveat. A
+step's time is the doit's own clock over the steps a measuring build counts; a share is a category's
+fraction of the interpreter thread's samples (Instruments' time profiler at 100 µs over the
+line-table build, which reads the release rows within 4 % on ten of thirteen rows).
 
-- steps an iteration: `loop` 11, `send` 14, `SmallInteger` 13, `Plain` 141.8 — about 9.7 ns a step
-  on `loop`, 12.3 on `send` and 19.9 on `Plain` at the rows above;
-- `Plain`, an iteration: 20.3 sends, 17.7 special selectors on their fast path, 7.05 primitive
-  calls, 22.4 barrier checks, 13.3 returns, 39.5 polls, no miss of the method cache; an inline cache
-  remembering the last class would hit 20.2 of the 20.3 sends;
-- the reference suite's ten heaviest tests: 820 million steps, 124 million sends, 64 million
-  primitive calls, 118 million barrier checks; a last-class inline cache would hit 95.7 % of the
-  sends;
-- the shares of `Plain`: dispatch about 58 % (decoding 27.5 %, fetching 14.7 %, the step's own 15.8
-  %), sends 14 %, operand work 7 %, the barrier 4.5 %, the method cache 4.5 %, primitives 4.4 %.
+| workload | ns a step | dispatch (fetch, decode, step) | operand | send | method cache | return | primitives | barrier | polls | allocation |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Plain` | 21.2 | 58.1 % (14.3, 27.9, 15.9) | 6.7 | 14.4 | 4.3 | 2.7 | 4.8 | 4.7 | 1.9 | 0.1 |
+| compiler (the in-image compiler) | 22.8 | 53.3 % (13.2, 24.4, 15.7) | 7.0 | 17.9 | 4.7 | 3.1 | 7.2 | 2.5 | 1.7 | 1.3 |
+| json (`Json` out and back) | 21.1 | 55.6 % (14.2, 25.0, 16.4) | 5.4 | 18.4 | 4.9 | 3.4 | 5.5 | 3.1 | 1.8 | 0.5 |
+| the suite's ten heaviest tests | 30.5 | 38.6 % (10.2, 16.6, 11.7) | 3.8 | 11.2 | 3.3 | 1.9 | 35.7 | 2.8 | 1.3 | 0.3 |
+| `loop` | 12.1 | 86.9 % | 7.3 | 0.5 | 0.0 | 0.0 | 0.0 | 0.0 | 2.8 | 0.0 |
+| `send` | 14.9 | 72.4 % | 5.2 | 11.9 | 2.7 | 3.4 | 0.0 | 0.0 | 2.5 | 0.0 |
+| `Float` | 25.8 | 33.9 % | 3.8 | 4.1 | 1.6 | 0.0 | 51.2 | 0.0 | 1.6 | 1.8 |
+
+- *Dispatch is most of a step and little of it is the jump*: decoding (`Instruction::decode` out of
+  line) takes 17 to 28 % of the programs' time and fetching (the frame's bytecodes object located
+  again through the heap at every step) 10 to 14 %. Both are the interpreter's own work, which an
+  interpreter change could remove without a compiler — a confound for the JIT's case (question 7).
+- *Per event*: about 32 to 35 ns a send with its lookup and return, the cache about 6 ns of it;
+  about 6 ns a barrier check; 0.14 to 0.18 sends, 0.09 to 0.16 checks and 0.26 to 0.28 polls a step;
+  a last-class inline cache would hit 99.6 % of `Plain`'s sends, 95.7 % of the ten tests', 94.5 % of
+  the compiler's and 78.0 % of json's.
+- *Not the interpreter's*: one primitive, `char_at` behind `String >> at:`, scans for ASCII up to
+  the index on a String not of the ASCII kind — O(index), 30 % of the ten tests' time, a defect for
+  a fix of its own; half of `Float`'s time completes the boxed result as a value whose hash goes
+  through `mt-values`' big integers.
+
+*The headroom* (the same section): the **zero-floor bound**, `1 / (1 − removable share)`, the
+speed-up if dispatch, operand work, sends, the cache, returns, the barrier, polls and allocation
+cost nothing (primitives, the collector and the rest kept), and beside it the bound at WS-J0A's
+floors (0.6 ns a bytecode, 1.125 ns a send, 0.3 ns a check, 0.103 ns a poll, about 2 ns an
+allocation), a model:
+
+| workload | zero-floor bound, L0 (L1) | at the floors (modelled), L0 |
+|---|---:|---:|
+| `Plain` | **20.5×** (19.5×) | 11.3× |
+| compiler | 13.6× (13.6×) | 9.0× |
+| json | 17.8× (18.8×) | 10.3× |
+| the suite's ten heaviest tests | **2.79×** (2.80×); about 11.9× without `char_at`'s time (derived) | 2.59× |
+| `loop`, `send`, `SmallInteger` | unbounded (nothing kept) | 17.6× to 20.7× |
+| `Float` | 1.95× (1.96×) | 1.83× |
+| `Plain` inside an attempt | 4.1× | 3.6× |
+
+*The modes* (the same section, L0): restricted Level 0 adds 2 % a step on `Plain` and 6 % on the two
+programs, its division the flag-off run's within a point. Inside a transaction's attempt a step
+costs 28 to 29 % more, and 19.7 of the 20.7 points of `Plain`'s attempt time spent in the mode's
+machinery are `Attempt::owns`, the containment test each write asks; hence the bound of 4.1×.
 
 **What other systems teach** (the sources at the end).
 
@@ -129,8 +161,8 @@ deterministic, the shares a pipeline test under load, no measurement):
   existing specializing interpreter" when proposed, and used about 10 to 20 % more memory.
 - The lesson: a baseline tier removes the interpreter's per-instruction overhead and little else, so
   it gains little over a fast interpreter. ManyTalk's step is about 38 times the flat loop's
-  bytecode; how much of that is the interpreter's overhead, and so removable, is WS-J0A's question,
-  and the spike's.
+  bytecode, and WS-J0A finds about 95 % of `Plain`'s step in what a compiler can remove; how much of
+  it a baseline tier removes in fact is the spike's question.
 
 **What this record is.** The design space with its costs and one design (A), each invariant of the
 engine plan's section 3 with its mechanism (B), executable memory with unsigned archives (C), the
@@ -260,10 +292,10 @@ compiles every method of its subset at its first activation.
   operands in registers. Each compiled method carries its entries as a table of `pc`s and offsets,
   sorted. *Their cost*: an exit and the re-entry are a return to the loop, a turn's look (a load of
   the frame's code field, a search of the entry table) and a call back into the code with its
-  context registers set, some nanoseconds against a step's 10 to 20 (WS-J0A's preliminary counts,
-  Context), paid only after an exit; the spike measures the pair (E.3, E.5). So after `^ e`, an
-  uncompiled callee, a primitive's native frame or a barrier's miss the caller resumes compiled code
-  at its next entry, the next instruction, not at the next quantum.
+  context registers set, some nanoseconds against a step's 11 to 23 (WS-J0A, Context), paid only
+  after an exit; the spike measures the pair (E.3, E.5). So after `^ e`, an uncompiled callee, a
+  primitive's native frame or a barrier's miss the caller resumes compiled code at its next entry,
+  the next instruction, not at the next quantum.
 - *Sends' resolutions* (B.6's inline cache records what the lookup resolved to): a method body
   pushes its frame and jumps; a primitive runs through a helper call, after which compiled code
   tests `yield_requested` (`processYield`, a Level 0 arrival) and exits if it is set; a marker
@@ -678,10 +710,13 @@ stand.
 the mode differs, the mode a compile-time parameter as in `step::<M>`, a method compiled once per
 mode it runs in: the code epoch compared at sends, backward jumps and class-side reads (ADR-019
 B.10); a store into a `Context` older than the attempt undo-logged (ADR-019 C.3) and an owned store
-through the attempt's ownership test, constant time (`Attempt::owns`, ADR-028's slice WS-L2.2);
-shared locations and the effect gate on primitives (ADR-019 H.1) out of line, through the mode's
-access. Whether J3 pays is WS-J0A's share of time inside attempts (its modes' shares) against J3's
-size.
+through the attempt's ownership test (`Attempt::owns`, ADR-028's slice WS-L2.2); shared locations
+and the effect gate on primitives (ADR-019 H.1) out of line, through the mode's access. WS-J0A
+(Context, its load caveat with it): inside an attempt a step costs 28 to 29 % more, 19.7 points of
+it `Attempt::owns`, so the zero-floor bound there is 4.1× — the test's cost decides J3's gain, not
+the interpreter's. J3 therefore makes the ownership test cheap first, a change that serves the
+interpreter too, and then compiles the mode with the test inline. How much of real programs' time
+runs inside attempts is not read (the ten tests and the two programs run outside them).
 
 **D.4 Level 0 (J4).** Two ways:
 
@@ -691,10 +726,11 @@ size.
 - (b) every Level 0 mode interpreted, recorded as the decision, a `--level0` session running no
   compiled code, with a test that says so.
 
-*Recommendation: (b)*, unless WS-J0A's modes' shares show a `--level0` session's continuation
-spending enough time outside attempts to pay for (a): both flags are off by default, the levers wait
-for a larger corpus (D79, D81), and ADR-029 E.4 expects fewer sends to clear the 15 µs floor once
-bodies run faster. Question 3.
+*Recommendation: (b)* for the first release, (a) left open for J4 or later. WS-J0A (Context):
+restricted Level 0 costs 2 to 6 % a step and leaves the division unchanged, so (a) would carry most
+of `Plain`'s gain into a `--level0` session's continuation at J4's size. (b) stays recommended
+because both flags are off by default, the levers wait for a larger corpus (D79, D81), and ADR-029
+E.4 expects fewer sends to clear the 15 µs floor once bodies run faster. Question 3.
 
 ### E. The spike (item 6; slice WS-J0C)
 
@@ -808,31 +844,49 @@ WS-J0A's floors, 0.6 ns a bytecode among them, is read beside).
   status is at most marginal whatever the spike reads, so that micro-rows cannot recommend J1 to J5
   for a gain the corpus cannot reach; the record states the corpus's bound beside the rows'.
 
+*Applied on 2026-12-01 to WS-J0A's section* (Context; its load caveat with it):
+
+- (i) The zero-floor bound for `Plain` reads 20.5× at L0 and 19.5× at L1, far above 2.0: **the spike
+  is built**.
+- (ii) The ten heaviest tests read 2.79× (2.80×), above 1.5: **no cap**. Their kept share is
+  inflated by `char_at`'s O(index) scan, 30 % of their time and no interpreter's work; without it
+  the derived bound reads about 11.9×. The rule reads the measured number, as written: the fix is no
+  part of J0, and the higher bound after it changes no status here, since 2.79× already passes. The
+  thresholds stay as fixed.
+- Beside the rules: `loop`, `send` and `SmallInteger` keep nothing (unbounded); `Float` keeps half
+  its time in completing the boxed result's value (1.95×), so its r cannot fall far below 0.5
+  whatever the compiler does — no criterion of E.6 reads it, and no row may exceed 1.05.
+- Should question 7's (b) put T0 in first, E.7 is read again on its interpreter: the kept time is
+  unchanged, so each bound falls by T0's own saving (a T0 that saved 30 % of `Plain`'s time would
+  leave about 14×), still far above 2.0.
+
 **E.8 Its bound.** Size M. At most three holds of at most 60 minutes each (planned at most 48) under
-the measuring lock, D55's quiet rule first (60 s below 5 %), booked in the measuring schedule beside
-the other sessions that measure, on the release machine. The plan, by the 0.7.0 rows' times on one
-worker (about 7 s for the nine rows' loops, start-ups and readings besides): hold 1 at L0, every arm
-(three or four) through the nine rows, a warm-up and five runs each, then the exit stress over the
-eight rows on the JIT's arm, about 15 to 25 minutes with the bench's readings and settle guards;
-hold 2 the same at L1; hold 3 kept for a row read under load (5 % or more) and repeated, or a fourth
-arm that missed the first two; every binary built from a `git archive` of the branch's commit, its
-SHA-256 recorded. If the subset does not run correctly within the slice, WS-J0C reports what it has,
-and the go/no-go reads marginal at best.
+the measuring lock, D55's quiet rule (60 s below 5 %) or, only as question 8 decides, D150's form,
+booked in the measuring schedule beside the other sessions that measure, on the release machine. The
+plan, by the 0.7.0 rows' times on one worker (about 7 s for the nine rows' loops, start-ups and
+readings besides): hold 1 at L0, every arm (three or four) through the nine rows, a warm-up and five
+runs each, then the exit stress over the eight rows on the JIT's arm, about 15 to 25 minutes with
+the bench's readings and settle guards; hold 2 the same at L1; hold 3 kept for a row read under load
+(5 % or more) and repeated, or a fourth arm that missed the first two; every binary built from a
+`git archive` of the branch's commit, its SHA-256 recorded. If the subset does not run correctly
+within the slice, WS-J0C reports what it has, and the go/no-go reads marginal at best.
 
 ### F. The slices J1 to J5 (item 8)
 
 | Slice | What | Size | Machines | From the administrator |
 |---|---|---|---|---|
+| T0 (question 7's (b)) | The interpreter's two fixes: the frame's bytecodes located once per activation, the decode inlined or driven by a table; the flag-off rows at two layouts | S to M | the release machine; quiet holds for its rows | question 7 |
 | WS-J0C | The spike (E) and C.5's macOS probe | M | the release machine: at most three holds | nothing beyond this record |
 | J1 | `Plain` on arm64 behind `--jit on` or `off` (off by default) and `MANYTALK_JIT`; `mt-jit` with G1's arm64 encoder and A.5's templates; the region through `mt-platform` (C.2, C.4); B's mechanisms and tests; the differential, the exit stress, GC stress and the bypass test in `scripts/check.sh`; the flag-off guard rows at two layouts and the rows with the JIT on; `docs/cli.md`; the amendments below. In three parts: J1a the crate, `mt-core`'s stack and the frame record (B.10), the region, `run_jit` with its entry points, the templates without sends (every send an exit); J1b inline caches, linked frames and returns, the closures' activations, the region's flush (A.4); J1c the oracle, the stresses, the gates and the readings | J1a M, J1b M to L, J1c M: together L to XL, above the engine plan's first estimate (L) | the release machine; quiet holds for the readings | questions 1 and 5 decided (the generator, the crate, the foreign functions) before J1a |
 | J2 | x86-64: its templates and encoder; Windows' region (C.3) and its views (B.7); Windows on arm64 kept compiling; the gates on Windows with the JIT on | M to L | the administrator's Windows machine: a build and suite visit (about two hours) and a readings visit (about three hours), each told a day ahead; the Linux machine optional, untimed, for the x86-64 templates' tests | the visits |
-| J3 | The `InAttempt` mode compiled (D.3) | L | the release machine; its Windows run within J2's or J5's visit | question 3 |
+| J3 | The ownership test made cheap (a fifth of an attempt's time, WS-J0A), then the `InAttempt` mode compiled (D.3) | L | the release machine; its Windows run within J2's or J5's visit | question 3 |
 | J4 | Level 0: D.4 (b) recorded with its test, or D.4 (a) | S for (b), M to L for (a) | the release machine | question 3 |
 | J5 | The default's go/no-go: both release gates with the JIT on, §34.4's baseline with the JIT on and off, the release (a minor version) | M | the release machine; the administrator's Windows machine for its gate (about a day) | question 2; the go/no-go; the release |
 
-*The order*: WS-J0C, then J0's go/no-go (the administrator's, on E.6's statuses); J1a, J1b, J1c in
-turn; J2 after J1b, once the templates' shape is fixed; J3 after J1c; J4 beside J3; J5 last. A
-release behind the flag after J2 is question 3's (a). Section 4's tuning steps read after J5.
+*The order*: T0's slice first should question 7 choose (b), then WS-J0C, then J0's go/no-go (the
+administrator's, on E.6's statuses); J1a, J1b, J1c in turn; J2 after J1b, once the templates' shape
+is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J2 is question 3's
+(a). Section 4's tuning steps read after J5.
 
 ## Consequences
 
@@ -907,9 +961,12 @@ release behind the flag after J2 is question 3's (a). Section 4's tuning steps r
      the default is switched on; Level 0 left interpreted (D.4 (b)).
    - (b) `Plain` and transactions before any release.
    - (c) Every mode, Level 0's included, before any release.
-   - *Recommendation: (a)*, with WS-J0A's modes' shares as the check: if time inside attempts is a
-     large share of real programs, J3 moves before the first release. Both Level 0 flags are off by
-     default and their levers wait for a larger corpus (D79, D81).
+   - *Recommendation: (a).* WS-J0A puts an attempt's step at 28 to 29 % above a plain one, a fifth
+     of it the ownership test, with a zero-floor bound of 4.1× there, so J3's gain rests on that
+     test first; how much of real programs' time runs inside attempts is not read, and if it proves
+     large J3 moves before the first release. Restricted Level 0 costs 2 to 6 % a step with the
+     division unchanged; both Level 0 flags are off by default and their levers wait for a larger
+     corpus (D79, D81).
 4. **Whether M10 interleaves** (B.1).
    - (a) M10 after the JIT's first release, the engine plan's order (its section 5).
    - (b) M10's debugger and `become:` interleaved before J3, so that the JIT is built against them.
@@ -944,22 +1001,35 @@ release behind the flag after J2 is question 3's (a). Section 4's tuning steps r
      numbers.
 7. **A cheaper interpreter step first (T0)?** (A.1; the review's finding 10.)
    - (a) No: the spike and J1 as planned; the interpreter keeps its step.
-   - (b) T0 first: a bounded slice (M) builds a cheaper step — each method's instructions decoded
-     once into a compact form held in a side table, never in the method (ADR-033 G.4), threaded
-     dispatch, superinstructions for the commonest pairs, the frame record no longer copied, the
-     bytecodes' address held per frame —, kept if it pays by the flag-off rows; T1's spike then
-     measured against it.
-   - (c) Both side by side: T0's prototype on a branch that never merges, beside the spike, read in
-     the same holds as E.5's fourth arm; the go/no-go then chooses among T0 alone, T0 then T1, or
-     T1, E.6's ratios read against the faster interpreter, so that T1 is credited only with what T0
-     does not reach.
-   - *Recommendation, provisional until WS-J0A's timed shares: (c).* WS-J0A's preliminary pipeline
-     test (under load, no measurement) puts fetching and decoding near 42 % of `Plain` and the whole
-     dispatch near 58 %; T1 keeps the frame push, the barrier, the cache's compare and the
-     primitives, so the review puts r(`Plain`) near 0.45 at best — the go reachable with little
-     margin. T0 competes for the same share at a fraction of the cost, with no `unsafe` and no
-     executable memory, and it speeds every mode and the reference executor, which T1 never reaches.
-     Reading both in one round costs one more slice of size M and no other hold than E.8's.
+   - (b) T0 first, bounded to two fixes of what WS-J0A locates: the frame's bytecodes located once
+     per activation instead of at every step (fetch, 14.3 % of `Plain`'s time) and the decode
+     inlined or driven by a table (27.9 %), in the shipped interpreter, kept by its rows at two
+     layouts; then the spike measured against it (E.5's faster arm), E.6's thresholds unchanged and
+     E.7 read again. Threaded dispatch and superinstructions not before the spike.
+   - (c) Both side by side: the same two fixes as a prototype on a branch that never merges, read
+     beside the spike as E.5's fourth arm, the go/no-go choosing among T0 alone, T0 then T1, or T1.
+   - *Recommendation: (b).* Fetching and decoding are 42 % of `Plain`'s time and 37 to 39 % of the
+     two programs' (Context), in two places the section locates — a decode out of line, the
+     bytecodes object located again at every step — and the interpreter itself could fix. Those
+     fixes help every mode — attempts, Level 0, the reference executor and the oracle's own runs —,
+     on both platforms at once, with no `unsafe` and no executable memory, and they belong in the
+     interpreter whatever J0 decides, so a prototype that never merges, (c), would be built twice.
+     With them in, the spike is judged against the interpreter that would ship beside it, the honest
+     denominator: T1 is credited only with what T0 does not reach. The price is one slice of size S
+     to M before the spike, and a ratio for T1 less flattering by design. If dispatch still
+     dominates after the two fixes, threaded dispatch and superinstructions are a later bounded look
+     (D75), not a precondition.
+8. **The spike's holds if the release machine does not reach quiet** (E.8).
+   - (a) D55's rule alone (60 s below 5 %), waiting night after night if need be.
+   - (b) D55's rule first; after 30 minutes of waiting in a booked slot, D150's form — start and
+     settle below 10 %, a run read at 5 % or more marked and repeated once, the load recorded
+     through the hold —, the readings carrying that caveat, as WS-J0A's do.
+   - (c) D150's form from the start.
+   - *Recommendation: (b).* E.6's ratios are taken within one session, the arms alternating run by
+     run, so a steady background load falls on every arm alike; the night of 2026-12-01 never
+     reached 5 % (WS-J0A waited 57 minutes, then measured at 4 to 9 %), and (b) keeps the stricter
+     rule wherever the machine allows it. Approving WS-J0A's use of D150's form is the same
+     decision.
 
 ## What the record does not settle
 
@@ -969,6 +1039,9 @@ release behind the flag after J2 is question 3's (a). Section 4's tuning steps r
 - The frozen region's addresses embedded in code (B.7), the method cache kept across collections for
   the region's entries (B.6) and the barrier's removal (B.4): levers after J1, each bounded (D75).
 - An image format carrying the region as a segment (ADR-033 H.2): not J0's.
+- `char_at`'s O(index) scan behind `String >> at:` (30 % of the ten heaviest tests) and a `Float`'s
+  completion through big integers (half the `Float` row): defects WS-J0A found, each a fix of its
+  own outside the JIT.
 - A JIT for Linux: nothing ships for Linux.
 
 ## Review findings and their resolution (2026-12-01)
@@ -1001,8 +1074,8 @@ text; each is resolved in the record as follows.
    followed by the test of `yield_requested` (B.1, A.5).
 9. *Code reclamation*: the region is flushed whole in a stop when full, tested under a small budget
    (A.4; B.10's flush count).
-10. *A missing question, T0 first*: question 7, its recommendation provisional until WS-J0A's timed
-    shares.
+10. *A missing question, T0 first*: question 7, its recommendation settled after WS-J0A's numbers
+    (2026-12-01): (b), T0's two named fixes first.
 
 The nits: B.4's argument covers every safepoint between two checks, GC points and helper calls among
 them; B.1 defines an exit apart from a helper call; B.3 no longer calls the step count exact (the
