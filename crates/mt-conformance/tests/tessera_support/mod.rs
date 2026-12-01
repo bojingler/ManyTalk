@@ -1,4 +1,4 @@
-//! What `tessera_oracle.rs` and `tessera_model.rs` share: the checker of TESSERA's gate histories,
+//! The checker of TESSERA's gate histories, which `tessera_oracle.rs` runs (slice tessera-checker),
 //! written from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
 //! `spec/TESSERA-A1-edition-16.md`) and the history format (`tessera/docs/history-format.md`)
 //! alone, never from the implementation (the branch's decision T27; TESSERA §7.1: "a checker
