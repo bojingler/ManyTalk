@@ -2163,6 +2163,7 @@ mod tests {
                 no_step_limit: false,
                 build_dir: None,
                 connect: Vec::new(),
+                data_dir: None,
             })
         );
         assert_eq!(
@@ -2175,6 +2176,7 @@ mod tests {
                 no_step_limit: false,
                 build_dir: None,
                 connect: Vec::new(),
+                data_dir: None,
             })
         );
         assert_eq!(
@@ -2187,6 +2189,7 @@ mod tests {
                 no_step_limit: false,
                 build_dir: None,
                 connect: Vec::new(),
+                data_dir: None,
             })
         );
         assert_eq!(
@@ -2417,6 +2420,97 @@ mod tests {
             );
         }
         assert!(RUN_USAGE.contains("--connect <port>"));
+    }
+
+    /// ADR-T01 F row H5: `run --data-dir <dir>`, at most once, grants the image a data directory,
+    /// carried into the command's arguments as given (made and fixed when the command runs);
+    /// without it none is granted. Given twice, without a value or with an empty one, or on another
+    /// command — `test` grants a scratch directory of its own —, a usage error.
+    #[test]
+    fn parses_runs_data_directory() {
+        let Command::Run(plain) = parse(&args(&["run", "--eval", "3"])).unwrap() else {
+            panic!("run parses as run");
+        };
+        assert_eq!(plain.data_dir, None);
+        assert_eq!(
+            parse(&args(&[
+                "run",
+                "--project",
+                "p",
+                "--build-dir",
+                "nodes/2",
+                "--data-dir",
+                "nodes/2/data",
+                "--no-step-limit",
+                "--connect",
+                "7411",
+                "-e",
+                "x"
+            ]))
+            .unwrap(),
+            Command::Run(RunArgs {
+                eval: Some("x".into()),
+                project: ProjectArgs {
+                    project: Some(PathBuf::from("p")),
+                    kernel: None,
+                },
+                no_step_limit: true,
+                build_dir: Some(PathBuf::from("nodes/2")),
+                connect: vec![7411],
+                data_dir: Some(PathBuf::from("nodes/2/data")),
+                ..RunArgs::default()
+            })
+        );
+        let Command::Run(image) = parse(&args(&[
+            "run",
+            "k.mtimage",
+            "--data-dir",
+            "d",
+            "--parallel",
+        ]))
+        .unwrap() else {
+            panic!("run parses as run");
+        };
+        assert_eq!(image.data_dir, Some(PathBuf::from("d")));
+        assert_eq!(image.image, Some(PathBuf::from("k.mtimage")));
+        assert_eq!(
+            parse(&args(&[
+                "run",
+                "--data-dir",
+                "a",
+                "--data-dir",
+                "b",
+                "--eval",
+                "3"
+            ]))
+            .unwrap_err(),
+            "--data-dir is given twice"
+        );
+        assert_eq!(
+            parse(&args(&["run", "--eval", "3", "--data-dir"])).unwrap_err(),
+            "--data-dir needs a value"
+        );
+        assert_eq!(
+            parse(&args(&["run", "--data-dir", "", "--eval", "3"])).unwrap_err(),
+            "--data-dir needs a directory"
+        );
+        // `run`'s alone: `test` grants its scratch directory, and no other command grants one.
+        assert_eq!(
+            parse(&args(&["test", "--data-dir", "d"])).unwrap_err(),
+            "unknown test option `--data-dir`"
+        );
+        for command in [
+            &["serve", "--data-dir", "d"][..],
+            &["mcp", "--data-dir", "d"][..],
+            &["build", "corpus", "-o", "k.mtimage", "--data-dir", "d"][..],
+        ] {
+            assert!(
+                parse(&args(command)).unwrap_err().contains("--data-dir"),
+                "{command:?}"
+            );
+        }
+        assert!(RUN_USAGE.contains("--data-dir <dir>"));
+        assert!(TEST_USAGE.contains("scratch data directory"));
     }
 
     #[test]

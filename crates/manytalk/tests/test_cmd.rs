@@ -382,3 +382,53 @@ fn a_seed_of_the_transcript_service_tests_costs_the_same_however_many_ran_before
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// ADR-T01 F row H5: every `manytalk test` run grants the image a scratch data directory of its
+/// own, in the system's temporary directory, and removes it with its files when the run ends.
+/// The temporary directory is the test's own here, so that what the run leaves there shows.
+#[test]
+fn a_runs_scratch_data_directory_is_granted_and_removed_at_its_end() {
+    let Some(image) = kernel("scratch-data") else {
+        return;
+    };
+    let temporary = image.parent().unwrap().join("tmp");
+    std::fs::create_dir_all(&temporary).unwrap();
+    for executor in [&[][..], &["--parallel"][..]] {
+        let output = common::manytalk_command()
+            .args(
+                [
+                    &[
+                        "test",
+                        "--image",
+                        image.to_str().unwrap(),
+                        "--filter",
+                        "SystemDataTest",
+                    ][..],
+                    executor,
+                ]
+                .concat(),
+            )
+            .env("TMPDIR", &temporary)
+            .env("TMP", &temporary)
+            .env("TEMP", &temporary)
+            .output()
+            .expect("the manytalk binary runs");
+        let out = stdout(&output);
+        assert!(
+            output.status.success(),
+            "{executor:?}\n{out}\n{}",
+            stderr(&output)
+        );
+        assert!(
+            out.contains("SystemDataTest>>testAnAppendIsReadBack ... ok"),
+            "{out}"
+        );
+        assert!(out.contains(" 0 failed, 0 errors, 0 skipped"), "{out}");
+        assert_eq!(
+            std::fs::read_dir(&temporary).unwrap().count(),
+            0,
+            "{executor:?}: the scratch directory is removed at the run's end"
+        );
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

@@ -512,10 +512,7 @@ impl ScratchData {
         let mut attempt = 0u32;
         loop {
             let path = base.join(format!("manytalk-data-{pid}-{attempt}"));
-            let mut builder = std::fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            match builder.create(&path) {
+            match owner_only_directory(&path) {
                 Ok(()) => {
                     return path
                         .canonicalize()
@@ -541,6 +538,20 @@ impl ScratchData {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// Makes the directory `path`, which must not exist: owner-only on Unix (mode 0700), the
+/// temporary directory's default elsewhere.
+#[cfg(unix)]
+fn owner_only_directory(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+/// Makes the directory `path`, which must not exist (see the Unix twin).
+#[cfg(not(unix))]
+fn owner_only_directory(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(path)
 }
 
 impl Drop for ScratchData {
@@ -1992,6 +2003,63 @@ mod tests {
             assets.join("app.js")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_data_directory_is_granted_by_run_and_by_test_alone() {
+        // ADR-T01 F row H5: no command grants one by default; `run --data-dir` makes the directory
+        // when it is missing and fixes its canonical path; a file at the path is refused.
+        assert!(HostSettings::default().data_root.borrow().is_none());
+        let dir = std::env::temp_dir().join(format!("manytalk-host-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = data_directory(&dir.join("node-1").join("data")).unwrap();
+        assert!(root.is_dir() && root.is_absolute());
+        assert_eq!(root, dir.join("node-1/data").canonicalize().unwrap());
+        assert_eq!(
+            data_directory(&root).unwrap(),
+            root,
+            "an existing one is kept"
+        );
+        std::fs::write(dir.join("file"), b"").unwrap();
+        assert!(data_directory(&dir.join("file")).is_err());
+        assert!(data_directory(&dir.join("file").join("below")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        // `test`'s scratch directory: fresh, canonical, owner-only on Unix, distinct per guard,
+        // removed with its files when the guard goes.
+        let first = ScratchData::create().unwrap();
+        let second = ScratchData::create().unwrap();
+        assert_ne!(first.path(), second.path());
+        let path = first.path().to_path_buf();
+        assert!(path.is_dir() && path == path.canonicalize().unwrap());
+        assert_eq!(std::fs::read_dir(&path).unwrap().count(), 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        std::fs::create_dir(path.join("log")).unwrap();
+        std::fs::write(path.join("log/1"), b"record").unwrap();
+        drop(first);
+        assert!(!path.exists(), "removed with its files");
+        let kept = second.path().to_path_buf();
+        drop(second);
+        assert!(!kept.exists());
+    }
+
+    #[test]
+    fn a_listing_is_a_line_per_entry_a_directory_marked() {
+        // ADR-T01 F row H5: `dataList`'s answer, which `SystemData class >> list:` reads back.
+        assert_eq!(data_listing(&[]), "");
+        assert_eq!(
+            data_listing(&[
+                ("C".to_string(), false),
+                ("log".to_string(), true),
+                ("term".to_string(), false),
+            ]),
+            "C\nlog/\nterm\n"
+        );
+        assert!(DATA_NOT_GRANTED.contains("manytalk run --data-dir"));
     }
 
     #[test]
