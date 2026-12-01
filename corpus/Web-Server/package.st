@@ -2,7 +2,9 @@
 over the mt-net primitives (documented in this directory's PRIMITIVES.md), request and response
 objects, RFC 6455 framing, Base64, Hex, SHA-1, JSON, session tokens, the clock, entropy, file
 reads and, under manytalk serve --sources-dir, whole-file writes (SystemFile; slice WS-E8.4),
-manytalk mcp's stdio channel (SystemStdio; ADR-035 C.3, slice WS-MC1b),
+manytalk mcp's stdio channel (SystemStdio; ADR-035 C.3, slice WS-MC1b), on the branch TESSERA
+the data directory of manytalk run --data-dir and of manytalk test's scratch directory
+(SystemData; ADR-T01 F row H5, slice tessera-hood-data),
 and the unit tests of each. The server binds to 127.0.0.1, opens the tool page
 and every WebSocket only with the session token, and is accept-and-spawn (ADR-011 H.5): it
 accepts and spawns one Task per connection (ConnectionTask over an HttpRequestHandler) and

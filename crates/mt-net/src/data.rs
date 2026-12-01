@@ -39,8 +39,9 @@
 //! | [`DataKind::Replace`] | `dataReplace` | [`Outcome::DataWritten`], the bytes written: a temporary file beside the target (`.<name>.replacing-<pid>-<n>`, created exclusively), `sync_all`, a rename over the target, then the directory synced, so that after a crash the file is the old one or the new one, whole |
 //! | [`DataKind::Truncate`] | `dataTruncate` | [`Outcome::DataWritten`], the new size: the file shortened and synced (`sync_data`); a size beyond its end fails, a missing file too |
 //!
-//! A directory is synced by opening it and syncing that handle, on Unix; Windows' standard library
-//! opens no directory, and NTFS journals its metadata, so there the step is left out. A temporary
+//! A directory is synced by opening it and syncing that handle, on Unix. On Windows `File::open`
+//! opens no directory (it would need the backup-semantics flag), and NTFS journals its metadata, so
+//! there the step is left out. A temporary
 //! file a crash left behind is listed under its name, which the rules admit, so that the store can
 //! delete it. Error messages name no path (SECURITY.md).
 
@@ -317,8 +318,7 @@ fn file_at(path: &Path) -> Result<Option<fs::Metadata>, NetError> {
 }
 
 /// Syncs a directory's entries to its device: on Unix through a handle of the directory; on
-/// Windows, whose standard library opens no directory and whose NTFS journals its metadata, not at
-/// all.
+/// Windows, where `File::open` opens no directory and NTFS journals its metadata, not at all.
 #[cfg(unix)]
 fn sync_directory(directory: &Path) -> io::Result<()> {
     File::open(directory)?.sync_all()

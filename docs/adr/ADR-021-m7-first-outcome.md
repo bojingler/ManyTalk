@@ -928,6 +928,17 @@ its selector — and writes nothing it could not read back, the image keeping th
 (`SourcesWriter >> text:readsBackAs:only:`). A build that meets an unreadable file still fails,
 naming the file and now the definition whose body did not end.
 
+*Amendment (ADR-T01 F row H5; slice tessera-hood-data, on the branch TESSERA, 2026-12-01): a third
+grant of file access, beside D.6's.* `manytalk run --data-dir <dir>`, and `manytalk test` with a
+scratch directory of each run's own, grant the image one data directory, for TESSERA's file store,
+through seven primitives of their own (`dataAppend`, `dataRead`, `dataSize`, `dataList`,
+`dataDelete`, `dataReplace`, `dataTruncate`; `mt_net::data`; `SystemData` in Web-Server): paths
+relative to the directory, of at most four plain names checked before any I/O, no symbolic link
+followed, external effects refused inside a transaction. D.6's grant is unchanged: `fileWrite`
+still writes the Tonel files of the sources root alone, and `fileRead` reads where it did; neither
+reaches the data directory, and the data primitives reach nothing else. Like this branch's other
+changes in main's areas, it reaches `main` with the branch's merge (ADR-T01, T4, T29).
+
 **D.7 Completeness of the process, actor and region inspectors**, against their documents
 (`docs/web-tools.md`, ADR-017 F, ADR-018 K, ADR-019 N, ADR-020 N): "complete" means the
 documents' "Planned for milestone M7" paragraph is empty. Concretely: `lifecycle.actors` — the

@@ -48,8 +48,8 @@ manytalk --help | -h | --version | -V
 | `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save; with further roots or `--project`, an application's image ([below](#application-projects)) | `<corpus-dir> [<root>…] -o <image>`, `--project <dir>` | [ADR-009](adr/ADR-009-bootstrap-phases-and-native-corpus.md), [ADR-035 B](adr/ADR-035-claude-code-mcp.md) |
 | `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
 | `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> [<root>…] <image>`, `--project <dir>` | [ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md), ADR-035 B.3 |
-| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result; with `--no-step-limit` an evaluation that serves until the process is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit`, `--connect <port>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md) |
-| `test` | Runs the image's SUnit tests, one process per test and seed | `--filter`, `--seeds`, `--coverage -o` | ADR-011 A.1, ADR-022 J row 8 |
+| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result; with `--no-step-limit` an evaluation that serves until the process is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit`, `--connect <port>`, `--data-dir <dir>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F rows H5, H12](adr/ADR-T01-tessera-remote-objects.md) |
+| `test` | Runs the image's SUnit tests, one process per test and seed, the run granted a scratch data directory of its own ([below](#test)) | `--filter`, `--seeds`, `--coverage -o` | ADR-011 A.1, ADR-022 J row 8, ADR-T01 F row H5 |
 | `serve` | Serves the browser tools on 127.0.0.1 and prints their URL; with `--mcp` also the image's MCP endpoint at `/mcp` over Streamable HTTP, with a token of its own ([below](#the-mcp-endpoint-at-mcp)) | `--port`, `--open`, `--sources-dir`, `--token-file`, `--mcp` (with `--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval`) | [ADR-008](adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4, [ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md) |
 | `mcp` | Serves the image's MCP endpoint over standard input and standard output, for Claude Code or another MCP client; with a project, its image built afresh and its sources root the endpoint's write grant ([below](#mcp)); `mcp header` prints the `Authorization` header of a `serve --mcp` for a client's headers helper | `--project <dir>` or `--image <image>`, `--web-port`, `--token-file`, `--open`, `--browser`, `--trace-file`, `--mcp-tools`, `--watch`, `--approval`, `--list-tools`; `header --token-file <file>` or `header --port <n>` | [ADR-035 C.3, D.3](adr/ADR-035-claude-code-mcp.md), D127 |
 | `convert` | Converts Tonel sources between classic Smalltalk and ManyTalk's defaults | `<dir> [--in-place \| --out <dir>]` | [ADR-012 §7](adr/ADR-012-immutable-temporaries-by-default.md), ADR-014 §6 |
@@ -675,6 +675,7 @@ fresh process and prints the result's `printString` from inside that process. `m
 | `--build-dir <dir>` | With `--project`: builds the project's image into `<dir>/<name>.mtimage`, the directory made when it is missing, instead of `<project>/build/<name>.mtimage`; with `--image` or without `--project` a usage error ([ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md)) |
 | `--no-step-limit` | Runs the evaluation without the step budget: it ends when it answers, fails or deadlocks, or when the process is stopped ([below](#a-long-running-process)) |
 | `--connect <port>` | Grants `netConnect` the loopback port `<port>`, 1 to 65535; repeatable. Without a grant the image connects only to the ports its own open listeners are bound to, and every other port signals `NetError` before any attempt; any other value is a usage error, and no other command takes the option ([below](#connecting-out)) |
+| `--data-dir <dir>` | Grants the image the directory `<dir>` to read and write files in, through `SystemData`, on the branch TESSERA: made when it is missing, its canonical path fixed when the process starts; at most once, and given twice or empty a usage error; a path that cannot be a directory exits 1 before the image loads ([below](#a-data-directory)) |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 `Transcript` output is drained before the result is printed, so it comes first, complete and
@@ -694,7 +695,7 @@ T28):
 
 ```
 manytalk run --project <dir> --kernel <corpus> --build-dir <node-dir> --no-step-limit \
-    [--connect <peer-port>]... --eval '<serve>'
+    [--connect <peer-port>]... [--data-dir <node-data>] --eval '<serve>'
 ```
 
 - **`--no-step-limit`** lifts the budget of 200 million steps of the evaluating process's own;
@@ -733,6 +734,22 @@ manytalk run --project <dir> --kernel <corpus> --build-dir <caller-dir> --connec
     --eval 'TesseraNodeExample exchangeWithPort: 7411'
 ```
 
+#### A data directory
+
+`--data-dir <dir>` (on the branch TESSERA; [ADR-T01 F row H5](adr/ADR-T01-tessera-remote-objects.md))
+grants the image one directory to keep files in, through `SystemData`'s class side: a node keeps
+its log, its term-and-vote record and its checkpoints there. The directory is made, with its
+parents, when it is missing, and its canonical path is fixed when the process starts. Every path
+the image names is relative to it: one to four names joined by `/`, each of 1 to 128 ASCII
+letters, digits, `.`, `_` and `-`, neither `.` nor `..`; anything else signals `SystemDataError`
+before anything is touched. A symbolic link anywhere on a path is refused, never followed. The
+operations are `append:bytes:sync:` (with `sync_data` when asked), `read:from:count:` (at most
+16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (atomic: a temporary file beside
+it, synced, renamed over it, the directory synced) and `truncate:to:`
+([Web-Server's PRIMITIVES.md](../corpus/Web-Server/PRIMITIVES.md)). Without the option the image
+has no data directory and every operation signals `SystemDataError` naming it; `test` grants a
+scratch one of its own ([below](#test)), and no other command grants any.
+
 ### `test`
 
 `manytalk test [--image <image>] [options] [runtime options]` loads the image as `run` does,
@@ -754,7 +771,12 @@ repetition, 10 s per test unless `--timeout`), once per seed.
 
 It prints one line per test, `Package.Class>>selector ... ok | FAIL: message | ERROR: message`
 (under `--seeds` ending with the seeds run and the test's wall time, `ok [1000 seeds, 12.345 s]`),
-then a summary; exit 1 when a test failed or errored, or when no test matches. Every failure
+then a summary; exit 1 when a test failed or errored, or when no test matches. Every run
+grants the image a scratch data directory of its own, as `run --data-dir` grants one
+([above](#a-data-directory); on the branch TESSERA): `manytalk-data-<pid>-<n>` in the system's
+temporary directory (`TMPDIR` on Unix, `TEMP` on Windows), made owner-only when the run starts and
+removed with its files when it ends; the run's tests and seeds share it, as they share the session,
+so a test names files of its own and removes them (`SystemDataTest`). Every failure
 message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`)
 is `skipped` with its reason; a test stopped by its budget is an `error` naming the budget. After
 each test the `Transcript` service is drained. The runner closes no actor: a collection reclaims a

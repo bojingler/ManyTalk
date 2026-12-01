@@ -399,7 +399,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H2 | `Transaction class >> writtenObjects`: the distinct objects of the current attempt's undo log and redo targets, kept already for rollback (ADR-006) | TM1 | S |
 | H3 | A work budget on an attempt that ends it at the boundary with a typed failure | TM4 | S–M |
 | H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect. Since the branch's decision T32 only to a granted port — one the process's own open listeners are bound to, or one `manytalk run --connect <port>` names —, every other refused with `NetError` before any attempt; built by slice tessera-hood-grant | TM3 | S |
-| H5 | A data directory grant with append and sync, ranged read, listing, delete (beside main's journal primitives) | TM3 | M |
+| H5 | A data directory for a process: `manytalk run --data-dir <dir>` — at most once, made when it is missing, its canonical path fixed at the start — and under `manytalk test` a scratch directory of each run's own, removed at its end; every other command grants none. `SystemData`'s class side in Web-Server over seven rows, external effects submitted to the blocking pool as `fileRead` is: `append:bytes:sync:` (`dataAppend`, `sync_data` when asked), `read:from:count:` (`dataRead`, at most 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (`dataReplace`: a temporary file beside it, `sync_all`, a rename, the directory synced) and `truncate:to:` (`dataTruncate`, synced; never lengthens). Paths relative, at most four names of `[A-Za-z0-9._-]`, never `.` or `..`, refused with `SystemDataError` before any I/O; no symbolic link followed. Beside main's journal primitives, which it does not touch; built by slice tessera-hood-data | TM3 | M |
 | H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
 | H7 | Waiting on many long-lived links without one pool thread each | TM3 or later | M |
 | H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md | TM7 | L |
@@ -1485,3 +1485,90 @@ from `TESSERA` b4dd0d79; it stays on the branch until the merge (T29).
   `NetConnectTest` over seeds 1..30 under both executors; the project's 163 tests (`manytalk test
   --project tessera --kernel corpus`) under both executors; `tessera_nodes` (29 s); `docs_check`,
   `cli_doc_check`, `spec_matrix --check` and `conformance_sync --check` — all green.
+
+## Implementation notes of slice tessera-hood-data (H5)
+
+TM3's second hood item (the plan's item 2): a node keeps its Raft log, its term-and-vote record and
+its checkpoints in files, every read verified and a torn tail cut on open (TESSERA §2.1, §7.3).
+Before the slice an image could read a whole file of at most 16 MiB under `serve --assets-dir`,
+replace Tonel files under a sources root and append the MCP journal's line, and nothing else. Built
+on the slice's branch from `TESSERA` 39d86590; it lies in main's areas (mt-net, the CLI, Web-Server)
+and stays on the branch until the merge (T29).
+
+- **The grant, in the host's settings** (`HostSettings::data_root`, beside H12's
+  `discard_transcript` and T32's `connect_ports`). `manytalk run --data-dir <dir>`, at most once:
+  the directory and its parents are made when missing and its canonical path is fixed before the
+  image is built or loaded (`host::data_directory`), so that a path that cannot be one fails at
+  once (exit 1); given twice or empty, a usage error (exit 2); on every other command an unknown
+  option. `manytalk test` grants every run a scratch directory (`host::ScratchData`):
+  `manytalk-data-<pid>-<n>` in the system's temporary directory, made exclusively and owner-only on
+  Unix before the session opens, granted once the session is there, and removed with its files when
+  the guard is dropped at the run's end — after the session, whose workers are stopped by then.
+  `serve`, `mcp` and the others grant none, and every `data*` primitive then fails
+  (`host::DATA_NOT_GRANTED`).
+- **One scratch directory per run, shared by its tests and seeds** (the brief's choice to make).
+  The runner runs every test and seed of a run in one session, which keeps the image's other state
+  between them as well; a directory per test would need the grant changed between tests, and would
+  still be shared by a test's own seeds. So a test names files of its own and removes them —
+  `SystemDataTest` works in a directory named after each test and deletes its files before and
+  after — and the run's end removes the whole, whatever a failed test left.
+- **The path** (`mt_net::data::DataPath`): `/` between one and four names of one to 128 bytes of
+  `[A-Za-z0-9._-]`, never `.` or `..`; the empty path is the directory itself, which a listing
+  alone takes. On Windows a name whose part before its first `.` is a device name is refused too
+  (`sources::is_windows_device_name`). The host refuses anything else before submitting (the
+  primitive fails), and `SystemData` checks the same rules first, so that its error names them:
+  `SystemDataError` before any I/O. The bound of 128 bytes leaves room for a replace's temporary
+  name within the 255 a file name may have.
+- **Confinement** (`mt_net::data`). The canonical root is the operation's start; a component is a
+  plain name, so a path leaves the root only through a link, and every component that exists is
+  looked at with `symlink_metadata` during the operation: a symbolic link (on Windows a junction
+  too, which std reports as one) is refused wherever it stands, leading out or not — simpler than
+  resolving where it leads, and the image cannot make one. A file where a directory belongs, or a
+  directory or a link where the file does, is refused as well. A program that swaps a directory for
+  a link between the look and the open is outside the model (it may write the files itself);
+  closing that gap would take `openat` and `O_NOFOLLOW`, which std does not offer and ADR-007's
+  rules (no `unsafe` here, no dependency) leave out.
+- **The operations**, one `mt_net::Operation::Data(DataOperation)` each, executed on a pool
+  thread; the host submits them as `fileRead` (`host_service`), and serves a process outside the
+  scheduler synchronously (`SyncNet::data`).
+  - `dataAppend`: missing directories made one at a time (each looked at again when another
+    operation made it meanwhile), the file opened for append, the bytes written; with sync,
+    `sync_data`, and for a file the append made, its directory and the directories of the
+    directories it made synced too, so that a new segment's entry is durable as its bytes are.
+    Answers the size after it (`fstat`).
+  - `dataRead`: at most 16 MiB a call (`data::MAX_READ_BYTES`, `fileRead`'s bound), refused before
+    any I/O above it — a short answer means the end of the file, never a clipped count; empty from
+    the end on; a missing file fails.
+  - `dataSize`: the size, or `nil` for no file (or no directory).
+  - `dataList`: the entries whose names the rules admit, regular files and directories alone, a
+    link left out, sorted bytewise (`String`'s order), answered as one line per name, a directory's
+    ending in `/` — characters no admitted name holds —, which `SystemData class >> list:` reads as
+    an Array of `name -> isDirectory`. A missing directory answers empty.
+  - `dataDelete`: a regular file removed, answering 1; 0 when none was there. No directory is
+    removed: the store deletes segments, and the scratch directory's end removes the rest.
+  - `dataReplace`: `.<name>.replacing-<pid>-<n>` created exclusively beside the target, written,
+    `sync_all`, renamed over it (`pool::rename_over`, which on Windows retries a held target, as
+    `fileWrite` does), then the directory synced; the temporary removed when a step fails. Its name
+    is one the rules admit, so a temporary a crash left is listed and can be deleted.
+  - `dataTruncate`: `set_len` and `sync_data`; a size beyond the end fails instead of lengthening
+    the file with zeros, a missing file too. Answers the size.
+  - A directory is synced through a handle of it (`File::open` and `sync_all`, on macOS
+    `F_FULLFSYNC`) on Unix. On Windows `File::open` opens no directory (it would take the
+    backup-semantics flag), and NTFS journals its metadata, so there the step is left out — and
+    the slice was not run on Windows at all.
+- **The rows.** `mt_net::PRIMITIVES` names the seven (external effect, none suspending: a local
+  file operation is bounded, as `fileRead`'s is); the interpreter's rows are `external`,
+  `host_service`, among the `Web-*` host rows in alphabetical order (the indices after them move;
+  images are build artefacts), forbidden inside a transaction and guards in Level 0's speculative
+  attempts, as `fileWrite` is; `mt-tx`'s registry counts 308 entries (diagnostic 42, forbidden 96,
+  transactional 170).
+- **The class side** (`corpus/Web-Server`): `SystemData class >> append:bytes:sync:`,
+  `read:from:count:`, `sizeOf:`, `list:`, `delete:` (a Boolean), `replace:bytes:`, `truncate:to:`
+  and `isGranted`, each checking its arguments before its `prim…` method, whose body signals
+  `SystemDataError` naming the operation, the path and what the host may have refused (its reason
+  does not reach the image). Bytes are a ByteArray or a String (its UTF-8). `SystemDataTest` skips
+  where no directory is granted (a test run from the browser or the MCP endpoint).
+- **For the threat model** (SECURITY.md): code running in the image under `run --data-dir`
+  reads, replaces and deletes the files of that one directory, and nothing outside it; a node
+  should be given a directory of its own. ADR-021 D.6 is amended: D.6's grant is unchanged, and
+  this is a third one beside it.

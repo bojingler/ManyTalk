@@ -10,7 +10,10 @@ WS-MC1b), and the change journal's six — `fileAppend`, `sourcesSnapshot`, `sou
 project's journal (`crates/manytalk/src/journal.rs`; ADR-035 J.3, J.4, J.7; slice WS-RJ1), and
 the sources root's two — `sourcesDiverged`, `sourcesRebase` —, which it serves from the bases it
 keeps of every granted sources root (`crates/manytalk/src/sources.rs`; ADR-035 K.7, K.8; slice
-WS-MV5), all listed in the interpreter's primitive table. Columns as in the kernel's primitive
+WS-MV5), all listed in the interpreter's primitive table. On the branch TESSERA the data
+directory's seven — `dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`, `dataReplace`,
+`dataTruncate` (ADR-T01 F row H5; slice tessera-hood-data) — are `mt-net`'s too
+(`mt_net::data`), under the grant the CLI's host keeps. Columns as in the kernel's primitive
 documentation: name, arguments, semantics, failure, effect category (§30.1).
 
 ## Conventions
@@ -29,12 +32,14 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   operating system's own limit. A timeout that passes is a normal outcome where the table says so
   (a `nil` answer, or a short count), never a failure.
 - **Failure**: a primitive that fails falls through to its Smalltalk method body, which signals
-  `NetError` (socket primitives) or a plain `Error` (clock and entropy). The Rust side
+  `NetError` (socket primitives), `SystemDataError` (the data directory's, on the branch TESSERA)
+  or a plain `Error` (clock and entropy). The Rust side
   classifies every failure (`mt_net::NetErrorKind`: invalid handle, connection closed, refused
   remote binding, …); in M1 the kind is not passed to the image, so the Smalltalk message text
   describes the operation, not the operating-system reason.
-- **Authority**: the host reads the bytes of `netWrite`, the path of `fileRead` and the path and
-  contents of `fileWrite` without an authority context of its own, so the primitive authorizes
+- **Authority**: the host reads the bytes of `netWrite`, the path of `fileRead`, the path and
+  contents of `fileWrite` and the paths and bytes of the `data*` primitives without an authority
+  context of its own, so the primitive authorizes
   the read first, under the calling process's authority (ADR-002, the note on primitives; §4.1).
   A byte object the process may not read (another principal's, through a retained alias)
   signals `OwnershipError` before anything is read, sent, written or submitted.
@@ -47,8 +52,9 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   `manytalk test`'s reference executor a virtual clock, on which it ends as soon as nothing else can
   run and no service operation is pending. A submitted operation holds one pool thread for its wait,
   which is why the server waits in short slices (`HttpServer pollTimeoutMillis`) rather than without
-  a timeout. Every other primitive completes in bounded time and may run inline (`fileRead` and
-  `fileWrite` run on the pool too, but a local file read or write is bounded).
+  a timeout. Every other primitive completes in bounded time and may run inline (`fileRead`,
+  `fileWrite` and the `data*` primitives run on the pool too, but a local file read or write is
+  bounded).
 - **The change journal's six** (`fileAppend`, `sourcesSnapshot`, `sourcesCompare`,
   `sourcesWritten`, `journalRecovery`, `journalEntry`; ADR-035 J; slice WS-RJ1) are granted by
   `manytalk mcp --project` and `manytalk serve --project --mcp` alone, and then to every process of
@@ -67,6 +73,21 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   (`RemoteBindingRefused`); no switch allows one. `netConnect` reaches a port only when it is
   granted (the branch's decision T32): one of the image's own open listeners is bound to it, or
   `manytalk run --connect <port>` named it; every other command grants no port.
+- **The data directory** (on the branch TESSERA; ADR-T01 F row H5, slice tessera-hood-data): the
+  seven `data*` primitives reach one directory, the one `manytalk run --data-dir <dir>` grants —
+  made when it is missing, its canonical path fixed when the process starts — or, under `manytalk
+  test`, a scratch directory of the run's own, made in the system's temporary directory (owner-only
+  on Unix) when the run starts and removed with its files when it ends, which the run's tests and
+  seeds share; every other command grants none, and every `data*` primitive then fails. A **data
+  path** is relative to the directory: one to four names joined by `/`, each of 1 to 128 ASCII
+  letters, digits, `.`, `_` and `-`, and neither `.` nor `..` — no absolute path, no way up, no
+  empty name; `''` names the directory itself, which `dataList` alone takes. Anything else fails
+  before any I/O (on Windows also a name whose part before its first `.` is a device name, `CON`,
+  `NUL`, …). During the operation every component that exists is looked at without following it:
+  a symbolic link anywhere on the path — on Windows a junction too — fails the primitive, whether
+  it leads out of the directory or not, as does a file where a directory belongs or a directory
+  where the file does. The grant is the process's, to every process of the image, as `fileWrite`'s
+  is.
 - **Logging**: no primitive prints or logs; error messages carry no addresses, tokens or data.
 
 ## Table
@@ -89,6 +110,13 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | `entropyBytes` | `count` (0–65 536) | Answers a `ByteArray` of `count` operating-system random bytes (§30.4: external entropy, not the process-local generator). | No source on this platform, `count` too large → `Error`. | external effect |
 | `fileRead` | `path` (a `String`) | Answers a `ByteArray` with the whole contents of the file at `path` (at most 16 MiB), as the host resolves it. The host decides which files an image may read: `manytalk serve --assets-dir <dir>` grants the files inside `<dir>` (the path is canonicalised and must stay under it), and since slice WS-E8.4 `--sources-dir <dir>` the existing Tonel files `fileWrite` may write there (an absolute path under that directory, the rules of `fileWrite`); every other command refuses every read. A path the process may not read signals `OwnershipError` first. | Refused path, missing or unreadable file, directory, file too large → `Error`. | external effect |
 | `fileWrite` | `path` (a `String`), `contents` (a `String` or `ByteArray`) | Replaces the whole file at `path` with `contents` (a String as its UTF-8 bytes; at most 16 MiB) and answers the number of bytes written: the bytes go to a temporary file beside the target, which is synced and renamed over it, so a reader sees the old file or the new one, never half of one (slice WS-E8.4; ADR-021 D.6). The host decides which files an image may write: only `manytalk serve --sources-dir <dir>` grants any, and then exactly the Tonel files of a package directory one level under the canonical `<dir>` — `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st`, `<Package>/package.st`, a package name of ASCII letters, digits, `-` and `_`, a class name an ASCII letter then letters, digits and `_` (`mt_net::sources`) —, the path absolute under `<dir>` or relative to it, with no `.` or `..`, no deeper directory and no symbolic link out of `<dir>`; a missing package directory is created, one level deep. Every other command refuses every write. Since slice WS-MV5 (ADR-035 K.7) a write into a sources root whose bases the host keeps is the host's own: the file is compared with its base, the bytes the image last read, wrote or took in there (`sourcesDiverged`), before the write and again right before the rename, the replaced file read once more after it — a file that changed, appeared or went since is refused, never overwritten, one changed in place during the rename put back and the write refused —, and in a process that serves the project read-only every write is refused (K6 (b)); the primitive then fails, as for any refusal (the image asks `sourcesDiverged` why). Arguments the process may not read signal `OwnershipError` first; inside a transaction the effect gate signals `TransactionEffectError` before any effect (§30.1). | Refused path, no grant, a directory or a link at the path, contents too large, a conflict with the file's base, a read-only process, an I/O failure → `Error` (`SystemFile class >> write:contents:`). | external effect |
+| `dataAppend` | `path` (a `String`, a data path), `bytes` (a `ByteArray` or `String`), `sync` (0 or 1) | Appends the bytes to the file at `path`, making the file and its directories when missing, and answers the file's size after it; with `sync` 1 the file is synced to its device (`sync_data`) before the answer, and a file it made has its directory entries synced too (on Unix; Windows' NTFS journals them). On the branch TESSERA (ADR-T01 F row H5; slice tessera-hood-data). Arguments the process may not read signal `OwnershipError` first; inside a transaction the effect gate signals `TransactionEffectError` before any effect. | No data directory granted, a refused path, a link, a directory at the path or a file on its way, an I/O failure → `SystemDataError` (`SystemData class >> append:bytes:sync:`). | external effect |
+| `dataRead` | `path`, `offset` (a `SmallInteger` ≥ 0), `count` (0 to 16 MiB) | Answers a fresh `ByteArray` of at most `count` bytes of the file from `offset` (0-based): shorter at the end of the file, empty from its end on. A larger file is read in parts: the bound is a call's, not the file's. | No grant, a refused path, offset or count, a missing file, a link or a directory at the path → `SystemDataError`. | external effect |
+| `dataSize` | `path` | Answers the file's size, or `nil` when no file is there (nor its directory). | No grant, a refused path, a link or a directory at the path → `SystemDataError`. | external effect |
+| `dataList` | `path` (`''` the data directory itself) | Answers a `ByteArray`, one line per entry of the directory ending in a line feed, a directory's name followed by `/`, sorted bytewise; empty for a missing directory. A name the path rules refuse, a link or another kind of entry is left out. `SystemData class >> list:` reads it as an `Array` of `name -> isDirectory`. | No grant, a refused path, a link or a file on it → `SystemDataError`. | external effect |
+| `dataDelete` | `path` | Removes the file and answers `1`; answers `0` when no file was there, which is no error. Directories are not removed. | No grant, a refused path, a link or a directory at the path → `SystemDataError`. | external effect |
+| `dataReplace` | `path`, `bytes` (a `ByteArray` or `String`) | Replaces the whole file atomically, making its directories when missing: the bytes go to a temporary file beside it, `.<name>.replacing-<pid>-<n>`, created exclusively and synced (`sync_all`), which is renamed over the file, and the directory is synced (on Unix), so that after a crash the file is the old one or the new one, whole; answers the bytes written. A temporary file a crash left is listed under its name, which the rules admit, so that the image can delete it. | No grant, a refused path, a link or a directory at the path, an I/O failure (the temporary removed) → `SystemDataError`. | external effect |
+| `dataTruncate` | `path`, `size` (a `SmallInteger` ≥ 0) | Shortens the file to `size` bytes and syncs it (`sync_data`) — a torn tail found on open (TESSERA §7.3) — and answers `size`; the file's own size changes nothing. | No grant, a refused path, a missing file, a size beyond its end, a link or a directory at the path → `SystemDataError`. | external effect |
 | `stdioReadLine` | — | Answers the next line the host read from `manytalk mcp`'s input as a `ByteArray` — its UTF-8, without its line end —, `nil` when no line waits, a `SmallInteger`, the line's length, for a line longer than 1 MiB, which the host dropped — the input goes on, and the endpoint answers it as a parse error (`-32700`) —, or an empty `ByteArray` once the input has ended: the client closed standard input, `SIGINT` or `SIGTERM` arrived, or the output's reader went away (ADR-035 C.3; slice WS-MC1b). The host's watcher thread reads the lines; blank lines are skipped. Only `manytalk mcp` grants the channel, and to the process that serves its endpoint alone: every other command, and every other process of the image — an evaluation, a browser tab's session, a test —, is refused before anything is read (`Host::admits`, the slice review's m1). | No channel granted, or not to this process → `Error` (`SystemStdio class >> readLine`). | external effect |
 | `stdioWriteLine` | `message` (a `String` or `ByteArray`) | Hands the message — a String as its UTF-8 bytes — to `manytalk mcp`'s output, which writes it with a line feed and flushes, on a writer thread of its own, so that a slow reader never holds up the interpreter; answers `nil`. Standard output carries nothing else (MCP's stdio binding). A message the output's reader can no longer take is dropped, and the input ends. Only `manytalk mcp` grants the channel, to its serving process alone: another process is refused before anything is written, so that none forges a response or a request to the client. Arguments the process may not read signal `OwnershipError` first; inside a transaction the effect gate signals `TransactionEffectError` before any effect (§30.1). | No channel granted, or not to this process, a message holding a line feed or a carriage return, the output closed → `Error` (`SystemStdio class >> writeLine:`). | external effect |
 | `fileAppend` | `path` (a `String`, the journal's), `line` (a `String` or `ByteArray`), `sync` (0 or 1) | Appends `line` — one line of JSON, ending in a line feed and holding no other — to the project's change journal and answers the journal's size after it; with `sync` 1 the file is synced to its device (a unit's close, the stop). Only `manytalk mcp --project` and `manytalk serve --project --mcp` grant it, and then exactly one file, `<project>/build/journal/journal.jsonl`, opened once at the start (a link put on its path later reaches nothing), owner-only, capped at 256 MiB (ADR-035 J.3, J.8; slice WS-RJ1). Arguments the process may not read signal `OwnershipError` first; inside a transaction the effect gate signals `TransactionEffectError` before any effect. | No journal granted, another path, more than one line, the cap passed → `Error` (`SystemJournal class >> append:line:sync:`). | external effect |
@@ -113,10 +141,11 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | `SystemStdio` | `stdioReadLine`, `stdioWriteLine` |
 | `SystemJournal` | `fileAppend`, `sourcesSnapshot`, `sourcesCompare`, `sourcesWritten`, `journalRecovery`, `journalEntry` |
 | `SystemSources` | `sourcesDiverged`, `sourcesRebase` |
+| `SystemData` (on the branch TESSERA) | `dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`, `dataReplace`, `dataTruncate` |
 
 Nothing else in `Web-Server`, `Web-Assets`, `Web-Tools` or `Mcp-Server` touches a primitive (their
 tests compile one at run time to change code unannounced, the notifier's backstop's case);
-everything above the eight wrapper classes is ordinary Smalltalk (`Sha1`, `Base64`, `Json`, HTTP
+everything above the nine wrapper classes is ordinary Smalltalk (`Sha1`, `Base64`, `Json`, HTTP
 and WebSocket framing, the MCP endpoint), tested with RFC vectors against `MemorySocket` so that
 the suite runs without a network.
 
