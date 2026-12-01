@@ -1473,3 +1473,28 @@ binds the port again with a new page token in `--token-file`, as WS-RJ1's rewind
 amendment above); the MCP session over stdio has no token. Unchanged: the loopback binding of every
 listener, the tokens' making and checking, `Host` and `Origin`, the bound of a body. The process
 model, the watchdog and the tests are ADR-035's implementation notes of slice WS-RJ2.
+
+## Amendment (ADR-T01 F row H4; slice tessera-hood-connect, branch TESSERA, 2026-12-01): outgoing connections, loopback only
+
+The image makes **outgoing** TCP connections too, under the rule that binds its listeners: to
+`127.0.0.1` only. `netConnect` (`NetSocket class >> connectToPort:timeoutMillis:`) takes a port, 1
+to 65535, and nothing else, so the image has no way to name another host; `mt-net`'s connect
+operation refuses every address other than loopback with `RemoteBindingRefused`, as its listen
+does, and no command, option or primitive allows one. It exists for TESSERA's replicas, which run
+as processes on one machine and talk over loopback (ADR-T01, milestone TM3).
+
+- **The connection** is the one an accepted connection is: the same handle table, the same reads,
+  writes, shutdown, close and hand-over, held by the process that connected (slice WS-MV3b's
+  holders), so that no other process of the image can use it.
+- **A refusal is an answer.** A port nothing listens on, or an attempt the listener resets, answers
+  `nil`, and so does an attempt not made within the caller's time limit or, without one, the
+  operating system's own; any other failure signals `NetError`. The messages name no address, as
+  every `mt-net` message.
+- **What it adds to the threat model** (SECURITY.md): code that runs in the image — an evaluation
+  is remote code execution by design — can now reach any service that listens on the machine's
+  loopback, as a local process can, and is still refused every other host. The grant-free
+  primitive is a loopback client, not a way out of the machine; a service on loopback that trusts
+  every local connection trusts the image's too.
+
+Unchanged: the loopback binding of every listener, the tokens, `Host` and `Origin`, the bounds of a
+request. The rest is ADR-T01's implementation notes of slice tessera-hood-connect.

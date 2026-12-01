@@ -15,11 +15,22 @@
 //! announces it until the completion of the `Close` operation on it; the table refuses every
 //! other use with [`NetErrorKind::InvalidHandle`].
 //!
-//! Every wait inside a worker is bounded by [`WAIT_SLICE`] (reads, writes, sleeps) or
-//! [`ACCEPT_POLL`] (accepts, because `std` offers no accept with timeout), after which the
-//! worker re-checks the deadline, the handle's closed flag and the pool's stop flag. This is
-//! what makes [`ServicePool::shutdown`] terminate; replacing the polling with `poll(2)`/kqueue
-//! would need a dependency and an ADR-007 amendment.
+//! Every wait inside a worker is bounded by [`WAIT_SLICE`] (reads, writes, sleeps, the attempts of
+//! a connect with a timeout) or [`ACCEPT_POLL`] (accepts, because `std` offers no accept with
+//! timeout), after which the worker re-checks the deadline, the handle's closed flag and the
+//! pool's stop flag. This is what makes [`ServicePool::shutdown`] terminate; replacing the polling
+//! with `poll(2)`/kqueue would need a dependency and an ADR-007 amendment. A connect without a
+//! timeout ([`Operation::Connect`]) is one blocking attempt under the operating system's own limit
+//! (on macOS `net.inet.tcp.keepinit`, 75 s by default), which on loopback answers at once —
+//! connected, or refused — unless the attempt is dropped unanswered; `shutdown` may wait for that
+//! limit then.
+//!
+//! Connections (ADR-T01 F row H4): [`Operation::Connect`] (`netConnect`) connects to a loopback
+//! address — any other is refused, as a listen is (ADR-008) — and enters the connection in the
+//! handle table as an accepted one is, so that every operation on a connection serves it alike.
+//! A refusal — nothing listens on the port, or the attempt is reset, as macOS resets some attempts
+//! on a listener whose backlog is full — and an attempt not made in time are outcomes, not errors:
+//! a peer that is down is normal, and the caller tries again.
 //!
 //! On Windows (ADR-024 B.12) a socket's read and write timeouts are not used as on Unix: Windows
 //! documents that a blocking receive or send that times out leaves the connection "in an
@@ -126,6 +137,18 @@ pub enum Operation {
         /// How long to wait before answering [`Outcome::AcceptTimedOut`].
         timeout: Option<Duration>,
     },
+    /// `netConnect` — connect to a loopback address (ADR-T01 F row H4). Only a loopback address
+    /// is connected to; any other is refused with [`NetErrorKind::RemoteBindingRefused`], as a
+    /// listen is, and no switch allows one (ADR-008, SECURITY.md). The connection is held in the
+    /// handle table as an accepted one is.
+    Connect {
+        /// The address, a loopback address with a port from 1 to 65535.
+        addr: SocketAddr,
+        /// How long to try before answering [`Outcome::ConnectTimedOut`]: attempts of at most
+        /// [`WAIT_SLICE`] each, the first made even for a timeout of zero; `None` makes one
+        /// blocking attempt under the operating system's own limit.
+        timeout: Option<Duration>,
+    },
     /// `netRead` — read up to `max` bytes; `None` waits indefinitely.
     Read {
         /// The connection.
@@ -194,6 +217,7 @@ impl Operation {
             Self::Listen { .. } => "netListen",
             Self::LocalPort { .. } => "netLocalPort",
             Self::Accept { .. } => "netAccept",
+            Self::Connect { .. } => "netConnect",
             Self::Read { .. } => "netRead",
             Self::Write { .. } => "netWrite",
             Self::Shutdown { .. } => "netShutdown",
@@ -239,6 +263,17 @@ pub enum Outcome {
     },
     /// No connection arrived before the deadline.
     AcceptTimedOut,
+    /// A connection was made (`netConnect`).
+    Connected {
+        /// Its handle, which every operation on a connection takes as an accepted one's.
+        connection: Handle,
+    },
+    /// The connection was refused: nothing listens on the port, or the attempt was reset (macOS
+    /// resets some attempts on a listener whose backlog is full).
+    ConnectRefused,
+    /// The connection was not made before the deadline (or, without one, within the operating
+    /// system's own limit).
+    ConnectTimedOut,
     /// Bytes were read; an empty vector is end of file.
     Data(Vec<u8>),
     /// No byte arrived before the deadline.
@@ -939,6 +974,17 @@ fn is_retry(error: &io::Error) -> bool {
     )
 }
 
+/// Whether a connect's error is the listener's refusal, which `netConnect` answers as `nil`
+/// ([`Outcome::ConnectRefused`]): nothing listens on the port, or a reset — macOS's answer to some
+/// attempts on a listener whose backlog is full (slice tessera-hood-connect's probe: the 134th
+/// attempt on a backlog of 128 was reset at once, and a later one was taken).
+fn is_refusal(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset
+    )
+}
+
 impl Shared {
     fn execute(&self, operation: Operation) -> Result<Outcome, NetError> {
         match operation {
@@ -948,6 +994,7 @@ impl Shared {
                 Ok(Outcome::LocalPort(listener.local_addr()?.port()))
             }
             Operation::Accept { listener, timeout } => self.accept(listener, timeout),
+            Operation::Connect { addr, timeout } => self.connect(addr, timeout),
             Operation::Read {
                 connection,
                 max,
@@ -1083,6 +1130,67 @@ impl Shared {
         }
     }
 
+    /// `netConnect` (ADR-T01 F row H4): a connection to the loopback address `addr`, entered in
+    /// the handle table as an accepted connection is. An address other than loopback is refused
+    /// before any attempt, as a listen is (ADR-008), and so is port `0`. With a timeout each
+    /// attempt takes at most a slice ([`WAIT_SLICE`]) and one that ends unanswered is made again,
+    /// so that the deadline and the pool's stop are looked at as every other wait looks at them;
+    /// a timeout of zero makes one attempt of a millisecond. Without one, the one attempt is the
+    /// operating system's blocking connect under its own limit (the module's note). A refusal
+    /// and an attempt not made in time are outcomes; any other failure — no descriptor left, no
+    /// ephemeral port — is the error.
+    fn connect(&self, addr: SocketAddr, timeout: Option<Duration>) -> Result<Outcome, NetError> {
+        if !addr.ip().is_loopback() {
+            return Err(NetError::new(
+                NetErrorKind::RemoteBindingRefused,
+                "connecting to an address other than loopback is refused (ADR-008)",
+            ));
+        }
+        if addr.port() == 0 {
+            return Err(NetError::new(
+                NetErrorKind::InvalidArgument,
+                "a connection needs a port from 1 to 65535",
+            ));
+        }
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(pool_shut_down());
+        }
+        let stream = match timeout {
+            None => match TcpStream::connect(addr) {
+                Ok(stream) => stream,
+                Err(error) if is_refusal(&error) => return Ok(Outcome::ConnectRefused),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    return Ok(Outcome::ConnectTimedOut);
+                }
+                Err(error) => return Err(error.into()),
+            },
+            Some(timeout) => {
+                let deadline = Instant::now() + timeout;
+                loop {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    match TcpStream::connect_timeout(&addr, slice(Some(left), WAIT_SLICE)) {
+                        Ok(stream) => break stream,
+                        Err(error) if is_refusal(&error) => return Ok(Outcome::ConnectRefused),
+                        Err(error) if is_retry(&error) => {
+                            if Instant::now() >= deadline {
+                                return Ok(Outcome::ConnectTimedOut);
+                            }
+                            if self.stopping.load(Ordering::Acquire) {
+                                return Err(pool_shut_down());
+                            }
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+            }
+        };
+        // `connect_timeout` leaves the stream in blocking mode, which reads and writes rely on,
+        // as `connect` does; small writes go out at once, as an accepted connection's do.
+        let _ = stream.set_nodelay(true);
+        let connection = lock(&self.handles).insert_connection(stream, Vec::new());
+        Ok(Outcome::Connected { connection })
+    }
+
     fn read(
         &self,
         handle: Handle,
@@ -1126,7 +1234,16 @@ impl Shared {
                 }
             }
             #[cfg(not(windows))]
-            stream.set_read_timeout(Some(slice(left, WAIT_SLICE)))?;
+            if let Err(error) = stream.set_read_timeout(Some(slice(left, WAIT_SLICE))) {
+                // macOS refuses the option (EINVAL) once both directions are shut — the peer's
+                // end of file has arrived and this side shut its sending direction, as a client
+                // that sent its request whole does (slice tessera-hood-connect) —; a read then
+                // never blocks: it answers the bytes still buffered, then end of file. Elsewhere,
+                // and for any other error, the read fails as before.
+                if !(cfg!(target_os = "macos") && error.kind() == io::ErrorKind::InvalidInput) {
+                    return Err(error.into());
+                }
+            }
             match (&*stream).read(&mut buffer) {
                 Ok(count) => {
                     buffer.truncate(count);
@@ -1258,6 +1375,10 @@ mod tests {
                 listener: Handle(1),
                 timeout: None,
             },
+            Operation::Connect {
+                addr: "127.0.0.1:1".parse().unwrap(),
+                timeout: None,
+            },
             Operation::Read {
                 connection: Handle(2),
                 max: 1,
@@ -1298,6 +1419,7 @@ mod tests {
                 matches!(
                     operation,
                     Operation::Accept { .. }
+                        | Operation::Connect { .. }
                         | Operation::Read { .. }
                         | Operation::Write { .. }
                         | Operation::Sleep { .. }

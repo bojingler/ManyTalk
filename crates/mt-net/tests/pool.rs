@@ -624,3 +624,80 @@ fn an_admitted_listener_answers_only_connections_that_sent_a_request() {
     let _quiet = TcpStream::connect((Ipv4Addr::LOCALHOST, plain_port)).unwrap();
     let _connection = accept(&pool, plain);
 }
+
+/// ADR-T01 F row H4: a connect with a time limit waits in attempts of a slice each, so the pool's
+/// stop ends it as it ends a blocked accept — here an attempt macOS never answers (127.0.0.2 is
+/// loopback to the rule but configured on no interface; Linux refuses it at once, so the test is
+/// macOS's).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_timed_connect_ends_at_the_pools_stop() {
+    let pool = ServicePool::new(1);
+    let connecting = pool
+        .submit(Operation::Connect {
+            addr: "127.0.0.2:9".parse().unwrap(),
+            timeout: Some(Duration::from_secs(30)),
+        })
+        .unwrap();
+    until_in_flight(&pool);
+    let started = Instant::now();
+    pool.shutdown();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(
+        pool.completions()
+            .take(connecting)
+            .unwrap()
+            .result
+            .unwrap_err()
+            .kind,
+        NetErrorKind::PoolShutDown
+    );
+}
+
+#[test]
+fn a_submitted_connect_completes_with_a_connection_the_table_holds() {
+    // ADR-T01 F row H4: the operation a parked process submits, as `netAccept`'s is; its
+    // connection serves a read and a close as an accepted one does.
+    let pool = ServicePool::new(2);
+    let (listener, port) = listen(&pool);
+    let id = pool
+        .submit(Operation::Connect {
+            addr: (Ipv4Addr::LOCALHOST, port).into(),
+            timeout: PATIENT,
+        })
+        .unwrap();
+    let Ok(Outcome::Connected { connection }) = wait(&pool, id) else {
+        panic!("no connection");
+    };
+    let accepted = accept(&pool, listener);
+    let closing = pool.submit(Operation::Close { handle: accepted }).unwrap();
+    assert_eq!(wait(&pool, closing), Ok(Outcome::Closed));
+    let reading = pool
+        .submit(Operation::Read {
+            connection,
+            max: 16,
+            timeout: PATIENT,
+        })
+        .unwrap();
+    // The peer closed: end of file, or the reset its close may send.
+    let result = wait(&pool, reading);
+    assert!(
+        matches!(&result, Ok(Outcome::Data(data)) if data.is_empty())
+            || matches!(&result, Err(error) if error.kind == NetErrorKind::ConnectionClosed),
+        "unexpected {result:?}"
+    );
+    let closing = pool
+        .submit(Operation::Close { handle: connection })
+        .unwrap();
+    assert_eq!(wait(&pool, closing), Ok(Outcome::Closed));
+    // The port of the listener, once closed: refused at once, an outcome and no error.
+    let closed = pool.submit(Operation::Close { handle: listener }).unwrap();
+    assert_eq!(wait(&pool, closed), Ok(Outcome::Closed));
+    let refused = pool
+        .submit(Operation::Connect {
+            addr: (Ipv4Addr::LOCALHOST, port).into(),
+            timeout: PATIENT,
+        })
+        .unwrap();
+    assert_eq!(wait(&pool, refused), Ok(Outcome::ConnectRefused));
+}

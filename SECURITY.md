@@ -12,7 +12,11 @@ The baseline protections, as implemented in milestones M1 to M9:
 
 - **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
   `netListen` primitive binds loopback and nothing else, and `mt-net` refuses every other
-  address: there is no switch, flag or parameter that allows one (ADR-008).
+  address: there is no switch, flag or parameter that allows one (ADR-008). On the branch TESSERA
+  the image also connects out (`netConnect`, ADR-T01 F row H4), under the same rule: to
+  `127.0.0.1` only, the port being the only address it names, every other address refused. So code
+  running in the image reaches the services that listen on the machine's loopback, as a local
+  process does, and no other host (ADR-008's amendment of slice tessera-hood-connect).
 - **A per-launch session token.** 128 bits of operating-system entropy, 32 hex digits, made at
   start (since slice WS-MC3 by `manytalk serve` itself, apart from the image's body, and handed
   to the image). The tool page (`GET /`) is served only with `?token=…`, and the
@@ -298,9 +302,10 @@ The baseline protections, as implemented in milestones M1 to M9:
   guarantee against an evaluation that sets out to subvert the image (D143): such code can run
   where the answer is taken. An evaluation's own process reaches neither the endpoint's record nor
   a tab's session id (§28.2), and since the slice's review none of the web server's sockets: the
-  host binds every socket handle to the process that opened or accepted it — an actor's turns as
-  the actor — and passes it on only by a key its holder hands out (`netHandOver`, `netClaim`), so
-  that an evaluation can neither take a page request from the listener nor write into a tab. The
+  host binds every socket handle to the process that opened, accepted or connected it — an
+  actor's turns as the actor — and passes it on only by a key its holder hands out
+  (`netHandOver`, `netClaim`), so that an evaluation can neither take a page request from the
+  listener nor write into a tab. The
   page needs its token, and **keeping it from the model is the user's settings' part**: a plugin
   has no permissions of its own, `manytalk mcp --web-port` always writes the page's URL with its
   token to its `--token-file`, and `serve` prints it. Start the server outside Claude's shell and
