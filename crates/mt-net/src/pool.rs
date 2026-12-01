@@ -59,6 +59,12 @@
 //! which paths an image may read or write belongs to the host that forwards the primitive (the CLI
 //! limits reads to the assets directory and to the Tonel files of the sources directory, writes to
 //! those files: [`crate::sources`]).
+//!
+//! The data directory (ADR-T01 F row H5; slice tessera-hood-data, on the branch TESSERA):
+//! [`Operation::Data`] appends to, reads a range of, sizes, lists, deletes, atomically replaces or
+//! truncates a file or a directory inside the one directory the host granted, under the rules of
+//! [`crate::data`] — the path checked before submission, each component looked at without
+//! following it during the operation. TESSERA's file store keeps its log and checkpoints there.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -74,6 +80,7 @@ use std::time::{Duration, Instant};
 use crate::admission::{
     Admission, AdmissionRule, Admitted, descriptor_free, descriptors_exhausted,
 };
+use crate::data::DataOperation;
 use crate::effect::{PrimitiveEffect, primitive_effect, primitive_may_suspend};
 use crate::error::{NetError, NetErrorKind};
 use crate::handshake::Handshake;
@@ -211,6 +218,12 @@ pub enum Operation {
         /// The new contents.
         bytes: Vec<u8>,
     },
+    /// `dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`, `dataReplace` and
+    /// `dataTruncate` — a file or a directory of the data directory the host granted (an external
+    /// effect, §30.1; ADR-T01 F row H5, slice tessera-hood-data, on the branch TESSERA), under the
+    /// rules of [`crate::data`]: a path relative to the canonical directory, no symbolic link
+    /// followed.
+    Data(DataOperation),
 }
 
 impl Operation {
@@ -231,6 +244,7 @@ impl Operation {
             Self::Entropy { .. } => "entropyBytes",
             Self::ReadFile { .. } => "fileRead",
             Self::WriteFile { .. } => "fileWrite",
+            Self::Data(operation) => operation.primitive_name(),
         }
     }
 
@@ -299,6 +313,15 @@ pub enum Outcome {
     FileContents(Vec<u8>),
     /// The file was replaced by this many bytes.
     FileWritten(usize),
+    /// A data file's size after an append, a replace or a truncate (ADR-T01 F row H5).
+    DataWritten(u64),
+    /// A data file's size, `None` when it does not exist (`dataSize`).
+    DataSize(Option<u64>),
+    /// A data directory's entries, each name with whether it is a directory, sorted bytewise
+    /// (`dataList`).
+    DataEntries(Vec<(String, bool)>),
+    /// Whether a data file was there to delete (`dataDelete`).
+    DataDeleted(bool),
 }
 
 /// A finished operation.
@@ -953,7 +976,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<Outcome, NetError> {
 
 /// Renames the written temporary file over the target.
 #[cfg(not(windows))]
-fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
@@ -963,7 +986,7 @@ fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
 /// (`ERROR_SHARING_VIOLATION`, which it leaves unmapped): a scanner or a sync client holds a
 /// freshly written file for a moment (ADR-024 B.5).
 #[cfg(windows)]
-fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
     const TRIES: u32 = 10;
     let mut tries = 1;
     loop {
@@ -1048,6 +1071,7 @@ impl Shared {
             Operation::Entropy { count } => entropy::bytes(count).map(Outcome::Entropy),
             Operation::ReadFile { path } => read_file(&path),
             Operation::WriteFile { path, bytes } => write_file(&path, &bytes),
+            Operation::Data(operation) => crate::data::execute(&operation),
         }
     }
 
@@ -1435,6 +1459,34 @@ mod tests {
                 bytes: b"x".to_vec(),
             },
         ];
+        // ADR-T01 F row H5: the data directory's seven, one operation each.
+        let data = |kind| {
+            let path = crate::data::DataPath::parse(if kind == crate::data::DataKind::List {
+                ""
+            } else {
+                "log/1"
+            })
+            .unwrap();
+            Operation::Data(DataOperation::new(PathBuf::from("data"), path, kind).unwrap())
+        };
+        let operations: Vec<Operation> = operations
+            .into_iter()
+            .chain([
+                data(crate::data::DataKind::Append {
+                    bytes: vec![1],
+                    sync: true,
+                }),
+                data(crate::data::DataKind::Read {
+                    offset: 0,
+                    count: 1,
+                }),
+                data(crate::data::DataKind::Size),
+                data(crate::data::DataKind::List),
+                data(crate::data::DataKind::Delete),
+                data(crate::data::DataKind::Replace { bytes: vec![2] }),
+                data(crate::data::DataKind::Truncate { size: 0 }),
+            ])
+            .collect();
         assert_eq!(operations.len(), crate::PRIMITIVES.len());
         for operation in &operations {
             assert!(

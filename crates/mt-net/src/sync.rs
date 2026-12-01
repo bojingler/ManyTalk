@@ -11,6 +11,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::data::DataOperation;
 use crate::entropy;
 use crate::error::{NetError, NetErrorKind};
 use crate::pool::{Handle, Operation, Outcome, ServicePool};
@@ -249,6 +250,12 @@ impl SyncNet {
             Outcome::FileContents(bytes) => Ok(bytes),
             other => Err(unexpected(&other)),
         }
+    }
+
+    /// Executes a data-directory operation (ADR-T01 F row H5; [`crate::data`]) and answers its
+    /// outcome: a host's synchronous path for a process outside the scheduler.
+    pub fn data(&self, operation: DataOperation) -> Result<Outcome, NetError> {
+        self.run(Operation::Data(operation))
     }
 
     /// Replaces the file at `path` with `bytes` (at most [`MAX_FILE_BYTES`](crate::MAX_FILE_BYTES);

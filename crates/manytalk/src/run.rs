@@ -47,6 +47,14 @@
 //! before any attempt. No other command takes the option, so their images reach their own
 //! listeners alone.
 //!
+//! **A data directory** (ADR-T01 F row H5; slice tessera-hood-data). **`--data-dir <dir>`**, at
+//! most once, grants the image one directory to read and write files in through `SystemData`
+//! (the `data*` primitives): the directory is made when it is missing, its canonical path fixed
+//! before anything runs ([`crate::host::data_directory`], [`crate::host::HostSettings::data_root`]),
+//! and every path the image names stays inside it — relative, at most four plain names, no
+//! symbolic link followed. Without the option the image has no data directory, and every `data*`
+//! primitive fails. A node keeps its log, its term-and-vote record and its checkpoints there.
+//!
 //! **Stopping.** `run` installs no signal handler and reads no standard input: `SIGINT` and
 //! `SIGTERM` (and `SIGKILL`) end the process with the signal's default action, which is its
 //! stop — a shell reports 130 and 143 —, and the end of standard input changes nothing. Nothing
@@ -87,10 +95,23 @@ pub struct RunArgs {
     /// may reach besides those of the image's own listeners
     /// ([`crate::host::HostSettings::connect_ports`]), in the order given.
     pub connect: Vec<u16>,
+    /// `--data-dir <dir>`, at most once (ADR-T01 F row H5): the directory the image may read and
+    /// write files in ([`crate::host::HostSettings::data_root`]), made when it is missing.
+    pub data_dir: Option<PathBuf>,
 }
 
 /// Runs the command.
 pub fn run(args: &RunArgs) -> ExitCode {
+    // ADR-T01 F row H5: the data directory made and fixed first, so that a path that cannot be
+    // one fails before the image is built or loaded.
+    let data_root = match args.data_dir.as_deref().map(crate::host::data_directory) {
+        None => None,
+        Some(Ok(root)) => Some(root),
+        Some(Err(message)) => {
+            errln!("manytalk run: {message}");
+            return ExitCode::from(1);
+        }
+    };
     let image = match crate::project::resolve(&args.project).and_then(|project| match project {
         Some(project) => match &args.build_dir {
             Some(dir) => crate::project::build_for_at(&project, "run", &project.image_in(dir)),
@@ -128,6 +149,8 @@ pub fn run(args: &RunArgs) -> ExitCode {
         .connect_ports
         .borrow_mut()
         .extend(args.connect.iter().copied());
+    // H5: the data directory, canonical, before anything runs.
+    *session.settings.data_root.borrow_mut() = data_root;
     let nil = session.interp.nil();
     if let Some(source) = &args.eval {
         for warning in session.doit_warnings(source) {

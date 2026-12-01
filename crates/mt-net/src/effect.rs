@@ -87,6 +87,16 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     // ADR-021 D.6 (slice WS-E8.4): the whole-file write `manytalk serve --sources-dir` grants —
     // an external effect, refused inside a transaction before effect like every one (§30, §16.6).
     ("fileWrite", PrimitiveEffect::ExternalEffect),
+    // ADR-T01 F row H5 (slice tessera-hood-data, branch TESSERA): the data directory `manytalk run
+    // --data-dir` grants, and `manytalk test` with a scratch directory of the run's own — external
+    // effects, refused inside a transaction before effect as `fileWrite` is (§30, §16.6).
+    ("dataAppend", PrimitiveEffect::ExternalEffect),
+    ("dataRead", PrimitiveEffect::ExternalEffect),
+    ("dataSize", PrimitiveEffect::ExternalEffect),
+    ("dataList", PrimitiveEffect::ExternalEffect),
+    ("dataDelete", PrimitiveEffect::ExternalEffect),
+    ("dataReplace", PrimitiveEffect::ExternalEffect),
+    ("dataTruncate", PrimitiveEffect::ExternalEffect),
 ];
 
 /// The primitives whose completion is asynchronous: the logical process that invoked them is
@@ -158,6 +168,24 @@ mod tests {
             Some(PrimitiveEffect::ExternalEffect)
         );
         assert!(primitive_may_suspend("netConnect"));
+        // ADR-T01 F row H5: the data directory's seven, external effects run on the pool that
+        // never park the process for an unbounded time, as `fileRead` and `fileWrite`.
+        for name in [
+            "dataAppend",
+            "dataRead",
+            "dataSize",
+            "dataList",
+            "dataDelete",
+            "dataReplace",
+            "dataTruncate",
+        ] {
+            assert_eq!(
+                primitive_effect(name),
+                Some(PrimitiveEffect::ExternalEffect),
+                "{name}"
+            );
+            assert!(!primitive_may_suspend(name), "{name}");
+        }
         assert!(!primitive_may_suspend("netListen"));
         assert!(PrimitiveEffect::ExternalEffect.is_irrevocable());
         assert!(!PrimitiveEffect::Suspension.is_irrevocable());

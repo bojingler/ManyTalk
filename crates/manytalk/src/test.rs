@@ -50,6 +50,12 @@
 //! spawned (`Ledger::close_idle_actors_since`, ADR-017's amendment "M4 slice 0", kept by D18),
 //! reachable ones included, a clean-up that stood in for the weak references it now relies on.
 //!
+//! Every run has a scratch data directory of its own (ADR-T01 F row H5; slice tessera-hood-data,
+//! on the branch TESSERA): made fresh in the system's temporary directory before the session opens
+//! ([`crate::host::ScratchData`]), granted to the image as `run --data-dir` grants one, and removed
+//! with its files when the run ends. The run's tests and seeds share it, as they share the session
+//! and the image's other state: a test names its own files and removes them.
+//!
 //! Under either form of the Level 0 flag the runner starts the predictor afresh before each
 //! test's seed (ADR-028 J.4 item 3, R.1; slice WS-L2.3): its lessons last until their method
 //! changes, so without the reset a test or seed would inherit an earlier one's — a method
@@ -947,6 +953,15 @@ pub fn run(args: &TestArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // ADR-T01 F row H5: the run's scratch data directory, made before the session so that it is
+    // removed after it, once no process of the run can reach it any more.
+    let scratch = match crate::host::ScratchData::create() {
+        Ok(scratch) => scratch,
+        Err(message) => {
+            errln!("manytalk test: {message}");
+            return ExitCode::from(1);
+        }
+    };
     let mut session = match Session::open_with(&image, false, &args.runtime) {
         Ok(session) => session,
         Err(error) => {
@@ -954,6 +969,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
             return error.exit_code();
         }
     };
+    *session.settings.data_root.borrow_mut() = Some(scratch.path().to_path_buf());
     session.warn_if_pre_boot("test");
     let started_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)

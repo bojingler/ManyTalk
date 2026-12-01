@@ -298,7 +298,7 @@ pub const RUN_USAGE: &str = "\
 Usage: manytalk run --eval <expression> [--image <image>] [runtime options]
        manytalk run [--image <image>] [<image>]
        manytalk run --project <dir> [--kernel <dir>] [--build-dir <dir>] [--eval <expression>]
-       manytalk run ... --no-step-limit [--connect <port>]...
+       manytalk run ... --no-step-limit [--connect <port>]... [--data-dir <dir>]
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -327,6 +327,9 @@ Options:
                              node's peers, a caller's server. Without it the image connects only
                              to the ports its own open listeners are bound to; every other port
                              signals NetError (ADR-T01, T32)
+  --data-dir <dir>           grant the image the directory <dir> to read and write files in
+                             (SystemData; made when missing; at most once): paths relative to
+                             it, at most four plain names, no symbolic link followed (ADR-T01 H5)
   --seed <n>                 the seed of every scheduling decision (default 1)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
@@ -361,7 +364,9 @@ message`; in a soak it ends with the seeds run and the test's wall time, `[1000 
 12.345 s]`) and a summary, then the actor turns that outlived the seed of their test, if any
 — a report, never a failure (ADR-022 J row 8); exit status 1 when any test failed or errored.
 A deadlock is an error with the `deadlock: parked at #x waiting for #y` report; every failure
-message names its seed.
+message names its seed. Every run grants the image a scratch data directory of its own
+(SystemData; ADR-T01 H5), made in the system's temporary directory when the run starts and
+removed with its files when it ends, shared by the run's tests and seeds.
 
 Options:
   --image <image>            the image to load
@@ -1296,6 +1301,17 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
             "--connect" => {
                 let text = value(args, &mut i, "--connect")?;
                 run.connect.push(connect_port(&text)?);
+            }
+            // ADR-T01 F row H5: the data directory, at most once.
+            "--data-dir" => {
+                let dir = value(args, &mut i, "--data-dir")?;
+                if run.data_dir.is_some() {
+                    return Err("--data-dir is given twice".to_string());
+                }
+                if dir.is_empty() {
+                    return Err("--data-dir needs a directory".to_string());
+                }
+                run.data_dir = Some(PathBuf::from(dir));
             }
             flag if is_help(flag) => return Ok(Command::Help(Some("run".into()))),
             flag if flag.starts_with('-') => {

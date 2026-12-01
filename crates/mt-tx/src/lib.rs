@@ -307,12 +307,14 @@ mod tests {
         // F row H11): `byteBufferReplaceFrom`, a managed write with its attempt's function, and
         // `byteArrayCopyFrom`, pure — both transactional, both in the third column; slice
         // tessera-hood-connect (ADR-T01 F row H4): `netConnect`, an outgoing connection to a
-        // loopback port, an external effect (forbidden).
+        // loopback port, an external effect (forbidden); slice tessera-hood-data (ADR-T01 F row
+        // H5): the data directory's seven, `dataAppend`, `dataRead`, `dataSize`, `dataList`,
+        // `dataDelete`, `dataReplace` and `dataTruncate`, external effects (forbidden).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 301);
+        assert_eq!(entries.len(), 308);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -321,7 +323,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 42),
-                ("forbidden", 89),
+                ("forbidden", 96),
                 ("transactional", 170),
             ])
         );

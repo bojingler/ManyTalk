@@ -1178,6 +1178,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("clockMonotonicMillis", E::External, system::host_operation),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep),
     entry("clockWallMillis", E::External, system::host_operation),
+    // ADR-T01 F row H5 (slice tessera-hood-data, branch TESSERA): the data directory `manytalk run
+    // --data-dir` grants (a scratch one under `manytalk test`), each submitted to the blocking pool
+    // as `fileRead` is; external effects, forbidden in a transaction.
+    entry("dataAppend", E::External, system::host_service),
+    entry("dataDelete", E::External, system::host_service),
+    entry("dataList", E::External, system::host_service),
+    entry("dataRead", E::External, system::host_service),
+    entry("dataReplace", E::External, system::host_service),
+    entry("dataSize", E::External, system::host_service),
+    entry("dataTruncate", E::External, system::host_service),
     entry("entropyBytes", E::External, system::host_operation),
     entry("fileRead", E::External, system::host_service),
     // ADR-021 D.6 (slice WS-E8.4): the whole-file write of `manytalk serve --sources-dir`; an
@@ -1851,7 +1861,9 @@ mod tests {
         // row H6), `sha384Digest`; slice tessera-hood-bytes' two of the bulk byte copies (ADR-T01
         // F row H11), `byteBufferReplaceFrom` and `byteArrayCopyFrom`; slice tessera-hood-connect's
         // one of an outgoing connection (ADR-T01 F row H4), `netConnect`, among the `Web-*` host
-        // primitives.
+        // primitives; slice tessera-hood-data's seven of the data directory (ADR-T01 F row H5),
+        // `dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`, `dataReplace` and
+        // `dataTruncate`, among them too.
         const MAIN_ROWS: usize =
             137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2;
         const FLOAT_BYTES_ROWS: usize = 2;
@@ -1860,6 +1872,7 @@ mod tests {
         const SHA384_ROWS: usize = 1;
         const BYTES_ROWS: usize = 2;
         const CONNECT_ROWS: usize = 1;
+        const DATA_ROWS: usize = 7;
         assert_eq!(
             PRIMITIVES.len(),
             MAIN_ROWS
@@ -1869,6 +1882,7 @@ mod tests {
                 + SHA384_ROWS
                 + BYTES_ROWS
                 + CONNECT_ROWS
+                + DATA_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

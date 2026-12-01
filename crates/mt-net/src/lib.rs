@@ -49,9 +49,18 @@
 //!   Tonel files, under the rules of [`sources`] (canonical paths, exactly
 //!   `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and `<Package>/package.st`
 //!   inside the granted directory).
+//! - The data directory (ADR-T01 F row H5; slice tessera-hood-data, on the branch TESSERA):
+//!   [`Operation::Data`] (`dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`,
+//!   `dataReplace`, `dataTruncate`) appends with or without a sync, reads a range of at most
+//!   [`data::MAX_READ_BYTES`], sizes, lists, deletes, atomically replaces or truncates a file
+//!   inside the one directory the host grants — `manytalk run --data-dir`, a scratch directory
+//!   under `manytalk test` —, under the rules of [`data`]: a relative path of plain names, at
+//!   most four, no symbolic link followed. The policy of whether a process has a data directory
+//!   is the host's, as every other.
 
 pub mod admission;
 pub mod clock;
+pub mod data;
 pub mod effect;
 pub mod entropy;
 pub mod error;
@@ -64,6 +73,7 @@ pub use admission::{
     Admission, AdmissionRule, Admitted, FIRST_REQUEST, MAX_HEAD, PENDING_MAX, PENDING_MIN,
     RESERVED_DESCRIPTORS, descriptor_free, descriptors_exhausted, pending_for,
 };
+pub use data::{DataKind, DataOperation, DataPath};
 pub use effect::{
     PRIMITIVES, PrimitiveEffect, SUSPENDING, primitive_effect, primitive_may_suspend,
 };
