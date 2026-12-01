@@ -89,8 +89,10 @@ for the reader; the checker must not need it.
 
 **`fault`**: a fault the harness injected, for the reader.
 `{"seq", "kind": "fault", "what": "crash" | "restart" | "partition" | "heal" | "crashPoint" |
-"corrupt" | "rebuild", "node": 1, "detail": "..."}`: `corrupt` is storage handing back other bytes
-for an acknowledged entry (§2.1), `rebuild` a stopped voter rebuilt from its peers. A checker must
+"corrupt" | "rebuild" | "diverge", "node": 1, "detail": "..."}`: `corrupt` is storage handing back
+other bytes for an acknowledged entry (§2.1), `rebuild` a stopped voter rebuilt from its peers,
+`diverge` a replica's applied version of an object made to differ, which the next transition that
+changes it finds (§2.1). A checker must
 not rely on these either.
 
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be

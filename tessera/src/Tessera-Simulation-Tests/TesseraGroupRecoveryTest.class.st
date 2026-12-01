@@ -1,4 +1,4 @@
-"TESSERA §7.3's application and recovery cases for one home on a simulated group of three (TesseraGroupCase, §1.2's stock): a crash at each point of an entry's life on its leader — after the versions are installed and before the completion and the outbox (§2.2's case), between the commit and the apply, between the apply and the reply — leaves the whole committed sale or nothing, the retry finds it, and the crashed replica recovers by replay to the others' state; a voter whose acknowledged entry fails its checksum stops (§2.1), the group goes on with its majority, and the voter rebuilt from its peers catches up to the same state, no result changed."
+"TESSERA §7.3's application and recovery cases for one home on a simulated group of three (TesseraGroupCase, §1.2's stock): a crash at each point of an entry's life on its leader — after the versions are installed and before the completion and the outbox (§2.2's case), between the commit and the apply, between the apply and the reply — leaves the whole committed sale or nothing, the retry finds it, and the crashed replica recovers by replay to the others' state; a voter whose acknowledged entry fails its checksum stops (§2.1), the group goes on with its majority, and the voter rebuilt from its peers catches up to the same state, no result changed; a replica whose applied version of an object differs from the one a committed transition expects is quarantined by the consistency fault (§2.1), and rebuilt."
 Class {
 	#name : #TesseraGroupRecoveryTest,
 	#superclass : #TesseraGroupCase,
@@ -59,4 +59,25 @@ TesseraGroupRecoveryTest >> testACrashAtEachPointOfAnEntryLeavesAllOfItOrNone [
 		i > 1 ifTrue: [ self setUp ].
 		(self saleCrashingAt: each) ifNotNil: [ :failure | failures add: failure ] ].
 	self assert: failures isEmpty description: failures printString
+]
+
+{ #category : #tests }
+TesseraGroupRecoveryTest >> testAnUnexpectedVersionQuarantinesTheReplica [
+	"§2.1, L930: a follower whose applied version of the stock differs from the one a committed transition expects does not install it, nor convert it into another result: a consistency fault quarantines it; the group commits on with its majority, and the follower rebuilt from its peers holds the others' state."
+	| first follower sale |
+	first := self leader.
+	follower := (#(1 2 3) reject: [ :each | each = first ]) first.
+	self assert: (self submit: (self attempt: #replenish: with: #(2) token: 'deploy' session: alice attempt: 1) at: first) isCommitted.
+	self runFor: 1000.
+	self fault: { #diverge. follower. root oid } asReadOnlyCopy.
+	sale := self submit: (self attempt: #sellOneFor: with: #('order-a') token: 'order-a' session: alice attempt: 1) at: first.
+	self assert: sale isCommitted.
+	self runFor: 1000.
+	self assert: ((self homeOf: follower) request: #isQuarantined) observation value description: 'the follower quarantined itself'.
+	self deny: ((self homeOf: first) request: #isQuarantined) observation value.
+	self fault: { #rebuild. follower } asReadOnlyCopy.
+	self runFor: 3000.
+	self deny: ((self homeOf: follower) request: #isQuarantined) observation value.
+	self assert: self digests asSet size = 1 description: 'the rebuilt replica holds what the others hold'.
+	self assert: (self countAt: first) equals: 1
 ]

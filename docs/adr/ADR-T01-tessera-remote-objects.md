@@ -180,11 +180,14 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    the commit, so a retry queued behind its key's first attempt finds the completion. The port's
    entry records, type codes from 64 up, which edition 16 does not use (it leaves an entry's
    framing to the implementation, R5.5, R8): TRN `[64, KEY, BIND, outcome, versions, effects,
-   nextSerial, nextEffect]`, GEN `[65, homeId, rootOid, versions, nextSerial]` (the root's
-   publication), OBV
-   `[66, OBS]` (a status lookup or a strict read), and since TM2's first slice BLK `[68, homeId,
-   term, lowSerial, highSerial, lowEffect, highEffect]` (an allocation block, log type
-   `allocationBlock`, the port's 19th); every applied entry advances the home revision.
+   nextSerial, nextEffect, expected]` (`expected` since TM2: `[oid, C(TCE(OBJ))]` of the applied
+   version of each changed object published before the turn, §2.1's expected versions, checked by
+   every replica before it installs; a TRN of eight elements expects nothing), GEN `[65, homeId,
+   rootOid, versions, nextSerial]` (the root's publication), OBV `[66, OBS]` (a status lookup or a
+   strict read), and since TM2 BLK `[68, homeId, term, lowSerial, highSerial, lowEffect,
+   highEffect]` (an allocation block, log type `allocationBlock`, the port's 19th) and NOP `[69]`
+   (a failed strict query's place, log type `noOp`); every applied entry advances the home
+   revision. The expected versions are not charged: R5.5's charge counts the versions themselves.
    An application failure is REJ reason 1 with the detail `[#doesNotUnderstand, selector]` (R5.3)
    or `[#signal, className, messageText]`; a result that is no value or live reference,
    `[#resultNotAValue, className]`; a field that cannot be persisted, `[#notPersistable, text]`.
@@ -1160,6 +1163,13 @@ its first slice (allocation by term, above):
   `MutationRequiresRequest`, commits a `NOP [69]` (log type `noOp`) where its observation would
   stand and is answered only then; an `Unavailable` is no answer and logs nothing; a stale read
   never logs.
+- **Expected versions** (§2.1, L928, L930; C.7's TRN amended): a transition records the checksum
+  of the applied version of each changed object that was published before it; every replica
+  checks them inside the transaction that installs the entry, and a mismatch is a consistency
+  fault (`TesseraConsistencyFault`), never another result: the entry is not installed and the
+  replica quarantines itself — it applies, leads and serves nothing more until it is rebuilt from
+  its peers (`TesseraGroupRecoveryTest`, the world's `#diverge` fault). A quarantined leader's own
+  entry is answered `OutcomeUnknown`, as a lost leadership's.
 - **No turn waits forever.** A reply cell is polled (`SharedQueue >> next`), so a home left
   waiting on an answer that never comes spins: the world answers a gone incarnation's proposal,
   and a proposal waiting when its voter crashes, `#crashed`, which ends the abandoned replica's
@@ -1169,7 +1179,7 @@ its first slice (allocation by term, above):
   block of its own above every committed block and publishes from it alone, and the old leader
   commits nothing; after a refused evaluation that burned OIDs and a crash, the next leader's block
   lies above the burned ones.
-- **Left in TM2:** expected versions in transitions (L928, L930; a change of the TRN layout), the
-  allocation cases that need the authority unavailable or ranges extended (L2381, L2417–L2421),
-  the checker merged and run on the exported histories, and the turn-cost item of TM1's notes; then
-  TM2's close-out.
+- **The checker merged** (c1cbd167, `tessera/docs/checker.md`): it accepts the five exported
+  histories.
+- **Left in TM2:** the allocation cases that need the authority unavailable or ranges extended
+  (L2381, L2417–L2421), and the turn-cost item of TM1's notes; then TM2's close-out.

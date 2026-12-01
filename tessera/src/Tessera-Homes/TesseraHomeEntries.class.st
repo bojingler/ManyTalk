@@ -1,4 +1,4 @@
-"I build the port's own records of a home's log entries, class side only (decision T17; edition 16 leaves an entry's framing to the implementation, R5.5, R8): type codes from 64 up, which edition 16 does not use. TRN [64, KEY, BIND, outcome, versions, effects, nextSerial, nextEffect] is a keyed request's transition — outcome its RES or REJ (R7), versions the OBJ records (R3) of every object it changed or published in the order of their OIDs, none for a rejection, effects its outbox instructions as [ordinal, effectId, instruction] (§6.4.1: ""requestKey → [(ordinal, effectId, canonicalInstruction), ...]""), none for a rejection, nextSerial and nextEffect the leader's counters after the turn, recorded and never applied: a replica allocates only from a block of its own term (§1.1.1); log type mutationCompletion. GEN [65, homeId, rootOid, versions, nextSerial] publishes the home's root object (§1.1.2); log type installation. OBV [66, OBS] is a logged observation (§2.3; R8's OBS), a status lookup or a strict read; log type strictObservation. NOP [69] stands where a failed strict query's observation would (§2.3); log type noOp. BLK [68, homeId, term, lowSerial, highSerial, lowEffect, highEffect] is the allocation block a leader commits in its own term before it allocates, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'); a new leader's first is its readiness entry (§2.1); log type allocationBlock, the port's. Every applied entry advances the home revision (§0.3)."
+"I build the port's own records of a home's log entries, class side only (decision T17; edition 16 leaves an entry's framing to the implementation, R5.5, R8): type codes from 64 up, which edition 16 does not use. TRN [64, KEY, BIND, outcome, versions, effects, nextSerial, nextEffect, expected] is a keyed request's transition — outcome its RES or REJ (R7), versions the OBJ records (R3) of every object it changed or published in the order of their OIDs, none for a rejection, effects its outbox instructions as [ordinal, effectId, instruction] (§6.4.1: ""requestKey → [(ordinal, effectId, canonicalInstruction), ...]""), none for a rejection, nextSerial and nextEffect the leader's counters after the turn, recorded and never applied: a replica allocates only from a block of its own term (§1.1.1), expected the expected versions (§2.1), [oid, C(TCE(OBJ))] of the version each changed object already published had when the evaluation read it, which every replica checks before it installs; log type mutationCompletion. GEN [65, homeId, rootOid, versions, nextSerial] publishes the home's root object (§1.1.2); log type installation. OBV [66, OBS] is a logged observation (§2.3; R8's OBS), a status lookup or a strict read; log type strictObservation. NOP [69] stands where a failed strict query's observation would (§2.3); log type noOp. BLK [68, homeId, term, lowSerial, highSerial, lowEffect, highEffect] is the allocation block a leader commits in its own term before it allocates, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'); a new leader's first is its readiness entry (§2.1); log type allocationBlock, the port's. Every applied entry advances the home revision (§0.3)."
 Class {
 	#name : #TesseraHomeEntries,
 	#superclass : #ValueObject,
@@ -18,7 +18,8 @@ TesseraHomeEntries class >> observation: anObservation [
 
 { #category : #records }
 TesseraHomeEntries class >> transitionKey: aKey binding: aBinding outcome: anOutcome versions: someVersions effects: someEffects nextSerial: aSerial nextEffect: anEffectSerial [
-	^ { 64. aKey. aBinding. anOutcome. someVersions asArray. someEffects asArray. aSerial. anEffectSerial }
+	"A TRN that expects nothing: a rejection, which changes no object."
+	^ self transitionKey: aKey binding: aBinding outcome: anOutcome versions: someVersions effects: someEffects nextSerial: aSerial nextEffect: anEffectSerial expected: #()
 ]
 
 { #category : #records }
@@ -31,4 +32,9 @@ TesseraHomeEntries class >> blockHome: aHome term: aTerm serials: aSerialRange e
 TesseraHomeEntries class >> noOp [
 	"NOP [69]: the entry a strict query that fails, or stops with MutationRequiresRequest, proposes where its observation would stand (§2.3, 'A failure is ordered as a result is'); it records nothing of the query. Log type noOp."
 	^ { 69 }
+]
+
+{ #category : #records }
+TesseraHomeEntries class >> transitionKey: aKey binding: aBinding outcome: anOutcome versions: someVersions effects: someEffects nextSerial: aSerial nextEffect: anEffectSerial expected: someExpected [
+	^ { 64. aKey. aBinding. anOutcome. someVersions asArray. someEffects asArray. aSerial. anEffectSerial. someExpected asArray }
 ]

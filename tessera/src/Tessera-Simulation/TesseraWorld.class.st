@@ -99,13 +99,17 @@ TesseraWorld >> handle: anEvent [
 
 { #category : #faults }
 TesseraWorld >> inject: aFault [
-	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up)."
+	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the home replica's applied version of an object no longer matches, as a diverged replica's would)."
 	log add: { time. #fault } , aFault.
 	aFault first = #crash ifTrue: [ ^ self crash: (aFault at: 2) ].
 	aFault first = #restart ifTrue: [ ^ self boot: (aFault at: 2) ].
 	aFault first = #partition ifTrue: [ ^ groups := aFault at: 2 ].
 	aFault first = #heal ifTrue: [ ^ groups := nil ].
 	aFault first = #corrupt ifTrue: [ ^ (stores at: (aFault at: 2)) damageEntry: (aFault at: 3) payload: #[0] ].
+	aFault first = #diverge ifTrue: [
+		((homes includesKey: (aFault at: 2)) and: [ self isUp: (aFault at: 2) ]) ifFalse: [ ^ self ].
+		busy := aFault at: 2.
+		^ (homes at: (aFault at: 2)) send: #worldDiverge: withArguments: { aFault at: 3 } asReadOnlyCopy ].
 	aFault first = #rebuild ifTrue: [
 		self crash: (aFault at: 2).
 		(stores at: (aFault at: 2)) rebuild.
