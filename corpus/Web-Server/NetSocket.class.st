@@ -2,7 +2,9 @@
 
 Since slice WS-MV3b (its review's M1) a handle is held by the process that opened, accepted or connected it — an actor's every turn as the actor — and the host refuses every net primitive on it from any other process before effect. handOver: answers a key that passes the handle on (netHandOver), and claim:key: makes the calling process its holder (netClaim), the key spent: the capability is the key, given only to the process meant to take the handle.
 
-On the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect) connectToPort:timeoutMillis: makes an outgoing connection (netConnect), to 127.0.0.1 only: the port is the only address the image names, so no other host can be reached, under the rule that binds every listener to loopback (ADR-008). The socket it answers is the one an accepted connection is — read, written, shut down, closed, handed over alike — and the connecting process holds it. A connection refused (nothing listens on the port) or not made in time answers nil, not an error: a peer that is down is normal, and the caller tries again."
+On the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect) connectToPort:timeoutMillis: makes an outgoing connection (netConnect), to 127.0.0.1 only: the port is the only address the image names, so no other host can be reached, under the rule that binds every listener to loopback (ADR-008). The socket it answers is the one an accepted connection is — read, written, shut down, closed, handed over alike — and the connecting process holds it. A connection refused (nothing listens on the port) or not made in time answers nil, not an error: a peer that is down is normal, and the caller tries again.
+
+A port must be granted (the branch's decision T32; slice tessera-hood-grant): the image connects to a port one of its own open listeners is bound to — whichever of its processes bound it, from netListen until close — and to the ports granted when its process started, manytalk run --connect <port> (repeatable: a node's peers, a caller's server). Every other port, another program's included, signals NetError before any attempt, naming the rule; never nil, which says try again. Other commands, manytalk test among them, grant no port."
 Class {
 	#name : #NetSocket,
 	#superclass : #IdentityObject,
@@ -40,7 +42,7 @@ NetSocket class >> claim: aHandleOrNil key: aKeyOrNil [
 
 { #category : #'instance creation' }
 NetSocket class >> connectToPort: aPort timeoutMillis: millisecondsOrNil [
-	"A NetSocket connected to 127.0.0.1 at aPort (1 to 65535), held by the calling process, or nil when the connection is refused — nothing listens there — or is not made within millisecondsOrNil (nil leaves the limit to the operating system); a peer that is down is normal, and the caller tries again (ADR-T01 F row H4). Any other failure — a port out of range, a timeout that is no SmallInteger of at least 0, no descriptor left — signals NetError. External effect: inside a transaction the effect gate refuses it before any effect."
+	"A NetSocket connected to 127.0.0.1 at aPort (1 to 65535), held by the calling process, or nil when the connection is refused — nothing listens there — or is not made within millisecondsOrNil (nil leaves the limit to the operating system); a peer that is down is normal, and the caller tries again (ADR-T01 F row H4). aPort must be granted (T32): a port one of this process's open listeners is bound to, or one granted when it started (manytalk run --connect <port>). Any other failure — a port not granted, a port out of range, a timeout that is no SmallInteger of at least 0, no descriptor left — signals NetError. External effect: inside a transaction the effect gate refuses it before any effect."
 	| handle |
 	handle := self primConnect: aPort timeout: millisecondsOrNil.
 	handle isNil ifTrue: [ ^ nil ].
@@ -49,9 +51,13 @@ NetSocket class >> connectToPort: aPort timeoutMillis: millisecondsOrNil [
 
 { #category : #primitives }
 NetSocket class >> primConnect: aPort timeout: milliseconds [
-	"An outgoing connection to 127.0.0.1 at aPort: its handle, or nil when refused or not made in time (netConnect; ADR-T01 F row H4)."
+	"An outgoing connection to 127.0.0.1 at aPort: its handle, or nil when refused or not made in time (netConnect; ADR-T01 F row H4). The primitive fails before any attempt for a port outside 1 to 65535, for a timeout that is neither nil nor a SmallInteger of at least 0, and for a port that is not granted (T32): none of this process's open listeners is bound to it, and manytalk run --connect did not grant it. The host's reason does not reach the image (PRIMITIVES.md, Failure), so the body names the argument it finds wrong, else the rule."
 	<primitive: #netConnect>
-	^ NetError signal: 'cannot connect to 127.0.0.1 port ', aPort printString
+	((aPort isKindOf: SmallInteger) and: [ aPort between: 1 and: 65535 ])
+		ifFalse: [ ^ NetError signal: 'cannot connect: the port must be a SmallInteger from 1 to 65535' ].
+	(milliseconds isNil or: [ (milliseconds isKindOf: SmallInteger) and: [ milliseconds >= 0 ] ])
+		ifFalse: [ ^ NetError signal: 'cannot connect: the timeout must be nil or a SmallInteger of at least 0' ].
+	^ NetError signal: 'cannot connect to 127.0.0.1 port ', aPort printString, ': not granted (a process connects only to the ports its own open listeners are bound to and to those granted when it starts: manytalk run --connect ', aPort printString, '), or no descriptor was left'
 ]
 
 { #category : #'instance creation' }

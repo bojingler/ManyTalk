@@ -1,4 +1,4 @@
-"The outgoing connection of the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect) over the loopback network: NetSocket class >> connectToPort:timeoutMillis: (netConnect) reaches a NetListener bound on port 0 at the port it answers (netLocalPort), and the socket it answers is an accepted connection's twin — bytes go both ways, a shut-down direction is read as the end of its input, a close ends it — held by the connecting process, whose holding another process cannot share (slice WS-MV3b). A port nothing listens on answers nil, with a time limit and with the operating system's own: a peer that is down is normal. A port outside 1 to 65535, or a timeout that is no SmallInteger of at least 0, signals NetError before any connection is tried. Every socket and listener is closed whatever the outcome."
+"The outgoing connection of the branch TESSERA (ADR-T01 F row H4; slice tessera-hood-connect) over the loopback network: NetSocket class >> connectToPort:timeoutMillis: (netConnect) reaches a NetListener bound on port 0 at the port it answers (netLocalPort), and the socket it answers is an accepted connection's twin — bytes go both ways, a shut-down direction is read as the end of its input, a close ends it — held by the connecting process, whose holding another process cannot share (slice WS-MV3b). A port must be granted (the branch's decision T32; slice tessera-hood-grant): every open listener of the image counts, whichever of its processes bound it, and manytalk test grants no other port, so a port no listener of the image holds — one closed a moment ago — signals NetError naming the rule before any attempt, with a time limit and with the operating system's own, never nil. That a granted port nothing listens on answers nil — a peer that is down is normal — is run's (crates/manytalk/tests/run.rs, with run --connect). A port outside 1 to 65535, or a timeout that is no SmallInteger of at least 0, signals NetError before any connection is tried. Every socket and listener is closed whatever the outcome."
 Class {
 	#name : #NetConnectTest,
 	#superclass : #TestCase,
@@ -97,13 +97,44 @@ NetConnectTest >> testTheConnectingProcessHoldsTheConnection [
 			self assert: (client next: 1 timeout: self patience) equals: 'x' utf8Encoded ] ]
 ]
 
+{ #category : #support }
+NetConnectTest >> refusalOf: aPort timeoutMillis: millisecondsOrNil [
+	"The messageText of the NetError a connection to aPort signals, or 'connected' or 'nil' when it signals none."
+	^ [ | socket |
+		socket := NetSocket connectToPort: aPort timeoutMillis: millisecondsOrNil.
+		socket isNil
+			ifTrue: [ 'nil' ]
+			ifFalse: [ socket close. 'connected' ] ] on: NetError do: [ :error | error return: error messageText ]
+]
+
 { #category : #tests }
-NetConnectTest >> testAPortNothingListensOnAnswersNil [
-	"A refused connection is an answer, not an error — a peer that is down is normal, and the caller tries again —, under a time limit and under the operating system's own."
-	| port |
+NetConnectTest >> testAPortNoListenerOfTheImageHoldsIsRefused [
+	"A port none of the image's open listeners is bound to — a listener's, closed since — is not granted under manytalk test (T32): NetError names the rule before any attempt, under a time limit and under the operating system's own, never nil, which says try again."
+	| port limited unlimited |
 	port := self closedPort.
-	self assert: (NetSocket connectToPort: port timeoutMillis: self patience) isNil.
-	self assert: (NetSocket connectToPort: port timeoutMillis: nil) isNil
+	limited := self refusalOf: port timeoutMillis: self patience.
+	unlimited := self refusalOf: port timeoutMillis: nil.
+	self assert: (limited includesSubstring: 'not granted').
+	self assert: (limited includesSubstring: 'manytalk run --connect').
+	self assert: unlimited equals: limited
+]
+
+{ #category : #tests }
+NetConnectTest >> testAListenerAnotherProcessOfTheImageHoldsIsReached [
+	"Every open listener of the image counts for the grant, whichever of its processes holds it (T32): a task binds one on port 0, tells its port and accepts on it; this process, which holds no listener, connects to that port without a grant."
+	| ports portsRef served client |
+	ports := SharedQueue new: 1.
+	portsRef := ports reference.
+	served := Task execute: [ | listener |
+		listener := NetListener on: 0.
+		(SharedQueue on: portsRef) nextPut: listener port.
+		[ | accepted |
+			accepted := listener acceptTimeout: 5000.
+			accepted isNil ifFalse: [ accepted close ].
+			accepted notNil ] ensure: [ listener close ] ].
+	client := NetSocket connectToPort: ports next timeoutMillis: self patience.
+	[ self deny: client isNil.
+	  self assert: served value ] ensure: [ client isNil ifFalse: [ client close ] ]
 ]
 
 { #category : #tests }
@@ -113,5 +144,8 @@ NetConnectTest >> testAPortOrATimeoutOutOfRangeSignalsNetError [
 		self should: [ NetSocket connectToPort: port timeoutMillis: 100 ] raise: NetError ].
 	self should: [ NetSocket connectToPort: '80' timeoutMillis: 100 ] raise: NetError.
 	self should: [ NetSocket connectToPort: self closedPort timeoutMillis: -1 ] raise: NetError.
-	self should: [ NetSocket connectToPort: self closedPort timeoutMillis: 'soon' ] raise: NetError
+	self should: [ NetSocket connectToPort: self closedPort timeoutMillis: 'soon' ] raise: NetError.
+	"The error names the argument it finds wrong, not the grant (T32)."
+	self assert: ((self refusalOf: 65536 timeoutMillis: 100) includesSubstring: '1 to 65535').
+	self assert: ((self refusalOf: self closedPort timeoutMillis: -1) includesSubstring: 'timeout')
 ]

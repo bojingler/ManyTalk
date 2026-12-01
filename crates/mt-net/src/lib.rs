@@ -25,7 +25,10 @@
 //! - A listener binds a loopback address only, and a connection (`netConnect`, ADR-T01 F row H4)
 //!   is made to a loopback address only; any other address is refused with
 //!   [`NetErrorKind::RemoteBindingRefused`], and there is no switch that allows one (ADR-008).
-//!   A connection made is held in the handle table as an accepted one is.
+//!   A connection made is held in the handle table as an accepted one is. Which loopback ports
+//!   an image may connect to is its host's grant (the branch TESSERA's decision T32: the CLI
+//!   admits the ports of the pool's own open listeners, [`ServicePool::listens_on`], and the
+//!   ports `manytalk run --connect` names).
 //! - Every wait inside a pool thread is bounded by a slice ([`WAIT_SLICE`], [`ACCEPT_POLL`]),
 //!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users. Two
 //!   waits are bounded otherwise: a connect without a timeout by the operating system's own limit

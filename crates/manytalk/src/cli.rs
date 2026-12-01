@@ -298,7 +298,7 @@ pub const RUN_USAGE: &str = "\
 Usage: manytalk run --eval <expression> [--image <image>] [runtime options]
        manytalk run [--image <image>] [<image>]
        manytalk run --project <dir> [--kernel <dir>] [--build-dir <dir>] [--eval <expression>]
-       manytalk run ... --no-step-limit
+       manytalk run ... --no-step-limit [--connect <port>]...
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -323,6 +323,10 @@ Options:
                              steps, until it answers or the process is stopped (SIGINT, SIGTERM:
                              the signal's default; ADR-T01 H12); its Transcript is not kept in
                              memory, only printed
+  --connect <port>           grant netConnect the loopback port <port> (1-65535; repeatable): a
+                             node's peers, a caller's server. Without it the image connects only
+                             to the ports its own open listeners are bound to; every other port
+                             signals NetError (ADR-T01, T32)
   --seed <n>                 the seed of every scheduling decision (default 1)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
@@ -1135,6 +1139,16 @@ fn value(args: &[&String], i: &mut usize, flag: &str) -> Result<String, String> 
         .ok_or_else(|| format!("{flag} needs a value"))
 }
 
+/// A port `run --connect` grants (the branch's decision T32): 1 to 65535, as `mcp header --port`
+/// takes one; anything else is a usage error. A port, never an address: the connect reaches
+/// `127.0.0.1` alone.
+fn connect_port(text: &str) -> Result<u16, String> {
+    text.parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
+        .ok_or_else(|| format!("`{text}` is not a port number (1–65535)"))
+}
+
 fn parse_build(args: &[&String]) -> Result<Command, String> {
     let mut roots = Vec::new();
     let mut output = None;
@@ -1277,6 +1291,11 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
                     return Err("--build-dir is given twice".to_string());
                 }
                 run.build_dir = Some(PathBuf::from(dir));
+            }
+            // The branch's decision T32: a port `netConnect` may reach, repeatable.
+            "--connect" => {
+                let text = value(args, &mut i, "--connect")?;
+                run.connect.push(connect_port(&text)?);
             }
             flag if is_help(flag) => return Ok(Command::Help(Some("run".into()))),
             flag if flag.starts_with('-') => {
@@ -2127,6 +2146,7 @@ mod tests {
                 project: ProjectArgs::default(),
                 no_step_limit: false,
                 build_dir: None,
+                connect: Vec::new(),
             })
         );
         assert_eq!(
@@ -2138,6 +2158,7 @@ mod tests {
                 project: ProjectArgs::default(),
                 no_step_limit: false,
                 build_dir: None,
+                connect: Vec::new(),
             })
         );
         assert_eq!(
@@ -2149,6 +2170,7 @@ mod tests {
                 project: ProjectArgs::default(),
                 no_step_limit: false,
                 build_dir: None,
+                connect: Vec::new(),
             })
         );
         assert_eq!(
@@ -2289,6 +2311,96 @@ mod tests {
                 .contains("--build-dir"),
         );
         assert!(RUN_USAGE.contains("--no-step-limit") && RUN_USAGE.contains("--build-dir <dir>"));
+    }
+
+    /// The branch's decision T32: `run --connect <port>`, repeatable, grants `netConnect` a
+    /// loopback port of 1 to 65535, carried into the command's arguments in the order given;
+    /// without it nothing is granted. Any other value, a missing one, or the option on another
+    /// command is a usage error.
+    #[test]
+    fn parses_runs_connect_grants() {
+        let Command::Run(plain) = parse(&args(&["run", "--eval", "3"])).unwrap() else {
+            panic!("run parses as run");
+        };
+        assert!(plain.connect.is_empty());
+        assert_eq!(
+            parse(&args(&[
+                "run",
+                "--project",
+                "p",
+                "--build-dir",
+                "nodes/2",
+                "--connect",
+                "7411",
+                "--no-step-limit",
+                "--connect",
+                "1",
+                "--connect",
+                "65535",
+                "-e",
+                "x"
+            ]))
+            .unwrap(),
+            Command::Run(RunArgs {
+                eval: Some("x".into()),
+                project: ProjectArgs {
+                    project: Some(PathBuf::from("p")),
+                    kernel: None,
+                },
+                no_step_limit: true,
+                build_dir: Some(PathBuf::from("nodes/2")),
+                connect: vec![7411, 1, 65535],
+                ..RunArgs::default()
+            })
+        );
+        let Command::Run(image) = parse(&args(&[
+            "run",
+            "--connect",
+            "80",
+            "k.mtimage",
+            "--parallel",
+        ]))
+        .unwrap() else {
+            panic!("run parses as run");
+        };
+        assert_eq!(image.connect, [80]);
+        assert_eq!(image.image, Some(PathBuf::from("k.mtimage")));
+        for refused in [
+            "0",
+            "65536",
+            "-1",
+            "x",
+            "",
+            "127.0.0.1:80",
+            "localhost",
+            "80.5",
+        ] {
+            assert_eq!(
+                parse(&args(&["run", "--connect", refused, "--eval", "3"])).unwrap_err(),
+                format!("`{refused}` is not a port number (1–65535)"),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(
+            parse(&args(&["run", "--eval", "3", "--connect"])).unwrap_err(),
+            "--connect needs a value"
+        );
+        // `run`'s alone: every other command grants no port.
+        assert_eq!(
+            parse(&args(&["test", "--connect", "80"])).unwrap_err(),
+            "unknown test option `--connect`"
+        );
+        for command in [
+            &["serve", "--connect", "80"][..],
+            &["mcp", "--connect", "80"][..],
+            &["build", "corpus", "-o", "k.mtimage", "--connect", "80"][..],
+        ] {
+            assert!(
+                parse(&args(command)).unwrap_err().contains("--connect"),
+                "{command:?}"
+            );
+        }
+        assert!(RUN_USAGE.contains("--connect <port>"));
     }
 
     #[test]

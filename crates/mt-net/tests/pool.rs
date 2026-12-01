@@ -701,3 +701,32 @@ fn a_submitted_connect_completes_with_a_connection_the_table_holds() {
         .unwrap();
     assert_eq!(wait(&pool, refused), Ok(Outcome::ConnectRefused));
 }
+
+#[test]
+fn the_pool_knows_the_addresses_its_open_listeners_are_bound_to() {
+    // The branch TESSERA's decision T32: a host admits a connect to the ports the pool's own
+    // listeners are bound to — one bound or adopted, while it is open — and the pool answers
+    // which they are. A listener outside the pool, another address at the port, or a listener
+    // closed since is none of them.
+    let pool = ServicePool::new(2);
+    let (listener, port) = listen(&pool);
+    let own = (Ipv4Addr::LOCALHOST, port).into();
+    assert!(pool.listens_on(own));
+    assert!(!pool.listens_on((Ipv4Addr::new(127, 0, 0, 2), port).into()));
+    assert!(!pool.listens_on((std::net::Ipv6Addr::LOCALHOST, port).into()));
+    let outside = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let outside_addr = outside.local_addr().unwrap();
+    assert!(!pool.listens_on(outside_addr));
+    let (adopted, adopted_port) = pool.adopt_listener(outside, None).unwrap();
+    assert_eq!(adopted_port, outside_addr.port());
+    assert!(
+        pool.listens_on(outside_addr),
+        "an adopted listener is the pool's"
+    );
+    for handle in [listener, adopted] {
+        let closing = pool.submit(Operation::Close { handle }).unwrap();
+        assert_eq!(wait(&pool, closing), Ok(Outcome::Closed));
+    }
+    assert!(!pool.listens_on(own), "closed since");
+    assert!(!pool.listens_on(outside_addr), "closed since");
+}

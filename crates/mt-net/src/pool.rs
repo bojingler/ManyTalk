@@ -30,7 +30,10 @@
 //! handle table as an accepted one is, so that every operation on a connection serves it alike.
 //! A refusal — nothing listens on the port, or the attempt is reset, as macOS resets some attempts
 //! on a listener whose backlog is full — and an attempt not made in time are outcomes, not errors:
-//! a peer that is down is normal, and the caller tries again.
+//! a peer that is down is normal, and the caller tries again. Which ports a connect may reach is
+//! the host's policy, as which files a read may is: the CLI's grant (the branch TESSERA's decision
+//! T32) admits the ports the pool's own open listeners are bound to, which
+//! [`ServicePool::listens_on`] answers, and the ports granted when the process started.
 //!
 //! On Windows (ADR-024 B.12) a socket's read and write timeouts are not used as on Unix: Windows
 //! documents that a blocking receive or send that times out leaves the connection "in an
@@ -456,6 +459,9 @@ impl CompletionQueue {
 
 struct ListenerEntry {
     listener: Arc<TcpListener>,
+    /// The address it is bound to, which [`ServicePool::listens_on`] compares (the branch
+    /// TESSERA's decision T32).
+    local: SocketAddr,
     closed: Arc<AtomicBool>,
     /// What a connection passes before its accept answers it, if anything.
     gate: Option<Gate>,
@@ -540,12 +546,18 @@ impl HandleTable {
         Handle(self.next)
     }
 
-    fn insert_listener(&mut self, listener: TcpListener, gate: Option<Gate>) -> Handle {
+    fn insert_listener(
+        &mut self,
+        listener: TcpListener,
+        local: SocketAddr,
+        gate: Option<Gate>,
+    ) -> Handle {
         let handle = self.allocate();
         self.listeners.insert(
             handle.0,
             ListenerEntry {
                 listener: Arc::new(listener),
+                local,
                 closed: Arc::new(AtomicBool::new(false)),
                 gate,
             },
@@ -571,6 +583,11 @@ impl HandleTable {
             .get(&handle.0)
             .map(|entry| (Arc::clone(&entry.listener), Arc::clone(&entry.closed)))
             .ok_or_else(|| NetError::invalid_handle(handle.0))
+    }
+
+    /// Whether an open listener of the table is bound to `addr`.
+    fn listens_on(&self, addr: SocketAddr) -> bool {
+        self.listeners.values().any(|entry| entry.local == addr)
     }
 
     fn gate(&self, handle: Handle) -> Option<Gate> {
@@ -752,7 +769,7 @@ impl ServicePool {
         }
         listener.set_nonblocking(true)?;
         let gate = handshake.map(|handshake| Gate::Handshake(Arc::new(handshake)));
-        let handle = lock(&self.shared.handles).insert_listener(listener, gate);
+        let handle = lock(&self.shared.handles).insert_listener(listener, addr, gate);
         Ok((handle, addr.port()))
     }
 
@@ -765,6 +782,17 @@ impl ServicePool {
     /// Listeners already bound keep what they had.
     pub fn admit_listens(&self, rule: Option<AdmissionRule>) {
         *lock(&self.shared.listen_rule) = rule;
+    }
+
+    /// Whether a listener of this pool is bound to `addr` now: one `netListen` bound or the host
+    /// adopted ([`adopt_listener`](Self::adopt_listener)), from the completion that announced it
+    /// until the `Close` of it or the pool's [`shutdown`](Self::shutdown), whichever process of
+    /// the image holds it. The whole address is compared, so a listener on `::1` is not one on
+    /// `127.0.0.1` at the same port. A host's grant of `netConnect` asks it (the branch TESSERA's
+    /// decision T32: a process connects to the ports its own listeners are bound to and to those
+    /// granted when it starts); the pool itself refuses no port.
+    pub fn listens_on(&self, addr: SocketAddr) -> bool {
+        lock(&self.shared.handles).listens_on(addr)
     }
 
     /// The queue completions are delivered to; the scheduler keeps a clone of the `Arc`.
@@ -1032,14 +1060,14 @@ impl Shared {
         }
         let listener = TcpListener::bind(addr)?;
         listener.set_nonblocking(true)?;
-        let port = listener.local_addr()?.port();
+        let local = listener.local_addr()?;
         let gate = lock(&self.listen_rule)
             .clone()
             .map(|rule| Gate::Admission(Arc::new(Admission::new(rule))));
-        let handle = lock(&self.handles).insert_listener(listener, gate);
+        let handle = lock(&self.handles).insert_listener(listener, local, gate);
         Ok(Outcome::Listening {
             listener: handle,
-            port,
+            port: local.port(),
         })
     }
 
