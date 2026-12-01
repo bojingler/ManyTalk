@@ -1126,7 +1126,16 @@ impl Shared {
                 }
             }
             #[cfg(not(windows))]
-            stream.set_read_timeout(Some(slice(left, WAIT_SLICE)))?;
+            if let Err(error) = stream.set_read_timeout(Some(slice(left, WAIT_SLICE))) {
+                // macOS refuses the option (EINVAL) once both directions are shut — the peer's
+                // end of file has arrived and this side shut its sending direction, as a client
+                // that sent its request whole does (slice tessera-hood-connect) —; a read then
+                // never blocks: it answers the bytes still buffered, then end of file. Elsewhere,
+                // and for any other error, the read fails as before.
+                if !(cfg!(target_os = "macos") && error.kind() == io::ErrorKind::InvalidInput) {
+                    return Err(error.into());
+                }
+            }
             match (&*stream).read(&mut buffer) {
                 Ok(count) => {
                     buffer.truncate(count);

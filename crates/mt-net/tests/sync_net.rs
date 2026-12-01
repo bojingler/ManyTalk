@@ -130,6 +130,36 @@ fn loopback_echo_through_the_pool() {
 }
 
 #[test]
+fn a_read_after_both_directions_are_shut_answers_the_buffered_bytes_then_end_of_file() {
+    // macOS refuses a socket's receive timeout (EINVAL) once both of its directions are shut;
+    // a read then never blocks, so the pool reads without one and answers what is still buffered,
+    // then end of file — before slice tessera-hood-connect the read failed instead, its bytes lost.
+    let net = SyncNet::new(1);
+    let (listener, port) = net.listen_loopback(0).unwrap();
+    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let (connection, _) = net.accept(listener, PATIENT).unwrap().unwrap();
+    net.shutdown(connection).unwrap();
+    let mut nothing = Vec::new();
+    client.read_to_end(&mut nothing).unwrap();
+    assert!(nothing.is_empty());
+    client.write_all(b"late").unwrap();
+    client.shutdown(Shutdown::Write).unwrap();
+    // The client's end of file reaches the connection before its first read.
+    thread::sleep(Duration::from_millis(50));
+    let mut received = Vec::new();
+    loop {
+        let chunk = net.read(connection, 16, PATIENT).unwrap().expect("data");
+        if chunk.is_empty() {
+            break;
+        }
+        received.extend(chunk);
+    }
+    assert_eq!(received, b"late");
+    net.close(connection).unwrap();
+    net.close(listener).unwrap();
+}
+
+#[test]
 fn accept_read_and_write_time_out() {
     let net = SyncNet::new(1);
     let (listener, port) = net.listen_loopback(0).unwrap();
