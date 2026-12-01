@@ -332,6 +332,10 @@ cargo test -p manytalk --test level0_bound --features manytalk/level0-bound
 step "cargo test --features gc-log (the per-collection record's unit test; since WS-Z1 the knob's)"
 cargo test -p mt-heap --lib --features mt-heap/gc-log -- gc_log nursery
 
+step "cargo test --features interp-stats (J0's measuring build's unit tests; slice WS-J0A)"
+cargo test -p mt-heap --lib --features mt-heap/interp-stats -- interp_stats
+cargo test -p mt-interp --lib --features mt-interp/interp-stats -- interp_stats
+
 step "cargo test --features gc-census (its unit test and J.3's test against the hand counts)"
 cargo test -p mt-heap --lib --features mt-heap/gc-census -- gc_census
 cargo test -p manytalk --test gc_census --features manytalk/gc-census

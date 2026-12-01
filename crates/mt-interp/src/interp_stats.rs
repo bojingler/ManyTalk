@@ -289,9 +289,12 @@ mod tests {
 
     #[test]
     fn the_report_is_one_line_of_json_with_every_part() {
+        // The last id the table counts, which no registry reaches, so that no earlier call in
+        // this process (another test's) named it first.
+        let id = (PRIMITIVES - 1) as u16;
         bytecode(Opcode::PushSelf);
-        primitive(1, "primitiveForTheTest");
-        primitive_failed(1);
+        primitive(id, "primitiveForTheTest");
+        primitive_failed(id);
         let text = report("run --eval 3");
         assert!(text.ends_with('\n') && text.matches('\n').count() == 1);
         for part in [
