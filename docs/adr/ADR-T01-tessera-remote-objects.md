@@ -398,7 +398,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H1 | The third root and the stand-in (B.1, D.1 to D.4; T10). `RemoteObject` under `Object`: the Foundation §1 and the glossary, the boot planner's name test, `isAbstract` and the refusal's text, the receiver kind of both compilers, `PackageManager`'s text, row R-1-01 with its test and documents. The stand-in: H0.6 named `REMOTE` (ADR-001 amended), the test and the protocol's lookup with the forward in `send_at`, a primitive that makes a stand-in, `identityEqual` and `identityHash` by OID (and a resident's identity hash from its OID at allocation), the boundary engine's admission by the bit, runtime layout version 11 | early in TM1, after a spike in a hood worktree | M |
 | H2 | `Transaction class >> writtenObjects`: the distinct objects of the current attempt's undo log and redo targets, kept already for rollback (ADR-006) | TM1 | S |
 | H3 | A work budget on an attempt that ends it at the boundary with a typed failure | TM4 | S–M |
-| H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect | TM3 | S |
+| H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect. Since the branch's decision T32 only to a granted port — one the process's own open listeners are bound to, or one `manytalk run --connect <port>` names —, every other refused with `NetError` before any attempt; built by slice tessera-hood-grant | TM3 | S |
 | H5 | A data directory grant with append and sync, ranged read, listing, delete (beside main's journal primitives) | TM3 | M |
 | H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
 | H7 | Waiting on many long-lived links without one pool thread each | TM3 or later | M |
@@ -1371,7 +1371,7 @@ branch until the merge (decision T29).
 - **For the threat model** (SECURITY.md): code running in the image now reaches every service
   that listens on the machine's loopback, as a local process does, and still no other host. The
   primitive needs no grant; whether TM3's nodes should be given one (ports named on the command
-  line) before the merge is left open.
+  line) before the merge is left open. (Decided by T32 the same day: slice tessera-hood-grant.)
 - **How TM3 calls it**: `NetSocket connectToPort: aPeerPort timeoutMillis: 1000` in the
   transport's reconnect loop, `nil` meaning "try again after the backoff"; the socket then reads
   and writes frames as an accepted one does, in short polls until H7.
@@ -1410,3 +1410,68 @@ push follows the full check of the first slice (T33, T21's moment).
     apart are not `=`; the wire's tests compare field by field.
   - The phase 0 authority issues a session to anyone who asks the node (`session:`) until TM7's
     security layer.
+
+## Implementation notes of slice tessera-hood-grant (T32; 2026-12-01 14:07 to END)
+
+The administrator's decision T32 (2026-12-01 14:04, "Own listeners + granted ports"): a process
+may connect to the ports it listens on itself and to the ports named when it starts; every other
+port is refused. Slice tessera-hood-connect (H4) had built `netConnect` without a grant, so that
+code in the image reached every service on the machine's loopback. Built on the slice's branch
+from `TESSERA` b4dd0d79; it stays on the branch until the merge (T29).
+
+- **The rule, in the host** (`HostSettings::connectable`). Before any attempt, on both of
+  `netConnect`'s paths (`submit`'s operation and the synchronous `net_operation` of a process
+  outside the scheduler), port P is admitted only when (a) an open listener of the session's pool
+  is bound to `127.0.0.1:P`, whichever process of the image bound it — `netListen`'s and the
+  host's adopted ones alike —, or (b) P is among `HostSettings::connect_ports`, the ports granted
+  when the process started. The pool keeps each listener's address in its handle table and answers
+  `ServicePool::listens_on`; it refuses no port itself — the policy is the host's, as which files
+  a read may reach is. The whole address is compared, so a listener on `::1` is none on
+  `127.0.0.1`. A grant is a port, never an address.
+- **A listener closed since no longer counts.** A listener counts from the `netListen` that bound
+  it until the `netClose` of it (or the pool's stop): once closed, its port is no longer the
+  process's, and another program may bind it the next moment — the case the rule exists for —, so
+  a connect to it is refused unless the port is granted. The look is one, before the attempt: a
+  listener the image closes between the look and the attempt leaves the attempt to the operating
+  system, which refuses it (`nil`) unless another program took the port in that moment.
+- **What a refused port signals.** The primitive fails (`HostError::Io` with
+  `host::CONNECT_NOT_GRANTED`), never `nil`, which says "refused or not made in time, try again".
+  The host's reason does not reach the image (`PRIMITIVES.md`, "Failure"), so `NetSocket class >>
+  primConnect:timeout:`'s body names the argument it finds wrong — a port outside 1 to 65535, a
+  timeout that is neither `nil` nor a SmallInteger of at least 0 — and else the rule: `NetError`
+  with `cannot connect to 127.0.0.1 port P: not granted (a process connects only to the ports its
+  own open listeners are bound to and to those granted when it starts: manytalk run --connect P),
+  or no descriptor was left` — the last clause because an attempt that fails for want of a
+  descriptor or an ephemeral port falls through the same body.
+- **The grant**: `manytalk run --connect <port>`, repeatable, a port from 1 to 65535 parsed as
+  `mcp header --port` parses one; any other value, a missing one, or the option on another command
+  is a usage error with exit status 2 (`unknown test option` and the like). `RunArgs::connect`
+  carries the ports into `HostSettings::connect_ports`, beside H12's `discard_transcript`, before
+  the evaluation runs. `test`, `serve`, `mcp` and every other command grant none, so their images
+  reach their own listeners alone.
+- **What used `netConnect`.** Web-Server's `NetConnectTest` connected to a closed port and expected
+  `nil`; under `manytalk test`, which grants nothing, that port is refused now, so the case expects
+  the rule's `NetError` (`testAPortNoListenerOfTheImageHoldsIsRefused`), and a granted port
+  answering `nil` moved to `run`'s Rust test. Its other cases connect to their own listener.
+  `TesseraNodeServerTest` serves and calls in one image: its own listener, unchanged.
+  `tessera_nodes.rs`'s caller is started with `--connect <the announced port>`, and
+  `TesseraNodeExample`'s comment names it.
+- **TM3's command lines now.** A node: `manytalk run --project tessera --kernel corpus --build-dir
+  <node-dir> --no-step-limit [--connect <peer-port>]... --eval 'TesseraNodeExample serveStock: 0
+  port: 7411'`. A caller: `manytalk run --project tessera --kernel corpus --build-dir <caller-dir>
+  --connect 7411 --eval 'TesseraNodeExample exchangeWithPort: 7411'`. A process must know the
+  ports it will connect to when it starts: nodes that connect to one another need ports fixed
+  before any starts — a port chosen by the system and announced, as the first slice's server does,
+  reaches only processes started after the announcement.
+- **Tests**: `mt-net`'s `pool` (`the_pool_knows_the_addresses_its_open_listeners_are_bound_to`: a
+  bound listener and an adopted one, another address at the port, a listener outside the pool, both
+  closed since); the CLI host's `a_connect_reaches_its_own_listeners_and_granted_ports_alone`
+  (another program's listener and a closed port refused, an own listener reached without a grant
+  and refused once closed, a granted listener reached, a granted port nothing listens on `None`);
+  `cli::tests::parses_runs_connect_grants`; `tests/run.rs`'s
+  `a_connect_reaches_own_listeners_and_granted_ports_alone` (the built binary under both
+  executors: the rule's text, the test's own listener never reached ungranted and reached granted
+  with its bytes, `nil` for a granted port nothing listens on, an own listener and its closing);
+  Web-Server's `NetConnectTest` (the refusal, a listener another process of the image holds reached,
+  the range errors naming their argument); `tessera_nodes.rs` with the grant.
+- **Checks**: CHECKS.

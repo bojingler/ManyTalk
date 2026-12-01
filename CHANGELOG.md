@@ -229,6 +229,14 @@ administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by 
   other failure signals `NetError`. Fixed on the way: on macOS a read of a connection whose both
   directions are shut failed with `Invalid argument` instead of answering its last bytes and the
   end of its input.
+- **`netConnect` needs a grant: `manytalk run --connect <port>`** (the branch's decision T32;
+  slice tessera-hood-grant): a process connects to the ports its own open listeners are bound to
+  — whichever of its processes bound them; a listener closed since no longer counts — and to the
+  ports `--connect` names, repeatable, 1 to 65535 (a node's peers, a caller's server). Every other
+  port, another local service's included, signals `NetError` naming the rule before any attempt,
+  never `nil`; `test`, `serve`, `mcp` and the other commands grant none. TM3's caller is started
+  with `--connect <the node's port>` ([docs/cli.md](docs/cli.md#connecting-out); ADR-008's
+  amendment, SECURITY.md).
 
 ## [0.7.0] - 2026-11-29
 

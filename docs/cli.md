@@ -48,7 +48,7 @@ manytalk --help | -h | --version | -V
 | `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save; with further roots or `--project`, an application's image ([below](#application-projects)) | `<corpus-dir> [<root>…] -o <image>`, `--project <dir>` | [ADR-009](adr/ADR-009-bootstrap-phases-and-native-corpus.md), [ADR-035 B](adr/ADR-035-claude-code-mcp.md) |
 | `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
 | `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> [<root>…] <image>`, `--project <dir>` | [ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md), ADR-035 B.3 |
-| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result; with `--no-step-limit` an evaluation that serves until the process is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md) |
+| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result; with `--no-step-limit` an evaluation that serves until the process is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit`, `--connect <port>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md) |
 | `test` | Runs the image's SUnit tests, one process per test and seed | `--filter`, `--seeds`, `--coverage -o` | ADR-011 A.1, ADR-022 J row 8 |
 | `serve` | Serves the browser tools on 127.0.0.1 and prints their URL; with `--mcp` also the image's MCP endpoint at `/mcp` over Streamable HTTP, with a token of its own ([below](#the-mcp-endpoint-at-mcp)) | `--port`, `--open`, `--sources-dir`, `--token-file`, `--mcp` (with `--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval`) | [ADR-008](adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4, [ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md) |
 | `mcp` | Serves the image's MCP endpoint over standard input and standard output, for Claude Code or another MCP client; with a project, its image built afresh and its sources root the endpoint's write grant ([below](#mcp)); `mcp header` prints the `Authorization` header of a `serve --mcp` for a client's headers helper | `--project <dir>` or `--image <image>`, `--web-port`, `--token-file`, `--open`, `--browser`, `--trace-file`, `--mcp-tools`, `--watch`, `--approval`, `--list-tools`; `header --token-file <file>` or `header --port <n>` | [ADR-035 C.3, D.3](adr/ADR-035-claude-code-mcp.md), D127 |
@@ -674,6 +674,7 @@ fresh process and prints the result's `printString` from inside that process. `m
 | `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and runs in it ([application projects](#application-projects)); not with `--image` |
 | `--build-dir <dir>` | With `--project`: builds the project's image into `<dir>/<name>.mtimage`, the directory made when it is missing, instead of `<project>/build/<name>.mtimage`; with `--image` or without `--project` a usage error ([ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md)) |
 | `--no-step-limit` | Runs the evaluation without the step budget: it ends when it answers, fails or deadlocks, or when the process is stopped ([below](#a-long-running-process)) |
+| `--connect <port>` | Grants `netConnect` the loopback port `<port>`, 1 to 65535; repeatable. Without a grant the image connects only to the ports its own open listeners are bound to, and every other port signals `NetError` before any attempt; any other value is a usage error, and no other command takes the option ([below](#connecting-out)) |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 `Transcript` output is drained before the result is printed, so it comes first, complete and
@@ -693,7 +694,7 @@ T28):
 
 ```
 manytalk run --project <dir> --kernel <corpus> --build-dir <node-dir> --no-step-limit \
-    --eval '<serve>'
+    [--connect <peer-port>]... --eval '<serve>'
 ```
 
 - **`--no-step-limit`** lifts the budget of 200 million steps of the evaluating process's own;
@@ -713,6 +714,24 @@ manytalk run --project <dir> --kernel <corpus> --build-dir <node-dir> --no-step-
   temporary file, which a later build into the same directory removes once it is ten minutes old.
   A background job a script starts (`manytalk run … &`) inherits `SIGINT` ignored, as every such
   job does: stop it with `SIGTERM`.
+
+#### Connecting out
+
+`netConnect` (`NetSocket class >> connectToPort:timeoutMillis:`, on the branch TESSERA) connects
+to `127.0.0.1` alone, and there only to a port it is granted (the branch's decision T32): a port
+one of the image's own open listeners is bound to — whichever of its processes bound it, from the
+`netListen` until its close —, and the ports `--connect <port>` names, given once per port: a
+node's peers, a caller's server. A listener closed since no longer counts: another program may
+bind its port the next moment. Any other port signals `NetError` before any attempt, its text
+naming the rule; never `nil`, which means "refused or not made in time, try again" and which a
+granted port nothing listens on answers. A grant names a port, never an address. `test`, `serve`,
+`mcp` and every other command grant no port, so their images reach their own listeners alone. A
+caller of TM3's example node:
+
+```
+manytalk run --project <dir> --kernel <corpus> --build-dir <caller-dir> --connect 7411 \
+    --eval 'TesseraNodeExample exchangeWithPort: 7411'
+```
 
 ### `test`
 
