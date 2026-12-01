@@ -3,9 +3,9 @@
 Status: Proposed (2026-12-01; the engine plan's step J0, the administrator's decision D163). Written
 by slice WS-J0B beside WS-J0A, which measured where the interpreter's time goes; documents only, no
 code changed. Reviewed and revised the same day, the findings and their resolution at the end;
-WS-J0A's numbers cited and E.7 applied the same day (05:13 onward), which added question 8. Its
-eight questions (the section "Questions for the administrator") are open, and defaults apply until
-the administrator decides. The spike of E is slice WS-J0C's, after this record and WS-J0A; J0's
+WS-J0A's numbers cited and E.7 applied the same day (05:13 onward), which added question 8; its
+eight questions decided by D164 (2026-12-01 about 11:20), every one as recommended. It stays
+Proposed until J0's go/no-go. The spike of E is slice WS-J0C's, after this record and WS-J0A; J0's
 go/no-go follows the spike.
 Date: 2026-12-01
 Spec: §3.3, §4.10, §5.2, §6, §8.2, §8.3, §16 to §20, §21 to §26, §28.3, §28.5, §29, §32, §34.4.
@@ -101,7 +101,7 @@ machine, the administrator's questions and a go/no-go.
 goes (J0; WS-J0A)", 2026-12-01, as corrected after its review; main 9f42adc8 under the reference
 executor, at L0 with L1 beside). **Measured under the night's background load** — 4 to 9 % total CPU
 from macOS's own services — in D150's form (start and settle below 10 %, a run read at 5 % or more
-marked and repeated once): the integrator's decision for the administrator's approval. Every figure
+marked and repeated once): the integrator's decision, approved by D164 (question 8). Every figure
 below carries that caveat. A step's time is the doit's own clock over the steps a measuring build
 counts; a share is a category's fraction of the interpreter thread's samples (Instruments' time
 profiler at 100 µs over the line-table build, which reads the release rows within 4 % on ten of
@@ -205,11 +205,11 @@ question 7.
 | G3 | Cranelift (`cranelift-jit` 0.138.0, Apache-2.0 WITH LLVM-exception) | a normal dependency of a runtime crate, against ADR-007's rule: thirteen normal dependencies of its own (among them `libc`, `memmap2`, `region` and `windows-sys`) before `cranelift-codegen`'s | both, with stack maps | an IR and a register allocator per method, slower to compile than templates; a fit for T3 rather than T1; the binary and the third-party notice grow (D154, D161) |
 | G4 | dynasm-rs (the `dynasm` macros, `dynasmrt` 5.1.0, MPL-2.0) | a dependency: a procedural macro at build time and a small runtime, MPL-2.0's file-level terms in the notice | both, written as assembly | G1 with the encoding done by the library |
 
-*Recommendation: G1.* T1's templates are small; the exits, the helpers' calling convention and the
-store site's helper are the design's centre and stay in the project's hands; the runtime stays std
-only. The encoders are tested against golden encodings: the bytes of each instruction form, kept in
-the tests and checked by a tool against the system's disassembler wherever one is installed. G3 is
-the candidate for T3, a dependency decision then.
+*Recommendation: G1; decided by D164 (question 1).* T1's templates are small; the exits, the
+helpers' calling convention and the store site's helper are the design's centre and stay in the
+project's hands; the runtime stays std only. The encoders are tested against golden encodings: the
+bytes of each instruction form, kept in the tests and checked by a tool against the system's
+disassembler wherever one is installed. G3 is the candidate for T3, a dependency decision then.
 
 **A.3 The unit, and how code is shared.**
 
@@ -656,7 +656,8 @@ run unsigned from a plain directory).
   prompt belongs to a start from Explorer, before any code is generated (ADR-024 E.2; WS-J0W's
   inference, not observable over a remote shell). No signing, entitlement or setting is needed.
 
-**C.4 The foreign functions, and the crate that holds the `unsafe`** (question 5).
+**C.4 The foreign functions, and the crate that holds the `unsafe`** (question 5; decided by D164:
+as designed here).
 
 - *macOS* (`libSystem`): `mmap` with `PROT_EXEC` and `MAP_JIT` (D130's `mmap` maps "anonymous,
   private, readable and writable" pages today), `pthread_jit_write_protect_np`,
@@ -732,11 +733,12 @@ runs inside attempts is not read (the ten tests and the two programs run outside
 - (b) every Level 0 mode interpreted, recorded as the decision, a `--level0` session running no
   compiled code, with a test that says so.
 
-*Recommendation: (b)* for the first release, (a) left open for J4 or later. WS-J0A (Context):
-restricted Level 0 costs 2 to 6 % a step and leaves the division unchanged, so (a) would carry most
-of `Plain`'s gain into a `--level0` session's continuation at J4's size. (b) stays recommended
-because both flags are off by default, the levers wait for a larger corpus (D79, D81), and ADR-029
-E.4 expects fewer sends to clear the 15 µs floor once bodies run faster. Question 3.
+*Recommendation: (b)* for the first release, (a) left open for J4 or later; decided by D164
+(question 3: Level 0 interpreted). WS-J0A (Context): restricted Level 0 costs 2 to 6 % a step and
+leaves the division unchanged, so (a) would carry most of `Plain`'s gain into a `--level0` session's
+continuation at J4's size. (b) stays recommended because both flags are off by default, the levers
+wait for a larger corpus (D79, D81), and ADR-029 E.4 expects fewer sends to clear the 15 µs floor
+once bodies run faster. Question 3.
 
 ### E. The spike (item 6; slice WS-J0C)
 
@@ -867,29 +869,31 @@ WS-J0A's floors, 0.6 ns a bytecode among them, is read beside).
   leave about 14×), still far above 2.0.
 
 **E.8 Its bound.** Size M. At most three holds of at most 60 minutes each (planned at most 48) under
-the measuring lock, D55's quiet rule (60 s below 5 %) or, only as question 8 decides, D150's form,
-booked in the measuring schedule beside the other sessions that measure, on the release machine. The
-plan, by the 0.7.0 rows' times on one worker (about 7 s for the nine rows' loops, start-ups and
-readings besides): hold 1 at L0, every arm (three or four) through the nine rows, a warm-up and five
-runs each, then the exit stress over the eight rows on the JIT's arm, about 15 to 25 minutes with
-the bench's readings and settle guards; hold 2 the same at L1; hold 3 kept for a row read under load
-(5 % or more) and repeated, or a fourth arm that missed the first two; every binary built from a
-`git archive` of the branch's commit, its SHA-256 recorded. If the subset does not run correctly
-within the slice, WS-J0C reports what it has, and the go/no-go reads marginal at best.
+the measuring lock, D55's quiet rule (60 s below 5 %) first and, after 30 minutes of waiting in a
+booked slot, D150's form — start and settle below 10 %, a run read at 5 % or more marked and
+repeated once, the load recorded through the hold, the readings carrying that caveat (question 8,
+D164) —, booked in the measuring schedule beside the other sessions that measure, on the release
+machine. The plan, by the 0.7.0 rows' times on one worker (about 7 s for the nine rows' loops,
+start-ups and readings besides): hold 1 at L0, every arm (three or four) through the nine rows, a
+warm-up and five runs each, then the exit stress over the eight rows on the JIT's arm, about 15 to
+25 minutes with the bench's readings and settle guards; hold 2 the same at L1; hold 3 kept for a row
+read under load (5 % or more) and repeated, or a fourth arm that missed the first two; every binary
+built from a `git archive` of the branch's commit, its SHA-256 recorded. If the subset does not run
+correctly within the slice, WS-J0C reports what it has, and the go/no-go reads marginal at best.
 
 ### F. The slices J1 to J5 (item 8)
 
 | Slice | What | Size | Machines | From the administrator |
 |---|---|---|---|---|
-| T0 (question 7's (b)) | The interpreter's two fixes: the frame's bytecodes located once per activation, the decode inlined or driven by a table; the flag-off rows at two layouts | S to M | the release machine; quiet holds for its rows | question 7 |
+| T0 (D164, question 7) | The interpreter's two fixes: the frame's bytecodes located once per activation, the decode inlined or driven by a table; the flag-off rows at two layouts | S to M | the release machine; holds for its rows under E.8's rule | decided (D164) |
 | WS-J0C | The spike (E) and C.5's macOS probe | M | the release machine: at most three holds | nothing beyond this record |
-| J1 | `Plain` on arm64 behind `--jit on` or `off` (off by default) and `MANYTALK_JIT`; `mt-jit` with G1's arm64 encoder and A.5's templates; the region through `mt-platform` (C.2, C.4); B's mechanisms and tests; the differential, the exit stress, GC stress and the bypass test in `scripts/check.sh`; the flag-off guard rows at two layouts and the rows with the JIT on; `docs/cli.md`; the amendments below. In three parts: J1a the crate, `mt-core`'s stack and the frame record (B.10), the region, `run_jit` with its entry points, the templates without sends (every send an exit); J1b inline caches, linked frames and returns, the closures' activations, the region's flush (A.4); J1c the oracle, the stresses, the gates and the readings | J1a M, J1b M to L, J1c M: together L to XL, above the engine plan's first estimate (L) | the release machine; quiet holds for the readings | questions 1 and 5 decided (the generator, the crate, the foreign functions) before J1a |
+| J1 | `Plain` on arm64 behind `--jit on` or `off` (off by default) and `MANYTALK_JIT`; `mt-jit` with G1's arm64 encoder and A.5's templates; the region through `mt-platform` (C.2, C.4); B's mechanisms and tests; the differential, the exit stress, GC stress and the bypass test in `scripts/check.sh`; the flag-off guard rows at two layouts and the rows with the JIT on; `docs/cli.md`; the amendments below. In three parts: J1a the crate, `mt-core`'s stack and the frame record (B.10), the region, `run_jit` with its entry points, the templates without sends (every send an exit); J1b inline caches, linked frames and returns, the closures' activations, the region's flush (A.4); J1c the oracle, the stresses, the gates and the readings | J1a M, J1b M to L, J1c M: together L to XL, above the engine plan's first estimate (L) | the release machine; quiet holds for the readings | decided by D164 (questions 1 and 5: the generator, the crates, the foreign functions) |
 | J2 | x86-64: its templates and encoder; Windows' region (C.3) and its views (B.7); Windows on arm64 kept compiling; the gates on Windows with the JIT on | M to L | the administrator's Windows machine: a build and suite visit (about two hours) and a readings visit (about three hours), each told a day ahead; the Linux machine optional, untimed, for the x86-64 templates' tests | the visits |
 | J3 | The ownership test made cheap (a fifth of an attempt's time, WS-J0A), then the `InAttempt` mode compiled (D.3) | L | the release machine; its Windows run within J2's or J5's visit | question 3 |
 | J4 | Level 0: D.4 (b) recorded with its test, or D.4 (a) | S for (b), M to L for (a) | the release machine | question 3 |
 | J5 | The default's go/no-go: both release gates with the JIT on, §34.4's baseline with the JIT on and off, the release (a minor version) | M | the release machine; the administrator's Windows machine for its gate (about a day) | question 2; the go/no-go; the release |
 
-*The order*: T0's slice first should question 7 choose (b), then WS-J0C, then J0's go/no-go (the
+*The order* (D164, question 7): T0's slice first, then WS-J0C, then J0's go/no-go (the
 administrator's, on E.6's statuses); J1a, J1b, J1c in turn; J2 after J1b, once the templates' shape
 is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J2 is question 3's
 (a). Section 4's tuning steps read after J5.
@@ -909,10 +913,10 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
   packing. E.5's off arm over main's build reads the cost first, and J1's guard rows at two layouts
   read it again.
 - Process records change in J1 (the frame record's fields and C layouts, the two stacks' type;
-  ADR-003). `unsafe` grows in three places, each an amendment of ADR-007: a fourth crate opting in,
-  `mt-jit`, with its shims; a new `unsafe` item inside a crate that already opts in, `mt-core`'s
-  stack type, so no fifth crate; and `mt-platform`'s executable memory on both platforms (also
-  ADR-024). The first two are question 1's, the third question 5's.
+  ADR-003). `unsafe` grows in three places, each decided by D164 and amended into ADR-007 by J1 (J2
+  for Windows' functions): a fourth crate opting in, `mt-jit`, with its shims, and a new `unsafe`
+  item inside a crate that already opts in, `mt-core`'s stack type, so no fifth crate (question 1);
+  and `mt-platform`'s executable memory on both platforms, also ADR-024's (question 5).
 - The reference executor, replay, the stage gates' oracle and the image format stay as they are;
   machine code is never saved.
 - The collector's share of the time grows as the mutator's shrinks (Context; the engine plan's
@@ -941,8 +945,11 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
 - **ADR-022, ADR-028** (J4): D.4's decision.
 - **The engine plan and the roadmap** (this slice): J0's row and item 4, J0 under way.
 
-## Questions for the administrator (item 7; open)
+## Questions for the administrator (item 7; decided on 2026-12-01 by D164)
 
+The administrator, 2026-12-01 about 11:20, shown the record after its review and re-check with
+WS-J0A's numbers, chose the recommended option of every question (D164). The options stay as they
+were put, the record of what was weighed; the text they settle follows the decisions.
 1. **The code generator, and the crate that holds the generated code's `unsafe`** (A.2, B.10).
    - (a) G1: hand-written templates per architecture through an encoder in the repository, no
      dependency; a fourth crate, `mt-jit`, opting into `unsafe`, and the stacks' type as a new
@@ -955,6 +962,8 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
    - *Recommendation: (a).* T1's value lies in its exits, its helpers' calling convention and its
      store-site helper, which stay the project's own; the runtime stays std only, as every runtime
      crate is today. Cranelift is the candidate for an optimising tier, decided with it.
+   - *Decided 2026-12-01 by D164*: (a), G1 with `mt-jit` and `mt-core`'s new `unsafe` item, ADR-007
+     to be amended by J1, as recommended.
 2. **Whether the JIT is ever on by default** (F's J5).
    - (a) Never: an option for good, off by default.
    - (b) On by default once J5's go/no-go reads both release gates and §34.4's baseline with it on,
@@ -962,6 +971,8 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
    - (c) On by default on macOS alone.
    - *Recommendation: (b).* The JIT is worth its code only if most programs run it; J5's gates and
      baseline are the evidence, and the opt-out keeps the interpreter one flag away.
+   - *Decided 2026-12-01 by D164*: (b), on by default once J5's gates and baseline pass with it on,
+     `--jit off` the opt-out, as recommended.
 3. **Which modes it must cover before a release** (D).
    - (a) `Plain` alone for a release behind the flag (after J2, a preview); transactions (J3) before
      the default is switched on; Level 0 left interpreted (D.4 (b)).
@@ -973,6 +984,8 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
      large J3 moves before the first release. Restricted Level 0 costs 2 to 6 % a step with the
      division unchanged; both Level 0 flags are off by default and their levers wait for a larger
      corpus (D79, D81).
+   - *Decided 2026-12-01 by D164*: (a), `Plain` first, J3 before the default is switched on, Level 0
+     interpreted, as recommended.
 4. **Whether M10 interleaves** (B.1).
    - (a) M10 after the JIT's first release, the engine plan's order (its section 5).
    - (b) M10's debugger and `become:` interleaved before J3, so that the JIT is built against them.
@@ -981,6 +994,7 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
      features need of the JIT only what B.1 states: a `become:` drops the inline caches in its stop,
      an edit is a new method under a new epoch, a persisted image holds no machine code. Nothing in
      M10 changes T1's design, and M10's parcels bring the larger corpus J5 and the levers want.
+   - *Decided 2026-12-01 by D164*: (a), M10 after the JIT's first release, as recommended.
 5. **Executable memory while the archives are unsigned, and its foreign functions** (C).
    - (a) C as designed: on macOS `MAP_JIT` with the per-thread switch in the linker-signed binary,
      no hardened runtime and no entitlement; on Windows dual mapping, a section backed by the paging
@@ -997,6 +1011,7 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
      signing, entitlement or setting is asked by either system for this (C.2, C.3).
    - *Recommendation: (a).* It keeps W^X at every address on both systems at the lowest price per
      patch, and C.1's one region keeps (d) open without a change of design.
+   - *Decided 2026-12-01 by D164*: (a), executable memory as C designs it, as recommended.
 6. **The go/no-go's thresholds** (E.6, E.7).
    - (a) As fixed in E.6: go at r(`Plain`), r(`loop`) and r(`send`) at most 0.50 and r(`block`) at
      most 0.80, with no row above 1.05; marginal up to 0.67; E.7's stop rules on WS-J0A's zero-floor
@@ -1005,6 +1020,7 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
    - (c) Looser: r(`Plain`) at most 0.80 with no harm.
    - *Recommendation: (a)*, for E.6's reasons; whichever is chosen, it is fixed before the spike's
      numbers.
+   - *Decided 2026-12-01 by D164*: (a), the thresholds as E.6 and E.7 fix them, as recommended.
 7. **A cheaper interpreter step first (T0)?** (A.1; the review's finding 10.)
    - (a) No: the spike and J1 as planned; the interpreter keeps its step.
    - (b) T0 first, bounded to two fixes of what WS-J0A locates: the frame's bytecodes located once
@@ -1026,6 +1042,7 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
      with what T0 does not reach. The price is one slice of size S to M before the spike, and a
      ratio for T1 less flattering by design. If dispatch still dominates after the two fixes,
      threaded dispatch and superinstructions are a later bounded look (D75), not a precondition.
+   - *Decided 2026-12-01 by D164*: (b), T0 first, as recommended.
 8. **The spike's holds if the release machine does not reach quiet** (E.8).
    - (a) D55's rule alone (60 s below 5 %), waiting night after night if need be.
    - (b) D55's rule first; after 30 minutes of waiting in a booked slot, D150's form — start and
@@ -1037,6 +1054,8 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
      reached 5 % (WS-J0A waited 57 minutes, then measured at 4 to 9 %), and (b) keeps the stricter
      rule wherever the machine allows it. Approving WS-J0A's use of D150's form is the same
      decision.
+   - *Decided 2026-12-01 by D164*: (b), D55's rule first and D150's form after 30 minutes in a
+     booked slot, which approves WS-J0A's holds of the night of 2026-12-01, as recommended.
 
 ## What the record does not settle
 
