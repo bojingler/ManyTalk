@@ -1,4 +1,4 @@
-"I am the wire form of what a caller and a node send each other (milestone TM3), class side only: canonical encodings (TCE-1) of the port's own arrays, each a frame's payload (TesseraFrames). A delivery is [1, operation, argument]: 1 submit and 2 lookUp with an attempt [key, binding, statement or null, attemptId, references, code], 3 query with [queryBytes, references], 4 hello with null, 5 session with a caller's name. An answer is [2, kind, outcome, receipt, revision, text, references] for a home's response (TesseraResponse; text null, [0, a Symbol's bytes], [1, a String's bytes] or [2, an Array]), [3, timeline, homeId, rootOid] for hello, [4, statement] for a session, [5, message] for a delivery the node could not read. A reference is [oid, className]; a code locator [identity, className, isMeta, selector, blockIndex]; names travel as UTF-8 bytes, since TCE-1 has no text. What is decoded is read-only at every level, so that it crosses to a home's actor. A payload that is none of these is a TesseraFrameError."
+"I am the wire form of what a caller and a node send each other (milestone TM3), class side only: canonical encodings (TCE-1) of the port's own arrays, each a frame's payload (TesseraFrames). A delivery is [1, operation, argument]: 1 submit and 2 lookUp with an attempt [key, binding, statement or null, attemptId, references, code], 3 query with [queryBytes, references], 4 hello with null, 5 session with a caller's name. An answer is [2, kind, outcome, receipt, revision, text, references] for a home's response (TesseraResponse; text null, [0, a Symbol's bytes], [1, a String's bytes], [2, an Array] or [3, an Integer]: a redirect's leader, a node id), [3, timeline, homeId, rootOid] for hello, [4, statement] for a session, [5, message] for a delivery the node could not read. A reference is [oid, className]; a code locator [identity, className, isMeta, selector, blockIndex]; names travel as UTF-8 bytes, since TCE-1 has no text. What is decoded is read-only at every level, so that it crosses to a home's actor. A payload that is none of these is a TesseraFrameError."
 Class {
 	#name : #TesseraWire,
 	#superclass : #IdentityObject,
@@ -141,6 +141,7 @@ TesseraWire class >> textFrom: aStructure [
 	aStructure first = 0 ifTrue: [ ^ (aStructure at: 2) utf8Decoded asSymbol ].
 	aStructure first = 1 ifTrue: [ ^ (aStructure at: 2) utf8Decoded ].
 	aStructure first = 2 ifTrue: [ ^ (aStructure at: 2) asReadOnlyCopy ].
+	(aStructure first = 3 and: [ (aStructure at: 2) isInteger ]) ifTrue: [ ^ aStructure at: 2 ].
 	^ self refuse: 'a response text of no form'
 ]
 
@@ -150,5 +151,6 @@ TesseraWire class >> textStructure: aText [
 	aText isSymbol ifTrue: [ ^ { 0. aText asString utf8Encoded } ].
 	aText isString ifTrue: [ ^ { 1. aText utf8Encoded } ].
 	aText isArray ifTrue: [ ^ { 2. aText } ].
+	aText isInteger ifTrue: [ ^ { 3. aText } ].
 	^ self refuse: 'a response text the wire has no form for'
 ]

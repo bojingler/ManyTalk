@@ -20,13 +20,18 @@ TesseraNodeServer class >> idleMillis [
 
 { #category : #serving }
 TesseraNodeServer >> answerTo: somePayload [
-	"The answer's bytes to one delivery."
+	"The answer's bytes to one delivery. A delivery the home or the authority fails on is answered as a refusal naming the failure, and serving goes on (a node in a process serves until the process ends)."
 	| delivery |
 	delivery := [ TesseraWire deliveryFrom: somePayload ] on: TesseraFrameError do: [ :e | e return: nil ].
 	delivery ifNil: [ ^ TesseraWire errorBytes: 'a delivery the wire does not know' ].
-	delivery first = #hello ifTrue: [ ^ TesseraWire helloBytes: self currentFacts ].
-	delivery first = #session: ifTrue: [ ^ TesseraWire sessionBytes: (authority request: #issueSessionTo: with: (delivery at: 2) first) observation value ].
-	^ TesseraWire responseBytes: (home request: delivery first withArguments: (delivery at: 2)) observation value
+	^ [ delivery first = #hello
+			ifTrue: [ TesseraWire helloBytes: self currentFacts ]
+			ifFalse: [
+				delivery first = #session:
+					ifTrue: [ TesseraWire sessionBytes: (authority request: #issueSessionTo: with: (delivery at: 2) first) observation value ]
+					ifFalse: [ TesseraWire responseBytes: (home request: delivery first withArguments: (delivery at: 2)) observation value ] ] ]
+		on: Error
+		do: [ :e | e return: (TesseraWire errorBytes: 'the node failed on the delivery: ' , e class name , ': ' , (e messageText ifNil: [ '' ])) ]
 ]
 
 { #category : #serving }
