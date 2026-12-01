@@ -50,7 +50,10 @@ TesseraNodeLoopTest >> leader [
 
 { #category : #running }
 TesseraNodeLoopTest >> setUp [
+	"A test that needs real time is skipped on a virtual clock (sleepsInRealTime): it runs in the image and under the parallel executor."
 	| homeId theAddresses theHomes theGroup runner |
+	((self realTimeTests includes: self selector) and: [ self sleepsInRealTime not ])
+		ifTrue: [ ^ self skip: 'a virtual clock (manytalk test''s reference executor): real-time loops run in the image and under --parallel' ].
 	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'tessera-node' utf8Encoded ])) reference.
 	homeId := (authority request: #createHome) observation value.
 	configuration := TesseraHomeConfiguration
@@ -83,7 +86,7 @@ TesseraNodeLoopTest >> tearDown [
 	"Stop every loop that still runs, and wait until each has (its life cell says 2)."
 	addresses isNil ifTrue: [ ^ self ].
 	addresses do: [ :each | (each life at: 1) = 2 ifFalse: [ (SharedQueue on: each inbox) nextPut: { #stop. #(). nil } asReadOnlyCopy ] ].
-	self waitUntil: [ addresses allSatisfy: [ :each | (each life at: 1) = 2 ] ] millis: 10000
+	self waitUntil: [ addresses allSatisfy: [ :each | (each life at: 1) = 2 ] ] millis: self patience
 ]
 
 { #category : #tests }
@@ -100,7 +103,7 @@ TesseraNodeLoopTest >> testAStoppedLoopIsAnsweredByThePortItself [
 TesseraNodeLoopTest >> testThreeLoopsElectCommitAndApply [
 	| var leader root target alice response var digests |
 	leader := nil.
-	self assert: (self waitUntil: [ (leader := self leader) notNil ] millis: 20000) description: 'one leader within 20 s'.
+	self assert: (self waitUntil: [ (leader := self leader) notNil ] millis: self patience) description: 'one leader'.
 	root := ((homes at: leader) request: #open) observation value.
 	target := RemoteStandIn for: TesseraStock oid: root oid timeline: 1.
 	alice := TesseraSession issuedBy: authority to: 'alice' utf8Encoded.
@@ -108,7 +111,7 @@ TesseraNodeLoopTest >> testThreeLoopsElectCommitAndApply [
 	self assert: response isCommitted.
 	self assert: response result equals: 2.
 	digests := nil.
-	self assert: (self waitUntil: [ (digests := self digests) asSet size = 1 ] millis: 10000) description: 'every replica applied the same entries (§2.2)'.
+	self assert: (self waitUntil: [ (digests := self digests) asSet size = 1 ] millis: self patience) description: 'every replica applied the same entries (§2.2)'.
 	self assert: (homes allSatisfy: [ :each | (each request: #revision) observation value > 0 ]) description: 'every replica holds the home'
 ]
 
@@ -125,11 +128,11 @@ TesseraNodeLoopTest >> waitUntil: aBlock millis: milliseconds [
 
 { #category : #helpers }
 TesseraNodeLoopTest >> ask: aSelector with: someArguments at: aNode [
-	"The loop's answer to a question, or nil when none comes within five seconds."
+	"The loop's answer to a question, or nil when none comes within the patience."
 	| cell |
 	cell := SharedQueue new: 1.
 	(SharedQueue on: (addresses at: aNode) inbox) nextPut: { aSelector. someArguments asReadOnlyCopy. cell reference } asReadOnlyCopy.
-	(self waitUntil: [ cell isEmpty not ] millis: 5000) ifFalse: [ ^ nil ].
+	(self waitUntil: [ cell isEmpty not ] millis: self patience) ifFalse: [ ^ nil ].
 	^ cell next
 ]
 
@@ -141,7 +144,7 @@ TesseraNodeLoopTest >> testTheHomeOpensOnceOnWhicheverNodeLeads [
 	self assert: (self waitUntil: [
 			roots := (homes collect: [ :each | (each request: #openIfLeading) observation value ]) asArray.
 			roots allSatisfy: [ :each | each notNil ] ]
-		millis: 20000) description: 'every replica holds the root within 20 s'.
+		millis: self patience) description: 'every replica holds the root'.
 	self assert: (roots collect: [ :each | each oid ]) asSet size equals: 1.
 	entries := self ask: #entriesFrom with: #(1) at: 1.
 	self assert: (entries select: [ :each | each type = #installation ]) size equals: 1
@@ -154,4 +157,25 @@ TesseraNodeLoopTest >> testEveryNodeBuildsTheSameConfiguration [
 	configurations := (1 to: 2) collect: [ :i |
 		TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'tm3' utf8Encoded) deployment: 'tm3' utf8Encoded root: #TesseraStock classes: #(#TesseraStock) ].
 	self assert: (configurations collect: [ :each | { each home. each group. each manifest. each credential. each floor. each lowSerial. each highSerial } ]) asSet size equals: 1
+]
+
+{ #category : #helpers }
+TesseraNodeLoopTest >> patience [
+	"How long a wait on the loops may take: 20 s; they elect and commit within a second or two in the image and under the parallel executor, where sleeps take real time (sleepsInRealTime)."
+	^ 20000
+]
+
+{ #category : #running }
+TesseraNodeLoopTest >> sleepsInRealTime [
+	"Whether a sleep here takes real time, asked before any loop runs: a sleep of 50 ms with nothing else to run. manytalk test's reference executor keeps a virtual clock, on which such a sleep ends at once and any sleep ends only when no I/O is pending (ADR-011's notes WS-K3), so that loops polling sockets crawl at the pace of the I/O's time limits; the image, run, serve and the parallel executor sleep on the monotonic clock."
+	| began |
+	began := SystemClock monotonicMillis.
+	SystemClock sleepMillis: 50.
+	^ SystemClock monotonicMillis - began >= 40
+]
+
+{ #category : #running }
+TesseraNodeLoopTest >> realTimeTests [
+	"The tests that need the loops' elections and heartbeats in real time."
+	^ #(#testThreeLoopsElectCommitAndApply #testTheHomeOpensOnceOnWhicheverNodeLeads)
 ]

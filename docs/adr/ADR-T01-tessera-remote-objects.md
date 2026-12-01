@@ -1510,6 +1510,36 @@ push follows the full check of the first slice (T33, T21's moment).
   - **Open:** a write to a peer that does not read blocks the loop until the write's time limit
     (H7's ground); a follower's home reads the whole committed suffix it has not applied in one
     answer.
+  - **Under `manytalk test`'s reference executor** the loop tests crawled: 321 s for the
+    package's eight tests in one run, and a wait of 20 s missed in another, where the image takes
+    about a second for each and `--parallel` runs the whole project in 21 s. The cause is by
+    design (ADR-011's notes WS-K3, `session.rs` "The clock"; the main session's answer, 23:3x):
+    `test` keeps the reference executor's **virtual clock**, on which a sleep ends only when
+    nothing else can run and no service operation is pending, so that an interleaving stays a
+    function of its seed; with sockets open a read or an accept is nearly always pending, and
+    every sleep waits for its time limit. `run`, `serve`, the MCP image and the parallel executor
+    sleep on the monotonic clock. So the two tests that need real elections and heartbeats skip
+    on a virtual clock, which `sleepsInRealTime` finds before any loop runs: a sleep of 50 ms
+    with nothing else to run ends at once there. They run in the image and under `--parallel`;
+    the other six node tests run under both executors. A `test` option for the monotonic clock
+    would be a main slice; TM3 does not need it, since the gate runs processes under `run`.
+- **The gate across processes** (slice 3d, 2026-12-01 22:3x to 23:2x). `tessera_nodes.rs` gained
+  its second case, `a_request_runs_once_across_the_end_of_its_leader`:
+  - **Setup.** Three node processes (`TesseraNodeMain`) on six free loopback ports, each with a
+    build directory and a data directory of its own and granted the other two peer ports. A
+    caller in a fourth process (`TesseraNodeExample leaderChangeWithPorts:`) is granted the three
+    client ports.
+  - **The run.** The caller finds the leader by following redirects and replenishes the stock by
+    two under one key there. It says `committed at node <n>`, and the harness kills that node's
+    process with `SIGKILL`, a crash. The caller retries the key at the two nodes that remain:
+    the new leader's readiness applies the old leader's entries, finds the key recorded and
+    answers from the record with the same receipt (§1.4, §2.1, §2.2). The count reads 2.
+  - **The restart.** The killed node restarts over its data directory, rejoins and applies its
+    log; a second caller finds its replica holding the root again.
+  - **Result.** Both cases of the file passed on the first run, in 98 s in a debug build; most
+    of that is the processes' image builds.
+  - **Still to come:** the processes' histories to the checker written apart (T27), and more of
+    §8's faults across processes (a lost reply, a crash during application).
 - **Found on the way.**
   - A value class compares an Array or ByteArray field by identity, so two equal requests decoded
     apart are not `=`; the wire's tests compare field by field.

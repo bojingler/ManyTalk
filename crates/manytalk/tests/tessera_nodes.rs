@@ -383,6 +383,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
             && answer.contains(": committed, same receipt true; read 2'"),
         "the caller's line: {answer}\n{seen:#?}"
     );
+    println!("the caller: {answer}");
     // The node that ended restarts over its data directory, and its replica holds the home again.
     let child = start_node(&tessera, &corpus, &dir, leader, (peers, clients), &lines);
     processes.0[leader - 1] = Some(child);
