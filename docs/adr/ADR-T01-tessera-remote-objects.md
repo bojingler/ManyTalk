@@ -1118,10 +1118,13 @@ its first slice (allocation by term, above):
   `TesseraWorldAddress`): `propose:home:payload:`, `leaderTermFor:`, `leaderHint`,
   `committedIndex`, `entriesFrom:`, `crashPoint:`. The home applies every committed entry in index
   order (`applyThrough:`), so a new leader applies the inherited prefix before its block; a
-  follower answers a redirect; a proposal whose voter leaves leadership answers `OutcomeUnknown`
-  (§2.5); crash points are armed in the port and checked in the home without a send, since an
-  actor's send is refused inside a transaction (`#afterInstall` is §2.2's case: the installing
-  transaction aborts, nothing half installed).
+  follower answers a redirect; a proposal whose voter leaves leadership answers an attempt or a
+  status lookup `OutcomeUnknown` (§2.5) and a strict query `Unavailable` — a read that cannot give
+  its service, never the failure or the result whose `NoOp` or observation did not commit (§1.4,
+  §2.3; §7.2's "failure from a deposed leader", 2026-12-01, where `OutcomeUnknown` had been
+  answered to queries too); crash points are armed in the port and checked in the home without a
+  send, since an actor's send is refused inside a transaction (`#afterInstall` is §2.2's case: the
+  installing transaction aborts, nothing half installed).
 - **The decisive test** (`TesseraGroupTest`, §8): reserve the last item, lose the reply, crash
   during application, replace the leader, retry — the recorded outcome, no second reservation,
   one shipment instruction, the next buyer sold out, the crashed replica replayed to the others'

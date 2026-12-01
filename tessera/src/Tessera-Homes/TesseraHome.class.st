@@ -861,7 +861,7 @@ TesseraHome >> place: aDelivery kind: aKind key: aKeyDigest digest: aDigest [
 
 { #category : #queue }
 TesseraHome >> serveNext [
-	"Serve the queue's first group, which leaves the queue (§6.2): its one entry — or the response of an attempt in progress that proposed none — answers every member, each by its digest; a leadership lost while its entry waits answers each OutcomeUnknown (§2.5). A crash point may end the turn before the replies."
+	"Serve the queue's first group, which leaves the queue (§6.2): its one entry — or the response of an attempt in progress that proposed none — answers every member, each by its digest; a leadership lost while its entry waits answers each as lostLeadershipResponseFor: says. A crash point may end the turn before the replies."
 	| group answers |
 	group := queue next.
 	group ifNil: [ ^ self ].
@@ -870,7 +870,7 @@ TesseraHome >> serveNext [
 		on: TesseraLeadershipLost
 		do: [ :e |
 			leaderTerm := nil.
-			e return: (self every: group gets: TesseraResponse outcomeUnknown) ].
+			e return: (self every: group gets: (self lostLeadershipResponseFor: group)) ].
 	self crashPoint: #beforeReply.
 	answers do: [ :each | self answer: each first with: each last ]
 ]
@@ -1080,4 +1080,12 @@ TesseraHome >> changedVersionsOf: someObjects [
 		bytes := TesseraTce encode: version.
 		(versionBytes at: (TesseraObjectVersions oidOf: version) ifAbsent: [ nil ]) = bytes ifFalse: [ changed add: { version. bytes } ] ].
 	^ changed asArray
+]
+
+{ #category : #queue }
+TesseraHome >> lostLeadershipResponseFor: aGroup [
+	"How the members of a group are answered when the leadership is lost while its entry waits, which then never commits: a query Unavailable — a read that cannot give its service (§1.4), never OutcomeUnknown, which stands for an identified mutating request, nor the result or the failure its evaluation found, whose observation or NoOp did not commit (§2.3; §7.2, 'A failure from a deposed leader') —; an attempt or a status lookup OutcomeUnknown (§1.4, §2.5)."
+	^ aGroup kind = #query
+		ifTrue: [ TesseraResponse unavailable: #LeadershipLost ]
+		ifFalse: [ TesseraResponse outcomeUnknown ]
 ]

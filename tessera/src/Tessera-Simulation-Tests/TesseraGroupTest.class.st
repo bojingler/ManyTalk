@@ -1,4 +1,4 @@
-"TESSERA §1.2's example on a simulated group of three voters (TesseraGroupCase; TesseraWorld; the TESSERA session's TM2 design): the home opens on the leader and every replica applies what commits; a request commits once through the group and its retry answers its receipt; and the decisive Phase 0 test of §8 — reserve the last item, lose the reply, crash during application, replace the leader, retry: the caller obtains the recorded outcome without a second reservation or shipment instruction, the crashed replica recovers by replay to the others' state, and the next buyer is sold out. exportHistories writes these runs, and TesseraGroupRecoveryTest's, as the checker's histories."
+"TESSERA §1.2's example on a simulated group of three voters (TesseraGroupCase; TesseraWorld; the TESSERA session's TM2 design): the home opens on the leader and every replica applies what commits; a request commits once through the group and its retry answers its receipt; the decisive Phase 0 test of §8 — reserve the last item, lose the reply, crash during application, replace the leader, retry: the caller obtains the recorded outcome without a second reservation or shipment instruction, the crashed replica recovers by replay to the others' state, and the next buyer is sold out; and §7.2's failure from a deposed leader: strict queries a cut-off leader evaluates are answered Unavailable, never with a failure or result it could not log. exportHistories writes these runs, and TesseraGroupRecoveryTest's, as the checker's histories."
 Class {
 	#name : #TesseraGroupTest,
 	#superclass : #TesseraGroupCase,
@@ -67,6 +67,7 @@ TesseraGroupTest class >> exportHistories [
 		{ self. #testTheDecisiveTest }.
 		{ self. #testARequestCommitsOnceThroughTheGroup }.
 		{ self. #testTheHomeOpensOnTheLeaderAndEveryReplicaAppliesIt }.
+		{ self. #testAFailureFromADeposedLeaderIsUnavailable }.
 		{ TesseraGroupRecoveryTest. #testACrashAtEachPointOfAnEntryLeavesAllOfItOrNone }.
 		{ TesseraGroupRecoveryTest. #testACorruptedEntryStopsItsVoterUntilItIsRebuiltFromItsPeers } }.
 	scenarios do: [ :each | | test |
@@ -77,4 +78,32 @@ TesseraGroupTest class >> exportHistories [
 		test historyLines do: [ :line | Transcript show: line; cr ].
 		Transcript show: '<<< tessera-history'; cr ].
 	^ scenarios size
+]
+
+{ #category : #tests }
+TesseraGroupTest >> testAFailureFromADeposedLeaderIsUnavailable [
+	"§7.2, 'A failure from a deposed leader' (§2.3, 'A failure is ordered as a result is'; §1.4): the leader is cut off from the other voters, its callers' channels open, while a new leader commits a turn. The strict queries the old leader evaluates — one that fails (the stock is sold out), one that would store, one that reads — cannot commit their NoOp or observation, so it answers none of them with the failure, MutationRequiresRequest or the result it found, nor OutcomeUnknown, which stands for a mutating request: each is Unavailable or a redirect, or is not answered. The group logs nothing of them."
+	| first others failing storing reading second answers |
+	first := self leader.
+	others := (#(1 2 3) reject: [ :each | each = first ]) asArray asReadOnlyCopy.
+	self fault: { #partition. { { first } asReadOnlyCopy. others } asReadOnlyCopy } asReadOnlyCopy.
+	failing := self deliver: (self queryOf: #reserveOneOrFail with: #()) operation: #query: at: first after: 0.
+	storing := self deliver: (self queryOf: #replenish: with: #(1)) operation: #query: at: first after: 10.
+	reading := self deliver: (self queryOf: #count with: #()) operation: #query: at: first after: 20.
+	self runFor: 2000.
+	second := ((self ask: #leaders) detect: [ :each | others includes: each first ]) first.
+	self assert: (self submit: (self attempt: #replenish: with: #(2) token: 'restock' session: alice attempt: 1) at: second) isCommitted.
+	self fault: { #heal } asReadOnlyCopy.
+	self runFor: 3000.
+	answers := { failing. storing. reading } collect: [ :each | self responseOn: each ].
+	self assert: (answers allSatisfy: [ :each | each isNil or: [ #(#unavailable #redirect) includes: each kind ] ]) description: 'no failure, result or OutcomeUnknown from a leader that commits nothing'.
+	self assert: (answers anySatisfy: [ :each | each notNil and: [ each kind = #unavailable ] ]) description: 'the query whose NoOp could not commit is answered Unavailable'.
+	self assert: (self countOf: #noOp) equals: 0.
+	self assert: (self countOf: #strictObservation) equals: 0
+]
+
+{ #category : #helpers }
+TesseraGroupTest >> queryOf: aSelector with: someArguments [
+	"The canonical bytes of a strict query of the root."
+	^ TesseraTce encode: (TesseraRecords queryReceiver: (TesseraQualifiedReference timeline: 1 oid: root oid) operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments declared: #())
 ]

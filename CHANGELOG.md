@@ -828,7 +828,9 @@ by the administrator (D151).
   §7.3's crash and corruption cases, §6.2's attempt queue — waiting groups by key, every member
   answered by the digest of its binding, a retry of a recorded key answered by one logged
   observation for all the deliveries that wait together, `BindingNotRetained` and `QueueFull` —,
-  stale reads (§2.3, the branch's decision T25), expected versions in transitions with a replica
+  stale reads (§2.3, the branch's decision T25), a deposed leader's strict query answered
+  `Unavailable`, never its failure, result or `OutcomeUnknown` (§7.2), expected versions in
+  transitions with a replica
   quarantined on a mismatch (§2.1), and each run's history exported for the checker written apart
   (T27), which accepts them. A turn traces and encodes only the published objects it wrote — a
   store into the array that holds a kernel collection's elements counting as a store into the
