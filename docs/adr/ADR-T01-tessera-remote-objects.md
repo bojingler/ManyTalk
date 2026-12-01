@@ -193,10 +193,16 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    `[#resultNotAValue, className]`; a field that cannot be persisted, `[#notPersistable, text]`.
    An effect inside the evaluation is `NotAdmitted(LimitExceeded(instructionSet))`, as R5.7 says
    of an instruction outside the set. Changes are found by comparing versions with the ones
-   applied, for the candidates alone (`TesseraHome >> candidateObjects`, 2026-11-25): the remote
-   objects in `Transaction writtenObjects` (H2), every other object of the home — H2 lists a
-   collection's internal storage, which has no OID, not the collection, so the home-private
-   objects stay compared —, and every object published by this evaluation. A block operation and
+   applied, for the objects the evaluation wrote or publishes alone (`TesseraHome >>
+   writtenPublished`, 2026-12-01, in place of 2026-11-25's `candidateObjects`, which compared
+   every home-private object at each turn): the published objects in `Transaction
+   writtenObjects` (H2) — H2 lists a collection's internal storage, which has no OID, not the
+   collection, so the home's object table records what holds each kernel collection's elements
+   (`TesseraObjectCodec >> storageOf:`, recorded anew after every install, since applying fills a
+   collection into an array of its own) and a store into it counts as a store into its
+   collection —, and every object published by this evaluation, traced from those, the result,
+   the instructions and the frozen temporaries alone: an object outside the table becomes
+   reachable from the home's objects only through a store into one of them. A block operation and
    preconditions are D.10's. Not yet: `NotAdmitted(UnstagedDependency)` for a declared object of
    another home (staging, TM5).
 
@@ -1185,6 +1191,13 @@ its first slice (allocation by term, above):
   order as they are registered (`TesseraHomeTable >> insertOrdered:`, appending in the common
   case), so `objectsInOidOrder` no longer sorts at each call: at 2,000 objects about 10 ms a call
   where the sort took about 160 ms (release build, reference executor).
+- **Turn cost, the second half** (C.7 as amended): a turn traces and encodes only the published
+  objects it wrote and what it publishes, where it traced every object of the home and encoded
+  every kernel collection: in a home of about 2,000 published Arrays a small turn (a restock)
+  takes about 3.5 ms where it took about 0.5 s (release build, parallel executor; under the
+  reference executor the old turns ran out of the test runner's step budget, the new ones take
+  about 3.5 ms too; a probe never committed, not a timed hold).
+  `testAStoreIntoACollectionsArrayIsAChangeOfTheCollection` pins the stores that write only a
+  collection's array.
 - **Left in TM2:** the allocation cases that need the authority unavailable or ranges extended
-  (L2381, L2417–L2421), and the turn cost's second half (`candidateObjects` encodes every kernel
-  collection of the home at each turn); then TM2's close-out.
+  (L2381, L2417–L2421); then TM2's close-out.

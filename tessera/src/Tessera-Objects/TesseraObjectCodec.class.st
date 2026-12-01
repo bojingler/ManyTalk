@@ -1,4 +1,4 @@
-"I translate between the objects of one home (its TesseraHomeTable) and the object versions of TESSERA edition 16, R3 (ADR-T01 E.3). Persistent are the instances of TesseraObject's subclasses — encoded by their named fields, the field identifier the instance variable's index and the shape version 1 (decision T15), their class by the port's class identity, C of [4, name] (T14) — and the kernel's collections they hold — OrderedCollection and Array by their elements, Set by its elements and Dictionary by its keys and values, each in the order of their encodings' bytes, ByteBuffer by its bytes (format 2). A field holding a persistent object of the home is the stored reference [6, oid]; a TesseraStoredReference names an object of another home the same way; a value is its form in R2 (TesseraValues); anything else cannot be persisted and is refused with TesseraEncodingError. versionOf: answers an object's version, its flags bit 0 the immutable flag the table holds for it (§1.1.3); reachableUnpublishedFrom: the persistent objects not yet in the table that some objects reach, which a turn publishes (T16); applyAll: installs versions in the table in two passes — every object made or found, with its flag, then every field filled — so that versions may refer to each other in any order; a stored reference of the home that no version and no object of the table has is refused, one of another home becomes a TesseraStoredReference. copyGraphOf:sharing: copies a persistent object and what it reaches into new objects, sharing values and the parts a block names (deeplyImmutableCopy, §1.1.3)."
+"I translate between the objects of one home (its TesseraHomeTable) and the object versions of TESSERA edition 16, R3 (ADR-T01 E.3). Persistent are the instances of TesseraObject's subclasses — encoded by their named fields, the field identifier the instance variable's index and the shape version 1 (decision T15), their class by the port's class identity, C of [4, name] (T14) — and the kernel's collections they hold — OrderedCollection and Array by their elements, Set by its elements and Dictionary by its keys and values, each in the order of their encodings' bytes, ByteBuffer by its bytes (format 2). A field holding a persistent object of the home is the stored reference [6, oid]; a TesseraStoredReference names an object of another home the same way; a value is its form in R2 (TesseraValues); anything else cannot be persisted and is refused with TesseraEncodingError. versionOf: answers an object's version, its flags bit 0 the immutable flag the table holds for it (§1.1.3); reachableUnpublishedFrom: the persistent objects not yet in the table that some objects reach, which a turn publishes (T16); applyAll: installs versions in the table in two passes — every object made or found, with its flag, then every field filled — so that versions may refer to each other in any order; a stored reference of the home that no version and no object of the table has is refused, one of another home becomes a TesseraStoredReference. storageOf: answers what holds a kernel collection's elements (an OrderedCollection's or a hashed collection's array), which the home records after each install so that a turn finds a store into it (TesseraHomeTable holdStorage:of:). copyGraphOf:sharing: copies a persistent object and what it reaches into new objects, sharing values and the parts a block names (deeplyImmutableCopy, §1.1.3)."
 Class {
 	#name : #TesseraObjectCodec,
 	#superclass : #IdentityObject,
@@ -279,4 +279,29 @@ TesseraObjectCodec >> fillCopy: aCopy of: anOriginal from: someCopies [
 		^ aCopy ].
 	anOriginal do: [ :each | aCopy add: (mapped value: each) ].
 	^ aCopy
+]
+
+{ #category : #storage }
+TesseraObjectCodec >> storageOf: aCollection [
+	"What holds the elements of a kernel collection of the home — an OrderedCollection's or a hashed collection's array —: the objects it reaches through its slots, named and indexed, that are neither values nor objects of the table, in the order found; none for an Array or a ByteBuffer, which hold their elements themselves. A store into one of them changes the collection without writing it (TesseraHomeTable ownerOfStorage:, TesseraHome writtenPublished)."
+	| queue marked found |
+	queue := OrderedCollection with: aCollection.
+	marked := IdentitySet with: aCollection.
+	found := OrderedCollection new.
+	[ queue isEmpty ] whileFalse: [
+		(self slotsOf: queue removeFirst) do: [ :each |
+			(each isValue or: [ (marked includes: each) or: [ table includes: each ] ]) ifFalse: [
+				marked add: each.
+				found add: each.
+				queue add: each ] ] ].
+	^ found asArray
+]
+
+{ #category : #storage }
+TesseraObjectCodec >> slotsOf: anObject [
+	"What anObject holds in its named and its indexed slots; nothing for a byte object, whose slots hold bytes."
+	| named |
+	(anObject isKindOf: ByteBuffer) ifTrue: [ ^ #() ].
+	named := (1 to: anObject class allInstanceVariableNames size) collect: [ :i | anObject instVarAt: i ].
+	^ named asArray , ((1 to: anObject basicSize) collect: [ :i | anObject basicAt: i ]) asArray
 ]

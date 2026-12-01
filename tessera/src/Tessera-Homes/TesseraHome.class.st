@@ -1,4 +1,4 @@
-"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. I reach my group's log through a port (TesseraLocalLogPort over TM1's one-replica log, TesseraWorldLogPort on a simulated group), and I apply every committed entry in index order, each in a transaction of its own with the index I applied through (applyThrough:; §2.2). open publishes the home's root; recover rebuilds the applied state from the log, applying every committed entry of the home in order. Before any state-dependent admission — open, a request, a lookup, a query — a replica that holds no term begins one (its log's beginTerm) and commits the term's allocation block (BLK, TesseraHomeEntries), its readiness entry (§2.1): it allocates OIDs and effect IDs only from blocks of its own term, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'), and commits a further block before a turn that the blocks it holds could not supply (the configuration's reserves). An evaluation that is refused leaves by TesseraTurnRefused with the leader's counters, so that the IDs it took stay burned. An OID under which nothing is published is spent — Rejected(ObjectGone) — when it lies in a block of an earlier term than the applied entry's, and Rejected(NotYetPublished) otherwise; spent is a function of the applied prefix. Every delivery — a keyed request, a status lookup, a strict query — is received into the leader's attempt queue (TesseraAttemptQueue, §6.2; receive:): a malformed key or binding is answered at once; a lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state records the key, the group of lookups, and otherwise becomes the attempt in progress with a position of its own; a query joins its query key's group. The first group is served in the slot (serveNext) and its one entry answers every member, each by the digest of its binding: a completion, or for a group of lookups one logged status observation — so a retry of a recorded key is answered by an observation, one for all the deliveries that wait together —; an attempt in progress that proposes nothing answers the members of its digest as it is answered and the others NotAdmitted(BindingNotRetained); a full queue or group answers NotAdmitted(QueueFull), Unavailable for a query. submit: and lookUp: are one delivery received and served at once (alone:operation:); a simulated world hands its deliveries between turns (worldServe:). The attempt in progress (evaluateAttempt:): its receiver checked (malformed otherwise), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the leader's block (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects its result, its instructions and the home's objects reach (T16), finds what changed by comparing the versions of its candidates with the ones applied (candidateObjects: the remote objects Transaction writtenObjects lists, H2, every home-private object, since a collection's write lands in its internal storage, and every object published now), charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply the log through it, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). A transition records the expected versions of the published objects it changes, which every replica checks before it installs it; a mismatch is a consistency fault that quarantines the replica (§2.1; TesseraConsistencyFault). Lookups and queries are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), retirement."
+"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. I reach my group's log through a port (TesseraLocalLogPort over TM1's one-replica log, TesseraWorldLogPort on a simulated group), and I apply every committed entry in index order, each in a transaction of its own with the index I applied through (applyThrough:; §2.2). open publishes the home's root; recover rebuilds the applied state from the log, applying every committed entry of the home in order. Before any state-dependent admission — open, a request, a lookup, a query — a replica that holds no term begins one (its log's beginTerm) and commits the term's allocation block (BLK, TesseraHomeEntries), its readiness entry (§2.1): it allocates OIDs and effect IDs only from blocks of its own term, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'), and commits a further block before a turn that the blocks it holds could not supply (the configuration's reserves). An evaluation that is refused leaves by TesseraTurnRefused with the leader's counters, so that the IDs it took stay burned. An OID under which nothing is published is spent — Rejected(ObjectGone) — when it lies in a block of an earlier term than the applied entry's, and Rejected(NotYetPublished) otherwise; spent is a function of the applied prefix. Every delivery — a keyed request, a status lookup, a strict query — is received into the leader's attempt queue (TesseraAttemptQueue, §6.2; receive:): a malformed key or binding is answered at once; a lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state records the key, the group of lookups, and otherwise becomes the attempt in progress with a position of its own; a query joins its query key's group. The first group is served in the slot (serveNext) and its one entry answers every member, each by the digest of its binding: a completion, or for a group of lookups one logged status observation — so a retry of a recorded key is answered by an observation, one for all the deliveries that wait together —; an attempt in progress that proposes nothing answers the members of its digest as it is answered and the others NotAdmitted(BindingNotRetained); a full queue or group answers NotAdmitted(QueueFull), Unavailable for a query. submit: and lookUp: are one delivery received and served at once (alone:operation:); a simulated world hands its deliveries between turns (worldServe:). The attempt in progress (evaluateAttempt:): its receiver checked (malformed otherwise), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the leader's block (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects that its result, its instructions and the published objects it wrote reach (T16), finds what changed by comparing with the versions applied those of the published objects it wrote (writtenPublished: what Transaction writtenObjects lists, H2, a store into the array that holds a kernel collection's elements counting as a store into the collection) and of what it publishes — what it did not write is neither traced nor encoded —, charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply the log through it, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). A transition records the expected versions of the published objects it changes, which every replica checks before it installs it; a mismatch is a consistency fault that quarantines the replica (§2.1; TesseraConsistencyFault). Lookups and queries are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), retirement."
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
@@ -35,22 +35,10 @@ TesseraHome >> bindingFrom: someBytes [
 ]
 
 { #category : #evaluating }
-TesseraHome >> changedVersions [
-	"{ version. its canonical bytes } of every object of the home whose encoding differs from the version applied, in the order of their OIDs, each candidate of candidateObjects encoded once (the remote objects the attempt wrote, H2, and every other object that may have changed); a field that cannot be persisted signals TesseraEncodingError."
-	| changed |
-	changed := OrderedCollection new.
-	self candidateObjects do: [ :each | | version bytes |
-		version := codec versionOf: each.
-		bytes := TesseraTce encode: version.
-		(versionBytes at: (TesseraObjectVersions oidOf: version) ifAbsent: [ nil ]) = bytes ifFalse: [ changed add: { version. bytes } ] ].
-	^ changed asArray
-]
-
-{ #category : #evaluating }
 TesseraHome >> checkNoMutation [
 	"A query that stored into a published object stops (R5.6)."
 	| changed |
-	changed := [ self changedVersions ] on: TesseraEncodingError do: [ :e | e return: #(#unencodable) ].
+	changed := [ self changedVersionsOf: self writtenPublished ] on: TesseraEncodingError do: [ :e | e return: #(#unencodable) ].
 	changed isEmpty ifFalse: [ ^ TesseraNotAdmitted new signal: 'MutationRequiresRequest' ]
 ]
 
@@ -92,8 +80,13 @@ TesseraHome >> failureOf: anError [
 
 { #category : #applying }
 TesseraHome >> install: someVersions nextSerial: aSerial [
+	"Install someVersions (the codec's applyAll:), keep the canonical bytes of each as the version applied, and record anew what holds the elements of each kernel collection among them (TesseraObjectCodec storageOf:, TesseraHomeTable holdStorage:of:), since applying fills a collection into an array of its own."
 	codec applyAll: someVersions.
-	someVersions do: [ :each | versionBytes at: (TesseraObjectVersions oidOf: each) put: (TesseraTce encode: each) ].
+	someVersions do: [ :each | | oid object |
+		oid := TesseraObjectVersions oidOf: each.
+		versionBytes at: oid put: (TesseraTce encode: each).
+		object := table objectAt: oid.
+		(object isKindOf: TesseraObject) ifFalse: [ table holdStorage: (codec storageOf: object) of: object ] ].
 	table advanceSerialTo: aSerial
 ]
 
@@ -503,18 +496,6 @@ TesseraHome >> outboxItems [
 	^ (effectIds collect: [ :each | { each. (outbox at: each) first. (outbox at: each) last } asReadOnlyCopy ]) asArray asReadOnlyCopy
 ]
 
-{ #category : #evaluating }
-TesseraHome >> candidateObjects [
-	"The home's objects the running evaluation may have changed, in the order of their OIDs: the remote objects its attempt wrote (Transaction writtenObjects, hood item H2; ADR-T01 C.1), every kernel collection — a collection's write lands in its internal storage, which the home does not register, so collections are compared —, and every object it published."
-	| written |
-	written := IdentitySet new.
-	written addAll: Transaction writtenObjects.
-	^ (table objectsInOidOrder select: [ :each |
-		(written includes: each)
-			or: [ (each isKindOf: TesseraObject) not
-				or: [ (versionBytes includesKey: (table oidOf: each)) not ] ] ]) asArray
-]
-
 { #category : #admission }
 TesseraHome >> blockOf: aBlockStructure attempt: anAttempt [
 	"{ compiled method. block index. its captured inputs as objects } of a block value [9, identity, inputs] whose code the attempt's locators find (TesseraCode, decision T22), the inputs decoded as arguments are; nil when the code is not found or an input is no value."
@@ -686,12 +667,13 @@ TesseraHome >> failedPreconditionOf: someBlocks in: aTurn [
 
 { #category : #evaluating }
 TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding [
-	"Publish what the turn made reachable and what it froze (with the immutable flag, §1.1.3), encode its result, its effects and the versions of what it changed, refuse what breaks §1.1.3's rules (violationAtCommit:changed:) or passes a bound of the profile (the effects' count and bytes, the result, the transition), charge the transition (R5.5: the objects' term from the bytes already encoded), and leave with it."
-	| instructions fresh outcome structures effects changed violation charge |
+	"Publish what the turn made reachable — from the published objects it wrote (writtenPublished), its result, its instructions — and what it froze (with the immutable flag, §1.1.3), encode its result, its effects and the versions of what it changed, refuse what breaks §1.1.3's rules (violationAtCommit:changed:) or passes a bound of the profile (the effects' count and bytes, the result, the transition), charge the transition (R5.5: the objects' term from the bytes already encoded), and leave with it. What the turn did not write is neither traced nor encoded."
+	| instructions written fresh outcome structures effects changed violation charge |
 	aTurn violation ifNotNil: [ :rejection | ^ self leaveRejecting: rejection key: aKey binding: aBinding ].
 	instructions := aTurn instructions.
 	instructions size > TesseraProfile effectsPerRequest ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(effectsPerRequest)' ].
-	fresh := codec reachableUnpublishedFrom: table objectsInOidOrder , (self resultRoots: anObject) , (self instructionRoots: instructions) , aTurn frozen.
+	written := self writtenPublished.
+	fresh := codec reachableUnpublishedFrom: written , (self resultRoots: anObject) , (self instructionRoots: instructions) , aTurn frozen.
 	fresh do: [ :each | table register: each as: table allocateOid ].
 	aTurn frozen do: [ :each | table markImmutable: (table oidOf: each) ].
 	outcome := self outcomeOf: anObject.
@@ -702,7 +684,7 @@ TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding
 	(structures inject: 0 into: [ :sum :each | sum + (TesseraTce encode: each) size ]) > TesseraProfile effectBytes
 		ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(effectBytes)' ].
 	effects := (1 to: structures size) collect: [ :i | { i. self allocateEffectId. structures at: i } ].
-	changed := [ self changedVersions ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
+	changed := [ self changedVersionsOf: written , fresh ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
 	changed isString ifTrue: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #notPersistable. changed }) key: aKey binding: aBinding ].
 	violation := self violationAtCommit: aTurn changed: changed.
 	violation ifNotNil: [ ^ self leaveRejecting: violation key: aKey binding: aBinding ].
@@ -1074,4 +1056,28 @@ TesseraHome >> worldDiverge: anOid [
 	"A simulated fault: this replica's record of the version of anOid no longer matches the object's (a replica whose applied state diverged, which §2.1 finds at the next transition that changes it); then the baton goes back."
 	versionBytes at: anOid put: #[0].
 	log yield
+]
+
+{ #category : #evaluating }
+TesseraHome >> writtenPublished [
+	"The published objects of the home the running evaluation wrote (Transaction writtenObjects, hood item H2; ADR-T01 C.1), each once: a remote object, an Array or a ByteBuffer by a store into it; an OrderedCollection, a Set or a Dictionary by a store into it or into the array that holds its elements, which the table knows as its storage (TesseraHomeTable ownerOfStorage:). Only these can have changed, and only through these can the evaluation have made an object reachable that is not published yet; what it allocated is not among them."
+	| found |
+	found := IdentitySet new.
+	Transaction writtenObjects do: [ :each |
+		(table includes: each)
+			ifTrue: [ found add: each ]
+			ifFalse: [ (table ownerOfStorage: each) ifNotNil: [ :owner | found add: owner ] ] ].
+	^ found asArray
+]
+
+{ #category : #evaluating }
+TesseraHome >> changedVersionsOf: someObjects [
+	"{ version. its canonical bytes } of each of someObjects, objects of the home, whose encoding differs from the version applied — every one the turn publishes —, in the order of their OIDs, each encoded once; a field that cannot be persisted signals TesseraEncodingError."
+	| changed |
+	changed := OrderedCollection new.
+	(table inOidOrder: someObjects) do: [ :each | | version bytes |
+		version := codec versionOf: each.
+		bytes := TesseraTce encode: version.
+		(versionBytes at: (TesseraObjectVersions oidOf: version) ifAbsent: [ nil ]) = bytes ifFalse: [ changed add: { version. bytes } ] ].
+	^ changed asArray
 ]

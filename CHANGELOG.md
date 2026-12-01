@@ -803,7 +803,11 @@ by the administrator (D151).
   observation for all the deliveries that wait together, `BindingNotRetained` and `QueueFull` —,
   stale reads (§2.3, the branch's decision T25), expected versions in transitions with a replica
   quarantined on a mismatch (§2.1), and each run's history exported for the checker written apart
-  (T27), which accepts them. A request is §1.2's block form,
+  (T27), which accepts them. A turn traces and encodes only the published objects it wrote — a
+  store into the array that holds a kernel collection's elements counting as a store into the
+  collection — and what it publishes, where it traced the whole home and encoded every
+  collection, and the object table keeps its OIDs in order: in a home of about 2,000 objects a
+  small turn takes about 3.5 ms where it took about 0.5 s. A request is §1.2's block form,
   `Tessera atomicOn: stock requestId: id do: [ … ]`, or edition 16's send form; its block,
   and each precondition, is a clean block (H10) shipped by its code identity, the port's record 67
   (the branch's decision T22), and its captured inputs, and the home runs it only when the code it

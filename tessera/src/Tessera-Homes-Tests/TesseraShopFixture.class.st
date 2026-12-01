@@ -1,4 +1,4 @@
-"A fixture of Tessera-Homes-Tests, the home's root: items by label (a Dictionary of TesseraItemFixture), the count sold, the last part of a price list published over several turns, and a large object. Its operations are the requests and queries of the tests, among them some that the home must refuse or record as rejected: one that spawns an actor (an effect), one that stores a block (not persistable), one that answers its Dictionary (not a value), one that grows past the transition bound, one that publishes a price list larger than a transition (§7.2's receipt cases)."
+"A fixture of Tessera-Homes-Tests, the home's root: items by label (a Dictionary of TesseraItemFixture), the count sold, the last part of a price list published over several turns, and a large object or a list (keepList:). Its operations are the requests and queries of the tests, among them some that the home must refuse or record as rejected: one that spawns an actor (an effect), one that stores a block (not persistable), one that answers its Dictionary (not a value), one that grows past the transition bound, one that publishes a price list larger than a transition (§7.2's receipt cases); and stores that write only the array holding a collection's elements (putInList:at:, replace:count:)."
 Class {
 	#name : #TesseraShopFixture,
 	#superclass : #TesseraObject,
@@ -296,4 +296,31 @@ TesseraShopFixture >> atEveryBound: aLabel effects: aCount of: aSize extra: anEx
 	"§7.2, what the transition charge counts: a binding the test sets to its bound by aLabel's length, aCount effects of aSize bytes each (the first anExtra bytes longer), and a result of aResultSize bytes."
 	1 to: aCount do: [ :i | TesseraOutbox enqueue: (ByteArray new: (i = 1 ifTrue: [ aSize + anExtra ] ifFalse: [ aSize ])) ].
 	^ ByteArray new: aResultSize
+]
+
+{ #category : #collections }
+TesseraShopFixture >> keepList: aCount [
+	"An OrderedCollection of 1 to aCount in a field, for the stores into a collection's array."
+	large := OrderedCollection new.
+	1 to: aCount do: [ :each | large add: each ].
+	^ large size
+]
+
+{ #category : #collections }
+TesseraShopFixture >> putInList: anInteger at: anIndex [
+	"A store into the OrderedCollection's array alone: at:put: writes no field of the collection itself."
+	large at: anIndex put: anInteger.
+	^ anInteger
+]
+
+{ #category : #collections }
+TesseraShopFixture >> listAt: anIndex [
+	^ large at: anIndex
+]
+
+{ #category : #collections }
+TesseraShopFixture >> replace: aLabel count: anInteger [
+	"A store into the Dictionary's array alone — another item under a label it holds, its tally unchanged —, which makes the new item reachable."
+	items at: aLabel put: (TesseraItemFixture label: aLabel count: anInteger).
+	^ anInteger
 ]

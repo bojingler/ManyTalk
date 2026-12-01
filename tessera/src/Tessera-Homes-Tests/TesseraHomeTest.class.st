@@ -661,3 +661,23 @@ TesseraHomeTest >> testWhenTheReservationIsSpentOnlyWorkThatAllocatesIsRefused [
 	self assert: ((self loggedBlocks last at: 4) > (self loggedBlocks last at: 5)) description: 'the new term''s block is empty'.
 	self assert: (self ask: replica to: #submit: with: (self attempt: #stock:count: with: { 'gizmo'. 1 } token: 't4')) text equals: #AllocationExhausted
 ]
+
+{ #category : #tests }
+TesseraHomeTest >> testAStoreIntoACollectionsArrayIsAChangeOfTheCollection [
+	"A turn encodes only the published objects it wrote (TesseraHome writtenPublished). A store that writes nothing but the array holding a kernel collection's elements — at:put: into an OrderedCollection, another item under a label a Dictionary holds — is a change of the collection: the transition records its version and publishes what the store made reachable, again after applying gave the collection an array of its own; a query that makes such a store is refused (R5.6); a replica rebuilt from the log holds the same state."
+	| replaced replica |
+	self assert: (self submit: #keepList: with: #(3) token: 't1') isCommitted.
+	self assert: (self submit: #putInList:at: with: #(9 2) token: 't2') isCommitted.
+	self assert: (self query: #listAt: with: #(2)) result equals: 9.
+	self assert: (self submit: #putInList:at: with: #(8 3) token: 't3') isCommitted.
+	self assert: (self query: #listAt: with: #(3)) result = 8 description: 'the array the last apply made is known as the list''s'.
+	self assert: (self query: #putInList:at: with: #(7 1)) kind equals: #mutationRequiresRequest.
+	self assert: (self query: #listAt: with: #(1)) result = 1 description: 'the refused query changed nothing'.
+	self assert: (self submit: #stock:count: with: { 'widget'. 5 } token: 't4') isCommitted.
+	replaced := self submit: #replace:count: with: { 'widget'. 8 } token: 't5'.
+	self assert: replaced isCommitted.
+	self assert: (self query: #countOf: with: { 'widget' }) result = 8 description: 'the new item published through the Dictionary'.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest)
+]

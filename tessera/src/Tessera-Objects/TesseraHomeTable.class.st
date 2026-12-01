@@ -1,8 +1,8 @@
-"I am a home's object table (TESSERA §1.1.1; ADR-T01 B.4, T16): every identity object of the home with its OID, both ways, and the allocation block the home's leader allocates OIDs from (grantSerials:to:, a block of serials of the home's reservation). allocateOid answers the next OID or signals TesseraAllocationExhausted. A turn allocates inside the transaction it abandons, which rolls my counter back with everything else; the turn carries the highest serial it took out with its change, and advanceSerialTo: moves the counter past it, never back, so that no OID is given out twice, published or not (§1.1.1: 'Aborted temporaries disappear, but allocated OIDs are not reused'). immutable holds the OIDs published with the immutable flag (§1.1.3; R3's flags bit 0), which the codec writes into their versions and sets again from them on apply; the flag is never cleared. I belong to the home's actor and live in its region."
+"I am a home's object table (TESSERA §1.1.1; ADR-T01 B.4, T16): every identity object of the home with its OID, both ways, and the allocation block the home's leader allocates OIDs from (grantSerials:to:, a block of serials of the home's reservation). allocateOid answers the next OID or signals TesseraAllocationExhausted. A turn allocates inside the transaction it abandons, which rolls my counter back with everything else; the turn carries the highest serial it took out with its change, and advanceSerialTo: moves the counter past it, never back, so that no OID is given out twice, published or not (§1.1.1: 'Aborted temporaries disappear, but allocated OIDs are not reused'). immutable holds the OIDs published with the immutable flag (§1.1.3; R3's flags bit 0), which the codec writes into their versions and sets again from them on apply; the flag is never cleared. ordered keeps the OIDs in the order of their bytes (objectsInOidOrder, inOidOrder:). owners and storage index the storage of the home's kernel collections — the array that holds an OrderedCollection's or a hashed collection's elements, which the table does not register (TesseraObjectCodec storageOf:) — both ways, as the home records it after each install (holdStorage:of:), so that a turn finds a store into such an array as a store into its collection (ownerOfStorage:; TesseraHome writtenPublished). I belong to the home's actor and live in its region."
 Class {
 	#name : #TesseraHomeTable,
 	#superclass : #IdentityObject,
-	#instVars : [ 'home', 'oids', 'objects', 'nextSerial', 'limit', 'immutable', 'ordered' ],
+	#instVars : [ 'home', 'oids', 'objects', 'nextSerial', 'limit', 'immutable', 'ordered', 'owners', 'storage' ],
 	#category : 'Tessera-Objects'
 }
 
@@ -85,7 +85,9 @@ TesseraHomeTable >> setHome: aHome [
 	nextSerial := 1.
 	limit := 0.
 	immutable := Set new.
-	ordered := OrderedCollection new
+	ordered := OrderedCollection new.
+	owners := IdentityDictionary new.
+	storage := IdentityDictionary new
 ]
 
 { #category : #accessing }
@@ -131,4 +133,24 @@ TesseraHomeTable >> insertOrdered: anOid [
 			ifTrue: [ low := mid + 1 ]
 			ifFalse: [ high := mid - 1 ] ].
 	ordered add: anOid beforeIndex: low
+]
+
+{ #category : #storage }
+TesseraHomeTable >> holdStorage: someObjects of: aCollection [
+	"Record someObjects as what holds the elements of aCollection, a kernel collection of the home (TesseraObjectCodec storageOf:), in place of what was recorded for it before: applying a version fills a collection anew, into an array of its own."
+	(storage at: aCollection ifAbsent: [ #() ]) do: [ :each | owners removeKey: each ifAbsent: [ nil ] ].
+	someObjects do: [ :each | owners at: each put: aCollection ].
+	storage at: aCollection put: someObjects asArray
+]
+
+{ #category : #accessing }
+TesseraHomeTable >> inOidOrder: someObjects [
+	"someObjects, objects of the home, each once, in the order of their OIDs' bytes (objectsInOidOrder)."
+	^ (((someObjects collect: [ :each | oids at: each ]) asSet asArray) sorted: [ :a :b | TesseraRecords isBytes: a before: b ]) asArray collect: [ :oid | objects at: oid ]
+]
+
+{ #category : #storage }
+TesseraHomeTable >> ownerOfStorage: anObject [
+	"The kernel collection of the home whose elements anObject holds, or nil."
+	^ owners at: anObject ifAbsent: [ nil ]
 ]
