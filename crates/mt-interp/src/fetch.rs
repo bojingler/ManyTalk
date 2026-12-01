@@ -48,12 +48,16 @@ use mt_heap::{BytesAt, Heap};
 
 use crate::VmError;
 
-/// The ways of [`CodePlaces`]: a power of two, so that a way's index is a mask.
-const WAYS: usize = 64;
+/// The ways of [`CodePlaces`]: a power of two, so that a way's index is the hash's top bits. The
+/// slice's counts (the measuring build `interp-stats`, untimed): with 64 ways and an index of the
+/// address's own bits, 10 to 23 % of the frame changes of `Plain`, the compiler and json located
+/// their object again — the methods of a loop sharing ways —, with 256 ways and a multiplicative
+/// hash 0.0, 3.5 and 2.5 %.
+const WAYS: usize = 256;
 
 /// The places of the bytecodes objects a worker ran last (slice WS-T0): a direct-mapped table of
 /// [`WAYS`] ways, each an object and its place, so that a send and its return find both methods'
-/// places without locating either again. 4 KiB a worker, a way a line; it holds no root (the oops
+/// places without locating either again. 16 KiB a worker, a way a line; it holds no root (the oops
 /// are keys only, compared and never dereferenced, and a round's epoch invalidates every place).
 pub(crate) struct CodePlaces {
     ways: [Way; WAYS],
@@ -82,11 +86,12 @@ impl CodePlaces {
         }
     }
 
-    /// The way of the object `oop`: bits of its word address.
+    /// The way of the object `oop`: the top bits of its address times the 64-bit golden ratio
+    /// (Fibonacci hashing), which spreads the bytecodes objects of a loop's methods, laid out
+    /// near one another, over the ways.
     #[inline(always)]
     fn way(oop: Oop) -> usize {
-        let raw = oop.raw();
-        ((raw >> 3) ^ (raw >> 10)) as usize & (WAYS - 1)
+        (oop.raw().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - WAYS.trailing_zeros())) as usize
     }
 
     /// The bytes of the bytecodes object `oop` — `rt_bytes(heap, oop)`'s answer —, read at its

@@ -727,7 +727,7 @@ layout version 10 are unchanged**; no instruction, encoding, record or frame fie
   built from `Opcode::ALL` at compile time, instead of searching it.
 - **The fetch** (`mt_interp`'s `fetch::CodePlaces`, `mt_heap::BytesAt`): the step no longer
   locates its frame's bytecodes object at every step. Each worker's interpreter keeps the places of
-  the bytecodes objects it ran last — 64 ways, an object and its place, a place being the space,
+  the bytecodes objects it ran last — 256 ways, an object and its place, a place being the space,
   the body's first word and the length, stamped with the heap's serial and the round of the
   handshake it was read in — and a step reads the bytes there (`SharedHeap::bytes_there`: two
   compares and a borrow of the space's words) when the frame's `bytecodes` oop is the way's and the
