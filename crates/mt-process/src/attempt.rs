@@ -300,8 +300,9 @@ impl UndoLog {
     /// logged, as [`truncate`](Self::truncate) does. Allocation-free; a `len` at or past the end
     /// drops no entry.
     pub fn retain_from(&mut self, len: usize, mut keep: impl FnMut(&UndoEntry) -> bool) {
-        let mut kept = len.min(self.entries.len());
-        for read in kept..self.entries.len() {
+        let from = len.min(self.entries.len());
+        let mut kept = from;
+        for read in from..self.entries.len() {
             let entry = self.entries[read];
             if keep(&entry) {
                 self.entries[kept] = entry;

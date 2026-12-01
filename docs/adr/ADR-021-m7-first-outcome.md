@@ -9011,7 +9011,7 @@ release machine (no Windows run: `scripts/package.sh`'s Windows branch is unchan
 ## Implementation notes of slice WS-K54 (`String >> at:` beyond the ASCII kind, 2026-12-01)
 
 Slice WS-K54 (E.4 b; the administrator's decision D131's bounded form; WS-J0A's finding) on branch
-`ws-k54` from main 9f55fc15, 05:12 to 05:55 and, after its review, 06:53 to TIME2 by `date`, on the
+`ws-k54` from main 9f55fc15, 05:12 to 05:55 and, after its review, 06:53 to 07:46 by `date`, on the
 shared Mac, nothing timed. WS-J0A's
 samples put 30 % of the reference suite's ten heaviest tests in `char_at`, behind `String >> at:`:
 E.4 (b) left a String with a byte from 0x80 on at O(index) a call ("Non-ASCII strings keep O(index)
@@ -9110,12 +9110,13 @@ testAtAnswersEveryCharacterOfALongPlainStringInAnyOrder` (16 384 characters of o
 forward, backward, by strides, across two collections and in turn with a second String, under both
 executors).
 
-**Checks** (untimed): `cargo test -p mt-interp` (214 passed), `-p mt-heap` (259 passed, 1
-ignored) and `-p mt-conformance` (134 passed, 3 ignored); clippy and rustdoc for macOS and
+**Checks** (untimed): `cargo test -p mt-interp` (218 passed after the review), `-p mt-heap` (259
+passed, 1 ignored), `-p mt-process` (42 passed) and `-p mt-conformance` (134 passed, 3 ignored);
+the review's case also in the release profile; clippy and rustdoc for macOS and
 `x86_64-pc-windows-msvc`, rustfmt, `tools/docs_check.py`; a release build's fresh image, `manytalk
-lint corpus` clean, `Kernel-Tests` under both executors (1 031 passed, 17 skipped), the ten tests
-(10 passed) and `McpEndpointTest`, `ToolSessionTest` and `CorpusParseTest` under the parallel
-executor (285 passed).
+lint corpus` clean, `Kernel-Tests` under both executors (1 031 passed, 17 skipped), before the
+review the ten tests (10 passed) and `McpEndpointTest`, `ToolSessionTest` and `CorpusParseTest`
+under the parallel executor (285 passed).
 
 **Departures from the brief, decided conservatively:**
 
