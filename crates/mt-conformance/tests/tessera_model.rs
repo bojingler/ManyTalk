@@ -68,7 +68,8 @@
 //! # Seeded defects
 //!
 //! Each [`Defect`] is a switch; `every_seeded_defect_is_found` finds a counterexample with each,
-//! naming the property it breaks (the broken variants of L2450–L2477 and L2823–L2958 that one home
+//! naming the property it breaks, and `the_seeded_progress_defect_is_found` one that breaks no
+//! safety property and only progress (the broken variants of L2450–L2477 and L2823–L2958 that one home
 //! in 0a can show).
 
 use std::collections::hash_map::DefaultHasher;
@@ -129,6 +130,9 @@ enum Defect {
     /// A mutating delivery of a recorded key made an attempt in progress and evaluated again
     /// (L2884; a retry reserves twice).
     NoRequestTableCheck,
+    /// Members received after an entry's evaluation left to wait for a further delivery (L2886):
+    /// a progress defect, found by the progress check and by no safety property.
+    LateMembersWait,
 }
 
 #[derive(Clone, Debug)]
@@ -882,6 +886,9 @@ impl Tessera {
             }
         }
         // Members received after the evaluation are answered by a further observation (§6.2).
+        if self.cfg.defect == Some(Defect::LateMembersWait) {
+            return;
+        }
         for g in inflight.groups {
             for d in g.late {
                 let d = Delivery {
@@ -1695,6 +1702,34 @@ fn allocation_suspended_without_the_authority() {
     cfg.authority = false;
     cfg.elections = 1;
     holds("no authority", cfg);
+}
+
+/// The progress defect: a retry received after its key's entry was evaluated, its first reply
+/// lost, is never answered — a fair component (a terminal state) leaves the key undecided, while
+/// every safety property holds.
+#[test]
+fn the_seeded_progress_defect_is_found() {
+    let mut cfg = Config::base(1, vec![(Op::Sell, 0)]);
+    cfg.drops = 1;
+    cfg.timeouts = 1;
+    cfg.defect = Some(Defect::LateMembersWait);
+    let found = safety(cfg.clone());
+    assert!(
+        found.broken.is_empty(),
+        "no safety property breaks: {:?}",
+        found.broken
+    );
+    let p = progress(&Tessera { cfg });
+    assert!(
+        !p.stuck.is_empty(),
+        "the progress check must find the key left undecided ({} states)",
+        p.states
+    );
+    eprintln!(
+        "LateMembersWait: {} fair component(s) among {} states leave a key undecided",
+        p.stuck.len(),
+        p.states
+    );
 }
 
 /// Each seeded defect breaks the property it should.

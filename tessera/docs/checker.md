@@ -99,7 +99,8 @@ durable status with non-authoritative answers at arbitrary points; `maxBatch`. I
 reachable state, authority (no committed entry lost), no duplicate application, exact outcomes and
 outbox, exact responses, the status order, real time, reads and allocation; and progress (§2.5, row
 1) over the reachable graph under the published fairness assumption. Each seeded defect yields a
-counterexample naming the property it breaks.
+counterexample naming the property it breaks, and a seeded progress defect (members received after
+an entry's evaluation left waiting, L2886) is found by the progress check alone.
 
 ## Assumptions
 
