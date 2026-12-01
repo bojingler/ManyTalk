@@ -1538,6 +1538,12 @@ push follows the full check of the first slice (T33, T21's moment).
     log; a second caller finds its replica holding the root again.
   - **Result.** Both cases of the file passed on the first run, in 98 s in a debug build; most
     of that is the processes' image builds.
+  - **Found by the first full check** (2026-12-02 00:40, under the check's load): two node
+    loops ended on "sleeping is unavailable", and the retry found no node. `run:` read the
+    clock twice, once to see that a pass was shorter than `passMillis` and again for the rest,
+    so a pass that ended at its limit asked for a sleep of 0 ms or less, which `SystemClock`
+    refuses. The clock is now read once and only a positive rest is slept. The harness's failure
+    messages now carry every process's standard error, where a node that ended says why.
   - **Still to come:** the processes' histories to the checker written apart (T27), and more of
     §8's faults across processes (a lost reply, a crash during application).
 - **Found on the way.**
