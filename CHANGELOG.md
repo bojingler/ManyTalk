@@ -212,6 +212,14 @@ administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by 
   default action, and nothing is left to clean up
   ([docs/cli.md](docs/cli.md#a-long-running-process)).
 
+- **TESSERA across processes, TM3's first slice** (ADR-T01's TM3 notes; the branch's decisions
+  T28 to T30): the project's `Tessera-Net` frames a payload with its length and its checksum C,
+  verified on read (§7.3), encodes a caller's deliveries and a home's answers, and serves a home
+  to callers in other processes (`TesseraNodeServer`, `TesseraNodeClient`) over `netConnect`'s
+  connections. `crates/manytalk/tests/tessera_nodes.rs` starts two nodes as TM3 starts them —
+  `run --project tessera --build-dir … --no-step-limit` —: one serves §1.2's example home on a
+  port it announces, the other is its caller, whose request commits once, whose retry is
+  answered with the same receipt (§1.4) and whose read follows it (§2.3).
 - **`NetSocket class >> connectToPort:timeoutMillis:`, an outgoing connection to a port of
   `127.0.0.1`** (ADR-T01 F row H4; slice tessera-hood-connect), in Web-Server over the primitive
   `netConnect`, submitted to the blocking pool as `netAccept` is: the port is the only address the

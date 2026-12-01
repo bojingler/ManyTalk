@@ -1,0 +1,83 @@
+"TesseraFrames and TesseraWire without a connection: a frame carries its payload and its checksum, and a damaged, truncated or oversized one is refused (§7.3); every delivery and every kind of answer crosses the wire unchanged, read-only at every level; a payload the wire does not know is refused."
+Class {
+	#name : #TesseraWireTest,
+	#superclass : #TestCase,
+	#category : 'Tessera-Net-Tests'
+}
+
+{ #category : #helpers }
+TesseraWireTest >> attempt [
+	^ TesseraAttempt
+		key: #[1 2 3]
+		binding: #[4 5 6]
+		statement: #[7 8]
+		attempt: 2
+		references: { { #[9 9]. #TesseraStock } asReadOnlyCopy } asReadOnlyCopy
+		code: { { #[10 11]. #TesseraStock. false. #sellOneFor:. 1 } asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #tests }
+TesseraWireTest >> testAFrameCarriesItsPayloadAndRefusesADamagedOne [
+	| frame buffer |
+	frame := TesseraFrames frameOf: #[1 2 3 4 5].
+	self assert: frame size equals: 4 + 5 + 16.
+	self assert: (TesseraFrames payloadOf: frame) equals: #[1 2 3 4 5].
+	self assert: (TesseraFrames payloadOf: (TesseraFrames frameOf: ByteArray new)) equals: ByteArray new.
+	buffer := frame asByteBuffer.
+	buffer at: 6 put: 99.
+	self should: [ TesseraFrames payloadOf: buffer asByteArray ] raise: TesseraFrameError.
+	self should: [ TesseraFrames payloadOf: (frame copyFrom: 1 to: frame size - 1) ] raise: TesseraFrameError.
+	self should: [ TesseraFrames payloadOf: #[0 0] ] raise: TesseraFrameError.
+	self assert: (TesseraFrames lengthOf: (TesseraFrames headerOf: 16777216)) equals: 16777216
+]
+
+{ #category : #tests }
+TesseraWireTest >> testEveryDeliveryCrossesTheWire [
+	| var delivery |
+	delivery := TesseraWire deliveryFrom: (TesseraWire submit: self attempt).
+	self assert: delivery first equals: #submit:.
+	self assert: (self fieldsOf: (delivery at: 2) first) = (self fieldsOf: self attempt) description: 'the attempt, its references and code locators unchanged'.
+	self assert: (delivery at: 2) first code first isReadOnly.
+	self assert: (TesseraWire deliveryFrom: (TesseraWire lookUp: self attempt)) first equals: #lookUp:.
+	delivery := TesseraWire deliveryFrom: (TesseraWire query: #[1 2] references: #()).
+	self assert: delivery first equals: #query:references:.
+	self assert: (delivery at: 2) equals: { #[1 2]. #() }.
+	self assert: (TesseraWire deliveryFrom: TesseraWire hello) first equals: #hello.
+	delivery := TesseraWire deliveryFrom: (TesseraWire session: 'alice').
+	self assert: delivery first equals: #session:.
+	self assert: (delivery at: 2) first equals: 'alice' utf8Encoded
+]
+
+{ #category : #tests }
+TesseraWireTest >> testEveryKindOfAnswerCrossesTheWire [
+	| responses |
+	responses := {
+		TesseraResponse kind: #committed outcome: #[1] receipt: #[2] revision: 3 text: nil references: { { #[9]. #TesseraStock } asReadOnlyCopy } asReadOnlyCopy.
+		TesseraResponse notAdmitted: #QueueFull.
+		TesseraResponse malformed: 'a binding that is not one'.
+		TesseraResponse kind: #stale outcome: #[5] receipt: nil revision: 7 text: #(1 1) references: #().
+		TesseraResponse unrecorded: 4 }.
+	responses do: [ :each | | crossed |
+		crossed := TesseraWire answerFrom: (TesseraWire responseBytes: each).
+		self assert: (self fieldsOf: crossed) = (self fieldsOf: each) description: each kind , ' crosses unchanged'.
+		self assert: crossed text class = each text class description: 'a Symbol stays a Symbol, a String a String' ].
+	self assert: (TesseraWire answerFrom: (TesseraWire helloBytes: { 1. 2. #[3] })) equals: { 1. 2. #[3] }.
+	self assert: (TesseraWire answerFrom: (TesseraWire sessionBytes: #[4 5])) equals: #[4 5].
+	self should: [ TesseraWire answerFrom: (TesseraWire errorBytes: 'no') ] raise: TesseraFrameError
+]
+
+{ #category : #tests }
+TesseraWireTest >> testWhatTheWireDoesNotKnowIsRefused [
+	self should: [ TesseraWire deliveryFrom: #[255] ] raise: TesseraFrameError.
+	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 1. 9. nil }) ] raise: TesseraFrameError.
+	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 1. 1. { 1. 2 } }) ] raise: TesseraFrameError.
+	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 2. 1. nil }) ] raise: TesseraFrameError.
+	self should: [ TesseraWire answerFrom: (TesseraTce encode: { 9 }) ] raise: TesseraFrameError
+]
+
+{ #category : #helpers }
+TesseraWireTest >> fieldsOf: aValue [
+	"The fields of an attempt or a response, compared by their contents: the value classes compare Array and ByteArray fields by identity."
+	(aValue isKindOf: TesseraAttempt) ifTrue: [ ^ { aValue key. aValue binding. aValue statement. aValue attemptId. aValue references. aValue code } ].
+	^ { aValue kind. aValue outcome. aValue receipt. aValue revision. aValue text. aValue references }
+]

@@ -1375,3 +1375,38 @@ branch until the merge (decision T29).
 - **How TM3 calls it**: `NetSocket connectToPort: aPeerPort timeoutMillis: 1000` in the
   transport's reconnect loop, `nil` meaning "try again after the backoff"; the socket then reads
   and writes frames as an accepted one does, in short polls until H7.
+
+## Implementation notes of TM3 (three processes on one machine; from 2026-12-01)
+
+TM3 runs TM2's group as three `manytalk` processes on one machine, talking over loopback
+connections and keeping their logs and checkpoints in files with checksums verified on read
+(the plan's milestone TM3). The administrator decided its open questions on 2026-12-01. A node is
+started with `run`'s two new options (T28, H12 above). Everything TM3 changes in main's areas
+stays on `TESSERA` until the merge (T29). Its harness is a Rust integration test (T30). §7.2
+L2186's interpreter written apart is dismissed (T31). `netConnect` needs a grant (T32): a process
+may connect to its own listeners and to ports named when it starts, and nothing else. The first
+push follows the full check of the first slice (T33, T21's moment).
+
+- **The first slice: two processes exchange a request.**
+  - `Tessera-Net` is a project package. `TesseraFrames` frames a payload with its length, four
+    bytes most significant first, and its checksum C (the first 16 bytes of H). A damaged,
+    truncated or oversized frame is refused on read (§7.3, `TesseraFrameError`); a payload is at
+    most 16 MiB, the port's own bound.
+  - `TesseraWire` holds the wire forms, TCE-1 arrays of the port's own: a delivery
+    `[1, operation, argument]` (submit, lookUp, query, hello, session), and an answer `[2, …]` for
+    a home's response, `[3, …]` for the node's facts, `[4, …]` for a session's statement and
+    `[5, …]` for a refusal. Names travel as UTF-8 bytes, since TCE-1 has no text. What is decoded
+    is read-only at every level, so that it crosses to the home's actor.
+  - `TesseraNodeServer` serves a home's actor to callers on loopback connections, one frame in and
+    its answer out. `TesseraNodeClient` is their side; its class side builds a send-form request
+    from the node's facts `{ timeline. homeId. rootOid }`.
+  - `TesseraNodeExample` (Tessera-Examples) is §1.2's example as a node and its caller.
+    `crates/manytalk/tests/tessera_nodes.rs` runs the pair as two processes. The server announces
+    the port the system chose on standard output, and SIGTERM stops it. The caller's request
+    commits once, its retry is answered with the same receipt and a read follows it. The test
+    takes about 30 s in a debug build, most of it the two image builds.
+- **Found on the way.**
+  - A value class compares an Array or ByteArray field by identity, so two equal requests decoded
+    apart are not `=`; the wire's tests compare field by field.
+  - The phase 0 authority issues a session to anyone who asks the node (`session:`) until TM7's
+    security layer.

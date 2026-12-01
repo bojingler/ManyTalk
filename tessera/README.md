@@ -20,7 +20,9 @@ and so is TM2, three replicas simulated in one image (2026-12-01; ADR-T01's note
 TM2): TESSERA §8's decisive test passes on a simulated group of three, with §6.2's coalescing by
 key, §7.2's receipt, coalescing, allocation and leader-change cases, §7.3's crash and corruption
 cases, stale reads (§2.3) and expected versions (§2.1). TM3, three processes on one machine, is
-next. The design record is
+under way: two `manytalk` processes exchange a request over a loopback connection, one serving
+the example's home and one its caller (`crates/manytalk/tests/tessera_nodes.rs`). The design
+record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package with
 its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
@@ -35,6 +37,7 @@ its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 | `Tessera-Requests` | the caller's side: the router (stand-ins' forwarded messages as strict queries, or as Rejected(UndeclaredRead) inside a turn), sessions and request IDs, the façade: §1.2's block form `Tessera atomicOn:requestId:do:` (with preconditions `atomicOn:requestId:provided:do:`) and edition 16's send form `atomicOn:requestId:send:withArguments:` |
 | `Tessera-Simulation` | TM2's simulated deployment, deterministic so that a schedule replays: a seeded generator that decides faults (splitmix64), the simulated time's event queue, a node's durable store (checksummed entries and vote, a quota, one writer, corruption and rebuild), Raft's voter (`TesseraRaftNode`), and `TesseraWorld`, the actor that owns time, the network, the voters, the faults and the callers and hands the home replicas the baton one at a time; its tests include §8's decisive test |
 | `Tessera-Examples` | TESSERA §1.2's example: a stock whose last item two buyers race for, each sale with its shipment instruction in one transition, deployed in one image by `TesseraExampleDeployment`, the request in §1.2's own text; its tests are §7.2's one-home cases, with a sequential model that explains the log's history |
+| `Tessera-Net` | TM3's connections between processes: frames over loopback connections (hood item H4), each with its length and its checksum, verified on read (§7.3); the wire forms of a caller's deliveries and a home's answers; a home served to callers in other processes (`TesseraNodeServer`, `TesseraNodeClient`) |
 | `Tessera-Spikes` | TM0's spikes, which tested the design's load-bearing assumptions |
 
 To walk through the example, evaluate `TesseraExampleDeployment walk` in a workspace of the image
