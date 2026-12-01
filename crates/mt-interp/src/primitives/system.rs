@@ -807,12 +807,12 @@ pub fn compiler_warnings(
 }
 
 /// Authorizes a Read of every byte-object argument of a host operation under the process's
-/// authority, before the host runs. The bytes of `netWrite`, the path of `fileRead` and the path
-/// and contents of `fileWrite` are the only argument contents a host operation reads
-/// ([`crate::traits::Host::net_operation`]), and
-/// the host has no authority context, so the primitive is their barrier (§4.1, ADR-002): an
-/// argument another principal owns fails with `OwnershipError` before anything is read or
-/// submitted.
+/// authority, before the host runs. The bytes of `netWrite`, the path of `fileRead`, the path
+/// and contents of `fileWrite` and the paths and bytes of the data directory's primitives (ADR-T01
+/// F row H5) are among the argument contents a host operation reads
+/// ([`crate::traits::Host::net_operation`]), and the host has no authority context, so the
+/// primitive is their barrier (§4.1, ADR-002): an argument another principal owns fails with
+/// `OwnershipError` before anything is read or submitted.
 fn authorize_host_arguments(
     interp: &Interpreter,
     heap: &Heap,
@@ -933,7 +933,8 @@ fn host_caller(interp: &Interpreter, process: &Process) -> crate::traits::HostCa
 }
 
 /// The blocking-service primitives (`netAccept`, `netConnect`, `netRead`, `netWrite`, `fileRead`,
-/// `fileWrite`; ADR-011 B.3): submitted, not performed. The first execution submits through
+/// `fileWrite`, and the data directory's seven of ADR-T01 F row H5, `dataAppend` to
+/// `dataTruncate`; ADR-011 B.3): submitted, not performed. The first execution submits through
 /// `Host::submit`, records the service against the process and parks on `WaitReason::Service`; the
 /// re-executed send finds `last_wait == Service(id)`, takes the completion and answers. A host
 /// without a pool (`submit` unsupported) and a process outside the scheduler fall back to the

@@ -64,6 +64,18 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   never `nil`; `test`, `serve`, `mcp` and the other commands grant none. TM3's caller is started
   with `--connect <the node's port>` ([docs/cli.md](../docs/cli.md#connecting-out); ADR-008's
   amendment, SECURITY.md).
+- **A data directory for a process: `manytalk run --data-dir <dir>`** (ADR-T01 F row H5; slice
+  tessera-hood-data), for TESSERA's file store. The directory is made when it is missing and its
+  canonical path fixed at the start; `manytalk test` grants every run a scratch directory of its
+  own, removed with its files when the run ends; no other command grants one. `SystemData`'s class
+  side in Web-Server, over seven new primitives run on the blocking pool: `append:bytes:sync:`
+  (with `sync_data` when asked, answering the new size), `read:from:count:` (at most 16 MiB a
+  call), `sizeOf:` (`nil` for no file), `list:` (names and whether each is a directory, sorted
+  bytewise), `delete:`, `replace:bytes:` (atomic: a temporary file, `sync_all`, a rename, the
+  directory synced) and `truncate:to:` (a torn tail, §7.3). A path is relative, at most four names
+  of ASCII letters, digits, `.`, `_` and `-`, never `.` or `..`, refused with `SystemDataError`
+  before any I/O, and no symbolic link on it is followed
+  ([docs/cli.md](../docs/cli.md#a-data-directory); SECURITY.md, ADR-021 D.6's amendment).
 
 ## TM2 — three replicas, simulated (2026-12-01)
 

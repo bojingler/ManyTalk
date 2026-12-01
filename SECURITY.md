@@ -91,7 +91,25 @@ The baseline protections, as implemented in milestones M1 to M9:
   `fileWrite` primitives, which the CLI refuses unless `manytalk serve --assets-dir <dir>` (reads)
   or `--sources-dir <dir>` (reads and writes) was given; under `--assets-dir` it reads files inside
   that directory only (paths are canonicalised and must stay under it), and only the nine asset
-  files of the page (ten request paths) are ever mapped to files.
+  files of the page (ten request paths) are ever mapped to files. On the branch TESSERA also through
+  the data directory's seven primitives, which `manytalk run --data-dir <dir>` and `manytalk test`
+  grant one directory each (below).
+- **One data directory, on request** (on the branch TESSERA; ADR-T01 F row H5, slice
+  tessera-hood-data). `manytalk run --data-dir <dir>` grants the image one directory to read and
+  write files in (`SystemData`: append, with a sync when asked, ranged reads of at most 16 MiB a
+  call, sizes, listings, deletes of files, atomic replaces and truncates), for TESSERA's file store;
+  the directory is made when it is missing and its canonical path fixed when the process starts.
+  Every path the image names is relative to it — one to four plain names of ASCII letters, digits,
+  `.`, `_` and `-`, never `.` or `..`, checked before any I/O —, and every component that exists is
+  looked at without following it: a symbolic link anywhere on the path, a junction on Windows, is
+  refused, so nothing outside the directory is read, written or deleted. A program that swaps a
+  directory of the path for a link between that look and the operation is outside the model: it
+  could write the directory's files itself. `manytalk test` grants every run a fresh scratch
+  directory, owner-only on Unix, in the system's temporary directory, removed with its files when
+  the run ends; `serve`, `mcp` and every other command grant none. The grant is the process's, to
+  every process of the image, as `fileWrite`'s is: point `--data-dir` at a directory the node
+  owns, never at one holding other files, which code in the image could then read, replace or
+  delete.
 - **Code modification through the tools** (M7, ADR-021 C, D.8). The browser saves and removes
   methods and defines, changes, versions and removes classes and packages, each change one request
   to `PackageManager`, the image's one writer of code modification, and refused before effect when

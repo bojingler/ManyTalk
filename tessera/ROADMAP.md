@@ -37,15 +37,16 @@ Appendix B are beyond this plan's horizon.
 
 - **Done:** two processes exchange a request (`Tessera-Net`,
   `crates/manytalk/tests/tessera_nodes.rs`), over `netConnect` (H4) and `run`'s options for nodes
-  (H12).
-- **Next: the connect grant** (T32). A process connects only to its own listeners and to ports
-  named at start (`run --connect <port>`). It is built and merges next.
-- **A data directory** (H5): a grant for one directory per process, with append-and-sync,
-  ranged read, listing, delete and atomic replace. Over it, `TesseraFileStore`:
-  - the log as segments of checksummed records;
-  - the term-and-vote record, replaced atomically;
-  - full checkpoints;
-  - a torn tail found on open (§7.3).
+  (H12); a process connects only to its own listeners and to ports named at start
+  (`run --connect <port>`, T32).
+- **Done: a data directory** (H5): `run --data-dir <dir>` grants one directory per process, with
+  append-and-sync, ranged read, size, listing, delete, atomic replace and truncate
+  (`SystemData`); `test` grants each run a scratch one.
+- **A voter's state in files** (`Tessera-Store`, built over a disk in memory; next over real
+  files): `TesseraFileStore`, the log as segments of checksummed records, the term and vote in two
+  copies replaced atomically, a torn tail cut on open and any other damage stopping the voter
+  (§2.1, §7.3). Full checkpoints wait for TM4's compaction: until then a node recovers by
+  replaying its log.
 - **The node:** one voter per process, made of:
   - Raft over sockets;
   - timers on the monotonic clock;
@@ -112,11 +113,10 @@ statement. TESSERA is maintained on `main` afterwards.
 
 ## Hood items still to build
 
-Built so far: H1, H2, H4, H6, H9, H10, H11 and H12 (see [CHANGELOG.md](CHANGELOG.md)).
+Built so far: H1, H2, H4, H5, H6, H9, H10, H11 and H12 (see [CHANGELOG.md](CHANGELOG.md)).
 
 | Item | What | When |
 |---|---|---|
-| H5 | A data-directory grant: append-and-sync, ranged read, listing, delete, atomic replace | TM3 |
 | H3 | A work budget on a turn's attempt that no handler inside can swallow | TM4 |
 | H7 | Waiting on many long-lived peer links without one pool thread each | TM3 or later, on evidence |
 | H8 | The trust suite `TS-1` and addresses beyond loopback | TM7 |

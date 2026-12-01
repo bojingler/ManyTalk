@@ -26,6 +26,13 @@
 //! | `entropyBytes` | count | `entropy(count)` | `ByteArray` |
 //! | `fileRead` (submitted) | path (String) | `Operation::ReadFile` | `ByteArray` |
 //! | `fileWrite` (submitted) | path (String), contents (String or ByteArray) | `Operation::WriteFile` | SmallInteger count written |
+//! | `dataAppend` (submitted) | path (String), bytes (ByteArray or String), sync (0 or 1) | `Operation::Data`, `DataKind::Append`, under the data directory granted ([`HostSettings::data_root`], ADR-T01 F row H5) | SmallInteger, the file's size after it |
+//! | `dataRead` (submitted) | path, offset (SmallInteger ≥ 0), count (0 to 16 MiB) | `DataKind::Read` | `ByteArray` of at most count bytes |
+//! | `dataSize` (submitted) | path | `DataKind::Size` | SmallInteger, or `nil` when the file does not exist |
+//! | `dataList` (submitted) | path (`''` the data directory itself) | `DataKind::List` | `ByteArray`: a line per entry, sorted bytewise, a directory's name ending in `/` |
+//! | `dataDelete` (submitted) | path | `DataKind::Delete` | SmallInteger 1 when a file was removed, 0 when none was there |
+//! | `dataReplace` (submitted) | path, bytes | `DataKind::Replace` | SmallInteger, the bytes written |
+//! | `dataTruncate` (submitted) | path, size (SmallInteger ≥ 0) | `DataKind::Truncate` | SmallInteger, the new size |
 //! | `fileAppend` | the journal's path (String), one line (String or ByteArray), sync (0 or 1) | [`crate::journal::Journal::append`] (`manytalk mcp --project`, `serve --project --mcp`) | SmallInteger, the journal's size |
 //! | `sourcesSnapshot` | unit (SmallInteger) | [`crate::journal::Journal::snapshot`] | `ByteArray` of JSON |
 //! | `sourcesCompare` | — | [`crate::journal::Journal::compare`] | `ByteArray` of JSON |
@@ -65,6 +72,15 @@
 //! under `mt_net::sources`' rules (canonical paths inside the root, no symbolic link out of it); an
 //! absolute path under the sources root is read under those rules, any other under the assets
 //! root's. Without a root every read and every write fails, and the corpus signals an `Error`.
+//!
+//! The data directory (ADR-T01 F row H5; slice tessera-hood-data, on the branch TESSERA) is a third
+//! grant, apart from both: `manytalk run --data-dir <dir>` — the directory made when it is
+//! missing — and `manytalk test`, with a scratch directory of the run's own ([`ScratchData`]), set
+//! [`HostSettings::data_root`] to its canonical path, fixed at the start, and the host then
+//! submits the seven `data*` primitives under `mt_net::data`'s rules: a path relative to that
+//! directory of at most four plain names, checked before any I/O, no symbolic link followed during
+//! the operation. Every other command grants none, and every `data*` primitive then fails with
+//! [`DATA_NOT_GRANTED`].
 //!
 //! `define_class` (`classDefine`, ADR-021 C.3; slice A11.1) creates a class of any kind through
 //! `mt_boot::define_class` from the `ClassDefinitionSpec` the primitive validated: the host
@@ -125,7 +141,7 @@ use mt_interp::{
     ClassDefinitionSpec, ClassSideBinding, CompileRequest, DeclaredBindingsUpdate, DefinedKind,
     DefinedShape, Host, HostCaller, HostError, SchemaDefault,
 };
-use mt_net::{Handle, Operation, OperationId, Outcome, SyncNet};
+use mt_net::{DataKind, DataOperation, DataPath, Handle, Operation, OperationId, Outcome, SyncNet};
 use mt_sched::Scheduler;
 use mt_syntax::tonel::{ClassKind, EscapeSchema, ExportProjectionDecl, InstanceShape, StonValue};
 use mt_values::Values;
@@ -302,6 +318,12 @@ pub struct HostSettings {
     /// default) under every other command, whose image reaches its own listeners alone. Ports
     /// only: a grant never names an address, and the connect reaches `127.0.0.1` alone.
     pub connect_ports: Shared<BTreeSet<u16>>,
+    /// The data directory the `data*` primitives reach (ADR-T01 F row H5; slice
+    /// tessera-hood-data, on the branch TESSERA), canonical, fixed when the process starts:
+    /// granted by `manytalk run --data-dir <dir>` ([`data_directory`]) and by `manytalk test`, a
+    /// scratch directory of the run's own ([`ScratchData`]); `None` (the default) under every
+    /// other command, which refuses them all with [`DATA_NOT_GRANTED`].
+    pub data_root: Shared<Option<PathBuf>>,
 }
 
 /// The holders of the image's socket handles (slice WS-MV3b, its review's M1). `mt-net` numbers
@@ -449,6 +471,106 @@ impl HostSettings {
 /// Why `netConnect` refuses a port (the branch TESSERA's decision T32): the primitive fails, and
 /// `NetSocket class >> primConnect:timeout:` signals `NetError` naming the same rule.
 pub const CONNECT_NOT_GRANTED: &str = "connecting to this port is not granted to this image: it connects to the ports its own open listeners are bound to and to those manytalk run --connect grants";
+
+/// Why the `data*` primitives are refused without a data directory (ADR-T01 F row H5): the
+/// primitive fails, and `SystemData`'s body signals `SystemDataError`.
+pub const DATA_NOT_GRANTED: &str = "no data directory is granted to this image: manytalk run --data-dir <dir> grants one, and manytalk test a scratch directory of its run";
+
+/// The data directory `manytalk run --data-dir <dir>` grants (ADR-T01 F row H5): `dir` made when
+/// it is missing, its parents too, and answered canonical — the path every operation starts from,
+/// fixed for the process's life, so that a link put on the way later changes nothing. A path that
+/// cannot be made, or is no directory, is the command's error.
+pub fn data_directory(dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir)
+        .and_then(|()| dir.canonicalize())
+        .map_err(|error| format!("--data-dir {}: {error}", dir.display()))
+        .and_then(|root| {
+            if root.is_dir() {
+                Ok(root)
+            } else {
+                Err(format!("--data-dir {}: not a directory", dir.display()))
+            }
+        })
+}
+
+/// The scratch data directory `manytalk test` grants every run (ADR-T01 F row H5): made fresh in
+/// the system's temporary directory when the run starts — `manytalk-data-<pid>-<n>`, created
+/// exclusively, owner-only on Unix — and removed with everything in it when the guard is dropped,
+/// at the run's end, or when a reader of the run's output that went away ends the process at once
+/// (the hook of [`crate::output::before_broken_pipe_exit`], slice WS-K7). One directory for the
+/// whole run: the run's tests and seeds share one session, and so the directory, as they share the
+/// image's other state; a test that uses it names its own files and removes them. A process has
+/// one such guard at a time: the hook is one.
+#[derive(Debug)]
+pub struct ScratchData {
+    path: PathBuf,
+}
+
+impl ScratchData {
+    /// A fresh directory, canonical.
+    pub fn create() -> Result<Self, String> {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        let mut attempt = 0u32;
+        loop {
+            let path = base.join(format!("manytalk-data-{pid}-{attempt}"));
+            match owner_only_directory(&path) {
+                Ok(()) => {
+                    let path = path.canonicalize().map_err(|error| {
+                        let _ = std::fs::remove_dir(&path);
+                        format!("cannot make the scratch data directory: {error}")
+                    })?;
+                    let removed = path.clone();
+                    crate::output::before_broken_pipe_exit(Some(Box::new(move || {
+                        let _ = std::fs::remove_dir_all(&removed);
+                    })));
+                    return Ok(Self { path });
+                }
+                // A directory a run of an earlier process of this pid left (it was stopped):
+                // another name.
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempt < 64 => {
+                    attempt += 1;
+                }
+                Err(error) => {
+                    return Err(format!("cannot make the scratch data directory: {error}"));
+                }
+            }
+        }
+    }
+
+    /// The directory's canonical path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Makes the directory `path`, which must not exist: owner-only on Unix (mode 0700), the
+/// temporary directory's default elsewhere.
+#[cfg(unix)]
+fn owner_only_directory(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+/// Makes the directory `path`, which must not exist (see the Unix twin).
+#[cfg(not(unix))]
+fn owner_only_directory(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(path)
+}
+
+impl Drop for ScratchData {
+    fn drop(&mut self) {
+        crate::output::before_broken_pipe_exit(None);
+        if let Err(error) = std::fs::remove_dir_all(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            errln!(
+                "manytalk test: cannot remove the scratch data directory {}: {error}",
+                self.path.display()
+            );
+        }
+    }
+}
 
 /// The path the image names to `fileRead` or `fileWrite`, as the host reads it. The corpus joins
 /// paths with `'/'` (`HttpRequestHandler`'s assets, `SourcesWriter`), and the granted roots it is
@@ -625,8 +747,50 @@ impl CliHost {
                     bytes: bytes_of(heap, arg(2)?)?,
                 }
             }
+            // ADR-T01 F row H5: the data directory's seven, under its grant.
+            "dataAppend" | "dataRead" | "dataSize" | "dataList" | "dataDelete" | "dataReplace"
+            | "dataTruncate" => self.data_operation(heap, op, args)?,
             _ => return Err(HostError::Unsupported),
         })
+    }
+
+    /// The data-directory operation `op` names for `args` (ADR-T01 F row H5; `args[0]` is the
+    /// receiver): refused without a grant ([`DATA_NOT_GRANTED`]); the path checked under
+    /// `mt_net::data`'s rules and the numbers in range, before any I/O; against the canonical
+    /// directory granted ([`HostSettings::data_root`]).
+    fn data_operation(&self, heap: &Heap, op: &str, args: &[Oop]) -> Result<Operation, HostError> {
+        let arg = |i: usize| args.get(i).copied().ok_or(HostError::Unsupported);
+        let size = |i: usize| -> Result<u64, HostError> {
+            u64::try_from(integer(arg(i)?)?).map_err(|_| HostError::Unsupported)
+        };
+        let root = self
+            .settings
+            .data_root
+            .borrow()
+            .clone()
+            .ok_or_else(|| HostError::Io(DATA_NOT_GRANTED.to_string()))?;
+        let path = DataPath::parse(&Self::text_of(heap, arg(1)?)?).map_err(io)?;
+        let kind = match op {
+            "dataAppend" => DataKind::Append {
+                bytes: bytes_of(heap, arg(2)?)?,
+                sync: integer(arg(3)?)? != 0,
+            },
+            "dataRead" => DataKind::Read {
+                offset: size(2)?,
+                count: usize::try_from(integer(arg(3)?)?).map_err(|_| HostError::Unsupported)?,
+            },
+            "dataSize" => DataKind::Size,
+            "dataList" => DataKind::List,
+            "dataDelete" => DataKind::Delete,
+            "dataReplace" => DataKind::Replace {
+                bytes: bytes_of(heap, arg(2)?)?,
+            },
+            "dataTruncate" => DataKind::Truncate { size: size(2)? },
+            _ => return Err(HostError::Unsupported),
+        };
+        Ok(Operation::Data(
+            DataOperation::new(root, path, kind).map_err(io)?,
+        ))
     }
 
     /// The address of the port `oop` names, 1 to 65535, when `netConnect` may connect to it
@@ -695,6 +859,13 @@ impl CliHost {
             Outcome::LocalPort(port) => small(u64::from(port)),
             Outcome::MonotonicMillis(ms) | Outcome::WallMillis(ms) => small(ms),
             Outcome::ShutDown | Outcome::Closed | Outcome::Slept => Ok(nil),
+            // ADR-T01 F row H5: the data directory's answers.
+            Outcome::DataWritten(size) | Outcome::DataSize(Some(size)) => small(size),
+            Outcome::DataSize(None) => Ok(nil),
+            Outcome::DataDeleted(removed) => small(u64::from(removed)),
+            Outcome::DataEntries(entries) => {
+                self.byte_array(heap, roots, data_listing(&entries).as_bytes())
+            }
         }
     }
 
@@ -720,6 +891,21 @@ impl CliHost {
             .map_err(|e| HostError::Io(e.to_string()))?;
         Ok(oop)
     }
+}
+
+/// A data directory's entries as `dataList` answers them (ADR-T01 F row H5): a line per entry,
+/// each ending in a line feed, a directory's name followed by `/` — neither of which a name the
+/// rules admit holds —, in the order given (bytewise).
+fn data_listing(entries: &[(String, bool)]) -> String {
+    let mut text = String::new();
+    for (name, directory) in entries {
+        text.push_str(name);
+        if *directory {
+            text.push('/');
+        }
+        text.push('\n');
+    }
+    text
 }
 
 /// Transcript bytes for a terminal or a log: Smalltalk's `Character cr`, a bare carriage return,
@@ -1373,6 +1559,16 @@ impl Host for CliHost {
                 }
                 small(written? as u64)
             }
+            // ADR-T01 F row H5: the data directory's seven, for a process outside the scheduler
+            // (a submitted one comes through `operation`).
+            "dataAppend" | "dataRead" | "dataSize" | "dataList" | "dataDelete" | "dataReplace"
+            | "dataTruncate" => {
+                let Operation::Data(operation) = self.data_operation(heap, op, args)? else {
+                    return Err(HostError::Unsupported);
+                };
+                let outcome = self.net().data(operation).map_err(io)?;
+                self.answer(heap, roots, outcome)
+            }
             // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal's primitives, served by
             // `crate::journal` under `manytalk mcp --project` and `serve --project --mcp`.
             "fileAppend" => {
@@ -1812,6 +2008,63 @@ mod tests {
             assets.join("app.js")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_data_directory_is_granted_by_run_and_by_test_alone() {
+        // ADR-T01 F row H5: no command grants one by default; `run --data-dir` makes the directory
+        // when it is missing and fixes its canonical path; a file at the path is refused.
+        assert!(HostSettings::default().data_root.borrow().is_none());
+        let dir = std::env::temp_dir().join(format!("manytalk-host-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = data_directory(&dir.join("node-1").join("data")).unwrap();
+        assert!(root.is_dir() && root.is_absolute());
+        assert_eq!(root, dir.join("node-1/data").canonicalize().unwrap());
+        assert_eq!(
+            data_directory(&root).unwrap(),
+            root,
+            "an existing one is kept"
+        );
+        std::fs::write(dir.join("file"), b"").unwrap();
+        assert!(data_directory(&dir.join("file")).is_err());
+        assert!(data_directory(&dir.join("file").join("below")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        // `test`'s scratch directory: fresh, canonical, owner-only on Unix, distinct per guard,
+        // removed with its files when the guard goes.
+        let first = ScratchData::create().unwrap();
+        let second = ScratchData::create().unwrap();
+        assert_ne!(first.path(), second.path());
+        let path = first.path().to_path_buf();
+        assert!(path.is_dir() && path == path.canonicalize().unwrap());
+        assert_eq!(std::fs::read_dir(&path).unwrap().count(), 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        std::fs::create_dir(path.join("log")).unwrap();
+        std::fs::write(path.join("log/1"), b"record").unwrap();
+        drop(first);
+        assert!(!path.exists(), "removed with its files");
+        let kept = second.path().to_path_buf();
+        drop(second);
+        assert!(!kept.exists());
+    }
+
+    #[test]
+    fn a_listing_is_a_line_per_entry_a_directory_marked() {
+        // ADR-T01 F row H5: `dataList`'s answer, which `SystemData class >> list:` reads back.
+        assert_eq!(data_listing(&[]), "");
+        assert_eq!(
+            data_listing(&[
+                ("C".to_string(), false),
+                ("log".to_string(), true),
+                ("term".to_string(), false),
+            ]),
+            "C\nlog/\nterm\n"
+        );
+        assert!(DATA_NOT_GRANTED.contains("manytalk run --data-dir"));
     }
 
     #[test]

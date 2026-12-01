@@ -888,3 +888,138 @@ fn a_connect_reaches_own_listeners_and_granted_ports_alone() {
     }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// ADR-T01 F row H5: `run --data-dir <dir>` grants the image one directory, made when it is
+/// missing, whose files outlive the process: what one process appends, replaces and truncates
+/// there, the next one reads back, under both executors, and the bytes are on disk as the image
+/// wrote them. Without the option no data directory is granted, and every operation signals
+/// `SystemDataError` naming the grant. Given twice or empty, a usage error (exit 2); a path that
+/// cannot be a directory, the command's error (exit 1) before the image loads. On Unix a symbolic
+/// link put in the directory is never followed.
+#[test]
+fn a_data_directory_is_granted_by_data_dir_and_outlives_the_process() {
+    let Some(image) = kernel("data-dir") else {
+        return;
+    };
+    let image_arg = image.to_str().unwrap();
+    let base = image.parent().unwrap().join("nodes");
+    let run = |grant: &[&str], executor: &[&str], expression: &str| {
+        let output = manytalk(
+            &[
+                &["run", "--image", image_arg][..],
+                grant,
+                executor,
+                &["--eval", expression][..],
+            ]
+            .concat(),
+        );
+        assert!(
+            output.status.success(),
+            "{grant:?} {executor:?} {expression}: {}",
+            stderr(&output)
+        );
+        stdout(&output)
+    };
+    // No grant: nothing is reached, and the error names the option that grants one.
+    let refused = run(
+        &[],
+        &[],
+        "SystemData isGranted printString, ' ', ([ SystemData sizeOf: 'log/1' ] \
+         on: SystemDataError do: [ :e | e return: e messageText ])",
+    );
+    assert!(
+        refused.starts_with("'false cannot size ") && refused.contains("manytalk run --data-dir"),
+        "{refused}"
+    );
+    for (index, executor) in [&[][..], &["--parallel"][..]].into_iter().enumerate() {
+        let dir = base.join(format!("node-{index}")).join("data");
+        let dir_arg = dir.to_str().unwrap();
+        let grant = ["--data-dir", dir_arg];
+        let wrote = run(
+            &grant,
+            executor,
+            "(SystemData append: 'log/0001' bytes: 'record-1torn' sync: true) printString, ' ', \
+             (SystemData truncate: 'log/0001' to: 8) printString, ' ', \
+             (SystemData replace: 'term' bytes: 'term 3 vote 2') printString, ' ', \
+             (SystemData append: 'log/0002' bytes: #[1 2 3] sync: false) printString",
+        );
+        assert_eq!(wrote, "'12 8 13 3'\n", "{executor:?}");
+        assert!(dir.is_dir(), "made when it was missing");
+        assert_eq!(std::fs::read(dir.join("log/0001")).unwrap(), b"record-1");
+        assert_eq!(std::fs::read(dir.join("term")).unwrap(), b"term 3 vote 2");
+        // The next process reads back what the last one left.
+        let read = run(
+            &grant,
+            executor,
+            "(SystemData list: '') printString, ' ', (SystemData list: 'log') printString, ' ', \
+             (SystemData read: 'log/0001' from: 0 count: 100) asString, ' ', \
+             (SystemData read: 'term' from: 5 count: 1) asString, ' ', \
+             (SystemData delete: 'log/0002') printString, ' ', \
+             (SystemData sizeOf: 'log/0002') printString",
+        );
+        assert_eq!(
+            read,
+            "'#(''log'' -> true ''term'' -> false) #(''0001'' -> false ''0002'' -> false) \
+             record-1 3 true nil'\n",
+            "{executor:?}"
+        );
+        assert!(!dir.join("log/0002").exists());
+    }
+    // Usage errors, and a path that is no directory.
+    let twice = manytalk(&[
+        "run",
+        "--image",
+        image_arg,
+        "--data-dir",
+        "a",
+        "--data-dir",
+        "b",
+        "--eval",
+        "3",
+    ]);
+    assert_eq!(twice.status.code(), Some(2), "{}", stderr(&twice));
+    assert!(stderr(&twice).contains("--data-dir is given twice"));
+    let empty = manytalk(&["run", "--image", image_arg, "--data-dir", "", "--eval", "3"]);
+    assert_eq!(empty.status.code(), Some(2), "{}", stderr(&empty));
+    let file = base.join("a-file");
+    std::fs::write(&file, b"").unwrap();
+    let not_a_directory = manytalk(&[
+        "run",
+        "--image",
+        image_arg,
+        "--data-dir",
+        file.join("below").to_str().unwrap(),
+        "--eval",
+        "3",
+    ]);
+    assert_eq!(not_a_directory.status.code(), Some(1));
+    assert!(
+        stderr(&not_a_directory).starts_with("manytalk run: --data-dir "),
+        "{}",
+        stderr(&not_a_directory)
+    );
+    // A symbolic link put in the directory, to a directory outside it: never followed.
+    #[cfg(unix)]
+    {
+        let dir = base.join("node-0").join("data");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret"), b"outside").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("out")).unwrap();
+        let linked = run(
+            &["--data-dir", dir.to_str().unwrap()],
+            &[],
+            "([ SystemData read: 'out/secret' from: 0 count: 7 ] \
+             on: SystemDataError do: [ :e | e return: 'refused' ]), ' ', \
+             ([ SystemData append: 'out/secret' bytes: 'x' sync: false ] \
+             on: SystemDataError do: [ :e | e return: 'refused' ]), ' ', \
+             (SystemData list: '') printString",
+        );
+        assert_eq!(
+            linked,
+            "'refused refused #(''log'' -> true ''term'' -> false)'\n"
+        );
+        assert_eq!(std::fs::read(outside.join("secret")).unwrap(), b"outside");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
