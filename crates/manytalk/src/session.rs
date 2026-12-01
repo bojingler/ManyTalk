@@ -161,7 +161,8 @@ pub fn checkout_corpus(exe_dir: &Path) -> Option<PathBuf> {
 
 /// Interpreter steps one run may take before it is declared an endless loop: every step the
 /// running worker takes ([`Session::run_bounded`]), or under `manytalk run` the evaluating
-/// process's own ([`Session::run_own_bounded`]; ADR-028 O.4 item 3).
+/// process's own ([`Session::run_own_bounded`]; ADR-028 O.4 item 3), unless `run
+/// --no-step-limit` lifts it ([`Session::run_own_unbounded`]; ADR-T01 F row H12).
 pub const STEP_BUDGET: u64 = 200_000_000;
 
 /// The seed of reference mode without `--seed`.
@@ -1502,6 +1503,14 @@ impl Session {
         self.executor()
             .run_until_own(pid, Some(STEP_BUDGET), None)
             .into()
+    }
+
+    /// [`run_own_bounded`](Self::run_own_bounded) without the step budget: `pid` runs until it
+    /// settles, every process is parked (a deadlock) or the process is stopped (`manytalk run
+    /// --no-step-limit`, the evaluation of a long-running node; ADR-T01 F row H12, the branch's
+    /// decision T28).
+    pub fn run_own_unbounded(&mut self, pid: Pid) -> Outcome {
+        self.executor().run_until_own(pid, None, None).into()
     }
 
     /// Re-arms the settled process `pid` with the send of `selector` (by name) to `receiver`,

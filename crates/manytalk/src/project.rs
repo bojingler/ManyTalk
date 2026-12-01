@@ -22,7 +22,11 @@
 //! the agent or the browser code the files no longer hold — with the build's messages on standard
 //! error, so that standard output keeps what the command prints. The build writes the image
 //! atomically ([`crate::build::write_atomically`]), so two commands building one project at once
-//! each load a whole image, the same bytes.
+//! each load a whole image, the same bytes. `run --build-dir <build-dir>` builds it into
+//! `<build-dir>/<name>.mtimage` instead ([`ResolvedProject::image_in`]) and writes nothing under
+//! `<dir>/build/`, so that processes started together on one project — the nodes of TESSERA's
+//! TM3 — each build and load an image of their own (ADR-T01 F row H12, the branch's decision
+//! T28).
 //!
 //! **The corpus hash of a project image** is [`mt_boot::BootPlan::corpus_hash`] over the packages
 //! of both roots in their load order — the kernel's first —: one definition, which over the
@@ -107,6 +111,14 @@ impl ResolvedProject {
     /// The project's image, `<dir>/build/<name>.mtimage`.
     pub fn image(&self) -> PathBuf {
         self.project.image_path()
+    }
+
+    /// The project's image in the build directory `dir` instead of `<project>/build/`:
+    /// `<dir>/<name>.mtimage` (`manytalk run --project … --build-dir <dir>`, so that
+    /// processes started together on one project each build and load an image of their own;
+    /// ADR-T01 F row H12, the branch's decision T28).
+    pub fn image_in(&self, dir: &Path) -> PathBuf {
+        dir.join(format!("{}.mtimage", self.project.name()))
     }
 
     /// Plans both roots as `build` plans them, with this binary's primitive table.

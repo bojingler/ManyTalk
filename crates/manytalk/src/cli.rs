@@ -297,6 +297,8 @@ Options:
 pub const RUN_USAGE: &str = "\
 Usage: manytalk run --eval <expression> [--image <image>] [runtime options]
        manytalk run [--image <image>] [<image>]
+       manytalk run --project <dir> [--kernel <dir>] [--build-dir <dir>] [--eval <expression>]
+       manytalk run ... --no-step-limit
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -314,6 +316,13 @@ Options:
   --project <dir>            build the application project at <dir> afresh, over the kernel's
                              corpus (--kernel <dir>, else the one this command finds), and run in
                              its image (ADR-035 B); not with --image
+  --build-dir <dir>          with --project: build the image into <dir>/<name>.mtimage instead of
+                             <project>/build/, so that processes started together on one project
+                             each have their own (ADR-T01 H12)
+  --no-step-limit            run the evaluation without the step budget of 200 million of its own
+                             steps, until it answers or the process is stopped (SIGINT, SIGTERM:
+                             the signal's default; ADR-T01 H12); its Transcript is not kept in
+                             memory, only printed
   --seed <n>                 the seed of every scheduling decision (default 1)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
@@ -1260,6 +1269,15 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
         match args[i].as_str() {
             "--eval" | "-e" => run.eval = Some(value(args, &mut i, "--eval")?),
             "--image" => run.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
+            // ADR-T01 F row H12 (the branch's decision T28): a long-running node's two options.
+            "--no-step-limit" => run.no_step_limit = true,
+            "--build-dir" => {
+                let dir = value(args, &mut i, "--build-dir")?;
+                if run.build_dir.is_some() {
+                    return Err("--build-dir is given twice".to_string());
+                }
+                run.build_dir = Some(PathBuf::from(dir));
+            }
             flag if is_help(flag) => return Ok(Command::Help(Some("run".into()))),
             flag if flag.starts_with('-') => {
                 if !parse_runtime_flag(args, &mut i, &mut run.runtime)? {
@@ -1277,6 +1295,12 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
     }
     refuse_test_options(&run.runtime, "run")?;
     refuse_image_with_project(&run.project, run.image.as_deref())?;
+    if run.build_dir.is_some() && !run.project.is_project() {
+        return Err(
+            "`--build-dir` needs `--project`: it names the directory the project's image is built into, instead of <project>/build/ (an image given with --image is not built)"
+                .to_string(),
+        );
+    }
     Ok(Command::Run(run))
 }
 
@@ -2101,6 +2125,8 @@ mod tests {
                 eval: Some("3 + 4".into()),
                 runtime: RuntimeOptions::default(),
                 project: ProjectArgs::default(),
+                no_step_limit: false,
+                build_dir: None,
             })
         );
         assert_eq!(
@@ -2110,6 +2136,8 @@ mod tests {
                 eval: Some("x".into()),
                 runtime: RuntimeOptions::default(),
                 project: ProjectArgs::default(),
+                no_step_limit: false,
+                build_dir: None,
             })
         );
         assert_eq!(
@@ -2119,6 +2147,8 @@ mod tests {
                 eval: None,
                 runtime: RuntimeOptions::default(),
                 project: ProjectArgs::default(),
+                no_step_limit: false,
+                build_dir: None,
             })
         );
         assert_eq!(
@@ -2141,6 +2171,124 @@ mod tests {
             parse(&args(&["run", "--help"])).unwrap(),
             Command::Help(Some("run".into()))
         );
+    }
+
+    /// ADR-T01 F row H12 (the branch's decision T28): `--no-step-limit` with or without a
+    /// project, `--build-dir <dir>` under `--project` alone, carried into the command's
+    /// arguments; without them the step budget holds and the image goes to `<project>/build/`.
+    /// `--build-dir` with `--image` or without `--project` is a usage error, and so is a second
+    /// one or one without its directory.
+    #[test]
+    fn parses_runs_long_running_options() {
+        let Command::Run(plain) = parse(&args(&["run", "--eval", "3"])).unwrap() else {
+            panic!("run parses as run");
+        };
+        assert!(!plain.no_step_limit);
+        assert_eq!(plain.build_dir, None);
+        assert_eq!(
+            parse(&args(&[
+                "run",
+                "--no-step-limit",
+                "--eval",
+                "3",
+                "--parallel"
+            ]))
+            .unwrap(),
+            Command::Run(RunArgs {
+                eval: Some("3".into()),
+                runtime: RuntimeOptions {
+                    executor: ExecutorMode::Parallel {
+                        workers: default_workers(),
+                    },
+                    ..RuntimeOptions::default()
+                },
+                no_step_limit: true,
+                ..RunArgs::default()
+            })
+        );
+        assert_eq!(
+            parse(&args(&[
+                "run",
+                "--project",
+                "p",
+                "--build-dir",
+                "nodes/1",
+                "--no-step-limit",
+                "-e",
+                "x"
+            ]))
+            .unwrap(),
+            Command::Run(RunArgs {
+                eval: Some("x".into()),
+                project: ProjectArgs {
+                    project: Some(PathBuf::from("p")),
+                    kernel: None,
+                },
+                no_step_limit: true,
+                build_dir: Some(PathBuf::from("nodes/1")),
+                ..RunArgs::default()
+            })
+        );
+        for refused in [
+            &["run", "--build-dir", "b", "--eval", "3"][..],
+            &[
+                "run",
+                "--build-dir",
+                "b",
+                "--image",
+                "k.mtimage",
+                "--eval",
+                "3",
+            ][..],
+            &["run", "--build-dir", "b", "k.mtimage"][..],
+        ] {
+            let message = parse(&args(refused)).unwrap_err();
+            assert!(
+                message.starts_with("`--build-dir` needs `--project`"),
+                "{refused:?}: {message}"
+            );
+        }
+        assert_eq!(
+            parse(&args(&[
+                "run",
+                "--project",
+                "p",
+                "--build-dir",
+                "b",
+                "--image",
+                "i"
+            ]))
+            .unwrap_err(),
+            "`--image` is not a --project option: the command builds the project's image afresh and runs it (ADR-035 B.3)"
+        );
+        assert_eq!(
+            parse(&args(&[
+                "run",
+                "--project",
+                "p",
+                "--build-dir",
+                "a",
+                "--build-dir",
+                "b"
+            ]))
+            .unwrap_err(),
+            "--build-dir is given twice"
+        );
+        assert_eq!(
+            parse(&args(&["run", "--project", "p", "--build-dir"])).unwrap_err(),
+            "--build-dir needs a value"
+        );
+        // The options are `run`'s alone.
+        assert_eq!(
+            parse(&args(&["test", "--no-step-limit"])).unwrap_err(),
+            "unknown test option `--no-step-limit`"
+        );
+        assert!(
+            parse(&args(&["serve", "--project", "p", "--build-dir", "b"]))
+                .unwrap_err()
+                .contains("--build-dir"),
+        );
+        assert!(RUN_USAGE.contains("--no-step-limit") && RUN_USAGE.contains("--build-dir <dir>"));
     }
 
     #[test]

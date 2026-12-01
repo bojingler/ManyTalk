@@ -48,7 +48,7 @@ manytalk --help | -h | --version | -V
 | `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save; with further roots or `--project`, an application's image ([below](#application-projects)) | `<corpus-dir> [<root>…] -o <image>`, `--project <dir>` | [ADR-009](adr/ADR-009-bootstrap-phases-and-native-corpus.md), [ADR-035 B](adr/ADR-035-claude-code-mcp.md) |
 | `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
 | `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> [<root>…] <image>`, `--project <dir>` | [ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md), ADR-035 B.3 |
-| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result | `--eval <expression>`, `[--image] <image>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md) |
+| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result; with `--no-step-limit` an evaluation that serves until the process is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md) |
 | `test` | Runs the image's SUnit tests, one process per test and seed | `--filter`, `--seeds`, `--coverage -o` | ADR-011 A.1, ADR-022 J row 8 |
 | `serve` | Serves the browser tools on 127.0.0.1 and prints their URL; with `--mcp` also the image's MCP endpoint at `/mcp` over Streamable HTTP, with a token of its own ([below](#the-mcp-endpoint-at-mcp)) | `--port`, `--open`, `--sources-dir`, `--token-file`, `--mcp` (with `--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval`) | [ADR-008](adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4, [ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md) |
 | `mcp` | Serves the image's MCP endpoint over standard input and standard output, for Claude Code or another MCP client; with a project, its image built afresh and its sources root the endpoint's write grant ([below](#mcp)); `mcp header` prints the `Authorization` header of a `serve --mcp` for a client's headers helper | `--project <dir>` or `--image <image>`, `--web-port`, `--token-file`, `--open`, `--browser`, `--trace-file`, `--mcp-tools`, `--watch`, `--approval`, `--list-tools`; `header --token-file <file>` or `header --port <n>` | [ADR-035 C.3, D.3](adr/ADR-035-claude-code-mcp.md), D127 |
@@ -170,7 +170,9 @@ a root or a corpus directory given beside it (`build`, `lint`).
   edit of either, or another release's kernel, is a mismatch.
 - **Afresh.** `run`, `test` and `serve --project` build the project's image before they load it —
   the image is a build artefact of the sources (D2) — with the build's messages on standard error,
-  so that standard output keeps what the command prints.
+  so that standard output keeps what the command prints. `run --build-dir <dir>` builds it into
+  `<dir>/<name>.mtimage` instead and writes nothing under `<project>/build/`, so that processes
+  started together on one project each build and load an image of their own ([`run`](#run)).
 - **The write.** Every build, the kernel's included, writes its image to a temporary file beside
   the target, `.<name>.writing-<pid>-<n>`, flushed and renamed over it — the directory synced
   after the rename on POSIX —, so that no reader loads half an image and a failed build leaves the
@@ -670,6 +672,8 @@ fresh process and prints the result's `printString` from inside that process. `m
 | `--eval <expression>`, `-e <expression>` | The expression to evaluate; its compile warnings go to standard error |
 | `--image <image>`, or the image as the one positional argument | The image to load |
 | `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and runs in it ([application projects](#application-projects)); not with `--image` |
+| `--build-dir <dir>` | With `--project`: builds the project's image into `<dir>/<name>.mtimage`, the directory made when it is missing, instead of `<project>/build/<name>.mtimage`; with `--image` or without `--project` a usage error ([ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md)) |
+| `--no-step-limit` | Runs the evaluation without the step budget: it ends when it answers, fails or deadlocks, or when the process is stopped ([below](#a-long-running-process)) |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 `Transcript` output is drained before the result is printed, so it comes first, complete and
@@ -677,9 +681,38 @@ ordered per sender. An unhandled exception prints its report on standard error a
 a deadlock (every process parked), with `deadlock: parked at #x waiting for #y` and the seed; so
 does an expression that does not finish, `step budget exhausted` after 200 million steps of its own
 process (`session::STEP_BUDGET`) — the work its worker runs for others while it waits, a
-`parallelCollect:`'s children, counts none since slice WS-K12 (ADR-028 O.4 item 3). Without
-`--eval`, an image with no entry point prints so and exits 2. On a pre-boot image `run` warns that
-global services are uninitialised.
+`parallelCollect:`'s children, counts none since slice WS-K12 (ADR-028 O.4 item 3) —, unless
+`--no-step-limit` lifts the budget. Without `--eval`, an image with no entry point prints so and
+exits 2. On a pre-boot image `run` warns that global services are uninitialised.
+
+#### A long-running process
+
+A process whose evaluation serves until it is stopped — a node of TESSERA's TM3 — is started with
+both options ([ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md), the branch's decision
+T28):
+
+```
+manytalk run --project <dir> --kernel <corpus> --build-dir <node-dir> --no-step-limit \
+    --eval '<serve>'
+```
+
+- **`--no-step-limit`** lifts the budget of 200 million steps of the evaluating process's own;
+  nothing else about `run` changes: the executor (the reference one on the monotonic clock, or
+  `--parallel`), the Transcript echoed to standard output as it is written, a result printed
+  after it, the exit statuses. The process keeps no copy of its Transcript in memory, which would
+  otherwise grow with every line.
+- **`--build-dir <dir>`** gives each process an image of its own, so that processes started
+  together on one project neither write nor load one another's image, and nothing lands in
+  `<project>/build/`; `run` takes no lock — `<project>/build/mcp.lock` is `mcp`'s and `serve
+  --project`'s — and writes no file but the image, through a temporary file beside it.
+- **Stopping.** `run` installs no signal handler and reads no standard input: `SIGTERM` or
+  `SIGINT` ends it with the signal's default action (a shell reports 143 or 130), `SIGKILL` as
+  ever, and the end of standard input changes nothing. Nothing is left to clean up — no lock, no
+  token file, the Transcript's lines already written —; the image stays in the build directory
+  for the next start's build to replace, and a process stopped during its build leaves its
+  temporary file, which a later build into the same directory removes once it is ten minutes old.
+  A background job a script starts (`manytalk run … &`) inherits `SIGINT` ignored, as every such
+  job does: stop it with `SIGTERM`.
 
 ### `test`
 
