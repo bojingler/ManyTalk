@@ -8,7 +8,9 @@
 //! the node's facts and a session, replenishes the stock under one key, retries the key and reads
 //! the count: the request runs once, its retry is answered from the record with the same receipt
 //! (§1.4), the read follows it (§2.3). The server is stopped by `SIGTERM`, as a node is. Standard
-//! library only (ADR-007).
+//! library only (ADR-007). Unix only: the server is stopped by `SIGTERM`.
+
+#![cfg(unix)]
 
 mod common;
 
@@ -62,7 +64,6 @@ fn node(tessera: &Path, corpus: &Path, dir: &Path, more: &[&str]) -> Command {
 }
 
 /// Stops a node with `SIGTERM` and waits for it, at most ten seconds.
-#[cfg(unix)]
 fn stop(mut child: Child) -> std::process::ExitStatus {
     let killed = Command::new("/bin/kill")
         .arg("-TERM")
@@ -85,7 +86,6 @@ fn stop(mut child: Child) -> std::process::ExitStatus {
 
 /// Decision T21's moment: a caller in one process and a home served in another exchange a
 /// request, its retry and a read over a loopback connection.
-#[cfg(unix)]
 #[test]
 fn two_processes_exchange_a_request() {
     use std::os::unix::process::ExitStatusExt;
