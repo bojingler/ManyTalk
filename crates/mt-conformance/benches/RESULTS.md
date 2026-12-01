@@ -48517,6 +48517,556 @@ runs, 7 repeated, 5 kept marked; readings 2.1 to 15.5 %; 1280 bytes 30 runs, 4 r
 marked; readings 2.4 to 18.6 %; 2560 bytes 30 runs, 6 repeated, 4 kept marked; readings 2.3 to
 17.8 %).
 
+## Where the interpreter's time goes (J0; WS-J0A)
+
+**Measured under the night's background load (macOS's own services), D150's form: the
+integrator's decision, for the administrator's approval** (2026-12-01 02:48). From 02:00 the
+release machine read 5 to 9 % total CPU, mostly macOS's own `spotlightknowledged` (46 to 90 % of a
+core), `PerfPowerService` and `powerlogHelperd`; the integrator's batch check held the measuring
+lock from 02:47 to 03:25 between. From 03:45 both holds started, and ran their settle guards,
+below 10 %; every run read at 5 % or more before or after it was still marked and repeated once,
+and the load was recorded through each hold ("The holds" below). The shares and the zero-floor
+bounds carry that caveat; the shares are fractions of one thread's samples and the doit clocks of
+the profiling build read the release rows within 4 % on ten of thirteen rows.
+
+The engine plan's step J0, the JIT's design round, started by the administrator's decision D163
+(2026-12-01 00:06: "Go on with JIT's design round"); this section is its first slice, WS-J0A. **J0's
+first question** (the engine plan, section 6): how much can a compiler remove? WS-P7.4's samples put
+the average plain step at about 23 ns on the release machine (ADR-022's notes:
+`testGroupsPartitionEveryClass`, about 35 M steps in 0.82 s), against 0.6 ns for a bytecode of the
+authority-barrier spike's flat loop, which has no sends, returns or allocation; how those 23 ns
+divide had never been measured. This section measures the division by count and by time and gives
+the headroom a compiler could take. It reads; it decides nothing. ADR-036 (WS-J0B) is written from
+it.
+
+**Fixed before the first timed number** (the engine plan: "fix their thresholds before their
+numbers"; the slice's plan, 2026-12-01 00:17, in its records): the categories, the workloads, how
+a share is computed, the floors and the holds' plans, as below.
+
+**The tree and the builds.** The measured interpreter is main's `9f42adc8` (0.7.0's code with
+batch R's documents), as Cargo builds it: **L0**, and **L1** with `-C metadata=placement-1`, the
+seed `tools/platform_study.py seed --build base=9f42adc8 --max 3` found (it moves `step::<Plain>`
+from page offset 1 140 to 9 312; ADR-028 L.3, ADR-026 C.1). Every binary is a release build of a
+`git archive` of its commit in a tree of its own, its image built by its own binary from its own
+corpus (the two images are byte for byte one: SHA-256 `ff5376f7…`):
+
+| build | what it is for | SHA-256 |
+|---|---|---|
+| `9f42adc8` L0, release | the subtraction rows | `a791aaf8f04c252d9b1dd0fce4bcbbdbf94e7f6d002b1bea6a59522921cfb772` |
+| `9f42adc8` L1, release | the subtraction rows | `b60eccecb3d0c50325793bfe84ed39537121d4e5616b8264b46df7d405913e6d` |
+| `9f42adc8` L0, `profiling` (line tables) | the samples | `99802a2c72684787ef76d7b51dafaffd2c02a1a2fa9543367d7a42332e0f6d20` |
+| `9f42adc8` L1, `profiling` (line tables) | the samples | `4f09b52d8889ba5824282a14ccf72167f65d99c3223ee04647c144b6104fc42f` |
+| the slice's `dcd3fae4`, release, `--features interp-stats` | the counts | `81660883901800cf9f534f2ab5d0d260645f72388bde406aa84e148fe197fdbd` |
+| the slice's `bad7c563`, `spikes/jit-floors` | the floors | `cb0099f00530e9275ded2e413150bbbc08f5d4f8226ebb09047c8a92000fc507` |
+
+The measuring feature compiles to nothing in the default build: `tools/platform_study.py
+same-code --build base=9f42adc8 --build lever=feeb62b6` (the slice's default build with the feature
+in place) found the code sections (`02f33083…`), the symbols, `step::<Plain>`'s and
+`send_at::<Plain>`'s offsets and the images equal.
+
+**The samples come from the `profiling` profile** (`debug = "line-tables-only"`, inheriting the
+release profile), whose line tables let `atos -i` name every inlined frame of a sampled address
+(a `dsymutil` dSYM beside each binary). Its code is not the release build's byte for byte: the
+line tables change the crates' disambiguators and a few codegen decisions, so its `__TEXT,__text`
+is 320 bytes shorter (4 275 452 against 4 275 772). Of the 7 505 functions, 53 differ in size —
+none of the interpreter's hot ones: `exec::step::<Plain>` (7 296 bytes), `send_at::<Plain>`
+(1 344) and every other instantiation of both are the same size in both builds. It is read as a
+third layout of the same code; its own doit clocks stand beside the release rows below.
+
+**A rule changed after the plan, before the first timed run.** The plan (2026-12-01 00:17)
+accepted the `profiling` build for samples only if its `__TEXT,__text` was the release build's
+byte for byte, and otherwise allowed attribution by function alone. The comparison failed at
+00:25; the slice (no one else) then kept the line-table attribution, recording it as a departure
+by 00:38, about three hours before H1, its first timed run: attribution by function alone cannot
+divide `step::<Plain>`, which inlines the instruction arms and most of the time, and the hot
+functions are the same size in both builds. **What stands on the stricter rule** is every share
+that is a function of its own, read from the physical frames' symbols alone (each sampled
+address's outermost frame, no line tables; recomputed from the same samples, `Plain` L0 (L1)):
+**decode**, the out-of-line `Instruction::decode` and `Opcode::from_byte`, **28.0 % (27.3 %)**
+against the inline frames' 27.9 %; **fetch**, the samples under `bytes_trusted` called from the
+step, **12.7 % (12.4 %)** against 14.3 % — the inline frames add the accessor's parts inlined into
+the step —; and the samples in `step::<Plain>`'s own code, everything it inlines, **20.1 %
+(20.0 %)**. The compiler reads 24.5, 11.8 and 18.6 %, json 25.1, 12.6 and 19.9 %. All three
+functions are out of line in the shipped build too. **What rests on the relaxed rule** is the
+division of the step's own code among dispatch's step part, operand work, inline arithmetic, the
+polls and the inlined parts of sends and the barrier's fast path: so dispatch as a whole, 58.1 %
+for `Plain`, is a line-level number; by functions alone the same samples give decode, fetch and
+the step's own code together 60.8 % (59.7 %), an upper bound that includes the operand work and
+the rest the step inlines.
+
+**Why xctrace and not `sample`.** macOS's `sample`, which earlier sections used, merges a
+function's leaf addresses into one line of its call graph (`+ 312,252,... [0x…,0x…,...]`), which
+loses the address, and with it the inlined frame, of most samples inside `step::<Plain>`, where
+most of the time is. Instruments' command line, `xctrace record --template 'Time Profiler'` with
+its high-frequency option (a sample every 100 µs of the launched process's running threads, its
+waiting threads not recorded), keeps every sample's backtrace with its addresses
+(`xctrace export`'s `time-profile` table).
+
+**The categories** (fixed before the first timed run). One sample is one category. A sample's
+logical stack is the inline chain of its program counter and of every caller's call site, read
+by `atos -i` from the dSYM; the **innermost frame a rule names decides**, and frames no rule names
+— Rust's own libraries, the system's, the heap's slot and header helpers, `mt-core`,
+`mt-platform`'s mapped memory, `mt-process`'s frame vector, `mt-values`' completion, the runtime's
+trusted accessors (`rt_slot`, `rt_bytes` and the barrier module's `*_trusted` reads with their
+bound helpers) — pass to their caller. So a slot load inside a checked access is the barrier's, the
+same load inside an activation's header read the send's, and a collection inside an allocation the
+collector's.
+
+| category | what it holds |
+|---|---|
+| dispatch | `exec::step`'s prologue and epilogue (the process's state, the top frame, the native test, the `pc`), `run_mode`'s loop, and its three parts told apart: **fetch**, `rt_bytes` of the frame's bytecodes object at every step (the heap's locate of the object); **decode**, `mt-bytecode`'s `Instruction::decode` (out of line); **step**, the rest, the `exec` match's jump among it |
+| operand | the instruction arms' own work on the frame: the operand stack, temporaries (`read_temp`, `write_temp`), outer temporaries, literals, the jumps' tests |
+| inline arithmetic | `sendSpecial`'s SmallInteger and identity fast path (`special_fast_path`) and the arm's own lines around it |
+| send | `send_at` but its lookup and its primitive arm, `class_of`, `activate_method`, `activate_block`, `does_not_understand`, the frame's push, the send arms' selector fetch and the special selectors' fallback |
+| method cache | `lookup_cached`, `lookup_cached_at`, `MethodCache::{get, put}`, `selector_key`, the class index, a miss's `lookup_fill`, `lookup_method`, `resolve_primitive` |
+| return | `unwind.rs` but the native frames' steps (`return_from_top`, the frame's pop and the value's delivery, `unwind`), the return arms, `home_status` |
+| primitives | the primitives' functions (`primitives/*.rs`) and `send_at`'s primitive arm (the scratch slots, the call, the result's handling) |
+| barrier | every checked access through `mt-authority` (ADR-002's dispatch on the tag, the caches' probes, the miss path, the shared locations' versioned protocol, the bound and the load inside it) and the store site (ADR-033 B; compiled to nothing) |
+| allocation | `mt-heap`'s allocation path, `Interpreter::alloc`, `allocation.rs`, `create_block` and `materialise` |
+| GC | the collector (`gc.rs`, `gc_par.rs`, `compact.rs`, the frozen region, the count-up, the roots, weak and ephemeron processing) |
+| polls | the attention poll and the safepoint's cancellation check (`exec::attention`, `exec::safepoint`), `run_for`'s quantum bookkeeping, the handshake's word |
+| other | the native frames' steps, the modes' machinery (Level 0, transactions), the scheduler and executor, services, anything else |
+
+**Execution samples** are the interpreter thread's samples (the thread with the most samples in
+the binary) whose stack runs through the executor's quantum loop (`run_quanta`, `run_for` or a
+step); the image's load, the start-up and the exit lie outside and are not counted. **A share** is a
+category's execution samples over all execution samples of a workload's three runs at a layout.
+**ns a step** is the doit's own clock over the steps the counting build counts for the same doit
+at the same iteration count (`(steps(n) − steps(1)) / (n − 1)` an iteration); for the suite's ten
+tests, the runner's own time over its counted steps. A category's ns a step is its share times
+that.
+
+**The counts** are the measuring build's, deterministic and untimed (the brief: under the measuring
+lock, without a quiet wait; 2026-12-01 00:32 to 00:35 and 00:35:38 to 00:35:41, the json rows
+again after a run ran out of the 200 million step budget): every doit at its iteration count and
+at one, every count an iteration the difference over `n − 1`; the suite's ten tests less a run of
+the runner with a filter that matches nothing.
+
+**The workloads** (fixed before the first timed run), each through `manytalk run` (a doit timed by
+its own clock, `SystemClock monotonicMillis`) or `manytalk test`, under the reference executor:
+
+- **The `interp` rows** of `platform_costs`, verbatim but for the iteration count: `loop`, `send`,
+  `SmallInteger`, `Float`, `object`, `Array`, `garbage` and `Plain` — `tx_costs`' `Plain` loop,
+  the dispatch-bound loop of C.1 (`at:put:`, `at:`, `max:`, `OrderedCollection` sends).
+- **The suite's ten heaviest tests**: the ten test methods with the largest `duration_ms` in one
+  untimed `manytalk test --coverage` run of the whole suite under the reference executor, seed 1,
+  of `9f42adc8`'s release build at L0 (2026-12-01 00:24:47 to 00:26:50, the machine not quiet:
+  2 138 tests, 121.8 s of `duration_ms`), chosen once, run together as one `manytalk test` with ten
+  `--filter`s: six of `Mcp-Server.McpEndpointTest`
+  (`testRedefiningAnotherWritersPackageAsksTheUser`, `testDefinePackageOnItsBaseRedefinesIt`,
+  `testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds`,
+  `testAPackageStChangedOnDiskIsTakenInOnTheUsersYes`,
+  `testAFileBackAtItsBaseIsANoticeMarkedReturned`,
+  `testCodeToolsWriteOnTheirBaseAndReadsRegister`), three of
+  `Kernel-Compiler-Tests.CorpusParseTest` (`testParsesClassGroup15`,
+  `testGroupsPartitionEveryClass`, `testParsesClassGroup10`) and
+  `Web-Tools.ToolSessionTest>>testAClassSideOverrideOfItsOwnStateMisleadsNoTool`: 29.8 s of the
+  ranking run's 121.8 s.
+- **Two application-like programs from the corpus.** The corpus's examples proper —
+  `examples/shapes` and `Examples-ProgrammingModel` — are tests of milliseconds, too short to
+  sample, so the two programs are the corpus's own applications: **compiler**, `Kernel-Compiler`
+  compiling every method of `OrderedCollection` (24 sources, read from the image by
+  `CompiledMethod >> sourceCode`) with `MethodCompiler modelFor:in:` — scanner, parser, scope
+  analysis, code generation and verification, nothing installed —, and **json**, `Web-Server`'s
+  `Json` rendering a document of 40 entries (nested Arrays, Strings, Fractions, Booleans, `nil`)
+  and parsing it back.
+- **The slice's own subtraction rows** (timed only, below): `block`, `at`, `atput`, `poly`, `mono`
+  and five methods of a class defined at run time (`Behavior primDefine:`, as
+  `ClassDefinitionTest` defines one) whose loops read or write an instance variable, a temporary
+  or `self`.
+- **The modes**: `Plain`, compiler and json under `--level0` (restricted Level 0), and `Plain` and
+  compiler inside one `Transaction atomic:` attempt with their objects allocated inside it
+  (ADR-019, ADR-020), at L0.
+
+### The counts (the measuring build `interp-stats`, untimed)
+
+Per iteration of each doit — the difference between its run at its iteration count and at one,
+over `n − 1` — and for the suite's ten tests per run, less the runner's base. The first table
+divides the steps among the bytecodes' families (% of the steps; native steps are under 0.001 %
+everywhere); the second gives each event a step.
+
+| workload | steps, an iteration | push | store | send | special (fast) | jump | return | block | pop, dup |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `loop` | 11.00 | 45.5 | 18.2 | 0.0 | 18.2 (100 % fast) | 18.2 | 0.0 | 0.00 | 0.0 |
+| `send` | 14.00 | 42.9 | 14.3 | 7.1 | 14.3 (100 % fast) | 14.3 | 7.1 | 0.00 | 0.0 |
+| `SmallInteger` | 13.00 | 46.2 | 15.4 | 0.0 | 23.1 (100 % fast) | 15.4 | 0.0 | 0.00 | 0.0 |
+| `Float` | 13.00 | 46.2 | 15.4 | 0.0 | 23.1 (67 % fast) | 15.4 | 0.0 | 0.00 | 0.0 |
+| `object` | 12.00 | 41.7 | 16.7 | 8.3 | 16.7 (100 % fast) | 16.7 | 0.0 | 0.00 | 0.0 |
+| `Array` | 17.00 | 47.1 | 11.8 | 11.8 | 11.8 (100 % fast) | 11.8 | 5.9 | 0.00 | 0.0 |
+| `garbage` | 17.00 | 47.1 | 11.8 | 11.8 | 11.8 (100 % fast) | 11.8 | 5.9 | 0.00 | 0.0 |
+| `Plain` | 141.77 | 49.3 | 4.1 | 14.3 | 12.5 (100 % fast) | 5.7 | 9.4 | 0.00 | 4.6 |
+| `block` | 15.00 | 46.7 | 13.3 | 6.7 | 13.3 (100 % fast) | 13.3 | 6.7 | 0.00 | 0.0 |
+| `at` | 17.00 | 47.1 | 11.8 | 11.8 | 11.8 (100 % fast) | 11.8 | 5.9 | 0.00 | 0.0 |
+| `atput` | 19.00 | 52.6 | 5.3 | 10.5 | 10.5 (100 % fast) | 10.5 | 5.3 | 0.00 | 5.3 |
+| `poly` | 24.00 | 45.8 | 8.3 | 12.5 | 16.7 (100 % fast) | 8.3 | 8.3 | 0.00 | 0.0 |
+| `mono` | 24.00 | 45.8 | 8.3 | 12.5 | 16.7 (100 % fast) | 8.3 | 8.3 | 0.00 | 0.0 |
+| `compiler` | 3.3 M | 47.1 | 4.9 | 15.3 | 8.8 (85 % fast) | 9.0 | 10.2 | 0.45 | 4.2 |
+| `json` | 692,606 | 45.1 | 4.4 | 16.7 | 7.7 (88 % fast) | 10.2 | 10.8 | 0.06 | 4.9 |
+| `suite10` | 819.5 M | 47.9 | 5.0 | 14.4 | 10.0 (93 % fast) | 9.4 | 8.4 | 0.08 | 4.7 |
+
+| workload | sends | cache misses, % of lookups | monomorphic cache's hits, % | four entries', % | primitive calls (failed) | method activations | block activations | local returns | unwinds | allocations (words each) | barrier checks (the bytecodes' own) | store site | polls |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `loop` | 0.000 | — | — | — | 0.000 (0.0000) | 0.000 | 0.000 | 0.000 | 0.00000 | 0 | 0.000 (0.000) | 0.000 | 0.273 |
+| `send` | 0.071 | 0.000 | 100.0 | 100.0 | 0.000 (0.0000) | 0.071 | 0.000 | 0.071 | 0.00000 | 0 | 0.000 (0.000) | 0.000 | 0.286 |
+| `SmallInteger` | 0.000 | — | — | — | 0.000 (0.0000) | 0.000 | 0.000 | 0.000 | 0.00000 | 0 | 0.000 (0.000) | 0.000 | 0.308 |
+| `Float` | 0.077 | 0.001 | 100.0 | 100.0 | 0.077 (0.0000) | 0.000 | 0.000 | 0.000 | 0.00000 | 0.0769 (3.0) | 0.000 (0.000) | 0.000 | 0.308 |
+| `object` | 0.083 | 0.001 | 100.0 | 100.0 | 0.083 (0.0000) | 0.000 | 0.000 | 0.000 | 0.00000 | 0.0833 (4.0) | 0.083 (0.083) | 0.000 | 0.333 |
+| `Array` | 0.118 | 0.001 | 100.0 | 100.0 | 0.059 (0.0000) | 0.059 | 0.000 | 0.059 | 0.00000 | 0.0588 (18.0) | 0.059 (0.059) | 0.000 | 0.294 |
+| `garbage` | 0.118 | 0.008 | 100.0 | 100.0 | 0.059 (0.0000) | 0.059 | 0.000 | 0.059 | 0.00000 | 0.0588 (1002.0) | 0.059 (0.059) | 0.000 | 0.294 |
+| `Plain` | 0.143 | 0.000 | 99.6 | 100.0 | 0.050 (0.0000) | 0.094 | 0.000 | 0.094 | 0.00000 | 0.0003 (34.0) | 0.158 (0.116) | 0.039 | 0.278 |
+| `block` | 0.067 | 0.000 | 100.0 | 100.0 | 0.067 (0.0000) | 0.000 | 0.067 | 0.067 | 0.00000 | 0 | 0.000 (0.000) | 0.133 | 0.267 |
+| `at` | 0.118 | 0.000 | 100.0 | 100.0 | 0.059 (0.0000) | 0.059 | 0.000 | 0.059 | 0.00000 | 0 | 0.059 (0.000) | 0.000 | 0.294 |
+| `atput` | 0.105 | 0.000 | 100.0 | 100.0 | 0.053 (0.0000) | 0.053 | 0.000 | 0.053 | 0.00000 | 0 | 0.053 (0.000) | 0.053 | 0.263 |
+| `poly` | 0.125 | 0.000 | 66.7 | 100.0 | 0.042 (0.0000) | 0.083 | 0.000 | 0.083 | 0.00000 | 0 | 0.042 (0.000) | 0.000 | 0.333 |
+| `mono` | 0.125 | 0.000 | 100.0 | 100.0 | 0.042 (0.0000) | 0.083 | 0.000 | 0.083 | 0.00000 | 0 | 0.042 (0.000) | 0.000 | 0.333 |
+| `compiler` | 0.166 | 0.337 | 94.5 | 97.9 | 0.081 (0.0000) | 0.085 | 0.019 | 0.102 | 0.00066 | 0.0113 (8.2) | 0.089 (0.048) | 0.076 | 0.258 |
+| `json` | 0.177 | 0.002 | 78.0 | 81.0 | 0.071 (0.0000) | 0.106 | 0.002 | 0.108 | 0.00000 | 0.0042 (8.0) | 0.112 (0.080) | 0.023 | 0.264 |
+| `suite10` | 0.151 | 0.153 | 95.7 | 93.0 | 0.078 (0.0000) | 0.073 | 0.011 | 0.084 | 0.00001 | 0.0033 (12.1) | 0.144 (0.076) | 0.048 | 0.268 |
+
+**What the counts say.** A step is a bytecode: the native frames' steps are under 0.001 % in every
+workload. In the real programs (compiler, json, the ten tests) and in `Plain`:
+
+- **Half the steps push** (45 to 49 %); stores are 4 to 5 %, `pop` and `dup` about 5 %, jumps 6
+  to 10 %, returns 8 to 11 %.
+- **0.14 to 0.18 sends a step** (the suite's ten tests 0.151), and 8 to 13 % of the steps are
+  special selectors, 85 to 100 % of them answered by the SmallInteger or identity fast path.
+- **The method cache misses rarely**: 0.15 % of the ten tests' lookups, 0.34 % of the compiler's,
+  none in the loops. **A monomorphic inline cache** at each site would answer 95.7 % of the ten
+  tests' sends, 94.5 % of the compiler's, 99.6 % of `Plain`'s and 78.0 % of json's (its
+  rendering dispatches on the element's class); four entries filled in order answer 93.0, 97.9,
+  100 and 81.0 % (a polymorphic cache that never evicts misses for ever at a site whose first
+  four classes were not its common ones). By sites: 52.8 % of the ten tests' sends come from
+  sites that saw one class, 3.1 % two, 19.5 % three or four, 16.3 % five to eight and 8.2 % more
+  (9 700, 335, 100, 56 and 45 sites).
+- **0.05 to 0.08 primitive calls a step**, none failing to its body in these workloads.
+- **0.09 to 0.16 barrier checks a step** (ADR-002), half to three quarters of them the
+  bytecodes' own (instance variables and globals), the rest the primitives' (`at:put:`,
+  `basicAt:`, the strings'); **0.02 to 0.08 store-site calls a step** (ADR-033 B).
+- **0.26 to 0.28 attention polls a step**, and as many safepoint checks: every send, special
+  selector and backward jump polls, a special selector's fast path included.
+- **0.003 to 0.011 allocations a step** in the three programs, 8 to 12 words each; `Plain`
+  allocates once in about 3 000 steps (34 words: its `OrderedCollection` grows its array).
+
+### The division by time (Hold H2)
+
+Each workload sampled three times at each layout by xctrace at 100 µs over the `profiling` builds,
+the layouts alternating run by run (the iterations: `loop` 12 M, `send` 9 M, `SmallInteger` 10 M,
+`Float` 8 M, `object` 10 M, `Array` 8 M, `garbage` 2 M, `Plain` 1 M, `block` 8 M, `at` and
+`atput` 7 M, `poly` and `mono` 5 M, compiler 45, json 200 — each run under the 200 million steps a
+doit may take; the ten tests as one `manytalk test`). **ns a step** is the doit's own clock over
+the counted steps, L0 (L1); then **each category's share of the execution samples, %**, L0 (L1):
+
+| workload | ns a step | dispatch | operand | inline arithmetic | send | method cache | return | primitives | barrier | allocation | GC | polls | other |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `loop` | 12.1 (12.0) | 86.9 (87.1) | 7.3 (7.0) | 2.4 (2.6) | 0.5 (0.4) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 2.8 (2.8) | 0.1 (0.1) |
+| `send` | 14.9 (12.8) | 72.4 (69.0) | 5.2 (5.5) | 1.7 (2.0) | 11.9 (13.6) | 2.7 (3.1) | 3.4 (3.7) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 2.5 (3.0) | 0.1 (0.1) |
+| `SmallInteger` | 11.2 (11.0) | 76.7 (75.8) | 11.8 (11.7) | 7.3 (8.3) | 0.4 (0.5) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 3.7 (3.6) | 0.0 (0.1) |
+| `Float` | 25.8 (25.2) | 33.9 (33.9) | 3.8 (3.9) | 1.8 (1.9) | 4.1 (4.4) | 1.6 (1.7) | 0.0 (0.0) | 51.2 (50.8) | 0.0 (0.0) | 1.8 (1.7) | 0.1 (0.1) | 1.6 (1.6) | 0.0 (0.0) |
+| `object` | 14.7 (14.6) | 60.0 (59.7) | 6.8 (6.8) | 1.9 (2.1) | 5.6 (5.9) | 5.2 (5.2) | 1.4 (1.3) | 5.9 (6.2) | 5.7 (5.7) | 3.8 (3.7) | 0.3 (0.3) | 3.2 (3.2) | 0.1 (0.1) |
+| `Array` | 16.2 (16.1) | 55.4 (54.9) | 6.3 (6.4) | 1.2 (1.2) | 12.8 (13.4) | 5.3 (5.1) | 3.5 (3.5) | 4.3 (4.4) | 3.6 (3.6) | 4.2 (4.2) | 0.7 (0.7) | 2.7 (2.6) | 0.1 (0.1) |
+| `garbage` | 38.8 (38.6) | 21.9 (21.8) | 2.5 (2.5) | 0.5 (0.5) | 5.1 (5.5) | 2.3 (2.1) | 1.2 (1.2) | 1.6 (1.6) | 1.5 (1.4) | 60.1 (60.4) | 1.5 (1.5) | 1.6 (1.6) | 0.1 (0.1) |
+| `Plain` | 21.2 (20.8) | 58.1 (57.2) | 6.7 (6.7) | 2.3 (2.5) | 14.4 (14.7) | 4.3 (4.3) | 2.7 (2.8) | 4.8 (5.1) | 4.7 (4.6) | 0.1 (0.1) | 0.0 (0.0) | 1.9 (1.9) | 0.0 (0.0) |
+| `block` | 17.5 (17.5) | 58.2 (57.8) | 15.0 (15.0) | 1.2 (1.1) | 16.3 (16.9) | 2.1 (2.0) | 2.6 (2.6) | 2.5 (2.6) | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) | 2.1 (2.0) | 0.1 (0.1) |
+| `at` | 15.3 (15.5) | 63.3 (62.4) | 5.5 (6.0) | 1.4 (1.4) | 13.6 (13.7) | 4.3 (4.0) | 2.5 (2.7) | 4.8 (5.0) | 2.0 (2.1) | 0.0 (0.0) | 0.0 (0.0) | 2.7 (2.6) | 0.1 (0.0) |
+| `atput` | 15.6 (15.2) | 66.4 (66.2) | 5.3 (4.9) | 1.1 (1.2) | 12.2 (12.6) | 3.8 (3.7) | 2.2 (2.3) | 4.6 (4.9) | 1.8 (1.8) | 0.0 (0.0) | 0.0 (0.0) | 2.3 (2.5) | 0.1 (0.0) |
+| `poly` | 17.7 (17.5) | 59.8 (59.8) | 6.6 (6.2) | 3.5 (3.4) | 16.2 (16.7) | 3.8 (3.9) | 3.2 (3.1) | 3.0 (3.1) | 1.2 (1.3) | 0.0 (0.0) | 0.0 (0.0) | 2.6 (2.5) | 0.1 (0.1) |
+| `mono` | 17.3 (17.2) | 60.7 (60.4) | 6.3 (6.5) | 3.7 (3.6) | 14.7 (15.4) | 4.1 (3.9) | 3.4 (3.1) | 3.1 (3.2) | 1.3 (1.2) | 0.0 (0.0) | 0.0 (0.0) | 2.6 (2.6) | 0.0 (0.1) |
+| `compiler` | 22.8 (22.6) | 53.3 (53.3) | 7.0 (7.0) | 1.2 (1.3) | 17.9 (17.9) | 4.7 (4.6) | 3.1 (3.1) | 7.2 (7.2) | 2.5 (2.4) | 1.3 (1.2) | 0.1 (0.0) | 1.7 (1.8) | 0.1 (0.1) |
+| `json` | 21.1 (20.7) | 55.6 (55.7) | 5.4 (5.6) | 1.2 (1.2) | 18.4 (18.7) | 4.9 (4.7) | 3.4 (3.5) | 5.5 (5.2) | 3.1 (3.0) | 0.5 (0.5) | 0.0 (0.0) | 1.8 (1.9) | 0.0 (0.1) |
+| the ten tests | 30.5 (30.2) | 38.6 (38.7) | 3.8 (3.8) | 1.1 (1.1) | 11.2 (11.3) | 3.3 (3.2) | 1.9 (1.9) | 35.7 (35.6) | 2.8 (2.7) | 0.3 (0.3) | 0.0 (0.0) | 1.3 (1.3) | 0.1 (0.1) |
+
+**Dispatch's three parts** (% of the execution samples at L0), dispatch's ns a step, and the
+samples' own reading of ns a step (the execution samples × 100 µs over the steps, the mean of the
+three runs, where the doit's ns a step is their median; at L0 the two agree within 1.3 % but on
+`send`, whose bimodal runs put the median above the mean (5 %; below), and on the ten tests (4 %:
+their runner's clock includes time outside execution)):
+
+| workload | execution samples, L0 (L1) | fetch | decode | step | dispatch, ns a step | sampled ns a step |
+|---|---:|---:|---:|---:|---:|---:|
+| `loop` | 47,750 (47,093) | 24.9 | 20.6 | 41.4 | 10.5 | 12.1 |
+| `send` | 53,336 (48,147) | 21.7 | 18.7 | 32.1 | 10.8 | 14.1 |
+| `SmallInteger` | 43,474 (43,973) | 26.8 | 22.3 | 27.6 | 8.6 | 11.1 |
+| `Float` | 79,910 (78,553) | 11.5 | 9.6 | 12.8 | 8.7 | 25.6 |
+| `object` | 52,780 (52,333) | 21.4 | 16.5 | 22.2 | 8.8 | 14.7 |
+| `Array` | 66,386 (65,517) | 18.6 | 15.6 | 21.2 | 9.0 | 16.3 |
+| `garbage` | 39,166 (39,254) | 7.5 | 6.1 | 8.3 | 8.5 | 38.4 |
+| `Plain` | 89,797 (88,205) | 14.3 | 27.9 | 15.9 | 12.3 | 21.1 |
+| `block` | 62,859 (62,393) | 17.3 | 22.2 | 18.8 | 10.2 | 17.5 |
+| `at` | 54,381 (55,663) | 19.9 | 21.9 | 21.4 | 9.7 | 15.2 |
+| `atput` | 63,201 (60,423) | 19.2 | 26.0 | 21.2 | 10.4 | 15.8 |
+| `poly` | 63,786 (62,984) | 16.8 | 24.0 | 19.0 | 10.6 | 17.7 |
+| `mono` | 62,396 (61,596) | 17.4 | 24.3 | 19.1 | 10.5 | 17.3 |
+| `compiler` | 101,858 (100,951) | 13.2 | 24.4 | 15.7 | 12.2 | 22.7 |
+| `json` | 87,076 (86,345) | 14.2 | 25.0 | 16.4 | 11.7 | 21.0 |
+| the ten tests | 721,269 (716,752) | 10.2 | 16.6 | 11.7 | 11.8 | 29.3 |
+
+**The profiling build against the shipped one.** The doits' clocks of the sampled runs against
+H1's release rows, ns an iteration (the sampled runs at their larger iteration counts):
+
+| workload | release: ns an iteration, L0 (L1) | profiling, sampled: L0 (L1) | profiling over release, L0 (L1) |
+|---|---:|---:|---:|
+| `Array` | 275.5 (272.0) | 276.1 (273.9) | 1.002 (1.007) |
+| `Float` | 323.5 (329.5) | 335.1 (327.4) | 1.036 (0.994) |
+| `Plain` | 2965.0 (2909.0) | 3010.0 (2944.0) | 1.015 (1.012) |
+| `SmallInteger` | 144.8 (140.2) | 145.6 (143.3) | 1.006 (1.022) |
+| `at` | 261.8 (263.2) | 260.0 (263.1) | 0.993 (1.000) |
+| `atput` | 290.0 (290.8) | 297.1 (289.0) | 1.025 (0.994) |
+| `block` | 262.2 (260.0) | 262.8 (262.2) | 1.002 (1.009) |
+| `garbage` | 740.0 (740.0) | 660.5 (655.5) | 0.893 (0.886) |
+| `loop` | 109.8 (108.2) | 133.0 (131.8) | 1.212 (1.217) |
+| `mono` | 419.0 (416.0) | 416.0 (413.2) | 0.993 (0.993) |
+| `object` | 176.5 (174.0) | 176.2 (175.3) | 0.998 (1.007) |
+| `poly` | 427.0 (428.0) | 425.8 (421.2) | 0.997 (0.984) |
+| `send` | 177.5 (179.0) | 208.0 (179.9) | 1.172 (1.005) |
+
+Ten of thirteen rows read the release build within 4 %. `loop` reads 1.21 at both layouts, its
+three runs at each within 2 % of one another (1 587 to 1 607 ms at L0), most likely the line
+tables' layout of the tightest loop. **`send`'s 1.17 at L0 is not a layout's**: the one L0
+profiling binary ran 1 600, 1 872 and 1 880 ms, its first run at the release build's time (1.00),
+the other two 17 % slower — run-to-run bimodality of one binary; at L1 its three runs read 1 594
+to 1 621 ms. The slow runs' extra samples all fall in the step's own code (dispatch's step part
+25.8 % of the first run's samples, 35.5 and 34.0 % of the others', every other category within a
+few percent in samples), so that row's L0 shares mix both modes. `garbage` reads 0.89 at its
+twentyfold iteration count, which amortises its collections differently. The shares of these
+three rows are the profiling build's.
+
+**What the division says.**
+
+- **Dispatch is most of a step**: 58 % of `Plain`'s time, 53 to 56 % of the compiler's and
+  json's, 39 % of the ten tests' (where one primitive takes 30 %), 87 % of `loop`'s — 8.5 to
+  12.3 ns a step whatever the workload. Little of it is the jump: **decode** (`Instruction::decode`
+  out of line, its bounds-checked byte reads, `Opcode::from_byte` and the operand layout's match)
+  takes 17 to 28 % of all the time in `Plain`, the programs and the ten tests, **fetch** (the
+  frame's bytecodes object located again at every step through `rt_bytes`, the trusted bytes
+  accessor, `SharedHeap::locate` with its loads of the space's base and bump pointer and the
+  header's decode) 10 to 14 % (up to 27 % in the tight loops), and the **step** itself (the
+  process's state, the top frame, the native test, the `pc`, the `exec` match and its `Exec`
+  result) 12 to 16 % (41 % in `loop`).
+- **Sends, the method cache and returns** together take 16 to 27 % in the real programs and
+  `Plain` (send 11 to 18 %, the cache 3 to 5 %, returns 2 to 3 %): with 0.14 to 0.18 sends a
+  step, about 32 to 35 ns a send, the method cache's lookup about 6 ns of it.
+- **The barrier's checks take 2 to 5 %** (`Plain` 4.7 %, the ten tests 2.8 %), about 6 ns a check
+  (`Plain`: 1.0 ns a step over 0.158 checks a step), as the subtraction rows read it below.
+- **Primitives take 5 to 7 %** in `Plain` and the two programs, **51 %** in `Float` — a Float's
+  boxed result is completed as a value whose semantic hash goes through `mt-values`' big
+  integers (`to_le_twos_complement`, `shl`) — and **36 %** in the ten tests, **30 % of their whole
+  time in one function**: `char_at` (`primitives/text.rs`), which `String >> at:` calls, scans the
+  prefix for ASCII on every call to a String whose value is not of the ASCII kind (ADR-021
+  E.4 b): O(index), so a loop over a long string is quadratic. No compiler removes it; which
+  callers meet it is a look of its own.
+- **Allocation** is small but in the allocating rows (`garbage` 60 %, `object` and `Array` 4 %);
+  **GC** never above 1.5 %; **polls** 1.3 to 3.7 %; **other** (the scheduler, the executor's
+  quanta, the native frames) under 0.2 %.
+
+### The subtraction rows: one operation's time, measured apart
+
+The time attribution's cross-check, by subtraction rather than sampling (Hold H1): each row a
+loop that differs from its base row by one operation, its time by the doit's own clock, the
+release builds at L0 and L1 alternating run by run, the order reversed every other round, one
+warm-up of each, medians of 5 (ms, the median and the range of the five runs). The rows' counts
+say what the difference holds (the counts table above: `send` adds three bytecodes — the `send`,
+the callee's `pushSelf` and `returnMethod` —, a send, an activation, a return and a poll to
+`loop`'s eleven; `ivarRead` and `tempRead` execute the same eleven bytecodes but one
+`pushReceiverVariable` for a `pushTemporary`).
+
+| row | iterations | L0: ms, median (range) | L1: ms, median (range) | ns an iteration, L0 (L1) | ns a step, L0 | kept marked runs, L0 / L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| `loop` | 4,000,000 | 439 (435–447) | 433 (431–439) | 109.8 (108.2) | 10.0 | 1 / 0 |
+| `send` | 4,000,000 | 710 (701–720) | 716 (706–720) | 177.5 (179.0) | 12.7 | 1 / 0 |
+| `SmallInteger` | 4,000,000 | 579 (569–587) | 561 (559–576) | 144.8 (140.2) | 11.1 | 1 / 3 |
+| `Float` | 2,000,000 | 647 (641–695) | 659 (648–690) | 323.5 (329.5) | 24.9 | 1 / 3 |
+| `object` | 2,000,000 | 353 (351–359) | 348 (346–359) | 176.5 (174.0) | 14.7 | 1 / 3 |
+| `Array` | 2,000,000 | 551 (547–558) | 544 (539–552) | 275.5 (272.0) | 16.2 | 0 / 3 |
+| `garbage` | 100,000 | 74 (73–74) | 74 (72–76) | 740.0 (740.0) | 43.5 | 1 / 0 |
+| `Plain` | 1,000,000 | 2965 (2925–2990) | 2909 (2860–2946) | 2965.0 (2909.0) | 20.9 | 1 / 2 |
+| `block` | 4,000,000 | 1049 (1045–1055) | 1040 (1029–1051) | 262.2 (260.0) | 17.5 | 1 / 1 |
+| `at` | 4,000,000 | 1047 (1039–1076) | 1053 (1042–1057) | 261.8 (263.2) | 15.4 | 0 / 1 |
+| `atput` | 4,000,000 | 1160 (1144–1185) | 1163 (1153–1181) | 290.0 (290.8) | 15.3 | 1 / 1 |
+| `poly` | 2,000,000 | 854 (848–869) | 856 (836–860) | 427.0 (428.0) | 17.8 | 0 / 2 |
+| `mono` | 2,000,000 | 838 (820–844) | 832 (824–843) | 419.0 (416.0) | 17.5 | 0 / 2 |
+| `ivarRead` | 4,000,000 | 462 (460–473) | 467 (456–474) | 115.5 (116.8) | 10.5 | 1 / 2 |
+| `tempRead` | 4,000,000 | 435 (431–448) | 437 (426–446) | 108.8 (109.2) | 9.9 | 1 / 0 |
+| `selfRead` | 4,000,000 | 439 (434–453) | 435 (434–446) | 109.8 (108.8) | 10.0 | 2 / 0 |
+| `ivarWrite` | 4,000,000 | 465 (454–471) | 455 (444–499) | 116.2 (113.8) | 10.6 | 1 / 1 |
+| `tempWrite` | 4,000,000 | 436 (435–445) | 430 (425–436) | 109.0 (107.5) | 9.9 | 0 / 1 |
+
+| operation | row − base | ns an iteration, L0 (L1) |
+|---|---|---:|
+| a monomorphic send and its return (`yourself`) | `send` − `loop` | 67.8 (70.8) |
+| a SmallInteger `+` by the special selector's fast path | `SmallInteger` − `loop` | 35.0 (32.0) |
+| a block's activation and return (`value:`) | `block` − `loop` | 152.5 (151.8) |
+| `arr at: 1`: the method `at:` activated and returned, and the primitive `basicAt:` it sends | `at` − `loop` | 152.0 (155.0) |
+| `arr at: 1 put: i`: the same with `basicAt:put:` and its barrier check | `atput` − `loop` | 180.2 (182.5) |
+| a Float `+` (the primitive, a boxed result) against SmallInteger's | `Float` − `SmallInteger` | 178.8 (189.2) |
+| an object of two slots (`Message basicNew`) | `object` − `loop` | 66.8 (65.8) |
+| an `Array new: 16` (a method, then the primitive) | `Array` − `loop` | 165.8 (163.8) |
+| an `Array new: 1000` with its share of collections | `garbage` − `loop` | 630.2 (631.8) |
+| one site, four classes in turn, against one class | `poly` − `mono` | 8.0 (12.0) |
+| an instance variable read (`pushReceiverVariable`: the barrier) against a temporary | `ivarRead` − `tempRead` | 6.8 (7.5) |
+| an instance variable write (`popStoreReceiverVariable`) against a temporary | `ivarWrite` − `tempWrite` | 7.2 (6.2) |
+| `pushSelf` against a temporary | `selfRead` − `tempRead` | 1.0 (-0.5) |
+
+**What the rows say**, beside the samples:
+
+- **An instance variable's read through the barrier costs 6.8 ns (7.5 at L1) more than a
+  temporary's, its write 7.2 (6.2)** — the samples' 6 ns a check, read two independent ways.
+  Compiled, a checked load costs `jit-floors`' 0.6 ns, and the authority-barrier spike's check
+  0.3 ns over the load.
+- **A monomorphic send and its return cost 68 (71) ns over `loop`**: three more bytecodes at
+  about 10 ns each (`loop`'s 110 ns over its eleven) and some 38 ns of the send's own work —
+  against `jit-floors`' 1.1 ns for a compiled send with an inline cache's compare.
+- **A block's `value:`** costs 153 ns, `arr at: 1` (a method and the primitive it sends) 152,
+  `at:put:` 180, `Message basicNew` 67, `Array new: 16` 166.
+- **A Float's `+` costs 179 (189) ns more than a SmallInteger's**: the primitive, the boxed
+  result and its completion as a value, whose hash the samples put in `mt-values`' big integers.
+- **Polymorphism costs little with the global cache**: one site cycling through four classes
+  costs 8 (12) ns an iteration more than the same site seeing one class — every lookup hits either
+  way.
+- `pushSelf` and `pushTemporary` cost the same (1.0, −0.5 ns).
+
+### The headroom: how much a compiler could remove
+
+**The floors** (fixed before the first timed run): what each category's work costs where
+compiled code does it directly, from the authority-barrier spike and from `spikes/jit-floors`
+(slice WS-J0A; its `RESULTS.md`), read in Hold H1 at L0 (the spike's own release build):
+
+| category | floor | its source |
+|---|---|---|
+| dispatch, operand work and inline arithmetic | 0.6 ns a bytecode | the authority-barrier spike's unchecked tight loop, 0.62 ns a bytecode (§3.3), as the engine plan names it; compiled code would pay less |
+| send, method cache and return | 1.125 ns a send | `jit-floors`' `send`: a monomorphic inline cache's compare, a direct call, a frame of three words pushed and popped, the return |
+| barrier | 0.3 ns a check | the authority-barrier spike's intrinsic cost of the binary per-operation check, 0.25 to 0.35 ns (§6 item 6); `jit-floors`' `ivar+check` over `ivar`: 0.584 ns |
+| polls | 0.103 ns a poll | `jit-floors`' `poll`: a relaxed load and a branch |
+| allocation | 1.828 ns for 2 slots, 2.385 for 16 (linear in the words between) | `jit-floors`' `alloc2`, `alloc16`: a bump allocation, its headers and its nil fill |
+| primitives, GC, other | as measured | a compiler keeps a primitive's body, the collector and the runtime's own work |
+
+**The rule** (fixed before the numbers). The categories a compiler can remove are dispatch (its
+fetch, decode and step), operand work, inline arithmetic, send, method cache, return, barrier,
+polls and allocation; it keeps primitives, GC and other. For each workload at L0:
+
+- **The zero-floor bound**, `1 / (1 − the removable share)` = `T / kept`: the speed-up if every
+  removable category cost nothing. ADR-036's stop rule (its E.7) reads this number.
+- **The bound at the floors (modelled)**: a category's measured time (its share times ns a step),
+  its floor (its count a step times the floor above), the removable part `max(0, measured −
+  floor)`, and `T / (T − Σ removable)`: the most a compiler meeting every floor could speed the
+  workload up, everything else kept. Modelled: the floors are a spike's and a model's, not a
+  compiler's.
+
+Both are upper bounds on the gain, not predictions.
+
+**The bounds**, L0 (L1), every workload at its own ns a step; a category's measured ns a step
+against its floor (bytecode work = dispatch, operand work and inline arithmetic; calls = send,
+method cache and return):
+
+| workload | ns a step | removable share | **zero-floor bound**, L0 (L1) | bound at the floors (modelled), L0 (L1) | bytecode work: ns measured / floor | calls | barrier | polls | allocation | kept, ns |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `loop` | 12.1 | 99.9 % | **unbounded** (kept 0.09 %; 0.10 %) | 18.92× (18.73×) | 11.68 / 0.60 | 0.05 / 0.00 | 0.00 / 0.00 | 0.34 / 0.03 | 0.00 / 0.00 | 0.01 |
+| `send` | 14.9 | 99.9 % | **unbounded** (kept 0.06 %; 0.08 %) | 20.66× (17.84×) | 11.79 / 0.60 | 2.68 / 0.08 | 0.00 / 0.00 | 0.38 / 0.03 | 0.00 / 0.00 | 0.01 |
+| `SmallInteger` | 11.2 | 100.0 % | **unbounded** (kept 0.05 %; 0.08 %) | 17.59× (17.22×) | 10.73 / 0.60 | 0.05 / 0.00 | 0.00 / 0.00 | 0.41 / 0.03 | 0.00 / 0.00 | 0.01 |
+| `Float` | 25.8 | 48.6 % | **1.95×** (1.96×) | 1.83× (1.84×) | 10.19 / 0.60 | 1.46 / 0.09 | 0.00 / 0.00 | 0.41 / 0.03 | 0.46 / 0.14 | 13.25 |
+| `object` | 14.7 | 93.7 % | **15.85×** (15.33×) | 8.02× (7.86×) | 10.09 / 0.60 | 1.80 / 0.09 | 0.84 / 0.03 | 0.46 / 0.03 | 0.55 / 0.15 | 0.93 |
+| `Array` | 16.2 | 95.0 % | **19.83×** (19.28×) | 9.34× (9.17×) | 10.21 / 0.60 | 3.51 / 0.13 | 0.59 / 0.02 | 0.43 / 0.03 | 0.68 / 0.14 | 0.82 |
+| `garbage` | 38.8 | 96.8 % | **30.79×** (31.66×) | 8.66× (8.68×) | 9.68 / 0.60 | 3.33 / 0.13 | 0.60 / 0.02 | 0.61 / 0.03 | 23.36 / 2.44 | 1.26 |
+| `Plain` | 21.2 | 95.1 % | **20.50×** (19.49×) | 11.33× (10.91×) | 14.23 / 0.60 | 4.55 / 0.16 | 1.00 / 0.05 | 0.41 / 0.03 | 0.01 / 0.00 | 1.04 |
+| `block` | 17.5 | 97.4 % | **38.26×** (38.21×) | 15.10× (15.07×) | 13.03 / 0.60 | 3.67 / 0.08 | 0.00 / 0.00 | 0.36 / 0.03 | 0.00 / 0.00 | 0.46 |
+| `at` | 15.3 | 95.1 % | **20.50×** (19.75×) | 10.02× (9.90×) | 10.73 / 0.60 | 3.11 / 0.13 | 0.30 / 0.02 | 0.41 / 0.03 | 0.00 / 0.00 | 0.75 |
+| `atput` | 15.6 | 95.3 % | **21.37×** (20.40×) | 10.47× (10.09×) | 11.40 / 0.60 | 2.85 / 0.12 | 0.29 / 0.02 | 0.36 / 0.03 | 0.00 / 0.00 | 0.73 |
+| `poly` | 17.7 | 96.9 % | **32.25×** (31.91×) | 13.26× (13.12×) | 12.40 / 0.60 | 4.11 / 0.14 | 0.21 / 0.01 | 0.46 / 0.03 | 0.00 / 0.00 | 0.55 |
+| `mono` | 17.3 | 96.8 % | **31.67×** (30.86×) | 12.99× (12.80×) | 12.26 / 0.60 | 3.85 / 0.14 | 0.23 / 0.01 | 0.45 / 0.03 | 0.00 / 0.00 | 0.55 |
+| `compiler` | 22.8 | 92.6 % | **13.60×** (13.61×) | 8.98× (8.96×) | 14.04 / 0.60 | 5.86 / 0.19 | 0.57 / 0.03 | 0.38 / 0.03 | 0.29 / 0.02 | 1.68 |
+| `json` | 21.1 | 94.4 % | **17.84×** (18.81×) | 10.29× (10.53×) | 13.13 / 0.60 | 5.63 / 0.20 | 0.66 / 0.03 | 0.38 / 0.03 | 0.10 / 0.01 | 1.18 |
+| the ten tests | 30.5 | 64.1 % | **2.79×** (2.80×) | 2.59× (2.59×) | 13.28 / 0.60 | 4.98 / 0.17 | 0.85 / 0.04 | 0.40 / 0.03 | 0.08 / 0.01 | 10.95 |
+
+**The zero-floor bound, the number ADR-036's stop rule (E.7) reads** — 1 / (1 − the removable
+share), at L0 (L1):
+
+| workload | zero-floor bound | the bound at the floors (modelled) |
+|---|---:|---:|
+| `Plain` (`tx_costs`' `Plain` path) | **20.5×** (19.5×) | 11.3× (10.9×) |
+| `loop` | unbounded: kept 0.09 % (0.10 %) | 18.9× (18.7×) |
+| `send` | unbounded: kept 0.06 % (0.08 %) | 20.7× (17.8×) |
+| `SmallInteger` | unbounded: kept 0.05 % (0.08 %) | 17.6× (17.2×) |
+| `Float` | **1.95×** (1.96×) | 1.83× (1.84×) |
+| `object` | **15.9×** (15.3×) | 8.0× (7.9×) |
+| `Array` | **19.8×** (19.3×) | 9.3× (9.2×) |
+| `garbage` | **30.8×** (31.7×) | 8.7× (8.7×) |
+| the suite's ten heaviest tests, as one | **2.79×** (2.80×) | 2.59× (2.59×) |
+| compiler | 13.6× (13.6×) | 9.0× (9.0×) |
+| json | 17.8× (18.8×) | 10.3× (10.5×) |
+
+"Unbounded": the three loops keep nothing a compiler must (no primitive, no collection), so the
+zero-floor bound is set by a handful of samples and says only that everything is removable; their
+floors bound is the meaningful one. **The ten tests' 2.79× is a primitive's**: `char_at` alone is
+30 % of their time (71 496 of one run's 238 342 execution samples at L0). Were it constant-time —
+a derived reading, labelled so: the same samples without that function's — the ten tests would
+take 70 % of today's time, of which the kept part would be 5.9 % of today's: a zero-floor bound of
+70 / 5.9, about 11.9×.
+
+### The modes: Level 0 and a transaction's attempt (J3, J4)
+
+The same division briefly, at L0 (Hold H2): `Plain`, compiler and json under `--level0`
+(restricted Level 0, ADR-022, under the reference executor), and `Plain` and compiler inside one
+`Transaction atomic:` attempt with their objects allocated inside it (ADR-019's `InAttempt` mode:
+the send compares the attempt's code epoch, a store into an older object is logged, the barrier
+takes the attempt's access). The counts are the flag-off run's within the native steps the
+`Level0` mode adds (under 0.01 %): neither mode changes what the program executes, only what each
+step costs.
+
+At L0, Hold H2, each three runs; ns a step, its ratio to the flag-off run's, the shares (%) and
+the bounds:
+
+| workload | ns a step | over its flag-off run | dispatch | operand | inline arithmetic | send | method cache | return | primitives | barrier | allocation | GC | polls | other | zero-floor bound | bound at the floors (modelled) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Plain` | 21.2 | 1.000 | 58.1 | 6.7 | 2.3 | 14.4 | 4.3 | 2.7 | 4.8 | 4.7 | 0.1 | 0.0 | 1.9 | 0.0 | 20.50× | 11.33× |
+| level0-Plain | 21.6 | 1.018 | 57.8 | 7.0 | 2.1 | 15.0 | 4.3 | 2.8 | 5.0 | 4.1 | 0.1 | 0.0 | 1.9 | 0.0 | 19.93× | 11.24× |
+| attempt-Plain | 27.2 | 1.282 | 43.9 | 4.9 | 1.8 | 11.5 | 3.0 | 2.3 | 3.6 | 3.2 | 3.5 | 0.2 | 1.5 | 20.7 | 4.09× | 3.64× |
+| `compiler` | 22.8 | 1.000 | 53.3 | 7.0 | 1.2 | 17.9 | 4.7 | 3.1 | 7.2 | 2.5 | 1.3 | 0.1 | 1.7 | 0.1 | 13.60× | 8.98× |
+| level0-compiler | 24.2 | 1.060 | 51.8 | 8.1 | 1.1 | 17.6 | 4.6 | 3.0 | 8.3 | 2.4 | 1.2 | 0.1 | 1.5 | 0.3 | 11.54× | 8.17× |
+| attempt-compiler | 29.3 | 1.286 | 41.1 | 5.8 | 0.9 | 14.5 | 3.8 | 2.3 | 5.8 | 1.8 | 4.1 | 0.5 | 1.4 | 18.0 | 4.11× | 3.67× |
+| `json` | 21.1 | 1.000 | 55.6 | 5.4 | 1.2 | 18.4 | 4.9 | 3.4 | 5.5 | 3.1 | 0.5 | 0.0 | 1.8 | 0.0 | 17.84× | 10.29× |
+| level0-json | 22.3 | 1.058 | 53.6 | 7.0 | 1.2 | 18.4 | 4.9 | 3.3 | 6.5 | 2.9 | 0.4 | 0.0 | 1.8 | 0.1 | 15.22× | 9.56× |
+
+**What the modes say.** Restricted Level 0 costs 2 % a step on `Plain` and 6 % on the two programs,
+its division the flag-off run's within a point and its counts the flag-off run's but for the native
+steps it adds (under 0.01 %). An attempt costs **28 to 29 % more a step**, and almost all of it is
+one function: **20.7 % of `Plain`'s attempt time (18.0 % of the compiler's) is `other`, the modes'
+machinery, and 19.7 of those 20.7 points (one run's samples) are `Attempt::owns`** (`mt-process`'s
+`attempt.rs`, the containment test over the attempt's chunks that the attempt's access asks at each
+write, `write_own`), with the attempt's chunk allocation another 3.5 to 4.1 %. So inside an attempt
+the zero-floor bound falls to **4.1×**: a compiler that left the mode's own work interpreted would
+gain little there (J3), and the test's cost, not the interpreter's, decides it.
+
+### The holds
+
+Three holds of the measuring lock (of four allowed), each planned in the slice's records before
+it, under D150's form of the quiet rule (above); every reading the second sample of `top -l 2 -n 0
+-s 2`, user + sys; the load through each hold recorded every 10 s by `iostat -C -w 10` (user + sys,
+whole percent, the hold's own one-thread run among it: one core is 6.25 % of sixteen) with the
+processes above 1 % by `ps`:
+
+| hold | taken – released | the start | what ran | runs (repeated after a mark, kept marked) | readings around the runs | the load through the hold (iostat), recurring processes |
+|---|---|---|---|---|---|---|
+| H1 | 03:46:52 – 04:03:17 (16.4 min) | 60 s below 10 % at 03:46:29, after 57 min of waiting since 02:00 (the integrator's check between); floor 4.08 % (3.8–6.0) | `jit-floors`, then the 18 subtraction rows | 180 timed runs and 36 warm-ups (47 repeated, 39 kept marked) | 3.1 to 19.9 %, median 4.25 % | median 6.0 %, 5 to 27 %; Terminal, macmon, Little Snitch Agent, claude, WindowServer, top (the readings), launchd, Stream Deck, powermetrics |
+| H2, first start | 04:17:01 – 04:20:37 (3.6 min) | floor 4.85 % (4.0–10.4) | stopped by the slice: a marked sampled run's repeat failed, xctrace refusing to overwrite the first try's trace; fixed, its records set aside, none used | — | — | median 8.0 %, 7 to 25 % |
+| H2 | 04:28:41 – 04:54:48 (26.1 min) | 60 s below 10 % at 04:28:17; floor 4.12 % (3.4–5.5) | the sampled runs: 15 workloads × 2 layouts × 3, the modes' 5 × 3 | 111 sampled runs (38 repeated, 32 kept marked; a repeat keeps the marked try's trace beside it, unused) | 3.1 to 23.9 %, median 4.27 % | median 9.0 %, 7 to 28 %; macmon, Little Snitch Agent, Terminal, Instruments' `dtsecurity` (xctrace's), WindowServer, claude, Stream Deck, node |
+
+Every process not the slice's was left alone. The counts ran before the holds, untimed, under the
+measuring lock without a quiet wait (2026-12-01 00:32:29 to 00:35:12 and 00:35:38 to 00:35:41).
+
+### What it adds up to
+
+- **The average step** is 20.9 ns in `Plain` on the shipped build (2 965 ms over 141.8 M steps;
+  20.5 at L1), 22.8 in the compiler, 21.1 in json, 30.5 in the ten heaviest tests (of which 30 %
+  is one string primitive); in the `interp` rows 10 to 13 ns without allocation, 15 to 16 with a
+  small one, 25 with a Float's — WS-P7.4's "about 23 ns" holds for real code.
+- **It divides** (`Plain`, the compiler, json): dispatch 53 to 58 % (decode 24 to 28, fetch 13 to
+  14, step 16, by inline frames; by functions alone decode 24.5 to 28.0, fetch 11.8 to 12.7),
+  operand work 5 to 7, inline arithmetic 1 to 2, send 14 to 18, the method cache 4 to 5, return 3,
+  primitives 5 to 7, the barrier 2.5 to 4.7, allocation at most 1.3, GC at most 0.1, polls 2.
+- **A compiler could remove** at most 1 / (1 − the removable share): **20.5× on `Plain`, 13.6×
+  on the compiler, 17.8× on json, 2.79× on the ten tests** (11.9× without their string
+  primitive), 1.95× on `Float`, 4.1× inside an attempt; meeting the floors of `jit-floors` and of
+  the authority-barrier spike (modelled), 11.3×, 9.0×, 10.3×, 2.59×, 1.83× and 3.6×.
+
 ## Commands
 
 ```
@@ -48827,6 +49377,21 @@ CARGO_TARGET_DIR=<dir>/target-log cargo build --release -p manytalk --features g
 <gc_costs> --only ladder --grid b4 --runs 5 --log-runs 3 …
 <gc_costs> --only ladder --grid a4 --census-only on --manytalk-census <gc-census> \
     --timed <a4's output>,<b4's output> …   # and --grid b4 --limits 64, --limits 512
+# Where the interpreter's time goes (J0; slice WS-J0A): the counts, untimed, then the holds.
+# Each binary a release build of a `git archive` in a tree of its own; <doit> a workload's doit.
+python3 tools/platform_study.py seed --build base=9f42adc8 --builds <dir> --max 3   # L1's seed
+(cd <tree> && cargo build --release -p manytalk --features interp-stats)            # the counts
+MANYTALK_INTERP_STATS=<file> <counts>/manytalk run --image <image> --eval <doit>
+(cd <tree L0|L1> && cargo build --profile profiling -p manytalk && \
+    dsymutil target/profiling/manytalk -o target/profiling/manytalk.dSYM)          # the samples
+xctrace record --template 'Time Profiler' --recording-options <highFrequencySampling true> \
+    --output <run>.trace --target-stdout <run>.out --launch -- <profiling manytalk> run \
+    --image <image> --eval <doit>
+xctrace export --input <run>.trace \
+    --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'
+atos -o <manytalk.dSYM>/Contents/Resources/DWARF/manytalk -arch arm64 -l <load address> -i \
+    -fullPath <addresses>
+(cd spikes/jit-floors && cargo run --release -- --rounds 21)                        # the floors
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`

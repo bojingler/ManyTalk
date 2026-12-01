@@ -17,6 +17,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   writes for the toolchain, the list and the records, and warns, naming the refresh, while the
   toolchain is not the list's (D154). The README's Documentation section names it. Each archive
   still carries its own target's notice beside its `LICENSE`, written at packaging.
+- **The measuring build `interp-stats` and J0's first reading: where the interpreter's time
+  goes** (the engine plan's step J0, the administrator's decision D163; slice WS-J0A). A Cargo
+  feature, off in every shipped build, counts the interpreter's events — bytecodes by opcode,
+  sends with the method cache's hits and misses and every send site's receiver classes, primitives
+  by name, activations, returns, allocations, the store site's calls, polls and safepoints — and
+  the barrier's checks, reported under `MANYTALK_INTERP_STATS`. With the release machine's
+  samples it divides an average step's time among dispatch, sends, returns, barriers,
+  primitives, allocation, polls and the method cache, and gives the headroom a compiler could
+  take (`crates/mt-conformance/benches/RESULTS.md`, "Where the interpreter's time goes (J0;
+  WS-J0A)"). The spike `spikes/jit-floors` measures the floors compiled code would pay.
 
 ### Fixed
 

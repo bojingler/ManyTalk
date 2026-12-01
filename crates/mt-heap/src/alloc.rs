@@ -608,6 +608,12 @@ impl Heap {
         // allocation counts.
         #[cfg(feature = "gc-census")]
         crate::gc_census::allocated(&self.shared, space.address(start), total, request.class);
+        // The measuring build `interp-stats` (slice WS-J0A): the object and its words.
+        #[cfg(feature = "interp-stats")]
+        {
+            crate::interp_stats::count(crate::interp_stats::Counter::Allocations);
+            crate::interp_stats::add(crate::interp_stats::Counter::AllocatedWords, total as u64);
+        }
         Ok(space.address(start))
     }
 

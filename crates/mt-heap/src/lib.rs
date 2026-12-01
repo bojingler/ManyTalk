@@ -171,6 +171,8 @@ pub mod guard;
 mod handshake;
 mod ids;
 mod image;
+#[cfg(feature = "interp-stats")]
+pub mod interp_stats;
 #[cfg(any(feature = "gc-log", feature = "gc-census"))]
 pub mod nursery;
 pub mod roots;

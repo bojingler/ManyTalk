@@ -116,6 +116,10 @@ fn main() -> ExitCode {
     mt_heap::gc_log::report_from_env(&args.join(" "));
     #[cfg(feature = "gc-census")]
     mt_heap::gc_census::report_from_env(&args.join(" "));
+    // The engine plan's J0 (the measuring build `interp-stats`; slice WS-J0A): the interpreter's
+    // counts.
+    #[cfg(feature = "interp-stats")]
+    mt_interp::interp_stats::report_from_env(&args.join(" "));
     // ADR-033 stage C, H.2 (the measuring build `frozen-knobs`): the frozen region's report.
     #[cfg(feature = "frozen-knobs")]
     mt_heap::frozen_report_from_env(&args.join(" "));
