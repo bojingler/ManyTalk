@@ -9557,3 +9557,12 @@ path removes a live server's token file, its live probe confirming the supervise
   to its exec, so a lock its holder closed may outlive the close by that moment; a sweep then leaves
   the files to the next one. `a_live_holders_file_stays_and_a_gone_holders_goes` sweeps again until
   the lock is free (it failed 8 times in 30 beside the FIFO test, which spawns `mkfifo`, before).
+- *Checks after the fixes* (at 5143b46f; the release machine, each run under the lock test of the
+  slice's guard): debug — the binary's unit tests 157, `tests/serve.rs` 45, `tests/mcp.rs` 21,
+  `tests/supervisor.rs` 24, `tests/cli.rs` 4; release — `token_holders`' eight, the token-file legs
+  (7), the variants (2); clippy (`-D warnings`, all targets) for macOS and `x86_64-pc-windows-msvc`;
+  rustdoc for both; rustfmt; `docs_check`, `cli_doc_check`. On the administrator's Windows machine
+  (01:01 to 01:04, its work directory removed after): the unit tests 158 — `token_holders`' seven,
+  the FIFO test being POSIX's —, `tests/serve.rs` 40, the page tests (4), and in a release build
+  `token_holders`' seven, the token-file legs (4) and the variants (2), all passing: the lock file
+  renamed while locked keeps its lock there too.
