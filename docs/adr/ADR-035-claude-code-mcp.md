@@ -9522,3 +9522,38 @@ rustfmt; `tools/docs_check.py`, `tools/cli_doc_check.py` and their unit tests;
 guide's troubleshooting rows, `docs/architecture.md`, `docs/getting-started.md`,
 `docs/web-tools.md`, the roadmap's smaller items, the CHANGELOG's `[Unreleased]` under Fixed,
 rustdoc (`token_holders`, `serve`'s and `mcp`'s module documentation).
+
+**After the review** (the slice review and the integrator's message of 2026-12-01, 00:4x: merge; no
+path removes a live server's token file, its live probe confirming the supervised `serve --project
+--mcp`; one should-fix and four nits, all fixed).
+
+- *Item 1, a sweep between the lock file's making and its lock.* A sweep — another start, or the
+  helper Claude Code runs on every connection — could take the new `.held` file's lock in that
+  instant and remove it; the writer then locked a removed file and wrote a record no sweep reads,
+  so its files were taken for 0.7.0's at every start and, after a kill, never removed, the helper
+  printing the dead token again. The lock file is now made as `<pid>-<nonce>.taking`, locked, the
+  record written, and only then renamed `.held`; a sweep leaves a `.taking` alone while it is
+  younger than a minute, and takes an older, unlocked one for a writer that ended before its rename.
+  The test `a_sweep_racing_a_start_never_takes_its_record` runs a sweep, as another process, at that
+  very instant (a test's hook between the making and the lock): it fails with the old order and
+  passes now; `a_young_lock_file_being_taken_stays_and_a_stale_one_goes` beside it.
+- *Nit 2*: a sweep leaves this process's own records alone (`OWN`, its names while each `Holder`
+  lives), rather than rely on its own lock refusing it — std's lock per open file, which a network
+  file system may not keep.
+- *Nit 3*: a sweep trusts what it checked. The records directory must be a directory, not a link,
+  and on POSIX one others may not write into (no group or other write), a directory that already
+  existed included — else nothing is recorded there or removed; every file it reads — a lock file,
+  a record, a token file — is opened only when the path names a regular file and the file opened is
+  that one, for reading and writing, which on POSIX does not wait as a reading open of a FIFO
+  would; a record must be on POSIX its directory owner's alone (mode without group or other bits)
+  and at most 64 KiB is read. Test: `what_a_sweep_reads_is_checked` (a 0644 record naming nothing,
+  FIFOs where a lock file, a record and a token file would be, a 0777 directory).
+- *Nit 4*: the CHANGELOG and `docs/cli.md` said `manytalk mcp header` names what it removes; the
+  starts name it, the helper removes it quietly, and the texts now say so.
+- *Nit 5*: the tests' scratch home is one directory of the build, `manytalk-tests-home` in Cargo's
+  `CARGO_TARGET_TMPDIR`, which the runs' own sweeps keep empty of what killed servers left, and
+  nothing is left in the system's temporary directory.
+- *Found on the way*: a process another test spawns holds a copy of every descriptor from its fork
+  to its exec, so a lock its holder closed may outlive the close by that moment; a sweep then leaves
+  the files to the next one. `a_live_holders_file_stays_and_a_gone_holders_goes` sweeps again until
+  the lock is free (it failed 8 times in 30 beside the FIFO test, which spawns `mkfifo`, before).

@@ -4548,6 +4548,13 @@ fn the_token_files_of_a_killed_server_go_at_the_next_start() {
     let home = dir.join("home");
     let tokens = home.join(".manytalk").join("tokens");
     std::fs::create_dir_all(&tokens).unwrap();
+    // Its user's alone, as the command makes it, whatever the umask: a directory others may write
+    // into is neither swept nor recorded in.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let image_arg = image.to_str().unwrap();
     let untold = tokens.join("8799.mcp.token");
     std::fs::write(&untold, format!("{}\n", "7".repeat(32))).unwrap();

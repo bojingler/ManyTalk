@@ -429,10 +429,11 @@ The baseline protections, as implemented in milestones M1 to M9:
   `~/.manytalk/tokens/`: a file its writer holds the operating system's lock on for as long as it
   holds the token file, which the system releases with the process however it ended, and a record
   naming the file's kind, identity and path (no token; created as the token files are, readable by
-  their user alone). Every `serve` start, every `manytalk mcp --web-port` start and `manytalk mcp
-  header` remove the files of every holder whose lock is free, each only while it is still the
-  file written — never for a pid alone, which another process may have taken —, and `manytalk mcp
-  header` refuses a token whose server is gone rather than print it. A token file whose holder
+  their user alone; a directory others may write into, or a record not its owner's alone, is not
+  trusted, and nothing is removed for it). Every `serve` start, every `manytalk mcp --web-port`
+  start and `manytalk mcp header` remove the files of every holder whose lock is free, each only
+  while it is still the file written — never for a pid alone, which another process may have
+  taken —, and `manytalk mcp header` refuses a token whose server is gone rather than print it. A token file whose holder
   cannot be told — written by manytalk 0.7.0 or earlier, or where no record could be made (no home
   directory, a file system without locks) — is left, and the starts name the default directory's:
   until it is removed, a client's helper still presents its dead token to whatever listens on the

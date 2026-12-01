@@ -60,11 +60,12 @@ administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by 
   whatever then listened on the port. Each token file — `serve`'s MCP token's and `--token-file`,
   `manytalk mcp --web-port`'s `--token-file` — has a holder record in `~/.manytalk/tokens/`, a file
   its server holds the operating system's lock on, which the system releases however the server
-  ended; every `serve` start, every `manytalk mcp --web-port` start and `manytalk mcp header`
-  remove the files of servers that are gone and name them, never a live server's, and never for a
-  pid that another process has taken since. `manytalk mcp header` refuses a dead server's token
-  with a text that says so, exit 1. A file written by 0.7.0 or earlier, whose server cannot be
-  told, is left and named ([docs/cli.md](docs/cli.md#token-files-a-kill-leaves),
+  ended; every `serve` start and every `manytalk mcp --web-port` start remove the files of servers
+  that are gone and name them on standard error, `manytalk mcp header` removes them quietly —
+  never a live server's, and never for a pid that another process has taken since —, and it
+  refuses a dead server's token with a text that says so, exit 1. A file written by 0.7.0 or
+  earlier, whose server cannot be told, is left and named
+  ([docs/cli.md](docs/cli.md#token-files-a-kill-leaves),
   [SECURITY.md](SECURITY.md), [ADR-035](docs/adr/ADR-035-claude-code-mcp.md)'s notes of the slice).
 
 ## [0.7.0] - 2026-11-29

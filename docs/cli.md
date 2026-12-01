@@ -781,14 +781,17 @@ A server ended by `SIGKILL`, a crash or a console host that ends without its clo
 nothing ([ADR-035 D.3](adr/ADR-035-claude-code-mcp.md); slice WS-K53). So each token file `serve`
 and `manytalk mcp --web-port` write has a **holder record** in the default token directory,
 `~/.manytalk/tokens/`: a file the writing process holds the operating system's lock on
-(`<pid>-<nonce>.held`) and a record beside it (`<pid>-<nonce>.holder`) naming the token file's
-kind, its identity and its path — no token —, both readable by their user alone, removed with the
-token file. The system releases the lock with its process, however that process ended, so every
-`serve` start, every `manytalk mcp --web-port` start and `manytalk mcp header` remove the token
-files of every holder whose lock is free — each only while it is still the file that holder wrote
-— and name them on standard error, `manytalk serve: removed <file>, a token file of process <pid>
-that ended without its stop (killed or crashed)`; a live server's files stay, and a reused pid is
-never taken for the holder, since the lock, not the pid, tells. A file in the directory that no
+(`<pid>-<nonce>.held`, made as `<pid>-<nonce>.taking` and renamed once locked) and a record beside
+it (`<pid>-<nonce>.holder`) naming the token file's kind, its identity and its path — no token —,
+both readable by their user alone, removed with the token file. The system releases the lock with
+its process, however that process ended, so every `serve` start, every `manytalk mcp --web-port`
+start and `manytalk mcp header` remove the token files of every holder whose lock is free — each
+only while it is still the file that holder wrote —, the starts naming them on standard error,
+`manytalk serve: removed <file>, a token file of process <pid> that ended without its stop (killed
+or crashed)`, the helper quietly; a live server's files stay, and a reused pid is never taken for
+the holder, since the lock, not the pid, tells. A directory others may write into (on POSIX, a
+mode with group or other write), and a record that is not the directory owner's alone, are not
+trusted: nothing is recorded or removed there. A file in the directory that no
 record names — written by manytalk 0.7.0 or earlier — is left as it is and named, `manytalk serve:
 left <file>: which process wrote it cannot be told …`: remove it once no server of its port runs.
 Without a home directory nothing is recorded, and the files stay as before.

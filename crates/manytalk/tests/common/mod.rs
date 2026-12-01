@@ -15,15 +15,17 @@ pub fn manytalk_command() -> Command {
 /// the count-up —, so that the tests' many short runs pay no count-up (D.4: "the test harnesses
 /// that start `manytalk` set `MANYTALK_GC_THREADS`"). A test of the count-up removes it.
 ///
-/// Its home — `HOME`, and `USERPROFILE`, which `std::env::home_dir` reads on Windows — is a scratch
-/// directory of the test process (slice WS-K53), so that nothing a test's command writes under the
-/// user's home — the MCP tokens' default files, the token files' holder records
-/// (`~/.manytalk/tokens/`) — reaches the real one, and no test's start sweeps it; a test that names
-/// a home of its own sets both after.
+/// Its home — `HOME`, and `USERPROFILE`, which `std::env::home_dir` reads on Windows — is one
+/// scratch directory of the build, `manytalk-tests-home` in Cargo's `CARGO_TARGET_TMPDIR` (slice
+/// WS-K53), so that nothing a test's command writes under the user's home — the MCP tokens' default
+/// files, the token files' holder records (`~/.manytalk/tokens/`) — reaches the real one, and no
+/// test's start sweeps it. One directory for every run, which the runs' own sweeps keep empty of
+/// what killed servers left, and nothing in the system's temporary directory (the slice review's
+/// nit 5); a test that needs a home of its own names one, setting both after.
 #[allow(dead_code)]
 pub fn command_at(exe: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(exe);
-    let home = std::env::temp_dir().join(format!("manytalk-tests-home-{}", std::process::id()));
+    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("manytalk-tests-home");
     command.env("HOME", &home).env("USERPROFILE", &home);
     if std::env::var_os("MANYTALK_GC_THREADS").is_none() {
         let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
