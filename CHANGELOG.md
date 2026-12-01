@@ -911,6 +911,16 @@ by the administrator (D151).
   histories), and the executable model of §7.8 for Phase 0a on `stateright` with its seeded
   defects and a progress check under a published fairness assumption (`tessera_model`).
   [tessera/docs/checker.md](tessera/docs/checker.md) says what it checks and assumes.
+- **`manytalk run` for long-running processes** (ADR-T01 F row H12; the branch's decision T28;
+  slice tessera-hood-run), so that a node of TM3 is `run --project … --eval …`:
+  `--no-step-limit` runs the evaluation without the budget of 200 million steps of its own, until
+  it answers or the process is stopped, keeping no copy of its Transcript in memory (the echo on
+  standard output unchanged); `--build-dir <dir>`, with `--project` alone, builds the project's
+  image into `<dir>/<name>.mtimage` instead of `<project>/build/`, so that processes started
+  together on one project each write and load their own and nothing lands in the project's
+  `build/`. `run` installs no signal handler: `SIGTERM` or `SIGINT` stops such a process with its
+  default action, and nothing is left to clean up
+  ([docs/cli.md](docs/cli.md#a-long-running-process)).
 
 ## [0.5.0] - 2026-11-21
 

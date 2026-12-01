@@ -113,8 +113,8 @@ impl ResolvedProject {
         self.project.image_path()
     }
 
-    /// The project's image in the build directory `dir` instead of `<dir>/build/`:
-    /// `<build-dir>/<name>.mtimage` (`manytalk run --project … --build-dir <dir>`, so that
+    /// The project's image in the build directory `dir` instead of `<project>/build/`:
+    /// `<dir>/<name>.mtimage` (`manytalk run --project … --build-dir <dir>`, so that
     /// processes started together on one project each build and load an image of their own;
     /// ADR-T01 F row H12, the branch's decision T28).
     pub fn image_in(&self, dir: &Path) -> PathBuf {

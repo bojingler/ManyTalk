@@ -406,6 +406,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H9 | A `Float` read as, and built from, its eight IEEE 754 bytes, for the float type (E.2) | TM1 | S |
 | H10 | A clean block described as its home method, its index and its captured values, and a closure rebuilt from them, for the block form of a request (TESSERA §1.2; edition 16 R2's block value, R6); the branch's decision T18 | TM1 | S–M |
 | H11 | Bulk byte copies as kernel primitives, so that the encoding (E) copies a byte string in one primitive instead of an image loop: `ByteBuffer >> replaceFrom:to:with:startingAt:` over the row `byteBufferReplaceFrom`, a managed write through the access mode whose range an attempt undo-logs once per 64-bit unit, the inherited loop's result for every input, overlapping ranges of one buffer included; `ByteArray >> copyFrom:to:` over the pure row `byteArrayCopyFrom`; both transactional and in Level 0's third column; built by slice tessera-hood-bytes | TM1, at the administrator's go-ahead (2026-11-26): a transition at the profile's bound took about 6 s to commit, most of it copying bytes | S |
+| H12 | A node process (the branch's decision T28): `manytalk run --no-step-limit`, the evaluation without the step budget of 200 million steps of its own, until it answers or the process is stopped by `SIGTERM` or `SIGINT` (their default action), its Transcript not kept in the host's memory; and `run --project … --build-dir <dir>`, the project's image built into `<dir>/<name>.mtimage`, so that the nodes started together on one project each write and load their own and nothing lands in the project's `build/`; built by slice tessera-hood-run | TM3 | S |
 
 Optional, only on evidence: a strict gate refusing diagnostics in a turn's transaction; bit H0.7
 marking residents, so that the boundary engine substitutes their stand-ins (D.7). (The callable
@@ -1237,3 +1238,60 @@ histories are accepted by the checker written apart (T27). The milestone closes 
   `NotAdmitted(QueueFull)` (L1493), which L1094 lets conform only while the queue is full.
 - **Decisions** taken within TM2: the branch's T25 (stale reads in TM2), T26 (fencing stays in
   TM4) and T27 (the checker written apart, by an agent, from the text and the history format).
+
+## Implementation notes of slice tessera-hood-run (T28)
+
+H12 (F), 2026-12-01, begun 12:22; the code and its tests committed 12:34, these notes 12:36. The
+administrator's decision T28 (2026-12-01 12:19, "run with two new options approved"): a node of
+TM3 is started as `manytalk run --project <dir> --kernel <corpus> --build-dir <node-dir>
+--no-step-limit --eval '<serve>'`, and its evaluation serves until the process is stopped. The
+change stays on `TESSERA` until the merge (T29).
+
+**What `run` did.** Its evaluation ran under `Session::run_own_bounded`, the budget of
+`session::STEP_BUDGET` (200 million steps) counting the evaluating process's own steps
+(ADR-028 O.4 item 3); `Executor::run_until_own` already takes the budget as an `Option`.
+`run --project` built the image with `project::build_for` into `<dir>/build/<name>.mtimage`,
+through `build::write_atomically`: a temporary file `.<name>.mtimage.writing-<pid>-<n>` beside the
+image, renamed over it. It takes no lock and opens no journal — `<dir>/build/mcp.lock` and
+`<dir>/build/journal/` are `mcp`'s and `serve --project`'s —, so what processes started together
+on one project shared was the image itself: each build replaced the others', and each process
+loaded whichever was renamed last (the same bytes while the sources stand still). It installs no
+signal handler and reads no standard input.
+
+**What was built.**
+
+- `--no-step-limit` (`RunArgs::no_step_limit`): `Session::run_own_unbounded`, `run_until_own`
+  with no budget. The evaluation ends when it answers, fails or deadlocks, or when the process is
+  stopped. The host's copy of the Transcript (`ReportSink::transcript`), which nothing under `run`
+  reads, grew with every line; under the option it is dropped
+  (`HostSettings::discard_transcript`, as `serve` and `mcp` set it), the echo on standard output
+  unchanged.
+- `--build-dir <dir>` (`RunArgs::build_dir`), with `--project` alone:
+  `ResolvedProject::image_in` names `<dir>/<name>.mtimage`, and `project::build_for_at` builds
+  there, making the directory. Nothing lands in `<dir>/build/`. With `--image`, or without
+  `--project`, a usage error; given twice, one too. `test`, `serve` and the others do not take it.
+- Stopping: `SIGTERM` or `SIGINT` with its default action, which a shell reports as 143 or 130.
+  Nothing is left to clean up: no lock, no token file, the Transcript's lines flushed as they were
+  written; the image stays for the next start's build to replace, and a process stopped during
+  its build leaves its temporary file, removed by a later build into the same directory once ten
+  minutes old. A background job a non-interactive shell starts (`manytalk run … &`) has `SIGINT`
+  ignored, as POSIX gives every such job, and `run` keeps the disposition it inherits: a harness
+  started from a script stops its nodes with `SIGTERM` (observed: `SIGINT` left such a node
+  running, `SIGTERM` stopped it).
+
+**Tests.** `cli::tests::parses_runs_long_running_options` (the options, their pass-through into
+`RunArgs`, the usage errors); `tests/run.rs`: `without_the_step_limit_run_answers_as_before`
+(an answer with its Transcript first, an unhandled exception and a deadlock, exit 1, under both
+executors) and `a_serving_evaluation_runs_until_a_signal_stops_it` (`SIGTERM` under the
+reference executor, `SIGINT` under the parallel one, the Transcript on standard output while it
+serves); `tests/project.rs`: `processes_with_build_directories_of_their_own_share_a_project`
+(two at once, both answer, each directory holding its image alone, the project's `build/` never
+made), `nodes_serve_until_a_signal_stops_them` (the node's command line twice at once, one under
+`--parallel`) and the usage errors. No test spends the budget: 200 million steps of
+`[ true ] whileTrue` take about 79 s in a debug build (one run, not a timed hold), so the lift is
+shown by its pass-through and the unchanged answers.
+
+**Observed for TM3.** A node idle in `SystemClock sleepMillis: 20` used about 0.01 s of CPU in
+10 s under the reference executor and about 0.74 s under `--parallel` (debug build, one probe
+each, not a timed hold): the parallel executor's idle workers cost three nodes on one machine
+about a fifth of a core.
