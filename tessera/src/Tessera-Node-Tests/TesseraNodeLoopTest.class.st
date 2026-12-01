@@ -25,12 +25,8 @@ TesseraNodeLoopTest class >> runLoopsAt: someAddresses homes: someHomes group: a
 
 { #category : #helpers }
 TesseraNodeLoopTest >> ask: aSelector at: aNode [
-	"The loop's answer to a question, or nil when none comes within five seconds."
-	| cell |
-	cell := SharedQueue new: 1.
-	(SharedQueue on: (addresses at: aNode) inbox) nextPut: { aSelector. #(). cell reference } asReadOnlyCopy.
-	(self waitUntil: [ cell isEmpty not ] millis: 5000) ifFalse: [ ^ nil ].
-	^ cell next
+	"The loop's answer to a question without arguments, or nil when none comes within five seconds."
+	^ self ask: aSelector with: #() at: aNode
 ]
 
 { #category : #helpers }
@@ -125,4 +121,37 @@ TesseraNodeLoopTest >> waitUntil: aBlock millis: milliseconds [
 		SystemClock monotonicMillis > deadline ifTrue: [ ^ false ].
 		SystemClock sleepMillis: 20 ].
 	^ true
+]
+
+{ #category : #helpers }
+TesseraNodeLoopTest >> ask: aSelector with: someArguments at: aNode [
+	"The loop's answer to a question, or nil when none comes within five seconds."
+	| cell |
+	cell := SharedQueue new: 1.
+	(SharedQueue on: (addresses at: aNode) inbox) nextPut: { aSelector. someArguments asReadOnlyCopy. cell reference } asReadOnlyCopy.
+	(self waitUntil: [ cell isEmpty not ] millis: 5000) ifFalse: [ ^ nil ].
+	^ cell next
+]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testTheHomeOpensOnceOnWhicheverNodeLeads [
+	"Each node asks its own replica to open the home, as TesseraNodeMain's do, until every replica holds the root: one genesis, on whichever node leads (TesseraHome openIfLeading), and the same root everywhere."
+	| var roots entries |
+	roots := #().
+	self assert: (self waitUntil: [
+			roots := (homes collect: [ :each | (each request: #openIfLeading) observation value ]) asArray.
+			roots allSatisfy: [ :each | each notNil ] ]
+		millis: 20000) description: 'every replica holds the root within 20 s'.
+	self assert: (roots collect: [ :each | each oid ]) asSet size equals: 1.
+	entries := self ask: #entriesFrom with: #(1) at: 1.
+	self assert: (entries select: [ :each | each type = #installation ]) size equals: 1
+]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testEveryNodeBuildsTheSameConfiguration [
+	"Phase 0's authority is deterministic: two fresh ones over the same deployment give the nodes of a group, each in its own process, one configuration (TesseraNodeMain)."
+	| configurations |
+	configurations := (1 to: 2) collect: [ :i |
+		TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'tm3' utf8Encoded) deployment: 'tm3' utf8Encoded root: #TesseraStock classes: #(#TesseraStock) ].
+	self assert: (configurations collect: [ :each | { each home. each group. each manifest. each credential. each floor. each lowSerial. each highSerial } ]) asSet size equals: 1
 ]

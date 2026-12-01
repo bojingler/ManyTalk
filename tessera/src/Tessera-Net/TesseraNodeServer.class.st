@@ -8,7 +8,7 @@ Class {
 
 { #category : #'instance creation' }
 TesseraNodeServer class >> home: aHome authority: anAuthority facts: someFacts port: aPort [
-	"Serve aHome (an actor's reference) on the loopback port aPort, 0 for one the system chooses; someFacts are { timeline. homeId. rootOid }."
+	"Serve aHome (an actor's reference) on the loopback port aPort, 0 for one the system chooses; someFacts are { timeline. homeId. rootOid }, rootOid nil when the home's replica is to tell it (currentFacts)."
 	^ self new setHome: aHome authority: anAuthority facts: someFacts listener: (NetListener on: aPort)
 ]
 
@@ -24,7 +24,7 @@ TesseraNodeServer >> answerTo: somePayload [
 	| delivery |
 	delivery := [ TesseraWire deliveryFrom: somePayload ] on: TesseraFrameError do: [ :e | e return: nil ].
 	delivery ifNil: [ ^ TesseraWire errorBytes: 'a delivery the wire does not know' ].
-	delivery first = #hello ifTrue: [ ^ TesseraWire helloBytes: facts ].
+	delivery first = #hello ifTrue: [ ^ TesseraWire helloBytes: self currentFacts ].
 	delivery first = #session: ifTrue: [ ^ TesseraWire sessionBytes: (authority request: #issueSessionTo: with: (delivery at: 2) first) observation value ].
 	^ TesseraWire responseBytes: (home request: delivery first withArguments: (delivery at: 2)) observation value
 ]
@@ -75,4 +75,13 @@ TesseraNodeServer >> setHome: aHome authority: anAuthority facts: someFacts list
 	authority := anAuthority.
 	facts := someFacts asReadOnlyCopy.
 	listener := aListener
+]
+
+{ #category : #serving }
+TesseraNodeServer >> currentFacts [
+	"{ timeline. homeId. rootOid }: the root's OID as I was given it, or, given none, as the home's replica holds it once it has applied the home's opening, nil before — a node in a process of its own learns its root from its log (slice 3c)."
+	| reference |
+	(facts at: 3) isNil ifFalse: [ ^ facts ].
+	reference := (home request: #rootReference) observation value.
+	^ { facts first. facts at: 2. reference isNil ifTrue: [ nil ] ifFalse: [ reference oid ] } asReadOnlyCopy
 ]

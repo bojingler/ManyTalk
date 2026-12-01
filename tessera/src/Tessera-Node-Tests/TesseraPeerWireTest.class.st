@@ -1,0 +1,81 @@
+"TesseraPeerWire: every message of the voters comes back as it went, entries verified; a payload that is no message — a damaged entry, an unknown code, a field of the wrong kind, bytes that do not decode — is refused as nil, never acted on (§7.3); a hello names its group and node. And TesseraFrameReader over a loopback connection in one process: a frame is taken only once it has arrived whole, a damaged one is refused (TesseraFrameError), and a connection that ends is a NetError."
+Class {
+	#name : #TesseraPeerWireTest,
+	#superclass : #TestCase,
+	#category : 'Tessera-Node-Tests'
+}
+
+{ #category : #helpers }
+TesseraPeerWireTest >> entry: anIndex [
+	^ TesseraLogEntry group: 'g' utf8Encoded term: 2 index: anIndex home: 7 type: #noOp payload: (ByteArray withAll: { anIndex. 1. 2 })
+]
+
+{ #category : #helpers }
+TesseraPeerWireTest >> next: aReader [
+	"The next payload, asked for up to twenty times (each waits a millisecond at most), or nil."
+	20 timesRepeat: [ | payload |
+		payload := aReader nextPayload.
+		payload isNil ifFalse: [ ^ payload ] ].
+	^ nil
+]
+
+{ #category : #tests }
+TesseraPeerWireTest >> testAFrameIsTakenOnlyWhole [
+	| listener var out var in var reader var frame |
+	listener := NetListener on: 0.
+	out := nil.
+	in := nil.
+	[ out := NetSocket connectToPort: listener port timeoutMillis: 2000.
+	in := listener acceptTimeout: 2000.
+	reader := TesseraFrameReader on: in.
+	self assert: reader nextPayload isNil description: 'nothing has arrived'.
+	frame := TesseraFrames frameOf: #[1 2 3 4 5 6 7 8 9 10].
+	out write: (frame copyFrom: 1 to: 2).
+	self assert: (self next: reader) isNil description: 'half a header'.
+	out write: (frame copyFrom: 3 to: 12).
+	self assert: (self next: reader) isNil description: 'a header and part of the payload'.
+	out write: (frame copyFrom: 13 to: frame size) , (TesseraFrames frameOf: #[42]).
+	self assert: (self next: reader) equals: #[1 2 3 4 5 6 7 8 9 10].
+	self assert: (self next: reader) equals: #[42].
+	frame := TesseraFrames frameOf: #[7 7 7].
+	out write: (frame copyFrom: 1 to: 4) , #[8] , (frame copyFrom: 6 to: frame size).
+	self should: [ self next: reader ] raise: TesseraFrameError.
+	out close.
+	self should: [ self next: reader ] raise: NetError ]
+		ensure: [
+			out isNil ifFalse: [ out close ].
+			in isNil ifFalse: [ in close ].
+			listener close ]
+]
+
+{ #category : #tests }
+TesseraPeerWireTest >> testAHelloNamesItsGroupAndNode [
+	self assert: (TesseraPeerWire helloOf: (TesseraPeerWire helloBytes: 'g' utf8Encoded node: 3)) equals: { 'g' utf8Encoded. 3 }.
+	self assert: (TesseraPeerWire helloOf: (TesseraPeerWire bytesOf: #(#vote 3 2 true))) isNil.
+	self assert: (TesseraPeerWire helloOf: (TesseraTce encode: { 0. 'g' utf8Encoded. 0 })) isNil description: 'node ids begin at 1'
+]
+
+{ #category : #tests }
+TesseraPeerWireTest >> testEveryMessageComesBackAsItWent [
+	| messages |
+	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. #(#append 3 1 0 0 #() 0). #(#appended 3 2 true 6). #(#appended 3 2 false 0) }.
+	messages do: [ :each | | back |
+		back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: each).
+		self assert: back size equals: each size.
+		1 to: each size do: [ :i | i = 6 & (each first = #append)
+			ifTrue: [ self assert: ((back at: 6) collect: [ :e | e fields ]) asArray equals: ((each at: 6) collect: [ :e | e fields ]) asArray ]
+			ifFalse: [ self assert: (back at: i) equals: (each at: i) ] ] ]
+]
+
+{ #category : #tests }
+TesseraPeerWireTest >> testWhatIsNoMessageIsRefused [
+	| damaged |
+	damaged := (self entry: 1) fields copy.
+	damaged at: 6 put: #[9 9].
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 3. 3. 1. 0. 0. { damaged }. 0 })) isNil description: 'an entry that fails its checksum'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(9 3 1))) isNil description: 'an unknown code'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(2 3 2 1))) isNil description: 'a vote whose grant is no Boolean'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(1 3 1 5))) isNil description: 'a request for a vote one field short'.
+	self assert: (TesseraPeerWire messageOf: #[255 0]) isNil description: 'bytes that do not decode'.
+	self should: [ TesseraPeerWire bytesOf: #(#gossip 1) ] raise: TesseraFrameError
+]

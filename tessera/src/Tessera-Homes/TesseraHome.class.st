@@ -172,10 +172,11 @@ TesseraHome >> lookUp: anAttempt [
 
 { #category : #serving }
 TesseraHome >> open [
-	"Publish the home's root object (§1.1.2), after the readiness of a term and its block (ensureReady; only a leader opens its home): the root's creation is evaluated in a transaction the turn abandons and its versions installed from the committed entry, as every turn's (ADR-T01 C)."
+	"Publish the home's root object (§1.1.2), after the readiness of a term and its block (ensureReady; only a leader opens its home): the root's creation is evaluated in a transaction the turn abandons and its versions installed from the committed entry, as every turn's (ADR-T01 C). The root is looked for again after the readiness: a new leader applies every entry before its block, an earlier leader's genesis among them, and must not publish a second root (slice 3c: nodes in processes open their home on whichever node leads)."
 	| entry |
 	root ifNotNil: [ ^ TesseraEncodingError new signal: 'the home is open already' ].
 	self ensureReady ifNil: [ ^ TesseraEncodingError new signal: 'only the leader of its group opens a home' ].
+	root ifNotNil: [ ^ TesseraEncodingError new signal: 'the home is open already' ].
 	entry := [ Transaction atomic: [ self leaveWithGenesis ] ] on: TesseraTurnLeft do: [ :e | e return: e entry ].
 	self commit: entry type: #installation.
 	^ self rootReference
@@ -1088,4 +1089,15 @@ TesseraHome >> lostLeadershipResponseFor: aGroup [
 	^ aGroup kind = #query
 		ifTrue: [ TesseraResponse unavailable: #LeadershipLost ]
 		ifFalse: [ TesseraResponse outcomeUnknown ]
+]
+
+{ #category : #serving }
+TesseraHome >> openIfLeading [
+	"The root's reference once the home is open; opened here (open) when this replica leads and finds no root after its readiness; nil when it leads no term, nothing done. So the nodes of a group, each asking its own replica, open the home once, on whichever leads (slice 3c). A leadership lost while the opening's entry waits answers nil: if the entry committed, the next leader's readiness applies it."
+	root ifNotNil: [ ^ self rootReference ].
+	^ [ self ensureReady isNil
+			ifTrue: [ nil ]
+			ifFalse: [ root isNil ifTrue: [ self open ] ifFalse: [ self rootReference ] ] ]
+		on: TesseraLeadershipLost
+		do: [ :e | e return: nil ]
 ]
