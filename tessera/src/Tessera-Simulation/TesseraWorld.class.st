@@ -428,12 +428,12 @@ TesseraWorld >> homeOf: aNode [
 
 { #category : #inspecting }
 TesseraWorld >> committedLog [
-	"The group's committed entries, from the voter that is up and has committed most, verified as they are read."
+	"The group's committed entries, from the voter that is up and has committed most, verified as they are read; read-only, so that they cross to the asker."
 	| best |
 	best := (voters select: [ :each | self isUp: each ]) inject: nil into: [ :found :each |
 		(found isNil or: [ (nodes at: each) commitIndex > (nodes at: found) commitIndex ]) ifTrue: [ each ] ifFalse: [ found ] ].
 	best ifNil: [ ^ #() ].
-	^ (nodes at: best) committedEntriesFrom: 1
+	^ ((nodes at: best) committedEntriesFrom: 1) asReadOnlyCopy
 ]
 
 { #category : #inspecting }

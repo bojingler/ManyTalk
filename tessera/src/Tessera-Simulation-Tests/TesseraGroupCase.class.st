@@ -1,0 +1,146 @@
+"The ground the tests of a home on a simulated group of three stand on (TesseraWorld; the TESSERA session's TM2 design), abstract: setUp creates an identity authority, a home's configuration (its root class rootClass, its classes classNames), a world of three voters (seed), runs it until a leader exists, opens the home there and keeps the root's reference, a stand-in of it (target) and two callers' sessions (alice, bob). The helpers deliver a request through the world and run it for a while (request:operation:at:, submit:at:, queryAt:selector:with:), read the voters (leader, now), and ask the replicas (homeOf:, digests, outboxAt:) while no run is under way; historyLines is the run as the checker's history. My subclasses hold the tests."
+Class {
+	#name : #TesseraGroupCase,
+	#superclass : #TestCase,
+	#instVars : [ 'authority', 'configuration', 'world', 'root', 'target', 'alice', 'bob' ],
+	#category : 'Tessera-Simulation-Tests'
+}
+
+{ #category : #helpers }
+TesseraGroupCase >> arm: aName at: aNode [
+	^ (world request: #arm:node:at: withArguments: { aName. aNode. self now } asReadOnlyCopy) observation value
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> ask: aSelector [
+	^ (world request: aSelector) observation value
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> attempt: aSelector with: someArguments token: aToken session: aSession attempt: anInteger [
+	^ Tessera attemptOn: target requestId: (aSession requestId: aToken) send: aSelector withArguments: someArguments attempt: anInteger
+]
+
+{ #category : #running }
+TesseraGroupCase >> classNames [
+	^ #(#TesseraStock)
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> digests [
+	"The state digest of every live replica (asked while no run is under way)."
+	^ ((self ask: #roles) collect: [ :each | ((self homeOf: each first) request: #stateDigest) observation value ]) asArray
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> fault: aFault [
+	^ (world request: #fault:at: withArguments: { aFault. self now } asReadOnlyCopy) observation value
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> historyLines [
+	"The run so far, as the checker's history (TesseraWorld historyLines)."
+	^ (world request: #historyLines) observation value
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> homeOf: aNode [
+	^ (world request: #homeOf: withArguments: { aNode } asReadOnlyCopy) observation value
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> isUp: aNode [
+	^ (self ask: #roles) anySatisfy: [ :each | each first = aNode ]
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> leader [
+	"The one voter that leads; the test fails if there is none or more than one."
+	| leaders |
+	leaders := self ask: #leaders.
+	self assert: leaders size equals: 1.
+	^ leaders first first
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> lookUp: anAttempt at: aNode [
+	^ self request: anAttempt operation: #lookUp: at: aNode
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> now [
+	^ self ask: #now
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> outboxAt: aNode [
+	^ ((self homeOf: aNode) request: #outboxItems) observation value
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> queryAt: aNode selector: aSelector with: someArguments [
+	"A strict query of the root through the group."
+	^ self request: (TesseraTce encode: (TesseraRecords queryReceiver: (TesseraQualifiedReference timeline: 1 oid: root oid) operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments declared: #())) operation: #query: at: aNode
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> request: aRequest operation: aSelector at: aNode [
+	"Deliver aRequest to aNode now, run the world for a while, and answer the response the caller received, or nil when none reached it."
+	| replies |
+	replies := SharedQueue new: 4.
+	(world request: #invoke:operation:node:at:replyTo: withArguments: { aRequest. aSelector. aNode. self now. replies reference } asReadOnlyCopy) observation value.
+	self runFor: 3000.
+	replies size = 0 ifTrue: [ ^ nil ].
+	^ replies next
+]
+
+{ #category : #running }
+TesseraGroupCase >> rootClass [
+	^ #TesseraStock
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> runFor: someTicks [
+	| done |
+	done := SharedQueue new: 1.
+	world send: #runUntil:replyTo: withArguments: { self now + someTicks. done reference } asReadOnlyCopy.
+	done next
+]
+
+{ #category : #running }
+TesseraGroupCase >> seed [
+	^ 11
+]
+
+{ #category : #running }
+TesseraGroupCase >> setUp [
+	| homeId opened |
+	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'tessera-group' utf8Encoded ])) reference.
+	homeId := (authority request: #createHome) observation value.
+	configuration := TesseraHomeConfiguration
+		home: homeId
+		timeline: 1
+		group: 'group-sim' utf8Encoded
+		root: self rootClass
+		classes: self classNames
+		serials: (authority request: #reserveOidsFor:incarnation: with: homeId with: 1) observation value
+		effects: (authority request: #reserveEffectIdsFor:incarnation: with: homeId with: 1) observation value
+		manifest: (TesseraSha384 digestOf: 'tessera-group' utf8Encoded)
+		credential: (authority request: #credentialBytes) observation value
+		floor: (authority request: #floorBytes) observation value.
+	world := TesseraWorld spawnSeed: self seed voters: 3.
+	(world request: #start) observation value.
+	self runFor: 2000.
+	opened := SharedQueue new: 4.
+	world send: #openHome:replyTo: withArguments: { configuration. opened reference } asReadOnlyCopy.
+	self runFor: 1000.
+	root := opened next.
+	target := RemoteStandIn for: (Smalltalk at: self rootClass) oid: root oid timeline: 1.
+	alice := TesseraSession issuedBy: authority to: 'alice' utf8Encoded.
+	bob := TesseraSession issuedBy: authority to: 'bob' utf8Encoded
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> submit: anAttempt at: aNode [
+	^ self request: anAttempt operation: #submit: at: aNode
+]
