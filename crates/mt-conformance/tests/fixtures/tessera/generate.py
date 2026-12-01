@@ -98,7 +98,7 @@ def binding(selector: str, args: list, receiver: str = ROOT) -> dict:
 
 
 def bind_tce(b: dict) -> bytes:
-    return tce([11, [7, TIMELINE, bytes.fromhex(b["receiver"])], [1, [3, b["selector"].encode()]],
+    return tce([11, [7, TIMELINE, bytes.fromhex(b["receiver"])], [1, b["selector"].encode()],
                 [r2(a) for a in b["args"]], [], []])
 
 
@@ -145,7 +145,8 @@ class Hist:
 
     def ev(self, d: dict) -> int:
         seq = len(self.events) + 1
-        self.events.append({"seq": seq, **d})
+        timed = {} if d["kind"] == "entry" else {"time": 1000 * seq}
+        self.events.append({"seq": seq, **timed, **d})
         return seq
 
     def mark(self, name: str, seq: int) -> int:
@@ -153,7 +154,7 @@ class Hist:
         return seq
 
     def invoke(self, caller: str, conn: int, attempt: str, op: str, k=None, b=None, query=None) -> int:
-        d = {"kind": "invoke", "caller": caller, "connection": conn, "attempt": attempt, "op": op}
+        d = {"kind": "invoke", "caller": caller, "connection": conn, "attempt": attempt, "op": op, "node": 1}
         if op == "query":
             d["query"] = query
         else:
@@ -222,8 +223,7 @@ class Hist:
     def resp(self, k: dict) -> dict:
         rev, outcome, effects, receipt, _ = self.done[kid(k)]
         if outcome[0] == "committed":
-            return {"kind": "committed", "result": outcome[1], "revision": rev, "receipt": {"hex": receipt},
-                    "effects": outcome[2]}
+            return {"kind": "committed", "result": outcome[1], "revision": rev, "receipt": {"hex": receipt}}
         return {"kind": "rejected", "reason": outcome[1], "detail": outcome[2], "revision": rev,
                 "receipt": {"hex": receipt}}
 

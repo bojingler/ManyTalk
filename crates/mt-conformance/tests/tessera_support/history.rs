@@ -8,6 +8,12 @@
 //! `"noAdmissions"`, `"hadAdmissions"` or `null`), and the entries `retirement` (`key`),
 //! `sessionClose` (`session`) and `sessionCompact` (`session`, `disposition`). Nothing of version
 //! 1 changes meaning by them.
+//!
+//! Where version 1 leaves a form open, the reader takes each that the specification allows: a
+//! committed reply and a committed outcome may leave out their instructions (the entry's
+//! `effects` hold them); a read observation names its query as the query or as the hex of
+//! `H(TCE(QUERY))`, R8's subject, and its result as a value or as `{"kind": "committed",
+//! "result": …}`. `time`, `node` and other fields the checker does not use are ignored.
 
 use std::fmt;
 
@@ -170,7 +176,9 @@ pub enum Response {
         revision: u64,
         receipt: Vec<u8>,
         result: Value,
-        effects: Vec<Value>,
+        /// The instructions, where the reply carries them (the format's later wording leaves them
+        /// to the entry).
+        effects: Option<Vec<Value>>,
     },
     Rejected {
         revision: u64,
@@ -199,6 +207,8 @@ pub enum Response {
     },
     Unavailable,
     MutationRequiresRequest,
+    /// A follower's redirect (§2.3): the delivery proposed nothing.
+    Redirect,
     /// Proposed for the format's next version.
     ClosedSession,
     /// Proposed for the format's next version.
@@ -227,6 +237,7 @@ impl Response {
             Response::Read { .. } => "read",
             Response::QueryFailed { .. } => "queryFailed",
             Response::Unavailable => "unavailable",
+            Response::Redirect => "redirect",
             Response::MutationRequiresRequest => "mutationRequiresRequest",
             Response::ClosedSession => "closedSession",
             Response::RetiredRequest { .. } => "retiredRequest",
@@ -256,11 +267,18 @@ pub struct EffectRecord {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatusCode(pub u8);
 
+/// The query a read observation names: the query itself, or `H(TCE(QUERY))` (R8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueryRef {
+    Query(Query),
+    Digest(Vec<u8>),
+}
+
 /// What a logged strict observation observed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Observation {
     Status { key: Key, answer: StatusCode },
-    Read { query: Query, result: Value },
+    Read { query: QueryRef, result: Value },
 }
 
 /// An entry's record, by the entry's `type`.
@@ -408,7 +426,7 @@ fn ident(j: &Json, name: &str) -> R<String> {
 }
 
 fn bytes_of_hex(s: &str) -> R<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return Err(format!("hex of odd length: {s:?}"));
     }
     (0..s.len())
@@ -672,7 +690,10 @@ fn response(r: &Json) -> R<Response> {
             revision: uint(r, "revision")?,
             receipt: receipt(r)?,
             result: value(field(r, "result")?)?,
-            effects: values(r, "effects")?,
+            effects: match r.get("effects") {
+                None => None,
+                Some(_) => Some(values(r, "effects")?),
+            },
         },
         "rejected" => Response::Rejected {
             revision: uint(r, "revision")?,
@@ -700,6 +721,13 @@ fn response(r: &Json) -> R<Response> {
             detail: value(field(r, "detail")?)?,
         },
         "unavailable" => Response::Unavailable,
+        "redirect" => {
+            match field(r, "leader")? {
+                Json::Null | Json::Num(_) => {}
+                other => return Err(format!("\"leader\" is {}", other.kind())),
+            }
+            Response::Redirect
+        }
         "mutationRequiresRequest" => Response::MutationRequiresRequest,
         "closedSession" => Response::ClosedSession,
         "retiredRequest" => Response::RetiredRequest {
@@ -721,7 +749,11 @@ fn outcome(j: &Json) -> R<Outcome> {
     match string(o, "kind")?.as_str() {
         "committed" => Ok(Outcome::Committed {
             result: value(field(o, "result")?)?,
-            effects: values(o, "effects")?,
+            // Left out, the instructions are the record's `effects` (filled in by `record`).
+            effects: match o.get("effects") {
+                None => Vec::new(),
+                Some(_) => values(o, "effects")?,
+            },
         }),
         "rejected" => Ok(Outcome::Rejected {
             reason: reason_number(o, "reason")?,
@@ -742,13 +774,8 @@ fn record(kind: &str, r: &Json) -> R<Record> {
             root: oid_field(r, "root")?,
             published: oids(r, "published")?,
         },
-        "mutationCompletion" => Record::MutationCompletion {
-            key: key(r)?,
-            binding: binding(r)?,
-            outcome: outcome(r)?,
-            published: oids(r, "published")?,
-            changed: oids(r, "changed")?,
-            effects: match r.get("effects") {
+        "mutationCompletion" => {
+            let effects: Vec<EffectRecord> = match r.get("effects") {
                 None => Vec::new(),
                 Some(Json::Arr(items)) => items
                     .iter()
@@ -761,8 +788,22 @@ fn record(kind: &str, r: &Json) -> R<Record> {
                     })
                     .collect::<R<_>>()?,
                 Some(other) => return Err(format!("\"effects\" is {}", other.kind())),
-            },
-        },
+            };
+            let mut outcome = outcome(r)?;
+            if let Outcome::Committed { effects: ins, .. } = &mut outcome
+                && field(r, "outcome")?.get("effects").is_none()
+            {
+                *ins = effects.iter().map(|e| e.instruction.clone()).collect();
+            }
+            Record::MutationCompletion {
+                key: key(r)?,
+                binding: binding(r)?,
+                outcome,
+                published: oids(r, "published")?,
+                changed: oids(r, "changed")?,
+                effects,
+            }
+        }
         "strictObservation" => {
             Record::StrictObservation(match string(r, "observation")?.as_str() {
                 "status" => Observation::Status {
@@ -770,8 +811,23 @@ fn record(kind: &str, r: &Json) -> R<Record> {
                     answer: status_code(field(r, "answer")?)?,
                 },
                 "read" => Observation::Read {
-                    query: query(field(r, "query")?)?,
-                    result: value(field(r, "result")?)?,
+                    query: match field(r, "query")? {
+                        Json::Str(s) => {
+                            let digest = bytes_of_hex(s)?;
+                            if digest.len() != 48 {
+                                return Err("a query digest is the hex of 48 bytes (H, R0)".into());
+                            }
+                            QueryRef::Digest(digest)
+                        }
+                        q => QueryRef::Query(query(q)?),
+                    },
+                    result: {
+                        let j = field(r, "result")?;
+                        match (j.get("kind"), j.get("result")) {
+                            (Some(Json::Str(k)), Some(v)) if k == "committed" => value(v)?,
+                            _ => value(j)?,
+                        }
+                    },
                 },
                 other => return Err(format!("an observation of an unknown kind {other:?}")),
             })

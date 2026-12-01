@@ -25,8 +25,9 @@ use std::fmt;
 
 use super::history::{
     Binding, Body, Disposition, EffectRecord, Entry, History, Key, Observation, Oid, Op, Outcome,
-    Query, Record, Response, Retired, Value,
+    Query, QueryRef, Record, Response, Retired, Value,
 };
+use super::sha384::sha384;
 use super::tce::{self, Tce};
 
 /// The check a finding names; its `name` is stable, for tests and reports.
@@ -215,6 +216,7 @@ impl Delivery {
             Some((
                 _,
                 Response::NotAdmitted { .. }
+                    | Response::Redirect
                     | Response::BindingNotRetained
                     | Response::Malformed
                     | Response::Unauthorized
@@ -400,7 +402,7 @@ struct Oracle<'h> {
     closed: HashMap<u64, u64>,
     compacted: HashMap<u64, (u64, Disposition)>,
     status_obs: HashMap<Key, Vec<u64>>,
-    read_obs: HashMap<u64, (Query, Value)>,
+    read_obs: HashMap<u64, (QueryRef, Value)>,
     noops: Vec<u64>,
     outbox: Vec<(u64, Value)>,
 }
@@ -632,8 +634,8 @@ impl<'h> Oracle<'h> {
         let mut prev: Option<&Entry> = None;
         let mut batch_requests = 0u64;
         let log = self.log.clone();
-        for (seq, e) in log {
-            let seq = Some(seq);
+        for (raw, e) in log {
+            let seq = Some(raw);
             if e.home != hd.home {
                 self.reject(
                     Check::LogOrder,
@@ -724,8 +726,15 @@ impl<'h> Oracle<'h> {
                     if self.root.is_none() {
                         self.root = Some(*root);
                     }
-                    for oid in std::iter::once(root).chain(published) {
-                        self.publish(seq, *oid, r);
+                    // The format does not say whether `published` names the root again; one
+                    // transition publishes each of its OIDs once.
+                    let mut once: Vec<Oid> = std::iter::once(*root)
+                        .chain(published.iter().copied())
+                        .collect();
+                    once.sort_unstable();
+                    once.dedup();
+                    for oid in once {
+                        self.publish(seq, oid, r);
                     }
                 }
                 Record::MutationCompletion {
@@ -737,15 +746,7 @@ impl<'h> Oracle<'h> {
                     effects,
                 } => {
                     count = self.completion(
-                        seq.expect("an entry's seq"),
-                        e,
-                        key,
-                        binding,
-                        outcome,
-                        published,
-                        changed,
-                        effects,
-                        count,
+                        raw, e, key, binding, outcome, published, changed, effects, count,
                     );
                 }
                 Record::StrictObservation(Observation::Status { key, .. }) => {
@@ -825,7 +826,7 @@ impl<'h> Oracle<'h> {
     }
 
     /// Whether an ID was allocated from a block of `term` committed below `revision` (§1.1.1).
-    fn from_own_block(&self, serial: u64, term: u64, revision: u64, effects: bool) -> bool {
+    fn in_own_block(&self, serial: u64, term: u64, revision: u64, effects: bool) -> bool {
         self.blocks.iter().any(|b| {
             b.term == term
                 && b.revision < revision
@@ -985,7 +986,7 @@ impl<'h> Oracle<'h> {
                 );
                 self.reject(Check::Allocation, s, msg);
             }
-            if !self.from_own_block(eff.effect_id.serial(), e.term, r, true) {
+            if !self.in_own_block(eff.effect_id.serial(), e.term, r, true) {
                 let msg = format!(
                     "effect ID {} (serial {}) from no block of term {} committed before revision {r} (§1.1.1)",
                     eff.effect_id,
@@ -996,7 +997,7 @@ impl<'h> Oracle<'h> {
             }
         }
         for oid in published {
-            if !self.from_own_block(oid.serial(), e.term, r, false) {
+            if !self.in_own_block(oid.serial(), e.term, r, false) {
                 let msg = format!(
                     "OID {oid} published from no block of term {} committed before revision {r} (§1.1.1)",
                     e.term
@@ -1240,7 +1241,23 @@ impl<'h> Oracle<'h> {
                     }
                 }
                 Record::StrictObservation(Observation::Read { query, result }) => {
-                    match self.evaluate_query(query, r) {
+                    let invoked = self.deliveries.iter().find_map(|d| match &d.op {
+                        Op::Query(q) if self.names(query, q) => Some(q.clone()),
+                        _ => None,
+                    });
+                    let query = match (query, invoked) {
+                        (QueryRef::Query(q), _) => q.clone(),
+                        (QueryRef::Digest(_), Some(q)) => q,
+                        (QueryRef::Digest(d), None) => {
+                            let msg = format!(
+                                "a read observation at revision {r} of the query {}, which no delivery invoked",
+                                super::history::hex(d)
+                            );
+                            self.reject(Check::Observation, Some(seq), msg);
+                            continue;
+                        }
+                    };
+                    match self.evaluate_query(&query, r) {
                         QueryOutcome::Read(v) if v == *result => {}
                         QueryOutcome::Unsupported(why) => {
                             self.reject(Check::Unsupported, Some(seq), why)
@@ -1451,7 +1468,8 @@ impl<'h> Oracle<'h> {
                         Response::OutcomeUnknown
                         | Response::BindingNotRetained
                         | Response::Malformed
-                        | Response::Unauthorized => None,
+                        | Response::Unauthorized
+                        | Response::Redirect => None,
                         other => {
                             let msg =
                                 format!("the query response {} to a keyed delivery", other.name());
@@ -1487,7 +1505,7 @@ impl<'h> Oracle<'h> {
                             Some((p, format!("{} for query {}", resp.name(), q.selector)))
                         }
                     }
-                    Response::Unavailable => None,
+                    Response::Unavailable | Response::Redirect => None,
                     other => {
                         let msg = format!("the keyed response {} to a query", other.name());
                         self.reject(Check::Response, s, msg);
@@ -1572,7 +1590,10 @@ impl<'h> Oracle<'h> {
                     result: r2,
                     effects: e2,
                 },
-            ) => (*revision, result == r2 && effects == e2),
+            ) => (
+                *revision,
+                result == r2 && effects.as_ref().is_none_or(|e| e == e2),
+            ),
             (
                 Response::Rejected {
                     revision,
@@ -1615,6 +1636,16 @@ impl<'h> Oracle<'h> {
         })
     }
 
+    /// Whether a read observation names `q`: as the query, or as `H(TCE(QUERY))` (R8).
+    fn names(&self, logged: &QueryRef, q: &Query) -> bool {
+        match logged {
+            QueryRef::Query(l) => l == q,
+            QueryRef::Digest(d) => {
+                *d == sha384(&tce::encode(&tce::query(q, self.h.header.timeline)))
+            }
+        }
+    }
+
     fn read_response(
         &mut self,
         rseq: u64,
@@ -1624,7 +1655,7 @@ impl<'h> Oracle<'h> {
     ) -> Option<(Vec<u64>, String)> {
         let s = Some(rseq);
         match self.read_obs.get(&r) {
-            Some((logged, _)) if logged == q => {}
+            Some((logged, _)) if self.names(logged, q) => {}
             _ => {
                 let msg = format!(
                     "a read at revision {r}, where the log holds no read observation of the query"
@@ -1743,12 +1774,14 @@ impl<'h> Oracle<'h> {
             }
             _ => return Err("its KEY is not [10, timeline, home, caller, session, token]".into()),
         }
-        if !matches!(digest, Tce::Bytes(b) if b.len() == 48)
-            || !matches!(manifest, Tce::Bytes(b) if b.len() == 48)
-        {
+        let bind_digest = sha384(&tce::encode(&tce::bind(&c.binding, hd.timeline)));
+        if *digest != Tce::Bytes(bind_digest.to_vec()) {
             return Err(
-                "the binding digest and the manifest identity are 48 bytes each (H, R0)".into(),
+                "its binding digest is not H(TCE(BIND)) of the binding that ran (R6, R7)".into(),
             );
+        }
+        if !matches!(manifest, Tce::Bytes(b) if b.len() == 48) {
+            return Err("the manifest identity is 48 bytes (H, R4)".into());
         }
         if *revision != Tce::Int(i128::from(c.revision)) {
             return Err(format!(
@@ -1879,16 +1912,18 @@ impl<'h> Oracle<'h> {
                                 ),
                                 None => (
                                     Check::RealTime,
-                                    "and so stands before it (§0.1)".to_string(),
+                                    "no entry after it answers it (§0.1; §2.3, §6.2: a retry or a lookup received \
+                                     after an entry's evaluation is answered by a further logged observation)"
+                                        .to_string(),
                                 ),
                             };
                             let msg = format!(
-                                "{} can stand only at revision(s) {:?}, not after {}, at revision {}, which came before it was \
-                                 invoked, {why}",
+                                "{} can stand only at revision(s) {:?}, none after revision {} of {}, which came before it \
+                                 was invoked: {why}",
                                 it.what,
                                 it.candidates,
-                                describe(bound[n].1, &items, &self.deliveries),
-                                bound[n].0
+                                bound[n].0,
+                                describe(bound[n].1, &items, &self.deliveries)
                             );
                             self.reject(check, Some(it.reply), msg);
                         }

@@ -2,7 +2,7 @@
 //! `RCPT`) and the model writes them: a decoder that refuses every non-canonical form, an
 //! encoder, and R2's values from the format's.
 
-use super::history::{Oid, Value};
+use super::history::{Binding, Oid, Query, Value};
 
 /// A `TCE-1` item.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -283,6 +283,53 @@ pub fn of_detail(reason: u32, detail: &Value) -> Tce {
         (5 | 10 | 11, Value::Array(items)) => Tce::Array(items.iter().map(of_value).collect()),
         _ => of_value(detail),
     }
+}
+
+/// R6's operation: `[1, selector]` with the selector's bytes (as edition 16's `BIND-06` writes
+/// it), or `[2, block]` for a block request, its block `[9, codeIdentity, []]` — the format names
+/// no captured inputs.
+fn operation(selector: &str, block: Option<&str>) -> Tce {
+    match block {
+        Some(code) => {
+            let identity = (0..code.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&code[i..i + 2], 16).expect("hex the reader checked"))
+                .collect();
+            Tce::Array(vec![
+                Tce::Int(2),
+                Tce::Array(vec![
+                    Tce::Int(9),
+                    Tce::Bytes(identity),
+                    Tce::Array(Vec::new()),
+                ]),
+            ])
+        }
+        None => Tce::Array(vec![Tce::Int(1), Tce::Bytes(selector.as_bytes().to_vec())]),
+    }
+}
+
+/// R6's `BIND = [11, receiver, operation, arguments, preconditions, declared]`: the format's
+/// bindings declare nothing and carry no preconditions (Phase 0a).
+pub fn bind(b: &Binding, timeline: u64) -> Tce {
+    Tce::Array(vec![
+        Tce::Int(11),
+        qualified(b.receiver, b.receiver_timeline.unwrap_or(timeline)),
+        operation(&b.selector, b.block.as_deref()),
+        Tce::Array(b.args.iter().map(of_value).collect()),
+        Tce::Array(Vec::new()),
+        Tce::Array(Vec::new()),
+    ])
+}
+
+/// R6's `QUERY = [12, receiver, operation, arguments, declared]`.
+pub fn query(q: &Query, timeline: u64) -> Tce {
+    Tce::Array(vec![
+        Tce::Int(12),
+        qualified(q.receiver, q.receiver_timeline.unwrap_or(timeline)),
+        operation(&q.selector, None),
+        Tce::Array(q.args.iter().map(of_value).collect()),
+        Tce::Array(Vec::new()),
+    ])
 }
 
 #[cfg(test)]

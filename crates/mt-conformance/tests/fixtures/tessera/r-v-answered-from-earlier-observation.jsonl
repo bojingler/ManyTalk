@@ -1,8 +1,8 @@
 {"format": "tessera-history", "version": 1, "operations": "stock-1", "timeline": 1, "home": 2, "initial": {"count": 0}, "voters": 3, "maxBatch": 1, "profile": {"blockSerials": 16384, "blockEffects": 256, "reserveSerials": 1048576, "reserveEffects": 65536}}
 {"seq": 1, "kind": "entry", "index": 1, "term": 1, "home": 2, "type": "installation", "revision": 1, "record": {"root": "00000000000000020000000000000001", "published": []}}
 {"seq": 2, "kind": "entry", "index": 2, "term": 1, "home": 2, "type": "allocationBlock", "revision": 2, "record": {"term": 1, "serials": [1, 16384], "effects": [1, 256]}}
-{"seq": 3, "kind": "invoke", "caller": "bob", "connection": 2, "attempt": "b-1", "op": "lookup", "key": {"caller": "bob", "session": 6, "token": "order-b"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "sellOneFor:", "args": ["order-b"]}}
+{"seq": 3, "time": 3000, "kind": "invoke", "caller": "bob", "connection": 2, "attempt": "b-1", "op": "lookup", "node": 1, "key": {"caller": "bob", "session": 6, "token": "order-b"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "sellOneFor:", "args": ["order-b"]}}
 {"seq": 4, "kind": "entry", "index": 3, "term": 1, "home": 2, "type": "strictObservation", "revision": 3, "record": {"observation": "status", "key": {"caller": "bob", "session": 6, "token": "order-b"}, "answer": "unrecorded"}}
-{"seq": 5, "kind": "reply", "connection": 2, "attempt": "b-1", "response": {"kind": "unrecorded", "revision": 3}}
-{"seq": 6, "kind": "invoke", "caller": "bob", "connection": 3, "attempt": "b-2", "op": "lookup", "key": {"caller": "bob", "session": 6, "token": "order-b"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "sellOneFor:", "args": ["order-b"]}}
-{"seq": 7, "kind": "reply", "connection": 3, "attempt": "b-2", "response": {"kind": "unrecorded", "revision": 3}}
+{"seq": 5, "time": 5000, "kind": "reply", "connection": 2, "attempt": "b-1", "response": {"kind": "unrecorded", "revision": 3}}
+{"seq": 6, "time": 6000, "kind": "invoke", "caller": "bob", "connection": 3, "attempt": "b-2", "op": "lookup", "node": 1, "key": {"caller": "bob", "session": 6, "token": "order-b"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "sellOneFor:", "args": ["order-b"]}}
+{"seq": 7, "time": 7000, "kind": "reply", "connection": 3, "attempt": "b-2", "response": {"kind": "unrecorded", "revision": 3}}

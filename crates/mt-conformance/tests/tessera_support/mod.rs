@@ -8,7 +8,8 @@
 //! - [`json`]: a JSON reader of its own (ADR-007);
 //! - [`history`]: the format's JSON Lines into Rust values, malformed input an error naming the
 //!   line;
-//! - [`tce`]: edition 16's canonical encoding, for receipts (R1, R2, R7);
+//! - [`tce`]: edition 16's canonical encoding, for receipts (R1, R2, R6, R7);
+//! - [`sha384`]: edition 16's `H` (R0), for the digests of bindings and queries;
 //! - [`oracle`]: the oracle of TESSERA §7.2 for one home and `stock-1`.
 
 #![allow(dead_code)]
@@ -16,6 +17,7 @@
 pub mod history;
 pub mod json;
 pub mod oracle;
+pub mod sha384;
 pub mod tce;
 
 use std::path::Path;

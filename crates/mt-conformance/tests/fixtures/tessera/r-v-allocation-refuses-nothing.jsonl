@@ -1,5 +1,5 @@
 {"format": "tessera-history", "version": 1, "operations": "stock-1", "timeline": 1, "home": 2, "initial": {"count": 0}, "voters": 3, "maxBatch": 1, "profile": {"blockSerials": 16384, "blockEffects": 256, "reserveSerials": 1048576, "reserveEffects": 65536}}
 {"seq": 1, "kind": "entry", "index": 1, "term": 1, "home": 2, "type": "installation", "revision": 1, "record": {"root": "00000000000000020000000000000001", "published": []}}
 {"seq": 2, "kind": "entry", "index": 2, "term": 1, "home": 2, "type": "allocationBlock", "revision": 2, "record": {"term": 1, "serials": [1, 16384], "effects": [1, 256]}}
-{"seq": 3, "kind": "invoke", "caller": "alice", "connection": 1, "attempt": "a-1", "op": "request", "key": {"caller": "alice", "session": 5, "token": "restock-1"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "replenish:", "args": [1]}}
-{"seq": 4, "kind": "reply", "connection": 1, "attempt": "a-1", "response": {"kind": "notAdmitted", "reason": "AllocationExhausted"}}
+{"seq": 3, "time": 3000, "kind": "invoke", "caller": "alice", "connection": 1, "attempt": "a-1", "op": "request", "node": 1, "key": {"caller": "alice", "session": 5, "token": "restock-1"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "replenish:", "args": [1]}}
+{"seq": 4, "time": 4000, "kind": "reply", "connection": 1, "attempt": "a-1", "response": {"kind": "notAdmitted", "reason": "AllocationExhausted"}}

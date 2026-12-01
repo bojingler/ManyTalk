@@ -10,7 +10,8 @@ and this format, never from the Smalltalk.
 
 JSON Lines (UTF-8), one JSON object per line. The first line is the **header**; every later line
 is an **event**. Events appear in the order the harness observed them, which is a total order of
-observation and not a clock: `seq` numbers them from 1, increasing by one.
+observation and not a clock: `seq` numbers them from 1, increasing by one. An event other than an
+entry also carries `time`, the simulated time it happened at, for the reader; the order is `seq`'s.
 
 ```json
 {"format": "tessera-history", "version": 1, "operations": "stock-1", "timeline": 1, "home": 2,
@@ -41,6 +42,7 @@ as `{"hex": "<lowercase hex>"}`; an Array as a JSON array; `nil`, `true`, `false
  "binding": {"receiver": "<oid hex>", "selector": "sellOneFor:", "args": ["order-a"]}}
 ```
 
+- `node` is the replica the delivery was handed to.
 - `op` is `request` (a keyed request), `lookup` (a status lookup of `key` presenting `binding`) or
   `query` (a strict query, with `query` in place of `key` and `binding`: `{"receiver", "selector",
   "args"}`).
@@ -60,11 +62,14 @@ as `{"hex": "<lowercase hex>"}`; an Array as a JSON array; `nil`, `true`, `false
 
 `response.kind` is one of the following:
 - `committed` and `rejected`: with `revision`, `receipt` (the canonical bytes of the RCPT,
-  edition 16 R7), and either `result` and `effects` (the instructions in order) or `reason` (R7's
-  number, 1 to 11) and `detail`.
+  edition 16 R7), and either `result` or `reason` (R7's number, 1 to 11) and `detail`. The
+  instructions a committed request enqueued are its entry's `effects`; the receipt names their
+  effect IDs.
 - `requestIdConflict`.
 - `unrecorded`: with `revision`.
 - `outcomeUnknown`.
+- `redirect`: with `leader`, the voter the replica last heard of as leader, or `null` (§2.3: a
+  follower redirects; the delivery proposed nothing).
 - `notAdmitted`: with `reason` (a string, e.g. `"QueueFull"`, `"LimitExceeded(transitionBytes)"`,
   `"AllocationExhausted"`).
 - `bindingNotRetained`, `malformed`, `unauthorized`.
@@ -76,8 +81,10 @@ as `{"hex": "<lowercase hex>"}`; an Array as a JSON array; `nil`, `true`, `false
 for the reader; the checker must not need it.
 
 **`fault`**: a fault the harness injected, for the reader.
-`{"seq", "kind": "fault", "what": "crash" | "restart" | "partition" | "heal" | "crashPoint",
-"node": 1, "detail": "..."}`. A checker must not rely on these either.
+`{"seq", "kind": "fault", "what": "crash" | "restart" | "partition" | "heal" | "crashPoint" |
+"corrupt" | "rebuild", "node": 1, "detail": "..."}`: `corrupt` is storage handing back other bytes
+for an acknowledged entry (§2.1), `rebuild` a stopped voter rebuilt from its peers. A checker must
+not rely on these either.
 
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be
 committed. The log is evidence where §7.2 says the oracle decides from the committed prefix (an
@@ -119,3 +126,10 @@ This is TESSERA §1.2's example, as `Tessera-Examples` runs it.
 
 A key runs at most once (§1.4). A retry of a key presenting its binding gets the key's recorded
 response, receipt byte for byte; one presenting another binding gets `requestIdConflict`.
+
+## How the histories are made
+
+`python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
+image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history
+to `tessera/build/histories/<scenario>.jsonl` (or the directory `--out` names), for the checker's
+`TESSERA_HISTORIES`.
