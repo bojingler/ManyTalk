@@ -103,6 +103,13 @@ impl CodePlaces {
         if known.oop == oop
             && let Some(code) = heap.bytes_there(&known.at)
         {
+            // A hit is the object's own bytes, where a fresh locate finds them (the review of the
+            // slice). `rt_bytes` counts nothing in the measuring build `interp-stats`, so its
+            // debug build counts what its release build counts.
+            debug_assert!(
+                crate::runtime::rt_bytes(heap, oop).is_ok_and(|fresh| std::ptr::eq(fresh, code)),
+                "a stale place of the bytecodes object {oop:?}"
+            );
             return Ok(code);
         }
         self.locate(heap, oop, way)
@@ -194,5 +201,128 @@ mod tests {
         let (a, b) = (roots[0], roots[1]);
         assert_eq!(places.fetch(&heap, a).unwrap(), &[0x05, 0x06, 0x40]);
         assert_eq!(places.fetch(&heap, b).unwrap(), &[0x07, 0x40]);
+    }
+
+    /// The bytes of the `j`-th object of [`a_worker_fetching_through_rounds_of_every_kind`]: 1
+    /// to 90 bytes, each object's own.
+    fn content(j: usize) -> Vec<u8> {
+        (0..1 + (j * 7) % 90)
+            .map(|k| (j * 31 + k * 7 + 1) as u8)
+            .collect()
+    }
+
+    /// The review of slice WS-T0: worker 1 fetches its byte objects through `CodePlaces` while
+    /// worker 0 leads copies, compactions and quiescences, one after another; after each round
+    /// worker 1 replaces about half of the temporaries laid out between its objects, so that a
+    /// compaction slides the objects over another's former words. Every fetch answers the
+    /// object's own bytes. A compaction is what exposes a place kept from inside an open round
+    /// (worker 1 runs on between the round's opening and its park): a copy leaves the old
+    /// semispace's bytes where they were. Without `bytes_and_place`'s open-round rule this test
+    /// failed three runs in three in a debug build (the hit path's assertion) and three in three
+    /// in a release build (2026-12-01; the reviewer's form, at 3 000 rounds in debug, one in
+    /// three, before the assertion).
+    #[test]
+    fn a_worker_fetching_through_rounds_of_every_kind() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        const OBJECTS: usize = 48;
+        let rounds = if cfg!(debug_assertions) {
+            10_000
+        } else {
+            30_000
+        };
+        let heap = Heap::new(HeapConfig {
+            initial_words: 1 << 14,
+            max_words: 1 << 20,
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        let class = heap
+            .classes_mut()
+            .define(ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format: Format::Pointers,
+                branch: Branch::Identity,
+                instance_size: 0,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap();
+        let mut other = Arc::clone(heap.shared()).attach(WorkerId(1));
+        let done = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let (done, ready) = (Arc::clone(&done), Arc::clone(&ready));
+            std::thread::spawn(move || {
+                other.register_idle_thread();
+                let mut roots = RootSet::new();
+                let mut seed = 0x1234_5678_u64;
+                let mut coin = move || {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    seed & 1 == 0
+                };
+                let bytes = |other: &mut Heap, roots: &mut RootSet, len: usize| {
+                    let request = AllocRequest::new(class, Format::Bytes, len);
+                    other.alloc(WorkerId(1), roots, request).unwrap()
+                };
+                // Root 2j is the checked object j, root 2j + 1 a temporary beside it.
+                for j in 0..OBJECTS {
+                    let data = content(j);
+                    let object = bytes(&mut other, &mut roots, data.len());
+                    other.set_bytes(object, &data);
+                    roots.push(object);
+                    let temporary = bytes(&mut other, &mut roots, 24 + j);
+                    roots.push(temporary);
+                }
+                ready.store(true, Ordering::Release);
+                let mut places = CodePlaces::new();
+                let mut seen = other.epoch();
+                let mut passes = 0u64;
+                while !done.load(Ordering::Acquire) {
+                    for _ in 0..8 {
+                        for j in 0..OBJECTS {
+                            let got = places.fetch(&other, roots[2 * j]).unwrap();
+                            assert_eq!(got, &content(j)[..], "object {j} at pass {passes}");
+                        }
+                    }
+                    passes += 1;
+                    other.safepoint(&mut [&mut roots]);
+                    if other.epoch() != seen {
+                        seen = other.epoch();
+                        for j in 0..OBJECTS {
+                            if coin() {
+                                roots[2 * j + 1] = bytes(&mut other, &mut roots, 8 + j % 40);
+                            }
+                        }
+                    }
+                }
+                passes
+            })
+        };
+        while !ready.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        let mut heap = heap;
+        let mut mine = RootSet::new();
+        for round in 0..rounds {
+            match round % 5 {
+                0 | 2 => heap.collect(&mut [&mut mine]),
+                1 | 3 => heap.collect_compacting(&mut [&mut mine]),
+                _ => drop(heap.stop_world(&mut [&mut mine])),
+            }
+            std::thread::yield_now();
+        }
+        done.store(true, Ordering::Release);
+        let passes = worker.join().unwrap();
+        assert!(passes > 0, "worker 1 fetched nothing");
+        assert!(
+            heap.epoch() >= rounds,
+            "{} rounds of {rounds}",
+            heap.epoch()
+        );
     }
 }

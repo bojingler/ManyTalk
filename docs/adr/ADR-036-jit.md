@@ -71,8 +71,11 @@ machine, the administrator's questions and a go/no-go.
   B.5) — and `Interpreter::run_for` picks the mode once per quantum: a speculative shell runs
   `Speculative`, a process with `Process.txn` `InAttempt`, every other process of a `--level0`
   session `Level0` or the chain, the rest `Plain`; `Step::ModeSwitch` re-dispatches.
-- *A step* counts `Process.steps`, reads the frame's bytecodes through the heap (`rt_bytes`),
-  decodes one instruction, copies the frame record and matches on the instruction; an arm answers
+- *A step* counts `Process.steps`, reads the frame's bytecodes — since slice WS-T0 at the place
+  its worker last located them (`fetch::CodePlaces`, valid until the next round of the handshake;
+  ADR-005's amendment), before it through the heap at every step (`rt_bytes`) —, decodes one
+  instruction (since WS-T0 inline, `Instruction::decode_inline`), copies the frame record and
+  matches on the instruction; an arm answers
   `Exec`, among them `Retry` (a barrier miss refilled the authority caches and the instruction runs
   again, ADR-002), `Attention` and the parks.
 - *Frames* are Rust records in `Process.frames` (`mt-process`'s `Frame`: kind, marker, code,

@@ -868,8 +868,8 @@ impl Drop for SharedHeap {
 /// with the heap it was read in and the round of the handshake that was the last when it was read,
 /// none being open. Objects move only inside a round (ADR-034 A.5; ADR-011 A.2's handshake), and
 /// every round bumps the epoch before anything moves, so a place whose stamp is still the heap's
-/// names the object's bytes; [`SharedHeap::bytes_there`] reads them only then. A byte object's format and length are
-/// fixed at its allocation, and no operation rewrites them in place.
+/// names the object's bytes; [`SharedHeap::bytes_there`] reads them only then. A byte object's
+/// format and length are fixed at its allocation, and no operation rewrites them in place.
 ///
 /// Plain data: it borrows nothing, so it may be kept from one step to the next, where a slice of
 /// the bytes may not (the borrow of the heap it was read through ends before the heap is borrowed
@@ -2198,8 +2198,13 @@ impl SharedHeap {
         // patterns; the view covers exactly the `words.len() * 8` initialised bytes of `words`
         // and borrows them for the same lifetime. The bytes have one writer (their owner, or the
         // allocator while under construction) and the collector moves nothing while the reader
-        // is running, so no other thread writes them during the borrow. Byte order within a
-        // word is the host's, pinned to little-endian by the `compile_error!` above.
+        // is running, so no other thread writes them during the borrow. On `bytes_there`'s path
+        // the words are a place read earlier, and freedom from data races rests on its stamp
+        // check: the place was read in this heap while no round was open, and no round has
+        // opened since, so the words are still that byte object's body and nothing has been
+        // copied or slid over them (a place read in another heap or before a round answers
+        // nothing). Byte order within a word is the host's, pinned to little-endian by the
+        // `compile_error!` above.
         let all =
             unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), words.len() * 8) };
         &all[..len]
@@ -2252,9 +2257,8 @@ impl SharedHeap {
     /// The bytes at `at`, as [`SharedHeap::bytes`] answers them for the object whose place
     /// [`SharedHeap::bytes_and_place`] read; `None` when `at` was read in another heap or a round
     /// of the handshake has opened since (the object may have moved: read its place again), and
-    /// for [`BytesAt::NOWHERE`]. No header is
-    /// read: the stamp's two compares, then a borrow of the space's words, checked once against
-    /// their length.
+    /// for [`BytesAt::NOWHERE`]. No header is read: the stamp's two compares, then a borrow of the
+    /// space's words, checked once against their length.
     #[inline(always)]
     pub fn bytes_there(&self, at: &BytesAt) -> Option<&[u8]> {
         if at.serial != self.serial || at.epoch != self.handshake.epoch_relaxed() {

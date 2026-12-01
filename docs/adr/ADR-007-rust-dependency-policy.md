@@ -50,7 +50,13 @@ would write ourselves.
   - the atomic class table built the same way over five-word slots (`classes`);
   - the lent roots of the safepoint handshake (`handshake::Lent`): a raw `*mut dyn Roots` that
     a parked worker publishes and keeps valid by staying inside the lending call until the round
-    is released.
+    is released;
+  - the byte view (`SharedHeap::body_bytes`, `SharedHeap::byte_view`'s block until slice WS-T0):
+    a byte object's body words read as the `&[u8]` of its length, which `SharedHeap::bytes` and,
+    since slice WS-T0, `SharedHeap::bytes_there` answer (at a place whose stamp the call checks
+    first: read in this heap while no round of the handshake was open, and none opened since).
+    The block predates this list's later notes; slice WS-T0 named it here (2026-12-01) and added
+    no `unsafe`.
   No other crate uses `unsafe`; the work deque is still a mutex.*
   *Note 2026-11-01 (ADR-024, the administrator's decision D52; slices WS-N1.1 and WS-N1.3):* a third
   crate opts in, `mt-platform`, which holds Windows' foreign calls behind safe wrappers and is
