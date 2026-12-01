@@ -433,23 +433,22 @@ The baseline protections, as implemented in milestones M1 to M9:
   trusted, and nothing is removed for it). Every `serve` start, every `manytalk mcp --web-port`
   start and `manytalk mcp header` remove the files of every holder whose lock is free, each only
   while it is still the file written — never for a pid alone, which another process may have
-  taken —, and `manytalk mcp header` refuses a token whose server is gone rather than print it. A token file whose holder
-  cannot be told — written by manytalk 0.7.0 or earlier, or where no record could be made (no home
-  directory, a file system without locks) — is left, and the starts name the default directory's:
-  until it is removed, a client's helper still presents its dead token to whatever listens on the
-  port, which then also receives the client's requests (their sources and arguments): another
-  local process that took the port could read them. Stop the server with `stop` or its Stop
-  server button, or with Ctrl-C, each of which removes the file. Under
-  `--project` the server takes the project's lock (`build/mcp.lock`), as `manytalk mcp --project`
-  does, so that one process writes a project's sources (slice WS-MC3b); since slice WS-MV5 a
-  browser-only `serve --project` takes it too, as a marker that refuses no start (a second process
-  serves read-only, above). A client without a
-  helper may set the header from the file by other means; keep the token out of the project's
-  files and the client's configuration. The legacy revision's `Mcp-Session-Id` scopes a client's
-  request ids and names no state: it is no credential (the MCP token is), and the image's state is
-  held in workspaces named by handles. Claude Code's debug logs may or may not record a helper's
-  headers — unconfirmed until the administrator's session reads it (ADR-035 D.3) —: until then
-  treat a debug log of a session attached over HTTP as holding the MCP token.
+  taken —, and `manytalk mcp header` refuses a token whose server is gone rather than print it.
+  A token file whose holder cannot be told — written by manytalk 0.7.0 or earlier, or where no
+  record could be made (no home directory, a file system without locks) — is left, and the starts
+  name the default directory's: until it is removed, a client's helper still presents its dead token
+  to whatever listens on the port, which then also receives the client's requests (their sources and
+  arguments): another local process that took the port could read them. Stop the server with `stop`
+  or its Stop server button, or with Ctrl-C, each of which removes the file. Under `--project` the
+  server takes the project's lock (`build/mcp.lock`), as `manytalk mcp --project` does, so that one
+  process writes a project's sources (slice WS-MC3b); since slice WS-MV5 a browser-only `serve
+  --project` takes it too, as a marker that refuses no start (a second process serves read-only,
+  above). A client without a helper may set the header from the file by other means; keep the token
+  out of the project's files and the client's configuration. The legacy revision's `Mcp-Session-Id`
+  scopes a client's request ids and names no state: it is no credential (the MCP token is), and the
+  image's state is held in workspaces named by handles. Claude Code's debug logs may or may not
+  record a helper's headers — unconfirmed until the administrator's session reads it (ADR-035 D.3)
+  —: until then treat a debug log of a session attached over HTTP as holding the MCP token.
 - **The supervisor and its child** (ADR-035 J.6; the administrator's decision D122, J4 (a), J5 (b);
   slice WS-RJ2). `manytalk mcp` and `manytalk serve --project --mcp` run the image in a child
   process of the same binary (`MANYTALK_SUPERVISED` in its environment), joined to the parent by
