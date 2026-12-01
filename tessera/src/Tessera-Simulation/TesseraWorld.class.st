@@ -1,8 +1,8 @@
-"I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, and the faults a script schedules (crash, restart, partition, heal). Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time — and, once homes join me, never while one holds the baton, so that a run is a pure function of its script and seed under both executors. start creates the voters; fault:at: schedules a fault; roles and leaders answer what the voters are; log answers what happened, for the reader."
+"I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, a reply dropped, a crash point armed), and the homes: one TesseraHome actor per voter (openHome:replyTo:), which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a home — a delivery (invoke:operation:node:at:replyTo:), a notice to apply through an index, the answer to its proposal — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one home works at a time and a run is a pure function of its script and seed under both executors. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first. history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults."
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'group', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'group', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -23,12 +23,13 @@ TesseraWorld class >> spawnSeed: aSeed voters: aCount [
 
 { #category : #running }
 TesseraWorld >> boot: aNode [
-	"A voter's process starts over its store: a new incarnation, a follower with an election deadline."
+	"A voter's process starts over its store: a new incarnation, a follower with an election deadline, and its home replica when the home is open, which catches up as the log commits."
 	| incarnation node actions |
 	incarnation := (incarnations at: aNode ifAbsent: [ 0 ]) + 1.
 	incarnations at: aNode put: incarnation.
 	node := TesseraRaftNode id: aNode peers: (voters reject: [ :each | each = aNode ]) group: group store: (stores at: aNode) incarnation: incarnation timing: timing.
 	nodes at: aNode put: node.
+	configuration ifNotNil: [ self spawnHome: aNode ].
 	actions := OrderedCollection new.
 	node start: time random: random into: actions.
 	self perform: actions from: aNode
@@ -44,9 +45,12 @@ TesseraWorld >> canReach: aNode from: anotherNode [
 
 { #category : #faults }
 TesseraWorld >> crash: aNode [
-	"The voter's process ends: its store keeps what it acknowledged."
+	"The voter's process ends, its home replica with it: its store keeps what it acknowledged; a proposal waiting there is never answered, and the baton, if the home held it, is free."
 	(nodes at: aNode ifAbsent: [ nil ]) ifNotNil: [ :node | node crash ].
-	nodes removeKey: aNode ifAbsent: [ nil ]
+	nodes removeKey: aNode ifAbsent: [ nil ].
+	homes removeKey: aNode ifAbsent: [ nil ].
+	pending removeKey: aNode ifAbsent: [ nil ].
+	busy = aNode ifTrue: [ busy := nil ]
 ]
 
 { #category : #network }
@@ -83,11 +87,17 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #net ifTrue: [ ^ self deliver: anEvent ].
 	anEvent first = #timer ifTrue: [ ^ self fire: anEvent ].
 	anEvent first = #fault ifTrue: [ ^ self inject: anEvent last ].
+	anEvent first = #deliver ifTrue: [ ^ self hand: anEvent ].
+	anEvent first = #reply ifTrue: [ ^ self answerCaller: anEvent ].
+	anEvent first = #apply ifTrue: [ ^ self notify: (anEvent at: 2) applyThrough: (anEvent at: 3) ].
+	anEvent first = #arm ifTrue: [ ^ self arm: (anEvent at: 3) at: (anEvent at: 2) ].
+	anEvent first = #answer ifTrue: [ ^ self answerHome: anEvent ].
 	^ log add: { time. #unknownEvent. anEvent }
 ]
 
 { #category : #faults }
 TesseraWorld >> inject: aFault [
+	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }."
 	log add: { time. #fault } , aFault.
 	aFault first = #crash ifTrue: [ ^ self crash: (aFault at: 2) ].
 	aFault first = #restart ifTrue: [ ^ self boot: (aFault at: 2) ].
@@ -119,11 +129,13 @@ TesseraWorld >> now [
 
 { #category : #events }
 TesseraWorld >> perform: someActions from: aNode [
-	"What a voter asks for: messages on the network, timers, and notices for the log."
+	"What a voter asks for: messages on the network, timers, and notices — a commit answers the voter's waiting proposal and tells its home to apply, a lost leadership answers the proposal #lost."
 	someActions do: [ :each |
 		each first = #send ifTrue: [ self schedule: { #net. aNode. each at: 2. each at: 3 } after: (delays first + (random nextBelow: delays last - delays first + 1)) ].
 		each first = #timer ifTrue: [ events add: { #timer. aNode. incarnations at: aNode } at: (each at: 2) ].
-		(#(#leader #follower #committed #stopped) includes: each first) ifTrue: [ log add: { time. aNode } , each ] ]
+		(#(#leader #follower #committed #stopped) includes: each first) ifTrue: [ log add: { time. aNode } , each ].
+		each first = #committed ifTrue: [ self committed: (each at: 2) on: aNode ].
+		each first = #follower ifTrue: [ self answerProposalOf: aNode with: #lost ] ]
 ]
 
 { #category : #running }
@@ -178,7 +190,14 @@ TesseraWorld >> setSeed: aSeed voters: aCount timing: aTiming delays: someDelays
 	horizon := 0.
 	runReply := nil.
 	busy := nil.
-	log := OrderedCollection new
+	log := OrderedCollection new.
+	configuration := nil.
+	homes := Dictionary new.
+	pending := Dictionary new.
+	deliveries := Dictionary new.
+	nextDelivery := 0.
+	dropped := Set new.
+	history := OrderedCollection new
 ]
 
 { #category : #running }
@@ -188,4 +207,221 @@ TesseraWorld >> start [
 		stores at: each put: (TesseraMemoryStore node: each quota: 64 * 1024 * 1024).
 		self boot: each ].
 	^ voters size
+]
+
+{ #category : #homes }
+TesseraWorld >> spawnHome: aNode [
+	"The home replica of a voter's current incarnation, which reaches the voter through its world address."
+	homes at: aNode put: (TesseraHome spawnWith: configuration log: (TesseraWorldAddress world: Actor current node: aNode incarnation: (incarnations at: aNode)))
+]
+
+{ #category : #homes }
+TesseraWorld >> openHome: aConfiguration replyTo: aQueue [
+	"Give every voter that is up its home replica, and have the current leader's open the home (§1.1.2); the root's reference comes back on aQueue once a run reaches it. A voter that restarts later gets its replica at its boot."
+	| leader id |
+	configuration := aConfiguration.
+	voters do: [ :each | (self isUp: each) ifTrue: [ self spawnHome: each ] ].
+	leader := (voters detect: [ :each | (self isUp: each) and: [ (nodes at: each) isLeader ] ] ifNone: [ nil ]) ifNil: [ ^ (SharedQueue on: aQueue) nextPut: #noLeader ].
+	id := self newDelivery: { aQueue. #open. nil. leader }.
+	history add: { time. #invoke. id. leader. #open }.
+	events add: { #deliver. leader. id } at: time
+]
+
+{ #category : #callers }
+TesseraWorld >> newDelivery: anArray [
+	"Record a delivery { reply queue. operation. request. node } under the next delivery number."
+	nextDelivery := nextDelivery + 1.
+	deliveries at: nextDelivery put: anArray.
+	^ nextDelivery
+]
+
+{ #category : #callers }
+TesseraWorld >> invoke: aRequest operation: aSelector node: aNode at: aTime replyTo: aQueue [
+	"A caller hands aNode a delivery at aTime — aSelector #submit: or #lookUp: with an attempt, #query: with a query's bytes —; its response comes back on aQueue unless dropped. Answers the delivery's number."
+	| id |
+	id := self newDelivery: { aQueue. aSelector. aRequest. aNode }.
+	history add: { aTime. #invoke. id. aNode. aSelector. aRequest }.
+	events add: { #deliver. aNode. id } at: aTime.
+	^ id
+]
+
+{ #category : #faults }
+TesseraWorld >> dropReplyOf: anId [
+	"The reply to delivery anId will be lost on its way: the caller never sees it."
+	dropped add: anId.
+	^ anId
+]
+
+{ #category : #faults }
+TesseraWorld >> arm: aName node: aNode at: aTime [
+	"At aTime, arm crash point aName in aNode's home replica (#afterInstall, #beforeApply, #beforeReply)."
+	^ events add: { #arm. aNode. aName } at: aTime
+]
+
+{ #category : #homes }
+TesseraWorld >> hand: anEvent [
+	"{ #deliver. node. delivery }: hand the delivery to the node's home replica, which holds the baton until it yields; a delivery to a node that is down, or without a home, is lost. A home whose turn waits for its proposal takes no other turn: the delivery comes back a tick later (one home holds one turn, as TM1's serial actor did)."
+	| node id entry home |
+	node := anEvent at: 2.
+	id := anEvent at: 3.
+	entry := deliveries at: id.
+	home := homes at: node ifAbsent: [ nil ].
+	(home notNil and: [ self isUp: node ]) ifFalse: [ ^ history add: { time. #undelivered. id. node } ].
+	(pending includesKey: node) ifTrue: [ ^ self schedule: anEvent after: 1 ].
+	busy := node.
+	(entry at: 2) = #open ifTrue: [ ^ home send: #worldOpen: withArguments: { id } asReadOnlyCopy ].
+	home send: #worldDeliver:operation:delivery: withArguments: { entry at: 3. entry at: 2. id } asReadOnlyCopy
+]
+
+{ #category : #callers }
+TesseraWorld >> answerCaller: anEvent [
+	"{ #reply. delivery. response }: the reply reaches its caller's queue, unless the script dropped it."
+	| entry |
+	entry := deliveries at: (anEvent at: 2).
+	(dropped includes: (anEvent at: 2)) ifTrue: [ ^ history add: { time. #dropped. anEvent at: 2 } ].
+	history add: { time. #reply. anEvent at: 2. anEvent at: 3 }.
+	(SharedQueue on: (entry at: 1)) nextPut: (anEvent at: 3)
+]
+
+{ #category : #homes }
+TesseraWorld >> notify: aNode applyThrough: anIndex [
+	"Tell the node's home replica that its log committed through anIndex; it holds the baton while it applies. A home whose turn waits for its proposal is told a tick later: it applies through its own entry in that turn."
+	| home |
+	home := homes at: aNode ifAbsent: [ ^ self ].
+	(self isUp: aNode) ifFalse: [ ^ self ].
+	(pending includesKey: aNode) ifTrue: [ ^ self schedule: { #apply. aNode. anIndex } after: 1 ].
+	busy := aNode.
+	home send: #worldApplyThrough: withArguments: { anIndex } asReadOnlyCopy
+]
+
+{ #category : #faults }
+TesseraWorld >> arm: aName at: aNode [
+	"Arm the crash point in the node's home replica, which holds the baton while it does; a home whose turn waits for its proposal is armed a tick later."
+	| home |
+	home := homes at: aNode ifAbsent: [ ^ self ].
+	(pending includesKey: aNode) ifTrue: [ ^ self schedule: { #arm. aNode. aName } after: 1 ].
+	busy := aNode.
+	home send: #worldArm: withArguments: { aName } asReadOnlyCopy
+]
+
+{ #category : #homes }
+TesseraWorld >> committed: anIndex on: aNode [
+	"The voter committed through anIndex: its waiting proposal is answered — { index. term } when the entry at its index is still its own, #lost otherwise —, and its home replica is told to apply."
+	| proposal |
+	proposal := pending at: aNode ifAbsent: [ nil ].
+	(proposal notNil and: [ proposal size = 3 and: [ anIndex >= proposal first ] ]) ifTrue: [
+		self answerProposalOf: aNode with: (((nodes at: aNode) store entryAt: proposal first) term = (proposal at: 2)
+			ifTrue: [ { proposal first. proposal at: 2 } asReadOnlyCopy ]
+			ifFalse: [ #lost ]) ].
+	(homes includesKey: aNode) ifTrue: [ self schedule: { #apply. aNode. anIndex } after: 0 ]
+]
+
+{ #category : #homes }
+TesseraWorld >> answerProposalOf: aNode with: aValue [
+	"Answer the node's waiting proposal as an event of its own, so that one home holds the baton at a time. The proposal stays waiting — its home still blocked — until that event delivers the answer, and is answered once."
+	| proposal |
+	proposal := pending at: aNode ifAbsent: [ ^ self ].
+	proposal size > 3 ifTrue: [ ^ self ].
+	pending at: aNode put: proposal , { aValue }.
+	self schedule: { #answer. aNode. incarnations at: aNode. proposal at: 3. aValue } after: 0
+]
+
+{ #category : #homes }
+TesseraWorld >> answerHome: anEvent [
+	"{ #answer. node. incarnation. queue. value }: the home replica's proposal answered — it waits no more, and holds the baton again —, unless its incarnation is gone."
+	(self isCurrent: (anEvent at: 2) incarnation: (anEvent at: 3)) ifFalse: [ ^ self ].
+	pending removeKey: (anEvent at: 2) ifAbsent: [ nil ].
+	busy := anEvent at: 2.
+	(SharedQueue on: (anEvent at: 4)) nextPut: (anEvent at: 5)
+]
+
+{ #category : #homes }
+TesseraWorld >> isCurrent: aNode incarnation: anIncarnation [
+	"Whether a home replica speaks for its voter's current incarnation, which is up and has a home."
+	^ (self isUp: aNode) and: [ (incarnations at: aNode) = anIncarnation and: [ homes includesKey: aNode ] ]
+]
+
+{ #category : #ports }
+TesseraWorld >> propose: aType home: aHome payload: someBytes node: aNode incarnation: anIncarnation replyTo: aQueue [
+	"A home replica's proposal: the voter appends and replicates it as leader, and the home yields the baton until the world answers { index. term } or #lost; a voter that does not lead answers #lost at once, the home keeping the baton."
+	| actions position |
+	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ self ].
+	actions := OrderedCollection new.
+	position := [ (nodes at: aNode) propose: aType home: aHome payload: someBytes into: actions ]
+		on: TesseraStoreRefused
+		do: [ :e | e return: nil ].
+	position ifNil: [ ^ (SharedQueue on: aQueue) nextPut: #lost ].
+	busy := nil.
+	pending at: aNode put: { position first. position last. aQueue }.
+	self perform: actions from: aNode.
+	self pump
+]
+
+{ #category : #ports }
+TesseraWorld >> leaderTermOf: aNode incarnation: anIncarnation replyTo: aQueue [
+	"The voter's term when it leads, #notLeader otherwise; answered at once."
+	| node |
+	node := nodes at: aNode ifAbsent: [ nil ].
+	(SharedQueue on: aQueue) nextPut: ((node notNil and: [ node isLeader ]) ifTrue: [ node term ] ifFalse: [ #notLeader ])
+]
+
+{ #category : #ports }
+TesseraWorld >> leaderHintOf: aNode replyTo: aQueue [
+	"The leader the voter last heard of, or nil."
+	(SharedQueue on: aQueue) nextPut: ((nodes at: aNode ifAbsent: [ nil ]) ifNotNil: [ :node | node leader ])
+]
+
+{ #category : #ports }
+TesseraWorld >> committedIndexOf: aNode incarnation: anIncarnation replyTo: aQueue [
+	"The voter's commit index; answered at once."
+	(SharedQueue on: aQueue) nextPut: ((nodes at: aNode ifAbsent: [ nil ]) ifNil: [ 0 ] ifNotNil: [ :node | node commitIndex ])
+]
+
+{ #category : #ports }
+TesseraWorld >> entriesFrom: anIndex node: aNode incarnation: anIncarnation replyTo: aQueue [
+	"The voter's committed entries from anIndex, each verified as it is read, read-only; answered at once."
+	(SharedQueue on: aQueue) nextPut: ((nodes at: aNode ifAbsent: [ nil ])
+		ifNil: [ #() ]
+		ifNotNil: [ :node | (node committedEntriesFrom: anIndex) asReadOnlyCopy ])
+]
+
+{ #category : #ports }
+TesseraWorld >> reply: aResponse delivery: anId node: aNode incarnation: anIncarnation [
+	"A home replica's response to a delivery, on the network to its caller."
+	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ self ].
+	self schedule: { #reply. anId. aResponse } after: (delays first + (random nextBelow: delays last - delays first + 1))
+]
+
+{ #category : #ports }
+TesseraWorld >> yieldFrom: aNode incarnation: anIncarnation [
+	"The home replica's turn is over: the baton is free, and the run goes on."
+	(busy = aNode and: [ self isCurrent: aNode incarnation: anIncarnation ]) ifTrue: [ busy := nil ].
+	self pump
+]
+
+{ #category : #ports }
+TesseraWorld >> crashedFrom: aNode incarnation: anIncarnation [
+	"A home replica met an armed crash point: its voter's process ends here (its store keeps what it acknowledged), and the run goes on."
+	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ self pump ].
+	log add: { time. #fault. #crashPoint. aNode }.
+	self crash: aNode.
+	self pump
+]
+
+{ #category : #inspecting }
+TesseraWorld >> history [
+	"What the callers sent and received: { time. #invoke. delivery. node. operation. request }, { time. #reply. delivery. response }, { time. #dropped. delivery }, { time. #undelivered. delivery. node }, read-only."
+	^ (history collect: [ :each | each asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #inspecting }
+TesseraWorld >> status [
+	"{ time. who holds the baton. whether a run is under way. the voters with a waiting proposal. pending events. the next event's time }, for the reader."
+	^ { time. busy. runReply notNil. pending keys asArray asReadOnlyCopy. events size. events nextTime } asReadOnlyCopy
+]
+
+{ #category : #inspecting }
+TesseraWorld >> homeOf: aNode [
+	"The home replica actor of the voter's current incarnation, or nil: to be asked only while no run is under way."
+	^ homes at: aNode ifAbsent: [ nil ]
 ]

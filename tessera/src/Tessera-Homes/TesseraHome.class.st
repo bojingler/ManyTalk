@@ -56,9 +56,10 @@ TesseraHome >> checkNoMutation [
 
 { #category : #applying }
 TesseraHome >> commit: someBytes type: aType [
-	"Propose the entry to the log, wait in the turn for its commit (§1.2: the next entry waits until its predecessor is committed and applied), and apply the log through its position, { index. term } (applyThrough:)."
+	"Propose the entry to the log, wait in the turn for its commit (§1.2: the next entry waits until its predecessor is committed and applied), and apply the log through its position, { index. term } (applyThrough:). A simulated run may crash the replica between the commit and the apply (crash point #beforeApply)."
 	| position |
 	position := log propose: aType home: configuration home payload: someBytes.
+	self crashPoint: #beforeApply.
 	self applyThrough: position first.
 	^ position
 ]
@@ -171,13 +172,13 @@ TesseraHome >> liveOutcomeOf: aRemoteObject [
 
 { #category : #serving }
 TesseraHome >> lookUp: anAttempt [
-	"A status lookup (§1.4): the key's durable status, observed in the home's serial history as a logged observation (§2.3), after the leader's readiness (§2.1); never executed, and it needs no evidence of the session."
+	"A status lookup (§1.4): the key's durable status, observed in the home's serial history as a logged observation (§2.3), after the leader's readiness (§2.1; a replica that leads no term answers a redirect); never executed, and it needs no evidence of the session."
 	| key binding completion observation |
 	key := self keyFrom: anAttempt key.
 	key ifNil: [ ^ TesseraResponse malformed: 'a key that is malformed, past the key bound or not of this home' ].
 	binding := self bindingFrom: anAttempt binding.
 	binding ifNil: [ ^ TesseraResponse malformed: 'a binding that is malformed or past the binding bound' ].
-	self ensureReady.
+	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
 	completion := completions at: (TesseraRecords digestOf: key) ifAbsent: [ nil ].
 	observation := TesseraRecords statusObservationKey: key revision: revision + 1 answer: (completion ifNil: [ #unrecorded ] ifNotNil: [ :found | found status ]).
 	self commit: (TesseraTce encode: (TesseraHomeEntries observation: observation)) type: #strictObservation.
@@ -187,10 +188,10 @@ TesseraHome >> lookUp: anAttempt [
 
 { #category : #serving }
 TesseraHome >> open [
-	"Publish the home's root object (§1.1.2), after the readiness of a term and its block (ensureReady): the root's creation is evaluated in a transaction the turn abandons and its versions installed from the committed entry, as every turn's (ADR-T01 C)."
+	"Publish the home's root object (§1.1.2), after the readiness of a term and its block (ensureReady; only a leader opens its home): the root's creation is evaluated in a transaction the turn abandons and its versions installed from the committed entry, as every turn's (ADR-T01 C)."
 	| entry |
 	root ifNotNil: [ ^ TesseraEncodingError new signal: 'the home is open already' ].
-	self ensureReady.
+	self ensureReady ifNil: [ ^ TesseraEncodingError new signal: 'only the leader of its group opens a home' ].
 	entry := [ Transaction atomic: [ self leaveWithGenesis ] ] on: TesseraTurnLeft do: [ :e | e return: e entry ].
 	self commit: entry type: #installation.
 	^ self rootReference
@@ -295,9 +296,9 @@ TesseraHome >> selectorOf: aRecord [
 
 { #category : #initialization }
 TesseraHome >> setConfiguration: aConfiguration log: aLogReference [
-	"A replica that holds no block yet: it allocates nothing until a block of its own term is applied (§1.1.1). It reaches its log through a port."
+	"A replica that holds no block yet: it allocates nothing until a block of its own term is applied (§1.1.1). It reaches its log through a port: its own for a TesseraLogAddress (a voter of a simulated group), TesseraLocalLogPort for TM1's one-replica log actor."
 	configuration := aConfiguration.
-	log := TesseraLocalLogPort on: aLogReference.
+	log := (aLogReference isKindOf: TesseraLogAddress) ifTrue: [ aLogReference newPort ] ifFalse: [ TesseraLocalLogPort on: aLogReference ].
 	table := TesseraHomeTable home: aConfiguration home.
 	codec := TesseraObjectCodec on: table classes: (aConfiguration classNames collect: [ :each | Smalltalk at: each ]).
 	revision := 0.
@@ -333,7 +334,7 @@ TesseraHome >> stateDigest [
 
 { #category : #serving }
 TesseraHome >> submit: anAttempt [
-	"One keyed request as one turn (§1.2 serialized admission, steps 3 and 4; §1.4's outcome decision), after the leader's readiness (ensureReady, §2.1) and, before its evaluation, a further block when the blocks held cannot supply a turn (ensureBlocks, §1.1.1). A retry answers its key's completion before its blocks are looked for; a block whose code this image does not hold makes the request malformed (T22)."
+	"One keyed request as one turn (§1.2 serialized admission, steps 3 and 4; §1.4's outcome decision), after the leader's readiness (ensureReady, §2.1; a replica that leads no term answers a redirect, §2.3) and, before its evaluation, a further block when the blocks held cannot supply a turn (ensureBlocks, §1.1.1). A retry answers its key's completion before its blocks are looked for; a block whose code this image does not hold makes the request malformed (T22)."
 	| key binding arguments completion blocks refusal entry |
 	key := self keyFrom: anAttempt key.
 	key ifNil: [ ^ TesseraResponse malformed: 'a key that is malformed, past the key bound or not of this home' ].
@@ -342,7 +343,7 @@ TesseraHome >> submit: anAttempt [
 	(self isOwnReference: (binding at: 2)) ifFalse: [ ^ TesseraResponse malformed: 'a receiver that is not an object of this home' ].
 	arguments := self argumentsOf: binding references: anAttempt references.
 	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
-	self ensureReady.
+	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
 	completion := completions at: (TesseraRecords digestOf: key) ifAbsent: [ nil ].
 	completion ifNotNil: [ ^ self withReferences: (completion responseFor: (TesseraRecords digestOf: binding)) ].
 	blocks := self blocksOf: binding attempt: anAttempt.
@@ -418,13 +419,13 @@ TesseraHome >> argumentOf: aStructure references: somePairs [
 
 { #category : #serving }
 TesseraHome >> query: someBytes references: somePairs [
-	"A strict query (§1.1.4: a send from outside any turn; §2.3), after the leader's readiness (§2.1): evaluated in a transaction that is always abandoned, refused when it stored into a published object (R5.6, MutationRequiresRequest), and logged as a strict read whose observation embeds its result (OBS of kind 2). somePairs name the classes of the stand-ins among its arguments, as an attempt's references do."
+	"A strict query (§1.1.4: a send from outside any turn; §2.3), after the leader's readiness (§2.1; a replica that leads no term answers a redirect): evaluated in a transaction that is always abandoned, refused when it stored into a published object (R5.6, MutationRequiresRequest), and logged as a strict read whose observation embeds its result (OBS of kind 2). somePairs name the classes of the stand-ins among its arguments, as an attempt's references do."
 	| query arguments answer outcome |
 	query := self queryFrom: someBytes.
 	query ifNil: [ ^ TesseraResponse malformed: 'a query that is malformed or not of this home' ].
 	arguments := self argumentsOf: query references: somePairs.
 	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
-	self ensureReady.
+	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
 	answer := self evaluateLeaving: [ self leaveFromQuery: query arguments: arguments ].
 	(answer isKindOf: TesseraResponse) ifTrue: [
 		answer text = #MutationRequiresRequest ifTrue: [ ^ TesseraResponse mutationRequiresRequest ].
@@ -491,13 +492,14 @@ TesseraHome >> apply: someBytes at: aPosition [
 
 { #category : #applying }
 TesseraHome >> applyTransition: anEntry at: aPosition [
-	"Install the versions, advance the counters and the revision, record the completion with its receipt, and put each effect into the outbox as a self-contained item, Pending (§1.5, §6.4.1)."
+	"Install the versions, advance the counters and the revision, record the completion with its receipt, and put each effect into the outbox as a self-contained item, Pending (§1.5, §6.4.1). A simulated run may crash the replica after the versions are installed and before the completion and the outbox are (crash point #afterInstall, §2.2's required case): the transaction this runs in then installs nothing."
 	| key binding outcome effects receipt transition |
 	key := anEntry at: 2.
 	binding := anEntry at: 3.
 	outcome := anEntry at: 4.
 	effects := anEntry at: 6.
 	self install: (anEntry at: 5) nextSerial: (anEntry at: 7).
+	self crashPoint: #afterInstall.
 	nextEffect := nextEffect max: (anEntry at: 8).
 	revision := revision + 1.
 	receipt := TesseraRecords receiptKey: key binding: binding revision: revision manifest: configuration manifest outcome: outcome effects: (effects collect: [ :each | { each first. each at: 2 } ]) asArray.
@@ -779,11 +781,16 @@ TesseraHome >> commitBlock [
 
 { #category : #allocating }
 TesseraHome >> ensureReady [
-	"Leader readiness (§2.1) before state-dependent admission: a replica that holds no term begins one and commits an entry of it, the term's allocation block (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything."
-	leaderTerm ifNotNil: [ ^ leaderTerm ].
-	leaderTerm := log beginTerm.
+	"Leader readiness (§2.1) before state-dependent admission: the term this replica leads in, from its port, or nil when it leads none. A term it holds no block of yet gets one, its readiness entry (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything."
+	| term |
+	term := log leaderTermFor: leaderTerm.
+	term = #notLeader ifTrue: [
+		leaderTerm := nil.
+		^ nil ].
+	term = leaderTerm ifTrue: [ ^ term ].
+	leaderTerm := term.
 	self commitBlock.
-	^ leaderTerm
+	^ term
 ]
 
 { #category : #allocating }
@@ -811,4 +818,51 @@ TesseraHome >> applyThrough: anIndex [
 				entry home = configuration home ifTrue: [ self apply: entry payload at: { entry index. entry term } ].
 				appliedIndex := entry index ] ] ].
 	^ appliedIndex
+]
+
+{ #category : #faults }
+TesseraHome >> crashPoint: aName [
+	"Crash here when a simulated run armed this point (TesseraCrash; the port decides without leaving the turn's transaction)."
+	(log crashPoint: aName) = #crash ifTrue: [ ^ TesseraCrash new signal: aName asString ]
+]
+
+{ #category : #world }
+TesseraHome >> worldDeliver: aRequest operation: aSelector delivery: anId [
+	"A delivery a simulated world hands this replica (the TESSERA session's TM2 world design): served as any delivery is (aSelector #submit:, #lookUp: or #query:), its response sent back through the world, the baton given back. A leadership lost while the turn's entry waits answers OutcomeUnknown (§2.5); a crash point ends the turn without a reply, the replica's process gone."
+	[ | response |
+		response := [ self perform: aSelector with: aRequest ]
+			on: TesseraLeadershipLost
+			do: [ :e |
+				leaderTerm := nil.
+				e return: TesseraResponse outcomeUnknown ].
+		self crashPoint: #beforeReply.
+		log reply: response delivery: anId.
+		log yield ]
+		on: TesseraCrash
+		do: [ :e | e return: log crashed ]
+]
+
+{ #category : #world }
+TesseraHome >> worldApplyThrough: anIndex [
+	"The world's notice that the log committed through anIndex: apply it (§2.2), then give the baton back; a crash point ends the turn, the replica's process gone."
+	[ self applyThrough: anIndex.
+		log yield ]
+		on: TesseraCrash
+		do: [ :e | e return: log crashed ]
+]
+
+{ #category : #world }
+TesseraHome >> worldArm: aName [
+	"Arm a crash point for a simulated run, then give the baton back."
+	log arm: aName.
+	log yield
+]
+
+{ #category : #world }
+TesseraHome >> worldOpen: anId [
+	"Open the home on the leader a simulated world chose; the root's reference goes back through the world as the delivery's response."
+	[ log reply: self open delivery: anId.
+		log yield ]
+		on: TesseraCrash
+		do: [ :e | e return: log crashed ]
 ]

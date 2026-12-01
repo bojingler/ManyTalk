@@ -1,0 +1,87 @@
+"I am a home replica's port to its voter in a simulated world (the TESSERA session's TM2 world design), an object of the home's actor. A question to the voter is a message to the world with a reply cell, a SharedQueue the home then waits on: propose:home:payload: (the home yields the baton while its entry waits; answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint, committedIndex, entriesFrom: (the committed entries, verified). reply:delivery:, yield and crashed tell the world without waiting. Crash points are armed in me (arm:) and checked here (crashPoint:), so that the home asks nothing of the world from inside a transaction, where an actor's send is refused."
+Class {
+	#name : #TesseraWorldLogPort,
+	#superclass : #IdentityObject,
+	#instVars : [ 'world', 'node', 'incarnation', 'armed' ],
+	#category : 'Tessera-Simulation'
+}
+
+{ #category : #'instance creation' }
+TesseraWorldLogPort class >> world: aWorld node: aNode incarnation: anIncarnation [
+	^ self new setWorld: aWorld node: aNode incarnation: anIncarnation
+]
+
+{ #category : #faults }
+TesseraWorldLogPort >> arm: aName [
+	armed add: aName.
+	^ aName
+]
+
+{ #category : #private }
+TesseraWorldLogPort >> ask: aSelector with: someArguments [
+	"Send to the world with a reply cell and wait for the answer."
+	| queue |
+	queue := SharedQueue new: 1.
+	world send: aSelector withArguments: (someArguments , { queue reference }) asReadOnlyCopy.
+	^ queue next
+]
+
+{ #category : #reading }
+TesseraWorldLogPort >> committedIndex [
+	^ self ask: #committedIndexOf:incarnation:replyTo: with: { node. incarnation }
+]
+
+{ #category : #faults }
+TesseraWorldLogPort >> crashPoint: aName [
+	"#crash once for each time aName was armed, #continue otherwise."
+	(armed includes: aName) ifFalse: [ ^ #continue ].
+	armed remove: aName.
+	^ #crash
+]
+
+{ #category : #world }
+TesseraWorldLogPort >> crashed [
+	world send: #crashedFrom:incarnation: withArguments: { node. incarnation } asReadOnlyCopy
+]
+
+{ #category : #reading }
+TesseraWorldLogPort >> entriesFrom: anIndex [
+	^ self ask: #entriesFrom:node:incarnation:replyTo: with: { anIndex. node. incarnation }
+]
+
+{ #category : #terms }
+TesseraWorldLogPort >> leaderHint [
+	^ self ask: #leaderHintOf:replyTo: with: { node }
+]
+
+{ #category : #terms }
+TesseraWorldLogPort >> leaderTermFor: aTermOrNil [
+	"The voter's term when it leads, #notLeader otherwise; the home's own term plays no part."
+	^ self ask: #leaderTermOf:incarnation:replyTo: with: { node. incarnation }
+]
+
+{ #category : #proposing }
+TesseraWorldLogPort >> propose: aType home: aHome payload: someBytes [
+	| answer |
+	answer := self ask: #propose:home:payload:node:incarnation:replyTo: with: { aType. aHome. someBytes. node. incarnation }.
+	answer = #lost ifTrue: [ ^ TesseraLeadershipLost new signal: 'node ' , node printString , ' left leadership before its entry committed' ].
+	^ answer
+]
+
+{ #category : #world }
+TesseraWorldLogPort >> reply: aResponse delivery: anId [
+	world send: #reply:delivery:node:incarnation: withArguments: { aResponse. anId. node. incarnation } asReadOnlyCopy
+]
+
+{ #category : #initialization }
+TesseraWorldLogPort >> setWorld: aWorld node: aNode incarnation: anIncarnation [
+	world := aWorld.
+	node := aNode.
+	incarnation := anIncarnation.
+	armed := Set new
+]
+
+{ #category : #world }
+TesseraWorldLogPort >> yield [
+	world send: #yieldFrom:incarnation: withArguments: { node. incarnation } asReadOnlyCopy
+]

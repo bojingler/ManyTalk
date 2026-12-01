@@ -41,3 +41,21 @@ TesseraLocalLogPort >> propose: aType home: aHome payload: someBytes [
 TesseraLocalLogPort >> setLog: aLogReference [
 	log := aLogReference
 ]
+
+{ #category : #terms }
+TesseraLocalLogPort >> leaderTermFor: aTermOrNil [
+	"The term this replica leads in: the one it began, or, when it holds none, a new one (a replica on the local log leads from its first state-dependent admission on; §2.1, §1.1.1)."
+	^ aTermOrNil ifNil: [ self beginTerm ]
+]
+
+{ #category : #faults }
+TesseraLocalLogPort >> arm: aName [
+	"A local log injects no faults: nothing to arm."
+	^ aName
+]
+
+{ #category : #terms }
+TesseraLocalLogPort >> leaderHint [
+	"The one replica of a local log always leads: no other leader to name."
+	^ nil
+]
