@@ -1,0 +1,17 @@
+{
+  "name": "tessera",
+  "displayName": "TESSERA",
+  "version": "0.7.0",
+  "description": "Develop TESSERA applications on ManyTalk: remote objects in homes with one serial history each, requests that run at most once per key, strict queries and stale reads, and every answer with the caller's next step. Needs the manytalk plugin, whose image server it works through.",
+  "author": {
+    "name": "ManyTalk"
+  },
+  "license": "MIT",
+  "keywords": [
+    "tessera",
+    "manytalk",
+    "smalltalk",
+    "distributed objects",
+    "exactly once"
+  ]
+}

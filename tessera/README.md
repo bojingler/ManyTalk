@@ -60,6 +60,18 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
 | TM7 | the security layer (TESSERA §6.5) |
 | TM8 | the merge into `main` |
 
+## For application developers
+
+- [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md): what changed, milestone by milestone,
+  and what comes next.
+- [docs/guide.md](docs/guide.md): programming with TESSERA — homes, remote objects, requests, the
+  rules of a turn, keys and retries, reading without changing, the limits.
+- [docs/answers.md](docs/answers.md): every answer, whether it is authoritative, and the caller's
+  next step.
+- [claude-code/](claude-code/README.md): the Claude Code plugin `tessera` (the branch's decision
+  T34), which needs ManyTalk's `manytalk` plugin; its first skill, `requests`, teaches the two
+  pages above. Both are kept true in the same commit as the code they describe (T36).
+
 ## Histories
 
 From TM2 on, the gate runs write what happened as a history in the format of

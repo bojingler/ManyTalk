@@ -1,0 +1,178 @@
+# TESSERA changelog
+
+What changed in TESSERA on ManyTalk, by milestone, the newest first. TESSERA is developed on the
+branch `TESSERA` and has no release of its own: it reaches ManyTalk's releases with the branch's
+merge into `main` (decision T5), and is maintained there afterwards. Each milestone lists what the
+project `tessera/` gained and, apart, what changed **under the hood** — ManyTalk's kernel, crates
+and commands, the branch's hood items H1 to H12 —, which goes into ManyTalk's own
+[CHANGELOG.md](../CHANGELOG.md) at the merge. The reasons are in the design record
+[ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
+hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
+
+## TM3 — three processes on one machine (under way)
+
+- **Two processes exchange a request** (TM3's first slice; decisions T21, T30, T33): the package
+  `Tessera-Net` frames a payload with its length and its checksum C, refused on read when damaged
+  (§7.3), encodes a caller's deliveries and a home's answers, and serves a home to callers in
+  other processes (`TesseraNodeServer`, `TesseraNodeClient`); `TesseraNodeExample` is §1.2's
+  example as a node and its caller. `crates/manytalk/tests/tessera_nodes.rs` starts both as TM3
+  starts its nodes: the request commits once, its retry is answered with the same receipt (§1.4),
+  the read follows it (§2.3); the server stops on `SIGTERM`.
+- **TESSERA for application developers** (the branch's decisions T34 to T36): the pages
+  [`docs/guide.md`](docs/guide.md) (programming with TESSERA) and
+  [`docs/answers.md`](docs/answers.md) (every answer and the caller's next step), and the Claude
+  Code plugin `tessera` in a marketplace of its own,
+  `tessera/claude-code`, beside ManyTalk's `manytalk` plugin, which it needs: its skill `requests`
+  and a first graded case, a checkout that retries under the same request ID.
+- **Decided:** T28 (`run`'s two options), T29 (main's areas stay on `TESSERA` until the merge), T30
+  (a Rust harness), T31 (§7.2 L2186's interpreter written apart dismissed), T32 (`netConnect`
+  needs a grant), T33 (the first push), T34 to T36 (the pages and the plugin).
+
+### Under the hood
+
+- **`NetSocket class >> connectToPort:timeoutMillis:`, an outgoing connection to a port of
+  `127.0.0.1`** (ADR-T01 F row H4; slice tessera-hood-connect), in Web-Server over the primitive
+  `netConnect`, submitted to the blocking pool as `netAccept` is: the port is the only address the
+  image names, every other address refused (`RemoteBindingRefused`, ADR-008's amendment), and the
+  socket is an accepted connection's twin, held by the connecting process. A refused connection,
+  or one not made within the time limit (`nil`: the operating system's own), answers `nil`; any
+  other failure signals `NetError`. Fixed on the way: on macOS a read of a connection whose both
+  directions are shut failed with `Invalid argument` instead of answering its last bytes and the
+  end of its input.
+- **`manytalk run` for long-running processes** (ADR-T01 F row H12; the branch's decision T28;
+  slice tessera-hood-run), so that a node of TM3 is `run --project … --eval …`:
+  `--no-step-limit` runs the evaluation without the budget of 200 million steps of its own, until
+  it answers or the process is stopped, keeping no copy of its Transcript in memory (the echo on
+  standard output unchanged); `--build-dir <dir>`, with `--project` alone, builds the project's
+  image into `<dir>/<name>.mtimage` instead of `<project>/build/`, so that processes started
+  together on one project each write and load their own and nothing lands in the project's
+  `build/`. `run` installs no signal handler: `SIGTERM` or `SIGINT` stops such a process with its
+  default action, and nothing is left to clean up
+  ([docs/cli.md](../docs/cli.md#a-long-running-process)).
+
+## TM2 — three replicas, simulated (2026-12-01)
+
+- **Allocation by term** (§1.1.1): a home allocates OIDs and effect IDs only from blocks it commits
+  in its own term, the first its readiness entry; an OID under which nothing is published is spent
+  when it lies in a block of an earlier term.
+- **A group of three simulated in one image** (`Tessera-Simulation`): Raft's voters over
+  checksummed stores, and a world actor that owns time, the network and the faults and hands the
+  home replicas the baton one at a time, so that a run replays from its script and seed under both
+  executors.
+- **§8's decisive test passes** — reserve the last item, lose the reply, crash during application,
+  replace the leader, retry —, with §7.2's receipt, coalescing, allocation and leader-change cases
+  and §7.3's crash and corruption cases.
+- **§6.2's attempt queue**: waiting groups by key, every member answered by the digest of its
+  binding, a retry of a recorded key answered by one logged observation for all the deliveries that
+  wait together, `BindingNotRetained` and `QueueFull`.
+- **Stale reads** (§2.3, T25); a failed strict query ordered by a `NoOp`; a deposed leader's strict
+  query answered `Unavailable`, never its failure, result or `OutcomeUnknown` (§7.2).
+- **Expected versions in transitions**: a replica whose applied version differs from the one a
+  committed transition expects is quarantined until it is rebuilt (§2.1).
+- **Histories**: each gate run's history exported for the checker written apart (T27), which
+  accepts all six.
+- **Faster turns**: a turn traces and encodes only the published objects it wrote — a store into
+  the array that holds a kernel collection's elements counting as a store into the collection —
+  and what it publishes, and the object table keeps its OIDs in order: in a home of about 2,000
+  objects a small turn takes about 3.5 ms where it took about 0.5 s.
+- **Moved or dismissed, by name:** §7.2's allocation cases with the authority away go to TM4 with
+  fencing (T26); §7.2 L2186's run against an interpreter written apart is dismissed (T31).
+
+### Under the hood
+
+- **A checker of TESSERA's gate histories, written apart from the implementation** (the branch's
+  decision T27; TESSERA §7.1, §7.2, §7.8; slice tessera-checker): in `crates/mt-conformance`, from
+  the specification and `tessera/docs/history-format.md` alone, the oracle of §7.2 for one home and
+  `stock-1` — every outcome, read, status and receipt computed again, never taken from the log; one
+  serial history in real time; §1.4's status order; spent decided from the committed prefix — on
+  51 generated fixtures (`tessera_oracle`, with `TESSERA_HISTORIES` for a directory of gate
+  histories), and the executable model of §7.8 for Phase 0a on `stateright` with its seeded
+  defects and a progress check under a published fairness assumption (`tessera_model`).
+  [tessera/docs/checker.md](docs/checker.md) says what it checks and assumes.
+
+## TM1 — one home in one image (2026-11-27)
+
+- **The project `tessera/`** (ADR-T01), each package with its tests, against edition 16's vectors
+  where it has them: the canonical encoding `TCE-1` with a float type of the port's own (T6, T12),
+  the values and records of R2 and R6 to R8; the trust seam with its open stub suite; the Phase 0
+  identity authority as an actor; a one-replica log; the object codec of R3 with a home's object
+  table.
+- **A home as an actor** whose keyed requests run once, as turns that evaluate in a transaction
+  they abandon and apply the committed transition, its effects kept as self-contained outbox
+  items; a home refuses, as `NotAdmitted` and recording nothing, an evaluation that passes a bound
+  of the profile P0-default-22.
+- **The caller's side**: stand-ins of remote objects whose messages go to their home as strict
+  queries, and keyed requests through the façade `Tessera`, in §1.2's block form —
+  `Tessera atomicOn: stock requestId: id do: [ … ]`, a clean block shipped by its code identity
+  (T22) — or edition 16's send form.
+- **Deep immutability in one home** (§1.1.3, T23): the three primitives, the immutable flag in the
+  object versions, the rejections of what breaks them, found at the commit.
+- **TESSERA §1.2's example** with §7.2's one-home cases (`Tessera-Examples`).
+
+### Under the hood
+
+- The third root `RemoteObject` and its stand-in (ADR-T01 B.1, D.1–D.4, F row H1; the branch's
+  decision T10; slice tessera-hood-standin): `Object`'s roots are `ValueObject`, `IdentityObject`
+  and `RemoteObject`, abstract, whose residents are identity objects of their home and which
+  answers `isValue`, `isRemote` (false) and `copy` itself. Outside its home a remote object is a
+  stand-in: an object of its own class with H0 bit 6, `REMOTE`, its body the OID (16 bytes) and the
+  timeline (8), tag 1, its identity hash the OID's last four bytes modulo 2^30, made by
+  `RemoteStandIn for:oid:timeline:` alone (primitives `standInNew`, `standInOid`,
+  `standInTimeline`). A send to it is looked up in `RemoteStandIn`'s own method dictionary — `==`,
+  `hash`, `class`, `isKindOf:`, `respondsTo:`, `isNil` and its kin, a local `printString`, `oid`,
+  `timeline`, `isRemote` — without a superclass walk, and any other message goes to its class as
+  `remoteForward:arguments:to:` (by default `RemoteRouteMissing`), with no `Message` and no
+  `doesNotUnderstand:`; a send to any other receiver pays one bit test on the header word it
+  reads already. Two stand-ins with equal bodies are `==`; the boundary engine admits one as it
+  admits an `ActorReference`; the image loader refuses the bit on any other shape. Runtime layout
+  version 11 (well-known classes 76–77 `RemoteObject`, `RemoteStandIn`): rebuild images. Both
+  compilers count a resident's `self` as owned and `RemoteStandIn`'s as shareable; R-1-01 asserts
+  the three roots.
+- `Transaction writtenObjects` (ADR-T01 F row H2; the branch's decision T11; slice
+  tessera-hood-tx-float): inside a transaction a fresh Array of the distinct objects the running
+  attempt has written, read from its undo log and redo buffer — owned objects in the order of their
+  first write, then shared ones, each once —, without Contexts, shared cells' storage, classes,
+  `var` bindings or the attempt's own allocations; empty outside a transaction. Primitive
+  `transactionWrittenObjects`, process state, transactional; no barrier or hot path changes.
+- `Float >> ieeeBytes` and `Float class >> fromIeeeBytes:` (ADR-T01 E.2, F row H9; the branch's
+  decision T12; slice tessera-hood-tx-float): a Float's eight IEEE 754 binary64 bytes, most
+  significant first, as a ByteArray, and the Float of eight such bytes — TESSERA's float item,
+  CBOR's binary64. Every NaN is the canonical one both ways (bytes `7ff8000000000000`); anything
+  but a ByteArray of eight bytes signals `InvalidArgument`. Primitives `floatIeeeBytes` and
+  `floatFromIeeeBytes`, pure, admitted in Level 0's speculative attempts.
+- A clean block described and rebuilt (ADR-T01 F row H10; the branch's decision T18; slice
+  tessera-hood-blocks), for the block form of a TESSERA request: `BlockClosure >> cleanParts`
+  answers a clean closure — no `self`, `super`, instance or class-side variable, no
+  `thisContext`, no captured `var` cell of an outer scope, no `^`, in it or a nested block — as
+  the read-only `{ homeMethod. blockIndex. copiedValues }`, its block counted from 1 depth first
+  in literal order (`CompiledMethod >> blocks`, `blockCount`, `isCleanBlockAt:`), its values in
+  its manifest's order; `CompiledMethod >> cleanBlockAt:copying:` makes an equal closure from
+  them, also in another actor. `cleanRefusal` and `isClean` say why not; a refusal is a
+  `CleanBlockError` naming its reason. Primitives `blockCleanRefusal`, `blockCleanParts`
+  (immutable reads) and `methodCleanBlockAtCopying` (managed write), transactional, guards in
+  Level 0's speculative attempts; no compiler, bytecode or layout change.
+- `Sha384 class >> digest:` and `hexDigest:` (ADR-T01 F row H6; slice tessera-hood-sha384), in
+  Kernel-Text: the SHA-384 digest of FIPS 180-4 over a ByteArray, TESSERA's digest `H`, as a fresh
+  ByteArray of 48 bytes or as 96 lowercase hexadecimal digits; anything but a ByteArray signals
+  `InvalidArgument`. Primitive `sha384Digest`, written std only (ADR-007), pure: transactional and
+  admitted in Level 0's speculative attempts; one call hashes a whole message, a 1 MiB entry in
+  about 1.7 ms in a release build. A digest, not a cryptographic facility: no HMAC, no streaming.
+- Bulk byte copies (ADR-T01 F row H11; slice tessera-hood-bytes): `ByteBuffer >>
+  replaceFrom:to:with:startingAt:` copies from a ByteArray, another ByteBuffer or the buffer itself
+  in one primitive, and `ByteArray >> copyFrom:to:` answers a fresh ByteArray of a range in one;
+  each result is the inherited loop's for every input — an overlapping range of one buffer is
+  copied forward, index by index, as the loop copies it —, and whatever the primitive refuses runs
+  the loop, whose errors stay. Through them a ByteBuffer's `copyFrom:to:` and `,`, `ByteArray >>
+  asByteBuffer` and a WriteStream's growth copy in one primitive too. Primitives
+  `byteBufferReplaceFrom` (managed write: inside a transaction each 64-bit unit of the range is
+  undo-logged once before the first store, `mt_authority::write_owned_bytes_trusted`) and
+  `byteArrayCopyFrom` (pure), transactional and admitted in Level 0's speculative attempts. In a
+  release build a replace of 1 MiB takes about 0.55 ms where the loop took 0.50 s, and a copy of
+  1 MiB about 0.85 ms where the inherited method took 2.24 s.
+
+## TM0 — foundations and the design record (2026-11-24)
+
+- TESSERA's specification committed unedited under `spec/`; the project skeleton `tessera/`; three
+  spikes in the running image (a turn in a transaction it abandons, stand-ins and routing, `TCE-1`
+  against the first vectors; `Tessera-Spikes`); the design record ADR-T01, accepted by the
+  administrator (T13), with the decisions T1 to T12.

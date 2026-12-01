@@ -1,0 +1,39 @@
+# TESSERA's Claude Code plugin
+
+`tessera` teaches Claude how to develop TESSERA applications on ManyTalk: remote objects in homes,
+requests that run at most once per key, and every answer with the caller's next step. It is a
+plugin of its own, in a marketplace of its own (the branch's decision T34), beside ManyTalk's
+`manytalk` plugin, which it needs: `manytalk` starts the application's live image as an MCP server
+and teaches the workflow and the language, and `tessera` works through that image.
+
+## Installing
+
+Add both marketplaces once, then install both plugins in the application's project:
+
+```sh
+claude plugin marketplace add <checkout>/claude-code
+claude plugin marketplace add <checkout>/tessera/claude-code
+claude plugin install manytalk@manytalk --scope project
+claude plugin install tessera@tessera --scope project
+```
+
+`<checkout>` is a ManyTalk checkout of the branch `TESSERA`.
+[`docs/claude-code.md`](../../docs/claude-code.md) explains the `manytalk` plugin's setup and
+options.
+
+## What it holds
+
+| Part | What |
+|---|---|
+| `plugins/tessera/skills/requests` | Writing requests and reading their answers: keys, sessions and retries under the same request ID, the rules of a turn, strict queries and stale reads, every answer and the next step; `references/answers.md` is a copy of [`../docs/answers.md`](../docs/answers.md) |
+| `plugins/tessera/evals/rule-retry-under-the-same-key` | A graded case: a checkout that retries without ever selling twice |
+
+More skills follow TESSERA's milestones: `testing` and `operating` with TM3's harness and nodes,
+`modelling` with TM4's profile.
+
+## Kept true
+
+The branch's decision T36: a change to a request, answer or turn rule, a profile bound, a node
+option, or a class or selector a skill names changes the skill, its references and the pages in
+[`../docs/`](../docs/) in the same commit. Before the merge a check runs the skills' marked
+examples against the TESSERA project's image, as `tools/plugin_check.py` does for `manytalk`.
