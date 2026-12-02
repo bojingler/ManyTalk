@@ -1170,8 +1170,8 @@ TesseraHome >> wakeNext [
 
 { #category : #world }
 TesseraHome >> worldLed [
-	"The world's notice that this replica's voter was elected. Where something waits, the new leader becomes ready at once — its readiness entry, then waiting begins (§1.5: at the start of a term where something waits then) —; otherwise nothing changes until a delivery needs readiness. Then give the baton back."
-	[ (quarantined isNil and: [ self somethingWaits ]) ifTrue: [ self worldReady ].
+	"The world's notice that this replica's voter was elected (led), then the baton given back; a crash point ends the turn."
+	[ self led.
 		log yield ]
 		on: TesseraCrash
 		do: [ :e | e return: log crashed ]
@@ -1179,13 +1179,8 @@ TesseraHome >> worldLed [
 
 { #category : #world }
 TesseraHome >> worldProbe: aBoolean [
-	"A gate run's probe of the ledger alone: schedule ticks as if something waited (aBoolean true), or no longer. A leader that is ready begins waiting at once; one that is not becomes ready first. Then give the baton back."
-	[ waitProbe := aBoolean.
-		(aBoolean and: [ waiting not and: [ quarantined isNil ] ]) ifTrue: [
-			(log leaderTermFor: leaderTerm) = #notLeader ifFalse: [
-				leaderTerm notNil
-					ifTrue: [ self worldReady ifTrue: [ waiting ifFalse: [ self beginWaiting ] ] ]
-					ifFalse: [ self worldReady ] ] ].
+	"The world's probe (probe:), then the baton given back; a crash point ends the turn."
+	[ self probe: aBoolean.
 		log yield ]
 		on: TesseraCrash
 		do: [ :e | e return: log crashed ]
@@ -1193,13 +1188,33 @@ TesseraHome >> worldProbe: aBoolean [
 
 { #category : #world }
 TesseraHome >> worldWake: aToken [
-	"The world's wake (wakeAfter:token:), aToken { epoch. offset }: at the schedule's offset, commit a tick while something waits and this replica still leads the term its schedule began in; otherwise waiting has ended, and no wake follows. Then give the baton back."
-	(waiting and: [ aToken first = tickEpoch ]) ifTrue: [
-		(leaderTerm notNil and: [ (log leaderTermFor: leaderTerm) = leaderTerm and: [ self somethingWaits ] ])
-			ifTrue: [
-				tickOffset := aToken last.
-				log proposeTickFor: configuration home.
-				self wakeNext ]
-			ifFalse: [ waiting := false ] ].
+	"The world's wake (wake:), then the baton given back."
+	self wake: aToken.
 	log yield
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> wake: aToken [
+	"A wake this replica asked for (wakeAfter:token:), aToken { epoch. offset }: at the schedule's offset, commit a tick while something waits and this replica still leads the term its schedule began in; otherwise waiting has ended, and no wake follows."
+	(waiting and: [ aToken first = tickEpoch ]) ifFalse: [ ^ self ].
+	(leaderTerm notNil and: [ (log leaderTermFor: leaderTerm) = leaderTerm and: [ self somethingWaits ] ])
+		ifTrue: [
+			tickOffset := aToken last.
+			log proposeTickFor: configuration home.
+			self wakeNext ]
+		ifFalse: [ waiting := false ]
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> led [
+	"This replica's voter was elected. Where something waits, the new leader becomes ready at once — its readiness entry, then waiting begins (§1.5: at the start of a term where something waits then) —; otherwise nothing changes until a delivery needs readiness."
+	(quarantined isNil and: [ self somethingWaits ]) ifTrue: [ self worldReady ]
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> probe: aBoolean [
+	"A gate run's probe of the ledger alone: schedule ticks as if something waited (aBoolean true), or no longer. A leader begins waiting at once, after its readiness entry where its term has none yet; a follower waits for its election (led)."
+	waitProbe := aBoolean.
+	(aBoolean and: [ quarantined isNil ]) ifTrue: [
+		self worldReady ifTrue: [ waiting ifFalse: [ self beginWaiting ] ] ]
 ]

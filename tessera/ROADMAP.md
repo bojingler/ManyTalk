@@ -21,7 +21,8 @@ Appendix B are beyond this plan's horizon.
   nodes come back over their files, and the checker written apart accepts the run's history.
   The plugin teaches testing and running nodes, and its examples are checked in the project's
   image.
-- TM4 is under way: the ledger of elapsed time runs on a simulated group (slice 4a, first part).
+- TM4 is under way: the ledger of elapsed time runs on a simulated group and on node loops
+  (slice 4a).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

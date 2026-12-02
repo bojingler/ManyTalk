@@ -120,6 +120,10 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   world's `dropReplyOf:` loses the reply of one delivery; `arm: point at: node` crashes a
   replica at a point of an entry's application: `#beforeApply` (committed, not applied),
   `#afterInstall` (the state installed, the receipt and the outbox not yet), `#beforeReply`.
+- **Time**: each voter has a timer for the ledger of elapsed time (§1.5); `timerRate: aRate at:
+  node` makes one run fast or slow; `ticks` lists the committed ticks and `ledgers` every
+  replica's credited time. A subclass scales the tick interval in `configure:`
+  (`withTicksOf:rateBound:`) and reports it.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history.
 

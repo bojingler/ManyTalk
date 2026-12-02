@@ -50,13 +50,13 @@ TesseraNodeLoopTest >> leader [
 
 { #category : #running }
 TesseraNodeLoopTest >> setUp [
-	"A test that needs real time is skipped on a virtual clock (sleepsInRealTime): it runs in the image and under the parallel executor."
+	"A test that needs real time is skipped on a virtual clock (sleepsInRealTime): it runs in the image and under the parallel executor. The tick interval is scaled to 0.64 s, so that ticks come every 10 ms at first (§1.5; a gate run scales it and reports it)."
 	| homeId theAddresses theHomes theGroup runner |
 	((self realTimeTests includes: self selector) and: [ self sleepsInRealTime not ])
 		ifTrue: [ ^ self skip: 'a virtual clock (manytalk test''s reference executor): real-time loops run in the image and under --parallel' ].
 	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'tessera-node' utf8Encoded ])) reference.
 	homeId := (authority request: #createHome) observation value.
-	configuration := TesseraHomeConfiguration
+	configuration := (TesseraHomeConfiguration
 		home: homeId
 		timeline: 1
 		group: self group
@@ -66,7 +66,7 @@ TesseraNodeLoopTest >> setUp [
 		effects: (authority request: #reserveEffectIdsFor:incarnation: with: homeId with: 1) observation value
 		manifest: (TesseraSha384 digestOf: 'tessera-node' utf8Encoded)
 		credential: (authority request: #credentialBytes) observation value
-		floor: (authority request: #floorBytes) observation value.
+		floor: (authority request: #floorBytes) observation value) withTicksOf: 640000 rateBound: 101 / 100.
 	theAddresses := ((1 to: 3) collect: [ :i | TesseraNodeAddress node: i inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife ]) asArray asReadOnlyCopy.
 	theHomes := (theAddresses collect: [ :each | TesseraHome spawnWith: configuration log: each ]) asArray asReadOnlyCopy.
 	theGroup := self group.
@@ -177,5 +177,29 @@ TesseraNodeLoopTest >> sleepsInRealTime [
 { #category : #running }
 TesseraNodeLoopTest >> realTimeTests [
 	"The tests that need the loops' elections and heartbeats in real time."
-	^ #(#testThreeLoopsElectCommitAndApply #testTheHomeOpensOnceOnWhicheverNodeLeads)
+	^ #(#testThreeLoopsElectCommitAndApply #testTheHomeOpensOnceOnWhicheverNodeLeads #testTheLeadersVoterTicksWhileItsHomeWaits)
+]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testTheLeadersVoterTicksWhileItsHomeWaits [
+	"The ledger of elapsed time on real loops (§1.5, TM4's slice 4a): while the leader's home waits (a probe), its voter commits ticks — its commit index, then its loop's clock in microseconds — and every replica credits the same, never more than the real time that passed."
+	| var leader var ticks var ledgers start |
+	leader := nil.
+	self assert: (self waitUntil: [ (leader := self leader) notNil ] millis: self patience) description: 'one leader'.
+	((homes at: leader) request: #open) observation value.
+	start := SystemClock monotonicMillis.
+	homes do: [ :each | (each request: #probe: with: true) observation value ].
+	ticks := #().
+	self assert: (self waitUntil: [
+			ticks := ((self ask: #entriesFrom with: #(1) at: leader) ifNil: [ #() ]) select: [ :each | each type = #tick ].
+			ticks size >= 6 ]
+		millis: self patience) description: 'the leader''s voter commits ticks'.
+	homes do: [ :each | (each request: #probe: with: false) observation value ].
+	self assert: (ticks allSatisfy: [ :each | ((TesseraTce decode: each payload) at: 3) < each index ]) description: 'a tick carries a position committed before it'.
+	ledgers := #().
+	self assert: (self waitUntil: [
+			ledgers := (homes collect: [ :each | (each request: #ledger) observation value ]) asArray.
+			(ledgers collect: [ :each | each first ]) asSet size = 1 and: [ ledgers first first > 0 ] ]
+		millis: self patience) description: 'every replica credits the same'.
+	self assert: ledgers first first <= ((SystemClock monotonicMillis - start) * 1000) description: 'never more than the real time that passed'
 ]

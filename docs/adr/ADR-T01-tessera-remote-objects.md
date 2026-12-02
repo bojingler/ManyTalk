@@ -1907,5 +1907,13 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     start; every replica credits the same, within the rate bound of the simulated time; a new
     term's first tick adds nothing; a leader cut off by a partition holds ticks that never
     commit; a timer at half speed credits half.
-  - **Still to come in 4a:** ticks and wakes on node processes (`TesseraNodeLogPort` and the
-    loop's monotonic clock) and on TM1's one-replica log.
+  - **On node processes** (second part, 09:5x to 10:0x). `TesseraNodeLogPort` puts a tick and
+    a wake on the loop's inbox without a reply cell. The loop's voter appends the tick as leader,
+    reading the loop's monotonic clock (milliseconds since the loop started, times 1000); the
+    loop keeps the wakes and sends the home `wake:` when one is due, and `led` when its voter is
+    elected. The home's `wake:`, `led` and `probe:` do the work, and the world's `worldWake:`,
+    `worldLed` and `worldProbe:` add the baton. `TesseraNodeLoopTest` shows three real loops: the
+    leader's voter commits ticks, each carrying a position committed before it, and every
+    replica credits the same, never more than the real time that passed.
+  - **Left to 4c:** TM1's one-replica log (`TesseraLocalLogPort`) gets ticks and wakes when
+    retirement first makes a home wait there; until then nothing waits on it.

@@ -1,4 +1,4 @@
-"I am a home replica's port to its node's voter when the node is a process of its own (the TESSERA session's TM3 design, slice 3c), an object of the home's actor. A question is put on the node loop's inbox (TesseraNodeLoop) with a reply cell, a SharedQueue the home's turn then waits on, as on a simulated group: propose:home:payload: (answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint (the node id of the leader the voter last heard of, or nil), committedIndex, entriesFrom: (the committed entries, verified). life is a shared cell the loop sets to 2 when it stops: a question to a loop that is gone is answered at once — TesseraCrash for a proposal, the node being down; #notLeader, nil, 0 and no entries for the others — and a wait for an answer that will never come ends, never spinning on its cell. A node injects no faults: crashPoint: answers #continue (a harness kills the process instead)."
+"I am a home replica's port to its node's voter when the node is a process of its own (the TESSERA session's TM3 design, slice 3c), an object of the home's actor. A question is put on the node loop's inbox (TesseraNodeLoop) with a reply cell, a SharedQueue the home's turn then waits on, as on a simulated group: propose:home:payload: (answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint (the node id of the leader the voter last heard of, or nil), committedIndex, entriesFrom: (the committed entries, verified). Two go without a cell, and nobody waits for them: proposeTickFor:, a tick of the ledger of elapsed time that the voter appends as leader (§1.5), and wakeAfter:token:, a wake the loop sends the home when it is due (TesseraHome wake:). life is a shared cell the loop sets to 2 when it stops: a question to a loop that is gone is answered at once — TesseraCrash for a proposal, the node being down; #notLeader, nil, 0 and no entries for the others; nothing for a tick or a wake — and a wait for an answer that will never come ends, never spinning on its cell. A node injects no faults: crashPoint: answers #continue (a harness kills the process instead)."
 Class {
 	#name : #TesseraNodeLogPort,
 	#superclass : #IdentityObject,
@@ -80,4 +80,18 @@ TesseraNodeLogPort >> setNode: anId inbox: anInboxReference life: aLifeReference
 	node := anId.
 	inbox := SharedQueue on: anInboxReference.
 	life := aLifeReference
+]
+
+{ #category : #ticks }
+TesseraNodeLogPort >> proposeTickFor: aHome [
+	"Have the voter, as leader, append a tick of aHome's ledger (§1.5), taking its commit index and then the loop's clock as it does (TesseraNodeLoop proposeTick:into:); nobody waits for its commit. Nothing when the loop is gone."
+	self isGone ifTrue: [ ^ self ].
+	inbox nextPut: { #tick. { aHome } asReadOnlyCopy. nil } asReadOnlyCopy
+]
+
+{ #category : #ticks }
+TesseraNodeLogPort >> wakeAfter: someMicros token: aToken [
+	"Have the home's actor woken after someMicros microseconds with aToken (TesseraHome wake:, sent by the loop). Nothing when the loop is gone."
+	self isGone ifTrue: [ ^ self ].
+	inbox nextPut: { #wake. { someMicros. aToken } asReadOnlyCopy. nil } asReadOnlyCopy
 ]

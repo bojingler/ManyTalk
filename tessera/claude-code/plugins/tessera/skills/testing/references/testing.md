@@ -59,6 +59,9 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   world's `dropReplyOf:`); arm a crash point in a replica (`arm:at:`): `#beforeApply` (an entry
   committed, not applied), `#afterInstall` (its state installed, its receipt and outbox not
   yet), `#beforeReply`;
+- run a voter's timer fast or slow (`timerRate:at:`) for the ledger of elapsed time (§1.5), and
+  read the committed ticks (`ticks`) and every replica's credited time (`ledgers`); a subclass
+  scales the tick interval in `configure:` (`withTicksOf:rateBound:`) and reports it;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history.
 
