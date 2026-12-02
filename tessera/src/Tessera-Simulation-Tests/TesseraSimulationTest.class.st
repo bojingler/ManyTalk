@@ -1,4 +1,4 @@
-"Tessera-Simulation's pieces against the TESSERA session's TM2 design and TESSERA §2.1, §2.4: the seeded generator is splitmix64 (its published outputs for seed 0) and a pure function of its seed; the event queue orders by time and then by arrival; the memory store keeps through a crash what it acknowledged, refuses a second writer and a write past its quota before effect, and stops at a damaged entry or vote until it is rebuilt, keeping its vote."
+"Tessera-Simulation's pieces against the TESSERA session's TM2 design and TESSERA §2.1, §2.4: the seeded generator is splitmix64 (its published outputs for seed 0) and a pure function of its seed; the event queue orders by time and then by arrival; the memory store keeps through a crash what it acknowledged, refuses a second writer and a write past its quota before effect, and stops at a damaged entry or vote until it is rebuilt, keeping its vote; it keeps each entry's term of acceptance and the voter's record of eligibility, which a truncation and a snapshot that drops every entry lower, a compaction keeps, damage stops and a rebuild drops (§6.4.3; TM4's slice 4f2)."
 Class {
 	#name : #TesseraSimulationTest,
 	#superclass : #TestCase,
@@ -90,4 +90,44 @@ TesseraSimulationTest >> testTheStoreKeepsWhatItAcknowledgedThroughACrash [
 	self assert: store used equals: 4.
 	store truncateFrom: 2 by: #second.
 	self assert: store lastIndex equals: 1
+]
+
+{ #category : #tests }
+TesseraSimulationTest >> testTheStoreKeepsTermsOfAcceptanceAndARecordOfEligibility [
+	"§6.4.3 'Across a restart' on the memory store (TM4's slice 4f2): each entry's term of acceptance; the record of eligibility kept through a crash, lowered first by a truncation, kept by a compaction, lowered to the cut by a snapshot that drops every entry, stopping the node when damaged, dropped by a rebuild."
+	| store other bytes |
+	store := TesseraMemoryStore node: 1 quota: 1000.
+	store attach: 1.
+	store append: (self entry: 1 term: 1 payload: #[1]) acceptedIn: 2 by: 1.
+	store append: (self entry: 2 term: 2 payload: #[2]) by: 1.
+	store append: (self entry: 3 term: 2 payload: #[3]) by: 1.
+	self should: [ store append: (self entry: 4 term: 3 payload: #[4]) acceptedIn: 2 by: 1 ] raise: TesseraStoreRefused.
+	self assert: (store acceptedTermAt: 1) equals: 2.
+	self assert: (store acceptedTermAt: 3) equals: 2.
+	self assert: store eligibility isNil.
+	store recordEligibility: { 3. 2. 2. 1 } by: 1.
+	self should: [ store recordEligibility: { 3. 1. 2. 1 } by: 1 ] raise: TesseraStoreRefused.
+	store detach: 1.
+	store attach: 2.
+	self assert: store eligibility equals: { 3. 2. 2. 1 }.
+	store truncateFrom: 3 by: 2.
+	self assert: store eligibility equals: { 2. 2. 2. 1 }.
+	bytes := #[9 9].
+	store putCheckpoint: bytes home: 2 cut: 1 by: 2.
+	store compactThrough: 1 by: 2.
+	self assert: store eligibility equals: { 2. 2. 2. 1 }.
+	self should: [ store acceptedTermAt: 1 ] raise: TesseraLogCompacted.
+	self assert: (store acceptedTermAt: 2) equals: 2.
+	store damageEligibility.
+	self should: [ store eligibility ] raise: TesseraLogFault.
+	self assert: store isStopped.
+	store rebuild.
+	self assert: store eligibility isNil.
+	other := TesseraMemoryStore node: 2 quota: 1000.
+	other attach: 1.
+	1 to: 3 do: [ :i | other append: (self entry: i term: 2 payload: #[1]) by: 1 ].
+	other recordEligibility: { 3. 2. 2. nil } by: 1.
+	other installSnapshot: bytes home: 2 cut: 2 term: 3 sum: (TesseraMemoryStore checksumOf: bytes) by: 1.
+	self assert: other eligibility equals: { 2. 3. 2. nil }.
+	self assert: other lastIndex equals: 2
 ]

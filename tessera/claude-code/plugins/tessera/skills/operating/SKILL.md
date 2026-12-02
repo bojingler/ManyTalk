@@ -69,6 +69,8 @@ b := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'shop' ut
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; `SIGKILL` is a crash, which it survives.
 - **One process per data directory**, always. Two nodes over one directory corrupt each other's
   log; nothing on this branch locks the directory yet.
+- **A data directory from before TM4's slice 4f2 is refused** (its log records lack each entry's
+  term of acceptance): start the nodes on fresh directories.
 
 ## A caller
 

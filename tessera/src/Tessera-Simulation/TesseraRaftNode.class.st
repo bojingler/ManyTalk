@@ -13,7 +13,7 @@ TesseraRaftNode class >> id: anId peers: someIds group: aGroup store: aStore inc
 
 { #category : #replication }
 TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"AppendEntries: refused for an earlier term or a failed consistency check; otherwise a conflicting suffix truncated, the missing entries appended, the commit index raised to what the leader committed and I hold. An index below my log's base passes the check, and an entry at or below it is skipped: those entries were committed, and my checkpoint covers them (TM4's slice 4b2). Every answer carries my store's verified checkpoint (copy)."
+	"AppendEntries: refused for an earlier term or a failed consistency check; otherwise a conflicting suffix truncated, the missing entries appended, each with the leader's term as the term I accepted it in (§6.4.3 'Across a restart'), the commit index raised to what the leader committed and I hold. An index below my log's base passes the check, and an entry at or below it is skipped: those entries were committed, and my checkpoint covers them (TM4's slice 4b2). Every answer carries my store's verified checkpoint (copy)."
 	| term prevIndex ok entries match |
 	term := self term.
 	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0. self copy } } ].
@@ -27,7 +27,7 @@ TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into
 	entries do: [ :each |
 		each index > store base ifTrue: [
 			(store lastIndex >= each index and: [ (store termAt: each index) ~= each term ]) ifTrue: [ store truncateFrom: each index by: incarnation ].
-			store lastIndex < each index ifTrue: [ store append: each by: incarnation ] ] ].
+			store lastIndex < each index ifTrue: [ store append: each acceptedIn: term by: incarnation ] ] ].
 	match := prevIndex + entries size max: store base.
 	self advanceCommitTo: ((aMessage at: 7) min: match) into: someActions.
 	someActions add: { #send. aSender. { #appended. term. id. true. match. self copy } }

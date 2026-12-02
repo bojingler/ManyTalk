@@ -1429,7 +1429,10 @@ push follows the full check of the first slice (T33, T21's moment).
   - **Layout.** Under a prefix (`raft`): the term-and-vote record `{ term. vote. epoch }` in two
     copies, `vote-1` and `vote-2`, each replaced atomically, the first before the second; the log
     as segments `log/<first index in 12 digits>`, a new one begun when the next record would take
-    the last past `segmentBytes` (8 MiB).
+    the last past `segmentBytes` (8 MiB). *Amended in TM4's slice 4f2:* the file `eligible`
+    holds the voter's record of eligibility `{ logIndex. logTerm. term. vote }`, replaced
+    atomically, and each log record's body is the entry's seven fields followed by the term the
+    voter accepted it in; a data directory of seven-field records is refused (see 4f2's note).
   - **A record** is its body's length in four bytes, the first 8 bytes of their checksum, the
     body — TCE-1 of the entry's fields, its own checksum among them — and the body's C. The
     header's own check keeps a damaged length from being taken for a torn tail. Every append is
@@ -2298,3 +2301,32 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     incarnations, ranges, sessions and closures, a scaled `T_session`, grants and the clock
     (L2380); the clock's records and restart; another deployment's journal refused; a torn last
     record of a file journal cut; Appendix A's lease values.
+- **The voter's durable state for mechanism 3** (slice 4f, second part, first step; 2026-12-03
+  00:1x to 00:4x; §6.4.3 'Quorum eligibility' and 'Across a restart', L1683–1687).
+  - **The term of acceptance.** Each stored entry keeps the term of the leader from which the
+    voter accepted it, "whether or not the voter needs a record of eligibility" (L1685), as
+    evidence for §6.4.4's reconciliation, which comes with restoration after TM7 (T44): a
+    leader's own entry is accepted in its term, a follower's in the term of the append that
+    brought it (`append:acceptedIn:by:`, `acceptedTermAt:`; `append:by:` takes the entry's own
+    term). A term of acceptance earlier than the entry's is refused. The memory store keeps them
+    by index; the file store in each log record, after the entry's seven fields, whose own
+    checksum is unchanged. This changes the file store's record: a data directory written
+    before (seven fields alone) is refused on open, as nothing on this branch was deployed;
+    records grow by a byte or so.
+  - **The record of eligibility** `{ logIndex. logTerm. term. vote }`: how far the log is
+    eligible, by index and term so that it cannot come to cover bytes written later at the same
+    index, and the eligible term and vote by value (L1685). `recordEligibility:by:` refuses an
+    index the log does not hold or a term that is not its entry's; the voter calls it only after
+    the validation it records (4f2's next step). A truncation lowers it first to the entry
+    before the cut; a snapshot that drops every entry lowers it to the cut; a compaction leaves
+    it, what lies at or below the base being committed; a rebuild drops it. The memory store
+    keeps it with a checksum (`damageEligibility` for tests); the file store in the file
+    `eligible`, replaced atomically and verified on open: missing, nothing is eligible after a
+    restart; damaged, or naming an entry the log does not hold in that term, the store stops, as
+    for a damaged base.
+  - **Tested** (`TesseraFileStoreTest`, over a memory disk and, in `TesseraFileStoreOnFilesTest`,
+    a process's data directory; `TesseraSimulationTest` on the memory store): terms of
+    acceptance across a reopen and their refusal, a seven-field record stopping the store; the
+    record kept across a reopen or a crash, its refusals, lowered by a truncation and by a
+    snapshot, kept by a compaction, a damaged one stopping the store, a rebuild dropping it; the
+    file store's earlier tests with records a byte longer.

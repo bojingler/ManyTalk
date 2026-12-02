@@ -1,4 +1,4 @@
-"TesseraFileStore over a TesseraMemoryDisk (TESSERA §2.1's storage fault model, §7.3): what it acknowledged survives a reopen and a power loss; its log rolls over into segments and a truncation leaves a prefix across them; a record cut short at the end of the log is cut away on open, and nothing else is — damage anywhere, the tail included, an entry out of place, a segment that does not continue the log, an unknown file, stop it, and a stopped store serves nothing; an entry that fails its own checksum is refused before effect; one writer, and the quota; the term and vote in two copies, a second copy behind the first written again, a damaged or missing first copy stopping the store, rebuild keeping the term and vote of an intact copy and refusing without one; files a crashed replace left are deleted. The home's checkpoint is kept verified (TM4's slice 4b); a compacted log keeps its base across a reopen, goes no further than its copy covers, and stops when no verified copy covers the base; a leader's checkpoint installed replaces the entries it covers; segments a crash left below the base are deleted on open (TM4's slice 4b2). Records here are 57 bytes, so that a segment of 200 bytes holds three."
+"TesseraFileStore over a TesseraMemoryDisk (TESSERA §2.1's storage fault model, §7.3): what it acknowledged survives a reopen and a power loss; its log rolls over into segments and a truncation leaves a prefix across them; a record cut short at the end of the log is cut away on open, and nothing else is — damage anywhere, the tail included, an entry out of place, a segment that does not continue the log, an unknown file, stop it, and a stopped store serves nothing; an entry that fails its own checksum is refused before effect; one writer, and the quota; the term and vote in two copies, a second copy behind the first written again, a damaged or missing first copy stopping the store, rebuild keeping the term and vote of an intact copy and refusing without one; files a crashed replace left are deleted. The home's checkpoint is kept verified (TM4's slice 4b); a compacted log keeps its base across a reopen, goes no further than its copy covers, and stops when no verified copy covers the base; a leader's checkpoint installed replaces the entries it covers; segments a crash left below the base are deleted on open (TM4's slice 4b2). Each record keeps the term its entry was accepted in, and a record of slice 3b's seven fields alone stops the store; the record of eligibility is kept, lowered by a truncation and dropped by a rebuild, and a damaged one stops the store (§6.4.3; TM4's slice 4f2). Records here are 58 bytes, so that a segment of 200 bytes holds three."
 Class {
 	#name : #TesseraFileStoreTest,
 	#superclass : #TestCase,
@@ -67,7 +67,7 @@ TesseraFileStoreTest >> testADamagedCopyOfTheVoteStopsAndRebuildKeepsIt [
 TesseraFileStoreTest >> testADamagedHeaderStops [
 	| store again |
 	store := self fill: self store count: 3.
-	disk damage: store segmentPaths first at: 57 + 2.
+	disk damage: store segmentPaths first at: 58 + 2.
 	again := self store.
 	self assert: again isStopped.
 	self assert: (again fault includesSubstring: 'header')
@@ -152,7 +152,7 @@ TesseraFileStoreTest >> testAShortRecordBeforeTheEndStops [
 	disk cut: 'raft/log/000000000001' by: 5.
 	again := self storeWith: 200.
 	self assert: again isStopped.
-	self assert: (disk sizeOf: 'raft/log/000000000001') equals: 166
+	self assert: (disk sizeOf: 'raft/log/000000000001') equals: 3 * 58 - 5
 ]
 
 { #category : #tests }
@@ -172,11 +172,11 @@ TesseraFileStoreTest >> testATornHeaderIsCutOnOpen [
 	| store again path |
 	store := self fill: self store count: 3.
 	path := store segmentPaths last.
-	disk cut: path by: 57 - 5.
+	disk cut: path by: 58 - 5.
 	again := self store.
 	self deny: again isStopped.
 	self assert: again lastIndex equals: 2.
-	self assert: (disk sizeOf: path) equals: 114
+	self assert: (disk sizeOf: path) equals: 2 * 58
 ]
 
 { #category : #tests }
@@ -188,7 +188,7 @@ TesseraFileStoreTest >> testATornTailIsCutOnOpen [
 	again := self store.
 	self deny: again isStopped.
 	self assert: again lastIndex equals: 2.
-	self assert: (disk sizeOf: path) equals: 114.
+	self assert: (disk sizeOf: path) equals: 2 * 58.
 	again attach: #v.
 	again append: (self entry: 3 term: 2) by: #v.
 	self assertEntry: (self store entryAt: 3) is: 3 term: 2
@@ -238,10 +238,10 @@ TesseraFileStoreTest >> testDamageAtTheTailStopsAndIsNotCut [
 	| store again path |
 	store := self fill: self store count: 3.
 	path := store segmentPaths first.
-	disk damage: path at: 170.
+	disk damage: path at: 3 * 58 - 1.
 	again := self store.
 	self assert: again isStopped.
-	self assert: (disk sizeOf: path) equals: 171
+	self assert: (disk sizeOf: path) equals: 3 * 58
 ]
 
 { #category : #tests }
@@ -249,7 +249,7 @@ TesseraFileStoreTest >> testDamageFoundOnReadStops [
 	| store |
 	store := self fill: self store count: 3.
 	self assertEntry: (store entryAt: 2) is: 2 term: 1.
-	disk damage: store segmentPaths first at: 57 + 40.
+	disk damage: store segmentPaths first at: 58 + 40.
 	self should: [ store entryAt: 2 ] raise: TesseraLogFault.
 	self assert: store isStopped.
 	self should: [ store entryAt: 1 ] raise: TesseraLogFault
@@ -259,7 +259,7 @@ TesseraFileStoreTest >> testDamageFoundOnReadStops [
 TesseraFileStoreTest >> testDamageInTheLogStopsTheStore [
 	| store again |
 	store := self fill: self store count: 3.
-	disk damage: store segmentPaths first at: 57 + 30.
+	disk damage: store segmentPaths first at: 58 + 30.
 	again := self store.
 	self assert: again isStopped.
 	self should: [ again entryAt: 1 ] raise: TesseraLogFault.
@@ -326,7 +326,7 @@ TesseraFileStoreTest >> testTruncationAcrossSegmentsLeavesAPrefix [
 	self assert: (store truncateFrom: 3 by: #w) equals: 2.
 	self assert: store segmentPaths equals: #('raft/log/000000000001').
 	self assert: (disk list: 'raft/log') size equals: 1.
-	self assert: (disk sizeOf: 'raft/log/000000000001') equals: 114.
+	self assert: (disk sizeOf: 'raft/log/000000000001') equals: 2 * 58.
 	self assert: store used equals: 6.
 	store append: (self entry: 3 term: 2) by: #w.
 	again := self storeWith: 200.
@@ -488,4 +488,49 @@ TesseraFileStoreTest >> testSegmentsACrashLeftBelowTheBaseAreDeletedOnOpen [
 	again attach: #v.
 	again append: (self entry: 11 term: 2) by: #v.
 	self assert: (self storeWith: 200) lastIndex equals: 11
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testEachRecordKeepsTheTermItsEntryWasAcceptedIn [
+	"§6.4.3 'Across a restart': the term of the leader from which the voter accepted an entry is recorded with the entry, in its log record (TM4's slice 4f2); never earlier than the entry's own term. A record of slice 3b's seven fields alone stops the store."
+	| store again old |
+	store := self store.
+	store attach: #w.
+	store append: (self entry: 1 term: 1) acceptedIn: 3 by: #w.
+	store append: (self entry: 2 term: 2) by: #w.
+	self should: [ store append: (self entry: 3 term: 4) acceptedIn: 3 by: #w ] raise: TesseraStoreRefused.
+	self assert: (store acceptedTermAt: 1) equals: 3.
+	self assert: (store acceptedTermAt: 2) equals: 2.
+	again := self store.
+	self assert: (again acceptedTermAt: 1) equals: 3.
+	self assert: (again acceptedTermAt: 2) equals: 2.
+	self assertEntry: (again entryAt: 1) is: 1 term: 1.
+	old := TesseraFileStore recordOf: (TesseraTce encode: (self entry: 3 term: 2) fields).
+	disk append: again segmentPaths last bytes: old sync: true.
+	self assert: self store isStopped
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testTheRecordOfEligibilityIsKeptLoweredByATruncationAndDroppedByARebuild [
+	"§6.4.3 'Across a restart': the voter's record of how far its log is eligible, by index and term, and of the eligible term and vote, in the file eligible (TM4's slice 4f2): none at first; kept across a reopen; refused for an entry the log does not hold or another term; lowered to the entry before a truncation's cut, never naming an index whose entry changed; a damaged record stops the store; a rebuild deletes it."
+	| store var again |
+	store := self fill: self store count: 3.
+	self assert: store eligibility isNil.
+	store recordEligibility: { 3. 1. 2. #abstain } by: #w.
+	self should: [ store recordEligibility: { 4. 1. 2. nil } by: #w ] raise: TesseraStoreRefused.
+	self should: [ store recordEligibility: { 2. 2. 2. nil } by: #w ] raise: TesseraStoreRefused.
+	again := self store.
+	self assert: again eligibility equals: { 3. 1. 2. #abstain }.
+	again attach: #v.
+	again truncateFrom: 2 by: #v.
+	self assert: again eligibility equals: { 1. 1. 2. #abstain }.
+	again append: (self entry: 2 term: 3) by: #v.
+	self assert: self store eligibility equals: { 1. 1. 2. #abstain }.
+	disk damage: 'raft/eligible' at: 14.
+	self assert: self store isStopped.
+	again := self store.
+	again rebuild.
+	self assert: again eligibility isNil.
+	self assert: (disk sizeOf: 'raft/eligible') isNil.
+	self deny: self store isStopped
 ]

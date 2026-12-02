@@ -112,6 +112,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   grants a transition). `TesseraAuthorityTest` covers the grants, the queue, the crash, the
   repeat, the statement, the refusals, a replay of every act, the clock, another deployment's
   journal and a torn file journal. Nothing asks for a lease yet: the voters do from 4f2.
+- **A voter's durable state for fencing mechanism 3** (TM4's slice 4f, second part, first step;
+  §6.4.3): both stores keep with every entry the term of the leader it was accepted from, and a
+  record of how far the voter's log, term and vote are eligible, which a truncation lowers
+  first and a rebuild drops; in a node's files, `raft/eligible`. The file store's log records
+  change: a data directory written before this is refused. `TesseraFileStoreTest` and
+  `TesseraSimulationTest` cover both. Nothing validates yet: the voters do in the next step.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),

@@ -48,6 +48,8 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
 - **One process per data directory**, always: two nodes over one directory corrupt each other's
   log, and nothing on this branch locks the directory yet.
+- **Data directories from before TM4's slice 4f2** are refused: their log records lack the term
+  each entry was accepted in (§6.4.3). Start the nodes on fresh directories.
 
 ## A caller
 
