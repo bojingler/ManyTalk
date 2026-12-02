@@ -168,7 +168,7 @@ pub(crate) const ABORT: u64 = u64::MAX;
 /// null word or a deferred one (the runtime keys a reference by its class index).
 pub fn immediate_key(oop: Oop) -> Option<u32> {
     let tag = oop.tag();
-    (tag != Oop::TAG_REFERENCE && tag != Oop::TAG_DEFERRED).then(|| IMMEDIATE_KEY | tag as u32)
+    (tag != Oop::TAG_REFERENCE && tag != Oop::TAG_DEFERRED).then_some(IMMEDIATE_KEY | tag as u32)
 }
 
 /// The session's code region (C.1) and its code table (A.3's P2): one `MAP_JIT` mapping on macOS

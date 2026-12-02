@@ -1527,8 +1527,8 @@ amendment of the code field's continuation, ADR-007's note of the slice's `unsaf
 
 **What compiles, what exits** (A.5 as J1b builds it):
 
-- *compiled since J1b*: `send` and `superSend` — the poll (B.3), then the worker's inline cache of the
-  site (below): a hit pushes the callee's frame record in compiled code and jumps to its code at
+- *compiled since J1b*: `send` and `superSend` — the poll (B.3), then the worker's inline cache of
+  the site (below): a hit pushes the callee's frame record in compiled code and jumps to its code at
   `pc` 0; a miss calls the send helper —; `sendSpecial`'s cases without a fast path through the send
   helper (J1a exited there); `returnMethod` and `returnBlock` (below); the outer stores
   `storeOuterTemporary` and `popStoreOuterTemporary` (the outer context's walk, `rt_slot`'s check,
@@ -1569,7 +1569,11 @@ missed instruction. Finding 3, taken: `sendSpecial`'s SmallInteger tests are `ts
   fill go through** (ADR-036's note "For slice J1b"), where TESSERA's forwarding of a stand-in lands
   once, answering `cacheable: false` for a receiver it acts on.
 - *Compiled frames* (B.10): a cache's hit writes the callee's record as `activate_method` and
-  `push_frame` do — the generation counter beside the frame stack's header advanced and stamped,
+  `push_frame` do — the generation counter beside the frame stack's header advanced once and
+  stamped, never reset, so that a `FrameRef` of a frame gone never names a live one (the
+  integrator's note of 2026-12-03: TESSERA's step limit keys its meters on `FrameRef`; tested by
+  `mt-interp`'s `a_compiled_push_advances_the_generation_as_an_interpreted_one`, which a push
+  without the advance fails),
   the process's attempt epoch copied, the method, bytecodes and receiver, `pc` 0, the base, the
   temporaries, the marker `None`, the code field (the callee's index, the flush count, no
   continuation) — within the frame stack's capacity and the value stack's room it checks (else the
@@ -1594,10 +1598,10 @@ missed instruction. Finding 3, taken: `sendSpecial`'s SmallInteger tests are `ts
   at every mirroring of a record —, in the entry trampoline or in the helper trampoline after the
   helper that mirrored it.
 - *The code table's methods, held weakly* (B.2): the world's weak array, a runtime-protected object
-  of format `Weak` — the method and the bytecodes of entry `k` at slots `2k` and `2k + 1` —, grown by
-  doubling outside every attempt's chunks and replaced under the table's lock; the world traces the
-  array, not its slots, so the collection's weak pass clears the entry of a method that died and its
-  space comes back at the next flush. Compiled code reads the pairs through `Heap::jit_body` (a
+  of format `Weak` — the method and the bytecodes of entry `k` at slots `2k` and `2k + 1` —, grown
+  by doubling outside every attempt's chunks and replaced under the table's lock; the world traces
+  the array, not its slots, so the collection's weak pass clears the entry of a method that died and
+  its space comes back at the next flush. Compiled code reads the pairs through `Heap::jit_body` (a
   validated borrow of the array's words, taken again at every entry and after every helper call).
 - *The flush* (A.4): a compilation that finds the code budget (`MANYTALK_JIT_CODE_BUDGET`, 64 MiB by
   default, 16 KiB at least) or the table's entries full asks for it; the next turn of `run_jit`, on
@@ -1637,4 +1641,53 @@ five more in its tests, as J1a's; `mt-platform` `CodeRegion::rewind`, an `unsafe
 block, and two blocks in its test; `mt-core` as J1a left it. `mt-interp`, `mt-heap`,
 `mt-process` and `manytalk` hold none.
 
-[RUNS]
+**Correctness** (the image suite, 2 139 tests, against `--reference` through `level0_diff.py
+results`; the binaries `3161264f` and, for the budget's runs, `4db166e8`, the image built by them):
+`--workers 1 --jit on`, the same under the exit stress, both again at `--gc-frozen-code off` with
+`MANYTALK_GC_STRESS=1000`, 15 workers with `--jit on` and under the exit stress, and
+`MANYTALK_JIT_CODE_BUDGET=4M` on one worker, under the exit stress and on 15 workers (1 083 to
+1 226 flushes a run, about 750 000 compilations): each 2 009 passed, 0 failed, 130 skipped,
+every outcome the oracle's. Under the smallest budget, `16K` (64 entries), the suite's outcomes
+agreed but for 37 tests that passed their 10 s limit (the compiler's parse tests: 54.7 M flushes
+and 199 M compilations in 977 s, a working set that never fits); the budget's own tests run doits
+under `16K` (`mt-interp`'s `tests/jit.rs`, `manytalk`'s `tests/jit.rs`). Untimed, one worker:
+`--jit on` 48 to 66 s against the reference executor's 78 s.
+
+**What the suite's run counts** (`MANYTALK_JIT_STATS`, one worker, the default budget; read beside,
+never a criterion): 18 910 methods and blocks compiled, none refused, 117 MB of code — 6.2 KB a
+method, the bytecodes' 136 times, so that the suite flushes the 64 MiB region once —, 6.2 M entries
+from `run_jit`, 364 M sends through the helper (primitives, the caches' misses, `sendSpecial`'s slow
+cases), 68.5 M callees the helper entered directly, 21.4 M inline caches filled; exits by cause:
+`budget` 4.36 M, `step_return` 1.39 M, `step_nonlocal` 153 K, `result` 143 K, `step_miss` 104 K,
+`reenter` 46 K, `step_context` 8.4 K, `step_poll` 8.3 K, `step_store` 1.1 K. J1c reads the rows with
+these beside: the code's size (a send site's inline frame push is the largest template), the
+primitives' sends through the full interpreter send, and the monomorphic caches' refills are the
+readings' candidates.
+
+**B.6's tests** (`manytalk`'s `tests/jit.rs`, against the reference executor, under `--jit on`, the
+exit stress, a `16K` budget and four workers): a method replaced while a compiled loop sends to it
+runs from the next send (500 sends of each); a compiled frame of the replaced method finishes in its
+code (100, then 0); an epoch advanced on one worker takes effect at another's compiled send (a
+future loops on a compiled send until the method answers 2, which the doit's own process installs).
+Beside them: sends linked through the caches, a non-local return out of `do:` and across 50
+compiled frames, `ensure:` run by it, `ZeroDivide` returned and `Warning` resumed through 30
+compiled frames, a compiled caller's context materialised by its callee and written through
+(`thisContext sender tempAt:put:`). `mt-interp`'s `tests/jit.rs` adds the doits under the
+smallest budget and a process whose worker's JIT is dropped between its quanta — a move to another
+worker mid-chain — counting the interpreter's steps; `mt-jit`'s tests a careless runtime's send
+(the helper's checks) and the flush's rewind waiting for a worker in compiled code.
+
+**Checks** (targeted, the integrator's batch running the full one): `mt-jit` 14 tests (76 golden
+encodings, 11 new — `madd`, `ldar`, `isb`, `cmn`, `mov sp`, the zero register's stores, two
+bitmask `orr`s, the indexed store — matched by `tools/a64_golden_check.py`); `mt-core`,
+`mt-platform`, `mt-process`, `mt-interp` (its `tests/jit.rs` 8) and the binary's unit tests;
+`manytalk`'s `tests/jit.rs` 2; clippy for macOS with the measuring and verifying builds' features
+and for both Windows targets, rustdoc for macOS and Windows, fmt, `tools/docs_check.py`,
+`tools/cli_doc_check.py`. The branch merged `ws-k60` (the integrator's: the JIT test names an
+unhandled exception by its class), its `unhandled` taking J1b's answers too.
+
+**The flag-off path changed** in one place: `send.rs`'s `send_at` reads its prelude and its
+method's activation through two functions (`send_prelude`, `send_found`), each
+`#[inline(always)]`, so that the JIT's send helper goes through the same prelude; the frame, the
+method cache, `run_for`'s dispatch and the return are as J1a left them. The flag-off rows are read
+in the slice's holds (B.9), the rule written before any number in the slice's notes.

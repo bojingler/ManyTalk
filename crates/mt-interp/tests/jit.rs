@@ -498,3 +498,68 @@ fn a_process_moving_workers_mid_chain_answers_as_the_interpreter() {
         }
     }
 }
+
+/// Every frame compiled code pushes — a compiled send's callee at an inline cache's hit, a callee
+/// the send helper activates — is stamped from the process's generation counter beside the frame
+/// stack's header as `Process::push_frame` stamps it: advanced once a push, never reset, so that
+/// a `FrameRef` of a frame gone never names a live one (ADR-036 B.10; the integrator's note of
+/// 2026-12-03 for TESSERA's meters keyed on `FrameRef`). The counter ends where the interpreter's
+/// ends — the same pushes, each advancing it once —, and at every quantum's end the frames'
+/// stamps rise strictly from the bottom to the top, the top's at most the counter.
+#[test]
+fn a_compiled_push_advances_the_generation_as_an_interpreted_one() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doits = [
+        "(((1 to: 300) asArray collect: [ :i | i * 7 \\\\ 101 ]) asSortedCollection: [ :a :b | a \
+         >= b ]) asArray",
+        "(2 raisedTo: 200) printString size + (100 factorial printString size)",
+        "| var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f value: n - 1) + (f \
+         value: n - 2) ] ]. f value: 12",
+    ];
+    // The answer, the steps and the generation counter at the end, the stamps checked at every
+    // quantum's end.
+    let run = |session: &mut Session, doit: &str, quantum: u32| -> (String, u64, u64) {
+        let mut process = session.process(doit);
+        loop {
+            let step = session
+                .interp
+                .run_for(&mut session.heap, &mut process, quantum);
+            let counter = process.frames.generation();
+            let stamps: Vec<u64> = process.frames.iter().map(|f| f.generation).collect();
+            assert!(
+                stamps.windows(2).all(|w| w[0] < w[1])
+                    && stamps.last().is_none_or(|&top| top <= counter),
+                "stamps {stamps:?} under the counter {counter}: {doit}"
+            );
+            match step {
+                Step::Continue | Step::Yield => {}
+                other => return (session.outcome(other), process.steps, counter),
+            }
+        }
+    };
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    let want: Vec<(String, u64, u64)> = doits.iter().map(|d| run(&mut session, d, 997)).collect();
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    for setting in [JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        for quantum in [13, 997] {
+            for (doit, want) in doits.iter().zip(&want) {
+                assert_eq!(
+                    &run(&mut session, doit, quantum),
+                    want,
+                    "setting {setting}, quantum {quantum}: {doit}"
+                );
+            }
+        }
+    }
+    let t = mt_interp::jit::take_totals();
+    assert!(
+        t.ic_fills > 10 && t.entered > 10,
+        "compiled code pushed frames (the caches filled, callees entered): {t:?}"
+    );
+    mt_interp::jit::collect_stats(false);
+}

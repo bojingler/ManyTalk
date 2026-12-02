@@ -11,7 +11,7 @@
 //! one (B.3).
 //!
 //! **Sends** (slice WS-J1b). Compiled code sends through its inline caches and, on a miss, through
-//! [`mt_jit::Runtime::send`], which is the interpreter's own send ([`Interpreter::send_for_jit`]:
+//! [`mt_jit::Runtime::send`], which is the interpreter's own send (`Interpreter::send_for_jit`:
 //! `send_at`'s prelude, lookup and activation), so that a cache's resolution never bypasses what
 //! the interpreter's send does before its lookup (ADR-036's note "For slice J1b"): the cache
 //! records only a resolution the prelude answered cacheable, to a compiled method without a
