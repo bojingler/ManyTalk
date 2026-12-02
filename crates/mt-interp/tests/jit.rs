@@ -1,0 +1,362 @@
+//! The JIT (ADR-036; slice WS-J1a): doits answered under the parallel executor's one worker with
+//! the JIT on, and under B.1's exit stress, equal the answers with it off — the `interp` rows'
+//! loops, sends (each an exit in J1a), blocks, non-local returns, exceptions, `ensure:`,
+//! `thisContext`, collections under allocation —; compiled code counts the interpreter's steps
+//! (B.3); a compiled loop without sends is cancelled while unmasked and not while masked (B.3);
+//! the reference executor runs no compiled code (B.8). The image is built once per test binary.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use mt_boot::{
+    BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
+    plan_corpus,
+};
+use mt_core::Oop;
+use mt_heap::{Heap, HeapConfig};
+use mt_interp::{
+    CompletionFailure, Executor, Interpreter, JIT_OFF, JIT_ON, JIT_STRESS, PrimitiveRegistry, Run,
+    Step, ValueSemantics,
+};
+use mt_process::{Process, Termination};
+use mt_sched::{Mode, Scheduler};
+use mt_values::Values;
+
+static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
+/// The tests share the process-wide counts ([`mt_interp::jit::take_totals`]): one at a time.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn registry() -> PrimitiveRegistry {
+    PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES])
+}
+
+fn image_bytes() -> &'static [u8] {
+    IMAGE.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        let options = BootOptions {
+            primitive_effects: registry()
+                .table()
+                .into_iter()
+                .map(|(name, effect)| (name.to_string(), effect))
+                .collect(),
+            ..BootOptions::default()
+        };
+        let plan = plan_corpus(&root, &options).expect("the corpus plans");
+        let (bytes, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new()))
+            .expect("the corpus lowers into an image");
+        bytes
+    })
+}
+
+struct Semantics(Arc<Values>);
+
+impl ValueSemantics for Semantics {
+    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+        self.0.semantic_equal(heap, a, b)
+    }
+
+    fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32 {
+        self.0.semantic_hash(heap, value)
+    }
+
+    fn complete(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        self.0
+            .complete(heap, value)
+            .map_err(|_| CompletionFailure::Invalid)
+    }
+
+    fn complete_bytes(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        self.0
+            .complete_bytes(heap, value)
+            .map_err(|_| CompletionFailure::Invalid)
+    }
+}
+
+struct Session {
+    heap: Heap,
+    interp: Interpreter,
+    values: Arc<Values>,
+}
+
+/// A session under `mode` with the JIT `setting` (`JIT_OFF`, `JIT_ON`, `JIT_STRESS`).
+fn open(mode: Mode, setting: u8) -> Session {
+    let opened =
+        open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+    let persisted = opened.roots.clone();
+    let heap = opened.heap;
+    let values = Arc::new(opened.values);
+    let sched = Arc::new(Scheduler::new(mode));
+    let mut interp = Interpreter::new(&heap);
+    interp.set_registry(registry());
+    mt_facilities::install(&mut interp);
+    interp.set_scheduler(Arc::clone(&sched));
+    interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
+    interp
+        .restore_actors(&heap, &persisted)
+        .expect("the image's actors restore");
+    if setting != JIT_OFF {
+        interp
+            .world
+            .enable_jit(setting == JIT_STRESS)
+            .expect("a code region on this machine");
+    }
+    Session {
+        heap,
+        interp,
+        values,
+    }
+}
+
+impl Session {
+    /// A process evaluating `[ source ] value printString`.
+    fn process(&mut self, source: &str) -> Process {
+        let nil = self.interp.nil();
+        let effects = registry()
+            .table()
+            .into_iter()
+            .map(|(name, effect)| (name.to_string(), effect))
+            .collect();
+        let wrapped = format!("[ {source} ] value printString");
+        let method = compile_doit_into_image(
+            &mut self.heap,
+            &mut self.interp,
+            &self.values,
+            &wrapped,
+            nil,
+            None,
+            &effects,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{source}: {e}"));
+        self.interp
+            .spawn(&mut self.heap, nil, method, &[])
+            .expect("spawn")
+    }
+
+    /// The answer's `printString`, or the run's outcome when it does not end with one.
+    fn answer(&self, run: &Run) -> String {
+        match run {
+            Run::Done(v) if v.is_reference() => String::from_utf8_lossy(self.heap.bytes(*v)).into(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    /// `source` run through the executor.
+    fn eval(&mut self, source: &str) -> String {
+        let process = self.process(source);
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        let pid = executor.admit(process).expect("admitted");
+        let run = executor.run_until(pid, Some(500_000_000), None);
+        self.answer(&run)
+    }
+
+    /// `source` stepped by `run_for` alone, in quanta of `quantum`: its last step and the steps
+    /// its process counted.
+    fn steps(&mut self, source: &str, quantum: u32) -> (String, u64) {
+        let mut process = self.process(source);
+        loop {
+            match self.interp.run_for(&mut self.heap, &mut process, quantum) {
+                Step::Continue | Step::Yield => {}
+                Step::Done(v) if v.is_reference() => {
+                    return (
+                        String::from_utf8_lossy(self.heap.bytes(v)).into(),
+                        process.steps,
+                    );
+                }
+                other => return (format!("{other:?}"), process.steps),
+            }
+        }
+    }
+}
+
+/// The doits: the `interp` rows' loops (small counts) and the paths around them.
+const DOITS: &[&str] = &[
+    "| var x | x := 0. 1 to: 3000 do: [ :i | x := i ]. x",
+    "| var x | x := 0. 1 to: 3000 do: [ :i | x := i yourself ]. x",
+    "| var x | x := 0. 1 to: 3000 do: [ :i | x := x + i ]. x",
+    "| var f | f := 0.0. 1 to: 3000 do: [ :i | f := f + 1.5 ]. f",
+    "| var x | x := nil. 1 to: 3000 do: [ :i | x := Message basicNew ]. x class == Message",
+    "| var x | x := nil. 1 to: 3000 do: [ :i | x := Array new: 16 ]. x size",
+    "| var x | x := nil. 1 to: 3000 do: [ :i | x := Array new: 1000 ]. x size",
+    "| a oc var m | a := Array new: 100. oc := OrderedCollection new. m := 0. \
+     1 to: 20000 do: [ :i | a at: i \\\\ 100 + 1 put: i. m := m max: (a at: i \\\\ 100 + 1). \
+     oc addLast: i. oc size > 10 ifTrue: [ oc removeFirst ] ]. { m. oc size. oc first. a at: 7 }",
+    "| b var x | x := 0. b := [ :k | k ]. 1 to: 3000 do: [ :i | x := b value: i ]. x",
+    "| var s | s := 0. #(1 2 3 4) do: [ :e | s := s + e ]. s",
+    "#(1 2 3 4) detect: [ :e | e > 2 ]",
+    "[ 1 / 0 ] on: ZeroDivide do: [ :e | e return: 7 ]",
+    "| var r | r := 0. [ r := 1 ] ensure: [ r := r + 10 ]. r",
+    "(1 to: 100) inject: 0 into: [ :a :b | a + b ]",
+    "| var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f value: n - 1) + \
+     (f value: n - 2) ] ]. f value: 18",
+    "('abc' , 'def') reversed",
+    "(3 / 4) + (1 / 4)",
+    "thisContext printString size > 0",
+    "(1 to: 30) collect: [ :i | i * i \\\\ 7 ]",
+    "| d | d := Dictionary new. 1 to: 200 do: [ :i | d at: i printString put: i ]. \
+     (d at: '77') + d size",
+    "| var x | x := 0. [ x < 5000 ] whileTrue: [ x := x + 1 ]. x",
+    "(1 to: 50) asOrderedCollection removeFirst: 3; yourself",
+    "nil foo",
+    "3 + nil",
+    "(1 to: 10) inject: 1 into: [ :a :b | a * b ]",
+    "1073741823 * 1073741823 * 4",
+    "-7 \\\\ 3 + (7 \\\\ -3) + (-7 // 2) + (12 / 4) + (-12 / -4) + (7 / 2) denominator",
+    "#(3 1 2) asSortedCollection asArray",
+    "| p | p := 3 @ 4. p x + p y",
+    "(1 to: 20) inject: 0 into: [ :a :b | (a == b) | (a ~~ nil) ifTrue: [ a + b ] \
+     ifFalse: [ a ] ]",
+    "$a < $b and: [ ($a == $a) and: [ $a ~~ $b ] ]",
+];
+
+fn answers(setting: u8) -> Vec<String> {
+    let mut session = open(Mode::Parallel { workers: 1 }, setting);
+    DOITS.iter().map(|d| session.eval(d)).collect()
+}
+
+/// Skips a test where the system gives no executable region (off macOS on arm64: slice J2); on
+/// macOS on arm64 the region must be given.
+fn region_available() -> bool {
+    let given = mt_jit::Region::new().is_ok();
+    assert!(
+        given || !cfg!(all(target_os = "macos", target_arch = "aarch64")),
+        "macOS on arm64 gives the JIT its region (ADR-036 C.2)"
+    );
+    given
+}
+
+#[test]
+fn the_jit_answers_as_the_interpreter() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let off = answers(JIT_OFF);
+    assert_eq!(
+        mt_interp::jit::take_totals().entries,
+        0,
+        "the JIT off enters no code"
+    );
+    let on = answers(JIT_ON);
+    let t = mt_interp::jit::take_totals();
+    assert!(
+        t.compiled > 50 && t.entries > 100 && t.exits[mt_jit::EXIT_STEP_INSTR as usize] > 100,
+        "the JIT compiled, ran and exited at sends: {t:?}"
+    );
+    for ((doit, a), b) in DOITS.iter().zip(&off).zip(&on) {
+        assert_eq!(a, b, "JIT on: {doit}");
+    }
+    let stress = answers(JIT_STRESS);
+    let s = mt_interp::jit::take_totals();
+    assert!(
+        s.exits[mt_jit::EXIT_STRESS as usize] > 1000,
+        "the stress exited: {s:?}"
+    );
+    for ((doit, a), b) in DOITS.iter().zip(&off).zip(&stress) {
+        assert_eq!(a, b, "exit stress: {doit}");
+    }
+    mt_interp::jit::collect_stats(false);
+}
+
+/// B.3: compiled code charges what it executes, so a process counts the same steps with the JIT
+/// on, under its stress and off, whatever the quanta.
+#[test]
+fn compiled_code_counts_the_interpreters_steps() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doits = [
+        "| var x | x := 0. 1 to: 3000 do: [ :i | x := x + i ]. x",
+        "| var x | x := 0. [ x < 5000 ] whileTrue: [ x := x + 1 ]. x",
+        "| var x | x := nil. 1 to: 300 do: [ :i | x := Array new: 16 ]. x size",
+        "(1 to: 100) inject: 0 into: [ :a :b | a + b ]",
+        "| var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f value: n - 1) + \
+         (f value: n - 2) ] ]. f value: 12",
+        "[ 1 / 0 ] on: ZeroDivide do: [ :e | e return: 7 ]",
+    ];
+    for setting in [JIT_OFF, JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+        let reference: Vec<(String, u64)> = doits.iter().map(|d| session.steps(d, 997)).collect();
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        for (doit, want) in doits.iter().zip(&reference) {
+            for quantum in [7, 997, 100_000] {
+                assert_eq!(
+                    &session.steps(doit, quantum),
+                    want,
+                    "setting {setting}, quantum {quantum}: {doit}"
+                );
+            }
+        }
+    }
+}
+
+/// B.3: a compiled loop without sends reaches its polls: cancelled while unmasked, not while
+/// masked.
+#[test]
+fn a_compiled_loop_without_sends_is_cancelled_unless_masked() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_ON);
+    let mut process = session.process("[ true ] whileTrue");
+    for _ in 0..20 {
+        assert_eq!(
+            session
+                .interp
+                .run_for(&mut session.heap, &mut process, 10_000),
+            Step::Yield
+        );
+    }
+    assert!(
+        mt_interp::jit::take_totals().exits[mt_jit::EXIT_BUDGET as usize] > 0,
+        "the loop ran compiled to its quanta's ends"
+    );
+    process.cancel.mask_depth = 1;
+    process.cancel.request();
+    for _ in 0..5 {
+        assert_eq!(
+            session
+                .interp
+                .run_for(&mut session.heap, &mut process, 10_000),
+            Step::Yield,
+            "masked: no delivery"
+        );
+    }
+    process.cancel.mask_depth = 0;
+    let mut outcome = Step::Yield;
+    for _ in 0..5 {
+        outcome = session
+            .interp
+            .run_for(&mut session.heap, &mut process, 10_000);
+        if outcome != Step::Yield {
+            break;
+        }
+    }
+    assert_eq!(outcome, Step::Terminated(Termination::Cancelled));
+    mt_interp::jit::collect_stats(false);
+}
+
+/// B.8: the reference executor stays the interpreter, the session's JIT on or not.
+#[test]
+fn the_reference_executor_runs_no_compiled_code() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let mut session = open(Mode::Reference { seed: 1 }, JIT_ON);
+    assert_eq!(
+        session.eval("| var x | x := 0. 1 to: 3000 do: [ :i | x := x + i ]. x"),
+        "4501500"
+    );
+    let t = mt_interp::jit::take_totals();
+    assert_eq!((t.compiled, t.entries), (0, 0), "{t:?}");
+    mt_interp::jit::collect_stats(false);
+}

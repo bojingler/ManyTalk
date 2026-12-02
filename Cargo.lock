@@ -247,6 +247,7 @@ dependencies = [
  "mt-core",
  "mt-facilities",
  "mt-heap",
+ "mt-jit",
  "mt-ledger",
  "mt-process",
  "mt-sched",

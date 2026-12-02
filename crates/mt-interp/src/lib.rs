@@ -176,6 +176,7 @@ mod fetch;
 #[cfg(feature = "interp-stats")]
 pub mod interp_stats;
 mod invocations;
+pub mod jit;
 pub mod level0;
 #[cfg(feature = "level0-bound")]
 pub mod level0_bound;
@@ -233,6 +234,14 @@ pub use transactions::{Arming, Export, ReservationSite, TxHooks};
 /// [`executor::DRIVER_CHUNK`] —, unless `--speculation-window N` says otherwise; 0 is M6a's
 /// serial readiness, a policy and a debugging aid (§27.5: "limit speculative depth").
 pub const DEFAULT_SPECULATION_WINDOW: u32 = 16;
+
+/// The session's JIT setting off (ADR-036; [`World::jit_setting`]), the default.
+pub const JIT_OFF: u8 = 0;
+/// The JIT on (`--jit on`, `MANYTALK_JIT=on`).
+pub const JIT_ON: u8 = 1;
+/// The JIT on with B.1's exit stress (`MANYTALK_JIT_STRESS=exit`): every entry point of compiled
+/// code exits once before it runs, and `run_jit` enters again at the same `pc`.
+pub const JIT_STRESS: u8 = 2;
 
 /// The outcome of one interpreter step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -557,6 +566,15 @@ pub struct World {
     /// one record per worker on its own cache line since slice WS-L1.1), what `RuntimeDiagnostics
     /// levelZero` answers summed.
     level0_counters: level0::SessionCounters,
+    /// The session's JIT setting (ADR-036 B.1, B.9; slice WS-J1a; `--jit on|off`, `MANYTALK_JIT`,
+    /// off by default): [`JIT_OFF`], [`JIT_ON`] or [`JIT_STRESS`] (on, with B.1's exit stress,
+    /// `MANYTALK_JIT_STRESS=exit`). Set by the session before anything runs
+    /// ([`World::enable_jit`]) and read once per quantum by `Interpreter::run_for`'s dispatch, one
+    /// relaxed load beside [`World::level0`]'s.
+    jit: AtomicU8,
+    /// The session's code region (ADR-036 C.1), made by [`World::enable_jit`]: every worker's
+    /// [`mt_jit::Jit`] appends its code there.
+    jit_region: OnceLock<Arc<mt_jit::Region>>,
     /// The lessons of Level 0's predictor the workers share (ADR-028 J.4 item 3; slice WS-L2.3):
     /// consulted when a worker classifies a method and at each lesson, emptied by the reset
     /// (R.1), whose generation every worker's predictor compares once per quantum under the flag.
@@ -742,6 +760,8 @@ impl World {
             families: Mutex::new(HashMap::new()),
             family_count: AtomicUsize::new(0),
             level0: AtomicU8::new(Level0Form::Off as u8),
+            jit: AtomicU8::new(JIT_OFF),
+            jit_region: OnceLock::new(),
             level0_counters: level0::SessionCounters::default(),
             level0_lessons: level0_predictor::SharedLessons::new(),
         };
@@ -813,6 +833,37 @@ impl World {
     /// before anything runs: the session's (`Session::over_with`).
     pub fn set_level0_form(&self, form: Level0Form) {
         self.level0.store(form as u8, Ordering::Relaxed);
+    }
+
+    /// Turns the JIT on for the session (ADR-036 B.1; `--jit on`, `MANYTALK_JIT=on`), with B.1's
+    /// exit stress when `stress`, before anything runs: makes the session's code region, or
+    /// answers why the system refused it (C.1: the session then runs interpreted, and the caller
+    /// gives the one notice). The reference executor never compiles (B.8): its sessions do not
+    /// call this, and a worker of one runs interpreted even so.
+    pub fn enable_jit(&self, stress: bool) -> Result<(), mt_jit::Refused> {
+        if self.jit_region.get().is_none() {
+            let region = mt_jit::Region::new()?;
+            let _ = self.jit_region.set(region);
+        }
+        self.jit
+            .store(if stress { JIT_STRESS } else { JIT_ON }, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Whether the JIT is on for the session (one relaxed load, B.9's one test per quantum).
+    #[inline(always)]
+    pub fn jit(&self) -> bool {
+        self.jit.load(Ordering::Relaxed) != JIT_OFF
+    }
+
+    /// The session's JIT setting: [`JIT_OFF`], [`JIT_ON`] or [`JIT_STRESS`].
+    pub fn jit_setting(&self) -> u8 {
+        self.jit.load(Ordering::Relaxed)
+    }
+
+    /// The session's code region, once [`World::enable_jit`] made it.
+    pub(crate) fn jit_region(&self) -> Option<&Arc<mt_jit::Region>> {
+        self.jit_region.get()
     }
 
     /// The session's counters of restricted Level 0 (ADR-022 N.1, N.3; `RuntimeDiagnostics
@@ -1122,6 +1173,16 @@ pub struct Interpreter {
     /// step's fetch, located once per activation. No root: its oops are keys, and a round of the
     /// handshake invalidates every place.
     pub(crate) code_places: fetch::CodePlaces,
+    /// This worker's JIT (ADR-036; slice WS-J1a): its code table's native half, made at its first
+    /// `Plain` quantum with the session's JIT on; taken out while compiled code runs.
+    pub(crate) jit: Option<Box<mt_jit::Jit>>,
+    /// The code table's other half (ADR-036 B.2): each entry's method or block, at the entry's
+    /// index, a root of every collection — the code holds no oop —, kept here so that a
+    /// collection inside a helper call, while the [`mt_jit::Jit`] is taken out, still visits it.
+    pub(crate) jit_methods: Vec<Oop>,
+    /// Whether this worker runs no compiled code although the session's JIT is on: a worker of the
+    /// reference executor (ADR-036 B.8).
+    pub(crate) jit_refused: bool,
     /// The operation cache, entry selectors and spare native processes of the per-invocation
     /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
     pub(crate) operations: invocations::OperationCache,
@@ -1294,6 +1355,9 @@ impl Interpreter {
             known: None,
             cache: send::Cache::new(),
             code_places: fetch::CodePlaces::new(),
+            jit: None,
+            jit_methods: Vec::new(),
+            jit_refused: false,
             operations: invocations::OperationCache::default(),
             char_positions: primitives::CharPositions::default(),
             yield_requested: false,
@@ -1728,6 +1792,10 @@ impl Interpreter {
                 self.run_mode::<transactions::InAttempt>(heap, process, &mut left)
             } else if self.world.level0() {
                 self.run_level0(heap, process, &mut left)
+            } else if self.world.jit() {
+                // ADR-036 B.1, D.1 (slice WS-J1a): with the session's JIT on, the `Plain` quantum
+                // runs in `run_jit`, compiled code where it can; one test of the session's flag.
+                self.run_jit(heap, process, &mut left)
             } else {
                 self.run_mode::<mt_authority::Plain>(heap, process, &mut left)
             };
@@ -2300,6 +2368,9 @@ impl Roots for Interpreter {
         visitor(&mut self.special);
         self.selectors.trace(visitor);
         self.scratch.iter_mut().for_each(&mut *visitor);
+        // ADR-036 B.2 (slice WS-J1a): the code table's methods and blocks, in the same order at
+        // both of a compaction's visits; keyed by identity hash, so nothing is rebuilt.
+        self.jit_methods.iter_mut().for_each(&mut *visitor);
         self.pinned.iter_mut().for_each(&mut *visitor);
         self.parked.iter_mut().for_each(|p| p.trace(visit, visitor));
         let mut symbols = self.outcome_symbols;

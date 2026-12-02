@@ -421,6 +421,13 @@ impl Jit {
         matches!(self.entries[idx as usize].state, State::Refused)
     }
 
+    /// Refuses entry `idx` for good without compiling it (its method could not be read): it runs
+    /// interpreted.
+    pub fn refuse(&mut self, idx: u32) {
+        self.stats.refused += 1;
+        self.entries[idx as usize].state = State::Refused;
+    }
+
     /// Compiles entry `idx` from `info` (A.4: at its first activation): `Err` when its bytecodes
     /// cannot be compiled or the region is full, the entry then refused for good.
     pub fn compile(&mut self, idx: u32, info: &MethodInfo<'_>) -> Result<(), CompileError> {
