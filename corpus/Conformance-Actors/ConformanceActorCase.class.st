@@ -13,7 +13,10 @@ newest one with that name and the identity hash of its reference. A test
 that installs a script waits for the init turns of the actors the script names first (settle:),
 so that no init turn arrives at a checkpoint the script declares. Waits are polling loops that
 yield (waitUntil:), which both executors serve: the reference executor runs the other processes
-at each yield, the parallel one on its other workers (ADR-011 A.1, A.2)."
+at each yield, the parallel one on its other workers (ADR-011 A.1, A.2). A test that finds the
+ledger as it was reads its baseline once the session-wide counts hold still
+(quiescentLedgerCounts, slice WS-K58): the children earlier tests left behind — every accepted
+message holds one until it settles — settle while a later test runs."
 Class {
 	#name : #ConformanceActorCase,
 	#superclass : #TestCase,
@@ -152,6 +155,34 @@ ConformanceActorCase >> childCount [
 	"Live child records of the admission ledger (RuntimeDiagnostics ledgerCounts at: 1): every
 	accepted message holds one until it settles."
 	^ RuntimeDiagnostics ledgerCounts at: 1
+]
+
+{ #category : #diagnostics }
+ConformanceActorCase >> quiescentLedgerCounts [
+	"RuntimeDiagnostics ledgerCounts (§31) once they have held still across 1000 yields in a row,
+	at most 2000000 yields (slice WS-K58). The counts are session-wide: every accepted actor
+	message holds a child record until it settles, and every future and task until it does, so
+	the children an earlier test leaves behind settle while a later test runs — the announcements
+	SystemChangeNotifier has still to deliver after a test that installs and removes many methods
+	among them. A baseline read once the ledger holds still leaves out what earlier tests left
+	running. The wait is a polling loop that yields, like waitUntil:, which both executors
+	serve: the reference executor runs the other processes at each yield, the parallel one on its
+	other workers as well."
+	| var counts var still |
+	counts := RuntimeDiagnostics ledgerCounts.
+	still := 0.
+	1 to: 2000000 do: [ :i |
+		| now |
+		Processor yield.
+		now := RuntimeDiagnostics ledgerCounts.
+		now = counts
+			ifTrue: [
+				still := still + 1.
+				still = 1000 ifTrue: [ ^ now ] ]
+			ifFalse: [
+				counts := now.
+				still := 0 ] ].
+	^ counts
 ]
 
 { #category : #transfer }

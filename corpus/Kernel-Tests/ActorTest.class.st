@@ -6,7 +6,9 @@ the stage-3 plan are WS-D3's Conformance-Actors (round 2); the tests here are th
 of F-34.3-007, F-34.3-113 and F-34.3-115 and run under both executors (manytalk test and manytalk
 test --parallel): a test that must see a turn waiting polls RuntimeDiagnostics processes. The
 diagnostics of section 31.1 — RuntimeDiagnostics actors and waitChains — are checked where the
-waits arise (F-34.3-117's first version)."
+waits arise (F-34.3-117's first version). A test that finds the ledger as it was reads its
+baseline once the session-wide counts hold still (quiescentLedgerCounts, slice WS-K58): the
+children earlier tests left behind settle while a later test runs."
 Class {
 	#name : #ActorTest,
 	#superclass : #TestCase,
@@ -525,6 +527,34 @@ ActorTest >> childCount [
 	^ RuntimeDiagnostics ledgerCounts at: 1
 ]
 
+{ #category : #support }
+ActorTest >> quiescentLedgerCounts [
+	"RuntimeDiagnostics ledgerCounts (§31) once they have held still across 1000 yields in a row,
+	at most 2000000 yields (slice WS-K58). The counts are session-wide: every accepted actor
+	message holds a child record until it settles, and every future and task until it does, so
+	the children an earlier test leaves behind settle while a later test runs — the announcements
+	SystemChangeNotifier has still to deliver after a test that installs and removes many methods
+	among them. A baseline read once the ledger holds still leaves out what earlier tests left
+	running. The wait is a polling loop that yields, like waitUntil:, which both executors
+	serve: the reference executor runs the other processes at each yield, the parallel one on its
+	other workers as well."
+	| var counts var still |
+	counts := RuntimeDiagnostics ledgerCounts.
+	still := 0.
+	1 to: 2000000 do: [ :i |
+		| now |
+		Processor yield.
+		now := RuntimeDiagnostics ledgerCounts.
+		now = counts
+			ifTrue: [
+				still := still + 1.
+				still = 1000 ifTrue: [ ^ now ] ]
+			ifFalse: [
+				counts := now.
+				still := 0 ] ].
+	^ counts
+]
+
 { #category : #tests }
 ActorTest >> testRejectingMailboxRefusesWhenFull [
 	"C-6-007 (without a transfer, A4.4 adds it): a full rejecting mailbox signals MailboxFull
@@ -539,7 +569,7 @@ ActorTest >> testRejectingMailboxRefusesWhenFull [
 	recorder send: #holdUntil: with: flag.
 	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
 	recorder send: #note: with: #queued.
-	before := self childCount.
+	before := self quiescentLedgerCounts at: 1.
 	self should: [ recorder send: #note: with: #refused ] raise: MailboxFull.
 	self should: [ recorder request: #note: with: #refused ] raise: MailboxFull.
 	self assert: before equals: self childCount.
@@ -598,7 +628,7 @@ ActorTest >> testCancellingAWaitingSenderAcceptsNothing [
 	recorder send: #holdUntil: with: flag.
 	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
 	recorder send: #note: with: #queued.
-	before := self childCount.
+	before := self quiescentLedgerCounts at: 1.
 	sender := Task execute: [ Processor activeProcess name: 'waitingSender'. recorder request: #note: with: #never. #sent ].
 	self waitUntil: [ self isProcessNamed: 'waitingSender' waitingOn: #mailbox ].
 	sender cancel.
@@ -948,7 +978,7 @@ ActorTest >> testFullMailboxRefusesAnEnvelopeWithoutTransfer [
 	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
 	actor send: #note: with: #queued.
 	envelope := self newEnvelope: #stays.
-	before := RuntimeDiagnostics ledgerCounts.
+	before := self quiescentLedgerCounts.
 	self should: [ actor send: #receive: with: envelope ] raise: MailboxFull.
 	self assert: before equals: RuntimeDiagnostics ledgerCounts.
 	self assert: #stays equals: (envelope root at: 1).

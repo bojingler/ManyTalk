@@ -8,10 +8,12 @@ owns), and the rule that independent operations and safe callables take snapshot
 a plan with borrow or allocation requests (built with the three-field constructor; the request
 values arrive in M4) is InvalidCapture on futureUnder:, futureTransferTo:under:, Task
 execute:under:, execute:transferTo:under:, asSafeCallableUnder: and Generator on:under:, before
-acceptance — no child, no bound receiver, no ledger record (§4.21.2, §6.8.7, §6.9.3). Since slice
-WS-B8.1 (ADR-022 J row 3) a literal array of Symbols as an under: argument is the capture-plan
-literal its standard form CapturePlan snapshotting: #( ... ) answers, built once and taken by the
-façades as it is (testALiteralPlanIsBuiltOnce)."
+acceptance — no child, no bound receiver, no ledger record (§4.21.2, §6.8.7, §6.9.3; since slice
+WS-K58 the session-wide child count is compared from a baseline read once the ledger holds
+still, quiescentLedgerCounts, so the children of earlier tests settling meanwhile do not count).
+Since slice WS-B8.1 (ADR-022 J row 3) a literal array of Symbols as an under: argument is the
+capture-plan literal its standard form CapturePlan snapshotting: #( ... ) answers, built once and
+taken by the façades as it is (testALiteralPlanIsBuiltOnce)."
 Class {
 	#name : #CapturePlanTest,
 	#superclass : #TestCase,
@@ -34,6 +36,34 @@ CapturePlanTest >> planUnder: aPlan [
 	there is compiled to the capture-plan literal its standard form denotes (ADR-022 J row 3),
 	which this answers as it is."
 	^ aPlan
+]
+
+{ #category : #fixture }
+CapturePlanTest >> quiescentLedgerCounts [
+	"RuntimeDiagnostics ledgerCounts (§31) once they have held still across 1000 yields in a row,
+	at most 2000000 yields (slice WS-K58). The counts are session-wide: every accepted actor
+	message holds a child record until it settles, and every future and task until it does, so
+	the children an earlier test leaves behind settle while a later test runs — the announcements
+	SystemChangeNotifier has still to deliver after a test that installs and removes many methods
+	among them. A baseline read once the ledger holds still leaves out what earlier tests left
+	running. The wait is a polling loop that yields, like the conformance cases' waits, which
+	both executors serve: the reference executor runs the other processes at each yield, the
+	parallel one on its other workers as well."
+	| var counts var still |
+	counts := RuntimeDiagnostics ledgerCounts.
+	still := 0.
+	1 to: 2000000 do: [ :i |
+		| now |
+		Processor yield.
+		now := RuntimeDiagnostics ledgerCounts.
+		now = counts
+			ifTrue: [
+				still := still + 1.
+				still = 1000 ifTrue: [ ^ now ] ]
+			ifFalse: [
+				counts := now.
+				still := 0 ] ].
+	^ counts
 ]
 
 { #category : #tests }
@@ -244,10 +274,14 @@ CapturePlanTest >> testIndependentOperationsTakeSnapshotEntriesOnly [
 	"§4.21.2: allocation leases go to structured children only; §6.8.7: a planned future join
 	does not authorize borrowing; §6.9.3: a safe callable rejects borrowed bindings and leases.
 	Each independent operation rejects a plan with requests with InvalidCapture before
-	acceptance: no child, no ledger record, the transfer receiver still unbound."
+	acceptance: no child, no ledger record, the transfer receiver still unbound. The live child
+	count is session-wide, so its baseline is read once the ledger holds still
+	(quiescentLedgerCounts, slice WS-K58): read at once, it moved with the children earlier tests
+	had left behind as they settled during the body, and the comparison depended on scheduling
+	rather than on these operations."
 	| var counter children receiver message |
 	counter := 1.
-	children := RuntimeDiagnostics ledgerCounts at: 1.
+	children := self quiescentLedgerCounts at: 1.
 	receiver := TransferReceiver new.
 	{ self borrowingPlan. self allocatingPlan } do: [ :plan |
 		self should: [ [ 1 ] futureUnder: plan ] raise: InvalidCapture.
