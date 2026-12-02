@@ -1762,6 +1762,7 @@ mod tests {
             Reason::ResultAssemblyExhaustion,
             Reason::CleanupFailureNoDetail,
             Reason::VmFault,
+            Reason::StepLimit,
         ] {
             assert_eq!(Reason::from_u8(reason as u8), Some(reason));
             assert!(!reason.symbol().is_empty());

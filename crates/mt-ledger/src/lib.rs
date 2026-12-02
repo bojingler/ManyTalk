@@ -466,7 +466,11 @@ impl WaitList {
 // Minimal failure (§27.6.4)
 // ---------------------------------------------------------------------------------------------
 
-/// The reason codes of the minimal failure representation (§27.6.4, ADR-011 C.3).
+/// The reason codes of the minimal failure representation (§27.6.4, ADR-011 C.3). §27.6.4 lists
+/// its codes as a minimum, so the runtime adds its own: `VmFault`, and on the branch TESSERA
+/// `StepLimit` (ADR-019 B.12 and L.7 as amended for ADR-T01 H3), the failure a transaction's
+/// attempt is delivered when its step limit is reached. Every match over `Reason` and every
+/// enumeration of [`Reason::ALL`] names all eight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Reason {
@@ -484,11 +488,15 @@ pub enum Reason {
     CleanupFailureNoDetail = 5,
     /// A fatal interpreter error ended the process (`Step::Error`).
     VmFault = 6,
+    /// A transaction's attempt reached its step limit (`Transaction stepLimit:during:`; ADR-019
+    /// B.12 as amended for ADR-T01 H3, TESSERA): the attempt is aborted without its cleanups and
+    /// its reserved `TransactionFailure` delivered with the reason `#stepLimit`.
+    StepLimit = 7,
 }
 
 impl Reason {
     /// Every reason, in numeric order.
-    pub const ALL: [Reason; 7] = [
+    pub const ALL: [Reason; 8] = [
         Reason::ApplicationExhaustion,
         Reason::AdmissionExhaustion,
         Reason::EncodingExhaustion,
@@ -496,6 +504,7 @@ impl Reason {
         Reason::ResultAssemblyExhaustion,
         Reason::CleanupFailureNoDetail,
         Reason::VmFault,
+        Reason::StepLimit,
     ];
 
     /// The reason with numeric value `v`.
@@ -517,6 +526,7 @@ impl Reason {
             Reason::ResultAssemblyExhaustion => "resultAssemblyExhaustion",
             Reason::CleanupFailureNoDetail => "cleanupFailureNoDetail",
             Reason::VmFault => "vmFault",
+            Reason::StepLimit => "stepLimit",
         }
     }
 }
@@ -2788,6 +2798,17 @@ mod tests {
             assert!(!reason.symbol().is_empty());
         }
         assert_eq!(Reason::from_u8(42), None);
+        // ADR-019 B.12, L.7 as amended for ADR-T01 H3 (TESSERA): code 7, the eighth reason, and
+        // the first code past it is none.
+        assert_eq!(Reason::ALL.len(), 8);
+        assert_eq!(Reason::from_u8(7), Some(Reason::StepLimit));
+        assert_eq!(Reason::StepLimit.symbol(), "stepLimit");
+        assert_eq!(Reason::from_u8(8), None);
+        let limited = MinimalFailure::new(Reason::StepLimit, 5);
+        assert_eq!(
+            MinimalFailure::unpack(limited.pack()).and_then(|m| m.reason()),
+            Some(Reason::StepLimit)
+        );
         assert_eq!(
             MinimalFailure::default().reason(),
             Some(Reason::ApplicationExhaustion)

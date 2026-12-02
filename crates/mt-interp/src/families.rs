@@ -198,7 +198,9 @@ const ARRIVAL_DOOMED: u8 = 3;
 /// WS-F4.1): the transactional admission of a parallel collection's family — `#collectTransfer`
 /// refused with §11.9.6's message before its empty-input path (H.7). Without an attempt record —
 /// the rest of the step that ended an attempt, a `Process.txn` a test set by hand — the send is
-/// ordinary execution's: the row's ordinary function.
+/// ordinary execution's: the row's ordinary function. On the branch TESSERA (ADR-019 B.12 as
+/// amended for ADR-T01 H3) refused before effect while a step limit is live
+/// (`refuse_family_under_step_limit`).
 pub fn prim_collection_run_in_attempt(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -207,6 +209,16 @@ pub fn prim_collection_run_in_attempt(
 ) -> Out {
     if process.attempt.is_none() {
         return crate::structured::prim_collection_run(interp, heap, process, call);
+    }
+    // ADR-019 B.12 as amended for ADR-T01 H3 (TESSERA): no family starts under a step limit.
+    if process.step_limit().is_some() {
+        return refuse_family_under_step_limit(
+            interp,
+            heap,
+            process,
+            call,
+            "parallelCollect: and parallelDo: (primitive collectionRun)",
+        );
     }
     // H.6, J.3 (slice WS-F4.2): a candidate admits a nested operation only at its turn.
     if Interpreter::candidate_scope(process).is_some() {
@@ -217,7 +229,8 @@ pub fn prim_collection_run_in_attempt(
 
 /// `reductionRun` inside an attempt (ADR-020 H.1, K.4; the row's `fun_in_attempt`, slice
 /// WS-F4.1): the transactional admission of a reduction's family, whose combining nodes are members
-/// established in left-to-right postorder (§12.5), as [`prim_collection_run_in_attempt`].
+/// established in left-to-right postorder (§12.5), as [`prim_collection_run_in_attempt`] — under
+/// a live step limit refused as it is (TESSERA, ADR-T01 H3).
 pub fn prim_reduction_run_in_attempt(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -227,10 +240,46 @@ pub fn prim_reduction_run_in_attempt(
     if process.attempt.is_none() {
         return crate::structured::prim_reduction_run(interp, heap, process, call);
     }
+    if process.step_limit().is_some() {
+        return refuse_family_under_step_limit(
+            interp,
+            heap,
+            process,
+            call,
+            "parallelReduceFixed:initial: and parallelReduce:initial: (primitive reductionRun)",
+        );
+    }
     if Interpreter::candidate_scope(process).is_some() {
         return Ok(interp.park_for_turn(process));
     }
     crate::structured::reduction_run(interp, heap, process, call, true)
+}
+
+/// The refusal of a family's start inside a step limit (ADR-019 B.12 as amended for ADR-T01 H3,
+/// TESSERA; slice tessera-hood-steplimit): while a `Transaction stepLimit:during:` limit is live,
+/// `collectionRun` and `reductionRun` — the two rows whose attempt functions admit a family
+/// (H.1) — signal `TransactionEffectError` before effect, as `scopeRun` and `scopeFork` refuse a
+/// task scope inside a transaction: a member runs in a process of its own, whose steps the limit
+/// does not count (the recorded gap, ADR-T01 G item 3). Members started earlier in the attempt,
+/// outside the region, ran uncounted; their operation's join returned before the region's send
+/// ran.
+fn refuse_family_under_step_limit(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    what: &str,
+) -> Out {
+    let message = format!(
+        "{what} inside Transaction stepLimit:during: would start family members, whose steps the limit does not count (ADR-019 B.12)"
+    );
+    interp.signal_from_primitive(
+        heap,
+        process,
+        call,
+        global_names::TRANSACTION_EFFECT_ERROR,
+        &message,
+    )
 }
 
 /// `callbackLeaseGranted` inside an attempt (ADR-020 H.1, H.5, I.5, O; slices WS-F4.1, WS-A10.2):

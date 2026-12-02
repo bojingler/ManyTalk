@@ -14,7 +14,10 @@ Error, and not resumable: resuming me signals TransactionBoundaryError (§18.3).
 - tag: the schema's tag or the original class name, as a Symbol;
 - reason: #descriptive (the delivery is descriptive), #unsupported (a typed description whose
   schema names no class a reconstruction could establish), #encodingExhaustion or
-  #reconstructionExhaustion (reporting could not allocate, or a fault was injected);
+  #reconstructionExhaustion (reporting could not allocate, or a fault was injected), #stepLimit
+  (the transaction reached a step limit of Transaction stepLimit:during:, ADR-019 B.12 as
+  amended for ADR-T01 H3: no exception crossed; the tag is #StepLimitExceeded, a Symbol that
+  names no class, the origin #error);
 - minimal: the packed minimal record of §27.6.4 under exhaustion (a SmallInteger), or nil;
 - origin: #error when the exception that crossed was an Error, #nonError otherwise — decided by
   a class test, since extraction runs no method of the exception, isResumable included.
@@ -38,7 +41,9 @@ exceptions reach me; WS-X1.2 makes every read of shared storage the export makes
 attempt's (L.3) — projected payloads, a region-0 exception's fields, the references they hold —:
 its own tentative writes first, a reference into its discarded allocations making the delivery
 descriptive, and a read that cannot be made consistent retrying the transaction instead of
-delivering me."
+delivering me. On the branch TESSERA, slice tessera-hood-steplimit (ADR-T01 F row H3) delivers
+the reserved instance when a step limit ends a transaction: reason #stepLimit, the packed minimal
+record of reason code 7, no description (isStepLimit)."
 Class {
 	#name : #TransactionFailure,
 	#superclass : #Error,
@@ -51,7 +56,15 @@ Class {
 TransactionFailure class >> reasons [
 	"The reasons a TransactionFailure carries (ADR-019 L.6); the runtime names them by these
 	Symbols, so it finds them interned and fills the reserved instance without allocating."
-	^ #(#descriptive #unsupported #encodingExhaustion #reconstructionExhaustion)
+	^ #(#descriptive #unsupported #encodingExhaustion #reconstructionExhaustion #stepLimit)
+]
+
+{ #category : #constants }
+TransactionFailure class >> stepLimitTag [
+	"The tag of the failure a step limit's abort delivers (ADR-019 B.12 as amended for ADR-T01
+	H3): a Symbol only, which names no class — unlike #ResourceExhausted, no typed
+	reconstruction is expected for it —, named here so that the runtime finds it interned."
+	^ #StepLimitExceeded
 ]
 
 { #category : #constants }
@@ -74,7 +87,7 @@ TransactionFailure >> tag [
 
 { #category : #accessing }
 TransactionFailure >> reason [
-	"#descriptive, #unsupported, #encodingExhaustion or #reconstructionExhaustion."
+	"#descriptive, #unsupported, #encodingExhaustion, #reconstructionExhaustion or #stepLimit."
 	^ reason
 ]
 
@@ -109,6 +122,13 @@ TransactionFailure >> isDescriptive [
 TransactionFailure >> isExhaustion [
 	"Whether reporting was exhausted, so that only the minimal record and the tag survive."
 	^ reason == #encodingExhaustion or: [ reason == #reconstructionExhaustion ]
+]
+
+{ #category : #testing }
+TransactionFailure >> isStepLimit [
+	"Whether the transaction ended at a step limit of Transaction stepLimit:during: (ADR-019 B.12
+	as amended for ADR-T01 H3): nothing crossed, everything was rolled back."
+	^ reason == #stepLimit
 ]
 
 { #category : #'handler control' }

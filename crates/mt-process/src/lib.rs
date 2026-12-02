@@ -114,7 +114,7 @@ use mt_core::{
 use mt_heap::{Roots, Visit};
 
 pub use attempt::{
-    Attempt, AttemptKind, ChainMarks, Labels, Layer, MemberLink, MemberMode, RetryWait,
+    Attempt, AttemptKind, ChainMarks, Labels, Layer, MemberLink, MemberMode, RetryWait, StepMeter,
 };
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, FrameStack,
@@ -766,6 +766,29 @@ impl Process {
             .get(index)
             .filter(|f| f.generation == r.generation)
             .map(|_| index)
+    }
+
+    /// The step limit in force (ADR-019 B.12 as amended for ADR-T01 H3, TESSERA): the `limit` of
+    /// the innermost meter of the attempt's record whose frame is live, after dropping the meters
+    /// above it whose frames are gone; `None` without a record or a live meter. The frames die
+    /// innermost first and a meter's frame lies above the frames of the meters recorded before
+    /// it, so the live meters are a prefix of [`Attempt::meters`] and the innermost live one is
+    /// the lowest limit. One load and one compare when the record has no meter: `run_for`'s
+    /// dispatch asks it while `Process.txn` is set.
+    #[inline]
+    pub fn step_limit(&mut self) -> Option<u64> {
+        let attempt = self.attempt.as_deref_mut()?;
+        while let Some(meter) = attempt.meters.last() {
+            let live = self
+                .frames
+                .get(meter.frame.index as usize)
+                .is_some_and(|f| f.generation == meter.frame.generation);
+            if live {
+                return Some(meter.limit);
+            }
+            attempt.meters.pop();
+        }
+        None
     }
 
     /// Index of the top frame, if any.
@@ -1624,6 +1647,53 @@ mod tests {
             AuthorityContext::new(5, RegionId(1), SubdivisionId(3)),
         );
         assert_eq!((p.txn, p.attempt.is_none()), (None, true));
+    }
+
+    #[test]
+    fn the_step_limit_is_the_innermost_live_meters_and_dead_meters_are_dropped() {
+        // ADR-019 B.12 as amended for ADR-T01 H3 (TESSERA): a meter applies while its frame is
+        // live; the innermost live one answers, the dead ones above it are dropped where the
+        // limit is read, and a frame pushed into a dead meter's slot carries a fresh generation,
+        // which the meter never matches (ADR-036 B.10's counter, never reset).
+        let mut p = process();
+        assert_eq!(p.step_limit(), None, "no record");
+        p.stack.push(int(0));
+        let boundary = method_frame(&mut p, 0, 0);
+        p.attempt = Some(Box::new(Attempt::new(
+            AttemptId(1),
+            boundary,
+            1,
+            0,
+            0,
+            attempt::EntryCheckpoint::default(),
+        )));
+        p.txn = Some(AttemptId(1));
+        assert_eq!(p.step_limit(), None, "no meter");
+        p.stack.push(int(1));
+        let outer = method_frame(&mut p, 0, 0);
+        p.stack.push(int(2));
+        let inner = method_frame(&mut p, 0, 0);
+        let meters = &mut p.attempt.as_deref_mut().unwrap().meters;
+        meters.push(StepMeter {
+            frame: outer,
+            limit: 900,
+        });
+        meters.push(StepMeter {
+            frame: inner,
+            limit: 300,
+        });
+        assert_eq!(p.step_limit(), Some(300));
+        p.return_value(int(3));
+        assert_eq!(p.step_limit(), Some(900), "the inner frame returned");
+        assert_eq!(p.attempt.as_ref().unwrap().meters.len(), 1, "dropped");
+        // A frame in the outer one's slot after it returned is not the outer one.
+        p.return_value(int(4));
+        p.stack.push(int(5));
+        let again = method_frame(&mut p, 0, 0);
+        assert_eq!(again.index, outer.index);
+        assert_ne!(again.generation, outer.generation);
+        assert_eq!(p.step_limit(), None);
+        assert!(p.attempt.as_ref().unwrap().meters.is_empty());
     }
 
     #[test]

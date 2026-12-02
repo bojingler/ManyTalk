@@ -246,6 +246,25 @@
 //! (`mt_process::Attempt::written_objects`), read only while `Process.txn` is set and the record
 //! is a transaction's — never broader Level 0's chain —, an empty Array otherwise. Nothing of the
 //! modes, the barrier or the logs changes.
+//!
+//! # TESSERA's slice tessera-hood-steplimit: a step limit inside an attempt (ADR-T01 F row H3)
+//!
+//! [`prim_transaction_step_limit`] answers `Transaction stepLimit: aCount during: aBlock`
+//! (ADR-019 B.12 as amended): it records a `mt_process::StepMeter` — the block's activation and
+//! the absolute `Process.steps` value at which the attempt ends, never above the innermost live
+//! limit — in the record's `meters` (B.3 as amended) and activates the block. While `Process.txn`
+//! is set `Interpreter::run_for` reads the innermost live limit before each mode dispatch
+//! (`Process::step_limit`, which drops the meters whose frames are gone: one load and one compare
+//! without a meter), clamps the steps it gives [`InAttempt`] to the steps left under it and keeps
+//! the rest of the quantum (`Interpreter::run_metered`); at the limit
+//! `Interpreter::abort_step_limit` ends the attempt on F.6's path — its frames dropped without
+//! their cleanups, rolled back with its open layers, no retry — and delivers the reservation as
+//! `mt_ledger::Reason::StepLimit`'s minimal failure, the tag `#StepLimitExceeded`, the origin
+//! `#error` (`Interpreter::abort_exhausted`'s delivery, shared); a cancellation already
+//! unwinding inside the attempt wins. `Interpreter::step` makes the same test per call. While a
+//! limit is live the family-starting rows' attempt functions (`crate::families`) refuse with
+//! `TransactionEffectError` before effect. The interpreter's hot path inside an attempt is
+//! otherwise unchanged; ordinary execution reads nothing new.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -264,6 +283,7 @@ use mt_process::{
     MemberMode, NativeKind, NestedPhase, Pending, Process, RetryWait, Termination, WaitReason,
 };
 
+use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_slot, small};
 use crate::{Interpreter, Step, VmError};
@@ -1484,6 +1504,78 @@ pub fn prim_transaction_written_objects(
     })();
     interp.scratch.truncate(mark);
     Ok(PrimResult::Return(built?))
+}
+
+/// `Transaction class >> stepLimit: aCount during: aBlock` (`transactionStepLimit`; ADR-019 B.12
+/// as amended for ADR-T01 H3, TESSERA; slice tessera-hood-steplimit): evaluates `aBlock` with at
+/// most `aCount` further steps of this process and answers its value. Records a
+/// `mt_process::StepMeter` in the attempt's record — the block's activation, the first frame its
+/// evaluation pushes, and `min(steps + aCount, the innermost live limit)`, `steps + aCount`
+/// saturating, so an inner limit only lowers an outer one — and answers through
+/// `Step::ModeSwitch`, so that `Interpreter::run_for`'s dispatch clamps the attempt's steps at
+/// once; at the limit `Interpreter::abort_step_limit` ends the attempt. The limit applies while
+/// the block's frame is live: a return, a non-local return and an unwinding end it.
+///
+/// Fails into the method body for a count that is not a positive SmallInteger or a block with
+/// arguments (`InvalidArgument` there), and outside a transaction's attempt — no record, broader
+/// Level 0's chain record, the `afterCommit:` blocks — where the body signals
+/// `TransactionEffectError`: the block never runs unlimited. Inside a family member (ADR-020
+/// B.3) signals `TransactionEffectError` before effect: a member has no `atomic:` send to
+/// deliver at, and its steps are the recorded gap (ADR-T01 G item 3). Process state (§30.1),
+/// transactional, a guard inside a speculative attempt. A corpus choice for TESSERA's turns: the
+/// specification names no such message.
+pub fn prim_transaction_step_limit(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    if call.arity != 2 {
+        return Ok(PrimResult::Fail);
+    }
+    let block = call.arg(process, 1);
+    let Some(count) = call
+        .arg(process, 0)
+        .small_integer_value()
+        .and_then(|count| u64::try_from(count).ok())
+        .filter(|&count| count > 0)
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    if interp.block_arity(heap, block) != Some(0) {
+        return Ok(PrimResult::Fail);
+    }
+    let member = match process.attempt.as_deref() {
+        Some(attempt)
+            if process.txn.is_some() && attempt.kind == mt_process::AttemptKind::Transaction =>
+        {
+            attempt.member.is_some()
+        }
+        _ => return Ok(PrimResult::Fail),
+    };
+    if member {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "Transaction stepLimit:during: inside a member of a transaction-compatible operation: a member's steps are not counted (ADR-019 B.12, ADR-T01 G item 3)",
+        );
+    }
+    let limit = process.steps.saturating_add(count);
+    let limit = process.step_limit().map_or(limit, |outer| outer.min(limit));
+    // As a flattened `atomic:` evaluates its block (B.2): the block's activation replaces the
+    // send's receiver slot, and its value answers the send.
+    process.stack.truncate(call.base - 1);
+    let depth = process.frames.len();
+    let step = interp.invoke_block(heap, process, block, &[]);
+    if process.frames.len() > depth {
+        let frame = process.frame_ref(depth);
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.meters.push(mt_process::StepMeter { frame, limit });
+        }
+    }
+    Ok(PrimResult::Control(switched(step)))
 }
 
 /// `Transaction class >> afterCommit: aBlock` outside an attempt (ADR-019 H.4; §30.3; WS-T1.3):
@@ -2837,13 +2929,28 @@ impl Interpreter {
         pop_frame(process);
         let minimal = MinimalFailure::new(mt_ledger::Reason::ApplicationExhaustion, process.pid)
             .with_flag(mt_ledger::flags::DETAIL_OMITTED);
-        // Found, never interned: the delivery allocates nothing (the class name and `#error` are
-        // the image's Symbols).
+        self.deliver_reserved_minimal(heap, process, hooks, minimal, "ResourceExhausted")
+    }
+
+    /// The end of an outer attempt whose boundary F.6's abort or B.12's has popped: the
+    /// reservation, `Process.reserved_failure`, delivered as `minimal` — armed now, with the tag
+    /// Symbol `tag` and the origin `#error` (ADR-020 F.5) — and signalled at the `atomic:` send,
+    /// outside the transaction; delivered, it is forgotten, and the next entry takes a new one
+    /// (ADR-019 L.7). The Symbols are found, never interned, so the delivery allocates nothing
+    /// (`tag` is a class name or a Symbol the corpus names; nil when the image lacks it).
+    fn deliver_reserved_minimal(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        hooks: TxHooks,
+        minimal: MinimalFailure,
+        tag: &str,
+    ) -> Step {
         let symbol = |interp: &Interpreter, name: &str| {
             crate::runtime::find_symbol(heap, interp, name).unwrap_or(interp.nil)
         };
         let arming = Arming {
-            tag: symbol(self, "ResourceExhausted"),
+            tag: symbol(self, tag),
             origin: symbol(self, "error"),
         };
         let reserved = process.reserved_failure;
@@ -2856,6 +2963,51 @@ impl Interpreter {
             process.reserved_failure = Oop::NULL;
         }
         switched(self.signal_existing(heap, process, failure, FaultCompletion::PushValue))
+    }
+
+    /// B.12 as amended for ADR-T01 H3 (TESSERA; slice tessera-hood-steplimit): the attempt reached
+    /// the step limit in force (`Transaction stepLimit:during:`; `Interpreter::run_for`'s
+    /// dispatch, or `Interpreter::step`, found no step left under the innermost live meter). It
+    /// ends by F.6's path ([`abort_exhausted`](Self::abort_exhausted)), without a retry, which
+    /// would meet the same limit: every frame above its boundary goes without its cleanups —
+    /// `ensure:` and `ifCurtailed:` blocks inside do not run, since a cleanup could pass the limit
+    /// and all it could do is rolled back; native frames' bounded hooks run —, the attempt rolls
+    /// back with its open layers, the boundary pops, and the reservation is delivered at the
+    /// `atomic:` send as `MinimalFailure::new(Reason::StepLimit, pid)`, armed with the tag
+    /// `#StepLimitExceeded` — a Symbol only, which names no class — and the origin `#error`, so
+    /// its reason is `#stepLimit`. Handlers inside never see it. A cancellation already unwinding
+    /// inside the attempt wins, as in [`retry_attempt_for`](Self::retry_attempt_for): the attempt
+    /// is rolled back and the cancellation goes on below the boundary. A call outside an outer
+    /// attempt is a fatal layout error: a member never records a meter (the primitive refuses).
+    pub(crate) fn abort_step_limit(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
+        let Some(hooks) = self.tx_hooks else {
+            return Step::Error(VmError::Layout(
+                "an abort boundary without transaction hooks (ADR-019 A.6: mt_tx::install)",
+            ));
+        };
+        let Some(index) = process
+            .attempt
+            .as_ref()
+            .filter(|attempt| attempt.member.is_none())
+            .and_then(|attempt| process.live_index(attempt.boundary))
+        else {
+            return Step::Error(VmError::Layout(
+                "a step limit outside an outer attempt (ADR-019 B.12)",
+            ));
+        };
+        let cancelling = cancelling_above(process, index);
+        process.drop_frames_above(index);
+        let operand_base = process.frames[index].operand_base();
+        process.stack.truncate(operand_base);
+        if cancelling {
+            let cancelled = ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled));
+            self.begin_atomic_exit(process, index, cancelled);
+            return self.abort_cancelled(heap, process, index);
+        }
+        self.rollback_attempt(heap, process);
+        pop_frame(process);
+        let minimal = MinimalFailure::new(mt_ledger::Reason::StepLimit, process.pid);
+        self.deliver_reserved_minimal(heap, process, hooks, minimal, "StepLimitExceeded")
     }
 
     /// B.10's comparison at the commit (§28.3; WS-T1.3): whether the code-modification epoch is
@@ -3283,22 +3435,7 @@ impl Interpreter {
         // tentative and would run on a view no serialization explains (§16.3).
         // An `atomicNested:` layer's boundary carrying the cancellation outward counts as well
         // (ADR-020 G.5): the layer is discarded, the cancellation still unwinding.
-        let cancelling = process.frames[index + 1..].iter().any(|frame| {
-            matches!(
-                frame.kind,
-                FrameKind::Native(
-                    NativeKind::UnwindContinue(Pending::Terminate(Termination::Cancelled))
-                        | NativeKind::NestedBoundary {
-                            phase: NestedPhase::Exit {
-                                transfer: ExitTransfer::Pending(Pending::Terminate(
-                                    Termination::Cancelled
-                                )),
-                            },
-                        }
-                )
-            )
-        });
-        if cancelling {
+        if cancelling_above(process, index) {
             process.drop_frames_above(index);
             let operand_base = process.frames[index].operand_base();
             process.stack.truncate(operand_base);
@@ -3486,6 +3623,29 @@ impl Interpreter {
 // ---------------------------------------------------------------------------------------------
 // The nested boundary (ADR-020 B.2, G; §20.14; slice WS-T3.1)
 // ---------------------------------------------------------------------------------------------
+
+/// Whether a cancellation delivered inside the attempt whose boundary frame lies at `index` is
+/// unwinding its in-scope cleanups (ADR-019 B.6, B.7; §17.3): an `UnwindContinue` frame carrying
+/// it above the boundary, or an `atomicNested:` layer's boundary carrying it outward (ADR-020
+/// G.5). A retry ([`Interpreter::retry_attempt_for`]) and a step limit's abort
+/// ([`Interpreter::abort_step_limit`]) then end the attempt as B.7 ends a cancelled one.
+fn cancelling_above(process: &Process, index: usize) -> bool {
+    process.frames[index + 1..].iter().any(|frame| {
+        matches!(
+            frame.kind,
+            FrameKind::Native(
+                NativeKind::UnwindContinue(Pending::Terminate(Termination::Cancelled))
+                    | NativeKind::NestedBoundary {
+                        phase: NestedPhase::Exit {
+                            transfer: ExitTransfer::Pending(Pending::Terminate(
+                                Termination::Cancelled
+                            )),
+                        },
+                    }
+            )
+        )
+    })
+}
 
 /// Whether the innermost open layer of `process`'s attempt is the one whose `NestedBoundary` frame
 /// lies at `index`, its merge or discard still to come: the layer's presence on the record

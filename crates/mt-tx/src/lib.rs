@@ -60,6 +60,15 @@
 //! from its undo log and redo buffer (`mt_interp::transactions::prim_transaction_written_objects`),
 //! an empty Array outside a transaction.
 //!
+//! # TESSERA's slice tessera-hood-steplimit (ADR-T01 F row H3; ADR-019 B.12 as amended)
+//!
+//! [`PRIMITIVES`] registers `transactionStepLimit` (`Transaction class >> stepLimit: aCount
+//! during: aBlock`), process state and transactional: `aBlock` evaluated with at most `aCount`
+//! further steps of the attempt's process, whose attempt ends at the limit with the reserved
+//! `TransactionFailure` (reason `#stepLimit`, `mt_ledger::Reason::StepLimit`), delivered by
+//! [`export::reconstruct`] as F.6's exhaustion is; outside a transaction's attempt the row fails
+//! into its body (`mt_interp::transactions::prim_transaction_step_limit`).
+//!
 //! The acceptor loop, witnesses and closed children are built by M6's round-1 streams (§20,
 //! ADR-006 "Closed children", ADR-020): the families in `mt_interp::families`, the layers in
 //! `mt_interp::transactions`.
@@ -128,6 +137,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         transactions::prim_transaction_written_objects,
     ),
+    // ADR-T01 F row H3, ADR-019 B.12 as amended (slice tessera-hood-steplimit): a step limit
+    // inside the running attempt; process state, so transactional and a guard inside a
+    // speculative attempt. Outside a transaction's attempt it fails into its body, which signals.
+    PrimitiveEntry::new(
+        "transactionStepLimit",
+        E::ProcessState,
+        transactions::prim_transaction_step_limit,
+    ),
 ];
 
 #[cfg(test)]
@@ -165,8 +182,10 @@ mod tests {
     fn the_rows_fail_into_their_bodies_and_the_hooks_are_installed() {
         // ADR-019 A.6-A.7: without a block, outside an attempt, without hooks, the rows fail into
         // their method bodies — atomicRun takes a block of no argument; afterCommit: outside an
-        // attempt is its body's, which evaluates the block at once (H.4) —; isActive answers
-        // false outside an attempt (B.1, WS-T1.3). attemptsSnapshot is checked over an image.
+        // attempt is its body's, which evaluates the block at once (H.4); stepLimit:during:
+        // outside an attempt is its body's, which signals (B.12 as amended for ADR-T01 H3) —;
+        // isActive answers false outside an attempt (B.1, WS-T1.3). attemptsSnapshot is checked
+        // over an image.
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(
@@ -179,10 +198,15 @@ mod tests {
             ),
         );
         process.stack.push(mt_core::Oop::NULL);
-        for entry in PRIMITIVES
-            .iter()
-            .filter(|e| ["atomicRun", "afterCommit", "atomicNestedRun"].contains(&e.name))
-        {
+        for entry in PRIMITIVES.iter().filter(|e| {
+            [
+                "atomicRun",
+                "afterCommit",
+                "atomicNestedRun",
+                "transactionStepLimit",
+            ]
+            .contains(&e.name)
+        }) {
             let call = PrimCall {
                 name: entry.name,
                 method_slot: 0,
@@ -309,12 +333,14 @@ mod tests {
         // tessera-hood-connect (ADR-T01 F row H4): `netConnect`, an outgoing connection to a
         // loopback port, an external effect (forbidden); slice tessera-hood-data (ADR-T01 F row
         // H5): the data directory's seven, `dataAppend`, `dataRead`, `dataSize`, `dataList`,
-        // `dataDelete`, `dataReplace` and `dataTruncate`, external effects (forbidden).
+        // `dataDelete`, `dataReplace` and `dataTruncate`, external effects (forbidden); slice
+        // tessera-hood-steplimit (ADR-T01 F row H3): `transactionStepLimit`, process state
+        // (transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 308);
+        assert_eq!(entries.len(), 309);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -324,7 +350,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 96),
-                ("transactional", 170),
+                ("transactional", 171),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -384,6 +410,7 @@ mod tests {
             "sharedRegionControl",
             "atomicNestedRun",
             "transactionWrittenObjects",
+            "transactionStepLimit",
         ] {
             assert_eq!(class(name), T, "{name}");
         }

@@ -68,6 +68,12 @@
 //! targets of the undo log and the redo buffer, without runtime-protected objects, `var` bindings
 //! or the attempt's own allocations, for `Transaction writtenObjects`. It changes no log.
 //!
+//! **TESSERA's slice tessera-hood-steplimit** (branch `TESSERA`; ADR-T01 F row H3, ADR-019 B.3
+//! and B.12 as amended) adds [`Attempt::meters`], the live step limits of `Transaction
+//! stepLimit:during:` ([`StepMeter`]): no oop, nothing to trace, dropped with the record by a
+//! retry or an abort, so every attempt starts without one. `crate::Process::step_limit` reads
+//! the innermost live one.
+//!
 //! **Allocation-free rollback** (B.7, §27.6.8): everything a rollback calls here —
 //! [`UndoLog::entries`], [`EntryCheckpoint::restore_into`], [`QuotaCharges::charges`] and the
 //! `clear`s — swaps, truncates or reads, and allocates nothing.
@@ -81,6 +87,21 @@ use mt_heap::{AttemptStamp, Heap};
 
 use crate::family::{TxFamily, TxRoot};
 use crate::frame::FrameRef;
+
+/// A step limit of an attempt (ADR-019 B.12 as amended for ADR-T01 H3, TESSERA; `Transaction
+/// stepLimit: aCount during: aBlock`): the attempt ends when the process's step count reaches
+/// `limit` while `frame`, the activation of the limited block, is live. Kept in
+/// [`Attempt::meters`], innermost last; an inner limit is never above an outer one (the
+/// primitive records the minimum), and a meter whose frame is gone is dropped where the limit is
+/// read (`crate::Process::step_limit`). No oop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepMeter {
+    /// The limited block's activation: the limit applies while it is live (`Process::live_index`:
+    /// its index and its generation, which no reused slot carries; ADR-036 B.10).
+    pub frame: FrameRef,
+    /// The absolute `Process.steps` value at which the attempt ends.
+    pub limit: u64,
+}
 
 /// What the boundary frame waits for at the retry point (ADR-019 B.6 step 3), after the rollback
 /// and the backoff, before the next attempt begins.
@@ -936,6 +957,10 @@ pub struct Attempt {
     /// Broader Level 0's chain marks (ADR-028 B.2, B.7; slice WS-L2.1): zero in every record but
     /// an [`AttemptKind::Level0Chain`] one.
     pub chain: ChainMarks,
+    /// The live step limits of `Transaction stepLimit:during:`, innermost last (ADR-019 B.3, B.12
+    /// as amended for ADR-T01 H3, TESSERA): shared by the attempt's flattened `atomic:` blocks
+    /// and its `atomicNested:` layers, dropped with the record, so a retry starts with none.
+    pub meters: Vec<StepMeter>,
 }
 
 impl Attempt {
@@ -979,6 +1004,7 @@ impl Attempt {
             deferred_returns: Vec::new(),
             temporaries: Vec::new(),
             chain: ChainMarks::default(),
+            meters: Vec::new(),
         }
     }
 

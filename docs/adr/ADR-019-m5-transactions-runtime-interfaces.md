@@ -393,6 +393,13 @@ shared reads its mode makes that round 1's TM does not record (region-0 slots, C
 census reports beside the logs until WS-T2.2 turns them into read-set entries; no heap or image
 layout changes.
 
+*Amended 2026-12-03 (ADR-T01 H3, TESSERA):* the record also keeps `meters: Vec<StepMeter>`, the
+attempt's live step limits (B.12), innermost last, each `StepMeter { frame: FrameRef, limit: u64 }`
+— the activation of the limited block and the absolute `Process.steps` value at which the attempt
+ends. Flattened `atomic:` blocks and `atomicNested:` layers share the attempt's meters; a retry's
+new record starts with none, so every attempt gets a fresh limit. No oop, nothing to trace; no heap
+or image layout changes.
+
 **B.4 Entry.** `atomicRun` outside an attempt:
 
 1. secures the reporting reservation: `Process.reserved_failure` when it was allocated with the
@@ -537,6 +544,80 @@ orecs.
 frame's phases serve a nested boundary unchanged; `commit_attempt(child, Some(parent))` already
 relabels a child's chunks into its parent; `ChildRecord.derived_cancel` stays M6's. `atomicNested:`
 is not defined in M5: F-34.3-219 to F-34.3-223 are stage 6.
+
+**B.12 A step limit inside an attempt** (*added 2026-12-03 for ADR-T01 H3, TESSERA*).
+`Transaction stepLimit: aCount during: aBlock` (row `transactionStepLimit`, effect `processState`,
+transactional) evaluates `aBlock` with at most `aCount` further steps of this process and answers
+its value: it records `StepMeter { frame, limit }` with `limit = min(steps + aCount, the innermost
+live limit)` — `steps + aCount` saturating —, so an inner limit only lowers an outer one, activates
+the block and answers through `Step::ModeSwitch`, so that the dispatch below reads the new limit at
+once. `frame` is the block's activation: a limit applies while that frame is live (`live_index`), so
+a return, a non-local return and an unwinding end it, with no frame kind of its own; a meter whose
+frame is gone is dropped where the limit is read (`Process::step_limit`).
+
+- **Steps** are `Process.steps`, the count the quantum spends: a primitive is one step, a barrier
+  refill counts again, and the step that an attention yield or a chain switch gives back
+  (`exec::step`) is not counted, so the limit counts executed steps exactly as the quantum does. A
+  wait or a hold costs none.
+- **Misuse.** A count that is not a positive SmallInteger, or a block with arguments, fails into
+  the method body, which signals `InvalidArgument`. Outside a transaction's attempt — no attempt,
+  broader Level 0's chain record (ADR-028 B.2), the `afterCommit:` blocks — the primitive fails
+  into the body too, which signals `TransactionEffectError` (§4.11.4: the operation is unavailable
+  in the current transaction, of which there is none); the block never runs unlimited. No
+  transaction-only row refused outside an attempt before (`isActive` answers false,
+  `writtenObjects` an empty Array, `afterCommit:` runs its block at once); `TransactionEffectError`
+  is the transaction rows' class for misuse (`callbackLeaseGranted` anywhere but a member's start,
+  `exceptionOuter` below the boundary), and `InvalidArgument` stays the argument shape's. Inside a
+  family member (ADR-020 B.3) the primitive signals `TransactionEffectError` before effect: a
+  member has no `atomic:` send to deliver at, and counting members' steps is the gap below.
+- **The check.** While `Process.txn` is set, `Interpreter::run_for` reads the innermost live limit
+  before each mode dispatch — one load and one compare when no meter is live — and clamps the
+  steps it hands the attempt's mode to the steps left under it, keeping the rest of the quantum;
+  at zero the attempt ends by `abort_step_limit`, and the rest of the quantum then runs, so a limit
+  not reached never moves a quantum boundary. `Interpreter::step`, the one-step API, makes the same
+  test per call. Contract: the abort comes at the limit under the interpreter, and under compiled
+  code at the first poll past it (ADR-036 D.3; J3's compiled attempt mode takes the clamped budget,
+  one of zero or less at entry included). As built every step inside an attempt is interpreted
+  (ADR-036 D.1).
+- **The abort** is F.6's `abort_exhausted` path (ADR-020): every frame above the boundary is
+  dropped without running its cleanups — `ensure:` and `ifCurtailed:` blocks inside do not run: a
+  cleanup could pass the limit, and all it could do is rolled back; native frames' bounded
+  `RuntimeCleanup` hooks run —, the attempt is rolled back, its open layers included, the boundary
+  popped, and the reserved failure delivered at the `atomic:` send: the outer boundary's existing
+  reservation (L.7), armed at its delivery with the tag `#StepLimitExceeded` and the origin
+  `#error`, the reason `#stepLimit` and `MinimalFailure::new(Reason::StepLimit, pid)`, no detail
+  omitted, no description. Handlers inside — `on: Error do:`, `on: TransactionFailure do:` — never
+  see it, and the attempt's `afterCommit:` registrations go with the record. Exceeding a limit
+  inside an `atomicNested:` layer ends the whole attempt. `#StepLimitExceeded` is a Symbol only and
+  names no class (unlike `#ResourceExhausted`): no typed reconstruction is expected for it, and no
+  class should be added for one; `TransactionFailure class >> stepLimitTag` names it so that the
+  runtime finds it interned.
+- **A cancellation already unwinding wins**, as in `retry_attempt_for` (B.6): when the limit is
+  reached while a cancellation delivered inside the attempt unwinds its in-scope cleanups (an
+  `UnwindContinue` frame carrying it, or a layer's boundary carrying it outward, above the
+  boundary), the attempt is rolled back as B.7 rolls a cancelled attempt back and the cancellation
+  goes on below the boundary; no failure is delivered.
+- **Family members.** While a limit is live, the rows that start family members refuse before
+  effect with `TransactionEffectError`, as `scopeRun` and `scopeFork` refuse a task scope inside a
+  transaction: `collectionRun` (`parallelCollect:`, `parallelDo:` and their `under:` forms; its
+  `#collectTransfer` kind is refused in every transaction, H.7 of ADR-020) and `reductionRun`
+  (`parallelReduceFixed:initial:`, `parallelReduce:initial:` and their `under:` forms) — the two
+  rows whose attempt functions admit a family (ADR-020 H.1). Members started earlier in the
+  attempt, outside the region, ran uncounted; their operation's structured join returned before
+  the region's send could run, so none of them runs inside it. Counting members' steps through a
+  shared counter polled like the doom flag is a recorded gap (ADR-T01, TM4).
+- **Differences of the port's profile, not of this record**: a primitive is one step whatever its
+  length (charging long primitives by length would move the step clock of every rule that reads
+  it, ADR-032 E.7's included; callers bound inputs instead), and the activation depth limit stays
+  the global 4,096.
+- **The frame reference after ADR-036 J1a.** A `FrameRef` is `(index, generation)`, and
+  `live_index` compares both. Since J1a the generation counter is a `u64` beside the frame stack's
+  `#[repr(C)]` header (`FrameStack`), incremented by every push — `Process::push_frame`, and from
+  ADR-036 J1b a compiled activation, which B.10 has stamp it alike — and never reset
+  (`Process::rearm` goes on counting), so a reused slot carries a fresh stamp and a meter never
+  matches it. The one re-push of a frame record (`mt_facilities::shared`'s `arrive`, a queued
+  access's native frame set aside across a checkpoint) restores the same activation with its
+  stamp, never a block's. No further key is needed.
 
 ### C. Rollback coverage (§16.2, §17, §3.4.1)
 
@@ -1573,6 +1654,11 @@ typed schema lets it cross later boundaries. The specification names the class a
 carries, not its protocol: the accessors `description`, `tag`, `reason`, `minimal`, `origin` and
 `isDescriptive` are corpus choices.
 
+*Amended 2026-12-03 (ADR-T01 H3, TESSERA):* `reason` may also be `#stepLimit` — an attempt's step
+limit was reached (B.12); such a failure carries the packed minimal record, no description, the
+tag `#StepLimitExceeded` and the origin `#error`. `TransactionFailure` answers `isStepLimit`, and
+`TransactionFailure class >> reasons` lists `#stepLimit`; `isExhaustion` stays false for it.
+
 Its `origin` is `#error` when the exception that crossed was an `Error` and `#nonError`
 otherwise, decided by the class test the scope boundary uses (`Interpreter::is_error`), since
 extraction may run no application method (§19.11.5), `isResumable` included. Its `defaultAction`
@@ -1609,6 +1695,17 @@ X-27.6.10-03, F-34.3-184).
   one, the origin (L.6), the packed minimal record; no rejected reference is kept (§27.6.4,
   §19.11.11). The
   reservation is spent, and the next entry takes a new one.
+
+  *Amended 2026-12-03 (ADR-T01 H3, TESSERA):* the reserved failure is also delivered by B.12's
+  abort, armed at its delivery as F.6's outer exhaustion is (ADR-020 F.5, the WS-X2.1 note), with
+  the reason `#stepLimit` — the outer boundary's existing reservation, no new one, spent as under
+  exhaustion. `mt_ledger::Reason` gains `StepLimit = 7` (`stepLimit`), and `Reason::ALL` holds
+  eight: §27.6.4 lists its reason codes as a minimum, `VmFault = 6` being the precedent, so the
+  Foundation does not change. Every match over `Reason` and every enumeration of `Reason::ALL` was
+  checked: the one match is `Reason::symbol`; `from_u8` reads `ALL`; `mt-ledger`'s tests iterate
+  `ALL` and `mt-facilities`' failure test lists every reason (`StepLimit` added); `mt-interp`'s
+  `actors.rs` and `mt-ledger`'s `scopes.rs` construct reasons and match over none, and `leases.rs`
+  and `mt-ledger`'s `actors.rs` name none.
 - Causal depth: the schema's `causalLimit`, by default `Limits::causal_depth` (16), as built; the
   boundary encodes the escaping exception's `cause` chain as the futures' encoder does, cut by
   identity and marked truncated (F-34.3-183's mechanism).
@@ -1677,6 +1774,16 @@ before any effect.
 | `sharedRegionCreate` | `SharedRegion class >> create` | J.1 | `TransactionEffectError`, `ResourceExhausted` | authority | Forbidden |
 | `sharedRegionControl` | `SharedRegion >> control` | J.1, J.6 | `OwnershipError` | processState | Transactional |
 | `attemptsSnapshot` | `RuntimeDiagnostics class >> attempts` | N | never | diagnostics | Diagnostic |
+
+*Amended 2026-12-03 (ADR-T01 H3, TESSERA):* a row after `transactionWrittenObjects` (ADR-T01 H2),
+in `corpus/PRIMITIVES.md` and `mt-tx`'s `PRIMITIVES`:
+
+| Name | Corpus | Semantics | Signals | Effect | `TxClass` |
+|---|---|---|---|---|---|
+| `transactionStepLimit` | `Transaction class >> stepLimit: aCount during: aBlock` | B.12 | `InvalidArgument` (in the body: not a positive SmallInteger, not a niladic block), `TransactionEffectError` (in the body outside a transaction's attempt — the misuse class of the transaction rows, §4.11.4, not the argument shape's —; at the send inside a family member) | processState | Transactional |
+
+And to "Changed:" below: `collectionRun` and `reductionRun` refuse with `TransactionEffectError`
+before effect inside an attempt while a step limit is live (B.12).
 
 Changed: `allocationDomainSelect` accepts a `SharedRegion` (J.2); `sharedAt` and `sharedAtPut` go
 through the mode (D.3, D.4) and signal `AccessSuspended` where they signalled `OwnershipError` for

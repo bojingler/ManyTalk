@@ -1768,6 +1768,11 @@ impl Interpreter {
     /// in [`transactions::Level0`] too, as under `--level0`, and since slice WS-L2.1 in
     /// [`transactions::Level0Chain`] while it has an open chain — the dispatch inside
     /// `run_level0`; the flag-off branch is unchanged.
+    ///
+    /// On the branch TESSERA (slice tessera-hood-steplimit; ADR-019 B.12 as amended for ADR-T01
+    /// H3) the `InAttempt` arm first reads the step limit in force (`Process::step_limit`: one
+    /// load and one compare without a meter) and, under one, runs the attempt's steps clamped to
+    /// it (`run_metered`), the abort coming at the limit and the rest of the quantum after it.
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         // The measuring build `interp-stats` (slice WS-J0A): a quantum.
         #[cfg(feature = "interp-stats")]
@@ -1789,7 +1794,12 @@ impl Interpreter {
             let step = if process.kind.is_shell() {
                 self.run_speculative(heap, process, &mut left)
             } else if process.txn.is_some() {
-                self.run_mode::<transactions::InAttempt>(heap, process, &mut left)
+                // ADR-019 B.12 as amended for ADR-T01 H3 (TESSERA): a live step limit clamps
+                // the steps the attempt's mode is given — one load and one compare without one.
+                match process.step_limit() {
+                    None => self.run_mode::<transactions::InAttempt>(heap, process, &mut left),
+                    Some(limit) => self.run_metered(heap, process, &mut left, limit),
+                }
             } else if self.world.level0() {
                 self.run_level0(heap, process, &mut left)
             } else if self.world.jit() {
@@ -1803,6 +1813,46 @@ impl Interpreter {
                 Step::ModeSwitch => {}
                 other => return other,
             }
+        }
+    }
+
+    /// The steps of an attempt under a live step limit (ADR-019 B.12 as amended for ADR-T01 H3,
+    /// TESSERA; `Transaction stepLimit:during:`), `limit` the absolute `Process.steps` value the
+    /// innermost live meter names: at the limit the attempt ends by
+    /// [`Interpreter::abort_step_limit`] and the dispatch goes on with the whole of `left` —
+    /// the rest of the quantum —; below it [`transactions::InAttempt`]'s steps run, at most the
+    /// steps left under the limit, and the dispatch comes back with what remains of `left`, so a
+    /// limit not reached never moves a quantum boundary (main's answer 4 to the H3 draft).
+    /// Exact: the abort comes before the step past the limit (a step an attention yield gives
+    /// back is not counted, as the quantum does not count it). A yield that the limit's last
+    /// step itself requested gives way to the abort, which comes first.
+    #[inline(never)]
+    fn run_metered(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        left: &mut u32,
+        limit: u64,
+    ) -> Step {
+        let remaining = limit.saturating_sub(process.steps);
+        if remaining == 0 {
+            return self.abort_step_limit(heap, process);
+        }
+        let Ok(part) = u32::try_from(remaining) else {
+            return self.run_mode::<transactions::InAttempt>(heap, process, left);
+        };
+        if part >= *left {
+            return self.run_mode::<transactions::InAttempt>(heap, process, left);
+        }
+        let rest = *left - part;
+        let mut part = part;
+        let step = self.run_mode::<transactions::InAttempt>(heap, process, &mut part);
+        *left = rest + part;
+        match step {
+            // The part spent up to the limit: the dispatch comes back, reads the limit again —
+            // the meter may have ended meanwhile — and aborts or goes on with the rest.
+            Step::Yield if part == 0 && process.steps >= limit => Step::ModeSwitch,
+            other => other,
         }
     }
 
@@ -1880,7 +1930,15 @@ impl Interpreter {
         let step = if process.kind.is_shell() {
             exec::step::<transactions::Speculative>(self, heap, process)
         } else if process.txn.is_some() {
-            exec::step::<transactions::InAttempt>(self, heap, process)
+            // ADR-019 B.12 as amended for ADR-T01 H3 (TESSERA): `run_for`'s test, per call.
+            if process
+                .step_limit()
+                .is_some_and(|limit| process.steps >= limit)
+            {
+                self.abort_step_limit(heap, process)
+            } else {
+                exec::step::<transactions::InAttempt>(self, heap, process)
+            }
         } else if self.world.level0() {
             // ADR-028 B.5 (slice WS-L2.1): a process with an open chain steps in its mode.
             if process.level0_chain_open() {
