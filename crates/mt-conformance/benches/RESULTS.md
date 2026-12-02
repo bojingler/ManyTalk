@@ -49456,7 +49456,8 @@ time, which T0 left unchanged):
   one worker over a selection of Kernel-Tests (the classes from A and B, and `CapturePlanTest`) the
   interpreter (JIT off) fails it ("Expected 8 but was 1") where the JIT, the exit stress and the
   reference executor pass (the independent review's run, below). The JIT off on one worker agrees
-  with the oracle over the whole suite.
+  with the oracle over the whole suite. Since slice WS-K58 the test reads its baseline once the
+  ledger holds still, independent of what earlier tests left running.
 - `mt-interp`'s `tests/jit_spike.rs` (on the branch): 28 doits (the rows, blocks, non-local returns,
   exceptions, `ensure:`, `thisContext`, recursion through a block, a `doesNotUnderstand:`, large
   integers) answer with the JIT on and under the stress as with it off; the rows under
