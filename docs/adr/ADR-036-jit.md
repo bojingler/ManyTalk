@@ -1316,3 +1316,118 @@ counts identical with the JIT off, on and under the stress. Its one caution: the
 their results only in part, `Plain`'s not at all, as on main; the review's untimed runs found the
 nine rows' answers identical in the three settings. J1c's differential checks `Plain`'s final
 state (`RESULTS.md`'s section has the details).
+
+## Implementation notes (slice WS-J1a: the JIT's first part, 2026-12-02)
+
+F's J1a, built on the branch `ws-j1a` from main 39d42f89 after J0's go (the administrator,
+2026-12-02 09:25: "please go now for the JIT", D167), porting what fitted of WS-J0C's spike and
+none of its shortcuts. Behind `--jit on|off` (off by default) and `MANYTALK_JIT`, on `run`, `test`,
+`serve`, `mcp` and `verify --fixpoint`; `on` needs the parallel executor (B.8, ADR-011's
+amendment: with the reference executor, the default or `--reference`, a usage error, and
+`MANYTALK_JIT=on` ignored there). The `Plain` mode alone (D.1); arm64 on macOS alone, elsewhere the
+session runs interpreted with one notice (C.1). The documents: `docs/cli.md` ("The JIT"), the
+amendments of ADR-002, ADR-003, ADR-007, ADR-011, ADR-033 and ADR-034 this slice owns; ADR-015's
+H11 waits for slice J1b, since no code crosses workers here.
+
+**What compiles, what exits** (A.5 as J1a builds it, `mt_jit`'s `compile`):
+
+- *compiled*: the temporaries (the value stack's slot, or the materialised `Context`'s through
+  `rt_slot`'s check, a completed value refused for a store), the receiver's variables and
+  `pushGlobal`'s sealed binding through B.4's check inline, `pushLiteral` (the index checked at
+  compile time, the method's size again at run time), `pushOuterTemporary` (`outer_context`'s walk,
+  `rt_slot`'s check at each step), `pushSelf`, `pushNil`, `pushTrue`, `pushFalse`, `pop`, `dup`,
+  the jumps (a non-Boolean exits), `jumpBackward` with its poll, and `sendSpecial` with its poll:
+  `+`, `-`, `*`, `/`, `//`, `\\`, the comparisons with their overflow tests, `==` and `~~`, as the
+  interpreter's `special_fast_path` computes them (tested against it value by value);
+- *by a helper call*: `createBlock` without copied values — the interpreter's `create_block` through
+  the safe trait `mt_jit::Runtime`, a point at which a collection may run;
+- *left to the interpreter* (an exit, the instruction executed there, compiled code entered again at
+  the next entry point): **every `send`, `superSend` and return** — the part's defining limit, J1b's
+  —, `pushThisContext`, the outer and global stores, `createBlock` with copied values, an index the
+  method does not have, and unreached code.
+
+Entry points (B.1): `pc` 0, every backward jump's target, every poll's own `pc` (`jumpBackward`,
+`sendSpecial`), and the `pc` after every send, every instruction left to the interpreter and every
+conditional jump (where `mustBeBoolean`'s send comes back), each with the operand depth the code's
+static analysis gives there; a method whose depths disagree where paths meet is refused and runs
+interpreted.
+
+**B's mechanisms as built.**
+
+- *B.1*: `run_for` runs a `Plain` quantum in `run_jit` while the session's flag is on (one relaxed
+  load per quantum beside `World::level0`'s); at each turn the top frame's code field, else the code
+  table by identity hash, compiled at the first activation, its entry point at the frame's `pc`, else
+  one interpreter step. **The exit stress** (`MANYTALK_JIT_STRESS=exit`, a session setting) exits
+  at every entry point once before it runs, `run_jit` entering again past that exit: a superset of
+  B.1's "every poll and every continuation", since in J1a every continuation is an entry point.
+- *B.2*: no oop in machine code; `nil`, `true` and `false` and the heap's view in a context taken
+  again at every entry and after every helper call; no oop in a register across the helper call or
+  an exit; the code table's methods and blocks in the worker interpreter's roots
+  (`Interpreter::jit_methods`), held strongly in J1a (below).
+- *B.3*: the poll at every `jumpBackward` and `sendSpecial` — the budget, the worker's attention
+  word, then the mask depth and the request word, `accept`'s order —; each straight-line run charged
+  at its end and its exits giving back what the interpreter executes again, so that a process
+  counts the interpreter's steps (`mt-interp`'s `tests/jit.rs`: equal with the JIT off, on and
+  under the stress at quanta of 7, 997 and 100 000; the integrator's note on TESSERA's per-attempt
+  budget needs nothing more); a compiled loop without sends cancelled while unmasked, not while
+  masked (the same test file).
+- *B.4*: ADR-002's dispatch inline (that record's amendment), the decode's masks and shifts from
+  `mt-core`'s constants (made public for it: `Header0::FORMAT_SHIFT` and its kin,
+  `Header1::TAG_SHIFT`), so that a header change — TESSERA's stand-in bit among them — changes the
+  compiled check with it; no check removed.
+- *B.5*: `emit_ref_store`, the plain store with the no-op site's empty body; in the test builds that
+  observe every store (`mt_heap::STORE_SITE_OBSERVED`: `barrier-verify`, `frozen-verify`) no
+  compiled store at all, the instruction exiting to the interpreter's `set_slot` (ADR-033's
+  amendment).
+- *B.6*: nothing goes stale in J1a: no inline cache exists and every send is the interpreter's, so an
+  edit takes effect at the next send as it does interpreted; compiled code is never wrong (a method's
+  bytecodes never change). B.6's tests come with J1b's caches.
+- *B.7*: `locate` over the heap's space table (`mt_heap::JitView`: the base, each space's words and
+  bump pointer) with both checks, a failure the fatal error the interpreter's `locate` makes.
+- *B.8*: the reference executor never compiles: a worker of it makes no JIT whatever the session
+  says (`mt-interp`'s `tests/jit.rs`).
+- *B.10*: `mt_core::Stack` with its `#[repr(C)]` header for both stacks, the generation counter
+  beside the frames' header (`FrameStack`), `Frame` `#[repr(C)]` (160 bytes) with the code field
+  (`jit_index`, `jit_flush`, `jit_cont_pc`, `jit_cont`), `FrameKind` and `Marker` `#[repr(C, u8)]`
+  (ADR-003's amendment). Compiled code writes the value stack's length into its header at every exit
+  and before the helper call and reads it again after. **Memory safety does not rest on the
+  runtime**: `Jit::run` enters only where the top frame is a method or block activation with the
+  code's temporaries, at the entry's `pc` with exactly the operand depth the analysis gives there,
+  after reserving the room the code's deepest point needs (compiled code checks no capacity), and
+  the shim checks that the runtime's `create_block` left the frame and its operands as the contract
+  says. C.4's functions behind `mt-platform`'s `CodeRegion` (ADR-007's note).
+
+**The `unsafe`, per crate** (each block with its `// SAFETY:` comment): `mt-jit` four blocks and
+one `unsafe extern "C" fn` (the entry, the trait object's lifetime, the shim's two), five more in
+its tests; `mt-core` six blocks and `Send` and `Sync` in `stack` (one more in a test);
+`mt-platform` five blocks in `code_region.rs`. `mt-interp`, `mt-heap`, `mt-process` and `manytalk`
+hold none.
+
+**Departures, recorded; each J1b's unless said.**
+
+- *Code per worker* (A.3's P1, not P2): every worker compiles its own code into the session's one
+  region (C.1) and runs only what it wrote, so no instruction stream meets code another thread
+  wrote: no publication, no H11, no generation compare and no `isb` yet (B.6's, with J1b's shared
+  table, as the WS-J0C review's two checks asked; the code field's flush count is in place). The
+  code field's `jit_flush` is the table's count, which every table starts at a number no other table
+  holds, so a process that moved finds its frames' code stale and is looked up afresh.
+- *The code table holds its methods strongly* (B.2 has them weakly) and the region is not flushed
+  (A.4): once the region is full the table takes no entry and later methods run interpreted, so the
+  strong hold is bounded by the region; the flush, `MANYTALK_JIT_CODE_BUDGET` and the weak hold are
+  J1b's.
+- *The outer stores and `storeGlobal`* (A.5 compiles the former) stay the interpreter's.
+- *A sticky cancellation word* already accepted by its process makes each compiled poll exit (the
+  interpreter then delivers nothing): correct, slower, and only while such a process unwinds.
+- *`--jit on` with the default executor* is a usage error too: B.8 names `--reference`; the default
+  is the same executor, and a flag that silently changed nothing would mislead.
+
+**For slice J1b** (the integrator's note of 2026-12-02 on TESSERA): in J1a every send is the
+interpreter's, so its send path stays authoritative; J1b's inline caches must keep whatever the
+interpreter's send does before its lookup — TESSERA's forwarding of a stand-in in `send.rs` among
+it —: a cache's resolution never bypasses it.
+
+**Checks** (targeted, the integrator's batch running the full one): `mt-jit` 10 tests (the golden
+encodings, 65 forms, matched by `tools/a64_golden_check.py` against the system's assembler; W^X —
+a store into the published region faults, in a child process —; the special selectors' templates
+against the interpreter's fast path; entry points, depths and refusals); `mt-core`'s stack 5;
+`mt-process`'s layout 3; `mt-platform`'s region; `mt-interp`'s `tests/jit.rs` 4; the CLI's parse.
