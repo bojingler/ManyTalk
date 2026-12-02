@@ -1,13 +1,14 @@
 # ADR-036: The JIT compiler: a baseline tier on the interpreter's frames, a spike, slices J1 to J5
 
-Status: Proposed (2026-12-01; the engine plan's step J0, the administrator's decision D163). Written
-by slice WS-J0B beside WS-J0A, which measured where the interpreter's time goes; documents only, no
-code changed. Reviewed and revised the same day, the findings and their resolution at the end;
-WS-J0A's numbers cited and E.7 applied the same day (05:13 onward), which added question 8; its
-eight questions decided by D164 (2026-12-01 about 11:20), every one as recommended. It stays
-Proposed until J0's go/no-go. The spike of E is slice WS-J0C's, after this record and WS-J0A; J0's
-go/no-go follows the spike. The spike was built and read by WS-J0C on 2026-12-02 (its notes at the
-end): E.6 gives go; the go/no-go is the administrator's.
+Status: Accepted (2026-12-02, J0's go: the administrator's decision D167). Proposed on 2026-12-01
+(the engine plan's step J0, the administrator's decision D163). Written by slice WS-J0B beside
+WS-J0A, which measured where the interpreter's time goes; documents only, no code changed. Reviewed
+and revised the same day, the findings and their resolution at the end; WS-J0A's numbers cited and
+E.7 applied the same day (05:13 onward), which added question 8; its eight questions decided by D164
+(2026-12-01 about 11:20), every one as recommended. It stayed Proposed until J0's go/no-go. The
+spike of E is slice WS-J0C's, after this record and WS-J0A; J0's go/no-go follows the spike. The
+spike was built and read by WS-J0C on 2026-12-02 (its notes at the end): E.6 gives go; the
+administrator decided go (D167, 2026-12-02 09:25), J1a next.
 Date: 2026-12-01
 Spec: §3.3, §4.10, §5.2, §6, §8.2, §8.3, §16 to §20, §21 to §26, §28.3, §28.5, §29, §32, §34.4.
 ADR-001, -002, -003, -004, -006, -007, -011, -015, -019, -020, -021, -022, -023, -024, -026, -028,
