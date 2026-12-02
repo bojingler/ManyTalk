@@ -1,8 +1,8 @@
-"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. I reach my group's log through a port (TesseraLocalLogPort over TM1's one-replica log, TesseraWorldLogPort on a simulated group), and I apply every committed entry in index order, each in a transaction of its own with the index I applied through (applyThrough:; §2.2). open publishes the home's root; recover rebuilds the applied state from the log, applying every committed entry of the home in order. Before any state-dependent admission — open, a request, a lookup, a query — a replica that holds no term begins one (its log's beginTerm) and commits the term's allocation block (BLK, TesseraHomeEntries), its readiness entry (§2.1): it allocates OIDs and effect IDs only from blocks of its own term, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'), and commits a further block before a turn that the blocks it holds could not supply (the configuration's reserves). An evaluation that is refused leaves by TesseraTurnRefused with the leader's counters, so that the IDs it took stay burned. An OID under which nothing is published is spent — Rejected(ObjectGone) — when it lies in a block of an earlier term than the applied entry's, and Rejected(NotYetPublished) otherwise; spent is a function of the applied prefix. Every delivery — a keyed request, a status lookup, a strict query — is received into the leader's attempt queue (TesseraAttemptQueue, §6.2; receive:): a malformed key or binding is answered at once; a lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state records the key, the group of lookups, and otherwise becomes the attempt in progress with a position of its own; a query joins its query key's group. The first group is served in the slot (serveNext) and its one entry answers every member, each by the digest of its binding: a completion, or for a group of lookups one logged status observation — so a retry of a recorded key is answered by an observation, one for all the deliveries that wait together —; an attempt in progress that proposes nothing answers the members of its digest as it is answered and the others NotAdmitted(BindingNotRetained); a full queue or group answers NotAdmitted(QueueFull), Unavailable for a query. submit: and lookUp: are one delivery received and served at once (alone:operation:); a simulated world hands its deliveries between turns (worldServe:). The attempt in progress (evaluateAttempt:): its receiver checked (malformed otherwise), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the leader's block (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects that its result, its instructions and the published objects it wrote reach (T16), finds what changed by comparing with the versions applied those of the published objects it wrote (writtenPublished: what Transaction writtenObjects lists, H2, a store into the array that holds a kernel collection's elements counting as a store into the collection) and of what it publishes — what it did not write is neither traced nor encoded —, charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply the log through it, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). A transition records the expected versions of the published objects it changes, which every replica checks before it installs it; a mismatch is a consistency fault that quarantines the replica (§2.1; TesseraConsistencyFault). Lookups and queries are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). The ledger of elapsed time (§1.5): every replica applies the ticks (TCK, applyTick:at:) to the home's credited time, the readings of one term divided by the timer's rate bound; a leader where something waits on elapsed time has its voter commit ticks at the doubling offsets from the moment waiting begins, its voter taking the committed position and then its timer's reading (beginWaiting, worldWake:). Full checkpoints (§5.1; TM4's slice 4b): a CPT that every replica applies captures the home's state as of the entry before it (checkpointContent), the same everywhere, which the voter's store keeps once the entry's transaction is over (keepCopy); a leader asks its voter who holds a verified copy of the cut (holders) until two voters do (Appendix A), then commits the inclusion record INC, which carries a tick (qualify:); a replica that has applied nothing starts from its voter's verified copy and applies only the entries after its cut (restoreIfFresh). Once a replica has applied an INC, its voter's store drops its log's prefix through the INC's cut, as far as its own verified copy covers it (compactThrough:, §2.4; TM4's slice 4b2); a replica whose log dropped entries it has not applied — a compacted prefix, or a leader's checkpoint its voter installed in their place — is answered #compacted, sets its applied state aside (resetState) and starts again from its voter's copy (resetFromCopy). Retirement (§1.5; TM4's slice 4c): every replica applying a CPT records the revision its checkpoint captured (captured), and applying an INC that names a later cut, the completions that cut's checkpoint included and no earlier one did (includedRevision) start a retirement delay, its baseline the credited time once the INC's tick is credited — the anchor of their verified inclusion; while a delay runs something waits, and a leader where T_retire has been credited since a delay's baseline commits the retirement transition RET for every completion its checkpoint included, each key with its disposition (retireDue); every replica applying it drops the completion and keeps the key's evidence (retired), so that a delivery of a retired key, whatever its binding, is answered RetiredRequest(id, disposition) by a status observation (§1.4 rule 2, ahead of rule 3; OBS answers 8 and 9 of the port's own edition, decision T40), and a retired key never runs as new. A leader that commits a completion cuts a checkpoint within half the inclusion lag bound (scheduleCheckpoint, checkpointWake), as a new leader does that finds completions no qualifying checkpoint included. Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), sessions' closure and compaction."
+"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. I reach my group's log through a port (TesseraLocalLogPort over TM1's one-replica log, TesseraWorldLogPort on a simulated group), and I apply every committed entry in index order, each in a transaction of its own with the index I applied through (applyThrough:; §2.2). open publishes the home's root; recover rebuilds the applied state from the log, applying every committed entry of the home in order. Before any state-dependent admission — open, a request, a lookup, a query — a replica that holds no term begins one (its log's beginTerm) and commits the term's allocation block (BLK, TesseraHomeEntries), its readiness entry (§2.1): it allocates OIDs and effect IDs only from blocks of its own term, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'), and commits a further block before a turn that the blocks it holds could not supply (the configuration's reserves). An evaluation that is refused leaves by TesseraTurnRefused with the leader's counters, so that the IDs it took stay burned. An OID under which nothing is published is spent — Rejected(ObjectGone) — when it lies in a block of an earlier term than the applied entry's, and Rejected(NotYetPublished) otherwise; spent is a function of the applied prefix. Every delivery — a keyed request, a status lookup, a strict query — is received into the leader's attempt queue (TesseraAttemptQueue, §6.2; receive:): a malformed key or binding is answered at once; a lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state records the key, the group of lookups, and otherwise becomes the attempt in progress with a position of its own; a query joins its query key's group. The first group is served in the slot (serveNext) and its one entry answers every member, each by the digest of its binding: a completion, or for a group of lookups one logged status observation — so a retry of a recorded key is answered by an observation, one for all the deliveries that wait together —; an attempt in progress that proposes nothing answers the members of its digest as it is answered and the others NotAdmitted(BindingNotRetained); a full queue or group answers NotAdmitted(QueueFull), Unavailable for a query. submit: and lookUp: are one delivery received and served at once (alone:operation:); a simulated world hands its deliveries between turns (worldServe:). The attempt in progress (evaluateAttempt:): its receiver checked (malformed otherwise), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the leader's block (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects that its result, its instructions and the published objects it wrote reach (T16), finds what changed by comparing with the versions applied those of the published objects it wrote (writtenPublished: what Transaction writtenObjects lists, H2, a store into the array that holds a kernel collection's elements counting as a store into the collection) and of what it publishes — what it did not write is neither traced nor encoded —, charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply the log through it, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). A transition records the expected versions of the published objects it changes, which every replica checks before it installs it; a mismatch is a consistency fault that quarantines the replica (§2.1; TesseraConsistencyFault). Lookups and queries are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). The ledger of elapsed time (§1.5): every replica applies the ticks (TCK, applyTick:at:) to the home's credited time, the readings of one term divided by the timer's rate bound; a leader where something waits on elapsed time has its voter commit ticks at the doubling offsets from the moment waiting begins, its voter taking the committed position and then its timer's reading (beginWaiting, worldWake:). Full checkpoints (§5.1; TM4's slice 4b): a CPT that every replica applies captures the home's state as of the entry before it (checkpointContent), the same everywhere, which the voter's store keeps once the entry's transaction is over (keepCopy); a leader asks its voter who holds a verified copy of the cut (holders) until two voters do (Appendix A), then commits the inclusion record INC, which carries a tick (qualify:); a replica that has applied nothing starts from its voter's verified copy and applies only the entries after its cut (restoreIfFresh). Once a replica has applied an INC, its voter's store drops its log's prefix through the INC's cut, as far as its own verified copy covers it (compactThrough:, §2.4; TM4's slice 4b2); a replica whose log dropped entries it has not applied — a compacted prefix, or a leader's checkpoint its voter installed in their place — is answered #compacted, sets its applied state aside (resetState) and starts again from its voter's copy (resetFromCopy). Retirement (§1.5; TM4's slice 4c): every replica applying a CPT records the revision its checkpoint captured (captured), and applying an INC that names a later cut, the completions that cut's checkpoint included and no earlier one did (includedRevision) start a retirement delay, its baseline the credited time once the INC's tick is credited — the anchor of their verified inclusion; while a delay runs something waits, and a leader where T_retire has been credited since a delay's baseline commits the retirement transition RET for every completion its checkpoint included, each key with its disposition (retireDue); every replica applying it drops the completion and keeps the key's evidence (retired), so that a delivery of a retired key, whatever its binding, is answered RetiredRequest(id, disposition) by a status observation (§1.4 rule 2, ahead of rule 3; OBS answers 8 and 9 of the port's own edition, decision T40), and a retired key never runs as new. A leader that commits a completion cuts a checkpoint within half the inclusion lag bound (scheduleCheckpoint, checkpointWake), as a new leader does that finds completions no qualifying checkpoint included. Closing a session (§1.5; TM4's slice 4d): a request to close (TesseraSessionClose, closeSession:) waits in the attempt queue as its own group and is served in the slot once the leader's inherited proposals are resolved; the leader commits SessionClose — SCL [75, homeId, sessionId, kind, evidence], TesseraHomeEntries — only on evidence: the identity authority's certification that the session is closed at the authority (a statement of type 2 that verifies under the floor), whoever presents it, or a caller's request that the home's session record or a verified statement of the session's issuance shows to be the session's own caller's (another caller's is refused as unauthorized; a request with neither is NotAdmitted(SessionUnverified) and records nothing). Every replica applying it records the session as closed with the revision of its first closure (closed), and a later closure changes nothing; a close on a statement records no session record. A key under a closed session with no completion and no retirement evidence is answered ClosedSession by a status observation (§1.4 rule 4; OBS answer 3), to a lookup and to an attempt alike, and never runs; completions under it keep their answers until they retire. The home runs no timer of its own for this: a session it cannot verify closes there on the authority's certification alone. Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), the compaction of closed sessions to markers with their dispositions (4d2), certified coverage and ranges (Phase 0c)."
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
-	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signer', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting' ],
+	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signer', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -294,7 +294,7 @@ TesseraHome >> setConfiguration: aConfiguration log: aLogReference [
 
 { #category : #accessing }
 TesseraHome >> stateDigest [
-	"H over the applied state: the revision, the blocks committed, every object's version, every completion's receipt and every outbox item with its state, each in the order of its key's bytes, the ledger of elapsed time with its delays, the qualifying checkpoint known, the revisions captured and included, and every retired key with its disposition. Replicas that applied the same prefix answer the same digest (§2.2); the leader's counters and its schedule of ticks are its own and not in it."
+	"H over the applied state: the revision, the blocks committed, every object's version, every completion's receipt and every outbox item with its state, each in the order of its key's bytes, the ledger of elapsed time with its delays, the qualifying checkpoint known, the revisions captured and included, every retired key with its disposition, the session records and the sessions closed with the revisions of their first closures. Replicas that applied the same prefix answer the same digest (§2.2); the leader's counters and its schedule of ticks are its own and not in it."
 	| oids keys effectIds |
 	oids := versionBytes keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ].
 	keys := completions keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ].
@@ -308,7 +308,9 @@ TesseraHome >> stateDigest [
 		{ creditedTime. lastTick ifNil: [ #() ]. ((self canonicalKeysOf: delays) collect: [ :pair | { pair last. delays at: pair last } ]) asArray }.
 		qualified ifNil: [ #() ].
 		{ ((self canonicalKeysOf: captured) collect: [ :pair | { pair last. captured at: pair last } ]) asArray. includedRevision }.
-		((self canonicalKeysOf: retired) collect: [ :pair | { pair last. retired at: pair last } ]) asArray }
+		((self canonicalKeysOf: retired) collect: [ :pair | { pair last. retired at: pair last } ]) asArray.
+		((self canonicalKeysOf: sessions) collect: [ :pair | { pair last. sessions at: pair last } ]) asArray.
+		((self canonicalKeysOf: closed) collect: [ :pair | { pair last. closed at: pair last } ]) asArray }
 ]
 
 { #category : #serving }
@@ -330,11 +332,7 @@ TesseraHome >> unpublished: aReference [
 { #category : #admission }
 TesseraHome >> verifiedIssuance: someBytes [
 	"The statement of a session's issuance (type 1) that someBytes hold, if it verifies under the authority's credential and the floor (§6.5.5); nil otherwise."
-	| statement |
-	someBytes ifNil: [ ^ nil ].
-	statement := [ TesseraStatement fromSigned: someBytes ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ].
-	(statement notNil and: [ statement statementType = 1 ]) ifFalse: [ ^ nil ].
-	^ [ statement verifiedWith: suite signer: signer floor: floor roleKind: 2. statement ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ]
+	^ self verifiedStatement: someBytes type: 1
 ]
 
 { #category : #answering }
@@ -459,6 +457,7 @@ TesseraHome >> apply: someBytes at: aPosition [
 	entry first = 70 ifTrue: [ ^ self applyTick: entry at: aPosition ].
 	entry first = 73 ifTrue: [ ^ self applyInclusion: entry at: aPosition ].
 	entry first = 74 ifTrue: [ ^ self applyRetirement: entry ].
+	entry first = 75 ifTrue: [ ^ self applySessionClose: entry ].
 	^ TesseraEncodingError new signal: 'no home entry of type ' , entry first printString
 ]
 
@@ -844,17 +843,18 @@ TesseraHome >> alone: aRequest operation: aSelector [
 
 { #category : #queue }
 TesseraHome >> receive: aDelivery [
-	"A delivery { request. operation. delivery } received by the leader (§6.2): a key or binding that is malformed is answered at once; a status lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state records the key — a completion, or a retired key's evidence — (rules 2 and 3 of §1.4), the group of lookups, and otherwise becomes the attempt in progress; a query joins its query key's group, the query key the digest of its canonical form (one caller per image in TM2). A group formed takes a position."
+	"A delivery { request. operation. delivery } received by the leader (§6.2): a request to close a session is received apart (receiveClose:); a key or binding that is malformed is answered at once; a status lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state settles the key — a completion, a retired key's evidence, or its session closed at the home — (rules 2 to 4 of §1.4), the group of lookups, and otherwise becomes the attempt in progress; a query joins its query key's group, the query key the digest of its canonical form (one caller per image in TM2). A group formed takes a position."
 	| request operation key binding keyDigest kind |
 	request := aDelivery first.
 	operation := aDelivery at: 2.
 	operation = #query: ifTrue: [ ^ self place: aDelivery kind: #query key: (TesseraSha384 digestOf: request) digest: nil ].
+	operation = #closeSession: ifTrue: [ ^ self receiveClose: aDelivery ].
 	key := self keyFrom: request key.
 	key ifNil: [ ^ self answer: (aDelivery at: 3) with: (TesseraResponse malformed: 'a key that is malformed, past the key bound or not of this home') ].
 	binding := self bindingFrom: request binding.
 	binding ifNil: [ ^ self answer: (aDelivery at: 3) with: (TesseraResponse malformed: 'a binding that is malformed or past the binding bound') ].
 	keyDigest := TesseraRecords digestOf: key.
-	kind := (operation = #lookUp: or: [ (queue groupAt: #attempt key: keyDigest) isNil and: [ self records: keyDigest ] ])
+	kind := (operation = #lookUp: or: [ (queue groupAt: #attempt key: keyDigest) isNil and: [ (self records: keyDigest) or: [ closed includesKey: (key at: 5) ] ] ])
 		ifTrue: [ #lookup ]
 		ifFalse: [ #attempt ].
 	^ self place: aDelivery kind: kind key: keyDigest digest: (TesseraRecords digestOf: binding)
@@ -892,6 +892,7 @@ TesseraHome >> responsesFor: aGroup [
 	"{ delivery. response } for every member of aGroup, once its entry (or its attempt that proposed none) is resolved."
 	aGroup kind == #attempt ifTrue: [ ^ self submitFor: aGroup ].
 	aGroup kind == #lookup ifTrue: [ ^ self observeFor: aGroup ].
+	aGroup kind == #close ifTrue: [ ^ self every: aGroup gets: (self closeFor: aGroup head first) ].
 	^ self queryFor: aGroup
 ]
 
@@ -912,21 +913,22 @@ TesseraHome >> submitFor: aGroup [
 
 { #category : #queue }
 TesseraHome >> observeFor: aGroup [
-	"One logged observation of the key's durable status (§2.3), after the leader's readiness (§2.1; a replica that leads no term redirects), answers every member by its digest (§6.2): RetiredRequest with its disposition where the key's completion was retired, whatever a member's binding (§1.4 rule 2, ahead of rule 3; OBS answers 8 and 9 of the port's own edition, T40); Unrecorded with the observation's revision where the key is not recorded — only lookups wait so —; the recorded response otherwise."
-	| key completion disposition observation |
+	"One logged observation of the key's durable status (§2.3), after the leader's readiness (§2.1; a replica that leads no term redirects), answers every member by its digest (§6.2), by the first rule of §1.4's outcome decision that holds: RetiredRequest with its disposition where the key's completion was retired, whatever a member's binding (rule 2, ahead of rule 3; OBS answers 8 and 9 of the port's own edition, T40); the recorded response where a completion is established (rule 3); ClosedSession where the key's session is closed at the home (rule 4, OBS answer 3: no completion, and in the slot no unresolved proposal; the table is complete, no session fence before Phase 0's recovery lineages); Unrecorded with the observation's revision otherwise — only lookups wait so."
+	| key completion disposition observation isClosed |
 	key := self keyFrom: aGroup head first key.
 	self ensureReady ifNil: [ ^ self every: aGroup gets: (TesseraResponse redirect: log leaderHint) ].
 	completion := completions at: aGroup keyDigest ifAbsent: [ nil ].
 	disposition := retired at: aGroup keyDigest ifAbsent: [ nil ].
+	isClosed := closed includesKey: (key at: 5).
 	observation := TesseraRecords statusObservationKey: key revision: revision + 1 answer: (disposition
-		ifNil: [ completion ifNil: [ #unrecorded ] ifNotNil: [ :found | found status ] ]
+		ifNil: [ completion ifNil: [ isClosed ifTrue: [ #closedSession ] ifFalse: [ #unrecorded ] ] ifNotNil: [ :found | found status ] ]
 		ifNotNil: [ :code | code = 1 ifTrue: [ #retiredWasCommitted ] ifFalse: [ #retiredWasRejected ] ]).
 	self commit: (TesseraTce encode: (TesseraHomeEntries observation: observation)) type: #strictObservation.
 	disposition ifNotNil: [ :code | ^ self every: aGroup gets: (TesseraResponse retired: (code = 1 ifTrue: [ #WasCommitted ] ifFalse: [ #WasRejected ]) revision: revision) ].
 	^ aGroup members collect: [ :each |
 		{ each first.
 		completion
-			ifNil: [ TesseraResponse unrecorded: revision ]
+			ifNil: [ isClosed ifTrue: [ TesseraResponse closedSession: (key at: 5) revision: revision ] ifFalse: [ TesseraResponse unrecorded: revision ] ]
 			ifNotNil: [ :found | self withReferences: (found responseFor: each last) ] } ]
 ]
 
@@ -950,7 +952,7 @@ TesseraHome >> answer: aDelivery with: aResponse [
 
 { #category : #serving }
 TesseraHome >> evaluateAttempt: anAttempt [
-	"A key's attempt in progress on its own binding (§1.2 serialized admission, steps 3 and 4; §1.4's outcome decision), after the leader's readiness (ensureReady, §2.1; a replica that leads no term answers a redirect, §2.3) and, before its evaluation, a further block when the blocks held cannot supply a turn (ensureBlocks, §1.1.1): its completion once committed and applied; #recorded where the applied state records the key by then — a completion or a retired key —, which only an observation answers (§6.2); or the response of an attempt that proposed nothing. A block whose code this image does not hold makes the request malformed (T22). A completion committed makes a leader cut a checkpoint within half the inclusion lag bound (scheduleCheckpoint, §1.5)."
+	"A key's attempt in progress on its own binding (§1.2 serialized admission, steps 3 and 4; §1.4's outcome decision), after the leader's readiness (ensureReady, §2.1; a replica that leads no term answers a redirect, §2.3) and, before its evaluation, a further block when the blocks held cannot supply a turn (ensureBlocks, §1.1.1): its completion once committed and applied; #recorded where the applied state settles the key by then — a completion, a retired key, or its session closed at the home (§1.4 rules 2 to 4; a key under a closed session never runs) —, which only an observation answers (§6.2); or the response of an attempt that proposed nothing. A block whose code this image does not hold makes the request malformed (T22). A completion committed makes a leader cut a checkpoint within half the inclusion lag bound (scheduleCheckpoint, §1.5)."
 	| key binding arguments blocks refusal entry |
 	key := self keyFrom: anAttempt key.
 	binding := self bindingFrom: anAttempt binding.
@@ -959,6 +961,7 @@ TesseraHome >> evaluateAttempt: anAttempt [
 	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
 	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
 	(self records: (TesseraRecords digestOf: key)) ifTrue: [ ^ #recorded ].
+	(closed includesKey: (key at: 5)) ifTrue: [ ^ #recorded ].
 	blocks := self blocksOf: binding attempt: anAttempt.
 	blocks ifNil: [ ^ TesseraResponse malformed: 'a block whose code this image does not hold, or whose inputs are not values' ].
 	refusal := (self refusalOfSession: key statement: anAttempt statement) ifNil: [ self refusalOfBinding: binding ].
@@ -1239,7 +1242,7 @@ TesseraHome >> canonicalKeysOf: aDictionary [
 
 { #category : #checkpoints }
 TesseraHome >> checkpointContent [
-	"The home's applied state as of the index it applied through, as a full checkpoint's content (§5.1, Appendix A 'Checkpoints'; TM4's slices 4b and 4c): CKC [71, homeId, cutIndex, cutTerm, revision, blocks, rootOid, nextSerial, nextEffect, versions, completions, sessions, outbox, ledger, qualified, captured, retired, includedRevision] — the blocks committed; every object's version as the canonical OBJ bytes applied, in the order of their OIDs; each completion as [keyDigest, bindingDigest, outcome, revision, receipt]; each session as [sessionId, caller]; each outbox item as [effectId, state, OBX bytes]; the ledger as [creditedTime, lastTick, delays], each delay [cut, [capturedRevision, baseline]]; the qualifying checkpoint known, [cut, C, holders] or nil; each checkpoint captured and not yet included as [cut, revision]; each retired key as [keyDigest, disposition]; the revision the qualifying checkpoints have included. Every list in canonical order, so that replicas that applied the same prefix capture the same bytes. The port's own record: edition 16 encodes no checkpoint."
+	"The home's applied state as of the index it applied through, as a full checkpoint's content (§5.1, Appendix A 'Checkpoints'; TM4's slices 4b to 4d): CKC [71, homeId, cutIndex, cutTerm, revision, blocks, rootOid, nextSerial, nextEffect, versions, completions, sessions, outbox, ledger, qualified, captured, retired, includedRevision, closed] — the blocks committed; every object's version as the canonical OBJ bytes applied, in the order of their OIDs; each completion as [keyDigest, bindingDigest, outcome, revision, receipt]; each session as [sessionId, caller]; each outbox item as [effectId, state, OBX bytes]; the ledger as [creditedTime, lastTick, delays], each delay [cut, [capturedRevision, baseline]]; the qualifying checkpoint known, [cut, C, holders] or nil; each checkpoint captured and not yet included as [cut, revision]; each retired key as [keyDigest, disposition]; the revision the qualifying checkpoints have included; each session closed at the home as [sessionId, the revision of its first closure]. Every list in canonical order, so that replicas that applied the same prefix capture the same bytes. The port's own record: edition 16 encodes no checkpoint."
 	| oids |
 	oids := versionBytes keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ].
 	^ {
@@ -1264,7 +1267,8 @@ TesseraHome >> checkpointContent [
 		qualified.
 		((self canonicalKeysOf: captured) collect: [ :pair | { pair last. captured at: pair last } ]) asArray.
 		((self canonicalKeysOf: retired) collect: [ :pair | { pair last. retired at: pair last } ]) asArray.
-		includedRevision }
+		includedRevision.
+		((self canonicalKeysOf: closed) collect: [ :pair | { pair last. closed at: pair last } ]) asArray }
 ]
 
 { #category : #checkpoints }
@@ -1292,7 +1296,8 @@ TesseraHome >> restoreFrom: aContent [
 		aContent size >= 18 ifTrue: [
 			(aContent at: 16) do: [ :each | captured at: each first put: each last ].
 			(aContent at: 17) do: [ :each | retired at: each first put: each last ].
-			includedRevision := aContent at: 18 ] ].
+			includedRevision := aContent at: 18 ].
+		aContent size >= 19 ifTrue: [ (aContent at: 19) do: [ :each | closed at: each first put: each last ] ] ].
 	^ appliedIndex
 ]
 
@@ -1416,7 +1421,7 @@ TesseraHome >> worldCheckpoint [
 
 { #category : #initialization }
 TesseraHome >> resetState [
-	"The applied state of a replica that has applied nothing: no objects, blocks, completions, sessions or outbox items, an empty ledger, no checkpoint known or captured, no key retired, no term led. The configuration, the port, the attempt queue with what waits in it, the ledger's schedule epoch and a gate run's probe are not applied state, and stay (resetFromCopy)."
+	"The applied state of a replica that has applied nothing: no objects, blocks, completions, sessions or outbox items, an empty ledger, no checkpoint known or captured, no key retired, no session closed, no term led. The configuration, the port, the attempt queue with what waits in it, the ledger's schedule epoch and a gate run's probe are not applied state, and stay (resetFromCopy)."
 	table := TesseraHomeTable home: configuration home.
 	codec := TesseraObjectCodec on: table classes: (configuration classNames collect: [ :each | Smalltalk at: each ]).
 	revision := 0.
@@ -1446,7 +1451,8 @@ TesseraHome >> resetState [
 	captured := Dictionary new.
 	retired := Dictionary new.
 	includedRevision := 0.
-	checkpointWaiting := false
+	checkpointWaiting := false.
+	closed := Dictionary new
 ]
 
 { #category : #checkpoints }
@@ -1522,4 +1528,73 @@ TesseraHome >> checkpointWake [
 		do: [ :e |
 			leaderTerm := nil.
 			e return: nil ]
+]
+
+{ #category : #sessions }
+TesseraHome >> applySessionClose: anEntry [
+	"SCL [75, homeId, sessionId, kind, evidence] (§1.5 'Closing a session'): the session is closed at the home against new admission from this revision on. A session closed already keeps its first closure, from which its delay runs, and a later closure changes nothing but the revision. A close on a statement records no session record: the home has recorded no outcome under the session."
+	revision := revision + 1.
+	(closed includesKey: (anEntry at: 3)) ifFalse: [ closed at: (anEntry at: 3) put: revision ].
+	^ revision
+]
+
+{ #category : #admission }
+TesseraHome >> verifiedStatement: someBytes type: aType [
+	"The statement of type aType (R9.3: 1 a session's issuance, 2 a session closed at the authority) that someBytes hold, if it verifies under the authority's credential and the floor (§6.5.5); nil otherwise."
+	| statement |
+	someBytes ifNil: [ ^ nil ].
+	statement := [ TesseraStatement fromSigned: someBytes ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ].
+	(statement notNil and: [ statement statementType = aType ]) ifFalse: [ ^ nil ].
+	^ [ statement verifiedWith: suite signer: signer floor: floor roleKind: 2. statement ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ]
+]
+
+{ #category : #sessions }
+TesseraHome >> closeEvidenceOf: aClose [
+	"{ kind. evidence } of the SessionClose that a request to close may commit (§1.5 'Evidence for closing a session at a home'): { 2. H of the certification's bytes } on the identity authority's certification that the session is closed at the authority — a statement of type 2 naming the session that verifies under the floor, which serves whoever presents it —; { 1. the requester } at a caller's request, where the home's session record or a verified statement of the session's issuance names the requester. Otherwise the response that refuses it: unauthorized where the record or the statement names another caller (§1.4, 'The session's caller, and no other'), NotAdmitted(SessionUnverified) where there is neither, as for an attempt under the session; never on the caller's word."
+	| session certification issuance |
+	session := aClose session.
+	certification := self verifiedStatement: aClose statement type: 2.
+	(certification notNil and: [ certification body first = session ]) ifTrue: [ ^ { 2. TesseraSha384 digestOf: aClose statement } ].
+	aClose requester ifNil: [ ^ TesseraResponse notAdmitted: #SessionUnverified ].
+	(sessions includesKey: session) ifTrue: [
+		(sessions at: session) = aClose requester ifTrue: [ ^ { 1. aClose requester } ].
+		^ TesseraResponse unauthorized: 'the session belongs to another caller' ].
+	issuance := self verifiedIssuance: aClose statement.
+	(issuance isNil or: [ issuance body first ~= session ]) ifTrue: [ ^ TesseraResponse notAdmitted: #SessionUnverified ].
+	(issuance body at: 2) = aClose requester ifFalse: [ ^ TesseraResponse unauthorized: 'the statement of issuance names another caller' ].
+	^ { 1. aClose requester }
+]
+
+{ #category : #sessions }
+TesseraHome >> closeFor: aClose [
+	"A request to close a session, served in the slot (§1.5 'Closing a session') once the leader's readiness has resolved every proposal it inherited (§2.1; a replica that leads no term redirects): what the evidence refuses is answered so and records nothing (closeEvidenceOf:); a session closed at the home already stays as it was, its first closure answered; otherwise the leader commits SessionClose — SCL, log type sessionControl — and answers the revision of the closure."
+	| session evidence |
+	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
+	session := aClose session.
+	evidence := self closeEvidenceOf: aClose.
+	(evidence isKindOf: TesseraResponse) ifTrue: [ ^ evidence ].
+	(closed includesKey: session) ifTrue: [ ^ TesseraResponse closed: session revision: (closed at: session) ].
+	self
+		commit: (TesseraTce encode: (TesseraHomeEntries sessionCloseHome: configuration home session: session kind: evidence first evidence: evidence last))
+		type: #sessionControl.
+	^ TesseraResponse closed: session revision: (closed at: session)
+]
+
+{ #category : #serving }
+TesseraHome >> closeSession: aClose [
+	"A request to close a session (TesseraSessionClose; §1.5), received and served at once (alone:operation:): its answer is #closed with the revision of the session's closure at the home, or the refusal its evidence earns (closeFor:)."
+	^ self alone: aClose operation: #closeSession:
+]
+
+{ #category : #queue }
+TesseraHome >> receiveClose: aDelivery [
+	"A request to close a session received by the leader (§1.5, §6.2): malformed unless it is a TesseraSessionClose naming a session by its integer ID, its requester and its statement each by its bytes or none; otherwise it joins the group of the requests to close that carry the same session and evidence (coalescingKey), whose one answer serves them all."
+	| request |
+	request := aDelivery first.
+	((request isKindOf: TesseraSessionClose)
+		and: [ request session isInteger
+		and: [ (request requester isNil or: [ request requester class == ByteArray ])
+		and: [ request statement isNil or: [ request statement class == ByteArray ] ] ] ])
+			ifFalse: [ ^ self answer: (aDelivery at: 3) with: (TesseraResponse malformed: 'a request to close that names no session, or evidence that is not bytes') ].
+	^ self place: aDelivery kind: #close key: request coalescingKey digest: nil
 ]

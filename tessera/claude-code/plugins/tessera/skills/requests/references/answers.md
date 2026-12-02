@@ -22,6 +22,7 @@ already sent a delivery the home did not admit again under the same key, up to
 | `TesseraRejected` (`reason`, `detail`) | the request is recorded as rejected: a precondition that did not answer true, a failure the operation signalled, a result that is no value, a message to another home's object (`UndeclaredRead`), a break of deep immutability | done; it stays rejected under this request ID, a retry answers the same |
 | `TesseraRequestIdConflict` | the request ID already completed under another operation | a bug in the caller: one token names one operation |
 | `TesseraRequestRetired` (its text `WasCommitted` or `WasRejected`) | the request ran once and its record was retired (§1.5, after `T_retire`): its result is gone, the disposition remains | done; it never runs again under this request ID, and no retry brings the result back |
+| `TesseraSessionClosed` (its text names the session) | the request's session is closed at the home and the request never ran there (§1.4 rule 4, `ClosedSession`; §1.5): no key of the session will run there again | issue the work again under a **new session**: this answer is the proof that it never ran |
 | `TesseraUnavailable` | no authoritative answer now: the outcome may be unknown (the leader changed while it waited, the reply was lost), or the home could not admit it within the attempts | **retry under the same request ID**, later; its answer is authoritative once it comes. Its text says why: one naming `malformed` or a `LimitExceeded` bound will not change by retrying, fix the request |
 
 A message sent to a stand-in from outside a turn is a strict query (§2.3):
@@ -61,16 +62,33 @@ A caller below the façade — a raw delivery (`Tessera attemptOn:…`), another
 | `#requestIdConflict` | yes | the key completed under another binding | fix the caller |
 | `#unrecorded` | yes, at its revision | a status lookup found nothing recorded under the key, at `revision`; an attempt may still arrive later | submit the request (same key), or look up again |
 | `#retiredRequest` | yes | the key completed and its record was retired (§1.5); `disposition` is `#WasCommitted` or `#WasRejected`, the result is discarded; it answers every binding under the key, ahead of `#requestIdConflict` (§1.4 rule 2) | done |
+| `#closedSession` | yes | the key's session is closed at the home, and the key has no completion there: it never ran and never will (§1.4 rule 4); `session` names it; it answers a lookup and an attempt alike, after rules 2 and 3 | issue the work again under a new session |
+| `#closed` | yes | a request to close a session (`TesseraSessionClose`) committed `SessionClose`, or found it committed; `revision` is the first closure's (§1.5) | done; it closes the session at this home only, the authority closes it everywhere |
 | `#outcomeUnknown` | no | the attempt may or may not have committed (§2.5) | retry the same key |
 | `#notAdmitted` | no | this delivery proposed nothing; `text` names why: `QueueFull`, `BindingNotRetained`, `SessionUnverified`, `AllocationExhausted`, `LimitExceeded(…)` | retry the same key, except for `LimitExceeded`, which repeats |
 | `#redirect` | no | this replica does not lead; `text` hints the leader | send to the leader, same key |
-| `#malformed`, `#unauthorized` | no | refused before acceptance | fix the request |
+| `#malformed`, `#unauthorized` | no | refused before acceptance; a request to close another caller's session is `#unauthorized` | fix the request |
 | `#read` | yes | a strict query's result; `revision` its observation's | done |
 | `#queryFailed` | yes | the query failed, ordered after a `NoOp` | done |
 | `#mutationRequiresRequest` | yes | the query would change the home, ordered after a `NoOp` | use a request |
 | `#unavailable` | no | no service now; a deposed leader answers its queries so | read again later |
 | `#stale` | — | a stale read's result at `revision` of one replica, `text` { timeline. lineage } (T25) | use it as of that revision |
 | `#noCachedValue` | no | the replica has not reached the minimum position asked | another replica, or later |
+
+## Closing a session
+
+A session is open for at most `T_session` (Appendix A: 7 days) from its issuance, on the identity
+authority's clock; the authority then closes it and certifies the closure to the homes (§1.5).
+A caller that has finished with a session closes it at the authority, which closes it at every
+home. `Tessera closeSession: aSession at: aStandIn` closes it at one home only, on the caller's
+evidence: the home's record of the session, or the session's statement of issuance where the
+home has recorded nothing under it. The home never closes a session on a caller's word, and runs
+no timer of its own: a session it cannot verify closes there only on the authority's
+certification.
+
+Once the session is closed at a home, a key of it that never ran answers `ClosedSession` there
+(`TesseraSessionClosed`), the proof that the work never ran: only then issue it again under a new
+session. A key that completed keeps its result until its record is retired.
 
 ## Why it is safe to retry
 

@@ -78,12 +78,6 @@ TesseraProfile class >> effectIdReservation [
 	^ 65536
 ]
 
-{ #category : #sessions }
-TesseraProfile class >> sessionLifetimeMillis [
-	"Appendix A, Session lifetime T_session: at most 7 days open."
-	^ 604800000
-]
-
 { #category : #effects }
 TesseraProfile class >> effectBytes [
 	"Appendix A, Effects: at most 64 KiB in total per request, which the port reads as the sum of the requests' encoded instructions (edition 16 R8)."
@@ -154,4 +148,10 @@ TesseraProfile class >> inclusionLagMicros [
 TesseraProfile class >> retirementBatch [
 	"The most keys one retirement transition names: the port's own value, so that an entry of key digests (48 bytes each) and dispositions stays far below the entry bound (Appendix A gives none)."
 	^ 1024
+]
+
+{ #category : #sessions }
+TesseraProfile class >> sessionLifetimeMicros [
+	"Appendix A, Session lifetime T_session: at most 7 days open, in microseconds on the identity authority's own clock, from a session's issuance to its closure there, which the authority certifies to homes (§1.5). Gate runs may scale it to no less than 60 seconds and must report the value used (L3301)."
+	^ 604800000000
 ]

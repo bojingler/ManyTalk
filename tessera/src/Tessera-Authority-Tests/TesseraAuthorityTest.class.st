@@ -82,3 +82,28 @@ TesseraAuthorityTest >> testSessionsAreIssuedAndClosedByTheirCaller [
 	self assert: closed statementType equals: 2.
 	self assert: (self ask: authority to: #stateOfSession: with: { session }) equals: #closed
 ]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testSessionsCloseWhenTheirLifetimeEndsOnTheAuthoritysClock [
+	"§1.5 'Session lifetime': every session is issued with T_session (Appendix A: 7 days; scaled here to 60 s, no less) measured on the authority's own clock from its issuance; the authority closes it when that lifetime ends and not before, and certifies the closure (type 2) — which it refuses while the session is open —; a clock reading earlier than one already read changes nothing."
+	| authority first second none expired again |
+	authority := self newAuthority.
+	self should: [ self ask: authority to: #sessionLifetime: with: { 59999999 } ] raise: TesseraAuthorityRefused.
+	self ask: authority to: #sessionLifetime: with: { 60000000 }.
+	self ask: authority to: #closeExpiredAt: with: { 1000000 }.
+	first := (TesseraStatement fromSigned: (self ask: authority to: #issueSessionTo: with: { 'caller-A' utf8Encoded })) body first.
+	self ask: authority to: #closeExpiredAt: with: { 31000000 }.
+	second := (TesseraStatement fromSigned: (self ask: authority to: #issueSessionTo: with: { 'caller-B' utf8Encoded })) body first.
+	self should: [ self ask: authority to: #certificationOf: with: { first } ] raise: TesseraAuthorityRefused.
+	none := self ask: authority to: #closeExpiredAt: with: { 60999999 }.
+	self assert: none isEmpty.
+	expired := self ask: authority to: #closeExpiredAt: with: { 61000000 }.
+	self assert: (expired collect: [ :each | (TesseraStatement fromSigned: each) body first ]) asArray equals: { first }.
+	self assert: (TesseraStatement fromSigned: expired first) statementType equals: 2.
+	self assert: (self ask: authority to: #stateOfSession: with: { first }) equals: #closed.
+	self assert: (self ask: authority to: #stateOfSession: with: { second }) equals: #open.
+	self assert: (self ask: authority to: #certificationOf: with: { first }) equals: expired first.
+	again := self ask: authority to: #closeExpiredAt: with: { 50000000 }.
+	self assert: again isEmpty.
+	self assert: (self ask: authority to: #closeExpiredAt: with: { 91000000 }) size equals: 1
+]

@@ -133,6 +133,11 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
 - **Retirement**: `withRetirementAfter: micros inclusionLag: micros` in `configure:` scales
   `T_retire` (at least 60 s) and the inclusion lag bound; a completion then retires on its own and
   answers `#retiredRequest`; `ask: #inclusionLags` is the lag measured.
+- **Sessions**: `close: aSessionClose at: node` delivers a request to close a session — a
+  caller's, or the authority's certification relayed (requester `nil`); the authority's
+  `sessionLifetime:` scales `T_session` (at least 60 s) and `closeExpiredAt:` reads its clock
+  from the world's time (`self now * 1000`) and answers the certifications of the sessions it
+  closed; a key of a closed session answers `#closedSession`.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history (after compaction, the log from the base
   only: a run for the checker takes no checkpoint).

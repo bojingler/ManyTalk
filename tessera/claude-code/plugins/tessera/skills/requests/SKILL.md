@@ -7,11 +7,12 @@ description: >-
   and retrying under the same request ID; the rules of a turn (no effect but Tessera outbox
   enqueue:, no message to another home's object, clean blocks, results that are values or live
   references); strict queries and stale reads; and every answer — a recorded result,
-  TesseraRejected, TesseraRequestIdConflict, TesseraRequestRetired, TesseraUnavailable,
-  TesseraMutationRequiresRequest, and a home's raw responses (committed, rejected,
-  retiredRequest, outcomeUnknown, notAdmitted, redirect, read, queryFailed, unavailable, stale) —
-  with the caller's next step. Use when code sends to a remote
-  object, writes, sends or retries a TESSERA request, or handles a TESSERA answer or error.
+  TesseraRejected, TesseraRequestIdConflict, TesseraRequestRetired, TesseraSessionClosed,
+  TesseraUnavailable, TesseraMutationRequiresRequest, and a home's raw responses (committed,
+  rejected, retiredRequest, closedSession, outcomeUnknown, notAdmitted, redirect, read,
+  queryFailed, unavailable, stale) — with the caller's next step; closing a session (Tessera
+  closeSession:at:, T_session). Use when code sends to a remote object, writes, sends or retries
+  a TESSERA request, closes a session, or handles a TESSERA answer or error.
 ---
 
 # TESSERA requests and their answers
@@ -71,6 +72,7 @@ Tessera atomicOn: stock requestId: id do: [
 | `TesseraRejected` (`reason`, `detail`) | recorded as rejected: done, it stays so under this ID |
 | `TesseraRequestIdConflict` | the ID completed under another operation: fix the caller |
 | `TesseraRequestRetired` | the request ran once, and its record was retired after `T_retire` (its text `WasCommitted` or `WasRejected`): done, the result is gone and it never runs again |
+| `TesseraSessionClosed` | the session is closed at the home and the request never ran there (§1.4 rule 4): issue the work again under a **new session** |
 | `TesseraUnavailable` | not known now (the outcome may be unknown, or the home did not admit it): **retry under the same ID**, later; a text naming `malformed` or `LimitExceeded` will not change by retrying, so fix the request |
 
 Retry with backoff under the same request ID:
@@ -87,6 +89,16 @@ sell: anOrderId for: aSession
                 e return: nil ] ].
     ^ TesseraUnavailable new signal: 'no answer yet: retry later under the same request ID'
 ```
+
+## Closing a session
+
+A session is open for at most `T_session` (7 days) on the identity authority's clock; the
+authority then closes it and certifies the closure to the homes. A caller that has finished with
+a session closes it at the authority, which closes it everywhere; `Tessera closeSession: aSession
+at: aStandIn` closes it at one home, on the home's record of the session or its statement of
+issuance, never on the caller's word. After the closure a key of the session that never ran
+answers `TesseraSessionClosed`: only that proves the work never ran, so only then issue it again
+under a new session. Never abandon a session's unanswered request for a new session before.
 
 ## Reading without changing
 

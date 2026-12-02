@@ -2053,3 +2053,55 @@ conformance report. The administrator decided its open questions on 2026-12-02:
   - **Found on the way.** `ifNotNil:ifNil:` is not in the kernel (only `ifNil:ifNotNil:`): one in
     a home's turn stopped every simulated run, the world's baton held, without a word. Three
     class definitions sent to the image at once left one unanswered for 26 minutes; reported.
+- **Closing a session** (slice 4d, first part; 2026-12-02; §1.5 L826–843, §1.4 L626–638 and rule
+  4 L758, the cases L2395–2404).
+  - **The request.** `TesseraSessionClose` names the session, the requester (nil where no caller
+    asks: the identity authority's certification relayed by the deployment) and a signed
+    statement or none. It waits in the attempt queue as a group of its own, keyed by the digest
+    of all three, so that requests with other evidence never share an answer, and is served in
+    the slot after the leader's readiness, which resolves every inherited proposal.
+  - **Evidence.** The authority's certification, a statement of type 2 naming the session that
+    verifies under the floor, closes it whoever presents it. Otherwise the requester must be the
+    caller that the home's session record or a verified statement of issuance names: another
+    caller is unauthorized, and a request with neither is `NotAdmitted(SessionUnverified)` and
+    records nothing. Never on the caller's word: a guessed or not yet issued ID is refused, and
+    its owner's first request is still admitted (L2397, L2404).
+  - **The transition.** `SCL [75, homeId, sessionId, kind, evidence]` (log type
+    `sessionControl`): kind 1 a caller's request, evidence its `callerIdentity`; kind 2 the
+    certification, evidence `H` of its bytes. Every replica records the session as closed with
+    the revision of its first closure (`closed`, CKC field 19, in the state digest beside the
+    session records); a later closure changes nothing, and a close on a statement records no
+    session record. A request to close a closed session is answered with the first closure.
+  - **Answers.** A key under a closed session with no completion and no retirement evidence is
+    settled: a delivery joins the lookups, and an observation answers `ClosedSession` (OBS answer
+    3, edition 16's) with `TesseraResponse closedSession:revision:`, to a lookup and an attempt
+    alike, which never runs; completions keep their answers until they retire (rule 4 after
+    rules 2 and 3). The table is complete for every session (no session fence before Phase 0's
+    recovery lineages, §6.4.4). The façade signals `TesseraSessionClosed`; a caller closes its
+    session at a home with `Tessera closeSession:at:`.
+  - **Lifetime.** The authority issues every session with `T_session` (Appendix A: 7 days;
+    `sessionLifetime:` scales it, no less than 60 s) on its own clock, a monotonic reading that
+    only grows (`closeExpiredAt:`: on a simulated group the test reads it from the world's time;
+    across processes the authority's process reads its own timer, with 4f). It closes a session
+    whose lifetime has ended and answers its certification (`certificationOf:`, refused while
+    the session is open). The home runs no timer of its own: a session it cannot verify stays
+    open there until the certification arrives (L839, L841).
+  - **Not yet.** The home does not ask the authority for certifications: one reaches it when a
+    caller presents it or the deployment relays it; the requests for certified coverage, and
+    ranges (statement type 3), are Phase 0c's (TM6). The floor-revocation part of L2401–2402
+    needs a new floor at the home and the authority's renewed credential, the trust layer's
+    (T38, TM7). The history writer writes a close as `op: close` until the format's version 2
+    (4g). A close has no form on the wire yet: across processes it comes with the authority's
+    process (4f). The compaction of closed sessions, their markers and dispositions follow in
+    4d's second part.
+  - **Tested.** `TesseraSessionCloseTest` (one home): L2396 to L2400 (a close on another
+    caller's word, of an ID not yet issued, on another caller's statement, against a session
+    record, and the owner's close on its statement, with `ClosedSession` to a lookup and an
+    attempt and no session record), a certification presented by another caller, one that names
+    another session, a malformed request. `TesseraSessionLifetimeTest` (a simulated group,
+    `T_session` 60 s): an unverified session stays open past twice its lifetime with no
+    certification, the authority closes it at `T_session` and not before, and the home closes it
+    on the certification relayed (L2402 without the revocation, L2403); §7.3 step 2 (a gap
+    token answers `ClosedSession`, committed and rejected tokens their receipts); a closure
+    across a change of leader and a restart from a copy. `TesseraAuthorityTest`: lifetimes on
+    the authority's clock.

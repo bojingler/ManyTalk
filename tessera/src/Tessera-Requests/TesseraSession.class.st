@@ -36,3 +36,9 @@ TesseraSession >> setCaller: aCallerIdentity session: aSession statement: someBy
 	session := aSession.
 	statement := someBytes
 ]
+
+{ #category : #requests }
+TesseraSession >> closeRequest [
+	"A request to close this session at a home, by its caller, with its statement of issuance as evidence (§1.5)."
+	^ TesseraSessionClose session: session requester: caller statement: statement
+]

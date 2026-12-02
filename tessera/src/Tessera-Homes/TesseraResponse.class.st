@@ -1,4 +1,4 @@
-"I am a home's answer (TESSERA §1.4, ""One meaning per response""; §2.3). The authoritative kinds: #committed and #rejected (outcome the canonical bytes of the RES or REJ record, receipt those of the RCPT, revision the home revision of the completion), #requestIdConflict, #unrecorded (to a status lookup, at the revision of its observation), #retiredRequest (the key's completion was retired, §1.5; text, and disposition, #WasCommitted or #WasRejected; revision that of its observation; TM4's slice 4c). The non-authoritative #notAdmitted (text the reason: SessionUnverified, AllocationExhausted, LimitExceeded(transitionBytes), …), which says that this delivery proposed nothing. Refusals before acceptance: #malformed, #unauthorized. To a strict query: #read (outcome a RES, revision that of its observation), #mutationRequiresRequest, #unavailable, #queryFailed (outcome the REJ it would have recorded). To a stale read: #stale (outcome a RES, revision the one read, text { timeline. recovery lineage }; timelineRead, lineageRead) and #noCachedValue, the others as a strict query's. A #redirect names in text the voter last heard of as leader. references names the class of every live reference of the outcome, { oid. className } (edition 16's RES carries [7, timeline, oid] alone), which the home adds from its table. result, reason and detail decode the outcome; value decodes the result as a caller uses it, each live reference as a stand-in of its object's class (ADR-T01 D.4)."
+"I am a home's answer (TESSERA §1.4, ""One meaning per response""; §2.3). The authoritative kinds: #committed and #rejected (outcome the canonical bytes of the RES or REJ record, receipt those of the RCPT, revision the home revision of the completion), #requestIdConflict, #unrecorded (to a status lookup, at the revision of its observation), #retiredRequest (the key's completion was retired, §1.5; text, and disposition, #WasCommitted or #WasRejected; revision that of its observation; TM4's slice 4c), #closedSession (§1.4 rule 4: the key's session is closed at the home and the key has no completion there, so it never ran and never will; text, and session, the session's ID; TM4's slice 4d), #closed (a request to close a session committed SessionClose, or found it committed; revision the first closure's; session its ID). The non-authoritative #notAdmitted (text the reason: SessionUnverified, AllocationExhausted, LimitExceeded(transitionBytes), …), which says that this delivery proposed nothing. Refusals before acceptance: #malformed, #unauthorized. To a strict query: #read (outcome a RES, revision that of its observation), #mutationRequiresRequest, #unavailable, #queryFailed (outcome the REJ it would have recorded). To a stale read: #stale (outcome a RES, revision the one read, text { timeline. recovery lineage }; timelineRead, lineageRead) and #noCachedValue, the others as a strict query's. A #redirect names in text the voter last heard of as leader. references names the class of every live reference of the outcome, { oid. className } (edition 16's RES carries [7, timeline, oid] alone), which the home adds from its table. result, reason and detail decode the outcome; value decodes the result as a caller uses it, each live reference as a stand-in of its object's class (ADR-T01 D.4)."
 Class {
 	#name : #TesseraResponse,
 	#superclass : #ValueObject,
@@ -235,4 +235,23 @@ TesseraResponse >> disposition [
 	"A retired request's disposition, #WasCommitted or #WasRejected; nil for every other kind."
 	kind = #retiredRequest ifFalse: [ ^ nil ].
 	^ text asSymbol
+]
+
+{ #category : #'instance creation' }
+TesseraResponse class >> closedSession: aSession revision: aRevision [
+	"Authoritative (§1.4 rule 4): ClosedSession(sessionId) — the session is closed at the home against new admission, and the key has no completion there and never will: it never ran, and the work may be issued again under a new session (§1.5 'Session lifetime'). aSession in text; revision is that of the observation that found it."
+	^ self kind: #closedSession outcome: nil receipt: nil revision: aRevision text: aSession
+]
+
+{ #category : #'instance creation' }
+TesseraResponse class >> closed: aSession revision: aRevision [
+	"The answer to a request to close a session that the home accepted (§1.5 'Closing a session'): SessionClose(sessionId) is committed, at aRevision — by this request, or by an earlier closure, which a later one leaves as it is. aSession in text."
+	^ self kind: #closed outcome: nil receipt: nil revision: aRevision text: aSession
+]
+
+{ #category : #accessing }
+TesseraResponse >> session [
+	"The session that a ClosedSession or a closure names; nil for every other kind."
+	(kind = #closedSession or: [ kind = #closed ]) ifFalse: [ ^ nil ].
+	^ text
 ]

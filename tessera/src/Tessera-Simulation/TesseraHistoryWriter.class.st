@@ -66,11 +66,20 @@ TesseraHistoryWriter >> faultPairs: aLogLine [
 
 { #category : #records }
 TesseraHistoryWriter >> invocation: anEvent [
-	"{ time. #invoke. delivery. node. operation. request }: the pairs of an invoke event; nil for the opening of the home, which no caller sends."
+	"{ time. #invoke. delivery. node. operation. request }: the pairs of an invoke event; nil for the opening of the home, which no caller sends. A request to close a session is written as op close with its session, its requester (authority for the authority's certification relayed) and whether it carries the certification; the checker's format takes it with its version 2 (TM4's slice 4g)."
 	| request op |
 	(anEvent at: 5) = #open ifTrue: [ ^ nil ].
 	request := anEvent at: 6.
 	op := anEvent at: 5.
+	op = #closeSession: ifTrue: [
+		^ { 'kind' -> 'invoke'.
+			'caller' -> (request requester ifNil: [ 'authority' ] ifNotNil: [ :bytes | bytes asString ]).
+			'connection' -> (anEvent at: 3).
+			'attempt' -> ('d' , (anEvent at: 3) printString).
+			'op' -> 'close'.
+			'node' -> (anEvent at: 4).
+			'session' -> request session.
+			'certified' -> (request statement notNil and: [ ([ (TesseraStatement fromSigned: request statement) statementType ] on: Error do: [ :e | e return: nil ]) = 2 ]) } ].
 	op = #readStale: ifTrue: [ | query |
 		query := TesseraTce decode: request first.
 		^ { 'kind' -> 'invoke'. 'caller' -> 'query'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'op' -> 'readStale'. 'node' -> (anEvent at: 4). 'query' -> (self binding: { 11. query at: 2. query at: 3. query at: 4. #(). #() }). 'minimum' -> (request last ifNotNil: [ :position | self object: { 'lineage' -> position first. 'timeline' -> (position at: 2). 'revision' -> (position at: 3) } ]) } ].
@@ -147,6 +156,7 @@ TesseraHistoryWriter >> outcome: anOutcome [
 
 { #category : #records }
 TesseraHistoryWriter >> record: aPayload [
+	"The record of a committed entry as the format writes it; a SessionClose (SCL, 75) as { session }, the shape the checker's reader takes for an entry that closes a session (checker.md, 'Not yet checked'); a record the format does not know by its code."
 	| code |
 	code := aPayload first.
 	code = 69 ifTrue: [ ^ self object: #() ].
@@ -170,6 +180,7 @@ TesseraHistoryWriter >> record: aPayload [
 		observation := aPayload at: 2.
 		(observation at: 2) = 1 ifTrue: [ ^ self object: { 'observation' -> 'status'. 'key' -> (self key: (observation at: 3)). 'answer' -> (observation at: 5) } ].
 		^ self object: { 'observation' -> 'read'. 'query' -> (TesseraTce hexOf: (observation at: 3)). 'result' -> (self outcome: (observation at: 5)) } ].
+	code = 75 ifTrue: [ ^ self object: { 'session' -> (aPayload at: 3) } ].
 	^ self object: { 'code' -> code }
 ]
 

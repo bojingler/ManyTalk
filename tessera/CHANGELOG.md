@@ -53,6 +53,18 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   (`withRetirementAfter:inclusionLag:`). `TesseraRetirementTest` covers retirement and its
   answers, rejections, withheld storage, lookups across the retirement (L2143–2144, L2176), a
   change of leader and a restart from a copy.
+- **Closing a session** (TM4's slice 4d, first part; §1.5, §1.4 rule 4): a request to close a
+  session (`TesseraSessionClose`; `Tessera closeSession:at:` for a caller) commits `SessionClose`
+  (`SCL`, the port's record 75) only on evidence: the identity authority's certification that the
+  session is closed there, whoever presents it, or the request of the caller that the home's
+  session record or a verified statement of issuance names; another caller is unauthorized, and
+  a request with neither is `NotAdmitted(SessionUnverified)` and records nothing. A key of a
+  closed session that never ran answers `ClosedSession` (`#closedSession`; the façade signals
+  `TesseraSessionClosed`) to a lookup and an attempt, and never runs; completed keys keep their
+  results. The authority issues sessions with `T_session` on its own clock (`sessionLifetime:`,
+  `closeExpiredAt:`) and certifies each closure (`certificationOf:`); the home runs no timer of
+  its own. `TesseraSessionCloseTest` covers the cases of L2396–2400, `TesseraSessionLifetimeTest`
+  expiry, §7.3 step 2, a change of leader and a restart from a copy.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own).
 

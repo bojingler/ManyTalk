@@ -217,3 +217,9 @@ TesseraGroupCase >> bases [
 	"{ node. base. used } of every voter's store: the index its log begins after, once a prefix was compacted (TM4's slice 4b2), and the bytes it holds (TesseraWorld bases)."
 	^ self ask: #bases
 ]
+
+{ #category : #helpers }
+TesseraGroupCase >> close: aClose at: aNode [
+	"A request to close a session (TesseraSessionClose, §1.5) delivered to aNode: a caller's, or the identity authority's certification relayed (requester nil). Answers the response the caller received, or nil when none reached it."
+	^ self request: aClose operation: #closeSession: at: aNode
+]
