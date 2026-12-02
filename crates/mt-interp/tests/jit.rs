@@ -139,35 +139,33 @@ impl Session {
     }
 
     /// The answer's `printString`, or the run's outcome when it does not end with one — an
-    /// unhandled exception by its class's name, since its address depends on what was allocated
-    /// (the JIT's table allocates).
+    /// unhandled exception by its class's name ([`unhandled`](Self::unhandled)), since its address
+    /// depends on what was allocated (the JIT's table allocates too).
     fn answer(&self, run: &Run) -> String {
         match run {
             Run::Done(v) if v.is_reference() => String::from_utf8_lossy(self.heap.bytes(*v)).into(),
-            Run::Terminated(Termination::Unhandled(e)) => format!("Unhandled({})", self.name(*e)),
+            Run::Terminated(Termination::Unhandled(e)) => self.unhandled(*e),
             other => format!("{other:?}"),
         }
     }
 
-    /// The name of `oop`'s class.
-    fn name(&self, oop: Oop) -> String {
-        self.heap
-            .class_index_of(oop)
-            .and_then(|index| self.heap.classes().get(index))
-            .filter(|record| record.name_symbol.is_reference())
-            .map_or_else(
-                || format!("{oop:?}"),
-                |record| String::from_utf8_lossy(self.heap.bytes(record.name_symbol)).into(),
-            )
-    }
-
-    /// A step's outcome as [`answer`](Self::answer) gives a run's.
+    /// A step's outcome as [`answer`](Self::answer) gives a run's, an unhandled exception through
+    /// [`unhandled`](Self::unhandled).
     fn outcome(&self, step: Step) -> String {
         match step {
             Step::Done(v) if v.is_reference() => String::from_utf8_lossy(self.heap.bytes(v)).into(),
-            Step::Terminated(Termination::Unhandled(e)) => format!("Unhandled({})", self.name(e)),
+            Step::Terminated(Termination::Unhandled(e)) => self.unhandled(e),
             other => format!("{other:?}"),
         }
+    }
+
+    /// An unhandled exception by its class, never its address: where the exception lands differs
+    /// between settings (the chunks a worker's allocation takes) while the evaluation does not.
+    fn unhandled(&self, exception: Oop) -> String {
+        format!(
+            "Unhandled {}",
+            self.interp.class_name_of(&self.heap, exception)
+        )
     }
 
     /// `source` run through the executor.
