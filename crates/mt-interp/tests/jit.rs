@@ -150,6 +150,20 @@ impl Session {
         self.answer(&run)
     }
 
+    /// `source` run through the executor while every `every`-th allocation collects (the doit
+    /// compiled and its process made before the stress starts: the harness keeps their oops in
+    /// Rust locals meanwhile).
+    fn eval_stressed(&mut self, source: &str, every: u32) -> String {
+        let process = self.process(source);
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        let pid = executor.admit(process).expect("admitted");
+        self.heap.set_gc_stress_every(every);
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        let run = executor.run_until(pid, Some(500_000_000), None);
+        self.heap.set_gc_stress_every(0);
+        self.answer(&run)
+    }
+
     /// `source` stepped by `run_for` alone, in quanta of `quantum`: its last step and the steps
     /// its process counted.
     fn steps(&mut self, source: &str, quantum: u32) -> (String, u64) {
@@ -340,6 +354,44 @@ fn a_compiled_loop_without_sends_is_cancelled_unless_masked() {
     }
     assert_eq!(outcome, Step::Terminated(Termination::Cancelled));
     mt_interp::jit::collect_stats(false);
+}
+
+/// Closures created by compiled code (its helper call, a point at which a collection may run)
+/// while every few allocations collect, the frozen code region off so that the methods move too:
+/// the answers are the interpreter's (the re-check of 19c368c3: a check of the frame's method in
+/// the helper aborted where a collection moved it).
+#[test]
+fn blocks_created_under_collection_stress_answer_as_the_interpreter() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doits = [
+        "| var s | s := 0. 1 to: 200 do: [ :i | s := s + ([ :k | k + 1 ] value: i) ]. s",
+        "| var s | s := 0. #(1 2 3 4 5) do: [ :e | s := s + ([ e * 2 ] value) ]. s",
+        "(1 to: 50) inject: 0 into: [ :a :b | a + ([ :x | x \\ 7 ] value: b) ]",
+        "| var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f value: n - 1) + \
+         (f value: n - 2) ] ]. f value: 10",
+    ];
+    for every in [1, 3] {
+        let mut answers = Vec::new();
+        for setting in [JIT_OFF, JIT_ON, JIT_STRESS] {
+            let mut session = open(Mode::Parallel { workers: 1 }, setting);
+            assert!(!session.heap.config().frozen, "the methods move");
+            answers.push(
+                doits
+                    .iter()
+                    .map(|d| session.eval_stressed(d, every))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        assert_eq!(answers[0][0], "20300");
+        assert_eq!(answers[1], answers[0], "JIT on, a collection every {every}");
+        assert_eq!(
+            answers[2], answers[0],
+            "exit stress, a collection every {every}"
+        );
+    }
 }
 
 /// B.8: the reference executor stays the interpreter, the session's JIT on or not.

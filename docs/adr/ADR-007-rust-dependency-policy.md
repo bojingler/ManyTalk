@@ -339,10 +339,10 @@ would write ourselves.
     the code's temporaries at the entry's `pc` and exactly the operand depth the code's analysis
     gives there, after reserving the code's deepest point; compiled code reaches an object's words
     only through `rt_slot`'s check and below the space's allocated top, whatever the word in hand;
-    after the runtime's call the shim checks the frame, its method and its operands, reserves the
-    value stack's room again and takes the addresses afresh, the heap's view borrowing the heap it
-    names (the independent review's two must-fixes of 2026-12-02, each with its test). `mt-interp` implements the crate's safe trait `Runtime` and holds
-    no `unsafe`;
+    after the runtime's call the shim checks the frame and its operands, reserves the value stack's
+    room again and takes the addresses afresh, the heap's view borrowing the heap it names (the
+    independent review's must-fixes of 2026-12-02, each with its test). `mt-interp` implements the
+    crate's safe trait `Runtime` and holds no `unsafe`;
   - **`mt-core`** uses its allowance for the first time, in one module, `stack` (`Stack<T: Copy>`,
     the stacks' type): a `Vec`'s parts taken back (`Vec::from_raw_parts`), the element `push`
     writes and `pop` reads, `extend_from_slice`'s copy, the slices `Deref` lends, six blocks, and

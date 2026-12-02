@@ -35,12 +35,12 @@
 //! value stack's room for the code's deepest point; compiled code reaches heap words only through
 //! `locate`'s checks and `rt_slot`'s check of the slot — a reference whose format holds oops, the
 //! slot within its size, every word up to it below the space's allocated top, whatever the word in
-//! hand —, frame records and the value stack only within what that entry check vouches for. After every call of the runtime the shim checks that
-//! it left the frame and its operands as the contract says, reserves the value stack's room again
-//! (the runtime may have replaced its storage) and takes the process's addresses and the heap's
-//! view afresh; the view borrows the heap it names ([`View`]), so a runtime cannot hand over the
-//! addresses of a heap it does not hold. What a safe runtime can still break is correctness — the
-//! answers —, never memory.
+//! hand —, frame records and the value stack only within what that entry check vouches for. After
+//! every call of the runtime the shim checks that it left the frame and its operands as the
+//! contract says, reserves the value stack's room again (the runtime may have replaced its
+//! storage) and takes the process's addresses and the heap's view afresh; the view borrows the heap
+//! it names ([`View`]), so a runtime cannot hand over the addresses of a heap it does not hold.
+//! What a safe runtime can still break is correctness — the answers —, never memory.
 #![allow(unsafe_code)]
 
 pub mod a64;
@@ -738,22 +738,17 @@ unsafe extern "C" fn helper_create_block(ctx: *mut Ctx, literal: u64, depth: u64
     let (process, rt) = unsafe { (&mut *ctx.process, &mut *ctx.rt) };
     ctx.sync(process);
     let frames = process.frames.len();
-    let before = process
-        .frames
-        .last()
-        .map(|f| (f.base, f.num_temps, f.kind, f.code));
+    let before = process.frames.last().map(|f| (f.base, f.num_temps, f.kind));
     let done = rt.create_block(process, literal as u32);
     if !done {
         ctx.lend(process);
         return u64::from(EXIT_RESULT);
     }
-    // The contract compiled code goes on under: the same frame on top — its method among it, though
-    // compiled code checks every word it reads of it —, its operands as compiled code counts them.
-    let after = process
-        .frames
-        .last()
-        .map(|f| (f.base, f.num_temps, f.kind, f.code));
-    let expected = before.map_or(0, |(base, temps, _, _)| {
+    // The contract compiled code goes on under: the same frame on top, its operands as compiled
+    // code counts them. Not its method: a collection inside the call moves it, and the frame's
+    // `code` follows (compiled code checks every word it reads of the method in any case).
+    let after = process.frames.last().map(|f| (f.base, f.num_temps, f.kind));
+    let expected = before.map_or(0, |(base, temps, _)| {
         base as usize + usize::from(temps) + depth as usize
     });
     assert!(
