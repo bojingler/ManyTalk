@@ -34,7 +34,8 @@ static COLLECT: AtomicBool = AtomicBool::new(false);
 static TOTALS: Mutex<Option<Stats>> = Mutex::new(None);
 
 /// Has every JIT quantum merge its worker's counts (compiled code, exits by cause) into the
-/// process-wide totals [`totals`] answers, from now on; off by default (a test's or a report's).
+/// process-wide totals [`take_totals`] answers, from now on; off by default (a test's or a
+/// report's).
 pub fn collect_stats(on: bool) {
     COLLECT.store(on, Ordering::Relaxed);
 }
