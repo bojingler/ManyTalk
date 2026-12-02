@@ -1847,3 +1847,37 @@ one. The milestone closes with one full `scripts/check.sh` on its close-out tree
     look and the open (slice tessera-hood-data above). That needs `openat` and `O_NOFOLLOW`,
     which ADR-007's rules leave out today.
 - **Decisions** taken within TM3: the branch's T28 to T30 and T32 to T36 (T31 is in TM2's notes).
+
+## Implementation notes of TM4 (Phase 0a complete; from 2026-12-02)
+
+TM4 completes Phase 0a, one home with its history and its answers (L2044). It is built in seven
+slices (`tessera/ROADMAP.md`): the ledger of elapsed time, full checkpoints and qualifying
+manifests, retirement, sessions, bounds, fencing mechanism 3, and the profile with 0a's
+conformance report. The administrator decided its open questions on 2026-12-02:
+
+- **T38, the claim.** By the text, 0a also enables the trust layer's first part (the suite,
+  secure channels with their bounds, credentials issued out of band at initialization, the floor
+  statement; L2048–2054, L2108) and `CodeControl` with resident code (L2095, L3308). TM4 claims
+  0a with both as differences that MT-P0-1 states, as L579–581 allow: the trust layer comes with
+  TM7, and `CodeControl` in a later step of its own (the plan's "a later step of its own").
+- **T39, the leases.** Mechanism 3's lease cases run with the profile's 60-minute leases on the
+  simulated group, where time costs nothing. Across processes a shorter lease is used and
+  reported as a difference.
+- **T40, a retired request's disposition.** The port's own edition of the reproducibility part
+  adds OBS answers that carry `RetiredRequest`'s disposition, with vectors, as T6 adds data
+  types.
+- **T41, the authority.** Across processes the Phase 0 identity authority, which grants the
+  leases, is a fourth process with a data directory of its own, which the nodes reach over
+  loopback; on the simulated group it is an actor of its own. L3309 wants a separate durable
+  store, and TM3's copies of the authority, one built in each node process, cannot grant leases.
+
+**Findings against the text**, collected for the administrator and not acted on:
+- The lease row (L3307) has no clause letting gate runs scale it, unlike `T_retire`, `T_session`
+  and the disposition period (L3296, L3300, L3301); L2384 and L2693 then need leases of an hour.
+- `RetiredRequest(WasCommitted | WasRejected)` (L709) has no encoding: edition 16's OBS answer 4
+  carries no disposition (A1 L299).
+- Certified coverage is 0c (L2100), yet a close on the authority's certification is recorded as
+  certified coverage (L838).
+- The outbox quota is 0a (L2104), but its one gate case needs the journal (L2487, 0c by L2058),
+  and §7.3's general exhaustion names several homes (L2496, 0b by L2058).
+- Restoration is a gate apart (L2120), where this record's profile (G, item 17) put it in TM4.

@@ -40,22 +40,32 @@ Appendix B are beyond this plan's horizon.
 
 ## TM4: Phase 0a complete
 
-- **Lifetimes:**
-  - retirement and the ledger of elapsed time;
-  - session lifetime;
-  - closure and compaction to markers with dispositions;
-  - qualifying checkpoints, and full checkpoints in a node's files, which TM3 left to
-    compaction: until then a node recovers by replaying its log.
-- **Bounds:**
-  - budgets and quotas;
-  - the outbox quota;
-  - the profile's bounds, with the work budget H3;
-  - `maxBatch` as a parameter.
-- **Fencing mechanism 3** (T26): leases on stub statements, with the cases moved here by name.
-  These are §7.2's allocation cases with the identity authority unavailable (L2381,
-  L2417–L2421), which need leases that outlast its outage, and the authority's further ranges.
-- **The port's profile MT-P0-1 published:** every difference from TESSERA as written, with its
-  bounds.
+TM4 claims Phase 0a with two differences that the port's profile states (T38): the trust
+layer's part of 0a (secure channels, credentials issued out of band, the floor statement) comes
+with TM7, and `CodeControl` with resident code in a later step of its own. Its slices, in order:
+
+- **4a The ledger of elapsed time** (§1.5): ticks, the home's credited time, anchors and delays,
+  each node's timer with a stated rate bound.
+- **4b Full checkpoints and qualifying manifests** (§5.1, §2.4): verified copies on at least
+  two voters, recovery from a checkpoint and the log after it, a prefix dropped only when every
+  allowed loss leaves a copy; over the memory store and a node's files.
+- **4c Retirement** (§1.5): `T_retire` from a completion's verified inclusion, the per-key
+  evidence, `RetiredRequest` with its disposition in the port's own edition (T40); the inclusion
+  lag measured and reported.
+- **4d Sessions** (§1.4, §1.5): `T_session`, closure on its evidence, `ClosedSession`,
+  compaction to markers with dispositions, their period and their bound.
+- **4e Bounds** (§2.4, §1.3): budgets, quotas and reserves; the outbox quota; the work budget
+  H3; `maxBatch` as a parameter.
+- **4f Fencing mechanism 3** (§6.4.3, T26): one durable identity authority granting leases on
+  stub statements, an actor of its own on the simulated group and a process of its own across
+  processes (T41); the fence check bound to each durable write; eligibility records. With it
+  come §7.2's allocation cases with the authority unavailable (L2381, L2417–L2421), §7.6's
+  cases for mechanism 3, and the authority's further ranges. The lease cases run at the
+  profile's 60 minutes on the simulated group; across processes a shorter lease is reported as
+  a difference (T39).
+- **4g The profile MT-P0-1 published**, with every difference from TESSERA as written and its
+  bounds; 0a's conformance report; the checker and the history format for the new statuses,
+  ticks and retirement.
 - **Proposed from TM3**, for the administrator's decision:
   - `run --data-dir` takes an exclusive lock on the directory, so that two processes never run
     one voter's state (§2.1);
