@@ -337,10 +337,11 @@ would write ourselves.
     published region that must fault (W^X, in a child process). The entry is sound whatever the
     runtime does: `Jit::run` enters only where the top frame is a method or block activation with
     the code's temporaries at the entry's `pc` and exactly the operand depth the code's analysis
-    gives there, after reserving the code's deepest point; after the runtime's call the shim checks
-    the frame and its operands, reserves the value stack's room again and takes the addresses
-    afresh, the heap's view borrowing the heap it names (the independent review's must-fix of
-    2026-12-02, with its test). `mt-interp` implements the crate's safe trait `Runtime` and holds
+    gives there, after reserving the code's deepest point; compiled code reaches an object's words
+    only through `rt_slot`'s check and below the space's allocated top, whatever the word in hand;
+    after the runtime's call the shim checks the frame, its method and its operands, reserves the
+    value stack's room again and takes the addresses afresh, the heap's view borrowing the heap it
+    names (the independent review's two must-fixes of 2026-12-02, each with its test). `mt-interp` implements the crate's safe trait `Runtime` and holds
     no `unsafe`;
   - **`mt-core`** uses its allowance for the first time, in one module, `stack` (`Stack<T: Copy>`,
     the stacks' type): a `Vec`'s parts taken back (`Vec::from_raw_parts`), the element `push`

@@ -1397,10 +1397,12 @@ interpreted.
   and before the helper call and reads it again after. **Memory safety does not rest on the
   runtime**: `Jit::run` enters only where the top frame is a method or block activation with the
   code's temporaries, at the entry's `pc` with exactly the operand depth the analysis gives there,
-  after reserving the room the code's deepest point needs (compiled code checks no capacity); after
-  the runtime's `create_block` the shim checks that it left the frame and its operands as the
-  contract says, reserves the value stack's room again (the runtime may have replaced its storage)
-  and takes the process's addresses and the heap's view afresh; the view borrows the heap it names
+  after reserving the room the code's deepest point needs (compiled code checks no capacity);
+  compiled code reaches an object's words only through `rt_slot`'s check and below the space's
+  allocated top, whatever the word in hand (finding 7 below); after the runtime's `create_block`
+  the shim checks that it left the frame, its method and its operands as the contract says,
+  reserves the value stack's room again (the runtime may have replaced its storage) and takes the
+  process's addresses and the heap's view afresh; the view borrows the heap it names
   (`mt_heap::JitView<'h>`), so a runtime cannot hand over the addresses of a heap it does not hold.
   What a safe runtime can still break is the answers, never memory. C.4's functions behind
   `mt-platform`'s `CodeRegion` (ADR-007's note).
@@ -1457,6 +1459,20 @@ became of them:
    together in one place, which asserts it; they lined up by push order alone before.
 6. *Recorded*: a panic in the shim (its contract check, or the runtime's own) aborts at the
    `extern "C"` boundary, as B.1 says: the helpers never unwind into compiled code.
+7. *The re-check of 08811585, must fix, fixed*: `pushLiteral`'s check compared the index with the
+   method's SIZE alone, which counts bytes for a byte object, so a frame whose `code` is one (a safe
+   caller may build any frame, a safe runtime set any `code`) read past it — the reviewer's
+   safe-code case pushed the next object's slot. Now every compiled read and write of an object's
+   words, the literals' among them, is `rt_slot`'s check — a reference whose format holds oops,
+   without an overflow length, the slot within its size — and, beyond what the interpreter's Rust
+   bounds checks give it, every word up to the slot below the space's allocated top (`locate`
+   answers the room beside the address), so that a word in hand that is no object's start reads
+   nothing past the words allocated, its header claiming any size; and the shim also checks that the
+   runtime left the frame's method as it was. `mt-jit`'s test `a_literal_of_no_method_is_never_read`
+   is the reviewer's case. JIT-on code alone (a few instructions a literal); the measuring arms were
+   rebuilt from the fix.
+8. *Recorded*: the golden check's probe assembles `ret`, which is valid x86 too, so it cannot tell
+   an assembler that ignores `--target`; no clang does.
 
 **For slice J1b** (the integrator's note of 2026-12-02 on TESSERA): in J1a every send is the
 interpreter's, so its send path stays authoritative; J1b's inline caches must keep whatever the

@@ -44,6 +44,10 @@ const BG: R = R(26);
 const AT: R = R(27);
 const T16: R = R(16);
 const T17: R = R(17);
+/// `locate`'s answer beside the H0 address: the bytes from H0 to the space's allocated top, so
+/// that no compiled read or write of an object's words reaches past the words allocated, whatever
+/// the word in hand (`checked_object`, `literal`).
+const ROOM: R = R(11);
 
 /// Bytes of header before an object's body (H0, H1; ADR-001).
 const BODY: u32 = (mt_heap::HEADER_WORDS * 8) as u32;
@@ -371,8 +375,8 @@ impl Cx {
     }
 
     /// `locate` (B.7): `out := the address of the H0 of the reference in `oop``, the two checks of
-    /// the heap's `locate` (the span, the space's allocated part) to the fatal exit; clobbers `t1`
-    /// and `t2`.
+    /// the heap's `locate` (the span, the space's allocated part) to the fatal exit, and [`ROOM`]
+    /// the bytes from that H0 to the space's allocated top; clobbers `t1` and `t2`.
     fn locate(&mut self, oop: R, out: R, t1: R, t2: R) {
         let fatal = self.fatal;
         let a = &mut self.a;
@@ -386,15 +390,25 @@ impl Cx {
         a.ldr(t1, t2, ctx!(spaces) + 8);
         a.ldr(t2, t2, ctx!(spaces));
         a.ldr(t1, t1, 0);
-        a.cmp_lsl(out, t1, 3);
-        a.b_cond(Cond::Hs, fatal);
+        a.lsl_imm(t1, t1, 3);
+        a.subs(ROOM, t1, out);
+        a.b_cond(Cond::Ls, fatal);
         a.add(out, t2, out);
+    }
+
+    /// To `miss` unless the word at `offset` from the H0 [`locate`](Self::locate) answered lies
+    /// below the space's allocated top: so a word in hand that is no object's start, its header
+    /// claiming any size, still reads and writes only words allocated. Never taken for an object.
+    fn within_room(&mut self, offset: u32, miss: Label) {
+        self.cmp_const(ROOM, u64::from(offset), T17);
+        self.a.b_cond(Cond::Ls, miss);
     }
 
     /// The object in `x0` as the interpreter's slot check (`slot_ok`) sees it: a reference, located
     /// (B.7), of a format whose body holds oops, without an overflow length, with more than
-    /// `index` slots; anything else to `miss`. Leaves its H0's address in `x1` and H0 in `x2`;
-    /// clobbers `x3` to `x5`.
+    /// `index` slots, and its words up to that slot below the space's allocated top (a word in hand
+    /// that is no object's start reads nothing past it); anything else to `miss`. Leaves its H0's
+    /// address in `x1` and H0 in `x2`; clobbers `x3` to `x5` and `x17`.
     fn checked_object(&mut self, index: u32, miss: Label) {
         let a = &mut self.a;
         a.tst_imm(R(0), Oop::TAG_MASK);
@@ -415,6 +429,7 @@ impl Cx {
         a.ubfx(R(3), R(2), SIZE_SHIFT, SIZE_WIDTH);
         self.cmp_const(R(3), u64::from(index), R(5));
         self.a.b_cond(Cond::Ls, miss);
+        self.within_room(BODY + 8 * index, miss);
     }
 
     /// The H1 tag of the object whose H0 is at `x1`, into `x5`.
@@ -477,20 +492,13 @@ impl Cx {
     }
 
     /// The literal `n` of the frame's method into `x0` (`n` below the method's literals, checked
-    /// at compile time; the method's size checked again here, so that a frame of another method
-    /// reads nothing past its object); clobbers `x1` to `x3`.
+    /// at compile time; the frame's method checked again here as `rt_slot` checks it — a reference
+    /// whose format holds oops, with the slot —, so that a frame of another object reads nothing
+    /// past it); clobbers `x1` to `x5`.
     fn literal(&mut self, n: u32, miss: Label) {
         let index = method::LITERALS_START as u32 + n;
-        let a = &mut self.a;
-        a.ldr(R(0), FP, frame!(code));
-        a.tst_imm(R(0), Oop::TAG_MASK);
-        a.b_cond(Cond::Ne, miss);
-        a.cbz(R(0), miss);
-        self.locate(R(0), R(1), R(2), R(3));
-        self.a.ldr(R(2), R(1), 0);
-        self.a.ubfx(R(3), R(2), SIZE_SHIFT, SIZE_WIDTH);
-        self.cmp_const(R(3), u64::from(index), R(2));
-        self.a.b_cond(Cond::Ls, miss);
+        self.a.ldr(R(0), FP, frame!(code));
+        self.checked_object(index, miss);
         self.ldr_any(R(0), R(1), BODY + 8 * index);
     }
 

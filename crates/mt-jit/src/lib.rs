@@ -33,8 +33,9 @@
 //! frame is a method or block activation with the code's temporaries, standing at the entry's
 //! `pc` with exactly the operand depth the code's static analysis gives there, after reserving the
 //! value stack's room for the code's deepest point; compiled code reaches heap words only through
-//! `locate`'s checks and a bounds check of the slot, frame records and the value stack only
-//! within what that entry check vouches for. After every call of the runtime the shim checks that
+//! `locate`'s checks and `rt_slot`'s check of the slot — a reference whose format holds oops, the
+//! slot within its size, every word up to it below the space's allocated top, whatever the word in
+//! hand —, frame records and the value stack only within what that entry check vouches for. After every call of the runtime the shim checks that
 //! it left the frame and its operands as the contract says, reserves the value stack's room again
 //! (the runtime may have replaced its storage) and takes the process's addresses and the heap's
 //! view afresh; the view borrows the heap it names ([`View`]), so a runtime cannot hand over the
@@ -737,16 +738,22 @@ unsafe extern "C" fn helper_create_block(ctx: *mut Ctx, literal: u64, depth: u64
     let (process, rt) = unsafe { (&mut *ctx.process, &mut *ctx.rt) };
     ctx.sync(process);
     let frames = process.frames.len();
-    let before = process.frames.last().map(|f| (f.base, f.num_temps, f.kind));
+    let before = process
+        .frames
+        .last()
+        .map(|f| (f.base, f.num_temps, f.kind, f.code));
     let done = rt.create_block(process, literal as u32);
     if !done {
         ctx.lend(process);
         return u64::from(EXIT_RESULT);
     }
-    // The contract compiled code goes on under: the same frame on top, its operands as compiled
-    // code counts them.
-    let after = process.frames.last().map(|f| (f.base, f.num_temps, f.kind));
-    let expected = before.map_or(0, |(base, temps, _)| {
+    // The contract compiled code goes on under: the same frame on top — its method among it, though
+    // compiled code checks every word it reads of it —, its operands as compiled code counts them.
+    let after = process
+        .frames
+        .last()
+        .map(|f| (f.base, f.num_temps, f.kind, f.code));
+    let expected = before.map_or(0, |(base, temps, _, _)| {
         base as usize + usize::from(temps) + depth as usize
     });
     assert!(

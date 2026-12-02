@@ -236,6 +236,76 @@ mod arm64 {
         (cause, process.stack.len())
     }
 
+    /// A frame whose method is a byte object (a safe caller may build any frame, a safe runtime
+    /// set any `code`): `pushLiteral`'s check is `rt_slot`'s — a format that holds oops, the slot
+    /// within the object and below the space's top —, so it exits to the interpreter instead of
+    /// reading the object's neighbour (the review's second probe).
+    #[test]
+    fn a_literal_of_no_method_is_never_read() {
+        use mt_core::{Branch, Format};
+        let mut heap = Heap::new(HeapConfig::default());
+        let class = heap
+            .classes_mut()
+            .define(mt_heap::ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format: Format::Pointers,
+                branch: Branch::Identity,
+                instance_size: 0,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap();
+        let mut roots = mt_heap::RootSet::new();
+        let w = heap.worker();
+        let bytes = heap
+            .alloc(w, &mut roots, mt_heap::AllocRequest::bytes(class, 80))
+            .unwrap();
+        roots.push(bytes);
+        let next = heap
+            .alloc(w, &mut roots, mt_heap::AllocRequest::pointers(class, 100))
+            .unwrap();
+        roots.push(next);
+        let sentinel = Oop::small_integer(0x5EED).unwrap();
+        for k in 0..100 {
+            heap.set_slot(next, k, sentinel);
+        }
+        let region = Region::new().expect("a MAP_JIT region");
+        let mut jit = Jit::new(region, false);
+        let mut code = Vec::new();
+        // Slot 11 + 29 = 40, below the byte object's SIZE (80, in bytes).
+        Instruction::PushLiteral(29).encode(&mut code);
+        Instruction::ReturnMethod.encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            literals: 100,
+        };
+        let idx = jit.add(99).unwrap();
+        jit.compile(idx, &info).unwrap();
+        let at = jit.entry(idx, 0, false).unwrap();
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, bytes, 1, 0, receiver));
+        let mut rt = Careless {
+            heap,
+            clone_stack: false,
+            views: 1,
+            views_given: 0,
+        };
+        let (cause, _) = jit.run(&mut process, &mut rt, at, 1_000_000).unwrap();
+        assert_eq!(cause, crate::EXIT_STEP_MISS, "the interpreter executes it");
+        assert_eq!(process.stack.len(), 1, "nothing pushed");
+        assert_eq!(process.frames[0].pc, 0, "at the instruction");
+    }
+
     /// The review's case: a runtime that replaces the value stack's storage inside `create_block`
     /// leaves compiled code its room (the shim reserves it again), and one that gives no view
     /// after the call ends the run at once.
