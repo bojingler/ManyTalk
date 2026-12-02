@@ -47,3 +47,15 @@ TesseraCompletion >> status [
 	"The key's durable status (§1.4), as a status observation names it (R8)."
 	^ self isCommitted ifTrue: [ #committed ] ifFalse: [ #rejected ]
 ]
+
+{ #category : #accessing }
+TesseraCompletion >> bindingDigest [
+	"H(TCE(BIND)) of the binding the key completed under (§1.4)."
+	^ bindingDigest
+]
+
+{ #category : #accessing }
+TesseraCompletion >> outcome [
+	"The recorded outcome, a RES or a REJ (edition 16 R7)."
+	^ outcome
+]

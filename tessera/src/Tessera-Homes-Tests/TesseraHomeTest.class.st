@@ -681,3 +681,39 @@ TesseraHomeTest >> testAStoreIntoACollectionsArrayIsAChangeOfTheCollection [
 	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
 	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest)
 ]
+
+{ #category : #tests }
+TesseraHomeTest >> testAHomeRecoveredFromACheckpointHasTheSameState [
+	"A full checkpoint (§5.1, TM4's slice 4b): the content captured at a cut, as the bytes a voter stores, restores a fresh replica to the same state, which then applies only the entries after the cut and answers a retry from the record."
+	| bytes cut replica retry |
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	self submit: #reserve:of: with: { 2. 'widget' } token: 't2'.
+	self submit: #reserve:of: with: { 9. 'widget' } token: 't3'.
+	bytes := self ask: home to: #checkpointBytes.
+	cut := (TesseraTce decode: bytes) at: 3.
+	self submit: #ship:of: with: { 1. 'widget' } token: 't4'.
+	self query: #countOf: with: { 'widget' }.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recoverFrom: with: bytes) equals: (self ask: home to: #revision).
+	self assert: cut < (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
+	self assert: (self ask: replica to: #outboxItems) equals: (self ask: home to: #outboxItems).
+	self assert: (self ask: replica to: #rootReference) equals: rootRef.
+	self assert: (self ask: replica to: #checkpointBytes) equals: (self ask: home to: #checkpointBytes).
+	retry := self ask: replica to: #submit: with: (self attempt: #reserve:of: with: { 2. 'widget' } token: 't2').
+	self assert: retry isCommitted
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testACheckpointKeepsTheImmutableFlag [
+	"TESSERA §1.1.3 through a full checkpoint (§5.1): the immutable flag travels in the published version's flags, so a home recovered from a checkpoint finds the object deeply immutable."
+	| response item replica answer |
+	response := self submit: #publishNew:count: with: { 'catalog'. 3 } token: 't1'.
+	self assert: response isCommitted.
+	item := response value.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recoverFrom: with: (self ask: home to: #checkpointBytes)) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
+	answer := self ask: replica to: #query: with: (TesseraTce encode: (TesseraRecords queryReceiver: rootRef operation: (TesseraRecords sendOperation: #isImmutable:) arguments: { item } declared: #())).
+	self assert: answer value description: 'the recovered home holds the flag'
+]

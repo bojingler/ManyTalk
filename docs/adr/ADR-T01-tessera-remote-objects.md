@@ -1917,3 +1917,14 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     replica credits the same, never more than the real time that passed.
   - **Left to 4c:** TM1's one-replica log (`TesseraLocalLogPort`) gets ticks and wakes when
     retirement first makes a home wait there; until then nothing waits on it.
+- **Full checkpoints: the content** (slice 4b, first step; 2026-12-02 10:0x). `CKC [71, homeId,
+  cutIndex, cutTerm, revision, blocks, rootOid, nextSerial, nextEffect, versions, completions,
+  sessions, outbox, ledger]`, the port's own record: the home's applied state as of the index it
+  applied through, every list in canonical order, so that replicas that applied the same prefix
+  capture the same bytes (`TesseraHome checkpointBytes`). The objects travel as the OBJ bytes
+  already applied, and are installed again by the transition's own path (`install:nextSerial:`),
+  so their flags (the immutable bit) come with them. `recoverFrom:` installs a checkpoint into a
+  replica that applied nothing and then applies only the committed entries after its cut
+  (§5.1, L1381). Two tests: a replica recovered from a checkpoint taken before two more entries
+  has the same state digest, outbox, root and checkpoint bytes as the home, and answers a retry
+  from the record; the immutable flag survives.

@@ -1218,3 +1218,73 @@ TesseraHome >> probe: aBoolean [
 	(aBoolean and: [ quarantined isNil ]) ifTrue: [
 		self worldReady ifTrue: [ waiting ifFalse: [ self beginWaiting ] ] ]
 ]
+
+{ #category : #checkpoints }
+TesseraHome >> canonicalKeysOf: aDictionary [
+	"aDictionary's keys in the order of their canonical encodings' bytes, so that every replica lists them alike."
+	^ (aDictionary keys asArray collect: [ :each | { TesseraTce encode: each. each } ])
+		sorted: [ :a :b | (TesseraRecords isBytes: b first before: a first) not ]
+]
+
+{ #category : #checkpoints }
+TesseraHome >> checkpointContent [
+	"The home's applied state as of the index it applied through, as a full checkpoint's content (§5.1, Appendix A 'Checkpoints'; TM4's slice 4b): CKC [71, homeId, cutIndex, cutTerm, revision, blocks, rootOid, nextSerial, nextEffect, versions, completions, sessions, outbox, ledger] — the blocks committed; every object's version as the canonical OBJ bytes applied, in the order of their OIDs; each completion as [keyDigest, bindingDigest, outcome, revision, receipt]; each session as [sessionId, caller]; each outbox item as [effectId, state, OBX bytes]; the ledger as [creditedTime, lastTick, delays]. Every list in canonical order, so that replicas that applied the same prefix capture the same bytes. The port's own record: edition 16 encodes no checkpoint."
+	| oids |
+	oids := versionBytes keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ].
+	^ {
+		71.
+		configuration home.
+		appliedIndex.
+		appliedTerm.
+		revision.
+		(blocks collect: [ :each | each asArray ]) asArray.
+		root ifNotNil: [ :object | table oidOf: object ].
+		table nextSerial.
+		nextEffect.
+		(oids collect: [ :each | versionBytes at: each ]) asArray.
+		((self canonicalKeysOf: completions) collect: [ :pair | | completion |
+			completion := completions at: pair last.
+			{ pair last. completion bindingDigest. completion outcome. completion revision. completion receipt } ]) asArray.
+		((self canonicalKeysOf: sessions) collect: [ :pair | { pair last. sessions at: pair last } ]) asArray.
+		((self canonicalKeysOf: outbox) collect: [ :pair | | item |
+			item := outbox at: pair last.
+			{ pair last. item first asString utf8Encoded. item last } ]) asArray.
+		{ creditedTime. lastTick. ((self canonicalKeysOf: delays) collect: [ :pair | { pair last. delays at: pair last } ]) asArray } }
+]
+
+{ #category : #checkpoints }
+TesseraHome >> restoreFrom: aContent [
+	"Install a checkpoint's content (CKC, checkpointContent) into this replica, which has applied nothing yet, in one transaction: from then on it holds the home's state as of the cut and applies only the committed entries after it (§5.1: 'Recovery loads a verified checkpoint and replays only committed suffixes'). Answers the cut's index."
+	revision = 0 ifFalse: [ ^ TesseraLogFault new signal: 'a checkpoint is restored only into a replica that applied nothing' ].
+	(aContent first = 71 and: [ (aContent at: 2) = configuration home ]) ifFalse: [ ^ TesseraEncodingError new signal: 'not a checkpoint of this home' ].
+	Transaction atomic: [
+		appliedIndex := aContent at: 3.
+		appliedTerm := aContent at: 4.
+		revision := aContent at: 5.
+		blocks := ((aContent at: 6) collect: [ :each | each asArray ]) asOrderedCollection.
+		self install: ((aContent at: 10) collect: [ :each | TesseraTce decode: each ]) asArray nextSerial: (aContent at: 8).
+		root := (aContent at: 7) ifNotNil: [ :oid | table objectAt: oid ].
+		nextEffect := aContent at: 9.
+		(aContent at: 11) do: [ :each |
+			completions at: each first put: (TesseraCompletion binding: (each at: 2) outcome: (each at: 3) revision: (each at: 4) receipt: (each at: 5)) ].
+		(aContent at: 12) do: [ :each | sessions at: each first put: each last ].
+		(aContent at: 13) do: [ :each | outbox at: each first put: { (each at: 2) utf8Decoded asSymbol. each last } ].
+		creditedTime := (aContent at: 14) first.
+		lastTick := (aContent at: 14) at: 2.
+		((aContent at: 14) at: 3) do: [ :each | delays at: each first put: each last ] ].
+	^ appliedIndex
+]
+
+{ #category : #checkpoints }
+TesseraHome >> recoverFrom: someBytes [
+	"Recovery from a checkpoint (§5.1): install the content its canonical bytes hold (restoreFrom:), then apply the committed entries after its cut, and only those. Answers the revision reached."
+	self restoreFrom: (TesseraTce decode: someBytes).
+	self applyThrough: log committedIndex.
+	^ revision
+]
+
+{ #category : #checkpoints }
+TesseraHome >> checkpointBytes [
+	"The canonical bytes of the home's checkpoint content as of the index it applied through (checkpointContent): what a voter stores, verifies and reports."
+	^ TesseraTce encode: self checkpointContent
+]
