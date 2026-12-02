@@ -55,7 +55,7 @@ pub const HEADER_WORDS: usize = 2;
 pub const SPACE_STRIDE: u64 = 1 << 42;
 /// The shift that tells the two semispaces' references apart: `SPACE_STRIDE`'s, derived from the
 /// constant so that the two never disagree (ADR-032 E.9; `SharedHeap::locate`).
-pub(crate) const SPACE_SHIFT: u32 = SPACE_STRIDE.trailing_zeros();
+pub const SPACE_SHIFT: u32 = SPACE_STRIDE.trailing_zeros();
 
 /// Whether `addr` lies in the frozen code region of the heap whose semispace starts at
 /// `space_base` (ADR-033 stage C, G.2; slice WS-FC1, macOS and Linux): the region is two strides

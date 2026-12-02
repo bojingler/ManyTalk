@@ -386,6 +386,12 @@ impl Cancellation {
         self.sticky
     }
 
+    /// The request word itself, which the JIT's compiled polls read after the mask depth, as
+    /// [`accept`](Self::accept) does (ADR-036 B.3; slice WS-J1a).
+    pub fn request_word(&self) -> &AtomicBool {
+        &self.requested
+    }
+
     /// The shared request word (a capability holder's handle).
     pub fn handle(&self) -> Arc<AtomicBool> {
         self.requested.clone()

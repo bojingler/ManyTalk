@@ -49,6 +49,13 @@
 //!   does not catch it — `signal` with `SIG_DFL`, then `/bin/kill` run as a process; on Windows an
 //!   exit with [`CONTROL_C_EXIT`] —, what `manytalk serve` does once it has removed its token files
 //!   (the administrator's decision D134).
+//! - [`CodeRegion`]: the JIT's executable memory (ADR-036 C.1, C.2, C.4; the administrator's
+//!   decision D164 (5); slice WS-J1a) — on macOS on arm64 one `MAP_JIT` region (`mmap`, `munmap`),
+//!   written with the calling thread's write protection off for the copy alone
+//!   (`pthread_jit_write_protect_np`, after `pthread_jit_write_protect_supported_np`) and made
+//!   coherent when published (`sys_icache_invalidate`), under a contract that keeps W^X;
+//!   elsewhere refused ([`Refused`]), the JIT then off with one notice (Windows' dual mapping is
+//!   slice J2's).
 //! - [`descriptor_limit`]: the soft limit on the process's open descriptors, which bounds the
 //!   connections a served port lets wait for their request (ADR-035 C.5, D.3; slice WS-RJ3) — no
 //!   foreign function: `/proc/self/limits` read as a file on Linux, `ulimit -n` of `/bin/sh -c`
@@ -123,6 +130,7 @@
 // foreign calls alone; every block carries its `// SAFETY:` comment.
 #![allow(unsafe_code)]
 
+mod code_region;
 mod descriptors;
 mod groups;
 #[cfg(target_os = "linux")]
@@ -137,6 +145,7 @@ mod placement;
 mod signals;
 mod topology;
 
+pub use code_region::{CodeRegion, RegionError, Refused};
 pub use descriptors::{descriptor_limit, limit_of_proc_limits, limit_of_ulimit};
 pub use groups::{GroupSpread, ProcessorGroup, WorkerPlacement, active_processors, assign_groups};
 pub use mapping::Mapping;
