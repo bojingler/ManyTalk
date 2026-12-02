@@ -119,3 +119,15 @@ TesseraProfile class >> waitingAttemptsPerKey [
 	"Appendix A, Coalescing: at most 64 waiting attempts per key or query key (§6.2); the port bounds each waiting group by it."
 	^ 64
 ]
+
+{ #category : #'elapsed time' }
+TesseraProfile class >> tickIntervalMicros [
+	"Appendix A, Elapsed-time evidence: the tick interval, 60 seconds, in microseconds. A gate run that scales T_retire scales it with it (L3297)."
+	^ 60000000
+]
+
+{ #category : #'elapsed time' }
+TesseraProfile class >> timerRateBound [
+	"Appendix A, Elapsed-time evidence: the leader's monotonic timer is assumed to run at no more than 1.01 times real time; every credited span is divided by it (§1.5). An assumption, stated in the conformance report (§7)."
+	^ 101 / 100
+]

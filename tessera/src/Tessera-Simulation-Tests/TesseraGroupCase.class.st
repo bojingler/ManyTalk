@@ -117,7 +117,7 @@ TesseraGroupCase >> setUp [
 	| homeId opened |
 	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'tessera-group' utf8Encoded ])) reference.
 	homeId := (authority request: #createHome) observation value.
-	configuration := TesseraHomeConfiguration
+	configuration := self configure: (TesseraHomeConfiguration
 		home: homeId
 		timeline: 1
 		group: 'group-sim' utf8Encoded
@@ -127,7 +127,7 @@ TesseraGroupCase >> setUp [
 		effects: (authority request: #reserveEffectIdsFor:incarnation: with: homeId with: 1) observation value
 		manifest: (TesseraSha384 digestOf: 'tessera-group' utf8Encoded)
 		credential: (authority request: #credentialBytes) observation value
-		floor: (authority request: #floorBytes) observation value.
+		floor: (authority request: #floorBytes) observation value).
 	world := TesseraWorld spawnSeed: self seed voters: 3.
 	(world request: #start) observation value.
 	self runFor: 2000.
@@ -165,4 +165,37 @@ TesseraGroupCase >> responseOn: aQueue [
 TesseraGroupCase >> countOf: aType [
 	"How many entries of aType the group's committed log holds."
 	^ ((self ask: #committedLog) select: [ :each | each type = aType ]) size
+]
+
+{ #category : #running }
+TesseraGroupCase >> configure: aConfiguration [
+	"The home's configuration as a test wants it: as built by default (a subclass scales what a gate run may scale, and reports it)."
+	^ aConfiguration
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> probe: aBoolean [
+	"From now on every replica schedules ticks as if something waited on elapsed time (aBoolean true), or no longer: a run of the ledger alone (TesseraWorld probe:node:at:)."
+	#(1 2 3) do: [ :each |
+		(world request: #probe:node:at: withArguments: { aBoolean. each. self now } asReadOnlyCopy) observation value ]
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> timerRate: aRate at: aNode [
+	"From now on aNode's timer runs at aRate times simulated time (TesseraWorld timerRate:node:at:)."
+	^ (world request: #timerRate:node:at: withArguments: { aRate. aNode. self now } asReadOnlyCopy) observation value
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> ledgers [
+	"{ node. creditedTime. lastTick } of every live replica (TesseraHome ledger; asked while no run is under way)."
+	^ ((self ask: #roles) collect: [ :each | { each first } , ((self homeOf: each first) request: #ledger) observation value ]) asArray
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> ticks [
+	"The committed ticks, { index. term. committedPosition. reading } each, in log order (TCK, TesseraHomeEntries)."
+	^ ((self ask: #committedLog) select: [ :each | each type = #tick ]) collect: [ :each | | record |
+		record := TesseraTce decode: each payload.
+		{ each index. each term. record at: 3. record at: 4 } ]
 ]

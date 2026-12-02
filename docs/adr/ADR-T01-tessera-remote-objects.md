@@ -1881,3 +1881,31 @@ conformance report. The administrator decided its open questions on 2026-12-02:
 - The outbox quota is 0a (L2104), but its one gate case needs the journal (L2487, 0c by L2058),
   and §7.3's general exhaustion names several homes (L2496, 0b by L2058).
 - Restoration is a gate apart (L2120), where this record's profile (G, item 17) put it in TM4.
+- **The ledger of elapsed time** (slice 4a, first part; 2026-12-02 09:3x to 09:5x).
+  - **The tick.** `TCK [70, homeId, committedPosition, reading]`, the port's own record (edition
+    16 encodes none), under §2.1's entry type `tick`. The voter takes the two values as it
+    appends the entry at the leader: first its commit index, then its timer's reading (L798's
+    order). A home cannot take them, since its turn holds its actor while its own entry waits,
+    and a tick may be proposed while an entry is unresolved. So the port gains
+    `proposeTickFor:`, for which nobody waits, and `wakeAfter:token:`.
+  - **The credit.** Every replica applies a tick by adding, when the last tick applied is of
+    the same term, the difference of the two readings divided by the rate bound and rounded
+    down, so that the sum stays a lower bound (L804). The first tick of a term adds nothing.
+    The credited time and the last tick are home state, in the state digest; a tick advances
+    the home revision, as every applied entry does.
+  - **The schedule.** A leader where something waits commits a tick when waiting begins (at its
+    readiness, or when something comes to wait), then wakes at a sixty-fourth of the tick
+    interval, a thirty-second and so on to the interval, and once an interval from then on; an
+    epoch drops the wakes of a schedule that began again. The schedule is the leader's alone and
+    not state. The world tells a home when its voter is elected (`worldLed`), so that waiting
+    begins at the start of a term, as L798 asks, without waiting for a delivery.
+  - **The timers.** On a simulated group each voter's timer reads whole microseconds, one
+    simulated tick a millisecond, from its boot, at a rate a script sets (`timerRate:node:at:`).
+    The configuration carries the tick interval and the rate bound (`withTicksOf:rateBound:`).
+  - **Tested** (`TesseraLedgerTest`, through a probe that makes the leader schedule ticks as if
+    something waited, since nothing does before retirement): the offsets double from waiting's
+    start; every replica credits the same, within the rate bound of the simulated time; a new
+    term's first tick adds nothing; a leader cut off by a partition holds ticks that never
+    commit; a timer at half speed credits half.
+  - **Still to come in 4a:** ticks and wakes on node processes (`TesseraNodeLogPort` and the
+    loop's monotonic clock) and on TM1's one-replica log.

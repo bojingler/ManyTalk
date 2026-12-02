@@ -1,8 +1,8 @@
-"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. I reach my group's log through a port (TesseraLocalLogPort over TM1's one-replica log, TesseraWorldLogPort on a simulated group), and I apply every committed entry in index order, each in a transaction of its own with the index I applied through (applyThrough:; §2.2). open publishes the home's root; recover rebuilds the applied state from the log, applying every committed entry of the home in order. Before any state-dependent admission — open, a request, a lookup, a query — a replica that holds no term begins one (its log's beginTerm) and commits the term's allocation block (BLK, TesseraHomeEntries), its readiness entry (§2.1): it allocates OIDs and effect IDs only from blocks of its own term, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'), and commits a further block before a turn that the blocks it holds could not supply (the configuration's reserves). An evaluation that is refused leaves by TesseraTurnRefused with the leader's counters, so that the IDs it took stay burned. An OID under which nothing is published is spent — Rejected(ObjectGone) — when it lies in a block of an earlier term than the applied entry's, and Rejected(NotYetPublished) otherwise; spent is a function of the applied prefix. Every delivery — a keyed request, a status lookup, a strict query — is received into the leader's attempt queue (TesseraAttemptQueue, §6.2; receive:): a malformed key or binding is answered at once; a lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state records the key, the group of lookups, and otherwise becomes the attempt in progress with a position of its own; a query joins its query key's group. The first group is served in the slot (serveNext) and its one entry answers every member, each by the digest of its binding: a completion, or for a group of lookups one logged status observation — so a retry of a recorded key is answered by an observation, one for all the deliveries that wait together —; an attempt in progress that proposes nothing answers the members of its digest as it is answered and the others NotAdmitted(BindingNotRetained); a full queue or group answers NotAdmitted(QueueFull), Unavailable for a query. submit: and lookUp: are one delivery received and served at once (alone:operation:); a simulated world hands its deliveries between turns (worldServe:). The attempt in progress (evaluateAttempt:): its receiver checked (malformed otherwise), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the leader's block (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects that its result, its instructions and the published objects it wrote reach (T16), finds what changed by comparing with the versions applied those of the published objects it wrote (writtenPublished: what Transaction writtenObjects lists, H2, a store into the array that holds a kernel collection's elements counting as a store into the collection) and of what it publishes — what it did not write is neither traced nor encoded —, charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply the log through it, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). A transition records the expected versions of the published objects it changes, which every replica checks before it installs it; a mismatch is a consistency fault that quarantines the replica (§2.1; TesseraConsistencyFault). Lookups and queries are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), retirement."
+"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. I reach my group's log through a port (TesseraLocalLogPort over TM1's one-replica log, TesseraWorldLogPort on a simulated group), and I apply every committed entry in index order, each in a transaction of its own with the index I applied through (applyThrough:; §2.2). open publishes the home's root; recover rebuilds the applied state from the log, applying every committed entry of the home in order. Before any state-dependent admission — open, a request, a lookup, a query — a replica that holds no term begins one (its log's beginTerm) and commits the term's allocation block (BLK, TesseraHomeEntries), its readiness entry (§2.1): it allocates OIDs and effect IDs only from blocks of its own term, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'), and commits a further block before a turn that the blocks it holds could not supply (the configuration's reserves). An evaluation that is refused leaves by TesseraTurnRefused with the leader's counters, so that the IDs it took stay burned. An OID under which nothing is published is spent — Rejected(ObjectGone) — when it lies in a block of an earlier term than the applied entry's, and Rejected(NotYetPublished) otherwise; spent is a function of the applied prefix. Every delivery — a keyed request, a status lookup, a strict query — is received into the leader's attempt queue (TesseraAttemptQueue, §6.2; receive:): a malformed key or binding is answered at once; a lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state records the key, the group of lookups, and otherwise becomes the attempt in progress with a position of its own; a query joins its query key's group. The first group is served in the slot (serveNext) and its one entry answers every member, each by the digest of its binding: a completion, or for a group of lookups one logged status observation — so a retry of a recorded key is answered by an observation, one for all the deliveries that wait together —; an attempt in progress that proposes nothing answers the members of its digest as it is answered and the others NotAdmitted(BindingNotRetained); a full queue or group answers NotAdmitted(QueueFull), Unavailable for a query. submit: and lookUp: are one delivery received and served at once (alone:operation:); a simulated world hands its deliveries between turns (worldServe:). The attempt in progress (evaluateAttempt:): its receiver checked (malformed otherwise), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to another home's object as Rejected(UndeclaredRead) (reason 9), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the leader's block (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects that its result, its instructions and the published objects it wrote reach (T16), finds what changed by comparing with the versions applied those of the published objects it wrote (writtenPublished: what Transaction writtenObjects lists, H2, a store into the array that holds a kernel collection's elements counting as a store into the collection) and of what it publishes — what it did not write is neither traced nor encoded —, charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply the log through it, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). A transition records the expected versions of the published objects it changes, which every replica checks before it installs it; a mismatch is a consistency fault that quarantines the replica (§2.1; TesseraConsistencyFault). Lookups and queries are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). The ledger of elapsed time (§1.5): every replica applies the ticks (TCK, applyTick:at:) to the home's credited time, the readings of one term divided by the timer's rate bound; a leader where something waits on elapsed time has its voter commit ticks at the doubling offsets from the moment waiting begins, its voter taking the committed position and then its timer's reading (beginWaiting, worldWake:). Not yet: staging of other homes' objects (NotAdmitted(UnstagedDependency)), the outbox quota, registration with the journal and dispatch (Phase 0c), retirement."
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
-	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signer', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined' ],
+	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signer', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -281,7 +281,7 @@ TesseraHome >> selectorOf: aRecord [
 
 { #category : #initialization }
 TesseraHome >> setConfiguration: aConfiguration log: aLogReference [
-	"A replica that holds no block yet: it allocates nothing until a block of its own term is applied (§1.1.1). It reaches its log through a port: its own for a TesseraLogAddress (a voter of a simulated group), TesseraLocalLogPort for TM1's one-replica log actor. Its attempt queue is sized by the configuration (§6.2)."
+	"A replica that holds no block yet: it allocates nothing until a block of its own term is applied (§1.1.1). It reaches its log through a port: its own for a TesseraLogAddress (a voter of a simulated group), TesseraLocalLogPort for TM1's one-replica log actor. Its attempt queue is sized by the configuration (§6.2). Its ledger of elapsed time starts empty (§1.5)."
 	configuration := aConfiguration.
 	log := (aLogReference isKindOf: TesseraLogAddress) ifTrue: [ aLogReference newPort ] ifFalse: [ TesseraLocalLogPort on: aLogReference ].
 	table := TesseraHomeTable home: aConfiguration home.
@@ -302,12 +302,19 @@ TesseraHome >> setConfiguration: aConfiguration log: aLogReference [
 	appliedIndex := 0.
 	queue := TesseraAttemptQueue positions: aConfiguration queuePositions groupsOf: aConfiguration groupBound.
 	answered := nil.
-	quarantined := nil
+	quarantined := nil.
+	creditedTime := 0.
+	lastTick := nil.
+	delays := Dictionary new.
+	waiting := false.
+	tickEpoch := 0.
+	tickOffset := 0.
+	waitProbe := false
 ]
 
 { #category : #accessing }
 TesseraHome >> stateDigest [
-	"H over the applied state: the revision, the blocks committed, every object's version, every completion's receipt and every outbox item with its state, each in the order of its key's bytes. Replicas that applied the same prefix answer the same digest (§2.2); the leader's counters are its own and not in it."
+	"H over the applied state: the revision, the blocks committed, every object's version, every completion's receipt and every outbox item with its state, each in the order of its key's bytes, and the ledger of elapsed time. Replicas that applied the same prefix answer the same digest (§2.2); the leader's counters and its schedule of ticks are its own and not in it."
 	| oids keys effectIds |
 	oids := versionBytes keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ].
 	keys := completions keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ].
@@ -317,7 +324,8 @@ TesseraHome >> stateDigest [
 		blocks asArray.
 		(oids collect: [ :oid | { oid. versionBytes at: oid } ]) asArray.
 		(keys collect: [ :each | { each. (completions at: each) receipt } ]) asArray.
-		(effectIds collect: [ :each | { each. TesseraValues structureOf: (outbox at: each) first. (outbox at: each) last } ]) asArray }
+		(effectIds collect: [ :each | { each. TesseraValues structureOf: (outbox at: each) first. (outbox at: each) last } ]) asArray.
+		{ creditedTime. lastTick ifNil: [ #() ] } }
 ]
 
 { #category : #serving }
@@ -461,6 +469,7 @@ TesseraHome >> apply: someBytes at: aPosition [
 	entry first = 66 ifTrue: [ ^ revision := revision + 1 ].
 	entry first = 68 ifTrue: [ ^ self applyBlock: entry ].
 	entry first = 69 ifTrue: [ ^ revision := revision + 1 ].
+	entry first = 70 ifTrue: [ ^ self applyTick: entry at: aPosition ].
 	^ TesseraEncodingError new signal: 'no home entry of type ' , entry first printString
 ]
 
@@ -746,16 +755,19 @@ TesseraHome >> commitBlock [
 
 { #category : #allocating }
 TesseraHome >> ensureReady [
-	"Leader readiness (§2.1) before state-dependent admission: the term this replica leads in, from its port, or nil when it leads none. A term it holds no block of yet gets one, its readiness entry (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything."
+	"Leader readiness (§2.1) before state-dependent admission: the term this replica leads in, from its port, or nil when it leads none. A term it holds no block of yet gets one, its readiness entry (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything; where something waits on elapsed time then, waiting begins (§1.5)."
 	| term |
 	quarantined ifNotNil: [ ^ nil ].
 	term := log leaderTermFor: leaderTerm.
 	term = #notLeader ifTrue: [
 		leaderTerm := nil.
+		waiting := false.
 		^ nil ].
 	term = leaderTerm ifTrue: [ ^ term ].
 	leaderTerm := term.
+	waiting := false.
 	self commitBlock.
+	self somethingWaits ifTrue: [ self beginWaiting ].
 	^ term
 ]
 
@@ -1106,4 +1118,88 @@ TesseraHome >> openIfLeading [
 TesseraHome >> committedEntriesFrom: anIndex [
 	"The group's committed entries from anIndex on, as this replica's log has them, verified as they are read: the checker's evidence for a harness (the branch's decision T27), read-only so that they cross to the asker."
 	^ (log entriesFrom: anIndex) asArray asReadOnlyCopy
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> applyTick: anEntry at: aPosition [
+	"A tick of the ledger of elapsed time (§1.5, TCK): one that follows a tick of the same term adds the difference of their readings divided by the timer's rate bound, rounded down, so that the credited time stays a lower bound on the real time that passed (L804); the first tick of a term adds nothing, and nothing is added for the time between terms. Then it is the last tick."
+	| term reading |
+	term := aPosition at: 2.
+	reading := anEntry at: 4.
+	(lastTick notNil and: [ lastTick first = term ]) ifTrue: [
+		creditedTime := creditedTime + ((reading - lastTick last max: 0) / configuration rateBound) floor ].
+	lastTick := { term. reading } asReadOnlyCopy.
+	revision := revision + 1
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> beginWaiting [
+	"Waiting begins (§1.5): commit a tick now, then at offsets from it of a sixty-fourth of the tick interval, a thirty-second, and so on, each double the one before, up to the interval, and from then on once in every interval (worldWake:). A schedule that begins again drops the wakes of the one before (tickEpoch)."
+	waiting := true.
+	tickEpoch := tickEpoch + 1.
+	tickOffset := 0.
+	log proposeTickFor: configuration home.
+	self wakeNext
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> ledger [
+	"The ledger's applied state (§1.5): { creditedTime. lastTick }, the credited time in microseconds and the last tick applied as { term. reading }, or nil before any; the same on every replica that applied the same prefix."
+	^ { creditedTime. lastTick } asReadOnlyCopy
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> somethingWaits [
+	"Whether anything at the home waits on elapsed time (§1.5, 'Waiting begins'): a delay that runs or awaits its anchor, or, in a gate run of the ledger alone, the probe (worldProbe:)."
+	^ waitProbe or: [ delays notEmpty ]
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> wakeNext [
+	"Ask to be woken at the schedule's next offset from the tick at which waiting began: a sixty-fourth of the interval first, then each offset double the one before up to the interval, then one interval more each time."
+	| interval next |
+	interval := configuration tickInterval.
+	next := tickOffset = 0
+		ifTrue: [ interval // 64 max: 1 ]
+		ifFalse: [
+			tickOffset < interval
+				ifTrue: [ tickOffset * 2 min: interval ]
+				ifFalse: [ tickOffset + interval ] ].
+	log wakeAfter: next - tickOffset token: { tickEpoch. next } asReadOnlyCopy
+]
+
+{ #category : #world }
+TesseraHome >> worldLed [
+	"The world's notice that this replica's voter was elected. Where something waits, the new leader becomes ready at once — its readiness entry, then waiting begins (§1.5: at the start of a term where something waits then) —; otherwise nothing changes until a delivery needs readiness. Then give the baton back."
+	[ (quarantined isNil and: [ self somethingWaits ]) ifTrue: [ self worldReady ].
+		log yield ]
+		on: TesseraCrash
+		do: [ :e | e return: log crashed ]
+]
+
+{ #category : #world }
+TesseraHome >> worldProbe: aBoolean [
+	"A gate run's probe of the ledger alone: schedule ticks as if something waited (aBoolean true), or no longer. A leader that is ready begins waiting at once; one that is not becomes ready first. Then give the baton back."
+	[ waitProbe := aBoolean.
+		(aBoolean and: [ waiting not and: [ quarantined isNil ] ]) ifTrue: [
+			(log leaderTermFor: leaderTerm) = #notLeader ifFalse: [
+				leaderTerm notNil
+					ifTrue: [ self worldReady ifTrue: [ waiting ifFalse: [ self beginWaiting ] ] ]
+					ifFalse: [ self worldReady ] ] ].
+		log yield ]
+		on: TesseraCrash
+		do: [ :e | e return: log crashed ]
+]
+
+{ #category : #world }
+TesseraHome >> worldWake: aToken [
+	"The world's wake (wakeAfter:token:), aToken { epoch. offset }: at the schedule's offset, commit a tick while something waits and this replica still leads the term its schedule began in; otherwise waiting has ended, and no wake follows. Then give the baton back."
+	(waiting and: [ aToken first = tickEpoch ]) ifTrue: [
+		(leaderTerm notNil and: [ (log leaderTermFor: leaderTerm) = leaderTerm and: [ self somethingWaits ] ])
+			ifTrue: [
+				tickOffset := aToken last.
+				log proposeTickFor: configuration home.
+				self wakeNext ]
+			ifFalse: [ waiting := false ] ].
+	log yield
 ]

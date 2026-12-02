@@ -9,6 +9,20 @@ and commands, the branch's hood items H1 to H12 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
+## TM4 — Phase 0a complete (under way)
+
+- **The ledger of elapsed time** (TM4's slice 4a, first part; §1.5): a home's log gains ticks
+  (`TCK`, entry type `tick`), each carrying the highest position its leader knew committed and
+  then its timer's reading. Every replica credits the readings of one term, divided by the
+  timer's rate bound (1.01) and rounded down, to the home's credited time; the first tick of a
+  term adds nothing. A leader where something waits on elapsed time has its voter commit ticks
+  at offsets that double from the moment waiting begins, up to the tick interval (60 seconds,
+  scaled by gate runs). On a simulated group each voter has a timer whose rate a test sets, and
+  `TesseraLedgerTest` covers the offsets, equal credit on every replica, a new term, a deposed
+  leader's ticks and a slow timer. Nothing waits yet: retirement (4c) is the first to.
+- **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
+  request's disposition in the port's own edition), T41 (the authority as a process of its own).
+
 ## TM3 — three processes on one machine (2026-12-02)
 
 - **Two processes exchange a request** (TM3's first slice; decisions T21, T30, T33): the package

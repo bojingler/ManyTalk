@@ -21,7 +21,7 @@ Appendix B are beyond this plan's horizon.
   nodes come back over their files, and the checker written apart accepts the run's history.
   The plugin teaches testing and running nodes, and its examples are checked in the project's
   image.
-- TM4 is next.
+- TM4 is under way: the ledger of elapsed time runs on a simulated group (slice 4a, first part).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -32,7 +32,7 @@ Appendix B are beyond this plan's horizon.
 | TM1 | One home in one image: the object model and the request contract (§1) | Edition 16's vectors and §7.2's one-home cases, both executors | done 2026-11-27 |
 | TM2 | Three replicas, simulated in one image | §8's decisive test, the election cases, §2.2's crash case | done 2026-12-01 |
 | TM3 | Three processes on one machine | §8's decisive test across processes | done 2026-12-02 |
-| TM4 | Phase 0a complete | §7.2 and §7.3 for 0a | next |
+| TM4 | Phase 0a complete | §7.2 and §7.3 for 0a | under way |
 | TM5 | Phase 0b: several homes | the staging model of §7.8 | |
 | TM6 | Phase 0c | the outbox lifecycle against the test journal and recipient | |
 | TM7 | The security layer (§6.5) | the `TS` vectors, the two-peer run of §7.10 | |

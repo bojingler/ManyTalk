@@ -93,3 +93,15 @@ TesseraWorldLogPort >> yieldServing: aBoolean [
 	"The home's turn that served its queue is over: the baton goes back, saying whether groups still wait in its queue."
 	world send: #yieldFrom:incarnation:more: withArguments: { node. incarnation. aBoolean } asReadOnlyCopy
 ]
+
+{ #category : #ticks }
+TesseraWorldLogPort >> proposeTickFor: aHome [
+	"Have the voter, as leader, append a tick of aHome's ledger (§1.5), taking its commit index and then its timer's reading as it does; nobody waits for its commit, which the replica applies as it applies every entry."
+	world send: #proposeTick:node:incarnation: withArguments: { aHome. node. incarnation } asReadOnlyCopy
+]
+
+{ #category : #ticks }
+TesseraWorldLogPort >> wakeAfter: someMicros token: aToken [
+	"Have the home's actor woken after someMicros microseconds of simulated time (whole ticks of a millisecond, rounded up) with aToken (TesseraHome worldWake:)."
+	world send: #wake:incarnation:after:token: withArguments: { node. incarnation. (someMicros + 999) // 1000. aToken } asReadOnlyCopy
+]

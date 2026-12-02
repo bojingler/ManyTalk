@@ -38,3 +38,9 @@ TesseraHomeEntries class >> noOp [
 TesseraHomeEntries class >> transitionKey: aKey binding: aBinding outcome: anOutcome versions: someVersions effects: someEffects nextSerial: aSerial nextEffect: anEffectSerial expected: someExpected [
 	^ { 64. aKey. aBinding. anOutcome. someVersions asArray. someEffects asArray. aSerial. anEffectSerial. someExpected asArray }
 ]
+
+{ #category : #records }
+TesseraHomeEntries class >> tickHome: aHome committed: anIndex reading: aReading [
+	"TCK [70, homeId, committedPosition, reading]: a tick of the home's ledger of elapsed time (§1.5, 'Elapsed time across a change of leader'): the highest log position the proposing leader then knew committed, and then its timer's reading in microseconds, taken in that order as it proposed the entry; log type tick. The port's own record: edition 16 encodes no tick."
+	^ { 70. aHome. anIndex. aReading }
+]

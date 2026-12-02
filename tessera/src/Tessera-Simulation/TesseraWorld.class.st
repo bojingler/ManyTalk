@@ -1,8 +1,8 @@
-"I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, corrupt, rebuild, a reply dropped, a crash point armed), and the homes: one TesseraHome actor per voter (openHome:replyTo:), which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a home — deliveries (invoke:operation:node:at:replyTo:), a notice to apply through an index, the answer to its proposal — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one home works at a time and a run is a pure function of its script and seed under both executors. A delivery reaches a free home at once; one that arrives while the home's turn waits for its proposal waits in the home's inbox and is received with the others after that turn, so that §6.2's waiting groups form (TesseraHome worldServe:); a home is served again while groups wait in its queue. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first; a home replica whose incarnation is gone is answered #crashed, so that no turn waits for an answer that never comes (a reply cell is polled). history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults."
+"I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, corrupt, rebuild, a reply dropped, a crash point armed), and the homes: one TesseraHome actor per voter (openHome:replyTo:), which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a home — deliveries (invoke:operation:node:at:replyTo:), a notice to apply through an index, the answer to its proposal, its voter's election (#led), a wake it asked for, a test's probe — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one home works at a time and a run is a pure function of its script and seed under both executors. A delivery reaches a free home at once; one that arrives while the home's turn waits for its proposal waits in the home's inbox and is received with the others after that turn, so that §6.2's waiting groups form (TesseraHome worldServe:); a home is served again while groups wait in its queue. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first; a home replica whose incarnation is gone is answered #crashed, so that no turn waits for an answer that never comes (a reply cell is polled). Each voter has a timer for the ledger of elapsed time (§1.5; clocks: { origin. base. rate }): its reading in whole microseconds, one simulated tick a millisecond, started again at each boot, its rate an exact number a script sets (timerRate:node:at:). A home's tick (proposeTick:node:incarnation:) is appended by its voter as leader, which takes its commit index and then its timer's reading; nobody waits for its commit. A home asks to be woken after a delay (wake:incarnation:after:token:). history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults."
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'group', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'group', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -23,10 +23,11 @@ TesseraWorld class >> spawnSeed: aSeed voters: aCount [
 
 { #category : #running }
 TesseraWorld >> boot: aNode [
-	"A voter's process starts over its store: a new incarnation, a follower with an election deadline, and its home replica when the home is open, which catches up as the log commits."
+	"A voter's process starts over its store: a new incarnation, a follower with an election deadline, its timer started again at its rate, and its home replica when the home is open, which catches up as the log commits."
 	| incarnation node actions |
 	incarnation := (incarnations at: aNode ifAbsent: [ 0 ]) + 1.
 	incarnations at: aNode put: incarnation.
+	clocks at: aNode put: { time. 0. (clocks at: aNode ifAbsent: [ #(0 0 1) ]) last }.
 	node := TesseraRaftNode id: aNode peers: (voters reject: [ :each | each = aNode ]) group: group store: (stores at: aNode) incarnation: incarnation timing: timing.
 	nodes at: aNode put: node.
 	configuration ifNotNil: [ self spawnHome: aNode ].
@@ -94,6 +95,10 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #apply ifTrue: [ ^ self notify: (anEvent at: 2) applyThrough: (anEvent at: 3) ].
 	anEvent first = #arm ifTrue: [ ^ self arm: (anEvent at: 3) at: (anEvent at: 2) ].
 	anEvent first = #answer ifTrue: [ ^ self answerHome: anEvent ].
+	anEvent first = #led ifTrue: [ ^ self tellHome: anEvent selector: #worldLed arguments: #() ].
+	anEvent first = #wake ifTrue: [ ^ self tellHome: anEvent selector: #worldWake: arguments: { anEvent at: 4 } ].
+	anEvent first = #probe ifTrue: [ ^ self probe: (anEvent at: 3) at: (anEvent at: 2) ].
+	anEvent first = #rate ifTrue: [ ^ self setRate: (anEvent at: 3) of: (anEvent at: 2) ].
 	^ log add: { time. #unknownEvent. anEvent }
 ]
 
@@ -140,12 +145,13 @@ TesseraWorld >> now [
 
 { #category : #events }
 TesseraWorld >> perform: someActions from: aNode [
-	"What a voter asks for: messages on the network, timers, and notices — a commit answers the voter's waiting proposal and tells its home to apply, a lost leadership answers the proposal #lost."
+	"What a voter asks for: messages on the network, timers, and notices — a commit answers the voter's waiting proposal and tells its home to apply, a lost leadership answers the proposal #lost, an election tells its home (#led)."
 	someActions do: [ :each |
 		each first = #send ifTrue: [ self schedule: { #net. aNode. each at: 2. each at: 3 } after: (delays first + (random nextBelow: delays last - delays first + 1)) ].
 		each first = #timer ifTrue: [ events add: { #timer. aNode. incarnations at: aNode } at: (each at: 2) ].
 		(#(#leader #follower #committed #stopped) includes: each first) ifTrue: [ log add: { time. aNode } , each ].
 		each first = #committed ifTrue: [ self committed: (each at: 2) on: aNode ].
+		each first = #leader ifTrue: [ (homes includesKey: aNode) ifTrue: [ self schedule: { #led. aNode. incarnations at: aNode } after: 0 ] ].
 		each first = #follower ifTrue: [ self answerProposalOf: aNode with: #lost ] ]
 ]
 
@@ -211,7 +217,8 @@ TesseraWorld >> setSeed: aSeed voters: aCount timing: aTiming delays: someDelays
 	nextDelivery := 0.
 	dropped := Set new.
 	history := OrderedCollection new.
-	inboxes := Dictionary new
+	inboxes := Dictionary new.
+	clocks := Dictionary new
 ]
 
 { #category : #running }
@@ -497,4 +504,77 @@ TesseraWorld >> yieldFrom: aNode incarnation: anIncarnation more: aBoolean [
 		busy := nil.
 		(aBoolean or: [ (self inboxOf: aNode) notEmpty ]) ifTrue: [ events add: { #serve. aNode } at: time ] ].
 	self pump
+]
+
+{ #category : #faults }
+TesseraWorld >> probe: aBoolean at: aNode [
+	"A gate run's probe of the ledger alone: the node's home replica schedules ticks as if something waited (aBoolean true), or not; it holds the baton while it does, a tick later when its turn waits for its proposal."
+	| home |
+	home := homes at: aNode ifAbsent: [ ^ self ].
+	(self isUp: aNode) ifFalse: [ ^ self ].
+	(pending includesKey: aNode) ifTrue: [ ^ self schedule: { #probe. aNode. aBoolean } after: 1 ].
+	busy := aNode.
+	home send: #worldProbe: withArguments: { aBoolean } asReadOnlyCopy
+]
+
+{ #category : #faults }
+TesseraWorld >> probe: aBoolean node: aNode at: aTime [
+	"At aTime, have aNode's home replica schedule ticks as if something waited, or stop (probe:at:)."
+	^ events add: { #probe. aNode. aBoolean } at: aTime
+]
+
+{ #category : #ports }
+TesseraWorld >> proposeTick: aHome node: aNode incarnation: anIncarnation [
+	"A home replica's tick (§1.5): its voter, as leader, takes its commit index and then its timer's reading, in that order, and appends the tick (TCK, TesseraHomeEntries) in its term. Nobody waits for its commit, and the home keeps the baton. A voter that does not lead, or a replica whose incarnation is gone, proposes nothing."
+	| node actions payload position |
+	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ self ].
+	node := nodes at: aNode.
+	node isLeader ifFalse: [ ^ self ].
+	payload := TesseraHomeEntries tickHome: aHome committed: node commitIndex reading: (self readingOf: aNode).
+	actions := OrderedCollection new.
+	position := [ node propose: #tick home: aHome payload: (TesseraTce encode: payload) into: actions ]
+		on: TesseraStoreRefused
+		do: [ :e | e return: nil ].
+	position ifNil: [ ^ self ].
+	self perform: actions from: aNode
+]
+
+{ #category : #timers }
+TesseraWorld >> readingOf: aNode [
+	"The node's timer in whole microseconds: its base, plus the simulated ticks since its origin, each a millisecond, times its rate."
+	| clock |
+	clock := clocks at: aNode.
+	^ (clock at: 2) + ((time - clock first) * 1000 * (clock at: 3)) floor
+]
+
+{ #category : #timers }
+TesseraWorld >> setRate: aRate of: aNode [
+	"The node's timer goes on from its reading now at aRate; a node that is down starts at aRate when it boots."
+	(self isUp: aNode)
+		ifTrue: [ clocks at: aNode put: { time. self readingOf: aNode. aRate } ]
+		ifFalse: [ clocks at: aNode put: { time. 0. aRate } ]
+]
+
+{ #category : #homes }
+TesseraWorld >> tellHome: anEvent selector: aSelector arguments: someArguments [
+	"{ kind. node. incarnation ... }: hand the node's home replica the baton and send it aSelector, unless the incarnation is gone; a home whose turn waits for its proposal is told a tick later."
+	| node |
+	node := anEvent at: 2.
+	(self isCurrent: node incarnation: (anEvent at: 3)) ifFalse: [ ^ self ].
+	(pending includesKey: node) ifTrue: [ ^ self schedule: anEvent after: 1 ].
+	busy := node.
+	(homes at: node) send: aSelector withArguments: someArguments asReadOnlyCopy
+]
+
+{ #category : #timers }
+TesseraWorld >> timerRate: aRate node: aNode at: aTime [
+	"At aTime, the node's timer runs at aRate times simulated time from then on (an exact number; above the profile's rate bound for §7.3's fast timer, which is outside the fault model)."
+	^ events add: { #rate. aNode. aRate } at: aTime
+]
+
+{ #category : #ports }
+TesseraWorld >> wake: aNode incarnation: anIncarnation after: aDelay token: aToken [
+	"A home replica asks to be woken after aDelay simulated ticks with aToken (worldWake:); a wake for an incarnation that is gone by then is dropped."
+	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ self ].
+	self schedule: { #wake. aNode. anIncarnation. aToken } after: aDelay
 ]
