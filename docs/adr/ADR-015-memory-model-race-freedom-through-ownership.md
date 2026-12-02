@@ -390,6 +390,29 @@ cancellation and a transactional reader. §2 gains no hand-over: the chain is it
 `Mode::CHAIN`, false on the four modes, and the record kind `AttemptKind::Level0Chain`, made by
 nothing; the mode and the model are slice WS-L2.1's.
 
+## Amendment (ADR-036: H11 compiled code, §5 item 3 as built, 2026-12-02)
+
+ADR-036 (the JIT's baseline tier; its questions decided by the administrator on 2026-12-01, D164,
+and J0's go on 2026-12-02, D167) amends this record in slice WS-J1b, where compiled code first
+crosses workers. §2's table gains:
+
+| # | Hand-over | Synchronization |
+|---|---|---|
+| H11 | Compiled code (ADR-036 A.3's P2, B.6): one worker compiles a method into the session's region and publishes it, another runs it | the compiling worker writes the code with its thread's write protection off, makes the instructions coherent (`sys_icache_invalidate`) and publishes the code table's entry under the table's lock, whose release the reading worker's acquire of the same lock pairs with when it mirrors the entry; the publication advances the table's generation count, and a worker executes an `isb` before its first jump into code of a generation newer than the one it last synchronised at — compared at every quantum's start against the global count (which covers the lower frames' code of a process that moved, H1) and at every mirroring of an entry |
+
+The flush (A.4) is a round of H2's kind: requested by a worker outside compiled code, in a world
+stop; it advances the flush count (a sequentially consistent store) before it reads every worker's
+flag "executing compiled code" (sequentially consistent loads) and takes the code's space back only
+when none is set, while a worker sets its flag before it reads the count, so that no worker enters
+or returns into code of an older count.
+
+§5 item 3's "future inline caches or JIT code" as built: machine code is written once and never
+patched (a flush takes the whole region back, never a piece of code another worker may run), and
+inline caches are each worker's own data, holding no oop, filled and read by that worker alone; an
+inline cache's entry is stamped with the code-modification epoch it was filled under and compared
+at every hit, so H7's round orders the epoch's advance before another worker's next compiled send
+runs the old resolution.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

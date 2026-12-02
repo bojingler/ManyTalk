@@ -20,14 +20,18 @@ fn bytecodes(instrs: &[Instruction]) -> Vec<u8> {
 }
 
 fn helpers() -> Helpers {
-    Helpers { create_block: 0 }
+    Helpers {
+        create_block: 0,
+        send: 0,
+    }
 }
 
 #[test]
-fn the_trampoline_assembles() {
-    let (code, exit) = compile::trampoline();
-    assert!(exit > 0 && exit < code.len());
-    assert_eq!(code.len() % 4, 0);
+fn the_trampolines_assemble() {
+    let prefix = compile::prefix();
+    assert!(prefix.exit > 0 && prefix.exit < prefix.helper && prefix.helper < prefix.bytes.len());
+    assert_eq!(prefix.bytes.len() % 4, 0);
+    assert!(prefix.bytes.len() <= super::PREFIX);
 }
 
 /// The tag bytes compiled code tests are the records' first bytes (ADR-036 B.10).
@@ -69,9 +73,10 @@ fn the_entry_points_are_b1s_with_their_depths() {
     let info = MethodInfo {
         bytecodes: &code,
         num_temps: 2,
+        num_args: 0,
         literals: 1,
     };
-    let out = compile::compile(&info, false, 0x1000, helpers()).unwrap();
+    let out = compile::compile(&info, false, 0x1000, 0x2000, helpers(), 0).unwrap();
     let pcs: Vec<(u32, u32)> = out.entries.iter().map(|e| (e.pc, e.depth)).collect();
     let decoded: Vec<u32> = {
         let mut pcs = Vec::new();
@@ -82,12 +87,14 @@ fn the_entry_points_are_b1s_with_their_depths() {
         }
         pcs
     };
-    // pc 0 (depth 0); the sendSpecial's own pc (depth 2) and the pc after it (depth 1, the send);
-    // the pc after the send (depth 1, the return).
+    // pc 0 (depth 0); the pc after the first push, whose check can miss (depth 1, finding 4 of
+    // the review of slice WS-J1a); the sendSpecial's own pc (depth 2) and the pc after it, the
+    // send's own (depth 1); the pc after the send (depth 1, the return).
     assert_eq!(
         pcs,
         vec![
             (decoded[0], 0),
+            (decoded[1], 1),
             (decoded[2], 2),
             (decoded[3], 1),
             (decoded[4], 1)
@@ -95,8 +102,15 @@ fn the_entry_points_are_b1s_with_their_depths() {
     );
     assert_eq!(out.max_depth, 2);
     assert!(out.entries.iter().all(|e| e.entry == e.resume));
+    // Two send sites, each continuing at the entry point after it (slice WS-J1b).
+    let conts: Vec<(u32, u32)> = out.conts.iter().map(|c| (c.pc, c.depth)).collect();
+    assert_eq!(conts, vec![(decoded[3], 1), (decoded[4], 1)]);
+    for c in &out.conts {
+        let e = out.entries.iter().find(|e| e.pc == c.pc).unwrap();
+        assert_eq!(c.entry, e.entry);
+    }
     // Under the stress each entry's resumption lies past its stress exit.
-    let stressed = compile::compile(&info, true, 0x1000, helpers()).unwrap();
+    let stressed = compile::compile(&info, true, 0x1000, 0x2000, helpers(), 0).unwrap();
     assert!(stressed.entries.iter().all(|e| e.resume == e.entry + 4));
 }
 
@@ -107,13 +121,14 @@ fn unverified_and_unresolved_code_is_refused() {
         MethodInfo {
             bytecodes: code,
             num_temps: 0,
+            num_args: 0,
             literals: 0,
         }
     }
     // A pop of nothing.
     let code = bytecodes(&[I::Pop, I::ReturnMethod]);
     assert_eq!(
-        compile::compile(&info(&code), false, 0, helpers()).err(),
+        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
         Some(CompileError::Unverified)
     );
     // Depths that disagree where two paths meet: true jumps over a push.
@@ -125,17 +140,17 @@ fn unverified_and_unresolved_code_is_refused() {
         I::ReturnMethod,
     ]);
     assert_eq!(
-        compile::compile(&info(&code), false, 0, helpers()).err(),
+        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
         Some(CompileError::Unverified)
     );
     // A jump past the end.
     let code = bytecodes(&[I::Jump(200), I::PushNil, I::ReturnMethod]);
     assert_eq!(
-        compile::compile(&info(&code), false, 0, helpers()).err(),
+        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
         Some(CompileError::Unresolved)
     );
     assert_eq!(
-        compile::compile(&info(&[]), false, 0, helpers()).err(),
+        compile::compile(&info(&[]), false, 0, 0, helpers(), 0).err(),
         Some(CompileError::Undecodable)
     );
 }
@@ -149,14 +164,17 @@ mod arm64 {
     use mt_platform::CodeRegion;
     use mt_process::{Frame, FrameKind, Process};
 
+    use std::sync::atomic::AtomicU64;
+
     use crate::a64::{Asm, R};
-    use crate::{EXIT_RESULT, EXIT_STEP_INSTR, Jit, MethodInfo, Region, Runtime, View};
+    use crate::{EXIT_RESULT, EXIT_STEP_CONTEXT, Jit, Lookup, MethodInfo, Region, Runtime, View};
 
     /// A safe runtime as a careless one might be (the review of slice WS-J1a): its `create_block`
     /// keeps the frame and the operand count the shim checks, but may replace the value stack's
     /// storage by a clone (capacity = length), and may give no view after its first.
     struct Careless {
         heap: Heap,
+        epoch: AtomicU64,
         clone_stack: bool,
         views: u32,
         views_given: u32,
@@ -174,6 +192,8 @@ mod arm64 {
                 nil: int(0),
                 true_object: int(1),
                 false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
             })
         }
 
@@ -186,11 +206,19 @@ mod arm64 {
         }
     }
 
-    /// `createBlock` then `pushes` pushes and a send (an exit), run on a frame of no method: the
-    /// exit's cause and the value stack's length.
+    /// A table entry of `hash` (no runtime half compares it).
+    fn add(jit: &mut Jit, hash: u32) -> u32 {
+        match jit.find_or_add(hash, |_| false, |_| true) {
+            Lookup::Found(idx) => idx,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `createBlock` then `pushes` pushes and `pushThisContext` (an exit), run on a frame of no
+    /// method: the exit's cause and the value stack's length.
     fn careless_run(clone_stack: bool, views: u32, pushes: usize) -> (u32, usize) {
-        let region = Region::new().expect("a MAP_JIT region");
-        let mut jit = Jit::new(region, false);
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut jit = Jit::new(region);
         let mut code = Vec::new();
         Instruction::CreateBlock {
             block: 0,
@@ -200,17 +228,14 @@ mod arm64 {
         for _ in 0..pushes {
             Instruction::PushNil.encode(&mut code);
         }
-        Instruction::Send {
-            selector: 0,
-            arity: 0,
-        }
-        .encode(&mut code);
+        Instruction::PushThisContext.encode(&mut code);
         let info = MethodInfo {
             bytecodes: &code,
             num_temps: 0,
+            num_args: 0,
             literals: 1,
         };
-        let idx = jit.add(1234).unwrap();
+        let idx = add(&mut jit, 1234);
         jit.compile(idx, &info).unwrap();
         let at = jit.entry(idx, 0, false).expect("an entry at pc 0");
         let receiver = Oop::small_integer(1).unwrap();
@@ -225,6 +250,7 @@ mod arm64 {
             .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
         let mut rt = Careless {
             heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
             clone_stack,
             views,
             views_given: 0,
@@ -270,8 +296,8 @@ mod arm64 {
         for k in 0..100 {
             heap.set_slot(next, k, sentinel);
         }
-        let region = Region::new().expect("a MAP_JIT region");
-        let mut jit = Jit::new(region, false);
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut jit = Jit::new(region);
         let mut code = Vec::new();
         // Slot 11 + 29 = 40, below the byte object's SIZE (80, in bytes).
         Instruction::PushLiteral(29).encode(&mut code);
@@ -279,9 +305,10 @@ mod arm64 {
         let info = MethodInfo {
             bytecodes: &code,
             num_temps: 0,
+            num_args: 0,
             literals: 100,
         };
-        let idx = jit.add(99).unwrap();
+        let idx = add(&mut jit, 99);
         jit.compile(idx, &info).unwrap();
         let at = jit.entry(idx, 0, false).unwrap();
         let receiver = Oop::small_integer(1).unwrap();
@@ -296,6 +323,7 @@ mod arm64 {
             .push(Frame::new(FrameKind::Method, bytes, 1, 0, receiver));
         let mut rt = Careless {
             heap,
+            epoch: AtomicU64::new(0),
             clone_stack: false,
             views: 1,
             views_given: 0,
@@ -311,8 +339,8 @@ mod arm64 {
     /// after the call ends the run at once.
     #[test]
     fn a_careless_runtime_cannot_make_compiled_code_write_past_the_stack() {
-        assert_eq!(careless_run(false, 2, 64), (EXIT_STEP_INSTR, 1 + 1 + 64));
-        assert_eq!(careless_run(true, 2, 64), (EXIT_STEP_INSTR, 1 + 1 + 64));
+        assert_eq!(careless_run(false, 2, 64), (EXIT_STEP_CONTEXT, 1 + 1 + 64));
+        assert_eq!(careless_run(true, 2, 64), (EXIT_STEP_CONTEXT, 1 + 1 + 64));
         assert_eq!(careless_run(true, 1, 64), (EXIT_RESULT, 1 + 1));
     }
 

@@ -80,6 +80,11 @@ struct Session {
 
 /// A session under `mode` with the JIT `setting` (`JIT_OFF`, `JIT_ON`, `JIT_STRESS`).
 fn open(mode: Mode, setting: u8) -> Session {
+    open_with_budget(mode, setting, mt_jit::REGION_BYTES)
+}
+
+/// [`open`] with the region's code budget (A.4).
+fn open_with_budget(mode: Mode, setting: u8, budget: usize) -> Session {
     let opened =
         open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
     let persisted = opened.roots.clone();
@@ -97,7 +102,7 @@ fn open(mode: Mode, setting: u8) -> Session {
     if setting != JIT_OFF {
         interp
             .world
-            .enable_jit(setting == JIT_STRESS)
+            .enable_jit(setting == JIT_STRESS, budget)
             .expect("a code region on this machine");
     }
     Session {
@@ -231,7 +236,7 @@ fn answers(setting: u8) -> Vec<String> {
 /// Skips a test where the system gives no executable region (off macOS on arm64: slice J2); on
 /// macOS on arm64 the region must be given.
 fn region_available() -> bool {
-    let given = mt_jit::Region::new().is_ok();
+    let given = mt_jit::Region::new(mt_jit::REGION_BYTES, false).is_ok();
     assert!(
         given || !cfg!(all(target_os = "macos", target_arch = "aarch64")),
         "macOS on arm64 gives the JIT its region (ADR-036 C.2)"
@@ -256,8 +261,8 @@ fn the_jit_answers_as_the_interpreter() {
     let on = answers(JIT_ON);
     let t = mt_interp::jit::take_totals();
     assert!(
-        t.compiled > 50 && t.entries > 100 && t.exits[mt_jit::EXIT_STEP_INSTR as usize] > 100,
-        "the JIT compiled, ran and exited at sends: {t:?}"
+        t.compiled > 50 && t.entries > 100 && t.helper_sends > 100 && t.ic_fills > 20,
+        "the JIT compiled, ran, sent through its helper and filled inline caches: {t:?}"
     );
     for ((doit, a), b) in DOITS.iter().zip(&off).zip(&on) {
         assert_eq!(a, b, "JIT on: {doit}");
@@ -411,4 +416,274 @@ fn the_reference_executor_runs_no_compiled_code() {
     let t = mt_interp::jit::take_totals();
     assert_eq!((t.compiled, t.entries), (0, 0), "{t:?}");
     mt_interp::jit::collect_stats(false);
+}
+
+/// A doit that defines the identity class `name` with `methods` (selector and source, quotes as
+/// in a Smalltalk string literal), bound to `c`, then evaluates `body`.
+fn class_doit(name: &str, methods: &[(&str, &str)], body: &str) -> String {
+    let mut s = format!(
+        "| c | c := Behavior primDefine: {{ #name -> #{name}. #superclass -> #IdentityObject. \
+         #instVars -> #(). #category -> #'Kernel-Tests'. #package -> #'Kernel-Tests'. \
+         #comment -> 'a JIT probe' }}. "
+    );
+    for (selector, source) in methods {
+        s.push_str(&format!(
+            "c addSelector: #{selector} withMethod: (Compiler compile: '{source}' in: c \
+             classified: #probe). "
+        ));
+    }
+    s.push_str(body);
+    s
+}
+
+/// The doits of compiled sends and returns (slice WS-J1b): sends linked through inline caches,
+/// returns to compiled callers, non-local returns, `ensure:` and exceptions through compiled
+/// frames, `thisContext` over compiled callers, a method replaced under a compiled loop.
+fn send_doits() -> Vec<String> {
+    let deep = (
+        "deep:with:",
+        "deep: k with: b k = 0 ifTrue: [ b value: 99 ]. ^ (self deep: k - 1 with: b) + 1",
+    );
+    vec![
+        class_doit(
+            "JitFib",
+            &[(
+                "fib:",
+                "fib: n ^ n < 2 ifTrue: [ n ] ifFalse: [ (self fib: n - 1) + (self fib: n - 2) ]",
+            )],
+            "c new fib: 20",
+        ),
+        class_doit(
+            "JitFind",
+            &[(
+                "find:in:",
+                "find: n in: coll coll do: [ :e | e = n ifTrue: [ ^ e * 10 ] ]. ^ 0",
+            )],
+            "{ c new find: 3 in: #(1 2 3 4). c new find: 9 in: #(1 2 3) }",
+        ),
+        class_doit(
+            "JitEscape",
+            &[deep, ("run", "run ^ self deep: 50 with: [ :v | ^ v ]")],
+            "c new run",
+        ),
+        class_doit(
+            "JitEnsure",
+            &[
+                deep,
+                (
+                    "inner:",
+                    "inner: log [ self deep: 10 with: [ :v | log add: v. ^ v ] ] ensure: [ log \
+                     add: #done ]",
+                ),
+                (
+                    "ensureLog",
+                    "ensureLog | log | log := OrderedCollection new. self inner: log. ^ log \
+                     asArray",
+                ),
+            ],
+            "c new ensureLog",
+        ),
+        class_doit(
+            "JitSignal",
+            &[
+                (
+                    "zeroDeep:",
+                    "zeroDeep: k k = 0 ifTrue: [ ^ 1 / 0 ]. ^ (self zeroDeep: k - 1) + 1",
+                ),
+                (
+                    "warnDeep:",
+                    "warnDeep: k k = 0 ifTrue: [ ^ Warning signal: ''w'' ]. ^ (self warnDeep: k \
+                     - 1) + 1",
+                ),
+            ],
+            "{ [ c new zeroDeep: 30 ] on: ZeroDivide do: [ :e | e return: -1 ]. [ c new \
+             warnDeep: 30 ] on: Warning do: [ :e | e resume: 5 ] }",
+        ),
+        class_doit(
+            "JitContext",
+            &[
+                ("peek", "peek ^ thisContext sender"),
+                ("poke", "poke thisContext sender tempAt: 1 put: 40"),
+                (
+                    "outer",
+                    "outer | var a | a := 3. self peek. a := a + 1. ^ a",
+                ),
+                ("peekTemp", "peekTemp | var a | a := 3. self poke. ^ a"),
+            ],
+            "{ c new outer. c new peekTemp }",
+        ),
+        class_doit(
+            "JitReplaced",
+            &[
+                ("probe", "probe ^ 1"),
+                (
+                    "loop",
+                    "loop | var s | s := 0. 1 to: 1000 do: [ :k | s := s + self probe. k = 500 \
+                     ifTrue: [ self class addSelector: #probe withMethod: (Compiler compile: \
+                     ''probe ^ 2'' in: self class classified: #probe) ] ]. ^ s",
+                ),
+            ],
+            "c new loop",
+        ),
+        class_doit(
+            "JitFinishing",
+            &[(
+                "run",
+                "run | var s | s := 0. 1 to: 100 do: [ :k | s := s + 1. k = 50 ifTrue: [ self \
+                 class addSelector: #run withMethod: (Compiler compile: ''run ^ 0'' in: self \
+                 class classified: #probe) ] ]. ^ s",
+            )],
+            "| i | i := c new. { i run. i run }",
+        ),
+    ]
+}
+
+/// Compiled sends and returns (slice WS-J1b): the answers are the interpreter's with the JIT on and
+/// under the exit stress, sends link through inline caches, and B.6's two single-worker cases hold
+/// — a method replaced while a compiled loop sends to it runs from the next send (1500), and a
+/// compiled frame of a replaced method finishes in its code (100, then 0).
+#[test]
+fn compiled_sends_and_returns_answer_as_the_interpreter() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doits = send_doits();
+    let run = |setting| {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        doits.iter().map(|d| session.eval(d)).collect::<Vec<_>>()
+    };
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let off = run(JIT_OFF);
+    assert_eq!(
+        off,
+        [
+            "6765",
+            "#(30 0)",
+            "99",
+            "#(99 #done)",
+            "#(-1 35)",
+            "#(4 40)",
+            "1500",
+            "#(100 0)"
+        ]
+    );
+    let _ = mt_interp::jit::take_totals();
+    let on = run(JIT_ON);
+    let t = mt_interp::jit::take_totals();
+    assert_eq!(on, off, "JIT on");
+    assert!(
+        t.ic_fills > 10 && t.entered > 10 && t.compiled > 10,
+        "inline caches filled, callees entered: {t:?}"
+    );
+    let stress = run(JIT_STRESS);
+    assert_eq!(stress, off, "exit stress");
+    mt_interp::jit::collect_stats(false);
+}
+
+/// B.6's third case: an epoch advanced on one worker takes effect at another's compiled send — a
+/// future loops on a compiled send until the method it resolves to answers 2, which the doit's
+/// own process installs on another worker; without the epoch's compare at the inline cache's hit
+/// the loop would never end.
+#[test]
+fn an_epoch_advanced_on_one_worker_takes_effect_at_anothers_compiled_send() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doit = class_doit(
+        "JitWorkers",
+        &[],
+        "c privateSealDefined. c primBind. c class addSelector: #probe withMethod: (Compiler \
+         compile: 'probe ^ 1' in: c class classified: #probe). [ :f | 1 to: 300000 do: [ :k | k \
+         ]. c class addSelector: #probe withMethod: (Compiler compile: 'probe ^ 2' in: c class \
+         classified: #probe). f value >= 0 ] value: [ | var n | n := 0. [ (Smalltalk at: \
+         #JitWorkers) probe = 1 ] whileTrue: [ n := n + 1 ]. n ] future",
+    );
+    for setting in [JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 4 }, setting);
+        assert_eq!(session.eval(&doit), "true", "setting {setting}");
+    }
+}
+
+/// A.4: the doits under the smallest code budget, the region flushed many times (in a world stop,
+/// at a turn of `run_jit`), answer as the interpreter.
+#[test]
+fn the_doits_answer_as_the_interpreter_under_a_small_code_budget() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let mut doits: Vec<String> = DOITS.iter().map(|d| d.to_string()).collect();
+    doits.extend(send_doits());
+    let run = |setting, budget| {
+        let mut session = open_with_budget(Mode::Parallel { workers: 1 }, setting, budget);
+        doits.iter().map(|d| session.eval(d)).collect::<Vec<_>>()
+    };
+    let off = run(JIT_OFF, mt_jit::REGION_BYTES);
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let small = run(JIT_ON, mt_jit::MIN_BUDGET);
+    let t = mt_interp::jit::take_totals();
+    assert_eq!(small, off, "a small budget");
+    assert!(t.flushes > 5, "the region flushed: {t:?}");
+    let stressed = run(JIT_STRESS, mt_jit::MIN_BUDGET);
+    assert_eq!(stressed, off, "a small budget under the exit stress");
+    mt_interp::jit::collect_stats(false);
+}
+
+/// A process whose compiled frames another worker takes over (its mirror, caches and
+/// continuations its own, empty): stepped in quanta with the worker's JIT forgotten between them,
+/// it answers and counts as the interpreter does.
+#[test]
+fn a_process_moving_workers_mid_chain_answers_as_the_interpreter() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    // Each evaluation defines its class afresh, under a name of its own.
+    let doits = |n: u32| {
+        [
+            class_doit(
+                &format!("JitMoving{n:03}"),
+                &[(
+                    "fib:",
+                    "fib: n ^ n < 2 ifTrue: [ n ] ifFalse: [ (self fib: n - 1) + (self fib: n - \
+                     2) ]",
+                )],
+                "c new fib: 16",
+            ),
+            "| var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f value: n - 1) + \
+             (f value: n - 2) ] ]. f value: 14"
+                .to_string(),
+        ]
+    };
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    let want: Vec<(String, u64)> = doits(0).iter().map(|d| session.steps(d, 997)).collect();
+    for setting in [JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        for quantum in [13, 997] {
+            for (doit, want) in doits(quantum).iter().zip(&want) {
+                let mut process = session.process(doit);
+                let got = loop {
+                    session.interp.jit_forget();
+                    match session
+                        .interp
+                        .run_for(&mut session.heap, &mut process, quantum)
+                    {
+                        Step::Continue | Step::Yield => {}
+                        Step::Done(v) if v.is_reference() => {
+                            break (
+                                String::from_utf8_lossy(session.heap.bytes(v)).into_owned(),
+                                process.steps,
+                            );
+                        }
+                        other => break (format!("{other:?}"), process.steps),
+                    }
+                };
+                assert_eq!(&got, want, "setting {setting}, quantum {quantum}: {doit}");
+            }
+        }
+    }
 }

@@ -20,6 +20,17 @@ use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot};
 use crate::transactions::{InAttempt, Level0, Level0Chain, Mode, Speculative};
 use crate::{Interpreter, Step, VmError};
 
+/// What [`Interpreter::send_prelude`] answers: the class a send looks its method up in, and
+/// whether an inline cache may record the resolution under the receiver's key (ADR-036 B.6; slice
+/// WS-J1b).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SendTarget {
+    /// The lookup class.
+    pub(crate) class: Oop,
+    /// Whether the receiver needed nothing before the lookup.
+    pub(crate) cacheable: bool,
+}
+
 /// What a method's `PRIMITIVE` header resolved to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resolved {
@@ -678,13 +689,9 @@ impl Interpreter {
             return self.retry_attempt(heap, process, RetryWait::None);
         }
         let base = process.stack.len() - arity;
-        let receiver = process.stack[base - 1];
-        let class = match lookup_class {
-            Some(c) => c,
-            None => match self.class_of(heap, receiver) {
-                Ok(c) => c,
-                Err(e) => return Step::Error(e),
-            },
+        let class = match self.send_prelude(heap, process, arity, lookup_class) {
+            Ok(target) => target.class,
+            Err(e) => return Step::Error(e),
         };
         let (method, resolved) = if M::LEVEL0 {
             let found = match self.lookup_cached_at(heap, class, selector) {
@@ -733,6 +740,106 @@ impl Interpreter {
             };
             (method, resolved)
         };
+        self.send_found::<M>(
+            heap,
+            process,
+            selector,
+            arity,
+            lookup_class,
+            base,
+            method,
+            resolved,
+        )
+    }
+
+    /// What a send does before its lookup (ADR-036's note "For slice J1b"; slice WS-J1b): the
+    /// class the method is looked up in — a super send's lookup class, else the receiver's class
+    /// — and whether an inline cache may record the resolution under the receiver's key. One
+    /// function, which the interpreter's send ([`send_at`](Self::send_at)) and the JIT's send
+    /// helper ([`send_for_jit`](Self::send_for_jit)), whose answer fills the inline caches, both
+    /// go through: whatever a send must do with its receiver before the lookup lands here once,
+    /// and a receiver it acts on answers `cacheable: false`, so that no cache's resolution
+    /// bypasses it.
+    #[inline(always)]
+    pub(crate) fn send_prelude(
+        &mut self,
+        heap: &Heap,
+        process: &mut Process,
+        arity: usize,
+        lookup_class: Option<Oop>,
+    ) -> Result<SendTarget, VmError> {
+        let base = process.stack.len() - arity;
+        let receiver = process.stack[base - 1];
+        let class = match lookup_class {
+            Some(c) => c,
+            None => self.class_of(heap, receiver)?,
+        };
+        Ok(SendTarget {
+            class,
+            cacheable: true,
+        })
+    }
+
+    /// The JIT's send (ADR-036 A.5, B.6; slice WS-J1b): `send_at::<Plain>`'s, through the same
+    /// prelude, lookup and activation, answering beside its step whether an inline cache may
+    /// record the resolution — a compiled method without a primitive or a marker
+    /// (`Resolved::Body`), its receiver one the prelude did nothing to.
+    pub(crate) fn send_for_jit(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+    ) -> (Step, bool) {
+        // The measuring build `interp-stats` (slice WS-J0A): every send.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::Sends);
+        let base = process.stack.len() - arity;
+        let target = match self.send_prelude(heap, process, arity, lookup_class) {
+            Ok(target) => target,
+            Err(e) => return (Step::Error(e), false),
+        };
+        let found = match self.lookup_cached(heap, target.class, selector) {
+            Ok(f) => f,
+            Err(e) => return (Step::Error(e), false),
+        };
+        let Some((method, resolved)) = found else {
+            return (
+                self.does_not_understand::<Plain>(heap, process, selector, arity),
+                false,
+            );
+        };
+        let cacheable = target.cacheable && resolved == Resolved::Body;
+        let step = self.send_found::<Plain>(
+            heap,
+            process,
+            selector,
+            arity,
+            lookup_class,
+            base,
+            method,
+            resolved,
+        );
+        (step, cacheable)
+    }
+
+    /// The send once its method is found (`send_at`'s rest): a marker method's activation stamped,
+    /// a primitive run in mode `M` — or its method activated where it fails —, else the method
+    /// activated.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn send_found<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+        base: usize,
+        method: Oop,
+        resolved: Resolved,
+    ) -> Step {
         let marker = match resolved {
             Resolved::Body | Resolved::Unknown => Marker::None,
             Resolved::Marker(m) => m,

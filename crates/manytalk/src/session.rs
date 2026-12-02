@@ -524,6 +524,45 @@ fn env_jit_stress() -> bool {
     })
 }
 
+/// `MANYTALK_JIT_CODE_BUDGET`'s value (ADR-036 A.4; slice WS-J1b): the bytes of compiled code the
+/// session's region takes before it is flushed whole, a positive integer with `K`, `M` or `G`
+/// (powers of 1024) from 16K to 1G — a small budget is the flush's test, the suite run under it
+/// flushing many times. [`mt_jit::REGION_BYTES`] (64M) by default.
+pub fn parse_jit_code_budget(text: &str) -> Result<usize, String> {
+    let refused = || {
+        format!(
+            "`{text}` is not a code budget: a positive integer with K, M or G (64K, 64M), from \
+             16K to 1G (ADR-036 A.4)"
+        )
+    };
+    let (digits, unit) = [("K", 1usize << 10), ("M", 1 << 20), ("G", 1 << 30)]
+        .into_iter()
+        .find_map(|(suffix, unit)| Some((text.strip_suffix(suffix)?, unit)))
+        .ok_or_else(refused)?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(refused());
+    }
+    digits
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .filter(|bytes| (mt_jit::MIN_BUDGET..=mt_jit::MAX_BUDGET).contains(bytes))
+        .ok_or_else(refused)
+}
+
+/// The environment's code budget, `MANYTALK_JIT_CODE_BUDGET` ([`parse_jit_code_budget`]); a value
+/// that is no budget is reported on standard error and ignored. Read once a process.
+fn env_jit_code_budget() -> usize {
+    static READ: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| match std::env::var("MANYTALK_JIT_CODE_BUDGET") {
+        Ok(text) => parse_jit_code_budget(&text).unwrap_or_else(|e| {
+            errln!("manytalk: MANYTALK_JIT_CODE_BUDGET ignored: {e}");
+            mt_jit::REGION_BYTES
+        }),
+        Err(_) => mt_jit::REGION_BYTES,
+    })
+}
+
 /// The copy threads a session's start chose (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the pool
 /// whose threads the session's heap takes over — holding the count-up's result when one ran —,
 /// its collections' thread count — the count-up's knee, `--gc-threads`' count or D.6's fallback
@@ -831,6 +870,12 @@ impl RuntimeOptions {
     /// Whether compiled code carries B.1's exit stress (`MANYTALK_JIT_STRESS=exit`).
     pub fn jit_stress(&self) -> bool {
         env_jit_stress()
+    }
+
+    /// The session's code budget (ADR-036 A.4): `MANYTALK_JIT_CODE_BUDGET`, else
+    /// [`mt_jit::REGION_BYTES`].
+    pub fn jit_code_budget(&self) -> usize {
+        env_jit_code_budget()
     }
 
     /// The threads a collection copies with (ADR-032 D.4: the option first): `--gc-threads`, else
@@ -1363,7 +1408,9 @@ impl Session {
         // runs; where the system refuses executable memory the session runs interpreted, with one
         // notice a process.
         if options.jit()
-            && let Err(refused) = interp.world.enable_jit(options.jit_stress())
+            && let Err(refused) = interp
+                .world
+                .enable_jit(options.jit_stress(), options.jit_code_budget())
         {
             static NOTICE: std::sync::Once = std::sync::Once::new();
             NOTICE.call_once(|| errln!("manytalk: the JIT is off: {refused} (ADR-036 C.1)"));

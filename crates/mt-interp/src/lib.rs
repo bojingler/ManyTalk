@@ -572,9 +572,17 @@ pub struct World {
     /// ([`World::enable_jit`]) and read once per quantum by `Interpreter::run_for`'s dispatch, one
     /// relaxed load beside [`World::level0`]'s.
     jit: AtomicU8,
-    /// The session's code region (ADR-036 C.1), made by [`World::enable_jit`]: every worker's
-    /// [`mt_jit::Jit`] appends its code there.
+    /// The session's code region (ADR-036 C.1) with its code table (A.3's P2; slice WS-J1b), made
+    /// by [`World::enable_jit`]: every worker's [`mt_jit::Jit`] compiles into it and mirrors it.
     jit_region: OnceLock<Arc<mt_jit::Region>>,
+    /// The code table's other half (ADR-036 B.2; slice WS-J1b): a runtime-protected object of
+    /// format `Weak`, the method and the bytecodes of entry `k` at slots `2k` and `2k + 1`, `nil`
+    /// where none, grown by doubling outside every attempt's chunks; `Oop::NULL` until the first
+    /// entry. The world traces the object, not its slots, so the table holds its methods weakly,
+    /// as the symbol table holds Symbols (ADR-023 D.3): an entry whose method died is cleared by
+    /// the collection's weak pass and its space comes back at the region's next flush (A.4).
+    /// Compiled code reads the pairs at its inline caches' hits (`Heap::jit_body`).
+    pub(crate) jit_methods: Mutex<Oop>,
     /// The lessons of Level 0's predictor the workers share (ADR-028 J.4 item 3; slice WS-L2.3):
     /// consulted when a worker classifies a method and at each lesson, emptied by the reset
     /// (R.1), whose generation every worker's predictor compares once per quantum under the flag.
@@ -762,6 +770,7 @@ impl World {
             level0: AtomicU8::new(Level0Form::Off as u8),
             jit: AtomicU8::new(JIT_OFF),
             jit_region: OnceLock::new(),
+            jit_methods: Mutex::new(Oop::NULL),
             level0_counters: level0::SessionCounters::default(),
             level0_lessons: level0_predictor::SharedLessons::new(),
         };
@@ -836,13 +845,14 @@ impl World {
     }
 
     /// Turns the JIT on for the session (ADR-036 B.1; `--jit on`, `MANYTALK_JIT=on`), with B.1's
-    /// exit stress when `stress`, before anything runs: makes the session's code region, or
-    /// answers why the system refused it (C.1: the session then runs interpreted, and the caller
-    /// gives the one notice). The reference executor never compiles (B.8): its sessions do not
-    /// call this, and a worker of one runs interpreted even so.
-    pub fn enable_jit(&self, stress: bool) -> Result<(), mt_jit::Refused> {
+    /// exit stress when `stress`, its code under `budget` bytes (A.4; `MANYTALK_JIT_CODE_BUDGET`,
+    /// [`mt_jit::REGION_BYTES`] by default), before anything runs: makes the session's code
+    /// region, or answers why the system refused it (C.1: the session then runs interpreted, and
+    /// the caller gives the one notice). The reference executor never compiles (B.8): its sessions
+    /// do not call this, and a worker of one runs interpreted even so.
+    pub fn enable_jit(&self, stress: bool, budget: usize) -> Result<(), mt_jit::Refused> {
         if self.jit_region.get().is_none() {
-            let region = mt_jit::Region::new()?;
+            let region = mt_jit::Region::new(budget, stress)?;
             let _ = self.jit_region.set(region);
         }
         self.jit
@@ -862,7 +872,7 @@ impl World {
     }
 
     /// The session's code region, once [`World::enable_jit`] made it.
-    pub(crate) fn jit_region(&self) -> Option<&Arc<mt_jit::Region>> {
+    pub fn jit_region(&self) -> Option<&Arc<mt_jit::Region>> {
         self.jit_region.get()
     }
 
@@ -1033,9 +1043,16 @@ impl World {
                 family.trace(visitor);
             }
         }
-        // The weak tables themselves, not their entries (`WeakTable`).
+        // The weak tables themselves, not their entries (`WeakTable`), the code table's methods
+        // among them (ADR-036 B.2; slice WS-J1b).
         lock(&self.non_resumable).trace(visitor);
         lock(&self.boundary_non_resumable).trace(visitor);
+        {
+            let mut methods = lock(&self.jit_methods);
+            if !methods.is_null() {
+                visitor(&mut *methods);
+            }
+        }
         // The keyed table, rebuilt with the moved oops where the visit rewrites them (ADR-034
         // A.5): a compaction's mark visit hands the keys and rebuilds nothing.
         self.resized
@@ -1173,16 +1190,15 @@ pub struct Interpreter {
     /// step's fetch, located once per activation. No root: its oops are keys, and a round of the
     /// handshake invalidates every place.
     pub(crate) code_places: fetch::CodePlaces,
-    /// This worker's JIT (ADR-036; slice WS-J1a): its code table's native half, made at its first
-    /// `Plain` quantum with the session's JIT on; taken out while compiled code runs.
+    /// This worker's JIT (ADR-036; slices WS-J1a, WS-J1b): its mirror of the session's code
+    /// table, its inline caches and continuations, made at its first `Plain` quantum with the
+    /// session's JIT on; taken out while compiled code runs. It holds no oop: the table's methods
+    /// are the world's (`World::jit_methods`).
     pub(crate) jit: Option<Box<mt_jit::Jit>>,
-    /// The code table's other half (ADR-036 B.2): each entry's method or block, at the entry's
-    /// index, a root of every collection — the code holds no oop —, kept here so that a
-    /// collection inside a helper call, while the [`mt_jit::Jit`] is taken out, still visits it.
-    pub(crate) jit_methods: Vec<Oop>,
-    /// Whether this worker runs no compiled code although the session's JIT is on: a worker of the
-    /// reference executor (ADR-036 B.8).
-    pub(crate) jit_refused: bool,
+    /// Whether this worker made its JIT, or runs no compiled code although the session's JIT is on
+    /// (a worker of the reference executor, ADR-036 B.8): no JIT is made (again) — not for a run
+    /// nested in a helper call either, while the JIT is taken out.
+    pub(crate) jit_made: bool,
     /// The operation cache, entry selectors and spare native processes of the per-invocation
     /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
     pub(crate) operations: invocations::OperationCache,
@@ -1356,8 +1372,7 @@ impl Interpreter {
             cache: send::Cache::new(),
             code_places: fetch::CodePlaces::new(),
             jit: None,
-            jit_methods: Vec::new(),
-            jit_refused: false,
+            jit_made: false,
             operations: invocations::OperationCache::default(),
             char_positions: primitives::CharPositions::default(),
             yield_requested: false,
@@ -2368,9 +2383,6 @@ impl Roots for Interpreter {
         visitor(&mut self.special);
         self.selectors.trace(visitor);
         self.scratch.iter_mut().for_each(&mut *visitor);
-        // ADR-036 B.2 (slice WS-J1a): the code table's methods and blocks, in the same order at
-        // both of a compaction's visits; keyed by identity hash, so nothing is rebuilt.
-        self.jit_methods.iter_mut().for_each(&mut *visitor);
         self.pinned.iter_mut().for_each(&mut *visitor);
         self.parked.iter_mut().for_each(|p| p.trace(visit, visitor));
         let mut symbols = self.outcome_symbols;

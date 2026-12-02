@@ -4,43 +4,58 @@
 //! Off by default (`--jit on|off`, `MANYTALK_JIT`; `mt-interp`'s `run_jit`), the `Plain` mode
 //! alone (D.1), arm64 on macOS alone until slice J2.
 //!
-//! **What slice J1a builds** (ADR-036 F, the J1 row): the crate, the region (C.2, through
+//! **What slice J1a built** (ADR-036 F, the J1 row): the crate, the region (C.2, through
 //! `mt-platform`'s [`CodeRegion`]), the entry into compiled code with its entry points and entry
 //! tables, the exits and the re-entry (B.1), the polls with the masking rule and the quantum's
 //! budget (B.3), ADR-002's access check inline with its misses exiting (B.4), every reference
 //! store through the store site's helper (B.5), no oop in machine code (B.2), `locate`'s address
-//! computation with its two checks (B.7), and the templates without sends: every `send`,
-//! `superSend` and return exits to the interpreter, which executes it, and compiled code is
-//! entered again at the next entry point. `sendSpecial`'s SmallInteger and identity fast paths
-//! run inline, its other cases exit. `createBlock` is a helper call into the runtime. Slice J1b
-//! adds the inline caches, linked frames and returns, the closures' activations and the region's
-//! flush (A.4); J1c the oracle, the stresses, the gates and the readings.
+//! computation with its two checks (B.7), `sendSpecial`'s SmallInteger and identity fast paths,
+//! `createBlock` as a helper call into the runtime.
 //!
-//! **Code per worker** (slice J1a; A.3's P1, its P2 J1b's): each worker's [`Jit`] compiles its own
-//! code into the session's one [`Region`] (C.1), keeps its own code table and never runs another
-//! worker's code, so no instruction stream meets code another thread wrote (B.6's `isb` comes
-//! with J1b's shared table). A frame's code field (`Frame::jit_index`, `Frame::jit_flush`) names
-//! an entry of the table whose flush count it carries; every table counts from a number no other
-//! table uses, so a frame another worker ran last finds its index stale and is looked up afresh.
+//! **What slice J1b adds** (F's J1b): compiled sends and returns, inline caches, the closures'
+//! activations, code shared across workers and the region's flush (A.4).
+//!
+//! - *Sends* (A.5): the poll, then the worker's inline cache of the site (B.6) — a hit pushes the
+//!   callee's frame record in compiled code and jumps to its code —, else a helper call into the
+//!   runtime, which sends as the interpreter's instruction does ([`Runtime::send`]) and answers
+//!   how it went: compiled code goes on after a primitive, enters the code of a frame the send
+//!   pushed (a method, a block a primitive activated, a marker method), or exits.
+//! - *Returns*: the frame popped, the value stored in the receiver's slot and a jump to the
+//!   caller's continuation, found in this worker's own table of continuations by the send site the
+//!   caller's frame names — never an address read from a frame record —; an exit wherever the
+//!   interpreter's return does more (a marker, a handler list not empty, a caller without
+//!   compiled code).
+//! - *Code shared across workers* (A.3's P2): one [`Region`] holds the session's code and its code
+//!   table; methods are compiled once, under the table's lock, whose release and acquire order
+//!   the code's publication (B.6), and each worker's [`Jit`] mirrors the records it uses; a
+//!   worker's instruction stream is synchronised (`isb`) before its first jump into code of a
+//!   generation it has not run. Inline caches stay per worker, as data that holds no oop.
+//! - *The flush* (A.4): when the region's budget or its table is full, the next turn of `run_jit`
+//!   flushes the region whole in a world stop ([`Region::flush`]): the table emptied, the flush
+//!   count advanced — every frame's code field and every worker's caches go stale —, the code's
+//!   space taken back once no worker executes compiled code.
 //!
 //! **Where the `unsafe` lives** (B.10; ADR-007's amendment of slice WS-J1a): in this crate, the
-//! entry into compiled code ([`Jit::run`]) and the `extern "C"` shim compiled code calls, which
-//! turns the context's raw pointers back into references for the runtime's half — a safe trait,
-//! [`Runtime`], which `mt-interp` implements without `unsafe` — besides `mt-core`'s stack type and
-//! `mt-platform`'s executable memory. Each block has its `// SAFETY:` comment.
+//! entry into compiled code ([`Jit::run`]) and the `extern "C"` shims compiled code calls, which
+//! turn the context's raw pointers back into references for the runtime's half — a safe trait,
+//! [`Runtime`], which `mt-interp` implements without `unsafe` —, and the flush's rewind of the
+//! region; besides `mt-core`'s stack type and `mt-platform`'s executable memory. Each block has
+//! its `// SAFETY:` comment.
 //!
-//! **Memory safety does not rest on the runtime.** [`Jit::run`] enters code only where the top
+//! **Memory safety does not rest on the runtime.** Compiled code is entered only where the top
 //! frame is a method or block activation with the code's temporaries, standing at the entry's
 //! `pc` with exactly the operand depth the code's static analysis gives there, after reserving the
-//! value stack's room for the code's deepest point; compiled code reaches heap words only through
-//! `locate`'s checks and `rt_slot`'s check of the slot — a reference whose format holds oops, the
-//! slot within its size, every word up to it below the space's allocated top, whatever the word in
-//! hand —, frame records and the value stack only within what that entry check vouches for. After
-//! every call of the runtime the shim checks that it left the frame and its operands as the
-//! contract says, reserves the value stack's room again (the runtime may have replaced its
-//! storage) and takes the process's addresses and the heap's view afresh; the view borrows the heap
-//! it names ([`View`]), so a runtime cannot hand over the addresses of a heap it does not hold.
-//! What a safe runtime can still break is correctness — the answers —, never memory.
+//! value stack's room for the code's deepest point ([`Jit::run`]; the send helper's entry into a
+//! callee checks the same); compiled code reaches heap words only through `locate`'s checks and
+//! `rt_slot`'s check of the slot, frame records and the value stack only within what those checks
+//! and its own capacity checks vouch for, and jumps only to addresses of this crate's own tables
+//! (the code table's records, the worker's inline caches and continuations). After every call of
+//! the runtime the shim checks what the runtime left, reserves the value stack's room again and
+//! takes the process's addresses and the heap's view afresh. The flush takes the code's space back
+//! only once every worker's flag says it executes no compiled code, read after the flush count
+//! advanced; a worker that comes back into compiled code reads the count and enters no code of
+//! an older one, nor returns from a helper into it. What a safe runtime can still break is
+//! correctness — the answers —, never memory.
 #![allow(unsafe_code)]
 
 pub mod a64;
@@ -48,19 +63,19 @@ mod compile;
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use mt_core::Oop;
 use mt_platform::CodeRegion;
-use mt_process::{Frame, FrameKind, Process};
+use mt_process::{Frame, FrameKind, Marker, Process};
 
 pub use compile::{CompileError, MethodInfo};
 pub use mt_platform::Refused;
 
-/// An instruction left to the interpreter (a send, a return, the instructions of A.5's "always"
-/// row and the ones J1a leaves to it): the interpreter executes it, then compiled code is entered
-/// again at the next entry point.
+/// An instruction left to the interpreter (A.5's `storeGlobal`, `createBlock` with copied values,
+/// an index the method does not have, unreached code): the interpreter executes it, then compiled
+/// code is entered again at the next entry point.
 pub const EXIT_STEP_INSTR: u32 = 1;
 /// A check's miss (B.4's barrier, a slot's bounds, a refused store): the interpreter executes the
 /// instruction again, refilling the authority caches or raising what it raises.
@@ -68,21 +83,36 @@ pub const EXIT_STEP_MISS: u32 = 2;
 /// Attention or a deliverable cancellation request at a poll (B.3): the interpreter's step yields
 /// or delivers.
 pub const EXIT_STEP_POLL: u32 = 3;
-/// `sendSpecial`'s case without a fast path: the interpreter sends.
+/// A send left to the interpreter (a selector index the method does not have).
 pub const EXIT_STEP_SEND: u32 = 4;
 /// A non-Boolean at a conditional jump: the interpreter sends `mustBeBoolean`.
 pub const EXIT_STEP_BOOL: u32 = 5;
+/// A return compiled code does not link (B.1): a marker, a handler list not empty, a caller
+/// without compiled code or without its continuation in this worker's table.
+pub const EXIT_STEP_RETURN: u32 = 6;
+/// `returnNonLocal` (A.5: always the unwinder's).
+pub const EXIT_STEP_NONLOCAL: u32 = 7;
+/// `pushThisContext` (A.5: always the interpreter's `materialise`).
+pub const EXIT_STEP_CONTEXT: u32 = 8;
+/// `storeGlobal`, `popStoreGlobal` (A.5: always the interpreter's boundary validation).
+pub const EXIT_STEP_STORE: u32 = 9;
 /// The quantum's budget spent at a poll (B.3): the process yields.
-pub const EXIT_BUDGET: u32 = 6;
+pub const EXIT_BUDGET: u32 = 10;
 /// The exit stress at an entry point (B.1): `run_jit` enters again at the same `pc`, past it.
-pub const EXIT_STRESS: u32 = 7;
-/// A helper's step that ends the run (an error), kept by the runtime.
-pub const EXIT_RESULT: u32 = 8;
+pub const EXIT_STRESS: u32 = 11;
+/// A helper's step that ends the run (an error, a park, a mode switch, …), kept by the runtime.
+pub const EXIT_RESULT: u32 = 12;
 /// `locate`'s checks failed (B.7): an oop outside the heap, a fatal error as the interpreter's
 /// `locate` makes it.
-pub const EXIT_FATAL: u32 = 9;
+pub const EXIT_FATAL: u32 = 13;
+/// The frames as a helper left them, for `run_jit` to look at again without a step: a send that
+/// pushed a native frame, a callee without compiled code, a frame compiled code may not enter.
+pub const EXIT_REENTER: u32 = 14;
+/// The region was flushed while a helper ran: the helper trampoline left compiled code without
+/// returning into it, and `run_jit` looks at the frames again.
+pub const EXIT_FLUSHED: u32 = 15;
 /// The number of exit causes (the counts' length).
-pub const EXIT_CAUSES: usize = 10;
+pub const EXIT_CAUSES: usize = 16;
 
 /// The causes' names, for reports.
 pub const EXIT_NAMES: [&str; EXIT_CAUSES] = [
@@ -92,65 +122,402 @@ pub const EXIT_NAMES: [&str; EXIT_CAUSES] = [
     "step_poll",
     "step_send",
     "step_bool",
+    "step_return",
+    "step_nonlocal",
+    "step_context",
+    "step_store",
     "budget",
     "stress",
     "result",
     "fatal",
+    "reenter",
+    "flushed",
 ];
 
 /// Whether an exit asks the interpreter to execute the instruction at the frame's `pc` next.
 pub fn exit_steps(cause: u32) -> bool {
-    (EXIT_STEP_INSTR..=EXIT_STEP_BOOL).contains(&cause)
+    (EXIT_STEP_INSTR..=EXIT_STEP_STORE).contains(&cause)
 }
 
-/// The region's size: 64 MiB of address space (C.1's judgement), committed by the system as it is
-/// touched.
+/// The default code budget (`MANYTALK_JIT_CODE_BUDGET`): 64 MiB of address space (C.1's
+/// judgement), committed by the system as it is touched.
 pub const REGION_BYTES: usize = 64 << 20;
+/// The smallest code budget a region takes.
+pub const MIN_BUDGET: usize = 16 << 10;
+/// The largest code budget a region takes.
+pub const MAX_BUDGET: usize = 1 << 30;
+/// The trampolines' part of the region, never flushed.
+const PREFIX: usize = 4096;
+/// The inline caches' sites a table numbers before it asks for a flush.
+const MAX_SITES: u32 = 1 << 22;
 
-/// The session's code region (C.1): one `MAP_JIT` mapping on macOS on arm64, appended to under a
-/// lock by every worker's [`Jit`], never written once published, holding the trampoline every
-/// entry goes through. Shared by the workers (`Arc`), dropped after the last of them.
+/// The receiver's key of an immediate in the inline caches: this bit with its tag (no class
+/// index reaches it: `ClassIndex::MAX` is 24 bits).
+pub const IMMEDIATE_KEY: u32 = 0x8000_0000;
+/// The key of a super send's inline cache: its lookup class is the method's, not the receiver's.
+pub const SUPER_KEY: u32 = 0xFFFF_FFFE;
+/// An empty inline cache.
+const EMPTY_KEY: u32 = 0xFFFF_FFFF;
+/// A helper call outside any inline cache's site.
+pub(crate) const NO_SITE: u64 = u64::MAX;
+/// The helper trampoline's signal to leave compiled code at once (B.1: the region was flushed
+/// while the helper ran).
+pub(crate) const ABORT: u64 = u64::MAX;
+
+/// The receiver's key of an immediate `oop` in the inline caches, `None` for a reference, the
+/// null word or a deferred one (the runtime keys a reference by its class index).
+pub fn immediate_key(oop: Oop) -> Option<u32> {
+    let tag = oop.tag();
+    (tag != Oop::TAG_REFERENCE && tag != Oop::TAG_DEFERRED).then(|| IMMEDIATE_KEY | tag as u32)
+}
+
+/// The session's code region (C.1) and its code table (A.3's P2): one `MAP_JIT` mapping on macOS
+/// on arm64, appended to under a lock by every worker's [`Jit`], never written once published but
+/// after a flush (A.4), holding the trampolines every entry and helper call go through. Shared by
+/// the workers (`Arc`), dropped after the last of them.
 pub struct Region {
     code: Mutex<CodeRegion>,
     trampoline: usize,
     exit: usize,
+    helper: usize,
+    /// The bytes a flush keeps: the trampolines.
+    prefix: usize,
+    table: Mutex<Table>,
+    /// The flush count (A.4, B.10): never 0, a number no other table or flush used.
+    flush: AtomicU32,
+    /// The publications so far (B.6's generation).
+    generation: AtomicU64,
+    flush_wanted: AtomicBool,
+    flushes: AtomicU64,
+    max_entries: usize,
+    stress: bool,
+    /// Every worker's flag "executing compiled code", read by the flush.
+    workers: Mutex<Vec<Weak<Executing>>>,
+}
+
+/// A worker's flag: set while its thread executes compiled code (not inside a helper), in a line
+/// of its own.
+#[derive(Debug, Default)]
+#[repr(align(128))]
+struct Executing(AtomicBool);
+
+/// The code table: entries by index, an index by identity hash, the inline caches' sites
+/// numbered so far.
+#[derive(Default)]
+struct Table {
+    entries: Vec<Entry>,
+    index: HashIndex,
+    sites: u32,
+    /// A flush took the table back and waits for the moment no worker executes compiled code to
+    /// take the code's space back (compilations wait meanwhile).
+    rewind_pending: bool,
+}
+
+/// An open-addressed index of `(hash, index)` pairs: several entries may share a hash (each
+/// lookup asks the runtime whether an entry is its method).
+#[derive(Clone, Debug)]
+struct HashIndex {
+    slots: Vec<u64>,
+    len: usize,
+}
+
+impl Default for HashIndex {
+    fn default() -> HashIndex {
+        HashIndex {
+            slots: vec![0; 1 << 8],
+            len: 0,
+        }
+    }
+}
+
+impl HashIndex {
+    fn slot_of(&self, hash: u32) -> usize {
+        (hash as usize).wrapping_mul(0x9E37_79B9) & (self.slots.len() - 1)
+    }
+
+    /// The index of an entry of `hash` that `is_it` accepts.
+    fn find(&self, hash: u32, is_it: &impl Fn(u32) -> bool) -> Option<u32> {
+        let mask = self.slots.len() - 1;
+        let mut i = self.slot_of(hash);
+        loop {
+            let s = self.slots[i];
+            if s == 0 {
+                return None;
+            }
+            let (h, idx) = ((s >> 32) as u32, (s as u32).wrapping_sub(1));
+            if h == hash && is_it(idx) {
+                return Some(idx);
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, hash: u32, idx: u32) {
+        if (self.len + 1) * 2 > self.slots.len() {
+            let doubled = vec![0; self.slots.len() * 2];
+            let old = std::mem::replace(&mut self.slots, doubled);
+            self.len = 0;
+            for s in old.into_iter().filter(|&s| s != 0) {
+                self.put(s);
+            }
+        }
+        self.put((u64::from(hash) << 32) | u64::from(idx + 1));
+    }
+
+    fn put(&mut self, s: u64) {
+        let mask = self.slots.len() - 1;
+        let mut i = self.slot_of((s >> 32) as u32);
+        while self.slots[i] != 0 {
+            i = (i + 1) & mask;
+        }
+        self.slots[i] = s;
+        self.len += 1;
+    }
+}
+
+/// One entry of the code table, found by its method's identity hash (H1, stable across moves:
+/// ADR-001) in the table's index: its code once compiled. The runtime keeps the entry's method
+/// and bytecodes beside, at the same index, held weakly (B.2).
+struct Entry {
+    state: State,
+}
+
+/// What a code-table entry holds.
+#[derive(Clone)]
+enum State {
+    /// Not compiled yet.
+    Uncompiled,
+    /// Refused for good: the method runs interpreted.
+    Refused,
+    /// Compiled.
+    Compiled(Arc<Compiled>),
+}
+
+/// An entry point of compiled code: the `pc`, the code's address there and past its stress exit,
+/// and the operand depth the code's analysis gives there.
+#[derive(Clone, Copy, Debug)]
+struct EntryRecord {
+    pc: u32,
+    entry: usize,
+    resume: usize,
+    depth: u32,
+}
+
+/// The continuation of one send site of a compiled method (B.10), as compiled returns read it from
+/// the worker's table: the entry point after the send, its `pc` and operand depth, the code's
+/// temporaries and the room its deepest point needs above the depth there.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+pub(crate) struct Cont {
+    pub(crate) address: u64,
+    pub(crate) pc: u32,
+    pub(crate) depth: u32,
+    pub(crate) temps: u32,
+    pub(crate) room: u32,
+    pub(crate) pad: u64,
+}
+
+/// A worker's view of one entry's continuations (compiled returns read it by the entry's index):
+/// the first record's address and their count; zeros where the worker mirrors no code.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+pub(crate) struct ContTable {
+    pub(crate) records: usize,
+    pub(crate) len: usize,
+}
+
+/// A compiled method or block, immutable once published.
+#[derive(Debug)]
+struct Compiled {
+    /// Entry points, sorted by `pc` (B.1).
+    entries: Vec<EntryRecord>,
+    /// The send sites' continuations, by the site's ordinal in the method.
+    conts: Box<[Cont]>,
+    /// The temporaries the code was compiled for.
+    num_temps: u16,
+    /// The arguments.
+    num_args: u16,
+    /// The deepest operand depth the code reaches.
+    max_depth: u32,
+    /// Its publication's generation (B.6).
+    generation: u64,
+    /// Its first send site's number in the inline caches.
+    sites: u32,
+}
+
+/// One inline cache (B.6): a send site's last resolution in one worker, as data — the receiver's
+/// key, the code-table index of the method it resolved to (a compiled method without a primitive
+/// or a marker), the epoch it was filled under, the callee code's entry at `pc` 0, its temporaries
+/// and arguments, and the value stack's room its activation needs. Never an oop (B.2).
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub(crate) struct IcEntry {
+    pub(crate) key: u32,
+    pub(crate) index: u32,
+    pub(crate) epoch: u64,
+    pub(crate) entry: u64,
+    pub(crate) temps: u16,
+    pub(crate) args: u16,
+    pub(crate) extra: u32,
+}
+
+impl IcEntry {
+    const EMPTY: IcEntry = IcEntry {
+        key: EMPTY_KEY,
+        index: 0,
+        epoch: 0,
+        entry: 0,
+        temps: 0,
+        args: 0,
+        extra: 0,
+    };
+}
+
+const _: () = assert!(std::mem::size_of::<IcEntry>() == 32);
+const _: () = assert!(std::mem::size_of::<Cont>() == 32);
+const _: () = assert!(std::mem::size_of::<ContTable>() == 16);
+
+/// The flush counts the tables take: every region, and every flush of one, a number no other
+/// holds, never 0 (a frame's "not looked up").
+static FLUSH_COUNTS: AtomicU32 = AtomicU32::new(1);
+
+fn next_flush_count() -> u32 {
+    loop {
+        let n = FLUSH_COUNTS.fetch_add(1, Ordering::Relaxed);
+        if n != 0 {
+            return n;
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Region {
-    /// The session's region with its trampoline; [`Refused`] where the system gives no executable
-    /// memory (C.1: the session then runs interpreted, with one notice).
-    pub fn new() -> Result<Arc<Region>, Refused> {
-        let region = CodeRegion::new(REGION_BYTES)?;
-        let mut region = Region {
+    /// The session's region with its trampolines, its code under `budget` bytes (clamped to
+    /// [`MIN_BUDGET`]..[`MAX_BUDGET`]; `MANYTALK_JIT_CODE_BUDGET`), `stress` compiling B.1's exit
+    /// stress into its code; [`Refused`] where the system gives no executable memory (C.1: the
+    /// session then runs interpreted, with one notice).
+    pub fn new(budget: usize, stress: bool) -> Result<Arc<Region>, Refused> {
+        let budget = budget.clamp(MIN_BUDGET, MAX_BUDGET);
+        let mut region = CodeRegion::new(PREFIX + budget)?;
+        let prefix = compile::prefix();
+        if prefix.bytes.len() > PREFIX {
+            return Err(Refused("no room for the trampolines".to_string()));
+        }
+        region
+            .write(0, &prefix.bytes)
+            .and_then(|()| region.publish(PREFIX))
+            .map_err(|e| Refused(format!("no room for the trampolines ({e:?})")))?;
+        let base = region.base();
+        Ok(Arc::new(Region {
             code: Mutex::new(region),
-            trampoline: 0,
-            exit: 0,
+            trampoline: base,
+            exit: base + prefix.exit,
+            helper: base + prefix.helper,
+            prefix: PREFIX,
+            table: Mutex::new(Table::default()),
+            flush: AtomicU32::new(next_flush_count()),
+            generation: AtomicU64::new(0),
+            flush_wanted: AtomicBool::new(false),
+            flushes: AtomicU64::new(0),
+            max_entries: (budget / 256).max(64),
+            stress,
+            workers: Mutex::new(Vec::new()),
+        }))
+    }
+
+    /// The bytes published so far, the trampolines' included.
+    pub fn used(&self) -> usize {
+        lock(&self.code).published()
+    }
+
+    /// The code budget: the region's bytes above the trampolines.
+    pub fn budget(&self) -> usize {
+        lock(&self.code).len() - self.prefix
+    }
+
+    /// Whether code is compiled with the exit stress.
+    pub fn stress(&self) -> bool {
+        self.stress
+    }
+
+    /// The flush count, which a frame's code field carries beside the index (B.10).
+    pub fn flush_count(&self) -> u32 {
+        self.flush.load(Ordering::Acquire)
+    }
+
+    /// The flushes so far.
+    pub fn flushes(&self) -> u64 {
+        self.flushes.load(Ordering::Relaxed)
+    }
+
+    /// The entries in the code table.
+    pub fn entries(&self) -> usize {
+        lock(&self.table).entries.len()
+    }
+
+    /// Whether the region or its table is full and asks for a flush (A.4).
+    pub fn flush_wanted(&self) -> bool {
+        self.flush_wanted.load(Ordering::Relaxed)
+    }
+
+    /// Flushes the region whole (A.4): the code table emptied, the flush count advanced — every
+    /// frame's code field, every worker's inline caches and mirrored records go stale —, and the
+    /// code's space taken back once no worker executes compiled code: at once when called in a
+    /// world stop, as `mt-interp` calls it, else at the first compilation that finds no worker in
+    /// compiled code. The runtime empties its half of the table (the methods it holds weakly).
+    pub fn flush(&self) {
+        let mut table = lock(&self.table);
+        table.entries.clear();
+        table.index = HashIndex::default();
+        table.sites = 0;
+        table.rewind_pending = true;
+        self.flush.store(next_flush_count(), Ordering::SeqCst);
+        self.flush_wanted.store(false, Ordering::Relaxed);
+        self.flushes.fetch_add(1, Ordering::Relaxed);
+        self.try_rewind(&mut table);
+    }
+
+    /// Takes the code's space back after a flush once no worker executes compiled code; `false`
+    /// while one does.
+    fn try_rewind(&self, table: &mut Table) -> bool {
+        if !table.rewind_pending {
+            return true;
+        }
+        let executing = {
+            let mut workers = lock(&self.workers);
+            workers.retain(|w| w.strong_count() > 0);
+            workers
+                .iter()
+                .filter_map(Weak::upgrade)
+                .any(|w| w.0.load(Ordering::SeqCst))
         };
-        let (bytes, exit_at) = compile::trampoline();
-        let at = region
-            .append(&bytes)
-            .ok_or_else(|| Refused("no room for the trampoline".to_string()))?;
-        region.trampoline = at;
-        region.exit = at + exit_at;
-        Ok(Arc::new(region))
+        if executing {
+            return false;
+        }
+        // SAFETY: the flush count was advanced (a sequentially consistent store) before every
+        // worker's flag was read (sequentially consistent loads) and found clear: each worker is
+        // outside compiled code, and when it sets its flag again (sequentially consistent) it
+        // reads the new count and enters no code of the old one — `Jit::run` compares the entry's
+        // count, the shims abort instead of returning into compiled code —, so no thread executes
+        // or will execute the bytes above the trampolines until they are written and published
+        // anew. No code compiled since the flush lies there: compilations wait for this rewind
+        // (`Jit::compile`), under the table's lock, which this holds.
+        unsafe { lock(&self.code).rewind(self.prefix) };
+        table.rewind_pending = false;
+        true
     }
 
     /// Appends `bytes` (whole instructions) at the next 16-byte boundary above the published part
-    /// and publishes them: their address, or `None` when the region is full.
+    /// and publishes them: their address, or `None` when the budget is spent.
     fn append(&self, bytes: &[u8]) -> Option<usize> {
-        let mut code = self.code.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut code = lock(&self.code);
         let at = code.published().next_multiple_of(16);
         code.write(at, bytes).ok()?;
         code.publish(at + bytes.len()).ok()?;
         Some(code.base() + at)
-    }
-
-    /// The bytes published so far, the trampoline's included.
-    pub fn used(&self) -> usize {
-        self.code
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .published()
     }
 }
 
@@ -158,16 +525,19 @@ impl std::fmt::Debug for Region {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Region")
             .field("used", &self.used())
+            .field("flush", &self.flush_count())
             .finish()
     }
 }
 
 /// What compiled code reads of the runtime, taken again at every entry and after every helper call
 /// (each a point at which a collection may run, B.2): the heap's view — the worker's attention
-/// word and the space table (B.3, B.7) — and the constants, `nil`, `true` and `false`, which a
-/// collection may move. The heap's view borrows the heap (`'h`), so a runtime can hand over only
-/// the view of a heap it holds; it is taken again after every call of the runtime, so compiled
-/// code never runs on the addresses of a heap the runtime let go of.
+/// word and the space table (B.3, B.7) —, the constants `nil`, `true` and `false`, which a
+/// collection may move, the code table's methods (the runtime's weak array's body: method and
+/// bytecodes by entry, B.2) and the session's code-modification epoch (B.6). Everything borrows
+/// the runtime (`'h`), so a runtime can hand over only addresses it holds; it is taken again after
+/// every call of the runtime, so compiled code never runs on the addresses of a heap the runtime
+/// let go of.
 #[derive(Clone, Copy, Debug)]
 pub struct View<'h> {
     /// The worker's heap, as compiled code reads it.
@@ -178,6 +548,66 @@ pub struct View<'h> {
     pub true_object: Oop,
     /// `false`.
     pub false_object: Oop,
+    /// The code table's methods and bytecodes, two words an entry (`mt_heap::Heap::jit_body` of
+    /// the runtime's weak array); empty where it holds none yet.
+    pub methods: &'h [AtomicU64],
+    /// The session's code-modification epoch (§28.3; ADR-006 hook 8), which every inline cache's
+    /// hit compares.
+    pub code_epoch: &'h AtomicU64,
+}
+
+/// Which send a helper call makes: the selector of literal `n` of the frame's method, a super
+/// send's, or special selector `s` (`sendSpecial`'s case without a fast path).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendKind {
+    /// `send`: the selector literal.
+    Literal(u32),
+    /// `superSend`: the selector literal, looked up from the method's class's superclass.
+    Super(u32),
+    /// `sendSpecial`: the special selector's index.
+    Special(u16),
+}
+
+impl SendKind {
+    fn encode(self) -> u64 {
+        match self {
+            SendKind::Literal(n) => u64::from(n),
+            SendKind::Super(n) => (1 << 32) | u64::from(n),
+            SendKind::Special(s) => (2 << 32) | u64::from(s),
+        }
+    }
+
+    fn decode(word: u64) -> SendKind {
+        let n = word as u32;
+        match word >> 32 {
+            1 => SendKind::Super(n),
+            2 => SendKind::Special(n as u16),
+            _ => SendKind::Literal(n),
+        }
+    }
+}
+
+/// What an inline cache may record of a send the runtime made (B.6): the receiver's key and the
+/// code-modification epoch its lookup ran under. Answered only for a send resolved to a compiled
+/// method without a primitive or a marker, whose receiver needed nothing before the lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IcFill {
+    /// The receiver's key: its class index, [`immediate_key`]'s, or [`SUPER_KEY`].
+    pub key: u32,
+    /// The epoch the lookup ran under.
+    pub epoch: u64,
+}
+
+/// How a send the runtime made went ([`Runtime::send`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendOutcome {
+    /// The send went as an interpreter step answering `Continue` does, no yield asked: a
+    /// primitive's answer pushed, or the frames a send pushes; with what an inline cache may
+    /// record of it.
+    Went(Option<IcFill>),
+    /// The runtime kept the step that ends the run ([`EXIT_RESULT`]): a park, an error, a mode
+    /// switch, a yield.
+    Ended,
 }
 
 /// The runtime's half (B.10): what compiled code asks of the interpreter, which `mt-interp`
@@ -194,6 +624,24 @@ pub trait Runtime {
     /// on; `false` when it failed and the runtime kept the step that ends the run
     /// ([`EXIT_RESULT`]). The frames and the operands below the closure stay as they were.
     fn create_block(&mut self, process: &mut Process, literal: u32) -> bool;
+
+    /// The send of the top frame's instruction (`send`, `superSend`, `sendSpecial`'s case without
+    /// a fast path) with `arity` arguments, as the interpreter's instruction makes it once its
+    /// polls passed (compiled code polled), the frame's `pc` already past it: the interpreter's
+    /// send — its prelude, its lookup, primitives, markers, `doesNotUnderstand:` —, then its
+    /// yield request. A point at which a collection may run. The default ends the run.
+    fn send(&mut self, process: &mut Process, kind: SendKind, arity: u32) -> SendOutcome {
+        let _ = (process, kind, arity);
+        SendOutcome::Ended
+    }
+
+    /// The entry point of the top frame's code at its `pc` (B.1's turn, `run_jit`'s look), the
+    /// method compiled at its first activation (A.4); `None` where there is none. The default
+    /// answers none.
+    fn top_entry(&mut self, jit: &mut Jit, process: &mut Process) -> Option<EntryPoint> {
+        let _ = (jit, process);
+        None
+    }
 }
 
 /// A place compiled code may be entered at (B.1): an entry point of one compiled method or block
@@ -204,52 +652,14 @@ pub struct EntryPoint {
     pc: u32,
     depth: u32,
     num_temps: u16,
+    num_args: u16,
     reserve: u32,
     table: u32,
+    index: u32,
 }
 
-/// An entry point of compiled code: the `pc`, the code's address there and past its stress exit,
-/// and the operand depth the code's analysis gives there.
-#[derive(Clone, Copy, Debug)]
-struct EntryRecord {
-    pc: u32,
-    entry: usize,
-    resume: usize,
-    depth: u32,
-}
-
-/// A compiled method or block.
-#[derive(Clone, Debug)]
-struct Compiled {
-    /// Entry points, sorted by `pc` (B.1).
-    entries: Vec<EntryRecord>,
-    /// The temporaries the code was compiled for.
-    num_temps: u16,
-    /// The deepest operand depth the code reaches.
-    max_depth: u32,
-}
-
-/// What a code-table entry holds.
-#[derive(Clone, Debug)]
-enum State {
-    /// Not compiled yet.
-    Uncompiled,
-    /// Refused for good: the method runs interpreted.
-    Refused,
-    /// Compiled.
-    Compiled(Compiled),
-}
-
-/// One entry of a worker's code table: a method or block by its identity hash (H1, stable across
-/// moves: ADR-001), its code when compiled. The runtime keeps the entry's oop beside, at the same
-/// index, in its traced roots (B.2).
-#[derive(Clone, Debug)]
-struct CodeEntry {
-    hash: u32,
-    state: State,
-}
-
-/// The counts a report gives (ADR-036 E.5's "read beside"): code compiled, exits by cause.
+/// The counts a report gives (ADR-036 E.5's "read beside"): code compiled, exits by cause, the
+/// helpers' sends.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     /// Methods and blocks compiled.
@@ -262,7 +672,7 @@ pub struct Stats {
     pub code_bytes: u64,
     /// The time spent compiling, in nanoseconds.
     pub compile_ns: u64,
-    /// Entries into compiled code.
+    /// Entries into compiled code from `run_jit`.
     pub entries: u64,
     /// Entries refused by [`Jit::run`]'s check (the frame not as the code expects).
     pub not_entered: u64,
@@ -270,6 +680,17 @@ pub struct Stats {
     pub interpreted: u64,
     /// Exits by cause.
     pub exits: [u64; EXIT_CAUSES],
+    /// Sends compiled code made through the send helper (inline caches' misses, sends without a
+    /// cache, `sendSpecial`'s cases without a fast path).
+    pub helper_sends: u64,
+    /// Callees the send helper entered directly in compiled code.
+    pub entered: u64,
+    /// Inline caches filled.
+    pub ic_fills: u64,
+    /// Records of other workers' compilations this worker mirrored.
+    pub mirrored: u64,
+    /// The region's flushes this worker made.
+    pub flushes: u64,
 }
 
 impl Stats {
@@ -286,207 +707,362 @@ impl Stats {
         for (a, b) in self.exits.iter_mut().zip(other.exits.iter()) {
             *a += b;
         }
+        self.helper_sends += other.helper_sends;
+        self.entered += other.entered;
+        self.ic_fills += other.ic_fills;
+        self.mirrored += other.mirrored;
+        self.flushes += other.flushes;
     }
 
     /// The exits of every cause.
     pub fn total_exits(&self) -> u64 {
         self.exits.iter().sum()
     }
-}
 
-/// The flush counts the tables take: every table, and every flush of one (J1b), a number no other
-/// table holds, never 0 (a frame's "not looked up").
-static FLUSH_COUNTS: AtomicU32 = AtomicU32::new(1);
-
-fn next_flush_count() -> u32 {
-    loop {
-        let n = FLUSH_COUNTS.fetch_add(1, Ordering::Relaxed);
-        if n != 0 {
-            return n;
+    /// The counts as one line of `name=value` pairs, the exits by cause among them.
+    pub fn line(&self) -> String {
+        let mut s = format!(
+            "compiled={} refused={} bytecode_bytes={} code_bytes={} compile_ns={} entries={} \
+             not_entered={} interpreted={} helper_sends={} entered={} ic_fills={} mirrored={} \
+             flushes={}",
+            self.compiled,
+            self.refused,
+            self.bytecode_bytes,
+            self.code_bytes,
+            self.compile_ns,
+            self.entries,
+            self.not_entered,
+            self.interpreted,
+            self.helper_sends,
+            self.entered,
+            self.ic_fills,
+            self.mirrored,
+            self.flushes,
+        );
+        for (name, n) in EXIT_NAMES.iter().zip(self.exits.iter()).skip(1) {
+            s.push_str(&format!(" exit_{name}={n}"));
         }
+        s
     }
 }
 
-/// A worker's JIT: its code table, its counts, and the session's region its code goes into.
+/// How a lookup in the code table went ([`Jit::find_or_add`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lookup {
+    /// The entry's index.
+    Found(u32),
+    /// The table is full or flushing: the method runs interpreted until the flush.
+    Full,
+    /// The runtime's half had no room for the new entry's method (its weak array grows first).
+    NoRoom,
+}
+
+/// What a worker's mirror holds of an entry ([`Jit::mirror`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mirror {
+    /// Compiled, mirrored: entry points answer.
+    Compiled,
+    /// Refused for good, or not an entry: the method runs interpreted.
+    Refused,
+    /// Not compiled yet: the runtime reads the method and calls [`Jit::compile`].
+    Uncompiled,
+}
+
+/// A worker's JIT (A.3's P2): the session's region and code table, this worker's mirror of the
+/// records it uses, its continuations' table, its inline caches, its counts and its flag.
 pub struct Jit {
     region: Arc<Region>,
-    entries: Vec<CodeEntry>,
-    /// Open addressing over `entries` by identity hash: index + 1, 0 empty.
-    index: Vec<u32>,
+    /// The flush count the mirror and the caches belong to.
     flush: u32,
-    stress: bool,
-    full: bool,
+    mirror: Vec<Option<Arc<Compiled>>>,
+    conts: Vec<ContTable>,
+    local: HashIndex,
+    ic: Vec<IcEntry>,
+    /// The generation this worker's instruction stream is synchronised at (B.6).
+    synced: u64,
+    /// An `isb` before the next jump into compiled code.
+    isb: bool,
+    executing: Arc<Executing>,
     stats: Stats,
 }
 
 impl std::fmt::Debug for Jit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Jit")
-            .field("entries", &self.entries.len())
+            .field("mirror", &self.mirror.len())
             .field("flush", &self.flush)
-            .field("stress", &self.stress)
             .finish()
     }
 }
 
 impl Jit {
-    /// A worker's JIT over the session's region; `stress` compiles B.1's exit stress into its code
-    /// (every entry point exits once before it runs).
-    pub fn new(region: Arc<Region>, stress: bool) -> Jit {
+    /// A worker's JIT over the session's region.
+    pub fn new(region: Arc<Region>) -> Jit {
+        let executing = Arc::new(Executing::default());
+        lock(&region.workers).push(Arc::downgrade(&executing));
         Jit {
+            flush: region.flush_count(),
             region,
-            entries: Vec::new(),
-            index: vec![0; 1 << 10],
-            flush: next_flush_count(),
-            stress,
-            full: false,
+            mirror: Vec::new(),
+            conts: Vec::new(),
+            local: HashIndex::default(),
+            ic: Vec::new(),
+            synced: 0,
+            // The first entry synchronises the instruction stream.
+            isb: true,
+            executing,
             stats: Stats::default(),
         }
     }
 
-    /// The table's flush count, which a frame's code field carries beside the index.
+    /// The session's region.
+    pub fn region(&self) -> &Arc<Region> {
+        &self.region
+    }
+
+    /// The flush count this worker's mirror and caches belong to, which a frame's code field
+    /// carries beside the index (call [`sync`](Self::sync) first).
     pub fn flush_count(&self) -> u32 {
         self.flush
     }
 
     /// Whether code is compiled with the exit stress.
     pub fn stress(&self) -> bool {
-        self.stress
+        self.region.stress
     }
 
-    /// The entries in the table.
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Whether the table is empty.
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    fn slot_of(&self, hash: u32) -> usize {
-        (hash as usize).wrapping_mul(0x9E37_79B9) & (self.index.len() - 1)
-    }
-
-    /// The entry indexed by `hash` that `is_it` accepts (the runtime compares the oops it keeps at
-    /// the entry's index).
-    pub fn lookup(&self, hash: u32, is_it: impl Fn(u32) -> bool) -> Option<u32> {
-        let mask = self.index.len() - 1;
-        let mut i = self.slot_of(hash);
-        loop {
-            let e = self.index[i];
-            if e == 0 {
-                return None;
-            }
-            let idx = e - 1;
-            if self.entries[idx as usize].hash == hash && is_it(idx) {
-                return Some(idx);
-            }
-            i = (i + 1) & mask;
+    /// Follows a flush of the region: the mirror, the continuations and the inline caches emptied
+    /// when the flush count moved (A.4: every worker's caches emptied).
+    pub fn sync(&mut self) {
+        let flush = self.region.flush_count();
+        if flush != self.flush {
+            self.mirror.clear();
+            self.conts.clear();
+            self.local = HashIndex::default();
+            self.ic.clear();
+            self.flush = flush;
         }
     }
 
-    /// Adds an entry for a method or block of identity hash `hash`: its index, at which the
-    /// runtime records its oop; `None` once the region is full (no entry is added then, so that
-    /// the table holds no method it cannot compile: A.4's flush is slice J1b's).
-    pub fn add(&mut self, hash: u32) -> Option<u32> {
-        if self.full {
-            return None;
+    /// A quantum's start (B.6): [`sync`](Self::sync), and an `isb` before the next jump into
+    /// compiled code when code was published since this worker last synchronised — which covers
+    /// the lower frames' code of a process that moved from another worker.
+    pub fn quantum(&mut self) {
+        self.sync();
+        let generation = self.region.generation.load(Ordering::Acquire);
+        if generation > self.synced {
+            self.synced = generation;
+            self.isb = true;
         }
-        let idx = u32::try_from(self.entries.len()).ok()?;
-        self.entries.push(CodeEntry {
-            hash,
+    }
+
+    /// The code-table index of the method or block of identity hash `hash` that `is_it` accepts
+    /// (the runtime compares the method it keeps at the index), added when absent: `add` records
+    /// the method at the new index under the table's lock and answers whether it had room.
+    pub fn find_or_add(
+        &mut self,
+        hash: u32,
+        is_it: impl Fn(u32) -> bool,
+        add: impl FnOnce(u32) -> bool,
+    ) -> Lookup {
+        self.sync();
+        if let Some(idx) = self.local.find(hash, &is_it) {
+            return Lookup::Found(idx);
+        }
+        let region = Arc::clone(&self.region);
+        let mut table = lock(&region.table);
+        // The flush count read under the lock: a flush between `sync` and here is followed.
+        if region.flush_count() != self.flush {
+            drop(table);
+            self.sync();
+            return Lookup::Full;
+        }
+        if let Some(idx) = table.index.find(hash, &is_it) {
+            self.local.insert(hash, idx);
+            return Lookup::Found(idx);
+        }
+        if table.rewind_pending || table.entries.len() >= region.max_entries {
+            if !table.rewind_pending {
+                region.flush_wanted.store(true, Ordering::Relaxed);
+            }
+            return Lookup::Full;
+        }
+        let Ok(idx) = u32::try_from(table.entries.len()) else {
+            return Lookup::Full;
+        };
+        if !add(idx) {
+            return Lookup::NoRoom;
+        }
+        table.entries.push(Entry {
             state: State::Uncompiled,
         });
-        if self.entries.len() * 2 > self.index.len() {
-            self.index = vec![0; self.index.len() * 2];
-            for k in 0..self.entries.len() {
-                self.insert(self.entries[k].hash, k as u32);
+        table.index.insert(hash, idx);
+        self.local.insert(hash, idx);
+        Lookup::Found(idx)
+    }
+
+    /// What this worker holds of entry `idx`, mirroring a record another worker compiled.
+    pub fn mirror(&mut self, idx: u32) -> Mirror {
+        if self.mirror.get(idx as usize).is_some_and(Option::is_some) {
+            return Mirror::Compiled;
+        }
+        let region = Arc::clone(&self.region);
+        let table = lock(&region.table);
+        if region.flush_count() != self.flush {
+            return Mirror::Refused;
+        }
+        let state = table.entries.get(idx as usize).map(|e| e.state.clone());
+        drop(table);
+        match state {
+            Some(State::Compiled(record)) => {
+                self.stats.mirrored += 1;
+                self.hold(idx, record);
+                Mirror::Compiled
             }
-        } else {
-            self.insert(hash, idx);
+            Some(State::Uncompiled) => Mirror::Uncompiled,
+            Some(State::Refused) | None => Mirror::Refused,
         }
-        Some(idx)
     }
 
-    fn insert(&mut self, hash: u32, idx: u32) {
-        let mask = self.index.len() - 1;
-        let mut i = self.slot_of(hash);
-        while self.index[i] != 0 {
-            i = (i + 1) & mask;
+    /// Records `record` as entry `idx`'s code in this worker's mirror and continuations, its
+    /// inline caches' sites covered, an `isb` planned when its generation is newer than this
+    /// worker's instruction stream.
+    fn hold(&mut self, idx: u32, record: Arc<Compiled>) {
+        let i = idx as usize;
+        if self.mirror.len() <= i {
+            self.mirror.resize(i + 1, None);
+            self.conts.resize(i + 1, ContTable::default());
         }
-        self.index[i] = idx + 1;
-    }
-
-    /// Whether entry `idx` waits for its compilation.
-    pub fn uncompiled(&self, idx: u32) -> bool {
-        matches!(self.entries[idx as usize].state, State::Uncompiled)
-    }
-
-    /// Whether entry `idx` was refused (it runs interpreted).
-    pub fn refused(&self, idx: u32) -> bool {
-        matches!(self.entries[idx as usize].state, State::Refused)
+        self.conts[i] = ContTable {
+            records: record.conts.as_ptr() as usize,
+            len: record.conts.len(),
+        };
+        let sites = record.sites as usize + record.conts.len();
+        if self.ic.len() < sites {
+            self.ic.resize(sites, IcEntry::EMPTY);
+        }
+        if record.generation > self.synced {
+            self.synced = record.generation;
+            self.isb = true;
+        }
+        self.mirror[i] = Some(record);
     }
 
     /// Refuses entry `idx` for good without compiling it (its method could not be read): it runs
     /// interpreted.
     pub fn refuse(&mut self, idx: u32) {
-        self.stats.refused += 1;
-        self.entries[idx as usize].state = State::Refused;
-    }
-
-    /// Compiles entry `idx` from `info` (A.4: at its first activation): `Err` when its bytecodes
-    /// cannot be compiled or the region is full, the entry then refused for good.
-    pub fn compile(&mut self, idx: u32, info: &MethodInfo<'_>) -> Result<(), CompileError> {
-        let started = std::time::Instant::now();
-        let result = compile::compile(info, self.stress, self.region.exit, helper_addresses())
-            .and_then(|out| {
-                let base = self
-                    .region
-                    .append(&out.bytes)
-                    .ok_or(CompileError::RegionFull)?;
-                Ok((out, base))
-            });
-        self.stats.compile_ns += u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        let entry = &mut self.entries[idx as usize];
-        match result {
-            Ok((out, base)) => {
-                self.stats.compiled += 1;
-                self.stats.bytecode_bytes += info.bytecodes.len() as u64;
-                self.stats.code_bytes += out.bytes.len() as u64;
-                entry.state = State::Compiled(Compiled {
-                    entries: out
-                        .entries
-                        .iter()
-                        .map(|e| EntryRecord {
-                            pc: e.pc,
-                            entry: base + e.entry as usize,
-                            resume: base + e.resume as usize,
-                            depth: e.depth,
-                        })
-                        .collect(),
-                    num_temps: info.num_temps,
-                    max_depth: out.max_depth,
-                });
-                Ok(())
-            }
-            Err(e) => {
-                if e == CompileError::RegionFull {
-                    self.full = true;
-                }
-                self.stats.refused += 1;
-                entry.state = State::Refused;
-                Err(e)
-            }
+        let mut table = lock(&self.region.table);
+        if self.region.flush_count() != self.flush {
+            return;
+        }
+        if let Some(e) = table.entries.get_mut(idx as usize)
+            && matches!(e.state, State::Uncompiled)
+        {
+            e.state = State::Refused;
+            self.stats.refused += 1;
         }
     }
 
-    /// The entry point of entry `idx`'s code at `pc`, if `pc` is one (B.1); with `resume`, past
-    /// the exit stress's exit there (the re-entry after [`EXIT_STRESS`]).
-    pub fn entry(&self, idx: u32, pc: u32, resume: bool) -> Option<EntryPoint> {
-        let State::Compiled(code) = &self.entries.get(idx as usize)?.state else {
-            return None;
+    /// Compiles entry `idx` from `info` (A.4: at its first activation), under the table's lock,
+    /// unless another worker did meanwhile: `Ok` once this worker mirrors its code. `Err` when its
+    /// bytecodes cannot be compiled (the entry refused for good) or the region is full or still
+    /// flushing (the entry left uncompiled, a flush asked for).
+    pub fn compile(&mut self, idx: u32, info: &MethodInfo<'_>) -> Result<(), CompileError> {
+        let region = Arc::clone(&self.region);
+        let mut table = lock(&region.table);
+        if region.flush_count() != self.flush {
+            return Err(CompileError::RegionFull);
+        }
+        match table.entries.get(idx as usize).map(|e| e.state.clone()) {
+            Some(State::Compiled(record)) => {
+                drop(table);
+                self.stats.mirrored += 1;
+                self.hold(idx, record);
+                return Ok(());
+            }
+            Some(State::Refused) | None => return Err(CompileError::Unverified),
+            Some(State::Uncompiled) => {}
+        }
+        if table.rewind_pending && !region.try_rewind(&mut table) {
+            return Err(CompileError::RegionFull);
+        }
+        let started = std::time::Instant::now();
+        let sites = table.sites;
+        let compiled = compile::compile(
+            info,
+            region.stress,
+            region.exit,
+            region.helper,
+            helper_addresses(),
+            sites,
+        );
+        self.stats.compile_ns += u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let out = match compiled {
+            Ok(out) => out,
+            Err(e) => {
+                self.stats.refused += 1;
+                table.entries[idx as usize].state = State::Refused;
+                return Err(e);
+            }
         };
+        let nsites = u32::try_from(out.conts.len()).unwrap_or(u32::MAX);
+        let Some(end) = sites.checked_add(nsites).filter(|&end| end <= MAX_SITES) else {
+            region.flush_wanted.store(true, Ordering::Relaxed);
+            return Err(CompileError::RegionFull);
+        };
+        let Some(base) = region.append(&out.bytes) else {
+            region.flush_wanted.store(true, Ordering::Relaxed);
+            return Err(CompileError::RegionFull);
+        };
+        let generation = region.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let record = Arc::new(Compiled {
+            entries: out
+                .entries
+                .iter()
+                .map(|e| EntryRecord {
+                    pc: e.pc,
+                    entry: base + e.entry as usize,
+                    resume: base + e.resume as usize,
+                    depth: e.depth,
+                })
+                .collect(),
+            conts: out
+                .conts
+                .iter()
+                .map(|c| Cont {
+                    address: if c.entry == u32::MAX {
+                        0
+                    } else {
+                        (base + c.entry as usize) as u64
+                    },
+                    pc: c.pc,
+                    depth: c.depth,
+                    temps: u32::from(info.num_temps),
+                    room: out.max_depth + 1 - c.depth.min(out.max_depth + 1),
+                    pad: 0,
+                })
+                .collect(),
+            num_temps: info.num_temps,
+            num_args: info.num_args,
+            max_depth: out.max_depth,
+            generation,
+            sites,
+        });
+        table.entries[idx as usize].state = State::Compiled(Arc::clone(&record));
+        table.sites = end;
+        drop(table);
+        self.stats.compiled += 1;
+        self.stats.bytecode_bytes += info.bytecodes.len() as u64;
+        self.stats.code_bytes += out.bytes.len() as u64;
+        self.hold(idx, record);
+        Ok(())
+    }
+
+    /// The entry point of entry `idx`'s code at `pc`, if this worker mirrors it and `pc` is one
+    /// (B.1); with `resume`, past the exit stress's exit there (the re-entry after
+    /// [`EXIT_STRESS`]).
+    pub fn entry(&self, idx: u32, pc: u32, resume: bool) -> Option<EntryPoint> {
+        let code = self.mirror.get(idx as usize)?.as_ref()?;
         let k = code.entries.binary_search_by_key(&pc, |e| e.pc).ok()?;
         let e = code.entries[k];
         Some(EntryPoint {
@@ -494,9 +1070,25 @@ impl Jit {
             pc,
             depth: e.depth,
             num_temps: code.num_temps,
+            num_args: code.num_args,
             reserve: code.max_depth + 1,
             table: self.flush,
+            index: idx,
         })
+    }
+
+    /// Whether the top frame of `process` is as entry point `at` expects (B.10): a method or
+    /// block activation with the code's temporaries at the entry's `pc` with exactly the operand
+    /// depth the code's analysis gives there, under this worker's flush count.
+    fn fits(&self, process: &Process, at: &EntryPoint) -> bool {
+        at.table == self.flush
+            && process.frames.last().is_some_and(|f| {
+                matches!(f.kind, FrameKind::Method | FrameKind::Block)
+                    && f.num_temps == at.num_temps
+                    && f.pc == at.pc
+                    && process.stack.len()
+                        == f.base as usize + usize::from(f.num_temps) + at.depth as usize
+            })
     }
 
     /// This worker's counts.
@@ -514,11 +1106,60 @@ impl Jit {
         std::mem::take(&mut self.stats)
     }
 
+    /// Flushes the region (A.4; [`Region::flush`]) and follows the flush.
+    pub fn flush(&mut self) {
+        self.region.flush();
+        self.stats.flushes += 1;
+        self.sync();
+    }
+
+    /// The worker comes back into compiled code (from `run`'s entry, or a helper's return): its
+    /// flag set, then the flush count read; `false`, its flag cleared again, when the count is no
+    /// longer `flush` — the code it would run may be taken back.
+    fn enter_code(&self, flush: u32) -> bool {
+        self.executing.0.store(true, Ordering::SeqCst);
+        if self.region.flush.load(Ordering::SeqCst) == flush {
+            return true;
+        }
+        self.executing.0.store(false, Ordering::SeqCst);
+        false
+    }
+
+    /// The worker leaves compiled code (into a helper, or out of `run`).
+    fn leave_code(&self) {
+        self.executing.0.store(false, Ordering::SeqCst);
+    }
+
+    /// Records an inline cache's fill at `site` (B.6): the send's resolution `at`, a compiled
+    /// method's code at `pc` 0 entered for a frame of its own, with `arity` arguments.
+    fn fill_ic(&mut self, site: u64, fill: IcFill, at: &EntryPoint, arity: u32) {
+        let Some(slot) = usize::try_from(site).ok().and_then(|s| self.ic.get_mut(s)) else {
+            return;
+        };
+        if at.pc != 0
+            || u32::from(at.num_args) != arity
+            || at.num_temps < at.num_args
+            || fill.key == EMPTY_KEY
+        {
+            return;
+        }
+        *slot = IcEntry {
+            key: fill.key,
+            index: at.index,
+            epoch: fill.epoch,
+            entry: at.address as u64,
+            temps: at.num_temps,
+            args: at.num_args,
+            extra: u32::from(at.num_temps - at.num_args) + at.reserve,
+        };
+        self.stats.ic_fills += 1;
+    }
+
     /// Enters compiled code at `at` for `process` with `budget` steps of its quantum (B.1, B.3):
     /// the exit's cause and the steps compiled code charged, already added to `Process.steps`;
     /// `None`, entering nothing, when the top frame is not as the code expects there (a method or
-    /// block activation with the code's temporaries at the entry's `pc` and operand depth) or the
-    /// runtime gives no view.
+    /// block activation with the code's temporaries at the entry's `pc` and operand depth), the
+    /// region was flushed since the entry was looked up, or the runtime gives no view.
     pub fn run(
         &mut self,
         process: &mut Process,
@@ -526,55 +1167,63 @@ impl Jit {
         at: EntryPoint,
         budget: i64,
     ) -> Option<(u32, i64)> {
-        let top = process.frames.last().copied();
-        let fits = at.table == self.flush
-            && top.is_some_and(|f| {
-                matches!(f.kind, FrameKind::Method | FrameKind::Block)
-                    && f.num_temps == at.num_temps
-                    && f.pc == at.pc
-                    && process.stack.len()
-                        == f.base as usize + usize::from(f.num_temps) + at.depth as usize
-            });
-        if !fits {
+        if !self.fits(process, &at) {
             self.stats.not_entered += 1;
             return None;
         }
         let view = rt.view()?;
-        self.stats.entries += 1;
         // The room the code's deepest point needs above the entry's operands (the code checks no
-        // capacity of its own).
+        // capacity of its own there).
         process.stack.reserve(at.reserve as usize);
         let mut ctx = Ctx::new(budget);
         ctx.reserve = at.reserve as usize;
+        ctx.flush = u64::from(self.flush);
         ctx.lend(process);
+        ctx.lend_jit(self);
         ctx.take(&view);
+        if !self.enter_code(at.table) {
+            self.stats.not_entered += 1;
+            return None;
+        }
+        ctx.isb = u64::from(std::mem::take(&mut self.isb));
+        self.stats.entries += 1;
+        let trampoline = self.region.trampoline;
         ctx.process = std::ptr::from_mut(process);
-        // SAFETY: only the trait object's lifetime is erased; the pointer is used by the shim
+        // SAFETY: only the trait object's lifetime is erased; the pointer is used by the shims
         // while compiled code runs below, inside this call, while `rt` stays borrowed by it.
         ctx.rt = unsafe {
             std::mem::transmute::<*mut (dyn Runtime + '_), *mut (dyn Runtime + 'static)>(
                 std::ptr::from_mut(rt),
             )
         };
-        let trampoline = self.region.trampoline;
-        // SAFETY: `trampoline` is the trampoline compiled into the session's region and published
-        // (written with the thread's protection off, then made coherent) when the region was made,
-        // and the region outlives this call (`self.region`); it follows the C calling convention,
-        // saves and restores the callee-saved registers, keeps the stack pointer 16-aligned and
-        // returns once, with the exit's cause. `at.address` is an entry point this table's code
-        // published (`at.table` is this table's flush count, which no other table holds). What
-        // the code touches: the top frame record (`ctx.frame_top`, inside the frame stack's
-        // storage), the value stack within its capacity — the entry check above vouches that the
-        // stack holds the frame's temporaries and exactly the operands the code's analysis gives
-        // at this `pc`, and the reserve gives room for its deepest point, reserved again by the
-        // shim after every call of the runtime — and its header's length, which it writes back (≤
-        // capacity, every element below written as a word, which any `Oop` is); heap words through
-        // `locate`'s checks and a slot's bounds; the words the view and `ctx.lend` name (the
-        // attention word, the space table, the process's mask depth, request word and tag sets):
-        // the process's taken from `process`, borrowed by this call, and the heap's from a view
-        // that borrowed a heap the runtime holds, both taken again after every call of the
-        // runtime, the only code that runs between. `process` and `rt` are not used between here
-        // and the return but through `ctx`'s pointers, by the shim.
+        ctx.jit = std::ptr::from_mut(self);
+        // SAFETY: `trampoline` is the entry trampoline compiled into the session's region and
+        // published (written with the thread's protection off, then made coherent) when the
+        // region was made, in the part no flush takes back, and the region outlives this call
+        // (`self.region`); it follows the C calling convention, saves and restores the
+        // callee-saved registers, keeps the stack pointer 16-aligned and returns once, with the
+        // exit's cause, after an `isb` when `ctx.isb` asks (B.6). `at.address` is an entry point
+        // of a record this worker mirrors, compiled under the flush count `at.table`, which
+        // `enter_code` found current after setting this worker's flag, so no flush takes the code
+        // back while it runs (`Region::try_rewind`). What the code touches: the frame records
+        // (inside the frame stack's storage: the top, the caller found below it, a callee pushed
+        // within the capacity it checks), the value stack within its capacity — the entry check
+        // above vouches that the stack holds the frame's temporaries and exactly the operands the
+        // code's analysis gives at this `pc`, the reserve gives room for its deepest point,
+        // reserved again by the shims after every call of the runtime, and compiled sends and
+        // returns check the room their frames need — and its header's length, which it writes back
+        // (≤ capacity, every element below written as a word, which any `Oop` is); heap words
+        // through `locate`'s checks and a slot's bounds, and the code table's methods through the
+        // view's body (`View::methods`, an index checked against its length); this worker's own
+        // inline caches and continuations (`ctx.lend_jit`, each index checked against its
+        // length); the words the view and `ctx.lend` name (the attention word, the space table,
+        // the epoch, the process's mask depth, request word, tag sets, frame stack header and
+        // epoch): the process's taken from `process`, borrowed by this call, and the runtime's
+        // from a view that borrowed what the runtime holds, all taken again after every call of
+        // the runtime, the only code that runs between. It jumps only to addresses of this
+        // worker's records (inline caches, continuations, the shims' answers). `process`, `rt`
+        // and `self` are not used between here and the return but through `ctx`'s pointers, by
+        // the shims.
         let cause = unsafe {
             let enter: unsafe extern "C" fn(*mut Ctx, usize) -> u64 = std::mem::transmute::<
                 usize,
@@ -582,10 +1231,12 @@ impl Jit {
             >(trampoline);
             enter(&raw mut ctx, at.address)
         } as u32;
+        self.leave_code();
         ctx.sync(process);
         assert!(
-            process.stack.len() <= process.stack.capacity(),
-            "compiled code left the value stack past its capacity"
+            process.stack.len() <= process.stack.capacity()
+                && process.frames.len() <= process.frames.capacity(),
+            "compiled code left a stack past its capacity"
         );
         let consumed = budget - ctx.budget;
         if let Some(count) = self.stats.exits.get_mut(cause as usize) {
@@ -597,7 +1248,7 @@ impl Jit {
 
 /// The context compiled code runs with (B.10), its address in `x19`: the value stack's header,
 /// the top frame record, the quantum's budget and the words compiled code reads, then the Rust
-/// side's pointers for the shim. Built at every entry, refreshed after every helper call.
+/// side's pointers for the shims. Built at every entry, refreshed after every helper call.
 #[repr(C)]
 pub(crate) struct Ctx {
     /// `Process.stack`'s header (`mt_core::Stack`): compiled code reads its base and length and
@@ -627,16 +1278,43 @@ pub(crate) struct Ctx {
     pub(crate) space_base: u64,
     /// Per space: the words' address and the bump pointer's address.
     pub(crate) spaces: [[usize; 2]; 4],
+    /// `Process.frames`' address (`mt_process::FrameStack`: the records' header, then the
+    /// generation counter).
+    pub(crate) frames: usize,
+    /// `Process.epoch`'s address (a `u64`): the attempt epoch a pushed frame copies.
+    pub(crate) epoch: usize,
+    /// The session's code-modification epoch's address (an `AtomicU64`).
+    pub(crate) code_epoch: usize,
+    /// The code table's methods: the first word's address, two words an entry (method,
+    /// bytecodes).
+    pub(crate) methods: usize,
+    /// Their count in words.
+    pub(crate) methods_len: usize,
+    /// This worker's inline caches: the first's address.
+    pub(crate) ic: usize,
+    /// Their count.
+    pub(crate) ic_len: usize,
+    /// This worker's continuations' tables, by entry index: the first's address.
+    pub(crate) conts: usize,
+    /// Their count.
+    pub(crate) conts_len: usize,
+    /// The flush count the worker's code and caches belong to.
+    pub(crate) flush: u64,
+    /// 1 when the process's handler list is empty (a compiled return links only then).
+    pub(crate) handlers_empty: u64,
+    /// 1 when the entry trampoline executes an `isb` first (B.6).
+    pub(crate) isb: u64,
+    /// The room above the value stack's length reserved again after every call of the runtime:
+    /// the running code's deepest point, written by compiled code before every helper call.
+    pub(crate) reserve: usize,
     /// The budget at the last synchronisation of `Process.steps`.
     synced_budget: i64,
-    /// The room the entry reserved above the value stack's length (the code's deepest point
-    /// above the entry's operands), reserved again after every call of the runtime.
-    reserve: usize,
     /// The record `frame_top` names when a helper left no frame: compiled code's reload reads it
     /// harmlessly before it exits on the helper's answer.
     empty: Frame,
     process: *mut Process,
     rt: *mut (dyn Runtime + 'static),
+    jit: *mut Jit,
 }
 
 /// A runtime that is never called: the context's placeholder before the entry fills it in.
@@ -668,25 +1346,49 @@ impl Ctx {
             cache_wr: 0,
             space_base: 0,
             spaces: [[0; 2]; 4],
-            synced_budget: budget,
+            frames: 0,
+            epoch: 0,
+            code_epoch: 0,
+            methods: 0,
+            methods_len: 0,
+            ic: 0,
+            ic_len: 0,
+            conts: 0,
+            conts_len: 0,
+            flush: 0,
+            handlers_empty: 0,
+            isb: 0,
             reserve: 0,
+            synced_budget: budget,
             empty: Frame::new(FrameKind::Method, Oop::NULL, 0, 0, Oop::NULL),
             process: std::ptr::null_mut(),
             rt: std::ptr::null_mut::<Unset>() as *mut (dyn Runtime + 'static),
+            jit: std::ptr::null_mut(),
         }
     }
 
     /// The process's addresses compiled code reads, taken by safe code from `process` (B.10).
     fn lend(&mut self, process: &mut Process) {
         self.stack = std::ptr::from_mut(&mut process.stack) as usize;
+        self.frames = std::ptr::from_mut(&mut process.frames) as usize;
         self.frame_top = match process.frames.last_mut() {
             Some(top) => std::ptr::from_mut(top) as usize,
             None => std::ptr::from_ref(&self.empty) as usize,
         };
+        self.epoch = std::ptr::from_ref(&process.epoch) as usize;
         self.mask_depth = std::ptr::from_ref(&process.cancel.mask_depth) as usize;
         self.request = std::ptr::from_ref(process.cancel.request_word()) as usize;
         self.cache_rd = process.authority.cache_rd.as_ptr() as usize;
         self.cache_wr = process.authority.cache_wr.as_ptr() as usize;
+        self.handlers_empty = u64::from(process.handlers.is_empty());
+    }
+
+    /// The worker's tables compiled code reads: its inline caches and continuations.
+    fn lend_jit(&mut self, jit: &Jit) {
+        self.ic = jit.ic.as_ptr() as usize;
+        self.ic_len = jit.ic.len();
+        self.conts = jit.conts.as_ptr() as usize;
+        self.conts_len = jit.conts.len();
     }
 
     /// The runtime's words compiled code reads.
@@ -697,6 +1399,9 @@ impl Ctx {
         self.false_object = view.false_object.raw();
         self.space_base = view.heap.base();
         self.spaces = view.heap.spaces();
+        self.methods = view.methods.as_ptr() as usize;
+        self.methods_len = view.methods.len();
+        self.code_epoch = std::ptr::from_ref(view.code_epoch) as usize;
     }
 
     /// Adds the steps compiled code charged since the last synchronisation to `Process.steps`.
@@ -707,15 +1412,81 @@ impl Ctx {
     }
 }
 
-/// The helpers' addresses, which compiled code calls.
+/// The helpers' addresses, which compiled code calls through the helper trampoline.
 #[derive(Clone, Copy)]
 pub(crate) struct Helpers {
     pub(crate) create_block: usize,
+    pub(crate) send: usize,
 }
 
 fn helper_addresses() -> Helpers {
     Helpers {
         create_block: helper_create_block as *const () as usize,
+        send: helper_send as *const () as usize,
+    }
+}
+
+/// A helper's answer, in `x0` and `x1` (AAPCS64 returns a 16-byte composite in two registers):
+/// the cause, a code address or 0 to go on, or [`ABORT`]; and 1 for an `isb` before compiled code
+/// goes on (B.6).
+#[repr(C)]
+pub(crate) struct Answer {
+    a: u64,
+    b: u64,
+}
+
+/// The context, the process, the runtime and the worker's JIT a helper works with.
+///
+/// # Safety
+///
+/// `ctx` is the live context of the `Jit::run` call that runs compiled code below on this
+/// thread, which does not use what its pointers name until compiled code returns to it.
+unsafe fn parts<'a>(
+    ctx: *mut Ctx,
+) -> (
+    &'a mut Ctx,
+    &'a mut Process,
+    &'a mut dyn Runtime,
+    &'a mut Jit,
+) {
+    // SAFETY: the function's contract: `ctx` is the live context of the running `Jit::run`
+    // call, suspended in compiled code below this call; nothing else refers to it now.
+    let ctx = unsafe { &mut *ctx };
+    // SAFETY: `ctx.process`, `ctx.rt` and `ctx.jit` point at the distinct values `Jit::run`
+    // borrowed for this entry, which it does not use until compiled code returns to it; the
+    // references made here end before the helper returns into compiled code.
+    let (process, rt, jit) = unsafe { (&mut *ctx.process, &mut *ctx.rt, &mut *ctx.jit) };
+    (ctx, process, rt, jit)
+}
+
+/// The end of every helper: the process's addresses and the runtime's view taken afresh, then
+/// back into compiled code — or out of it at once ([`ABORT`]) when the region was flushed while
+/// the helper ran (the code may be taken back) —, with an `isb` when a newer generation was
+/// mirrored (B.6).
+fn back_into_code(
+    ctx: &mut Ctx,
+    process: &mut Process,
+    rt: &mut dyn Runtime,
+    jit: &mut Jit,
+    answer: u64,
+) -> Answer {
+    ctx.lend(process);
+    ctx.lend_jit(jit);
+    let answer = match rt.view() {
+        Some(view) => {
+            ctx.take(&view);
+            answer
+        }
+        // A runtime that gives no view now: compiled code exits at once, reading no heap word.
+        None => u64::from(EXIT_RESULT),
+    };
+    let flush = ctx.flush as u32;
+    if !jit.enter_code(flush) {
+        return Answer { a: ABORT, b: 0 };
+    }
+    Answer {
+        a: answer,
+        b: u64::from(std::mem::take(&mut jit.isb)),
     }
 }
 
@@ -725,24 +1496,20 @@ fn helper_addresses() -> Helpers {
 ///
 /// # Safety
 ///
-/// Called by compiled code alone, with the context of the [`Jit::run`] call that runs it on this
-/// thread; compiled code has written the value stack's length and the budget into it and holds no
-/// reference to anything the context points at.
-unsafe extern "C" fn helper_create_block(ctx: *mut Ctx, literal: u64, depth: u64) -> u64 {
-    // SAFETY: the function's contract: `ctx` is the live context of the running `Jit::run` call,
-    // which is suspended in compiled code below this call; nothing else refers to it now.
-    let ctx = unsafe { &mut *ctx };
-    // SAFETY: `ctx.process` and `ctx.rt` point at the distinct values `Jit::run` borrowed for
-    // this entry, which it does not use until compiled code returns to it; the references made
-    // here end before this function returns into compiled code.
-    let (process, rt) = unsafe { (&mut *ctx.process, &mut *ctx.rt) };
+/// Called by compiled code alone, through the helper trampoline, with the context of the
+/// [`Jit::run`] call that runs it on this thread; compiled code has written the value stack's
+/// length, the budget and its reserve into it and holds no reference to anything the context
+/// points at.
+unsafe extern "C" fn helper_create_block(ctx: *mut Ctx, literal: u64, depth: u64) -> Answer {
+    // SAFETY: the function's contract is `parts`'.
+    let (ctx, process, rt, jit) = unsafe { parts(ctx) };
+    jit.leave_code();
     ctx.sync(process);
     let frames = process.frames.len();
     let before = process.frames.last().map(|f| (f.base, f.num_temps, f.kind));
     let done = rt.create_block(process, literal as u32);
     if !done {
-        ctx.lend(process);
-        return u64::from(EXIT_RESULT);
+        return back_into_code(ctx, process, rt, jit, u64::from(EXIT_RESULT));
     }
     // The contract compiled code goes on under: the same frame on top, its operands as compiled
     // code counts them. Not its method: a collection inside the call moves it, and the frame's
@@ -757,14 +1524,92 @@ unsafe extern "C" fn helper_create_block(ctx: *mut Ctx, literal: u64, depth: u64
          contract says (ADR-036 B.10)"
     );
     // The value stack's room again: the runtime may have replaced its storage (a clone's capacity
-    // is its length), and compiled code checks no capacity of its own. One compare where the room
-    // is there.
+    // is its length), and compiled code checks no capacity of its own here. One compare where the
+    // room is there.
     process.stack.reserve(ctx.reserve);
-    ctx.lend(process);
-    match rt.view() {
-        Some(view) => ctx.take(&view),
-        // A runtime that gives no view now: compiled code exits at once, reading no heap word.
-        None => return u64::from(EXIT_RESULT),
-    }
-    0
+    back_into_code(ctx, process, rt, jit, 0)
+}
+
+/// The send helper (A.5, B.1): the runtime's send of the top frame's instruction ([`SendKind`] in
+/// `kind`'s encoding, `arity` arguments), a point at which a collection may run, with the frame's
+/// `pc`, its continuation's `pc` and site already written by compiled code. Answers:
+///
+/// - `0`: the send answered in place (a primitive's value pushed): compiled code goes on at the
+///   continuation, the frame and its operands as compiled code counts them (`depth` after the
+///   send), checked;
+/// - a code address: the send pushed one method or block activation, whose code at `pc` 0 this
+///   worker mirrors and whose frame fits it (as [`Jit::run`] checks), its room reserved: compiled
+///   code jumps there; a cacheable resolution fills the inline cache of `site`;
+/// - an exit's cause: [`EXIT_RESULT`] when the runtime kept the step that ends the run,
+///   [`EXIT_REENTER`] for any other frames, which `run_jit` looks at again.
+///
+/// # Safety
+///
+/// As [`helper_create_block`]'s.
+unsafe extern "C" fn helper_send(
+    ctx: *mut Ctx,
+    kind: u64,
+    arity: u64,
+    site: u64,
+    depth: u64,
+) -> Answer {
+    // SAFETY: the function's contract is `parts`'.
+    let (ctx, process, rt, jit) = unsafe { parts(ctx) };
+    jit.leave_code();
+    ctx.sync(process);
+    jit.stats.helper_sends += 1;
+    let frames = process.frames.len();
+    // The frame and its `pc` past the send, as compiled code wrote it.
+    let before = process
+        .frames
+        .last()
+        .map(|f| (f.base, f.num_temps, f.kind, f.pc));
+    let arity = arity as u32;
+    let answer = match rt.send(process, SendKind::decode(kind), arity) {
+        SendOutcome::Ended => u64::from(EXIT_RESULT),
+        SendOutcome::Went(fill) => {
+            let after = process
+                .frames
+                .last()
+                .map(|f| (f.base, f.num_temps, f.kind, f.pc));
+            let expected = before.map_or(0, |(base, temps, _, _)| {
+                base as usize + usize::from(temps) + depth as usize
+            });
+            if process.frames.len() == frames && after == before {
+                if process.stack.len() == expected {
+                    process.stack.reserve(ctx.reserve);
+                    0
+                } else {
+                    u64::from(EXIT_REENTER)
+                }
+            } else if process.frames.len() == frames + 1
+                && matches!(after, Some((_, _, FrameKind::Method | FrameKind::Block, _)))
+            {
+                match rt.top_entry(jit, process) {
+                    Some(at) if jit.fits(process, &at) && at.pc == 0 => {
+                        process.stack.reserve(at.reserve as usize);
+                        ctx.reserve = at.reserve as usize;
+                        let plain_method = process.frames.last().is_some_and(|f| {
+                            f.kind == FrameKind::Method && f.marker == Marker::None
+                        });
+                        // Not after a flush inside the call: the site's number is the old
+                        // table's.
+                        if let Some(fill) = fill
+                            && site != NO_SITE
+                            && plain_method
+                            && u64::from(jit.flush) == ctx.flush
+                        {
+                            jit.fill_ic(site, fill, &at, arity);
+                        }
+                        jit.stats.entered += 1;
+                        at.address as u64
+                    }
+                    _ => u64::from(EXIT_REENTER),
+                }
+            } else {
+                u64::from(EXIT_REENTER)
+            }
+        }
+    };
+    back_into_code(ctx, process, rt, jit, answer)
 }

@@ -1,41 +1,52 @@
-//! The JIT's runtime half (ADR-036 B.1, B.10; slice WS-J1a): `run_jit`, which `run_for` chooses
-//! for a `Plain` quantum while the session's JIT is on ([`crate::World::jit`]), and the safe
-//! implementation of [`mt_jit::Runtime`] over the interpreter, the heap and the process.
+//! The JIT's runtime half (ADR-036 B.1, B.10; slices WS-J1a, WS-J1b): `run_jit`, which `run_for`
+//! chooses for a `Plain` quantum while the session's JIT is on ([`crate::World::jit`]), and the
+//! safe implementation of [`mt_jit::Runtime`] over the interpreter, the heap and the process.
 //!
 //! **The way back** (B.1). At each turn `run_jit` looks at the top frame — its code field
-//! (`Frame::jit_index` under the table's flush count), else the code table by the method's
+//! (`Frame::jit_index` under the region's flush count), else the code table by the method's
 //! identity hash, the method compiled at its first activation (A.4) — and that code's entry
 //! point for the frame's `pc`, and enters there; else it executes one interpreter step and looks
 //! again. Every exit leaves an interpreter frame at a `pc`, so the interpreter takes over at any
-//! exit, and the caller of a send resumes compiled code at the `pc` after it. The budget is spent
-//! alike: compiled code charges what it executes, each interpreter step one (B.3).
+//! exit. The budget is spent alike: compiled code charges what it executes, each interpreter step
+//! one (B.3).
 //!
-//! **What stays the interpreter's.** In slice J1a every send and every return exits, so the
-//! interpreter's send path — its lookup, primitives, the activation of markers — stays
-//! authoritative; slice J1b's inline caches must keep whatever the interpreter's send does before
-//! its lookup. The reference executor never compiles (B.8): a worker of it runs interpreted
-//! whatever the session's setting says.
+//! **Sends** (slice WS-J1b). Compiled code sends through its inline caches and, on a miss, through
+//! [`mt_jit::Runtime::send`], which is the interpreter's own send ([`Interpreter::send_for_jit`]:
+//! `send_at`'s prelude, lookup and activation), so that a cache's resolution never bypasses what
+//! the interpreter's send does before its lookup (ADR-036's note "For slice J1b"): the cache
+//! records only a resolution the prelude answered cacheable, to a compiled method without a
+//! primitive or a marker.
+//!
+//! **The code table's methods** (B.2; slice WS-J1b) are the world's weak array
+//! (`World::jit_methods`), grown here by doubling, read by compiled code at its inline caches'
+//! hits; **the flush** (A.4) runs here, at a turn's start, in a world stop, when the region asks
+//! for it. The reference executor never compiles (B.8): a worker of it runs interpreted whatever
+//! the session's setting says.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use mt_bytecode::layout::method;
+use mt_bytecode::layout::{block, method};
 use mt_core::Oop;
+use mt_core::layout::{class_object, special_objects};
 use mt_heap::Heap;
-use mt_jit::{EntryPoint, Jit, MethodInfo, Runtime, Stats, View};
+use mt_jit::{
+    EntryPoint, IcFill, Jit, Lookup, MethodInfo, Mirror, Runtime, SendKind, SendOutcome, Stats,
+    View,
+};
 use mt_process::{FrameKind, Process, ProcessState};
 
-use crate::runtime::{rt_bytes, rt_int, rt_slot};
-use crate::{Interpreter, JIT_STRESS, Step, VmError};
+use crate::runtime::{rt_bytes, rt_int, rt_slot, special};
+use crate::{Interpreter, Step, VmError};
 
 /// Whether every quantum merges its worker's counts into [`TOTALS`] ([`collect_stats`]).
 static COLLECT: AtomicBool = AtomicBool::new(false);
 /// The counts merged since [`collect_stats`] turned collecting on.
 static TOTALS: Mutex<Option<Stats>> = Mutex::new(None);
 
-/// Has every JIT quantum merge its worker's counts (compiled code, exits by cause) into the
-/// process-wide totals [`take_totals`] answers, from now on; off by default (a test's or a
-/// report's).
+/// Has every JIT quantum merge its worker's counts (compiled code, exits by cause, the helpers'
+/// sends) into the process-wide totals [`take_totals`] answers, from now on; off by default (a
+/// test's, or `MANYTALK_JIT_STATS`' report).
 pub fn collect_stats(on: bool) {
     COLLECT.store(on, Ordering::Relaxed);
 }
@@ -49,9 +60,47 @@ pub fn take_totals() -> Stats {
         .unwrap_or_default()
 }
 
-/// The frame code field's index for a method the table holds no entry for and never will (the
-/// region full): the look finds the frame stamped and goes on interpreted at once.
+/// `MANYTALK_JIT_STATS` (ADR-036 E.5's "read beside"; slice WS-J1b): when the variable names a
+/// file (or `1` or `stderr`), the JIT's counts are collected from now on ([`collect_stats`]) and
+/// [`report_from_env`] writes them as the command returns. Answers whether it is set.
+pub fn stats_from_env() -> bool {
+    let set = std::env::var_os("MANYTALK_JIT_STATS").is_some();
+    if set {
+        collect_stats(true);
+    }
+    set
+}
+
+/// The JIT's counts as one line — `jit-stats: <label>: compiled=… exit_…=…` (`Stats::line`) —
+/// appended to the file `MANYTALK_JIT_STATS` names, or written on standard error for `1` or
+/// `stderr`; nothing when it is unset.
+pub fn report_from_env(label: &str) {
+    use std::io::Write as _;
+    let Some(target) = std::env::var_os("MANYTALK_JIT_STATS") else {
+        return;
+    };
+    let text = format!("jit-stats: {label}: {}\n", take_totals().line());
+    let target = target.to_string_lossy();
+    if target == "1" || target == "stderr" {
+        eprint!("{text}");
+    } else if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(target.as_ref())
+    {
+        let _ = file.write_all(text.as_bytes());
+    } else {
+        eprintln!("jit-stats: cannot append to {target}");
+    }
+}
+
+/// The frame code field's index for a method the table holds no entry for now (the table full or
+/// flushing): the look finds the frame stamped and goes on interpreted at once, until the flush
+/// count moves.
 const NO_ENTRY: u32 = u32::MAX;
+
+/// The entries the code table's first weak array holds (two slots each).
+const FIRST_ENTRIES: usize = 256;
 
 impl Interpreter {
     /// A `Plain` quantum through compiled code where it can (B.1): at each turn the top frame's
@@ -62,10 +111,11 @@ impl Interpreter {
         process: &mut Process,
         left: &mut u32,
     ) -> Step {
-        if self.jit.is_none() && !self.make_jit() {
+        let Some(mut jit) = self.jit.take().or_else(|| self.make_jit()) else {
             return self.run_mode::<mt_authority::Plain>(heap, process, left);
-        }
-        let mut jit = self.jit.take().expect("made above");
+        };
+        // B.6: a quantum's start synchronises with the code published since.
+        jit.quantum();
         let step = self.run_compiled(&mut jit, heap, process, left);
         if COLLECT.load(Ordering::Relaxed) {
             let stats = jit.take_stats();
@@ -79,30 +129,19 @@ impl Interpreter {
         step
     }
 
-    /// This worker's JIT, over the session's region: `false`, and the worker runs interpreted for
-    /// good, under the reference executor (B.8) or without a region.
-    fn make_jit(&mut self) -> bool {
-        if self.jit_refused {
-            return false;
+    /// This worker's JIT over the session's region, made once: `None`, and the worker runs
+    /// interpreted, under the reference executor (B.8), without a region, or for a run nested in
+    /// a helper call while the worker's JIT is taken out.
+    fn make_jit(&mut self) -> Option<Box<Jit>> {
+        if self.jit_made {
+            return None;
         }
+        self.jit_made = true;
         let region = match self.sched.mode() {
             mt_sched::Mode::Reference { .. } => None,
             _ => self.world.jit_region().map(Arc::clone),
-        };
-        match region {
-            Some(region) => {
-                let stress = self.world.jit_setting() == JIT_STRESS;
-                // The table's other half starts with the table: index k of the one is index k of
-                // the other (`jit_entry_for`).
-                self.jit_methods.clear();
-                self.jit = Some(Box::new(Jit::new(region, stress)));
-                true
-            }
-            None => {
-                self.jit_refused = true;
-                false
-            }
-        }
+        }?;
+        Some(Box::new(Jit::new(region)))
     }
 
     fn run_compiled(
@@ -116,6 +155,11 @@ impl Interpreter {
         loop {
             if *left == 0 {
                 return Step::Yield;
+            }
+            // A.4: the region asks for its flush, made here, outside compiled code.
+            if jit.region().flush_wanted() {
+                self.jit_flush(jit, heap, process);
+                resume = false;
             }
             let at = if process.state == ProcessState::Runnable {
                 self.jit_entry(jit, heap, process, resume)
@@ -143,6 +187,8 @@ impl Interpreter {
                             resume = true;
                             continue;
                         }
+                        // The frames as a helper left them, or a flush: looked at again.
+                        mt_jit::EXIT_REENTER | mt_jit::EXIT_FLUSHED => continue,
                         mt_jit::EXIT_FATAL => panic!(
                             "compiled code's locate met a reference outside the heap (ADR-036 B.7)"
                         ),
@@ -163,17 +209,41 @@ impl Interpreter {
         }
     }
 
+    /// The region's flush (A.4), asked for by a compilation that found it or its table full: in a
+    /// world stop — every other worker parked outside compiled code, or inside a helper call that
+    /// leaves compiled code on its return —, the table's weak array emptied, the region flushed
+    /// (`mt_jit::Region::flush`), the flush count advanced. Another worker may have flushed while
+    /// this one waited to lead: then nothing is left to do.
+    fn jit_flush(&mut self, jit: &mut Jit, heap: &mut Heap, process: &mut Process) {
+        let stop = self.stop_world(heap, process);
+        if jit.region().flush_wanted() {
+            let nil = self.nil;
+            let methods = lock(&self.world.jit_methods);
+            if !methods.is_null() {
+                for i in 0..stop.len(*methods) {
+                    stop.set_slot(*methods, i, nil);
+                }
+            }
+            jit.flush();
+        }
+        drop(stop);
+        jit.sync();
+    }
+
     /// The entry point of the top frame's code at its `pc` (B.1's turn): the frame's code field
-    /// while it carries the table's flush count, else the code table by the method's identity
-    /// hash, the answer written into the frame; the method compiled at its first activation.
-    /// `None` for a native frame, a method that cannot be compiled, a `pc` that is no entry point.
-    fn jit_entry(
+    /// while it carries the region's flush count, else the code table by the method's identity
+    /// hash, the answer written into the frame (its continuation cleared: it belongs to the code
+    /// the field named before); the method compiled at its first activation, or its record
+    /// mirrored where another worker compiled it. `None` for a native frame, a method that cannot
+    /// be compiled, a `pc` that is no entry point.
+    pub(crate) fn jit_entry(
         &mut self,
         jit: &mut Jit,
-        heap: &Heap,
+        heap: &mut Heap,
         process: &mut Process,
         resume: bool,
     ) -> Option<EntryPoint> {
+        jit.sync();
         let fi = process.frames.len().checked_sub(1)?;
         let f = process.frames[fi];
         if !matches!(f.kind, FrameKind::Method | FrameKind::Block) {
@@ -182,60 +252,168 @@ impl Interpreter {
         let idx = if f.jit_flush == jit.flush_count() {
             f.jit_index
         } else {
-            let idx = self.jit_entry_for(jit, heap, f.code).unwrap_or(NO_ENTRY);
+            let idx = self
+                .jit_entry_for(jit, heap, process, fi)
+                .unwrap_or(NO_ENTRY);
             let frame = &mut process.frames[fi];
             frame.jit_index = idx;
             frame.jit_flush = jit.flush_count();
+            frame.jit_cont = 0;
+            frame.jit_cont_pc = u32::MAX;
             idx
         };
         if idx == NO_ENTRY {
             return None;
         }
-        if jit.uncompiled(idx) {
-            self.jit_compile(jit, heap, idx, f.code);
+        match jit.mirror(idx) {
+            Mirror::Compiled => {}
+            Mirror::Refused => return None,
+            Mirror::Uncompiled => {
+                let code = process.frames[fi].code;
+                self.jit_compile(jit, heap, idx, code);
+            }
         }
-        jit.entry(idx, f.pc, resume)
+        jit.entry(idx, process.frames[fi].pc, resume)
     }
 
-    /// The code-table entry of `code` (a `CompiledMethod` or `CompiledBlock`), added when absent
-    /// with its oop recorded at the entry's index (B.2); `None` once the region is full.
-    fn jit_entry_for(&mut self, jit: &mut Jit, heap: &Heap, code: Oop) -> Option<u32> {
-        let hash = heap.ident_hash(code);
-        let methods = &self.jit_methods;
-        if let Some(idx) = jit.lookup(hash, |i| methods[i as usize] == code) {
-            return Some(idx);
+    /// The code-table entry of frame `fi`'s method or block, added when absent with the method and
+    /// its bytecodes recorded in the world's weak array at the entry's index (B.2), the array
+    /// grown first where it has no room (an allocation: a GC point, after which the frame's
+    /// method is read again); `None` while the table is full or flushing.
+    fn jit_entry_for(
+        &mut self,
+        jit: &mut Jit,
+        heap: &mut Heap,
+        process: &mut Process,
+        fi: usize,
+    ) -> Option<u32> {
+        loop {
+            let code = process.frames[fi].code;
+            if !code.is_reference() {
+                return None;
+            }
+            let hash = heap.ident_hash(code);
+            let bytecodes = rt_slot(heap, code, method::BYTECODES).ok()?;
+            let lookup = {
+                let methods = lock(&self.world.jit_methods);
+                let array = *methods;
+                let len = if array.is_null() { 0 } else { heap.len(array) };
+                let shared: &Heap = heap;
+                jit.find_or_add(
+                    hash,
+                    |i| {
+                        let k = 2 * i as usize;
+                        k + 1 < len && shared.slot(array, k) == code
+                    },
+                    |i| {
+                        let k = 2 * i as usize;
+                        if k + 1 >= len {
+                            return false;
+                        }
+                        // Runtime bookkeeping (ADR-019 C.11): the session's table, outside every
+                        // attempt's chunks; its slots written with the heap's own stores.
+                        shared.set_slot(array, k, code);
+                        shared.set_slot(array, k + 1, bytecodes);
+                        true
+                    },
+                )
+            };
+            match lookup {
+                Lookup::Found(idx) => return Some(idx),
+                Lookup::Full => return None,
+                Lookup::NoRoom => {
+                    if !self.jit_grow(heap, process) {
+                        return None;
+                    }
+                }
+            }
         }
-        // The two halves stay aligned by construction: both start empty together (`make_jit`) and
-        // grow by one entry together, here alone.
-        assert_eq!(
-            self.jit_methods.len(),
-            jit.len(),
-            "the code table's halves out of step"
-        );
-        let idx = jit.add(hash)?;
-        self.jit_methods.push(code);
-        Some(idx)
     }
 
-    /// Compiles entry `idx`, `code`: its bytecodes, temporaries and literals as the interpreter's
-    /// activation reads them; refused for good where they cannot be read or compiled.
+    /// Grows the world's weak array of the code table's methods to twice its slots (at least
+    /// [`FIRST_ENTRIES`] entries), its entries copied, `nil` above: an allocation outside every
+    /// attempt's chunks, a GC point, under no lock (a collection traces the array). Keeps the
+    /// current array where another worker grew it meanwhile. `false` when the allocation failed.
+    fn jit_grow(&mut self, heap: &mut Heap, process: &mut Process) -> bool {
+        let wanted = {
+            let methods = lock(&self.world.jit_methods);
+            let len = if methods.is_null() {
+                0
+            } else {
+                heap.len(*methods)
+            };
+            (len * 2).max(2 * FIRST_ENTRIES)
+        };
+        let array = mt_core::layout::well_known_classes::ARRAY;
+        let table = self.require_class(array).and_then(|array| {
+            self.alloc(
+                heap,
+                process,
+                mt_heap::AllocRequest::new(array, mt_core::Format::Weak, wanted)
+                    .with_tag(mt_core::Tag::RUNTIME)
+                    .outside_attempt(),
+            )
+        });
+        let Ok(table) = table else {
+            return false;
+        };
+        let nil = self.nil;
+        let mut methods = lock(&self.world.jit_methods);
+        let current = *methods;
+        let len = if current.is_null() {
+            0
+        } else {
+            heap.len(current)
+        };
+        if heap.len(table) <= len {
+            return true;
+        }
+        for i in 0..heap.len(table) {
+            let value = if i < len { heap.slot(current, i) } else { nil };
+            heap.set_slot(table, i, value);
+        }
+        *methods = table;
+        true
+    }
+
+    /// Compiles entry `idx`, `code`: its bytecodes, temporaries, arguments and literals as the
+    /// interpreter's activation reads them; refused for good where they cannot be read.
     fn jit_compile(&mut self, jit: &mut Jit, heap: &Heap, idx: u32, code: Oop) {
         let bytecodes = rt_slot(heap, code, method::BYTECODES);
         let bytes = bytecodes.and_then(|b| rt_bytes(heap, b));
-        // `activate_method`'s and `activate_block`'s reading of the count (the slot is the same
-        // in both layouts).
+        // `activate_method`'s and `activate_block`'s reading of the counts (the slots are the
+        // same in both layouts).
+        const _: () =
+            assert!(method::NUM_TEMPS == block::NUM_TEMPS && method::NUM_ARGS == block::NUM_ARGS);
         let temps = rt_int(heap, code, method::NUM_TEMPS).map(|t| t as u16);
-        match (bytes, temps) {
-            (Ok(bytes), Ok(num_temps)) => {
+        let args = rt_int(heap, code, method::NUM_ARGS).map(|a| a as u16);
+        match (bytes, temps, args) {
+            (Ok(bytes), Ok(num_temps), Ok(num_args)) => {
                 let info = MethodInfo {
                     bytecodes: bytes,
                     num_temps,
+                    num_args,
                     literals: heap.len(code).saturating_sub(method::LITERALS_START),
                 };
                 let _ = jit.compile(idx, &info);
             }
             _ => jit.refuse(idx),
         }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The receiver's key in the inline caches (B.6): a reference's class index (H0's field, as
+/// compiled code reads it), an immediate's tag with [`mt_jit::IMMEDIATE_KEY`]; `None` for the
+/// null word and a deferred reference.
+fn receiver_key(heap: &Heap, receiver: Oop) -> Option<u32> {
+    if receiver.is_reference() {
+        (!receiver.is_null()).then(|| heap.class_index(receiver).get())
+    } else {
+        mt_jit::immediate_key(receiver)
     }
 }
 
@@ -247,13 +425,54 @@ struct Rt<'a> {
     result: Option<Step>,
 }
 
+impl Rt<'_> {
+    /// The selector and the lookup class of the top frame's send `kind` (`exec`'s reading of the
+    /// instructions).
+    fn selector(&self, process: &Process, kind: SendKind) -> Result<(Oop, Option<Oop>), VmError> {
+        let heap = &*self.heap;
+        let fi = process.top_index().ok_or(VmError::NotRunnable)?;
+        let frame = process.frames[fi];
+        match kind {
+            SendKind::Literal(n) => Ok((
+                rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?,
+                None,
+            )),
+            SendKind::Super(n) => {
+                let selector = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
+                let home_method = match frame.kind {
+                    FrameKind::Block => rt_slot(heap, frame.code, block::HOME_METHOD)?,
+                    _ => frame.code,
+                };
+                let class = rt_slot(heap, home_method, method::CLASS)?;
+                let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
+                if superclass.is_null() || superclass == self.interp.nil {
+                    return Err(VmError::Layout("super send from a root class"));
+                }
+                Ok((selector, Some(superclass)))
+            }
+            SendKind::Special(s) => {
+                let selectors = special(heap, self.interp, special_objects::SPECIAL_SELECTORS)?;
+                Ok((rt_slot(heap, selectors, usize::from(s))?, None))
+            }
+        }
+    }
+}
+
 impl Runtime for Rt<'_> {
     fn view(&mut self) -> Option<View<'_>> {
+        let methods = *lock(&self.interp.world.jit_methods);
+        let methods = if methods.is_null() {
+            &[][..]
+        } else {
+            self.heap.jit_body(methods).unwrap_or(&[])
+        };
         Some(View {
             heap: self.heap.jit_view()?,
             nil: self.interp.nil,
             true_object: self.interp.true_object,
             false_object: self.interp.false_object,
+            methods,
+            code_epoch: &self.interp.world.code_epoch,
         })
     }
 
@@ -277,5 +496,64 @@ impl Runtime for Rt<'_> {
                 false
             }
         }
+    }
+
+    fn send(&mut self, process: &mut Process, kind: SendKind, arity: u32) -> SendOutcome {
+        // `exec`'s `send`, `superSend` and `sendSpecial` past their polls: the selector, the send
+        // through the interpreter's prelude, lookup and activation, then the yield request.
+        let (selector, lookup_class) = match self.selector(process, kind) {
+            Ok(found) => found,
+            Err(e) => {
+                self.result = Some(Step::Error(e));
+                return SendOutcome::Ended;
+            }
+        };
+        let arity = arity as usize;
+        let Some(receiver) = process
+            .stack
+            .len()
+            .checked_sub(arity + 1)
+            .map(|k| process.stack[k])
+        else {
+            self.result = Some(Step::Error(VmError::StackUnderflow));
+            return SendOutcome::Ended;
+        };
+        let key = match kind {
+            SendKind::Literal(_) => receiver_key(self.heap, receiver),
+            SendKind::Super(_) => Some(mt_jit::SUPER_KEY),
+            SendKind::Special(_) => None,
+        };
+        let epoch = self.interp.code_epoch();
+        let (step, cacheable) =
+            self.interp
+                .send_for_jit(self.heap, process, selector, arity, lookup_class);
+        match step {
+            Step::Continue => {
+                if std::mem::take(&mut self.interp.yield_requested) {
+                    self.result = Some(Step::Yield);
+                    return SendOutcome::Ended;
+                }
+                SendOutcome::Went(key.filter(|_| cacheable).map(|key| IcFill { key, epoch }))
+            }
+            other => {
+                self.result = Some(other);
+                SendOutcome::Ended
+            }
+        }
+    }
+
+    fn top_entry(&mut self, jit: &mut Jit, process: &mut Process) -> Option<EntryPoint> {
+        self.interp.jit_entry(jit, self.heap, process, false)
+    }
+}
+
+impl Interpreter {
+    /// Drops this worker's JIT — its mirror of the code table, its inline caches and its
+    /// continuations —, as a process that moved to another worker finds them; the next quantum
+    /// makes a fresh one (ADR-036's notes of slice WS-J1b; a test's).
+    #[doc(hidden)]
+    pub fn jit_forget(&mut self) {
+        self.jit = None;
+        self.jit_made = false;
     }
 }
