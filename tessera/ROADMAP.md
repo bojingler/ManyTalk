@@ -56,7 +56,7 @@ with TM7, and `CodeControl` with resident code in a later step of its own. Its s
 - **4d Sessions** (§1.4, §1.5): `T_session`, closure on its evidence, `ClosedSession`,
   compaction to markers with dispositions, their period and their bound.
 - **4e Bounds** (§2.4, §1.3): budgets, quotas and reserves; the outbox quota; the work budget
-  H3; `maxBatch` as a parameter.
+  over H3's `Transaction stepLimit:during:` (built); `maxBatch` as a parameter.
 - **4f Fencing mechanism 3** (§6.4.3, T26): one durable identity authority granting leases on
   stub statements, an actor of its own on the simulated group and a process of its own across
   processes (T41); the fence check bound to each durable write; eligibility records. With it
@@ -113,11 +113,10 @@ statement. TESSERA is maintained on `main` afterwards.
 
 ## Hood items still to build
 
-Built so far: H1, H2, H4, H5, H6, H9, H10, H11 and H12 (see [CHANGELOG.md](CHANGELOG.md)).
+Built so far: H1, H2, H3, H4, H5, H6, H9, H10, H11 and H12 (see [CHANGELOG.md](CHANGELOG.md)).
 
 | Item | What | When |
 |---|---|---|
-| H3 | A work budget on a turn's attempt that no handler inside can swallow | TM4 |
 | H7 | Waiting on many long-lived peer links without one pool thread each | on evidence |
 | H8 | The trust suite `TS-1` and addresses beyond loopback | TM7 |
 | optional | Identity by OID inside `==`; a strict gate on diagnostics in a turn; a reply hook converting residents | on evidence |

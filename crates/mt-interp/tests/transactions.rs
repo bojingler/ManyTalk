@@ -2079,3 +2079,374 @@ fn written_objects_answers_the_logs_targets_each_once_and_no_runtime_storage() {
         assert_eq!(s.heap.open_attempt(), None);
     }
 }
+
+// -------------------------------------------------------------------------------------------------
+// A step limit inside an attempt (ADR-019 B.12 as amended for ADR-T01 H3; TESSERA's slice
+// tessera-hood-steplimit)
+// -------------------------------------------------------------------------------------------------
+
+/// The text of a Symbol or String `oop`.
+fn text_of(s: &Session, oop: Oop) -> String {
+    String::from_utf8_lossy(s.heap.bytes(oop)).into_owned()
+}
+
+/// What a test sees of a process before one call of `Interpreter::run_for`.
+#[derive(Clone, Copy, Debug)]
+struct Before {
+    /// `Process.steps`.
+    steps: u64,
+    /// The step limit in force (`Process::step_limit`), if any.
+    limit: Option<u64>,
+    /// Whether the process ran inside an attempt.
+    attempt: bool,
+}
+
+/// Drives `process`, created by `Session::spawn` and outside the scheduler, through
+/// `Interpreter::run_for` with the budgets `quantum` draws, until it finishes, and answers its
+/// value; `each` sees the process before each call, the budget, the call's step and the process
+/// after it. Nothing else runs meanwhile.
+fn run_for_quanta(
+    s: &mut Session,
+    process: &mut Process,
+    mut quantum: impl FnMut() -> u32,
+    mut each: impl FnMut(Before, u32, &Step, &Process),
+) -> Oop {
+    for _ in 0..10_000_000 {
+        let before = Before {
+            steps: process.steps,
+            limit: process.step_limit(),
+            attempt: process.attempt.is_some(),
+        };
+        let budget = quantum();
+        let step = s.interp.run_for(&mut s.heap, process, budget);
+        each(before, budget, &step, process);
+        match step {
+            Step::Yield => {}
+            Step::Done(value) => return value,
+            other => panic!("the driven process ended: {other:?}"),
+        }
+    }
+    panic!("the driven process never finished")
+}
+
+/// A looping block inside a step limit of 300 steps, whose outer temporary the abort restores.
+const LOOPING_REGION: &str = "| var n failure | n := 0. \
+     failure := [ Transaction atomic: [ \
+         Transaction stepLimit: 300 during: [ [ true ] whileTrue: [ n := n + 1 ] ] ] ] \
+       on: TransactionFailure do: [ :e | e return: e reason ]. \
+     { failure. n }";
+
+#[test]
+fn a_step_limit_ends_the_attempt_exactly_at_the_limit_under_the_interpreter() {
+    // ADR-019 B.12 as amended (main's answer 4 to the H3 draft): `run_for` clamps the steps it
+    // gives the attempt's mode to the steps left under the limit, so the abort comes at the limit
+    // whatever the quantum: with quanta of 1, 7 and 997 steps and one call for the whole run the
+    // process ends after the same number of steps, and with a quantum of one step the call that
+    // aborts begins exactly at the limit. `Interpreter::step`, the one-step API, makes the same
+    // test per call. The loop's writes to the outer temporary are rolled back.
+    let mut totals = Vec::new();
+    for quantum in [1u32, 7, 997, u32::MAX] {
+        let mut s = Session::open(1);
+        let mut process = s.spawn(LOOPING_REGION);
+        let mut aborted_at = None;
+        let answer = run_for_quanta(
+            &mut s,
+            &mut process,
+            || quantum,
+            |before, _, _, after| {
+                if let Some(limit) = before.limit {
+                    assert!(before.steps <= limit, "never past the limit: {before:?}");
+                }
+                if before.attempt && after.attempt.is_none() {
+                    aborted_at = Some(before);
+                }
+            },
+        );
+        assert_eq!(text_of(&s, s.heap.slot(answer, 0)), "stepLimit");
+        assert_eq!(s.heap.slot(answer, 1), int(0), "rolled back");
+        if quantum == 1 {
+            let before = aborted_at.expect("the attempt ended in a call");
+            assert_eq!(Some(before.steps), before.limit, "the abort at the limit");
+        }
+        totals.push(process.steps);
+    }
+    let mut s = Session::open(1);
+    let mut process = s.spawn(LOOPING_REGION);
+    let mut at_abort = None;
+    for _ in 0..1_000_000 {
+        let (steps, limit) = (process.steps, process.step_limit());
+        let attempt = process.attempt.is_some();
+        match s.interp.step(&mut s.heap, &mut process) {
+            Step::Continue | Step::Yield => {}
+            Step::Done(_) => break,
+            other => panic!("the stepped process ended: {other:?}"),
+        }
+        if attempt && process.attempt.is_none() {
+            at_abort = Some((steps, limit, process.steps));
+        }
+    }
+    let (steps, limit, after) = at_abort.expect("the attempt ended at a step");
+    assert_eq!(Some(steps), limit, "the one-step API aborts at the limit");
+    assert_eq!(after, steps, "the abort spends no step");
+    totals.push(process.steps);
+    assert!(
+        totals.windows(2).all(|w| w[0] == w[1]),
+        "one total whatever the quantum: {totals:?}"
+    );
+}
+
+#[test]
+fn a_step_limit_never_moves_a_quantum_boundary() {
+    // Main's answer 4 to the H3 draft: an unreached limit must not move a quantum boundary. Two
+    // hundred limits of 40 steps around a short block inside one attempt — each clamps the
+    // dispatch, none is reached — and then a limit that is reached: driven through `run_for`
+    // with quanta drawn as the reference executor draws them (1 to 1024 steps), every call that
+    // answers `Step::Yield` has spent exactly its budget, the call that aborts included (the rest
+    // of the quantum runs after the abort). The same program under the reference executor, over
+    // four seeds, answers the same.
+    const SOURCE: &str = "| first second | \
+         first := Transaction atomic: [ | var sum | sum := 0. \
+             1 to: 200 do: [ :i | sum := sum + (Transaction stepLimit: 40 during: [ i * 2 ]) ]. \
+             sum ]. \
+         second := [ Transaction atomic: [ \
+             Transaction stepLimit: 500 during: [ [ true ] whileTrue: [ ] ] ] ] \
+           on: TransactionFailure do: [ :e | e return: 7 ]. \
+         first + second";
+    for seed in 1..=4u64 {
+        let mut s = Session::open(seed);
+        let mut process = s.spawn(SOURCE);
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut quantum = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            1 + (state % 1024) as u32
+        };
+        let (mut clamped, mut aborts) = (0, 0);
+        let answer = run_for_quanta(
+            &mut s,
+            &mut process,
+            &mut quantum,
+            |before, budget, step, after| {
+                if before.limit.is_some() {
+                    clamped += 1;
+                }
+                if before.attempt && after.attempt.is_none() && before.limit.is_some() {
+                    aborts += 1;
+                }
+                if *step == Step::Yield {
+                    assert_eq!(
+                        after.steps - before.steps,
+                        u64::from(budget),
+                        "seed {seed}: the quantum spent whole"
+                    );
+                }
+            },
+        );
+        assert_eq!(answer, int(200 * 201 + 7), "seed {seed}");
+        assert!(
+            clamped > 0 && aborts <= 1,
+            "seed {seed}: {clamped} {aborts}"
+        );
+        let mut s = Session::open(seed);
+        assert_eq!(s.int(SOURCE), 200 * 201 + 7, "seed {seed}");
+    }
+}
+
+#[test]
+fn a_step_limit_delivers_the_reservation_armed_with_its_reason() {
+    // ADR-019 B.12, L.6, L.7 as amended: the abort drops the frames above the boundary without
+    // their cleanups — the inner `on: Error do:` and `ensure:` never run (their checkpoints are
+    // never passed) —, rolls back, never retries, and delivers the transaction's reservation,
+    // allocated at its entry outside any attempt and armed only now: reason `#stepLimit`, tag and
+    // message text `#StepLimitExceeded`, origin `#error`, no description, the packed minimal
+    // record of reason code 7. The reservation is spent.
+    let mut s = Session::open(1);
+    let mut process = s.spawn(
+        "| owned failure | owned := Array with: #entry. \
+         failure := [ Transaction atomic: [ owned at: 1 put: #tentative. \
+             Transaction stepLimit: 400 during: [ \
+               [ [ [ true ] whileTrue: [ owned at: 1 put: #looping ] ] \
+                   on: Error do: [ :e | Checkpoint reach: #h3Handler. #handled ] ] \
+                 ensure: [ Checkpoint reach: #h3Ensure ] ] ] ] \
+           on: TransactionFailure do: [ :e | e return: e ]. \
+         { failure reason. failure tag. failure origin. failure messageText. \
+           failure description isNil. failure isStepLimit. failure minimal. owned at: 1. \
+           RuntimeDiagnostics checkpointTrace count: [ :x | x == #h3Handler or: [ x == #h3Ensure ] ]. \
+           RuntimeDiagnostics checkpointTrace count: [ :x | x == #atomicRetrying ] }",
+    );
+    step_until(&mut s, &mut process, |p| {
+        p.attempt.as_ref().is_some_and(|a| !a.meters.is_empty())
+    });
+    let reserved = process.reserved_failure;
+    assert!(reserved.is_reference(), "the entry reserved");
+    assert_eq!(s.heap.attempt_of(reserved), None, "outside any attempt");
+    while process.attempt.is_some() {
+        match s.interp.run_for(&mut s.heap, &mut process, 1) {
+            Step::Yield => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(process.reserved_failure.is_null(), "the reservation spent");
+    let answer = match s.interp.run_for(&mut s.heap, &mut process, u32::MAX) {
+        Step::Done(answer) => answer,
+        other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
+    };
+    let slot = |i| s.heap.slot(answer, i);
+    assert_eq!(text_of(&s, slot(0)), "stepLimit");
+    assert_eq!(text_of(&s, slot(1)), "StepLimitExceeded");
+    assert_eq!(text_of(&s, slot(2)), "error");
+    assert_eq!(text_of(&s, slot(3)), "StepLimitExceeded");
+    assert_eq!(slot(4), s.interp.true_object(), "no description");
+    assert_eq!(slot(5), s.interp.true_object(), "isStepLimit");
+    let minimal = slot(6)
+        .small_integer_value()
+        .expect("a packed minimal record");
+    assert_eq!(
+        mt_ledger::MinimalFailure::unpack(minimal).and_then(|m| m.reason()),
+        Some(mt_ledger::Reason::StepLimit)
+    );
+    assert_eq!(text_of(&s, slot(7)), "entry", "rolled back");
+    assert_eq!(slot(8), int(0), "no handler and no cleanup inside ran");
+    assert_eq!(slot(9), int(0), "never retried");
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+/// A step limit reached in a loop that yields, so that the parallel executor's workers take the
+/// process in turn with its meter: the attempt ends, rolled back, with `#stepLimit`.
+fn step_limit_rolls_back(s: &mut Session) {
+    assert_eq!(
+        s.int(
+            "| owned var n result | owned := Array with: #entry. n := 0. \
+             result := [ Transaction atomic: [ owned at: 1 put: #tentative. \
+                 Transaction stepLimit: 3000 during: [ \
+                   [ true ] whileTrue: [ n := n + 1. owned at: 1 put: n. Processor yield ] ] ] ] \
+               on: TransactionFailure do: [ :e | e return: e reason ]. \
+             (result == #stepLimit and: [ (owned at: 1) == #entry and: [ n = 0 ] ]) \
+               ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ),
+        1,
+        "{}",
+        s.transcript.lock().unwrap()
+    );
+    assert_eq!(s.heap.open_attempt(), None);
+}
+
+#[test]
+fn a_step_limit_ends_the_attempt_under_both_executors() {
+    // ADR-019 B.12 as amended, B.8: the meters live in the attempt's record and move with the
+    // process between workers; the abort is the same under the reference executor and a
+    // four-worker parallel one.
+    let mut s = Session::open(1);
+    step_limit_rolls_back(&mut s);
+    assert_eq!(s.collect(), 0);
+    let (mut s, pool) = open_parallel(4);
+    step_limit_rolls_back(&mut s);
+    drop(pool);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn a_cancellation_already_unwinding_wins_over_a_step_limit() {
+    // ADR-019 B.12 as amended (as B.6's `retry_attempt_for`; §17.3): a task parked inside a
+    // limited region is cancelled; the cancellation unwinds into an `ensure:` block inside the
+    // region that loops until the limit is reached. The cancellation wins: the attempt is rolled
+    // back and the cancellation goes on below the boundary — no TransactionFailure is delivered,
+    // the outer `ensure:` meets the entry state and the task ends cancelled.
+    for seed in 1..=3 {
+        let mut s = Session::open(seed);
+        assert_eq!(
+            s.int(
+                "| report task | report := SharedStorage size: 1 initial: nil. \
+                 task := Task execute: [ | owned | owned := Array with: #entry. \
+                   [ [ Transaction atomic: [ owned at: 1 put: #tentative. \
+                       Transaction stepLimit: 5000 during: [ \
+                         [ Checkpoint reach: #h3Parked. Checkpoint await: #h3Never ] \
+                           ensure: [ [ true ] whileTrue: [ owned at: 1 put: #cleaning ] ] ] ] ] \
+                       on: TransactionFailure do: [ :e | report at: 1 put: e reason ] ] \
+                     ensure: [ (report at: 1) isNil ifTrue: [ report at: 1 put: (owned at: 1) ] ] ]. \
+                 Checkpoint await: #h3Parked. \
+                 task cancel. \
+                 (task observation awaitOutcome isCancelled and: [ (report at: 1) == #entry ]) \
+                   ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "seed {seed}\n{}",
+            s.transcript.lock().unwrap()
+        );
+        assert_eq!(s.heap.open_attempt(), None);
+        assert_eq!(s.collect(), 0);
+    }
+}
+
+/// Inside one transaction, `refused` — an operation that starts family members, whose callback
+/// writes a shared cell — sent inside a limited region is refused with TransactionEffectError
+/// whose message names `primitive`, before effect (the cell stays 0 after the commit), and
+/// `allowed`, sent after the region, answers 6.
+fn family_refused_inside_a_step_limit(refused: &str, allowed: &str, primitive: &str) {
+    let mut s = Session::open(1);
+    let source = format!(
+        "| cell answer | cell := SharedStorage size: 1 initial: 0. \
+         answer := Transaction atomic: [ | inside outside | \
+           inside := Transaction stepLimit: 100000 during: [ \
+             [ {refused}. #ran ] on: TransactionEffectError \
+               do: [ :e | e return: ((e messageText includesSubstring: '{primitive}') \
+                 ifTrue: [ #refused ] ifFalse: [ #otherText ]) ] ]. \
+           outside := {allowed}. \
+           {{ inside. outside }} ]. \
+         {{ answer at: 1. answer at: 2. cell at: 1 }}"
+    );
+    let pid = s.admit(&source);
+    let answer = match s.run(pid) {
+        Run::Done(answer) => answer,
+        other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
+    };
+    assert_eq!(text_of(&s, s.heap.slot(answer, 0)), "refused", "{refused}");
+    assert_eq!(
+        s.heap.slot(answer, 1),
+        int(6),
+        "outside the region: {allowed}"
+    );
+    assert_eq!(
+        s.heap.slot(answer, 2),
+        int(0),
+        "the refused members never ran"
+    );
+    assert_eq!(s.heap.open_attempt(), None);
+}
+
+#[test]
+fn collection_run_is_refused_inside_a_step_limit() {
+    // ADR-019 B.12 as amended (main's correction 2): while a limit is live, `collectionRun`
+    // refuses before effect with TransactionEffectError — `parallelCollect:` and `parallelDo:`,
+    // whose members' steps the limit would not count; outside the region, in the same attempt,
+    // the operation runs.
+    family_refused_inside_a_step_limit(
+        "#(1 2) parallelCollect: [ :x | cell at: 1 put: x. x ]",
+        "(#(1 2 3) parallelCollect: [ :x | x ]) inject: 0 into: [ :a :b | a + b ]",
+        "collectionRun",
+    );
+    family_refused_inside_a_step_limit(
+        "#(1 2) parallelDo: [ :x | cell at: 1 put: x ]",
+        "(#(1 2 3) parallelCollect: [ :x | x ]) inject: 0 into: [ :a :b | a + b ]",
+        "collectionRun",
+    );
+}
+
+#[test]
+fn reduction_run_is_refused_inside_a_step_limit() {
+    // ADR-019 B.12 as amended (main's correction 2): while a limit is live, `reductionRun`
+    // refuses before effect with TransactionEffectError — `parallelReduce:initial:` and
+    // `parallelReduceFixed:initial:`; outside the region, in the same attempt, it runs.
+    family_refused_inside_a_step_limit(
+        "#(1 2 3) parallelReduce: [ :a :b | cell at: 1 put: a. a + b ] initial: 0",
+        "#(1 2 3) parallelReduce: [ :a :b | a + b ] initial: 0",
+        "reductionRun",
+    );
+    family_refused_inside_a_step_limit(
+        "#(1 2 3) parallelReduceFixed: [ :a :b | cell at: 1 put: a. a + b ] initial: 0",
+        "#(1 2 3) parallelReduceFixed: [ :a :b | a + b ] initial: 0",
+        "reductionRun",
+    );
+}

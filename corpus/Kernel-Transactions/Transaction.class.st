@@ -113,6 +113,21 @@ holds the enclosing attempt's writes and the layer's, and a member of a transact
 collection lists its own. TESSERA's turns read it (ADR-T01 C.1, C.5, F row H2; the branch's
 decision T11).
 
+Step limits (ADR-019 B.12 as amended for ADR-T01 H3, on the branch TESSERA). stepLimit: aCount
+during: aBlock evaluates aBlock inside a transaction with at most aCount further steps of the
+process: at the limit the transaction ends at once, without a retry and without running the
+ensure: and ifCurtailed: blocks inside — a cleanup could pass the limit, and all it could do is
+rolled back —, everything it did is rolled back, and the handlers outside atomic: receive a
+TransactionFailure with the reason #stepLimit and the tag #StepLimitExceeded, never the handlers
+inside. The limit applies while aBlock runs, so it bounds a part of the transaction, such as an
+evaluation, and not the work around it; an inner limit only lowers an outer one; a retry starts
+afresh. Steps are the interpreter's, counted as the scheduler's quantum counts them: a primitive
+is one step whatever its length, and a wait costs none. A transaction-compatible collection or
+reduction inside a limit is refused with TransactionEffectError, since its members run in
+processes of their own whose steps the limit would not count; so is the message inside such a
+member, and outside a transaction, where it has no attempt to end. It is the work bound of
+TESSERA's turns (ADR-T01 G item 3).
+
 Shared state (ADR-019 D, J). SharedStorage cells, a shared region's objects and region 0's var
 slots — a var class variable, a class-side var slot, a slot of an object the boot process
 allocated — follow the shared-memory protocol inside a transaction: a read sees the transaction's
@@ -232,6 +247,34 @@ Transaction class >> writtenObjects [
 	and in a runtime without the transaction primitives, where no transaction can run."
 	<primitive: #transactionWrittenObjects>
 	^ #()
+]
+
+{ #category : #running }
+Transaction class >> stepLimit: aCount during: aBlock [
+	"Evaluate aBlock, a block of no argument, with at most aCount further steps of the active
+	process, and answer its value (ADR-019 B.12 as amended for ADR-T01 H3; a corpus choice for
+	TESSERA's turns). Only inside a transaction: when the limit is reached the whole transaction
+	ends — no ensure: or ifCurtailed: block inside runs, everything it did is rolled back, its
+	afterCommit: blocks are dropped and no retry follows — and the handlers outside atomic:
+	receive a TransactionFailure whose reason is #stepLimit (isStepLimit); handlers inside never
+	see it. The limit applies while aBlock runs; an inner limit only lowers an outer one; inside
+	atomicNested: the whole transaction ends. A step is the interpreter's: a primitive is one
+	step whatever its length, and waiting costs none. A transaction-compatible collection or
+	reduction inside the limit, whose members' steps it would not count, is refused with
+	TransactionEffectError, and so is this message inside such a member.
+
+		Transaction atomic: [
+			Transaction stepLimit: 1000000 during: [ ledger apply: request ] ].
+
+	The primitive fails into this body for a count that is not a positive SmallInteger, a block
+	with arguments, and outside a transaction, where a step limit has no attempt to end: then
+	this body signals, and aBlock never runs without its limit."
+	<primitive: #transactionStepLimit>
+	((aCount isKindOf: SmallInteger) and: [ aCount > 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction stepLimit:during: takes a positive SmallInteger count of steps' ].
+	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction stepLimit:during: takes a block of no argument' ].
+	^ TransactionEffectError signal: 'Transaction stepLimit:during: outside a transaction: a step limit ends a transaction''s attempt, so it is only available inside one (primitive transactionStepLimit; ADR-019 B.12)'
 ]
 
 { #category : #effects }
