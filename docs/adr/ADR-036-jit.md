@@ -1517,3 +1517,124 @@ exits in J1a; compiled sends and returns are J1b's, and J1c reads the rows again
 through `level0_diff.py results`): `--workers 1 --jit on`, the same under the exit stress, both
 again at `--gc-frozen-code off` with `MANYTALK_GC_STRESS=1000`, and 15 workers with `--jit on` and
 under the exit stress: each 2 009 passed, 0 failed, 130 skipped, every outcome the oracle's.
+
+## Implementation notes (slice WS-J1b: compiled sends and returns, 2026-12-02)
+
+F's J1b, built on the branch `ws-j1b` from main 3b1c0109 (J1a merged), behind `--jit on|off` as
+J1a's, the `Plain` mode alone, arm64 on macOS alone. The documents: `docs/cli.md` ("The JIT":
+`MANYTALK_JIT_CODE_BUDGET`, `MANYTALK_JIT_STATS`), ADR-015's H11 and §5 item 3 as built, ADR-003's
+amendment of the code field's continuation, ADR-007's note of the slice's `unsafe`.
+
+**What compiles, what exits** (A.5 as J1b builds it):
+
+- *compiled since J1b*: `send` and `superSend` — the poll (B.3), then the worker's inline cache of the
+  site (below): a hit pushes the callee's frame record in compiled code and jumps to its code at
+  `pc` 0; a miss calls the send helper —; `sendSpecial`'s cases without a fast path through the send
+  helper (J1a exited there); `returnMethod` and `returnBlock` (below); the outer stores
+  `storeOuterTemporary` and `popStoreOuterTemporary` (the outer context's walk, `rt_slot`'s check,
+  a completed value refused, the store site's helper; J1a left them to the interpreter);
+- *the send helper* (`mt_jit::Runtime::send`, `mt-interp`'s `Interpreter::send_for_jit`): the
+  interpreter's own send — `send_prelude`, the method cache's lookup, `doesNotUnderstand:`, a
+  primitive by its function, a marker method's activation — then its yield request. Compiled code
+  then goes on at the continuation (a primitive answered in place, the frame and its operands
+  checked), or enters the code of the one method or block activation the send pushed (a method, a
+  block a primitive activated — B.1's "closures' activations": `value` and its kin enter the
+  block's compiled code at once —, a marker method such as `ensure:` or `on:do:`), checked as
+  `Jit::run` checks an entry and its room reserved, or exits (`reenter`: native frames, a callee
+  without code; `result`: a park, an error, a mode switch, a yield);
+- *left to the interpreter* (an exit): `pushThisContext`, `returnNonLocal`, `storeGlobal` and
+  `popStoreGlobal` (A.5's "always" row), a return that does not link (below), `createBlock` with
+  copied values (which the interpreter refuses too, `CopiedValuesUnsupported`: no compiler emits
+  it), an index the method does not have, unreached code.
+
+Entry points (B.1) as J1a's, plus every send's own `pc` (its poll) and the `pc` after it (its
+continuation), and — the review's finding 4 of J1a, taken — the `pc` after every instruction whose
+check can miss, so that compiled code takes over again right after the interpreter executed the
+missed instruction. Finding 3, taken: `sendSpecial`'s SmallInteger tests are `tst` with `b.cond`
+(±1 MiB) instead of `tbz` (±32 KiB), so no large method is refused for its stubs' distance.
+
+**B's mechanisms as J1b builds them.**
+
+- *Inline caches* (A.3, B.6, B.2): per worker, as data — a `Vec` of 32-byte entries by the site's
+  number (the method's first site's number, given by the code table at its compilation, plus the
+  site's ordinal) holding the receiver's key (a reference's class index from H0, as `class_of`
+  reads it; an immediate's tag with bit 31; a constant for a super send), the code-table index of
+  the method it resolved to, the code-modification epoch it was filled under, the callee code's
+  entry, its temporaries and arguments, and the value stack's room its activation needs; never an
+  oop. A hit compares the key and the epoch (a load-acquire, as `code_epoch` reads it) and reads
+  the method and its bytecodes from the code table's methods (below), refusing a cleared entry.
+  The cache records only what the interpreter's own send resolved (the send helper's fill): a
+  compiled method without a primitive or a marker (`Resolved::Body`), a receiver
+  `send_prelude` answered cacheable — **the one function the interpreter's send and the caches'
+  fill go through** (ADR-036's note "For slice J1b"), where TESSERA's forwarding of a stand-in lands
+  once, answering `cacheable: false` for a receiver it acts on.
+- *Compiled frames* (B.10): a cache's hit writes the callee's record as `activate_method` and
+  `push_frame` do — the generation counter beside the frame stack's header advanced and stamped,
+  the process's attempt epoch copied, the method, bytecodes and receiver, `pc` 0, the base, the
+  temporaries, the marker `None`, the code field (the callee's index, the flush count, no
+  continuation) — within the frame stack's capacity and the value stack's room it checks (else the
+  helper, which grows them in Rust), `nil` in the temporaries beyond the arguments.
+- *Compiled returns* (A.5, B.1): linked when the process's handler list is empty, the frame carries
+  no marker and its caller is a method or block activation without a marker whose code field is
+  current; a materialised frame's `pc` stored into its `Context` first (`return_from_top`'s store,
+  a SmallInteger). The continuation is not read from the frame: the caller's record names its send
+  site's ordinal (`jit_cont`) and `pc` (`jit_cont_pc`), and the return finds the continuation in
+  the returning worker's own table of the caller's code (`ContTable`, by the entry's index), its
+  `pc` compared with the caller's, then checks the caller's operands (the length the continuation
+  expects) and the room its deepest point needs, stores the value into the receiver's slot, pops the
+  frame and jumps. Otherwise the interpreter returns (`step_return`). ADR-003's amendment of the
+  slice.
+- *Code shared across workers* (A.3's P2, B.6; ADR-015's H11): one code table in the session's
+  `Region`; a method is compiled once, under the table's lock, its record (entry points, the sites'
+  continuations, its generation) published there and mirrored by each worker's `Jit` when it first
+  needs it. The publication is ordered by the lock (B.6 says a release store and an acquire load:
+  the lock's release and acquire are those); the region's generation count advances with every
+  publication, and a worker executes an `isb` before its first jump into code of a generation newer
+  than the one it synchronised at — compared at every quantum's start against the global count and
+  at every mirroring of a record —, in the entry trampoline or in the helper trampoline after the
+  helper that mirrored it.
+- *The code table's methods, held weakly* (B.2): the world's weak array, a runtime-protected object
+  of format `Weak` — the method and the bytecodes of entry `k` at slots `2k` and `2k + 1` —, grown by
+  doubling outside every attempt's chunks and replaced under the table's lock; the world traces the
+  array, not its slots, so the collection's weak pass clears the entry of a method that died and its
+  space comes back at the next flush. Compiled code reads the pairs through `Heap::jit_body` (a
+  validated borrow of the array's words, taken again at every entry and after every helper call).
+- *The flush* (A.4): a compilation that finds the code budget (`MANYTALK_JIT_CODE_BUDGET`, 64 MiB by
+  default, 16 KiB at least) or the table's entries full asks for it; the next turn of `run_jit`, on
+  whichever worker, flushes in a world stop: the weak array emptied, the table emptied, the flush
+  count advanced (every frame's code field and every worker's caches and mirror go stale, each
+  worker emptying its own at its next look), and the code's space taken back (`CodeRegion::rewind`,
+  an `unsafe fn`). Memory safety does not rest on the stop: the rewind happens only once every
+  worker's flag "executing compiled code" reads clear after the flush count advanced (sequentially
+  consistent on both sides), and a worker sets its flag before it reads the count, so that it
+  neither enters code of an older count (`Jit::run`) nor returns into it from a helper: every helper
+  call goes through a helper trampoline in the region's first page, which no flush takes back, and
+  which, when the shim saw the count move during the call, restores the entry's stack pointer and
+  leaves compiled code without returning into it (`flushed`).
+- *The exit stress* keeps B.1's meaning: every entry point — every poll and every continuation after
+  a send among them — exits once before it runs, whether reached from `run_jit`, a cache's hit (the
+  callee's `pc` 0), the send helper or a linked return.
+- *Exits by cause*: J1a's `step_instr` is split by the instruction it leaves (`step_send`,
+  `step_return`, `step_nonlocal`, `step_context`, `step_store`), and `reenter` and `flushed` join
+  them; `MANYTALK_JIT_STATS` writes the counts as a command returns.
+
+**Departures, recorded.**
+
+- *The publication by a lock* (B.6 names a release store and an acquire load): the record's
+  publication and its mirroring take the table's lock, whose release and acquire order them; the
+  compiled path never reads the table, only the worker's mirror, caches and continuations.
+- *A continuation is an ordinal, not an address* (B.10: "the native continuation"): a frame record
+  is the runtime's to write, so a compiled return goes only to an address of its worker's own
+  table; the lookup costs a bounds check and two loads.
+- *The flush is asked for by a compilation and made at a turn of `run_jit`*, in a stop of its own
+  (A.4 says "the next stop"): the turn is outside compiled code, so the stop needs no exit; a
+  collection's stop does not flush.
+
+**The `unsafe`, per crate** (each block with its `// SAFETY:` comment; ADR-007's note of the
+slice): `mt-jit` seven blocks and three `unsafe fn`s — the entry's two, the shims' common part
+(`parts`, two), each shim's one (`helper_create_block`, `helper_send`), the flush's rewind (one) —,
+five more in its tests, as J1a's; `mt-platform` `CodeRegion::rewind`, an `unsafe fn` without a
+block, and two blocks in its test; `mt-core` as J1a left it. `mt-interp`, `mt-heap`,
+`mt-process` and `manytalk` hold none.
+
+[RUNS]
