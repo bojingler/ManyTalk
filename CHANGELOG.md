@@ -96,6 +96,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   direction, as a client does that sends its request whole and then reads the answer; the pool's
   read failed there, and the bytes it had not yet answered were lost to the image. Such a read
   never blocks, so the pool now reads without the timeout. Connections opened and accepted alike.
+- **`CapturePlanTest>>testIndependentOperationsTakeSnapshotEntriesOnly`, and eight tests like it
+  in `ActorTest` and `ActorMailboxTest`, no longer depend on what earlier tests left running**
+  (slice WS-K58). Each compared the admission ledger's live child count, which is session-wide
+  (`RuntimeDiagnostics ledgerCounts`), before and after its body, and every accepted actor message
+  holds a child record until it settles: after a test that installs and removes many methods, the
+  announcements `SystemChangeNotifier` still had to deliver settled during the body, and the test
+  failed on one worker ("Expected 8 but was 1") though it passed alone. Each now reads its
+  baseline once the counts have held still across 1000 yields (`quiescentLedgerCounts`); what it
+  asserts is unchanged.
 
 0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the
 administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by slice WS-MC5:
