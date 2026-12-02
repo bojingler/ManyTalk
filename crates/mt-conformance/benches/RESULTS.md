@@ -49425,8 +49425,10 @@ time, which T0 left unchanged):
   filters, the reference executor, the command's wall clock, arm C, medians of five): 12.87 s at L0
   and 12.90 s at L1, against WS-J0A's kept 6.35 s and 6.37 s (its 2.79× and 2.80× over T0's base
   arm's 17.70 s and 17.83 s): **2.03×** at both layouts, above 1.5: rule (ii) puts **no cap**.
-  `char_at`'s O(index) scan is still in them (WS-J0A: 30 % of their time); the bound reads the
-  measured number, as E.7 writes.
+  The bound reads the measured number, as E.7 writes. Its kept time is WS-J0A's, measured before
+  WS-K54 with `char_at`'s O(index) scan in it (30 % of the ten tests' time then); slice WS-K59
+  found that scan none of their time now and derives a bound of about 6.4× from today's samples
+  ("K59: `String >> at:`'s remaining slow path (WS-K59)", below).
 
 **Read beside, never criteria** (untimed runs, `MANYTALK_JIT_STATS`):
 
