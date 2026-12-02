@@ -4,7 +4,7 @@ What changed in TESSERA on ManyTalk, by milestone, the newest first. TESSERA is 
 branch `TESSERA` and has no release of its own: it reaches ManyTalk's releases with the branch's
 merge into `main` (decision T5), and is maintained there afterwards. Each milestone lists what the
 project `tessera/` gained and, apart, what changed **under the hood** — ManyTalk's kernel, crates
-and commands, the branch's hood items H1 to H12 —, which goes into ManyTalk's own
+and commands, the branch's hood items H1 to H13 —, which goes into ManyTalk's own
 [CHANGELOG.md](../CHANGELOG.md) at the merge. The reasons are in the design record
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
@@ -100,6 +100,20 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   shares, admission resuming once the storage is given back, the shares and the bound.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own).
+
+### Under the hood
+
+- **`SystemClock class >> continuousMicros`, a clock that keeps counting while the machine
+  sleeps** (ADR-T01 F row H13; the branch's decisions T43 and T46; slice tessera-hood-clock), in
+  Web-Server over the primitive `clockContinuousMicros`: microseconds since the machine's boot,
+  never decreasing, the same clock for every process of the machine, so that a lease holder's
+  timer counts the time its machine spent suspended (TESSERA's Appendix A) and a process's
+  successor compares its readings. The monotonic clock, Rust's `Instant`, stops while a Mac or a
+  Linux machine sleeps and counts from the process's first reading. `mt-platform` gains the
+  foreign functions, in a module of their own (ADR-007 amended): `clock_gettime` with
+  `CLOCK_MONOTONIC` on macOS, with `CLOCK_BOOTTIME` on Linux, `QueryInterruptTime` on Windows
+  (which moves at each clock tick, at most 15.625 ms); where there is none the primitive fails.
+  `mt-net` depends on `mt-platform` on every platform.
 
 ## TM3 — three processes on one machine (2026-12-02)
 

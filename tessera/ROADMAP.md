@@ -113,7 +113,7 @@ statement. TESSERA is maintained on `main` afterwards.
 
 ## Hood items still to build
 
-Built so far: H1, H2, H4, H5, H6, H9, H10, H11 and H12 (see [CHANGELOG.md](CHANGELOG.md)).
+Built so far: H1, H2, H4, H5, H6, H9, H10, H11, H12 and H13 (see [CHANGELOG.md](CHANGELOG.md)).
 
 | Item | What | When |
 |---|---|---|

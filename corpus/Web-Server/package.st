@@ -1,6 +1,7 @@
 "The in-image HTTP/1.1 and WebSocket server of ADR-008 (work stream E): sockets and listeners
 over the mt-net primitives (documented in this directory's PRIMITIVES.md), request and response
-objects, RFC 6455 framing, Base64, Hex, SHA-1, JSON, session tokens, the clock, entropy, file
+objects, RFC 6455 framing, Base64, Hex, SHA-1, JSON, session tokens, the clocks (on the branch
+TESSERA also one that counts through sleep; ADR-T01 F row H13), entropy, file
 reads and, under manytalk serve --sources-dir, whole-file writes (SystemFile; slice WS-E8.4),
 manytalk mcp's stdio channel (SystemStdio; ADR-035 C.3, slice WS-MC1b), on the branch TESSERA
 the data directory of manytalk run --data-dir and of manytalk test's scratch directory

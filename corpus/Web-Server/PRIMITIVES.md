@@ -104,7 +104,8 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | `netClose` | `handle` | Releases a listener or connection and wakes any operation blocked on it (which then fails). | Unknown handle → `NetError`. | external effect |
 | `netHandOver` | `handle` | Answers a fresh key — 32 hex digits of 16 bytes of operating-system entropy, a `ByteArray` — that hands the handle over to the caller that claims it; a later key replaces an earlier one (slice WS-MV3b). | Not the caller's handle → `NetError`. | external effect |
 | `netClaim` | `handle`, `ByteArray` (the key) | The caller holds the handle from now on, the key spent; the giver's use fails from then on (slice WS-MV3b). | No such key for the handle → `NetError`. | external effect |
-| `clockMonotonicMillis` | — | Milliseconds on a monotonic clock with an arbitrary origin; never decreases. | Unavailable → `Error`. | external effect |
+| `clockMonotonicMillis` | — | Milliseconds on a monotonic clock with an arbitrary origin; never decreases. It stops while the machine sleeps on macOS and Linux (Rust's `Instant`), and its origin is the process's first reading. | Unavailable → `Error`. | external effect |
+| `clockContinuousMicros` | — | On the branch TESSERA (ADR-T01 F row H13; slice tessera-hood-clock): microseconds since the machine's boot on a monotonic clock that keeps counting while the machine sleeps or hibernates, so that two readings compare across a suspension and across processes of one boot — a lease holder's timer (TESSERA's Appendix A). Never less than a reading the process answered before. macOS: `clock_gettime(CLOCK_MONOTONIC)`, whole microseconds, at the wall clock's slewed rate; Linux (64-bit): `CLOCK_BOOTTIME`; Windows: `QueryInterruptTime`, which moves at each clock tick (at most 15.625 ms). | A platform without such a clock, or its call failing → `Error`. | external effect |
 | `clockWallMillis` | — | Milliseconds since 1970-01-01T00:00:00Z; may jump. | Unavailable → `Error`. | external effect |
 | `clockSleepMillis` | `ms` | Suspends the calling process for `ms` milliseconds on the scheduler's clock (above); answers `nil`. | Unavailable → `Error`. | suspension |
 | `entropyBytes` | `count` (0–65 536) | Answers a `ByteArray` of `count` operating-system random bytes (§30.4: external entropy, not the process-local generator). | No source on this platform, `count` too large → `Error`. | external effect |
@@ -134,7 +135,7 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 |---|---|
 | `NetListener` | `netListen`, `netLocalPort`, `netAccept`, `netClose` |
 | `NetSocket` | `netConnect` (on the branch TESSERA), `netRead`, `netWrite`, `netShutdown`, `netClose`, `netHandOver`, `netClaim` |
-| `SystemClock` | `clockMonotonicMillis`, `clockWallMillis`, `clockSleepMillis` |
+| `SystemClock` | `clockMonotonicMillis`, `clockContinuousMicros` (on the branch TESSERA), `clockWallMillis`, `clockSleepMillis` |
 | `SystemChange` (`System`, slice WS-MV1) | `clockWallMillis` (a change record's time) |
 | `SystemEntropy` | `entropyBytes` |
 | `SystemFile` | `fileRead`, `fileWrite` |

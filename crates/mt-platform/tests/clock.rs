@@ -101,8 +101,9 @@ fn another_process_reads_the_same_clock() {
     );
     let reading: u64 = text
         .lines()
-        .find_map(|line| line.strip_prefix("reading="))
-        .and_then(|value| value.trim().parse().ok())
+        // The harness may print the test's name on the same line first.
+        .find_map(|line| line.split_once("reading=").map(|(_, value)| value))
+        .and_then(|value| value.split_whitespace().next()?.parse().ok())
         .unwrap_or_else(|| panic!("no reading in the second process's output:\n{text}"));
     // A clock of the process's own would read near zero in the second process.
     assert!(
@@ -153,11 +154,7 @@ fn uptime() -> Duration {
 fn its_zero_point_is_the_machines_boot() {
     let reading = Duration::from_micros(now());
     let uptime = uptime();
-    let apart = if reading > uptime {
-        reading - uptime
-    } else {
-        uptime - reading
-    };
+    let apart = reading.abs_diff(uptime);
     assert!(
         apart < Duration::from_secs(2),
         "the clock reads {reading:?} and the uptime is {uptime:?}"

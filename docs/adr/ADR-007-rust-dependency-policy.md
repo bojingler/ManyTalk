@@ -324,6 +324,31 @@ would write ourselves.
   (FAT and exFAT hold no ACL). `SetNamedSecurityInfoW`, `GetVolumeInformationW` and the token's
   calls stay undeclared. `dacl_of` and `security_of` (`Get-Acl`, the owner too) read them back for
   the tests. No dependency is added.*
+
+  *Amended 2026-12-03 (TESSERA, slice tessera-hood-clock, H13; T43, T46):* the administrator chose
+  "Approve all three (Recommended)". Three foreign functions join `mt-platform`'s shipped ones, in
+  a module of their own, `clock.rs`, behind one safe wrapper, `continuous_micros`: microseconds
+  since the machine's boot on a monotonic clock that keeps counting while the machine sleeps, a
+  lease holder's timer (ADR-T01 F row H13; TESSERA's Appendix A), which Rust's `Instant` is not
+  on macOS (`CLOCK_UPTIME_RAW`) nor on Linux (`CLOCK_MONOTONIC`). On macOS `clock_gettime` with
+  `CLOCK_MONOTONIC` (6), and on Linux the same function with `CLOCK_BOOTTIME` (7), one declaration
+  in an `unsafe extern "C"` block, from `libSystem` and the C library — on 64-bit Linux alone,
+  whose `timespec` is two 64-bit fields, as macOS's is; on Windows `QueryInterruptTime`
+  (`kernel32`, the DLL Microsoft's documentation names, linked with `kind = "raw-dylib"` as the
+  others are; its api set, `api-ms-win-core-realtime-l1-1-1`, would serve as well). The slice adds
+  two `unsafe` blocks, both in `clock.rs`, one per arm, each with its `// SAFETY:` comment — the
+  call with a `timespec`, the call with a `u64`, each on the caller's frame and lent for the call
+  alone —, apart from `code_region.rs`'s five (ADR-036's notes of slice WS-J1a). A failed call
+  (`clock_gettime`'s -1), 32-bit Linux and every other system answer `None`, and the primitive
+  `clockContinuousMicros` fails: T46's safe direction, no lease granted on a clock that is not
+  there. `QueryInterruptTime` cannot fail; `GetTickCount64`, which counts sleep too, stays
+  undeclared. "A dependency of `mt-net` and `mt-sched` on Windows alone" (the runtime crates'
+  item above) no longer holds for `mt-net`: it depends on `mt-platform` on every platform — no
+  cycle, `mt-platform` depending on nothing internal — and still holds no `unsafe`; `mt-sched`
+  alone depends on it for Windows alone. The Linux arm was type-checked and linted on the release
+  machine in a copy with the `cfg`s swapped (no Linux target is installed there) and has not run
+  on Linux. No slice, no `Send` or `Sync` and no dependency is added.*
+
   *Note 2026-12-02 (ADR-036 B.10, C.4; the administrator's decision D164, questions 1 and 5; slice
   WS-J1a):* the JIT adds `unsafe` in three places, and no dependency:
   - **`mt-jit`**, a fourth crate that opts in at crate level (a runtime crate, std only, over
