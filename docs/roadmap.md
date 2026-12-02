@@ -1,157 +1,159 @@
 # Roadmap
 
-Where ManyTalk stands, what comes next and in which order, and what is done. The milestones
-followed the specification's own implementation sequence (§34), each stage usable without later
-ones; the next rounds follow [the engine plan](engine-plan.md), each started on the administrator's
-word. The administrator's decisions are in [decisions.md](decisions.md), each milestone's and
-round's design is its ADR ([adr/](adr/README.md)), each release's changes are in the
-[CHANGELOG](../CHANGELOG.md), and the project's background is the administrator's
-[history](history.md). Until 2026-11-17 this file also held the decision log, now `decisions.md`,
-and every milestone's scope, exit criteria and progress, M0 to M9 and the rounds after them; that
-text is in the repository's history, `git show v0.4.0:docs/roadmap.md`.
+Where ManyTalk stands on `main`, what comes next and in which order, and what is done. The
+rounds follow [the engine plan](engine-plan.md), each started on the administrator's word. The
+administrator's decisions are in [decisions.md](decisions.md), each round's design is its ADR
+([adr/](adr/README.md)), each release's changes are in the [CHANGELOG](../CHANGELOG.md), and the
+project's background is the administrator's [history](history.md). The text of earlier versions
+of this file, milestones M0 to M9 with their scopes and exit criteria among them, is in the
+repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
 **ManyTalk 0.7.0** (2026-11-29), MCP's own release, is the current release and the one supported
-series (D45), for macOS on Apple Silicon and Windows 11 on x86_64, with image format 1, bytecode 2
-and runtime layout 10. It implements the reference language, stages 1 to 6 under both executors,
-with restricted Level 0 (stage 7) behind `--level0` and broader Level 0 (stage 8) behind
-`--level0=broad`, each off by default. Its collector is
-[ADR-032](adr/ADR-032-parallel-copying.md)'s: every collection still stops the world, its copy made
-by the stopped workers and the heap's copy threads together, a count-up at every start choosing
-how many, and a heap rule keeps pauses near 2.5 % of the time under a ceiling of a quarter of
-physical memory; with [ADR-034](adr/ADR-034-sliding-compaction.md)'s sliding compaction
-(`--gc-compact auto`, the default) a collection whose copy would not fit under the ceiling compacts
-the heap in place instead, so that the ceiling holds a live set up to about 98 % of itself; and
-with [ADR-033](adr/ADR-033-zoning.md)'s stage C, the frozen code region, on by default
-(`--gc-frozen-code off` its opt-out), the image's code lies at the load in a region no collection
-copies or traces, re-formed by `RuntimeDiagnostics collectCodeGarbage`. Its method cache chooses a
-set of two ways by the selector's identity hash (ADR-026 B.5 as amended, D153). Its application
-projects build an application's packages over the kernel (ADR-035 B), and its MCP commands, a
-preview in 0.6.0, are released (D136, question 4): `manytalk mcp`, `serve --mcp`, the Claude Code
-plugin `manytalk` and its guide, recovery, supervision and several writers on one image, a
-read-only process taking writing over when the writer ends.
-What it leaves out, stage 9 among it, is refused
-before effect with a test
-([the staged-conformance statement](conformance.md)). The [README](../README.md) gives the status
-in short, a line per release, and the [CHANGELOG](../CHANGELOG.md) each release in full with its
-known limits.
+series (D45).
+- **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 1,
+  bytecode 2, runtime layout 10.
+- **The language:** the reference language, stages 1 to 6 under both executors. Restricted Level 0
+  (stage 7) is behind `--level0` and broader Level 0 (stage 8) behind `--level0=broad`, each off by
+  default. What it leaves out, stage 9 among it, is refused before effect with a test
+  ([the staged-conformance statement](conformance.md)).
+- **The collector:** [ADR-032](adr/ADR-032-parallel-copying.md)'s parallel copying, which stops the
+  world, with [ADR-034](adr/ADR-034-sliding-compaction.md)'s sliding compaction where a copy would
+  not fit under the ceiling, and [ADR-033](adr/ADR-033-zoning.md)'s frozen code region on by
+  default.
+- **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
+  `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
+
+**On `main` since 0.7.0** (unreleased; the CHANGELOG's `[Unreleased]` has each in full):
+- **A cheaper interpreter step** (WS-T0): `Plain` takes 0.70 of its time on the release machine
+  and 0.83 on the administrator's Windows machine.
+- **`String >> at:` in constant time a character** over a String with characters beyond ASCII
+  (WS-K54).
+- **The JIT's design round, J0, is done:** [ADR-036](adr/ADR-036-jit.md) is Accepted, its spike
+  read go (`Plain` at 0.17 of T0's time on arm64), and the administrator decided go (D167). J1a
+  has started.
+- **Fixes:**
+  - the MCP walkthrough's problems found at 0.7.0 (WS-MC5);
+  - a macOS network read (WS-K55);
+  - order-dependent ledger tests (WS-K58).
+- **Documents:** the third-party notice beside `LICENSE` (WS-K52); `docs/web-tools.md` in two parts
+  with a screenshot of each tab (WS-K57).
+
+The [README](../README.md) gives the status in short, a line per release.
 
 ## What comes next
 
-Each round starts on the administrator's word, so this is the order, not a start (the engine plan's
-section 5; D82, D99).
+Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | Zoning's evidence round (the engine plan's step RZ), then stage C's build (RZB) | [ADR-033](adr/ADR-033-zoning.md), Proposed, its questions decided (D102, D103); stage C's build planned by its amendment of 2026-11-22 (D135), its five questions decided (D136); to be marked Accepted as built at 0.7.0's acceptance (D157) | stage C released as ManyTalk 0.6.0 (2026-11-26; the release WS-FCH, ADR-033 H.3, D148): zoning's evidence round (WS-Z0 to WS-Z4, 2026-11-18 to 21) — the no-op store site released in 0.5.0 (D101), the counts and the barrier's costs, stage I and stage T prototyped and read on a branch that never merges (D114, D115) — ended in D.5's row "None: the trade stated per sample" for both, and the administrator, shown a third stage's prototype and readings (WS-Z5, WS-Z5r; D133), chose stage C alone (D135): WS-FC1 to WS-FC6 built and each reviewed — the frozen code region in the shipped build with `--gc-frozen-code` and `RuntimeDiagnostics frozenCode`, Windows' arm, the re-form `collectCodeGarbage` folding new code in, the verifiers as gates, the default switched on, the budget look (D138: rung 10's extra collection at 15 workers a known limit, the touch-ahead fixed) —, read on the release machine and on both x86-64 machines (WS-P12.2); stages I and T not built, for now; its known limits in the CHANGELOG's entry; J0 after 0.6.0 | the administrator: zoning's prototypes and build (D114, D135); the build's five questions (D136); the release's content (D148) |
-| 2 | Sliding compaction (step RC), beside the zoning round | [ADR-034](adr/ADR-034-sliding-compaction.md), Accepted as built (D129), its questions decided (D104) | released as ManyTalk 0.5.0 (2026-11-21; the release WS-RCH, ADR-034 F.3): WS-RC0 to WS-RC4 built and each reviewed — the roots' two visits, the heap verifier and the layout oracle, the compaction, `--gc-compact auto` the default with its bound C′ from the start (D113, D116), `collectGarbageCompacting` (D117), Windows' reservation arm and its commit charge within the ceiling (D124 to D126) —, read on the release machine (WS-P10.1) and on both x86-64 machines (WS-P10.2), D118's findings answered; its known limits in the CHANGELOG's entry | built whatever zoning's outcome (D102); released by the gates on both machines |
-| beside 1 and 2 | Claude Code sessions with a running image, for application development (MCP in the image, application projects, the plugin `manytalk` with its skills and a guide) | [ADR-035](adr/ADR-035-claude-code-mcp.md), Proposed, its questions decided (D119; section J, recovery, D122; section K, several writers, D140), to be marked Accepted as built at 0.7.0's acceptance (D157) | released in ManyTalk 0.7.0, MCP's own release (2026-11-29; the release WS-MCH; D136, question 4, D155 to D158), a preview in 0.6.0 (D148): application projects and the endpoint in the corpus (WS-AP1, WS-MC1a; in 0.5.0), `manytalk mcp` and its stdio host (WS-MC1b, D127), tests in the running image (WS-MC2), Streamable HTTP (WS-MC3, WS-MC3b), the plugin and the guide (WS-CC1 to WS-CC3), recovery and supervision (WS-RJ1 to WS-RJ3), Windows (WS-MC4, WS-W2), several writers on one image (WS-MV0 to WS-MV10; D139 to D146), and their follow-ups (WS-K35, WS-K38, WS-K42 to WS-K47); the administrator's Claude Code sessions prepared, one consolidated walkthrough gating the release (D155), the other step files for later sessions; nothing more planned | released; the administrator's walkthrough and acceptance (D155, D157) |
-| 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines, not looked into; nothing built | the administrator's word, any look bounded (D75) |
-| 4 | The JIT compiler, steps J0 to J5 (stream J) | [ADR-036](adr/ADR-036-jit.md), Accepted (2026-12-02, J0's go: D167), its eight questions decided (D164); [the engine plan](engine-plan.md), section 6 | J0 done (D163, 2026-12-01; go on 2026-12-02, D167): ADR-036 written (WS-J0B) — a baseline compiler on the interpreter's own frames, executable memory with the archives unsigned, the spike's thresholds fixed before its numbers, the slices J1 to J5 —, where the interpreter's time goes measured beside it (WS-J0A); its questions decided (D164): T0 built (WS-T0) — the frame's bytecodes located once per activation, the decode inlined —, then the spike (WS-J0C) measured against it (2026-12-02: E.6 reads go, `Plain` at 0.17 of T0's time, `loop` 0.09, `send` 0.07, `block` 0.45) and J0's go (D167); J1a next, with `String >> at:`'s slow path measured beside it (WS-K59) | J5's go/no-go for the default |
-| 5 | The tuning after both | the engine plan, section 4 | not started | readings after the collector and the JIT (D82) |
-| 6 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | not started; after the JIT's first release | whether it pays, which depends on the floor |
-| 7 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81); after the JIT's first release | a larger corpus, the calibration fixed first |
-| 8 | M10 Extensions (stage 9) | none yet | not started; after the JIT's first release | its design round |
-| any time | Windows' processor groups | ADR-028 M row 3b; [ADR-024](adr/ADR-024-windows-version.md)'s section "Windows' processor groups for the workers" | done 2026-11-20 (slice WS-N5; the administrator's decision D123): the default 63 and Windows' own placement at every count; the spread in the measuring build `worker-groups` alone | — |
+| 1 | J1a: the crate `mt-jit`, `mt-core`'s stack type, the frame record, the executable region, `run_jit` with its entry points, compiled code without sends (each send an exit), behind `--jit on` / `off`, off by default | [ADR-036](adr/ADR-036-jit.md) F, B.10, C | running (WS-J1a, from 2026-12-02) | its flag-off guard rows: a row above 1.03 at both layouts goes to the administrator |
+| 2 | J1b: inline caches, linked frames and returns, the closures' activations, the region's flush | ADR-036 F, A.4, B.6 | after J1a | — |
+| 3 | J1c: the oracle, the exit and GC stresses, the gates with the JIT on, the readings | ADR-036 F, B.8 | after J1b | — |
+| 4 | J2: x86-64 and Windows (templates, the region by dual mapping, the gates on Windows) | ADR-036 F, C.3 | after J1b | the administrator's Windows visits, each told a day ahead |
+| 5 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | after J1c | — |
+| 6 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
+| 7 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
+| 8 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
+| 9 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 10 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
+| 11 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
+| 12 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
 
-### Stream R's remainder (items 1 to 3)
+### The JIT (items 1 to 7)
 
-Zoning and sliding compaction come before the JIT's design round J0 (D99; ADR-034 F.2).
+- **Its constraints:** the engine plan's section 3.
+  - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
+    is a usage error).
+  - The JIT is off by default until J5's go/no-go (D164 (2)).
+  - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
+    interpreted (D164 (3)).
+- **Its sizes:** J1a M, J1b M to L, J1c M, together L to XL. J2 M to L, J3 L, J4 S, J5 M.
+- **Its platforms:**
+  - arm64 macOS first, x86-64 Windows second (J2);
+  - Windows on arm64 keeps compiling;
+  - nothing ships for Linux.
+- **A release behind the flag** after J2 is possible (D164 (3)'s first part). Whether to make one
+  is the administrator's decision.
+- **Levers after J1, each a bounded look (D75):**
+  - the frozen region's addresses in code;
+  - the method cache kept across collections for the region's entries (ADR-033 H.7: not taken
+    in J1, ADR-036 B.6);
+  - the barrier's removal;
+  - T2 and T3, after J5's readings.
 
-- **Zoning** ([ADR-033](adr/ADR-033-zoning.md) F): a young zone with tenuring and an old zone the
-  image seeds, measured before the JIT because any decision on the collector affects it (D99).
-  WS-Z0 ships the store site as a no-op with a test in `scripts/check.sh` that no store bypasses
-  it, the contract J0 compiles (D101); WS-Z1 counts in measuring builds and WS-Z2 reads the barrier
-  spike's rows on arm64 and x86-64; the administrator then decides, on the break-evens in MiB copied
-  with no threshold fixed beforehand (D102), whether the image zone and tenuring are prototyped on a
-  branch (WS-Z3a, WS-Z3b, WS-Z3r); WS-Z4 states the outcome per sample, with each zone's and
-  barrier's effect on §34.4's baseline against the reference executor (D100). The administrator
-  decided stage C alone, the frozen code region (D135), whose build ADR-033's amendment planned
-  (RZB, WS-FC1 to WS-FC6, WS-P12.1, WS-P12.2) and released as ManyTalk 0.6.0 (WS-FCH); stages I
-  and T are not built, for now.
-- **Sliding compaction** ([ADR-034](adr/ADR-034-sliding-compaction.md) F): built whatever zoning's
-  outcome, since the memory constraints of real applications are not known (D102). Its slices:
-  WS-RC0 the roots' two visits and the heap verifier, WS-RC1 the compaction, WS-RC2 when it runs
-  and its memory, WS-RC3 Windows' reservation arm on the administrator's Windows machine, the
-  readings WS-P10.1 on the release machine and WS-P10.2 on both x86-64 machines, WS-RC4 the commit
-  charge on Windows, and the release WS-RCH, a minor version (F.3): ManyTalk 0.5.0. Objects move
-  only in a stop and no barrier is added; J0 takes the roots' two visits as an input.
-- **Waiting workers beside the copy.** On the administrator's Linux machine a collection with 127 −
-  k workers waiting beside k copy threads paused 11 to 46 % longer than with none, on the
-  administrator's Windows machine 0 to 13 % at 63 workers (ADR-032's notes of WS-P9.2). A reading:
-  nothing is built for it, and nothing ships for Linux.
+### After the JIT (items 8 to 12)
 
-Settled or parked: the count-up's choice on large heaps stays as it is, `--gc-threads` with the
-cores less one the advice from about half a GiB live (D108, D109; the probe of more threads stays
-in the measuring build `count-up-knobs`); the concurrent collector (ADR-030, ADR-030A; the engine
-plan's steps R1 to R4) is parked, to be reopened if heaps grow well beyond the counted ones or the
-numbers tighten (D93).
+- **Waiting workers beside the copy:** a collection paused longer with workers waiting beside the
+  copy threads. On the administrator's Linux machine, 127 − k waiting workers beside k copy threads
+  paused 11 to 46 % longer than none; on the administrator's Windows machine, 0 to 13 % at 63
+  workers (ADR-032's notes of WS-P9.2). It is a reading: nothing is built for it, and nothing ships
+  for Linux.
+- **The tuning** reads once the collector and the JIT both exist (D82):
+  - the idle costs (`--level0`'s +3.29 % in 0.4.0 against ADR-022 G.5's 2 %, no longer a condition
+    of a release);
+  - WS-P7.2's reverted fix;
+  - D60's optimisations (the stack band left out);
+  - LTO's rows (ADR-028 M rows 4a to 4c);
+  - the interpreter-scheduling transients (ADR-029 K row 11);
+  - the method cache's key on x86-64, which costs up to about 4 % on loops of hits at
+    `--gc-frozen-code off` (D159).
+- **Level 0 inside transactions:** speculation inside transactions, with the finer recovery of
+  closed children behind whole-outer-attempt retry. It adds a mode.
+- **The Level 0 levers:** deferred references in heap slots, borrowed read-only storage, owned reads
+  under validation, cluster-aware helpers and adaptive precision. They were studied and not built
+  (D81), and are to be re-measured on a larger corpus, the study's calibration fixed first (D79).
+- **M10 Extensions:**
+  - replay (§32, including deterministic service completions in reference mode, ADR-011);
+  - broader native integration;
+  - public `become:`;
+  - parcels loaded as transfer units (§4.17–4.20), with the compatibility parcel
+    ([compatibility-plan.md](compatibility-plan.md));
+  - persisted non-quiescent images;
+  - a Linux VM;
+  - debugger edit and restart.
 
-### The JIT compiler (item 4)
+  Its parcels supply the larger corpus the levers want.
 
-J0, the design round, measures where the time goes (WS-P7.4's samples put the average plain step
-at about 23 ns on the release machine, its division among dispatch, sends, barriers, primitives
-and allocation unmeasured), builds a spike on the release machine and puts the administrator its
-questions: the code generator (a library would be a dependency decision), whether the JIT is ever on
-by default, which modes it must cover before a release, whether M10 interleaves, and executable
-memory while the archives are unsigned. Then J1, `Plain` on arm64 behind a flag, off by default,
-the reference executor staying the interpreter and the oracle; J2 Windows x86-64; J3 compiled code
-inside transactions; J4 the Level 0 modes, or the decision to leave attempts interpreted; J5 the
-default's go/no-go, §34.4's baseline re-read, and the release. Its constraints are the engine
-plan's section 3.
-
-### The tuning and the rounds after the JIT (items 5 to 8)
-
-- **The tuning** reads once both exist (D82): the idle costs (`--level0`'s +3.29 % in 0.4.0
-  against ADR-022 G.5's 2 %, no longer a condition of a release), WS-P7.2's reverted fix, D60's
-  optimisations (the stack band left out), LTO's rows (fat LTO for the Windows build alone, and
-  what LTO did to the release machine's transaction rows; ADR-028 M rows 4a to 4c) and the
-  interpreter-scheduling transients (ADR-029 K row 11).
-- **Level 0 inside transactions**: speculation inside transactions, with the finer recovery of
-  closed children behind whole-outer-attempt retry; it adds a mode.
-- **The Level 0 levers**: deferred references in heap slots, borrowed read-only storage, owned
-  reads under validation, cluster-aware helpers and adaptive precision, studied and not built
-  (D81), to be re-measured on a larger corpus, the study's calibration fixed first (D79).
-- **M10 Extensions**: replay (§32, including deterministic service completions in reference mode,
-  ADR-011), broader native integration, public `become:`, parcels loaded as transfer units
-  (§4.17–4.20) with the compatibility parcel ([compatibility-plan.md](compatibility-plan.md)),
-  persisted non-quiescent images, a Linux VM, debugger edit and restart. Its parcels supply the
-  larger corpus the levers want; the collector's rounds and J0 take its features as obligations.
+**Settled or parked:**
+- Zoning's stages I and T are not built, for now (D135).
+- The count-up's choice on large heaps stays as it is; `--gc-threads` with the cores less one is
+  the advice from about half a GiB live (D108, D109).
+- The concurrent collector (ADR-030, ADR-030A) is parked, to be reopened if heaps grow well beyond
+  the counted ones (D93).
 
 ### Smaller items
 
-Recorded in the documents, each for the stream that next works there:
+Each is recorded in the documents for the stream that next works there:
+- **The Claude Code walkthrough:** parts 5.5 to 6 of the administrator's walkthrough await their
+  next session, with WS-MC5's fixes in place (D160). They cover:
+  - the take-over's notice to a session attached before the writer ends;
+  - a third start and kill;
+  - an approval left unanswered.
+- **The reference executor with a Level 0 form:** every collection copies at one thread, a rule
+  made for the old method cache's dependence on addresses. Whether a seed repeats at every
+  copy-thread count with the identity-hash cache, so that the rule may go, is to be measured
+  (ADR-026's notes of WS-SC1, finding 3).
+- **macOS `calloc`:** it clears a freed block it reuses in full, so a heap made after another was
+  dropped clears two of the allocator's zeroed blocks whole:
+  - the class table's 40 MiB as it is made (a second default heap 42.7 MiB resident, made in
+    1.7 ms);
+  - where heaps compact, the side tables' about 46 MiB at its first compaction.
 
-- the MCP commands' problems the administrator's Claude Code walkthrough found at 0.7.0 (D160;
-  the CHANGELOG's 0.7.0 known limits) are fixed for the next release by slice WS-MC5 (the
-  CHANGELOG's `[Unreleased]`); the walkthrough's parts 5.5 to 6 — the take-over's notice to a
-  session attached before the writer ends, a third start and kill, an approval left unanswered —
-  await the administrator's next session, with those fixes in place;
-- the method cache, two ways a set by the selectors' identity hashes in 0.7.0 (D153; ADR-026 B.5
-  as amended, slice WS-SC1), is still emptied at every collection: sparing the entries whose
-  selector and method lie in the frozen code region, which no ordinary collection moves, is J0's
-  to weigh (ADR-033 H.7); its key on x86-64, which costs up to about 4 % on loops of hits at
-  `--gc-frozen-code off` (D159), may take a cheaper path in the tuning round;
-- under the reference executor with a Level 0 form every collection copies at one thread, a rule
-  made for the old cache's dependence on addresses (ADR-032 question 2's scope): whether a seed
-  repeats at every copy-thread count with the identity-hash cache, so that the rule may go, is to
-  be measured (ADR-026's notes of WS-SC1, finding 3);
-- on macOS `calloc` clears a freed block it reuses in full, so a heap made after another was
-  dropped clears two of the allocator's zeroed blocks whole: the class table's 40 MiB as it is made
-  (a second default heap 42.7 MiB resident, made in 1.7 ms) and, where heaps compact, the side
-  tables' about 46 MiB at its first compaction; the semispaces' 4.1 GiB went with D130, and
-  mappings for these tables would widen it (ADR-032's notes of WS-K30 and WS-K37).
+  Mappings for these tables would widen the gap (ADR-032's notes of WS-K30 and WS-K37).
+- **The `Float` row:** a `Float`'s boxed result is completed as a value whose hash goes through
+  big integers, half the `Float` row's time (WS-J0A). It is a fix of its own, outside the JIT.
 
 ## Open questions for the administrator
 
-- None is open in the decision queue: its thirteen items are decided
+- **The next release:** `main` carries unreleased changes since 0.7.0. A release with the JIT
+  behind its flag is possible after J2 (D164 (3)). Otherwise its timing is the administrator's
+  call.
+- **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
+  administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
+- **The decision queue:** no question in it is open. Its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
-- Which round starts next: each item above starts on the administrator's word.
-- F-34.3-194's reference to "§3.1 item 3", which does not exist, waits for the administrator's next
-  revision of the Foundation (D35, D36); the row is tested unconditionally.
-- The decisions the items name come with their rounds: zoning's prototypes and its build (ADR-033
-  F), J5's go/no-go (J0's: D164, D167).
 
 ## Done
 
@@ -178,9 +180,12 @@ age, in full in the release's tag) and `git show v0.4.0:docs/roadmap.md`.
 | The checks side by side (WS-K22) | 0.5.0 | 2026-11-17 | ADR-021's WS-K22 amendment | `scripts/check.sh` in lanes, the release gate in phases, the same coverage; 1000 seeds kept (D112) |
 | 0.4.0's leftovers in tests and comments (WS-K21) | 0.5.0 | 2026-11-17 | ADR-028's and ADR-032's WS-K21 notes | three mt-heap tests robust under `--release`; three Level 0 tests hardened; comments cite decisions by number |
 | One attempt's large graph (WS-R1P.10) | 0.5.0 | 2026-11-17 | ADR-032 A.4's WS-R1P.10 amendment and notes | batch claims of a label's objects: inside its attempt the 128 MiB graph pauses 5.19 ms at 15 copy threads, where 0.4.0 paused 375 ms; on x86-64 4.6 ms at 63, where 0.4.0 paused 53 ms |
+| Windows' processor groups (WS-N5) | 0.5.0 | 2026-11-20 | ADR-024's section "Windows' processor groups for the workers" (D123) | the default 63 workers and Windows' own placement at every count; the spread in the measuring build `worker-groups` alone |
 | Sliding compaction (step RC) | 0.5.0 | 2026-11-21 | ADR-034 | a full collection compacts the heap in place where its copy would not fit under the ceiling, `--gc-compact auto` the default: a live set up to about 98 % of `--heap-limit`; on Windows the commit charge within the ceiling |
 | Zoning's evidence round (step RZ) | — | 2026-11-22 | ADR-033 A to F, "Outcome", "Stage C, the frozen code region" | the store site a no-op (released in 0.5.0); stages I and T prototyped and read on a branch, not built (D135) |
 | Shadow slides (WS-RC6) | 0.6.0 | 2026-11-21 | ADR-034 A.4's amendment (D132) | the slide's chains of waits bounded at 256 regions, 0.5.0's known limit |
 | Stage C, the frozen code region (step RZB) | 0.6.0 | 2026-11-26 | ADR-033 "Stage C's build" (D135, D136) | the image's code in a region no collection copies or traces, on by default, `--gc-frozen-code off` its opt-out; the re-form `collectCodeGarbage`; the verifiers as gates; on macOS and Windows |
 | The method cache of two ways (WS-SC1) | 0.7.0 | 2026-11-27 | ADR-026 B.5 as amended for 0.7.0 (D153, D159) | 1 024 sets × 2 ways by the selector's identity hash: hits no longer follow where selectors lie, the `Plain` loop's cost with the frozen code region gone (D152's known limit) |
 | Claude Code with a running image (MCP's own release) | 0.7.0 | 2026-11-29 | ADR-035 (D119, D122, D140) | `manytalk mcp` and `serve --mcp`, the plugin `manytalk` and its guide, recovery and supervision, several writers on one image with notices, a gate and the user's approvals, files on disk taken in on the user's word, a read-only process taking writing over; on macOS and Windows |
+| A cheaper interpreter step (T0) | unreleased | 2026-12-01 | ADR-036 question 7 (D164); ADR-005's amendment of WS-T0 | the frame's bytecodes located once per activation, the decode inlined: `Plain` at 0.70 of the step's time on the release machine, 0.83 on Windows; behaviour and layouts unchanged |
+| The JIT's design round (step J0) | unreleased | 2026-12-02 | ADR-036 (D163, D164, D167) | where the interpreter's time goes (WS-J0A, the measuring build `interp-stats`), the design and its eight questions decided, a spike on arm64 read go (WS-J0C: `Plain` at 0.17 of T0's time), the administrator's go |
