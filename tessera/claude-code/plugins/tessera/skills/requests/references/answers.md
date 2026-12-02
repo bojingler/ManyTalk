@@ -21,6 +21,7 @@ already sent a delivery the home did not admit again under the same key, up to
 | a value, or a stand-in of a remote object | the request committed once; this is its recorded result | done; a retry answers the same |
 | `TesseraRejected` (`reason`, `detail`) | the request is recorded as rejected: a precondition that did not answer true, a failure the operation signalled, a result that is no value, a message to another home's object (`UndeclaredRead`), a break of deep immutability | done; it stays rejected under this request ID, a retry answers the same |
 | `TesseraRequestIdConflict` | the request ID already completed under another operation | a bug in the caller: one token names one operation |
+| `TesseraRequestRetired` (its text `WasCommitted` or `WasRejected`) | the request ran once and its record was retired (§1.5, after `T_retire`): its result is gone, the disposition remains | done; it never runs again under this request ID, and no retry brings the result back |
 | `TesseraUnavailable` | no authoritative answer now: the outcome may be unknown (the leader changed while it waited, the reply was lost), or the home could not admit it within the attempts | **retry under the same request ID**, later; its answer is authoritative once it comes. Its text says why: one naming `malformed` or a `LimitExceeded` bound will not change by retrying, fix the request |
 
 A message sent to a stand-in from outside a turn is a strict query (§2.3):
@@ -59,6 +60,7 @@ A caller below the façade — a raw delivery (`Tessera attemptOn:…`), another
 | `#rejected` | yes | recorded as rejected; `outcome` the REJ | done |
 | `#requestIdConflict` | yes | the key completed under another binding | fix the caller |
 | `#unrecorded` | yes, at its revision | a status lookup found nothing recorded under the key, at `revision`; an attempt may still arrive later | submit the request (same key), or look up again |
+| `#retiredRequest` | yes | the key completed and its record was retired (§1.5); `disposition` is `#WasCommitted` or `#WasRejected`, the result is discarded; it answers every binding under the key, ahead of `#requestIdConflict` (§1.4 rule 2) | done |
 | `#outcomeUnknown` | no | the attempt may or may not have committed (§2.5) | retry the same key |
 | `#notAdmitted` | no | this delivery proposed nothing; `text` names why: `QueueFull`, `BindingNotRetained`, `SessionUnverified`, `AllocationExhausted`, `LimitExceeded(…)` | retry the same key, except for `LimitExceeded`, which repeats |
 | `#redirect` | no | this replica does not lead; `text` hints the leader | send to the leader, same key |

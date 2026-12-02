@@ -362,7 +362,10 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    one NaN (`0x7ff8000000000000`), +0.0 and -0.0 kept apart —, a `Float` a value of R2 as an
    Integer is, the decoder strict about every other item of major type 7; H9 reads and builds a
    `Float`'s eight bytes. Then `Fraction`, the declared value classes (by class and fields), and the
-   kernel's collections, more as they are needed.
+   kernel's collections, more as they are needed. The port's edition also carries what edition 16
+   cannot say: a status observation's answers 8 and 9, `RetiredRequest` with the disposition
+   `WasCommitted` or `WasRejected` (T40, as R8 added answers 6 and 7 for `SessionRetired`'s), with
+   the vectors OBS-MT-01 and OBS-MT-02.
 3. **Objects are encoded as R3's `OBJ`**: an application class's instances by their fields under
    stable field identifiers that the extension keeps per class version (the image offers names and
    a local count only); the kernel's collections by their contents, not their slots.
@@ -2010,3 +2013,43 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     `TesseraPeerWireTest`: the snapshot round trip and its refusals.
   - **Found on the way.** The image's `save_method` moves an existing method to
     `'as yet unclassified'` when no category is passed; reported to the main session.
+- **Retirement** (slice 4c; 2026-12-02; §1.5 L786–826, §1.4 rule 2 L756).
+  - **Inclusion.** A completion is in the checkpoint of cut c when its revision is at most the
+    revision that checkpoint captured; every replica applying a `CPT` notes that revision
+    (`captured`). An `INC` naming a later cut is the anchor of the verified inclusion of the
+    completions its checkpoint included and no earlier one did (`includedRevision`): their
+    retirement delay starts there, keyed by the cut, its baseline the credited time once the
+    `INC`'s tick is credited (L801, L803). The checkpoint's content gains `captured`, `retired`
+    and `includedRevision` (CKC fields 16 to 18), and the state digest the delays with them.
+  - **The transition.** While a delay runs something waits, so the leader ticks; on each of its
+    ticks a leader where `T_retire` has been credited since a delay's baseline commits
+    `RET [74, homeId, cuts, keys]` (log type `retirement`) for every completion that delay's
+    checkpoint included, each key with its disposition (1 `WasCommitted`, 2 `WasRejected`), at
+    most `TesseraProfile retirementBatch` (1,024) keys an entry; the last entry ends the delays.
+    Every replica applying it drops the completion and keeps the key's evidence (`retired`); the
+    leader decides, the replicas apply (§2.2).
+  - **Answers.** A retired key is recorded: a delivery of it, whatever its binding, joins the
+    lookups and is answered by a logged observation with answer 8 or 9 (E.2, T40) and
+    `TesseraResponse retired:revision:`, kind `#retiredRequest`; it is never executed as new
+    (L824). The façade signals `TesseraRequestRetired`, its text the disposition.
+  - **Inclusion within the bound.** A leader that commits a completion cuts a checkpoint half the
+    inclusion lag bound later, and again every half bound while completions wait for inclusion
+    (a checkpoint that could not qualify is followed by another); a new leader that finds such
+    completions does the same (L820–821). The configuration carries `T_retire` and the bound
+    (`withRetirementAfter:inclusionLag:`; Appendix A's 24 hours and 1 hour). The simulated world
+    measures the lag from each completion's first commit to the commit of the `INC` that covers
+    it, a bound from above (`inclusionLags`: the largest, how many, how many wait).
+  - **Not yet.** The history format and the checker know no `RetiredRequest`: the history writer
+    writes its kind alone until 4g's next format version, and a run for the checker retires
+    nothing. A gate run's `T_retire` is reported by its configuration; 4g's report gathers them.
+  - **Tested** (`TesseraRetirementTest`, `T_retire` 60 s, ticks of 6.4 s, an inclusion lag bound
+    of 12.8 s): a committed key answers its receipt before `T_retire` and `RetiredRequest
+    (WasCommitted)` after it, to a lookup, a retry and another binding, none of which runs, and
+    the measured lag stays within the bound; a rejection retires as `WasRejected`; nothing retires
+    while checkpoint storage is withheld, and the key retires once it is back; lookups across the
+    retirement never go back from `RetiredRequest` to `Committed` (L2143–2144, L2176); a leader
+    lost during the delay is followed by one that retires later; retired keys survive a restart
+    from a copy. `TesseraRecordsTest`: OBS-MT-01 and OBS-MT-02.
+  - **Found on the way.** `ifNotNil:ifNil:` is not in the kernel (only `ifNil:ifNotNil:`): one in
+    a home's turn stopped every simulated run, the world's baton held, without a word. Three
+    class definitions sent to the image at once left one unanswered for 26 minutes; reported.

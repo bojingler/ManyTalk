@@ -137,3 +137,21 @@ TesseraProfile class >> checkpointCopies [
 	"Appendix A, Checkpoints: full replicated checkpoints; a manifest qualifies, and a prefix may be dropped, only once verified copies exist on at least two voters (§1.5, §2.4)."
 	^ 2
 ]
+
+{ #category : #retirement }
+TesseraProfile class >> retireMicros [
+	"Appendix A, T_retire: 24 hours, in microseconds, from a completion's verified inclusion in a qualifying manifest to its earliest retirement (§1.5 condition 3). Gate runs may scale it to no less than 60 seconds and must report the value used (L3296)."
+	^ 86400000000
+]
+
+{ #category : #retirement }
+TesseraProfile class >> inclusionLagMicros [
+	"Appendix A, Inclusion lag bound: 1 hour, in microseconds, from the commit of a transition at a home to its verified inclusion in a qualifying manifest (§1.5). A home keeps within it while its group can commit and has the staging space and the voters a qualifying manifest needs; a leader cuts a checkpoint once its oldest transition not yet included has waited half of it."
+	^ 3600000000
+]
+
+{ #category : #retirement }
+TesseraProfile class >> retirementBatch [
+	"The most keys one retirement transition names: the port's own value, so that an entry of key digests (48 bytes each) and dispositions stays far below the entry bound (Appendix A gives none)."
+	^ 1024
+]

@@ -130,6 +130,9 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   lists every replica's last inclusion record (what qualified), `bases` every voter's log base
   and bytes (`{ node. base. used }`, after compaction); the world's log notes `#restored`,
   `#compacted` and `#installed`.
+- **Retirement**: `withRetirementAfter: micros inclusionLag: micros` in `configure:` scales
+  `T_retire` (at least 60 s) and the inclusion lag bound; a completion then retires on its own and
+  answers `#retiredRequest`; `ask: #inclusionLags` is the lag measured.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history (after compaction, the log from the base
   only: a run for the checker takes no checkpoint).

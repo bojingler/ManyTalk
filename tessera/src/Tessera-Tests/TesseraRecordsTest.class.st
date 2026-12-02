@@ -262,3 +262,11 @@ TesseraRecordsTest >> transfer: someArguments declared: someEntries [
 TesseraRecordsTest >> transition [
 	^ TesseraRecords transitionGroup: 'group-3' utf8Encoded term: 5 index: 9001 home: 7 revision: 314
 ]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheRetiredRequestObservationsOfThePortsEdition [
+	"The port's own edition (decision T40): a status observation's answer 8 is RetiredRequest with the disposition WasCommitted, 9 with WasRejected, beside edition 16's 0 to 7; OBS-MT-01 and OBS-MT-02 are OBS-01's key and revision with them."
+	self assert: (TesseraRecords statusObservationKey: self key revision: 315 answer: #retiredWasCommitted) is: '85181f01860a01074863616c6c65722d411903e942000119013b08' named: 'OBS-MT-01'.
+	self assert: (TesseraRecords statusObservationKey: self key revision: 315 answer: #retiredWasRejected) is: '85181f01860a01074863616c6c65722d411903e942000119013b09' named: 'OBS-MT-02'.
+	self assert: (TesseraRecords statusAnswer: #retiredRequest) equals: 4
+]

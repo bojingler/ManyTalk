@@ -7,9 +7,10 @@ description: >-
   and retrying under the same request ID; the rules of a turn (no effect but Tessera outbox
   enqueue:, no message to another home's object, clean blocks, results that are values or live
   references); strict queries and stale reads; and every answer — a recorded result,
-  TesseraRejected, TesseraRequestIdConflict, TesseraUnavailable, TesseraMutationRequiresRequest,
-  and a home's raw responses (committed, rejected, outcomeUnknown, notAdmitted, redirect, read,
-  queryFailed, unavailable, stale) — with the caller's next step. Use when code sends to a remote
+  TesseraRejected, TesseraRequestIdConflict, TesseraRequestRetired, TesseraUnavailable,
+  TesseraMutationRequiresRequest, and a home's raw responses (committed, rejected,
+  retiredRequest, outcomeUnknown, notAdmitted, redirect, read, queryFailed, unavailable, stale) —
+  with the caller's next step. Use when code sends to a remote
   object, writes, sends or retries a TESSERA request, or handles a TESSERA answer or error.
 ---
 
@@ -69,6 +70,7 @@ Tessera atomicOn: stock requestId: id do: [
 | a value or a stand-in | the recorded result: done |
 | `TesseraRejected` (`reason`, `detail`) | recorded as rejected: done, it stays so under this ID |
 | `TesseraRequestIdConflict` | the ID completed under another operation: fix the caller |
+| `TesseraRequestRetired` | the request ran once, and its record was retired after `T_retire` (its text `WasCommitted` or `WasRejected`): done, the result is gone and it never runs again |
 | `TesseraUnavailable` | not known now (the outcome may be unknown, or the home did not admit it): **retry under the same ID**, later; a text naming `malformed` or `LimitExceeded` will not change by retrying, so fix the request |
 
 Retry with backoff under the same request ID:

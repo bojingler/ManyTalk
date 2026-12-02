@@ -215,14 +215,14 @@ TesseraNodeCaller >> attemptFor: aSelector with: someArguments token: aToken as:
 
 { #category : #delivering }
 TesseraNodeCaller >> submit: aSelector with: someArguments token: aToken as: aCallerName within: someMillis [
-	"Deliver a keyed request of the send form to the root, under aCallerName's session and aToken, to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome — committed, rejected, a request ID conflict —: { node. response }; nil when none does in someMillis."
+	"Deliver a keyed request of the send form to the root, under aCallerName's session and aToken, to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome — committed, rejected, a request ID conflict, a retired request (TM4's slice 4c) —: { node. response }; nil when none does in someMillis."
 	| var node deadline |
 	node := 1.
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | attempt response |
 		attempt := self attemptFor: aSelector with: someArguments token: aToken as: aCallerName.
 		response := self deliver: [ :client | client submit: attempt ] operation: #submit: request: attempt to: node.
-		(response notNil and: [ #(#committed #rejected #requestIdConflict) includes: response kind ]) ifTrue: [
+		(response notNil and: [ #(#committed #rejected #requestIdConflict #retiredRequest) includes: response kind ]) ifTrue: [
 			leader := node.
 			^ { node. response } ].
 		node := self nodeAfter: node response: response.

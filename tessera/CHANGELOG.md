@@ -41,6 +41,18 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   `TesseraCheckpointTest` covers compaction, a follower that catches up by snapshot, each voter
   removed in turn (§7.3 L2483), a damaged copy after compaction, and storage withheld then given
   back (L2537, L2540); the Raft, file store and wire tests cover the parts.
+- **Retirement** (TM4's slice 4c; §1.5, §1.4 rule 2): a completion's record is retired once a
+  qualifying checkpoint includes it and `T_retire` has been credited on the ledger since that
+  inclusion's anchor: the leader commits the retirement transition `RET`, and the key keeps only
+  its disposition. Every delivery of a retired key, whatever its binding, is answered
+  `RetiredRequest` with `WasCommitted` or `WasRejected` (`#retiredRequest`; the façade signals
+  `TesseraRequestRetired`), carried by a status observation's answers 8 and 9 of the port's own
+  edition (T40, vectors OBS-MT-01 and OBS-MT-02), and never runs again. A leader cuts a
+  checkpoint within half the inclusion lag bound of a completion, and the simulated world
+  measures the lag. The configuration carries `T_retire` and the bound
+  (`withRetirementAfter:inclusionLag:`). `TesseraRetirementTest` covers retirement and its
+  answers, rejections, withheld storage, lookups across the retirement (L2143–2144, L2176), a
+  change of leader and a restart from a copy.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own).
 

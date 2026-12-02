@@ -10,6 +10,7 @@ Tessera class >> answerOf: aResponse [
 	aResponse isCommitted ifTrue: [ ^ aResponse value ].
 	aResponse isRejected ifTrue: [ ^ (TesseraRejected outcome: aResponse outcome) signal: 'the request is recorded as rejected' ].
 	aResponse kind == #requestIdConflict ifTrue: [ ^ TesseraRequestIdConflict new signal: 'the request ID completed under another binding (TESSERA §1.4)' ].
+	aResponse kind == #retiredRequest ifTrue: [ ^ TesseraRequestRetired new signal: aResponse disposition asString ].
 	^ TesseraUnavailable new signal: 'the home answered ' , aResponse printString
 ]
 

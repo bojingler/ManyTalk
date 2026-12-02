@@ -1,8 +1,8 @@
-"I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, corrupt, rebuild, a reply dropped, a crash point armed, checkpoint storage withheld or a copy damaged), and the homes: one TesseraHome actor per voter (openHome:replyTo:), which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a home — deliveries (invoke:operation:node:at:replyTo:), a notice to apply through an index, the answer to its proposal, its voter's election (#led), a wake it asked for, a test's probe or checkpoint — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one home works at a time and a run is a pure function of its script and seed under both executors. A delivery reaches a free home at once; one that arrives while the home's turn waits for its proposal waits in the home's inbox and is received with the others after that turn, so that §6.2's waiting groups form (TesseraHome worldServe:); a home is served again while groups wait in its queue. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first; a home replica whose incarnation is gone is answered #crashed, so that no turn waits for an answer that never comes (a reply cell is polled). Each voter has a timer for the ledger of elapsed time (§1.5; clocks: { origin. base. rate }): its reading in whole microseconds, one simulated tick a millisecond, started again at each boot, its rate an exact number a script sets (timerRate:node:at:). A home's tick (proposeTick:node:incarnation:) and inclusion record (proposeInclusion:node:incarnation:) are appended by its voter as leader, which takes its commit index and then its timer's reading; nobody waits for their commit. A home asks to be woken after a delay (wake:incarnation:after:token:). Full checkpoints (TM4's slice 4b): a home's voter's store keeps its copy (storeCheckpoint:home:cut:node:incarnation:replyTo:), the voter says who holds which (holdersOf:incarnation:replyTo:), a fresh replica loads its copy (storedCheckpointOf:incarnation:replyTo:, noted #restored); after an inclusion record the store drops its log's prefix through the cut (compactThrough:node:incarnation:, noted #compacted; TM4's slice 4b2), a replica whose entries were dropped is answered #compacted and goes on from its copy, and a voter that takes a leader's checkpoint in place of entries is noted #installed; bases lists every store's base and bytes. history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults; committedLog, the committed entries after the base of the voter that committed most."
+"I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, corrupt, rebuild, a reply dropped, a crash point armed, checkpoint storage withheld or a copy damaged), and the homes: one TesseraHome actor per voter (openHome:replyTo:), which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a home — deliveries (invoke:operation:node:at:replyTo:), a notice to apply through an index, the answer to its proposal, its voter's election (#led), a wake it asked for, a test's probe or checkpoint — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one home works at a time and a run is a pure function of its script and seed under both executors. A delivery reaches a free home at once; one that arrives while the home's turn waits for its proposal waits in the home's inbox and is received with the others after that turn, so that §6.2's waiting groups form (TesseraHome worldServe:); a home is served again while groups wait in its queue. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first; a home replica whose incarnation is gone is answered #crashed, so that no turn waits for an answer that never comes (a reply cell is polled). Each voter has a timer for the ledger of elapsed time (§1.5; clocks: { origin. base. rate }): its reading in whole microseconds, one simulated tick a millisecond, started again at each boot, its rate an exact number a script sets (timerRate:node:at:). A home's tick (proposeTick:node:incarnation:) and inclusion record (proposeInclusion:node:incarnation:) are appended by its voter as leader, which takes its commit index and then its timer's reading; nobody waits for their commit. A home asks to be woken after a delay (wake:incarnation:after:token:). Full checkpoints (TM4's slice 4b): a home's voter's store keeps its copy (storeCheckpoint:home:cut:node:incarnation:replyTo:), the voter says who holds which (holdersOf:incarnation:replyTo:), a fresh replica loads its copy (storedCheckpointOf:incarnation:replyTo:, noted #restored); after an inclusion record the store drops its log's prefix through the cut (compactThrough:node:incarnation:, noted #compacted; TM4's slice 4b2), a replica whose entries were dropped is answered #compacted and goes on from its copy, and a voter that takes a leader's checkpoint in place of entries is noted #installed; bases lists every store's base and bytes. The inclusion lag (§1.5; TM4's slice 4c) is measured as entries first commit (seen): each completion waits (unincluded) from its commit until an inclusion record whose cut covers it commits, and the time it waited is kept (lags; inclusionLags answers the largest, how many were measured and how many still wait) — a bound from above, since verified inclusion is the record's tick, read before it commits. history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults; committedLog, the committed entries after the base of the voter that committed most."
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'group', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'group', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -221,7 +221,10 @@ TesseraWorld >> setSeed: aSeed voters: aCount timing: aTiming delays: someDelays
 	dropped := Set new.
 	history := OrderedCollection new.
 	inboxes := Dictionary new.
-	clocks := Dictionary new
+	clocks := Dictionary new.
+	seen := 0.
+	unincluded := OrderedCollection new.
+	lags := OrderedCollection new
 ]
 
 { #category : #running }
@@ -333,7 +336,7 @@ TesseraWorld >> arm: aName at: aNode [
 
 { #category : #homes }
 TesseraWorld >> committed: anIndex on: aNode [
-	"The voter committed through anIndex: its waiting proposal is answered — { index. term } when the entry at its index is still its own, #lost otherwise (also when the voter's store cannot hand it back) —, and its home replica is told to apply."
+	"The voter committed through anIndex: its waiting proposal is answered — { index. term } when the entry at its index is still its own, #lost otherwise (also when the voter's store cannot hand it back) —, its home replica is told to apply, and the entries committed for the first time are measured for the inclusion lag (noteCommitsThrough:on:)."
 	| proposal |
 	proposal := pending at: aNode ifAbsent: [ nil ].
 	(proposal notNil and: [ proposal size = 3 and: [ anIndex >= proposal first ] ]) ifTrue: [ | own |
@@ -341,6 +344,7 @@ TesseraWorld >> committed: anIndex on: aNode [
 		self answerProposalOf: aNode with: (own
 			ifTrue: [ { proposal first. proposal at: 2 } asReadOnlyCopy ]
 			ifFalse: [ #lost ]) ].
+	self noteCommitsThrough: anIndex on: aNode.
 	(homes includesKey: aNode) ifTrue: [ self schedule: { #apply. aNode. anIndex } after: 0 ]
 ]
 
@@ -666,4 +670,26 @@ TesseraWorld >> compactThrough: aCut node: aNode incarnation: anIncarnation [
 TesseraWorld >> bases [
 	"{ node. base. used } of every voter's store, up or down: the index its log begins after (TM4's slice 4b2) and the bytes it holds (§2.4), read-only, so that they cross to the asker."
 	^ (voters collect: [ :each | { each. (stores at: each) base. (stores at: each) used } asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #inspecting }
+TesseraWorld >> noteCommitsThrough: anIndex on: aNode [
+	"The inclusion lag (§1.5), measured as the group first commits each entry: a completion (entry type mutationCompletion) waits from now; an inclusion record (INC) ends the wait of every completion its cut covers, and the time each waited is kept. An entry the voter's store cannot hand back is not measured."
+	anIndex > seen ifFalse: [ ^ self ].
+	seen + 1 to: anIndex do: [ :i |
+		([ (nodes at: aNode) store entryAt: i ] on: TesseraLogFault do: [ :e | e return: nil ]) ifNotNil: [ :entry |
+			entry type = #mutationCompletion ifTrue: [ unincluded add: { i. time } ].
+			entry type = #checkpointControl ifTrue: [ | fields |
+				fields := [ TesseraTce decode: entry payload ] on: Error do: [ :e | e return: #(0) ].
+				fields first = 73 ifTrue: [
+					(unincluded select: [ :each | each first <= (fields at: 3) ]) do: [ :each |
+						lags add: time - (each at: 2).
+						unincluded remove: each ] ] ] ] ].
+	seen := anIndex
+]
+
+{ #category : #inspecting }
+TesseraWorld >> inclusionLags [
+	"{ the largest inclusion lag measured, in simulated ticks (milliseconds), or nil. how many were measured. how many completions still wait }, read-only: what every run of §7.3 measures and its report states (§1.5 'What is reported')."
+	^ { lags isEmpty ifTrue: [ nil ] ifFalse: [ lags inject: 0 into: [ :most :each | most max: each ] ]. lags size. unincluded size } asReadOnlyCopy
 ]

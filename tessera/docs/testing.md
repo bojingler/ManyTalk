@@ -65,6 +65,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (`inclusions`, every replica's last inclusion record) and how far each voter's log was
   compacted (`bases`: `{ node. base. used }`); the world's `log` notes `#restored`,
   `#compacted` and `#installed` (a follower that took the leader's checkpoint);
+- scale `T_retire` and the inclusion lag bound in `configure:` (`withRetirementAfter:inclusionLag:`,
+  `T_retire` no less than 60 s) and report them; a completion then retires on its own, and a
+  lookup of it answers `#retiredRequest` (§1.5); `ask: #inclusionLags` is the lag measured
+  (`{ largest. measured. waiting }`, in simulated milliseconds);
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history (a run that compacts
   gives it the log after the base only, so a run for the checker takes no checkpoint).
