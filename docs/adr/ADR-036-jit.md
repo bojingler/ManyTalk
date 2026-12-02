@@ -728,7 +728,12 @@ and the effect gate on primitives (ADR-019 H.1) out of line, through the mode's 
 it `Attempt::owns`, so the zero-floor bound there is 4.1× — the test's cost decides J3's gain, not
 the interpreter's. J3 therefore makes the ownership test cheap first, a change that serves the
 interpreter too, and then compiles the mode with the test inline. How much of real programs' time
-runs inside attempts is not read (the ten tests and the two programs run outside them).
+runs inside attempts is not read (the ten tests and the two programs run outside them). A step
+limit inside an attempt (the TESSERA branch's `Transaction stepLimit:during:`, its H3) clamps the
+budget `run_for` gives the mode; J3 takes the attempt's budget as clamped, a budget of zero or less
+at entry included, and ends as B.3's quantum does, at the first poll past it, never past a poll:
+such a limit is exact under the interpreter and at most one straight-line run late in compiled code
+(the integrator's answer to TESSERA, 2026-12-02).
 
 **D.4 Level 0 (J4).** Two ways:
 
