@@ -107,3 +107,244 @@ TesseraAuthorityTest >> testSessionsCloseWhenTheirLifetimeEndsOnTheAuthoritysClo
 	self assert: again isEmpty.
 	self assert: (self ask: authority to: #closeExpiredAt: with: { 91000000 }) size equals: 1
 ]
+
+{ #category : #fixtures }
+TesseraAuthorityTest >> memoryStore [
+	"A store for an authority's journal, which a test keeps across the authority's crash as a world keeps a voter's."
+	^ TesseraMemoryStore node: 0 quota: 1000000
+]
+
+{ #category : #fixtures }
+TesseraAuthorityTest >> authorityOn: aStore incarnation: anIncarnation machines: aCount [
+	"A plain authority (no actor) of deployment-1 whose group has aCount voters, started on its journal in aStore, written by anIncarnation."
+	^ TesseraAuthority new
+		setDeployment: 'deployment-1' utf8Encoded
+		machines: ((1 to: aCount) collect: [ :each | self machine: each ]) asArray
+		lease: TesseraProfile leaseDurationMicros
+		journal: (TesseraAuthorityJournal on: aStore incarnation: anIncarnation)
+]
+
+{ #category : #fixtures }
+TesseraAuthorityTest >> machine: anIndex [
+	^ ('node-' , anIndex printString) utf8Encoded
+]
+
+{ #category : #fixtures }
+TesseraAuthorityTest >> request: aMachineIndex id: aByte [
+	"A lease request of node-aMachineIndex in group 1, its 16-byte request ID ending in aByte."
+	^ { self machine: aMachineIndex. 1. self requestId: aByte }
+]
+
+{ #category : #fixtures }
+TesseraAuthorityTest >> requestId: aByte [
+	^ ByteArray withAll: ((1 to: 16) collect: [ :i | i = 16 ifTrue: [ aByte ] ifFalse: [ 0 ] ])
+]
+
+{ #category : #fixtures }
+TesseraAuthorityTest >> grantedOf: anAuthority at: aReading [
+	"The last bytes of the request IDs anAuthority's next transition grants, proposed and committed at aReading."
+	^ ((anAuthority commitGrants: (anAuthority proposeGrantsAt: aReading) at: aReading) collect: [ :each | (each at: 2) last ]) asArray
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testATransitionGrantsAtMostThreeOnePerScope [
+	"§6.4.3 L1704, L1706; Appendix A: at most 3 grants in one transition; §7.6 L2698: a second request for a scope waits for the next transition."
+	| authority |
+	authority := self authorityOn: self memoryStore incarnation: 1 machines: 5.
+	#(#(1 1) #(2 2) #(1 3) #(3 4) #(4 5)) do: [ :each | self assert: (authority requestLease: (self request: each first id: each last) at: 0) equals: #waiting ].
+	self assert: (self grantedOf: authority at: 10) equals: #(1 2 4).
+	self assert: (self grantedOf: authority at: 20) equals: #(3 5).
+	self assert: authority waitingCount equals: 0.
+	self assert: (authority proposeGrantsAt: 30) isNil
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testARequestDuringAnOutstandingTransitionWaitsForTheNext [
+	"§6.4.3 L1706, L1720; §7.6 L2697: the grants of a transition are fixed when it is proposed; a request arriving meanwhile, and a repeat of a waiting one, wait in one queue in arrival order."
+	| authority token granted |
+	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
+	authority requestLease: (self request: 1 id: 1) at: 0.
+	token := authority proposeGrantsAt: 10.
+	authority requestLease: (self request: 2 id: 2) at: 11.
+	authority requestLease: (self request: 3 id: 3) at: 11.
+	authority requestLease: (self request: 2 id: 2) at: 12.
+	self assert: (authority proposeGrantsAt: 12) isNil description: 'one transition outstanding at a time'.
+	granted := authority commitGrants: token at: 13.
+	self assert: (granted collect: [ :each | (each at: 2) last ]) asArray equals: #(1).
+	self assert: authority waitingCount equals: 2.
+	self assert: (self grantedOf: authority at: 14) equals: #(2 3)
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testACrashBetweenProposalAndCommitGivesNothingOut [
+	"§7.6 L2697: a transition's grants are given whole or not at all; a crash between its proposal and its commit records nothing and gives nothing, and the voter asks again."
+	| store authority token again |
+	store := self memoryStore.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	authority requestLease: (self request: 1 id: 1) at: 0.
+	token := authority proposeGrantsAt: 10.
+	authority journal detach.
+	again := self authorityOn: store incarnation: 2 machines: 3.
+	self assert: again journal size = 1 description: 'the genesis alone'.
+	self assert: again lastGrantReading isNil.
+	self should: [ again commitGrants: token at: 20 ] raise: TesseraAuthorityRefused.
+	self assert: again waitingCount equals: 0.
+	self assert: (again requestLease: (self request: 1 id: 1) at: 30) equals: #waiting.
+	self assert: (self grantedOf: again at: 40) equals: #(1)
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testARepeatIsAnsweredWithTheRecordedGrantUntilTheGuardEnds [
+	"§6.4.3 L1707: a request already granted is answered with the recorded grant, whose duration the holder measures from its first sending; the TESSERA session's decision on 4f's Q1: a repeat after Δ_guard on the authority's clock is refused, since request IDs are unique for a holder's life."
+	| authority statement |
+	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
+	authority requestLease: (self request: 1 id: 1) at: 0.
+	statement := (authority commitGrants: (authority proposeGrantsAt: 1000) at: 1000) first at: 3.
+	self assert: (authority requestLease: (self request: 1 id: 1) at: 2000) equals: statement.
+	self assert: (authority requestLease: (self request: 1 id: 1) at: 1000 + authority leaseGuard) equals: statement.
+	self should: [ authority requestLease: (self request: 1 id: 1) at: 1001 + authority leaseGuard ] raise: TesseraAuthorityRefused.
+	self should: [ authority requestLease: (self request: 2 id: 1) at: 1001 + authority leaseGuard ] raise: TesseraAuthorityRefused.
+	self assert: authority waitingCount equals: 0
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testALeaseIsAStatementOfTypeThirteenForOneHolder [
+	"Edition 16 R9.3, type 13 (TS-STMT-04's shape): subject [null, null, group], fence [7, servingEpoch], body [holder, request, duration in milliseconds], signed by the authority as role 2; one statement per holder, never a batch (L2010)."
+	| authority granted statement |
+	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
+	authority requestLease: (self request: 1 id: 7) at: 0.
+	authority requestLease: (self request: 2 id: 8) at: 0.
+	granted := authority commitGrants: (authority proposeGrantsAt: 5) at: 5.
+	self assert: granted size equals: 2.
+	statement := TesseraStatement fromSigned: (granted first at: 3).
+	self assert: (granted first at: 1) equals: (self machine: 1).
+	self assert: (statement record at: 5) equals: 13.
+	self assert: statement subject equals: { nil. nil. 1 }.
+	self assert: statement fence equals: { 7. 1 }.
+	self assert: statement body equals: { self machine: 1. self requestId: 7. 3600000 }.
+	self assert: ((TesseraStatement fromSigned: (granted last at: 3)) body at: 1) equals: (self machine: 2).
+	self
+		shouldnt: [ statement verifiedWith: TesseraOpenSuite open signer: (TesseraCredential fromSigned: authority credentialBytes) floor: (TesseraFloor fromSigned: authority floorBytes) roleKind: 2 ]
+		raise: TesseraTrustRefused
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testLeaseRequestsAreRefusedOutsideTheGroup [
+	"§6.4.3 L1704: a lease names one group of the lineage and its holder a voter of it (the port believes the claimed machine ID until TM7, 4f's Q8); R9.3: the request ID is 16 bytes; Appendix A, Restore fencing: the lineage records mechanisms 2 and 3 (L2544)."
+	| authority |
+	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
+	self should: [ authority requestLease: (self request: 4 id: 1) at: 0 ] raise: TesseraAuthorityRefused.
+	self should: [ authority requestLease: { self machine: 1. 2. self requestId: 1 } at: 0 ] raise: TesseraAuthorityRefused.
+	self should: [ authority requestLease: { self machine: 1. 1. ByteArray new: 15 } at: 0 ] raise: TesseraAuthorityRefused.
+	self assert: authority waitingCount equals: 0.
+	self assert: (authority lineageMechanisms: 1) equals: #(2 3).
+	self should: [ authority lineageMechanisms: 2 ] raise: TesseraAuthorityRefused
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testAReplayRestoresEveryAct [
+	"§7.2 L2380; L1570, L3309: every act is recorded before it is answered, so an authority restarted on its journal knows its homes, incarnations, ranges, sessions and their closures, a scaled T_session, its grants and its clock, and goes on from them; its genesis's voters and lease hold, whatever the restart passes."
+	| store authority home oids alice bob again |
+	store := self memoryStore.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	home := authority createHome.
+	authority abandonIncarnationOf: home.
+	oids := authority reserveOidsFor: home incarnation: 2.
+	authority reserveEffectIdsFor: home incarnation: 2.
+	alice := (TesseraStatement fromSigned: (authority issueSessionTo: 'alice' utf8Encoded)) body first.
+	authority closeExpiredAt: 1000000.
+	bob := (TesseraStatement fromSigned: (authority issueSessionTo: 'bob' utf8Encoded)) body first.
+	authority closeSession: alice requestedBy: 'alice' utf8Encoded.
+	authority sessionLifetime: 60000000.
+	authority requestLease: (self request: 1 id: 1) at: 5000000.
+	authority commitGrants: (authority proposeGrantsAt: 6000000) at: 6000000.
+	authority journal detach.
+	again := self authorityOn: store incarnation: 2 machines: 0.
+	self assert: (again incarnationOf: home) equals: 2.
+	self assert: again reservationCount equals: 2.
+	self assert: (again reserveOidsFor: home incarnation: 2) first equals: oids last + 1.
+	self assert: (again stateOfSession: alice) equals: #closed.
+	self assert: (again stateOfSession: bob) equals: #open.
+	self assert: again clock equals: 6000000.
+	self assert: again lastGrantReading equals: 6000000.
+	self assert: ((again requestLease: (self request: 1 id: 1) at: 7000000) = #waiting) not description: 'the grant survives: its repeat is answered with the statement'.
+	self should: [ again requestLease: (self request: 4 id: 2) at: 7000000 ] raise: TesseraAuthorityRefused.
+	self assert: (again closeExpiredAt: 61000000) size = 1 description: 'bob''s T_session was scaled to 60 seconds'.
+	self assert: again createHome equals: home + 1.
+	self assert: (TesseraStatement fromSigned: (again issueSessionTo: 'carol' utf8Encoded)) body first equals: bob + 1
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testTheClockIsRecordedOnceAMinuteAndSurvivesARestart [
+	"4f's Q7: the authority's clock is a durable lower bound: a reading a minute past the last recorded one is recorded (ACLK), so that a restart loses at most a minute; time stands still while it is down."
+	| store authority again |
+	store := self memoryStore.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	authority closeExpiredAt: 30000000.
+	self assert: authority journal size equals: 1.
+	authority closeExpiredAt: 61000000.
+	self assert: authority journal size equals: 2.
+	authority closeExpiredAt: 90000000.
+	self assert: authority journal size equals: 2.
+	self assert: authority clock equals: 90000000.
+	authority journal detach.
+	again := self authorityOn: store incarnation: 2 machines: 3.
+	self assert: again clock equals: 61000000.
+	again closeExpiredAt: 50000000.
+	self assert: again clock = 61000000 description: 'an earlier reading is ignored'
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testAJournalOfAnotherDeploymentIsRefused [
+	"Item 7, L1587: the genesis fixes the deployment; an authority started for another on that journal refuses to start."
+	| store authority |
+	store := self memoryStore.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	authority journal detach.
+	self
+		should: [ TesseraAuthority new setDeployment: 'deployment-2' utf8Encoded machines: #() lease: TesseraProfile leaseDurationMicros journal: (TesseraAuthorityJournal on: store incarnation: 2) ]
+		raise: TesseraAuthorityRefused
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testAFileJournalCutsATornLastRecord [
+	"L1572, §7.3: the journal in files (TesseraFileStore under the prefix authority) syncs each record before the act is answered; a crash during an append leaves a torn last record, which opening cuts, and the authority goes on from the records before it."
+	| disk authority path again |
+	disk := TesseraMemoryDisk empty.
+	authority := TesseraAuthority new
+		setDeployment: 'deployment-1' utf8Encoded
+		machines: TesseraAuthority defaultMachines
+		lease: TesseraProfile leaseDurationMicros
+		journal: (TesseraAuthorityJournal on: (TesseraFileStore node: 0 disk: disk prefix: 'authority' segmentBytes: 1048576 quota: 1000000) incarnation: 1).
+	self assert: authority createHome equals: 1.
+	self assert: authority createHome equals: 2.
+	path := authority journal store segmentPaths last.
+	self assert: (path beginsWith: 'authority/').
+	disk cut: path by: 5.
+	again := TesseraAuthority new
+		setDeployment: 'deployment-1' utf8Encoded
+		machines: #()
+		lease: TesseraProfile leaseDurationMicros
+		journal: (TesseraAuthorityJournal on: (TesseraFileStore node: 0 disk: disk prefix: 'authority' segmentBytes: 1048576 quota: 1000000) incarnation: 1).
+	self assert: again journal size = 2 description: 'the genesis and the first home'.
+	self assert: again createHome equals: 2.
+	self assert: (again incarnationOf: 1) equals: 1
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testTheLeaseValuesOfAppendixA [
+	"Appendix A, Leases (mechanism 3): 60-minute leases, a margin M of 30 minutes, ε = 0.01 and Δ_guard 62 minutes, above §6.4.3's LeaseDuration × (1 + ε) / (1 - ε); H = 3; at most 3 grants a transition. A scaled lease (T39) waits the least whole microsecond above the bound and asks again at half its duration."
+	| duration |
+	duration := TesseraProfile leaseDurationMicros.
+	self assert: duration equals: 60 * 60 * 1000000.
+	self assert: TesseraProfile leaseMarginMicros equals: 30 * 60 * 1000000.
+	self assert: TesseraProfile leaseEpsilon equals: 1 / 100.
+	self assert: (TesseraProfile leaseGuardMicrosFor: duration) equals: 62 * 60 * 1000000.
+	self assert: (TesseraProfile leaseGuardMicrosFor: duration) > (duration * 101 / 99).
+	self assert: (TesseraProfile leaseGuardMicrosFor: 60000000) equals: 61212122.
+	self assert: (TesseraProfile leaseGuardMicrosFor: 60000000) > (60000000 * 101 / 99).
+	self assert: (TesseraProfile leaseGuardMicrosFor: 60000000) - 1 <= (60000000 * 101 / 99).
+	self assert: (TesseraProfile leaseMarginMicrosFor: 60000000) equals: 30000000.
+	self assert: TesseraProfile leasesPerGroup equals: 3.
+	self assert: TesseraProfile grantsPerTransition equals: 3
+]

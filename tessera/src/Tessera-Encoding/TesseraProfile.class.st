@@ -256,3 +256,47 @@ TesseraProfile class >> storageShareOf: aClass quota: aQuota [
 	aClass = #readiness ifTrue: [ ^ (aQuota * self readinessReserve) floor ].
 	^ (aQuota * self recoveryReserve) floor
 ]
+
+{ #category : #leases }
+TesseraProfile class >> leaseDurationMicros [
+	"Appendix A, Leases (mechanism 3): LeaseDuration 60 minutes, which a holder measures on its own clock from the first sending of its request (§6.4.3). A gate run may scale it (T39), reported; the authority's genesis record carries the value it grants."
+	^ 3600000000
+]
+
+{ #category : #leases }
+TesseraProfile class >> leaseMarginMicros [
+	"Appendix A, Leases: a holder asks again when 30 minutes remain, the margin M; for a scaled lease, half of it (leaseMarginMicrosFor:)."
+	^ 1800000000
+]
+
+{ #category : #leases }
+TesseraProfile class >> leaseEpsilon [
+	"Appendix A, Leases: every node's monotonic oscillator runs within [1 - ε, 1 + ε] of real time, ε = 0.01 (§6.4.3, Timing rules)."
+	^ 1 / 100
+]
+
+{ #category : #leases }
+TesseraProfile class >> leaseGuardMicrosFor: aDuration [
+	"Δ_guard for leases of aDuration microseconds: §6.4.3 wants Δ_guard > LeaseDuration × (1 + ε) / (1 - ε), here × 101 / 99; Appendix A fixes 62 minutes for the profile's 60-minute lease, and a scaled lease (T39) waits the least whole microsecond above the bound, reported with it."
+	aDuration = self leaseDurationMicros ifTrue: [ ^ 3720000000 ].
+	^ aDuration * 101 // 99 + 1
+]
+
+{ #category : #leases }
+TesseraProfile class >> leaseMarginMicrosFor: aDuration [
+	"The margin M for leases of aDuration microseconds: Appendix A's 30 minutes for its 60-minute lease, half of a scaled one (T39)."
+	aDuration = self leaseDurationMicros ifTrue: [ ^ self leaseMarginMicros ].
+	^ aDuration // 2
+]
+
+{ #category : #leases }
+TesseraProfile class >> leasesPerGroup [
+	"Appendix A, Leases: H = 3, one lease for each voter of the one group (§6.4.3: one lease per scope, holder × group)."
+	^ 3
+]
+
+{ #category : #leases }
+TesseraProfile class >> grantsPerTransition [
+	"Appendix A, Leases: at most 3 grants in one transition of the authority (§6.4.3, L1706; §7.6 L2698)."
+	^ 3
+]

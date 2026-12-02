@@ -1,0 +1,70 @@
+"I am the Phase 0 identity authority's journal (TM4's slice 4f1; TESSERA §1.1.1, L1570, L1572, L3309: the authority records an act before it answers it): every act that changes its state is one record, an Array of TCE-1 values whose first element is its number (TesseraAuthority's records 80 to 88), appended and made durable before the act is answered, and the authority's state is what replaying my records in order rebuilds. I keep them in a voter's store, as log entries of group 'authority', term 1, home 0 and the port's own type authorityRecord, numbered from 1: a TesseraMemoryStore, which a simulated world keeps across the authority's crash as it keeps a voter's, or a TesseraFileStore under the prefix authority (a process's data directory, or a TesseraMemoryDisk in the tests), which syncs each record before append: answers and cuts a torn last record when it is opened. The store's term and vote stay unused. One writer at a time: I attach to the store with my incarnation (on:incarnation:), and a crash detaches me (detach), what I appended staying. records answers every record in order, each verified as the store reads it; a record that does not decode stops the authority (TesseraLogFault)."
+Class {
+	#name : #TesseraAuthorityJournal,
+	#superclass : #IdentityObject,
+	#instVars : [ 'store', 'incarnation' ],
+	#category : 'Tessera-Authority'
+}
+
+{ #category : #records }
+TesseraAuthorityJournal class >> group [
+	"The log identity of my entries."
+	^ 'authority' utf8Encoded
+]
+
+{ #category : #'instance creation' }
+TesseraAuthorityJournal class >> inMemory [
+	"A journal of its own in memory, for an authority nothing restarts."
+	^ self on: (TesseraMemoryStore node: 0 quota: self quota) incarnation: 1
+]
+
+{ #category : #'instance creation' }
+TesseraAuthorityJournal class >> on: aStore incarnation: anIncarnation [
+	"The journal kept in aStore, a voter's store (TesseraMemoryStore, TesseraFileStore), written by anIncarnation alone."
+	^ self new setStore: aStore incarnation: anIncarnation
+]
+
+{ #category : #bounds }
+TesseraAuthorityJournal class >> quota [
+	"The bytes of records a journal's store keeps: 64 MiB, which a deployment of Phase 0 never fills (a lease grant every half lease, a session record per issuance and closure)."
+	^ 64 * 1024 * 1024
+]
+
+{ #category : #records }
+TesseraAuthorityJournal >> append: aRecord [
+	"aRecord, an Array of TCE-1 values, made durable as my next entry before I answer (the store syncs it); answers its index."
+	^ store
+		append: (TesseraLogEntry group: self class group term: 1 index: store lastIndex + 1 home: 0 type: #authorityRecord payload: (TesseraTce encode: aRecord))
+		by: incarnation
+]
+
+{ #category : #writers }
+TesseraAuthorityJournal >> detach [
+	"My writer's process ended (a crash): what I appended stays in the store."
+	store detach: incarnation
+]
+
+{ #category : #records }
+TesseraAuthorityJournal >> records [
+	"Every record in order, each verified as the store reads it; one that is not an authority record, or does not decode, stops the authority."
+	^ (store entriesFrom: 1) collect: [ :each |
+		(each type = #authorityRecord and: [ each group = self class group ]) ifFalse: [ ^ TesseraLogFault new signal: 'entry ' , each index printString , ' of the authority''s journal is not an authority record' ].
+		[ TesseraTce decode: each payload ] on: TesseraEncodingError do: [ :e | ^ TesseraLogFault new signal: 'record ' , each index printString , ' of the authority''s journal does not decode' ] ]
+]
+
+{ #category : #initialization }
+TesseraAuthorityJournal >> setStore: aStore incarnation: anIncarnation [
+	store := aStore.
+	incarnation := anIncarnation.
+	store attach: anIncarnation
+]
+
+{ #category : #records }
+TesseraAuthorityJournal >> size [
+	^ store lastIndex
+]
+
+{ #category : #accessing }
+TesseraAuthorityJournal >> store [
+	^ store
+]

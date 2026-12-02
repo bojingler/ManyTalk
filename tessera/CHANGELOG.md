@@ -98,8 +98,24 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   the control record bound (64 KiB). `TesseraStorageClassTest` covers a full normal share with
   checkpoint storage withheld, a closure and a new leader's block committing from their own
   shares, admission resuming once the storage is given back, the shares and the bound.
+- **The identity authority's journal and its leases** (TM4's slice 4f, first part; §1.1.1,
+  §6.4.3): every act of the Phase 0 authority — a home, an incarnation, a range, a session issued
+  or closed, a scaled `T_session`, a transition of lease grants — is a record of its journal,
+  made durable before the act is answered, and a restarted authority is what replaying it
+  rebuilds; its clock goes on from the largest reading recorded. The journal lives in a voter's
+  store: in memory, or in files under the prefix `authority`, where a torn last record is cut on
+  opening. The authority grants the leases of fencing mechanism 3 to its group's voters: requests
+  wait in one queue, a transition grants at most three, one per voter, a crash between proposal
+  and commit gives nothing, a repeated request is answered with its recorded grant until
+  Δ_guard has passed, and each grant is one signed statement of type 13. The profile gains the
+  lease values of Appendix A (60 minutes, a margin of 30, ε = 0.01, Δ_guard 62 minutes, three
+  grants a transition). `TesseraAuthorityTest` covers the grants, the queue, the crash, the
+  repeat, the statement, the refusals, a replay of every act, the clock, another deployment's
+  journal and a torn file journal. Nothing asks for a lease yet: the voters do from 4f2.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
-  request's disposition in the port's own edition), T41 (the authority as a process of its own).
+  request's disposition in the port's own edition), T41 (the authority as a process of its own),
+  T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),
+  T44 (restoration after TM7), T45 (the lease cases as Phase 0a runs them).
 
 ## TM3 — three processes on one machine (2026-12-02)
 

@@ -2242,3 +2242,59 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     qualifies, the voters compact and the refused sale commits under its key; the profile's
     shares and the classes of the types; every control entry under the bound at the largest
     integers.
+- **The identity authority's journal and its leases** (slice 4f, first part; 2026-12-02 23:5x
+  to 2026-12-03 00:0x; §1.1.1, §6.4.1, §6.4.3 L1695–1720, L1570, L1572, L1587, L3307, L3309; the
+  TESSERA session's 4f design and its decisions on Q1, Q6, Q7).
+  - **The journal** (`TesseraAuthorityJournal`). Every act that changes the authority's state is
+    one record, an Array of TCE-1 values, appended and made durable before the act is answered;
+    the state is what replaying the records rebuilds (`TesseraAuthority start`, one `apply:`
+    shared by an act and its replay). The records are log entries of group `authority`, term 1,
+    home 0 and the port's own entry type 20 `authorityRecord`, in a voter's store: a
+    `TesseraMemoryStore`, which a world keeps across the authority's crash, or a
+    `TesseraFileStore` under the prefix `authority`, which syncs each record and cuts a torn last
+    one on opening. Records (the port's own, numbered after the checkpoint's 70–79): AGEN `[80,
+    deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis]` at the
+    first start, AHOM `[81, home]`, AINC `[82, home, incarnation]`, ARNG `[83, kind, home,
+    incarnation, low, high, requestKey]` (kind 1 OIDs, 2 effect IDs; the key nil until 4f5),
+    ASES `[84, session, caller, reading]`, ACLS `[85, session, reading]`, AGRT `[86, reading,
+    servingEpoch, grants]` with grants `[holder, group, request, leaseMillis]`, ACLK `[87,
+    reading]` and ALIF `[88, sessionLifetimeMicros]`. A restart takes the genesis's deployment,
+    voters and lease over, and refuses a journal of another deployment. Waiting requests and an
+    outstanding proposal are not recorded: a crash forgets them, and the voters ask again.
+  - **The clock** is a durable lower bound (Q7): the largest reading the journal holds starts a
+    restarted authority, and ACLK records a reading once the clock has gone a minute past the
+    last recorded one. Time stands still while the authority is down: Δ_guard then waits longer
+    in real time, which is safe, and sessions expire later by the downtime, during which L3309
+    certifies no expiry anyway.
+  - **Leases.** `requestLease:at:` takes `{ holder. group. request }`: a voter that the genesis
+    lists (the port believes the claimed machine ID until TM7, Q8), the one group, numbered 1
+    (Q6), and a 16-byte request ID. A new request waits in one queue in arrival order
+    (`#waiting`), a repeat keeping its place (L1720); a request granted is answered with the
+    recorded grant's statement (L1707), unless the grant is older than Δ_guard on the
+    authority's clock, when the repeat is refused (Q1: request IDs are unique for a holder's
+    life, from a boot nonce and a counter, 4f2). `proposeGrantsAt:` fixes a transition's grants —
+    waiting requests in order, at most one per scope (holder × group) and at most three
+    (`TesseraProfile grantsPerTransition`) — and answers its token, or nil while none waits or one
+    is outstanding (L1706, L2697); `commitGrants:at:` appends AGRT, and only then answers `{
+    holder. request. statement }` for each, one statement per holder (L2010): type 13, subject
+    `[null, null, 1]`, fence `[7, servingEpoch]`, body `[holder, request, duration in ms]` (R9.3).
+    `lastGrantReading` and `guardEndsAt` (L1695) serve restoration and 4f3's oracle;
+    `lineageMechanisms: 1` answers `#(2 3)` (L2544).
+  - **The profile** (`TesseraProfile`): `leaseDurationMicros` 60 minutes, `leaseMarginMicros` 30,
+    `leaseEpsilon` 1/100, `leaseGuardMicrosFor:` 62 minutes for the profile's lease and the least
+    microsecond above `L × 101 / 99` for a scaled one (T39), `leaseMarginMicrosFor:` half a
+    scaled lease, `leasesPerGroup` 3, `grantsPerTransition` 3.
+  - **Not yet.** Nothing asks for a lease: the voters' holders, the fence check on the durable
+    write and eligibility are 4f2; the world under leases and its oracle 4f3; the authority as a
+    process of its own, with the clock H13 gives it, 4f4; keyed range requests 4f5. The actor
+    form (`newActorBehaviour:`) keeps a journal in memory of its own, as before.
+  - **Tested** (`TesseraAuthorityTest`, on plain authorities over a memory store or a memory
+    disk): a transition grants at most three, one per scope, the rest in the next (L2698); a
+    request during an outstanding transition waits for the next (L2697); a crash between
+    proposal and commit gives nothing; a repeat is answered with the recorded grant until
+    Δ_guard ends and refused after it; the statement's type, subject, fence and body, verified
+    under the authority's credential and floor; requests of a non-voter, another group or
+    another ID length refused, and the lineage's mechanisms; a replay restores homes,
+    incarnations, ranges, sessions and closures, a scaled `T_session`, grants and the clock
+    (L2380); the clock's records and restart; another deployment's journal refused; a torn last
+    record of a file journal cut; Appendix A's lease values.
