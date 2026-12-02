@@ -456,7 +456,7 @@ impl Cx {
         a.bind(ok);
         let at = BODY + 8 * n;
         if write {
-            self.emit_ref_store(R(10), R(1), at);
+            self.emit_ref_store(R(10), R(1), at, miss);
         } else {
             self.ldr_any(R(8), R(1), at);
         }
@@ -465,17 +465,15 @@ impl Cx {
     /// `emit_ref_store` (B.5; ADR-030A T's name, ADR-033 B.9): a compiled store of the reference in
     /// `value` into the heap word at `object + offset` — the plain 64-bit store, then the store
     /// site's body, empty while the shipped site is the no-op (ADR-033 B.8). In the test builds
-    /// that observe every store (`mt_heap::STORE_SITE_OBSERVED`) no compiled store is emitted:
-    /// the instruction exits before it ([`Cx::stores_exit`]).
-    fn emit_ref_store(&mut self, value: R, object: R, offset: u32) {
-        debug_assert!(!mt_heap::STORE_SITE_OBSERVED);
-        self.str_any(value, object, offset);
-    }
-
-    /// Whether compiled heap stores leave the store to the interpreter (the store-site test
-    /// builds, B.5).
-    fn stores_exit(&self) -> bool {
-        mt_heap::STORE_SITE_OBSERVED
+    /// that observe every store (`mt_heap::STORE_SITE_OBSERVED`: `barrier-verify`,
+    /// `frozen-verify`) no store is emitted: a branch to `miss`, so that the interpreter executes
+    /// the instruction and stores through `set_slot`, where the recorder and the guard see it.
+    fn emit_ref_store(&mut self, value: R, object: R, offset: u32, miss: Label) {
+        if mt_heap::STORE_SITE_OBSERVED {
+            self.a.b(miss);
+        } else {
+            self.str_any(value, object, offset);
+        }
     }
 
     /// The literal `n` of the frame's method into `x0` (`n` below the method's literals, checked
@@ -704,8 +702,7 @@ pub(crate) fn compile(
     let is_poll = |ins: &Instruction| matches!(ins, I::SendSpecial(_) | I::JumpBackward(_));
     // The instructions left to the interpreter: sends and returns (slice J1a), A.5's "always" row,
     // and the ones J1a does not compile — the outer stores, `createBlock` with copied values —,
-    // an index the method does not have, and in the store-site test builds every heap store.
-    let stores_exit = mt_heap::STORE_SITE_OBSERVED;
+    // and an index the method does not have.
     let exit_only = |ins: &Instruction| match *ins {
         I::Send { .. }
         | I::SuperSend { .. }
@@ -717,7 +714,6 @@ pub(crate) fn compile(
         | I::PopStoreOuterTemporary { .. }
         | I::StoreGlobal(_)
         | I::PopStoreGlobal(_) => true,
-        I::StoreReceiverVariable(_) | I::PopStoreReceiverVariable(_) => stores_exit,
         I::CreateBlock { block, copied } => copied != 0 || usize::from(block) >= literals,
         I::PushLiteral(n) | I::PushGlobal(n) => usize::from(n) >= literals,
         I::PushTemporary(n)
@@ -827,18 +823,14 @@ pub(crate) fn compile(
                 cx.str_any(R(10), TB, 8 * u32::from(n));
                 cx.a.b(done);
                 cx.a.bind(in_ctx);
-                if cx.stores_exit() {
-                    cx.a.b(miss);
-                } else {
-                    // A materialised frame's temporary, as `write_temp` stores it (`rt_set_slot`:
-                    // the slot's check, a completed value refused).
-                    let slot = context::NAMED_SLOTS as u32 + u32::from(n);
-                    cx.checked_object(slot, miss);
-                    cx.tag();
-                    cx.a.cmp_imm(R(5), Tag::VALUE.0);
-                    cx.a.b_cond(Cond::Eq, miss);
-                    cx.emit_ref_store(R(10), R(1), BODY + 8 * slot);
-                }
+                // A materialised frame's temporary, as `write_temp` stores it (`rt_set_slot`: the
+                // slot's check, a completed value refused).
+                let slot = context::NAMED_SLOTS as u32 + u32::from(n);
+                cx.checked_object(slot, miss);
+                cx.tag();
+                cx.a.cmp_imm(R(5), Tag::VALUE.0);
+                cx.a.b_cond(Cond::Eq, miss);
+                cx.emit_ref_store(R(10), R(1), BODY + 8 * slot, miss);
                 cx.a.bind(done);
                 if !matches!(ins, I::StoreTemporary(_)) {
                     cx.a.sub_imm(ST, ST, 8);
