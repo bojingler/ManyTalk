@@ -347,7 +347,7 @@ would write ourselves.
   cycle, `mt-platform` depending on nothing internal — and still holds no `unsafe`; `mt-sched`
   alone depends on it for Windows alone. The Linux arm was type-checked and linted on the release
   machine in a copy with the `cfg`s swapped (no Linux target is installed there) and has not run
-  on Linux. No slice, no `Send` or `Sync` and no dependency is added.*
+  on Linux. No slice is lent; no `Send` or `Sync` and no dependency is added.*
 
   *Note 2026-12-02 (ADR-036 B.10, C.4; the administrator's decision D164, questions 1 and 5; slice
   WS-J1a):* the JIT adds `unsafe` in three places, and no dependency:
