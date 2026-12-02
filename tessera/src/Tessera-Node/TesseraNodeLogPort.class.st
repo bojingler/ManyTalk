@@ -95,3 +95,31 @@ TesseraNodeLogPort >> wakeAfter: someMicros token: aToken [
 	self isGone ifTrue: [ ^ self ].
 	inbox nextPut: { #wake. { someMicros. aToken } asReadOnlyCopy. nil } asReadOnlyCopy
 ]
+
+{ #category : #checkpoints }
+TesseraNodeLogPort >> storeCheckpoint: someBytes home: aHome cut: anIndex [
+	"Have the voter's store keep the home's checkpoint content as of cut anIndex: the manifest { home. cut. C } once verified, #refused when the store refuses it; TesseraCrash when the node's loop is gone."
+	| answer |
+	answer := self ask: #storeCheckpoint with: { someBytes. aHome. anIndex } otherwise: #crashed.
+	answer = #crashed ifTrue: [ ^ TesseraCrash new signal: 'node ' , node printString , ' is gone' ].
+	^ answer
+]
+
+{ #category : #checkpoints }
+TesseraNodeLogPort >> holders [
+	"{ node. copy } of every voter whose verified checkpoint the voter knows of, as leader."
+	^ self ask: #holders with: #() otherwise: #()
+]
+
+{ #category : #checkpoints }
+TesseraNodeLogPort >> storedCheckpoint [
+	"The content of the checkpoint the voter's store holds, verified as it is read, or nil."
+	^ self ask: #storedCheckpoint with: #() otherwise: nil
+]
+
+{ #category : #checkpoints }
+TesseraNodeLogPort >> proposeInclusion: someFields [
+	"Have the voter, as leader, append an inclusion record (INC) for someFields { home. cut. C. holders }, taking its commit index and then the loop's clock as it does; nobody waits for its commit. Nothing when the loop is gone."
+	self isGone ifTrue: [ ^ self ].
+	inbox nextPut: { #inclusion. { someFields asReadOnlyCopy } asReadOnlyCopy. nil } asReadOnlyCopy
+]

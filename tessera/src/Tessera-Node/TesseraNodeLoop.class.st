@@ -63,7 +63,7 @@ TesseraNodeLoop >> acceptPeers [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it; a tick and a wake have no cell."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it; a tick, an inclusion record and a wake have no cell."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -71,12 +71,19 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 	selector = #stop ifTrue: [ ^ self stop ].
 	selector = #propose ifTrue: [ ^ self propose: arguments reply: cell into: someActions ].
 	selector = #tick ifTrue: [ ^ self proposeTick: arguments first into: someActions ].
+	selector = #inclusion ifTrue: [ ^ self proposeInclusion: arguments first into: someActions ].
 	selector = #wake ifTrue: [ ^ self wakeAfter: arguments first token: (arguments at: 2) ].
 	selector = #status ifTrue: [ ^ self reply: self status to: cell ].
 	selector = #leaderTerm ifTrue: [ ^ self reply: (self guarded: [ raft isLeader ifTrue: [ raft term ] ifFalse: [ #notLeader ] ] otherwise: #notLeader) to: cell ].
 	selector = #leaderHint ifTrue: [ ^ self reply: raft leader to: cell ].
 	selector = #committedIndex ifTrue: [ ^ self reply: raft commitIndex to: cell ].
 	selector = #entriesFrom ifTrue: [ ^ self reply: (self guarded: [ (raft committedEntriesFrom: arguments first) asReadOnlyCopy ] otherwise: #()) to: cell ].
+	selector = #storeCheckpoint ifTrue: [
+		^ self reply: ([ raft store putCheckpoint: (arguments at: 1) home: (arguments at: 2) cut: (arguments at: 3) by: 1 ]
+			on: TesseraStoreRefused, TesseraLogFault
+			do: [ :e | e return: #refused ]) to: cell ].
+	selector = #holders ifTrue: [ ^ self reply: (self guarded: [ raft holders ] otherwise: #()) to: cell ].
+	selector = #storedCheckpoint ifTrue: [ ^ self reply: (self guarded: [ raft store checkpointBytes ] otherwise: nil) to: cell ].
 	self reply: nil to: cell
 ]
 
@@ -397,4 +404,15 @@ TesseraNodeLoop >> tellHome: aSelector arguments: someArguments [
 TesseraNodeLoop >> wakeAfter: someMicros token: aToken [
 	"The home asks to be woken after someMicros microseconds (whole milliseconds, rounded up) with aToken."
 	wakes add: { self now + ((someMicros + 999) // 1000). aToken } asReadOnlyCopy
+]
+
+{ #category : #'elapsed time' }
+TesseraNodeLoop >> proposeInclusion: someFields into: someActions [
+	"The home's inclusion record (INC, TesseraHomeEntries) for someFields { home. cut. C. holders }: appended by the voter as leader, which takes its commit index and then my clock's reading in microseconds, since the record carries a tick (§1.5); nobody waits for it."
+	| payload |
+	(self guarded: [ raft isLeader ] otherwise: false) ifFalse: [ ^ self ].
+	payload := TesseraHomeEntries inclusionHome: someFields first cut: (someFields at: 2) sum: (someFields at: 3) holders: (someFields at: 4) committed: raft commitIndex reading: self now * 1000.
+	[ raft propose: #checkpointControl home: someFields first payload: (TesseraTce encode: payload) into: someActions ]
+		on: TesseraStoreRefused, TesseraLogFault
+		do: [ :e | e return: nil ]
 ]

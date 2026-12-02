@@ -131,3 +131,9 @@ TesseraProfile class >> timerRateBound [
 	"Appendix A, Elapsed-time evidence: the leader's monotonic timer is assumed to run at no more than 1.01 times real time; every credited span is divided by it (§1.5). An assumption, stated in the conformance report (§7)."
 	^ 101 / 100
 ]
+
+{ #category : #checkpoints }
+TesseraProfile class >> checkpointCopies [
+	"Appendix A, Checkpoints: full replicated checkpoints; a manifest qualifies, and a prefix may be dropped, only once verified copies exist on at least two voters (§1.5, §2.4)."
+	^ 2
+]

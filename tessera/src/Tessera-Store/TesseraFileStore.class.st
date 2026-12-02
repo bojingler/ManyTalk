@@ -1,8 +1,8 @@
-"I am a voter's durable state in files (the TESSERA session's TM3 design, slice 3b; TESSERA §2.1, §7.3), TesseraMemoryStore's protocol over a disk: the class SystemData, whose data directory a process is granted (hood item H5), or any object with its class-side protocol (TesseraMemoryDisk in the tests). Under my prefix (raft by default) I keep the term-and-vote record in two copies, vote-1 and vote-2, each replaced atomically, the first before the second, and the log as segment files log/<first index in 12 digits>, a new one begun when the next record would take the last one past segmentBytes. A record is its body's length in four bytes, the most significant first, the first 8 bytes of their checksum, the body — the canonical encoding (TCE-1) of an entry's fields, its own checksum among them, or of { term. vote. epoch } — and the body's checksum C (16 bytes). An append is synced before it is acknowledged. I verify every record I read, on open and whenever an entry is asked for. On open, a record cut short at the end of the last segment — what a process killed in an append leaves, never acknowledged — is cut away (§7.3). Any other damage stops me, at the tail too, since a torn write cannot be told from damage to the last acknowledged record and only stopping is safe: a failed checksum, an undecodable record, an entry out of place, a short record before the end, a damaged or missing copy of the term and vote. Stopped, I serve nothing (TesseraLogFault) until rebuilt from the node's peers (§2.1: never skip, truncate or guess). rebuild keeps the term and vote of an intact copy, so that the node never votes twice in a term, and refuses when neither copy is intact. One writer at a time within the process (attach:, detach:); two processes over one data directory are outside the fault budget (§2.1), and a deployment gives each node its own."
+"I am a voter's durable state in files (the TESSERA session's TM3 design, slice 3b; TESSERA §2.1, §7.3), TesseraMemoryStore's protocol over a disk: the class SystemData, whose data directory a process is granted (hood item H5), or any object with its class-side protocol (TesseraMemoryDisk in the tests). Under my prefix (raft by default) I keep the term-and-vote record in two copies, vote-1 and vote-2, each replaced atomically, the first before the second, the log as segment files log/<first index in 12 digits>, a new one begun when the next record would take the last one past segmentBytes, and the home's latest full checkpoint (§5.1; TM4's slice 4b) in the file checkpoint, replaced atomically: the canonical encoding of { home. cut. C. content }, read back and verified before its manifest { home. cut. C } is reported, and verified again on open and whenever its content is read; a damaged copy is neither reported nor loaded. A record is its body's length in four bytes, the most significant first, the first 8 bytes of their checksum, the body — the canonical encoding (TCE-1) of an entry's fields, its own checksum among them, or of { term. vote. epoch } — and the body's checksum C (16 bytes). An append is synced before it is acknowledged. I verify every record I read, on open and whenever an entry is asked for. On open, a record cut short at the end of the last segment — what a process killed in an append leaves, never acknowledged — is cut away (§7.3). Any other damage stops me, at the tail too, since a torn write cannot be told from damage to the last acknowledged record and only stopping is safe: a failed checksum, an undecodable record, an entry out of place, a short record before the end, a damaged or missing copy of the term and vote. Stopped, I serve nothing (TesseraLogFault) until rebuilt from the node's peers (§2.1: never skip, truncate or guess). rebuild keeps the term and vote of an intact copy, so that the node never votes twice in a term, and refuses when neither copy is intact; it drops the checkpoint with the log. One writer at a time within the process (attach:, detach:); two processes over one data directory are outside the fault budget (§2.1), and a deployment gives each node its own. withholdCheckpoints: takes checkpoint storage away for §7.3's case."
 Class {
 	#name : #TesseraFileStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'disk', 'prefix', 'segmentBytes', 'quota', 'writer', 'segments', 'tailSize', 'locations', 'term', 'vote', 'epoch', 'voteKnown', 'used', 'fault' ],
+	#instVars : [ 'node', 'disk', 'prefix', 'segmentBytes', 'quota', 'writer', 'segments', 'tailSize', 'locations', 'term', 'vote', 'epoch', 'voteKnown', 'used', 'fault', 'checkpoint', 'withheld' ],
 	#category : 'Tessera-Store'
 }
 
@@ -207,7 +207,7 @@ TesseraFileStore >> node [
 
 { #category : #opening }
 TesseraFileStore >> open [
-	"Recover from the disk (§7.3): the two copies of the term-and-vote record, then every segment of the log, each record read and verified. A torn tail of the last segment is cut; any other damage stops me (stopWith:), and I serve nothing until rebuilt (§2.1). A disk with neither copy and no log is a fresh node's: term 0, no vote, epoch 0, written at once."
+	"Recover from the disk (§7.3): the two copies of the term-and-vote record, then every segment of the log, each record read and verified, then the checkpoint, verified. A torn tail of the last segment is cut; any other damage to the log or the record stops me (stopWith:), and I serve nothing until rebuilt (§2.1); a damaged checkpoint is held as none. A disk with neither copy and no log is a fresh node's: term 0, no vote, epoch 0, written at once."
 	| absent |
 	segments := OrderedCollection new.
 	locations := OrderedCollection new.
@@ -218,9 +218,11 @@ TesseraFileStore >> open [
 	vote := nil.
 	epoch := 0.
 	voteKnown := false.
+	checkpoint := nil.
 	self removeStrayFilesIn: prefix.
 	absent := self openTermAndVote.
 	self openLog.
+	checkpoint := self readCheckpoint ifNotNil: [ :held | { held first. held at: 2. held at: 3 } asReadOnlyCopy ].
 	(absent and: [ fault isNil ]) ifTrue: [
 		locations isEmpty
 			ifTrue: [ self writeTerm: 0 vote: nil ]
@@ -317,9 +319,11 @@ TesseraFileStore >> readWhole: aPath size: aSize [
 
 { #category : #faults }
 TesseraFileStore >> rebuild [
-	"Empty the log for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1), so that a rebuilt voter is told apart from a disk reverted to an earlier state. The term and vote stay as an intact copy of their record holds them, so that the node never votes twice in a term; with neither copy intact the terms it voted in are unknown, and I refuse (TesseraStoreRefused): the node needs its operator."
+	"Empty the log and the checkpoint for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1), so that a rebuilt voter is told apart from a disk reverted to an earlier state. The term and vote stay as an intact copy of their record holds them, so that the node never votes twice in a term; with neither copy intact the terms it voted in are unknown, and I refuse (TesseraStoreRefused): the node needs its operator."
 	voteKnown ifFalse: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no intact copy of its term and vote and cannot be rebuilt by itself' ].
 	(disk list: self logDirectory) do: [ :each | each value ifFalse: [ self drop: self logDirectory , '/' , each key ] ].
+	(disk sizeOf: self checkpointPath) ifNotNil: [ :size | self drop: self checkpointPath ].
+	checkpoint := nil.
 	segments := OrderedCollection new.
 	locations := OrderedCollection new.
 	tailSize := 0.
@@ -357,6 +361,7 @@ TesseraFileStore >> setNode: aNode disk: aDisk prefix: aName segmentBytes: aSize
 	segmentBytes := aSize.
 	quota := aByteCount.
 	writer := nil.
+	withheld := false.
 	self open
 ]
 
@@ -470,4 +475,58 @@ TesseraFileStore >> append: anEntry by: anIncarnation [
 	tailSize := answered.
 	used := used + anEntry payload size.
 	^ anEntry index
+]
+
+{ #category : #checkpoints }
+TesseraFileStore >> checkpointBytes [
+	"The content of the copy I hold, verified as it is read; nil when I hold none or it fails its checksum now."
+	checkpoint ifNil: [ ^ nil ].
+	^ self readCheckpoint ifNotNil: [ :held | (held at: 2) = (checkpoint at: 2) ifTrue: [ held at: 4 ] ifFalse: [ nil ] ]
+]
+
+{ #category : #checkpoints }
+TesseraFileStore >> checkpointManifest [
+	"{ home. cut. C } of the copy I hold, as verified when it was written or opened; nil when I hold none."
+	^ checkpoint
+]
+
+{ #category : #paths }
+TesseraFileStore >> checkpointPath [
+	^ prefix , '/checkpoint'
+]
+
+{ #category : #checkpoints }
+TesseraFileStore >> putCheckpoint: someBytes home: aHome cut: anIndex by: anIncarnation [
+	"Keep aHome's checkpoint content as of cut anIndex in place of the copy before it — the file replaced atomically, then read back and verified — and answer its manifest { home. cut. C }. Refused before effect while checkpoint storage is withheld (§7.3) or when the quota cannot hold it (§2.4); a copy no later than the one held changes nothing."
+	| sum held |
+	self checkWriter: anIncarnation.
+	withheld ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no checkpoint storage' ].
+	(checkpoint notNil and: [ (checkpoint at: 2) >= anIndex ]) ifTrue: [ ^ checkpoint ].
+	used + someBytes size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
+	sum := (TesseraSha384 digestOf: someBytes) copyFrom: 1 to: 16.
+	disk replace: self checkpointPath bytes: (TesseraTce encode: { aHome. anIndex. sum. someBytes }).
+	held := self readCheckpoint.
+	(held notNil and: [ (held at: 2) = anIndex and: [ (held at: 3) = sum ] ]) ifFalse: [
+		checkpoint := nil.
+		^ TesseraStoreRefused new signal: 'node ' , node printString , ' could not read back its checkpoint' ].
+	checkpoint := { aHome. anIndex. sum } asReadOnlyCopy.
+	^ checkpoint
+]
+
+{ #category : #checkpoints }
+TesseraFileStore >> readCheckpoint [
+	"{ home. cut. C. content } of the checkpoint file, verified; nil when there is none, or when it does not decode or its content fails C."
+	| size fields |
+	size := disk sizeOf: self checkpointPath.
+	size isNil ifTrue: [ ^ nil ].
+	fields := [ TesseraTce decode: (self readWhole: self checkpointPath size: size) ] on: Error do: [ :e | e return: nil ].
+	((fields isKindOf: Array) and: [ fields size = 4 and: [ (fields at: 4) isKindOf: ByteArray ] ]) ifFalse: [ ^ nil ].
+	((TesseraSha384 digestOf: (fields at: 4)) copyFrom: 1 to: 16) = (fields at: 3) ifFalse: [ ^ nil ].
+	^ fields
+]
+
+{ #category : #faults }
+TesseraFileStore >> withholdCheckpoints: aBoolean [
+	"Take checkpoint storage away (aBoolean true), or give it back: §7.3's 'Checkpoints withheld'."
+	withheld := aBoolean
 ]

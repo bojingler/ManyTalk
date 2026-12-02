@@ -374,3 +374,31 @@ TesseraFileStoreTest >> testWithNeitherCopyIntactRebuildIsRefused [
 	self should: [ again rebuild ] raise: TesseraStoreRefused.
 	self assert: again isStopped
 ]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testACheckpointIsKeptVerifiedAndADamagedOneIsNot [
+	"The home's full checkpoint in the file raft/checkpoint (TM4's slice 4b): written atomically and read back before its manifest is reported, kept across a reopen, replaced only by a later cut, refused while withheld (§7.3), not reported once damaged, and dropped by rebuild."
+	| store content later manifest reopened rebuilt |
+	store := self fill: self store count: 3.
+	content := #[1 2 3 4 5 6 7 8].
+	later := #[9 9 9].
+	manifest := store putCheckpoint: content home: #[7] cut: 2 by: #w.
+	self assert: manifest first equals: #[7].
+	self assert: (manifest at: 2) equals: 2.
+	self assert: store checkpointBytes equals: content.
+	self assert: (store putCheckpoint: later home: #[7] cut: 1 by: #w) equals: manifest.
+	reopened := self store.
+	self assert: reopened checkpointManifest equals: manifest.
+	self assert: reopened checkpointBytes equals: content.
+	reopened attach: #v.
+	reopened withholdCheckpoints: true.
+	self should: [ reopened putCheckpoint: later home: #[7] cut: 3 by: #v ] raise: TesseraStoreRefused.
+	self assert: reopened checkpointBytes equals: content.
+	reopened withholdCheckpoints: false.
+	self assert: ((reopened putCheckpoint: later home: #[7] cut: 3 by: #v) at: 2) equals: 3.
+	disk damage: 'raft/checkpoint' at: 5.
+	self assert: self store checkpointManifest isNil.
+	rebuilt := self store.
+	rebuilt rebuild.
+	self assert: (disk sizeOf: 'raft/checkpoint') isNil
+]

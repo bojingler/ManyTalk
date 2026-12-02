@@ -1928,3 +1928,39 @@ conformance report. The administrator decided its open questions on 2026-12-02:
   (§5.1, L1381). Two tests: a replica recovered from a checkpoint taken before two more entries
   has the same state digest, outbox, root and checkpoint bytes as the home, and answers a retry
   from the record; the immutable flag survives.
+- **Full checkpoints: copies, qualification, recovery** (slice 4b, first part; 2026-12-02
+  10:0x to 10:2x).
+  - **Capture.** The leader commits `CPT [72, homeId]` (entry type `checkpointControl`). Every
+    replica, applying it, captures its state as of the entry before it, identical everywhere, and
+    once the entry's transaction is over (a store is not written from inside one) hands it to its
+    voter's store (`keepCopy`, port `storeCheckpoint:home:cut:`). The store keeps one copy per
+    voter, replaced only by a later one; the memory store recomputes C on every read, the file
+    store writes `raft/checkpoint` atomically, reads it back and checks C before it reports it,
+    and checks C again on open and whenever the content is read.
+  - **Reports without a message.** A voter's answer to an append carries its store's verified
+    copy `{ home. cut. C }` (a sixth field, `TesseraPeerWire`'s `#copy`), and a leader's voter
+    keeps one per peer, as it keeps `matchIndex`; a new leader learns them in its first round.
+    The home asks its port who holds which copy (`holders`).
+  - **Qualification** (L818, L3304). A leader that stored a copy asks, a sixteenth of the tick
+    interval apart, until verified copies with one checksum are on two voters (`TesseraProfile
+    checkpointCopies`); it then has its voter append `INC [73, homeId, cut, C, holders,
+    committedPosition, reading]`, the inclusion record, which carries a tick taken as the voter
+    appends it (L798, L800) and is credited as one. It asks again until the record is applied,
+    so that a record lost with a leader is proposed again; an INC for a cut no later than the one
+    known changes the ledger alone. A new leader holding a copy of a cut not known to qualify asks
+    after it at its election.
+  - **Recovery** (L1381). A replica that has applied nothing starts from its voter's verified
+    copy and applies only the committed entries after its cut (`restoreIfFresh`). A damaged copy
+    is neither reported nor loaded; until slice 4b2 drops prefixes the log still holds them.
+  - **TM1's one-replica log** keeps no copy, so no manifest of its home qualifies and nothing
+    waits on elapsed time there: its port answers so (`#refused`, no holders, no ticks), which
+    replaces the note above that it would get ticks in 4c.
+  - **Tested** (`TesseraCheckpointTest`): copies on two voters qualify and every replica applies
+    the inclusion with one digest; with checkpoint storage withheld on two of the three voters
+    nothing qualifies, and once it is back the next checkpoint does (§7.3 L2536); a restarted
+    replica loads its voter's copy and reaches the others' digest. `TesseraFileStoreTest`: the
+    file store's copy is read back before it is reported, kept across a reopen, replaced only by
+    a later cut, refused while withheld, not reported once damaged, and dropped by rebuild.
+  - **Found on the way.** A mutable Array inside a read-only one cannot cross an actor boundary,
+    and a turn that fails holding the world's baton stops the run without a word: the inclusion's
+    holders are made read-only at every level. The kernel's Array has no `at:ifAbsent:`.

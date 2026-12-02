@@ -1,4 +1,4 @@
-"I am the wire form of what TESSERA's voters say to each other (TesseraRaftNode's messages; the TESSERA session's TM3 design, slice 3c), class side only: a payload is the canonical encoding (TCE-1) of the message with its name as a code — 1 requestVote, 2 vote, 3 append, 4 appended — and an append's entries as their seven fields each (TesseraLogEntry fields). messageOf: takes a payload back and answers nil for anything that is not a message of its shape, an entry that fails its checksum included, so that nothing damaged is acted on (§2.1, §7.3). The first frame on a connection between two nodes is a hello, code 0 with the group and the sender's node id (helloBytes:node:, helloOf:), so that a node takes messages only from a peer of its own group. The frames around the payloads are TesseraFrames'."
+"I am the wire form of what TESSERA's voters say to each other (TesseraRaftNode's messages; the TESSERA session's TM3 design, slice 3c), class side only: a payload is the canonical encoding (TCE-1) of the message with its name as a code — 1 requestVote, 2 vote, 3 append, 4 appended — an append's entries as their seven fields each (TesseraLogEntry fields), and an append's answer with the sender's verified home checkpoint { home. cut. C } or nil as its last field (TM4's slice 4b). messageOf: takes a payload back and answers nil for anything that is not a message of its shape, an entry that fails its checksum included, so that nothing damaged is acted on (§2.1, §7.3). The first frame on a connection between two nodes is a hello, code 0 with the group and the sender's node id (helloBytes:node:, helloOf:), so that a node takes messages only from a peer of its own group. The frames around the payloads are TesseraFrames'."
 Class {
 	#name : #TesseraPeerWire,
 	#superclass : #IdentityObject,
@@ -41,6 +41,7 @@ TesseraPeerWire class >> is: aField a: aKind [
 	aKind = #count ifTrue: [ ^ aField isInteger and: [ aField >= 0 ] ].
 	aKind = #flag ifTrue: [ ^ aField == true or: [ aField == false ] ].
 	aKind = #entries ifTrue: [ ^ aField isKindOf: Array ].
+	aKind = #copy ifTrue: [ ^ aField isNil or: [ (aField isKindOf: Array) and: [ aField size = 3 and: [ (aField at: 2) isInteger ] ] ] ].
 	^ true
 ]
 
@@ -73,6 +74,6 @@ TesseraPeerWire class >> names [
 
 { #category : #codes }
 TesseraPeerWire class >> shapes [
-	"What each message's fields are, by code: #code first, then counts (unsigned Integers), flags (Booleans) and an append's entries."
-	^ #(#(#code #count #count #count #count) #(#code #count #count #flag) #(#code #count #count #count #count #entries #count) #(#code #count #count #flag #count))
+	"What each message's fields are, by code: #code first, then counts (unsigned Integers), flags (Booleans), an append's entries, and an answer's copy (the voter's verified checkpoint, TM4's slice 4b)."
+	^ #(#(#code #count #count #count #count) #(#code #count #count #flag) #(#code #count #count #count #count #entries #count) #(#code #count #count #flag #count #copy))
 ]

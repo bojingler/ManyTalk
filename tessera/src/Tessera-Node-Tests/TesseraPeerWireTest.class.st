@@ -57,8 +57,10 @@ TesseraPeerWireTest >> testAHelloNamesItsGroupAndNode [
 
 { #category : #tests }
 TesseraPeerWireTest >> testEveryMessageComesBackAsItWent [
-	| messages |
-	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. #(#append 3 1 0 0 #() 0). #(#appended 3 2 true 6). #(#appended 3 2 false 0) }.
+	"Each message, an append's answer with the voter's checkpoint or none (TM4's slice 4b) among them."
+	| messages copy |
+	copy := { #[1 2 3]. 5. #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] }.
+	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. #(#append 3 1 0 0 #() 0). { #appended. 3. 2. true. 6. copy }. #(#appended 3 2 false 0 nil) }.
 	messages do: [ :each | | back |
 		back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: each).
 		self assert: back size equals: each size.

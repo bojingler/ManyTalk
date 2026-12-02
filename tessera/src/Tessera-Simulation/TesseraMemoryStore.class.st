@@ -1,8 +1,8 @@
-"I am a simulated node's durable state (the TESSERA session's TM2 design; TESSERA §2.1's storage fault model, §2.4's quotas): what I acknowledged I keep through the node's crash, and I hand back nothing I cannot verify. I hold the node's log entries (TesseraLogEntry, each with its checksum), its current term and vote (with a checksum of their own), a byte quota and the bytes used, and an epoch that counts the times I was rebuilt from peers. One writer at a time (attach:, detach:): a second process acting as the same voter is outside the fault budget (§2.1) and I refuse it (TesseraStoreRefused). Every entry I hand back is verified first: one whose checksum fails stops me — I serve nothing more until rebuilt — and signals TesseraLogFault, never skipping, truncating or guessing (§2.1). damageEntry:payload: and damageVote are fault injection for tests; rebuild empties me for a catch-up from the node's peers and counts the epoch, so that a rebuilt voter is told apart from a disk reverted to an earlier state (§2.1, a finding for the administrator: the specification's rebuild under the same identity cannot be told from a reversion without such a mark)."
+"I am a simulated node's durable state (the TESSERA session's TM2 design; TESSERA §2.1's storage fault model, §2.4's quotas): what I acknowledged I keep through the node's crash, and I hand back nothing I cannot verify. I hold the node's log entries (TesseraLogEntry, each with its checksum), its current term and vote (with a checksum of their own), a byte quota and the bytes used, an epoch that counts the times I was rebuilt from peers, and the home's latest full checkpoint (§5.1, Appendix A 'Checkpoints'; TM4's slice 4b): its content's bytes with the home, the cut and C of the content, replaced only by a later copy (putCheckpoint:home:cut:by:) and verified whenever it is read (checkpointManifest, checkpointBytes), so that a damaged copy is neither reported nor loaded. One writer at a time (attach:, detach:): a second process acting as the same voter is outside the fault budget (§2.1) and I refuse it (TesseraStoreRefused). Every entry I hand back is verified first: one whose checksum fails stops me — I serve nothing more until rebuilt — and signals TesseraLogFault, never skipping, truncating or guessing (§2.1). damageEntry:payload:, damageVote, damageCheckpoint and withholdCheckpoints: (§7.3's checkpoint storage taken away: a copy is refused before effect) are fault injection for tests; rebuild empties me for a catch-up from the node's peers and counts the epoch, so that a rebuilt voter is told apart from a disk reverted to an earlier state (§2.1, a finding for the administrator: the specification's rebuild under the same identity cannot be told from a reversion without such a mark)."
 Class {
 	#name : #TesseraMemoryStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch' ],
+	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoint', 'withheld' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -105,10 +105,11 @@ TesseraMemoryStore >> node [
 
 { #category : #faults }
 TesseraMemoryStore >> rebuild [
-	"Empty the log for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1: a voter that found a bad checksum is a lost domain until rebuilt from its peers). The term and vote stay when they verify, so that the node never votes twice in a term (Raft's election safety); a vote that fails its checksum becomes #abstain at its term, and the node votes again only in a later term."
+	"Empty the log and the checkpoint for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1: a voter that found a bad checksum is a lost domain until rebuilt from its peers). The term and vote stay when they verify, so that the node never votes twice in a term (Raft's election safety); a vote that fails its checksum becomes #abstain at its term, and the node votes again only in a later term."
 	| intact |
 	intact := voteChecksum = (self checksumOfTerm: term vote: vote).
 	entries := OrderedCollection new.
+	checkpoint := nil.
 	used := 0.
 	stopped := false.
 	epoch := epoch + 1.
@@ -126,6 +127,8 @@ TesseraMemoryStore >> setNode: aNode quota: aByteCount [
 	used := 0.
 	stopped := false.
 	epoch := 0.
+	checkpoint := nil.
+	withheld := false.
 	self writeTerm: 0 vote: nil
 ]
 
@@ -171,4 +174,52 @@ TesseraMemoryStore >> writeTerm: aTerm vote: aNodeOrNil [
 TesseraMemoryStore >> checksumOfTerm: aTerm vote: aVote [
 	"C of the term and vote record, a vote that is a Symbol (#abstain, a damage) by its UTF-8 bytes, since the canonical encoding has no Symbol."
 	^ TesseraLogEntry checksumOf: { 'vote' utf8Encoded. node. aTerm. (aVote isSymbol ifTrue: [ aVote asString utf8Encoded ] ifFalse: [ aVote ]) }
+]
+
+{ #category : #checkpoints }
+TesseraMemoryStore class >> checksumOf: someBytes [
+	"C (edition 16, R0): the first 16 bytes of H."
+	^ (TesseraSha384 digestOf: someBytes) copyFrom: 1 to: 16
+]
+
+{ #category : #checkpoints }
+TesseraMemoryStore >> checkpointBytes [
+	"The content of the copy I hold, verified as it is read; nil when I hold none, or when it fails its checksum."
+	self checkpointManifest ifNil: [ ^ nil ].
+	^ checkpoint last
+]
+
+{ #category : #checkpoints }
+TesseraMemoryStore >> checkpointManifest [
+	"{ home. cut. C } of the copy I hold, verified as it is read; nil when I hold none, or when it fails its checksum."
+	checkpoint ifNil: [ ^ nil ].
+	(self class checksumOf: checkpoint last) = (checkpoint at: 3) ifFalse: [ ^ nil ].
+	^ { checkpoint first. checkpoint at: 2. checkpoint at: 3 } asReadOnlyCopy
+]
+
+{ #category : #faults }
+TesseraMemoryStore >> damageCheckpoint [
+	"Have storage hand back other bytes for the copy I hold, its checksum as stored: it then fails verification."
+	checkpoint ifNil: [ ^ self ].
+	checkpoint := { checkpoint first. checkpoint at: 2. checkpoint at: 3. #[0] } asReadOnlyCopy
+]
+
+{ #category : #checkpoints }
+TesseraMemoryStore >> putCheckpoint: someBytes home: aHome cut: anIndex by: anIncarnation [
+	"Keep aHome's checkpoint content as of cut anIndex in place of the copy before it, and answer its manifest { home. cut. C } as read back and verified. Refused before effect while checkpoint storage is withheld (§7.3) or when the quota cannot hold it (§2.4); a copy no later than the one held changes nothing."
+	| before |
+	self checkWriter: anIncarnation.
+	withheld ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no checkpoint storage' ].
+	(checkpoint notNil and: [ (checkpoint at: 2) >= anIndex ]) ifTrue: [ ^ self checkpointManifest ].
+	before := checkpoint ifNil: [ 0 ] ifNotNil: [ :held | held last size ].
+	used - before + someBytes size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
+	checkpoint := { aHome. anIndex. self class checksumOf: someBytes. someBytes } asReadOnlyCopy.
+	used := used - before + someBytes size.
+	^ self checkpointManifest
+]
+
+{ #category : #faults }
+TesseraMemoryStore >> withholdCheckpoints: aBoolean [
+	"Take checkpoint storage away (aBoolean true), or give it back: §7.3's 'Checkpoints withheld'."
+	withheld := aBoolean
 ]

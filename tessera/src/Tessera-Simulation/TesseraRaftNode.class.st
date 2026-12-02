@@ -1,8 +1,8 @@
-"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore), written before I answer anything that depends on them; my log is my store's entries. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2956). A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none)."
+"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore), written before I answer anything that depends on them; my log is my store's entries. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2956). Every answer to an append carries the home checkpoint my store holds, verified as it is read ({ home. cut. C }, or nil; TM4's slice 4b), and as leader I keep each peer's (copies), so that the home can tell which voters hold a verified copy of a cut (holders) without a message of its own; a new leader learns them with its first round of appends. A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none)."
 Class {
 	#name : #TesseraRaftNode,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped' ],
+	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -13,28 +13,29 @@ TesseraRaftNode class >> id: anId peers: someIds group: aGroup store: aStore inc
 
 { #category : #replication }
 TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"AppendEntries: refused for an earlier term or a failed consistency check; otherwise a conflicting suffix truncated, the missing entries appended, the commit index raised to what the leader committed and I hold."
+	"AppendEntries: refused for an earlier term or a failed consistency check; otherwise a conflicting suffix truncated, the missing entries appended, the commit index raised to what the leader committed and I hold. Every answer carries my store's verified checkpoint (copy)."
 	| term prevIndex ok entries match |
 	term := self term.
-	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0 } } ].
+	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0. self copy } } ].
 	role := #follower.
 	leader := aMessage at: 3.
 	self resetDeadline: aTime random: aRandom into: someActions.
 	prevIndex := aMessage at: 4.
 	ok := prevIndex = 0 or: [ store lastIndex >= prevIndex and: [ (store entryAt: prevIndex) term = (aMessage at: 5) ] ].
-	ok ifFalse: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. store lastIndex min: prevIndex - 1 } } ].
+	ok ifFalse: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. store lastIndex min: prevIndex - 1. self copy } } ].
 	entries := aMessage at: 6.
 	entries do: [ :each |
 		(store lastIndex >= each index and: [ (store entryAt: each index) term ~= each term ]) ifTrue: [ store truncateFrom: each index by: incarnation ].
 		store lastIndex < each index ifTrue: [ store append: each by: incarnation ] ].
 	match := prevIndex + entries size.
 	self advanceCommitTo: ((aMessage at: 7) min: match) into: someActions.
-	someActions add: { #send. aSender. { #appended. term. id. true. match } }
+	someActions add: { #send. aSender. { #appended. term. id. true. match. self copy } }
 ]
 
 { #category : #replication }
 TesseraRaftNode >> acknowledge: aMessage from: aSender into: someActions [
 	(role = #leader and: [ (aMessage at: 2) = self term ]) ifFalse: [ ^ self ].
+	aMessage size >= 6 ifTrue: [ copies at: aSender put: (aMessage at: 6) ].
 	(aMessage at: 4)
 		ifTrue: [
 			matchIndex at: aSender put: ((matchIndex at: aSender) max: (aMessage at: 5)).
@@ -64,6 +65,7 @@ TesseraRaftNode >> advanceLeaderCommitInto: someActions [
 TesseraRaftNode >> becomeLeader: aTime into: someActions [
 	role := #leader.
 	leader := id.
+	copies := Dictionary new.
 	peers do: [ :each |
 		nextIndex at: each put: store lastIndex + 1.
 		matchIndex at: each put: 0 ].
@@ -227,6 +229,7 @@ TesseraRaftNode >> setId: anId peers: someIds group: aGroup store: aStore incarn
 	heartbeatDue := 0.
 	leader := nil.
 	stopped := false.
+	copies := Dictionary new.
 	store attach: anIncarnation
 ]
 
@@ -278,4 +281,16 @@ TesseraRaftNode >> timeout: aTime random: aRandom into: someActions [
 { #category : #accessing }
 TesseraRaftNode >> votedFor [
 	^ store termAndVote last
+]
+
+{ #category : #checkpoints }
+TesseraRaftNode >> copy [
+	"My store's home checkpoint, verified as it is read: { home. cut. C }, or nil when it holds none, fails its checksum, or has stopped me."
+	^ [ store checkpointManifest ] on: TesseraLogFault do: [ :e | e return: nil ]
+]
+
+{ #category : #checkpoints }
+TesseraRaftNode >> holders [
+	"{ node. copy } for me and for every peer whose answer I hold as leader, each copy { home. cut. C } or nil: who holds which verified checkpoint, as far as I know (TM4's slice 4b)."
+	^ ({ { id. self copy } asReadOnlyCopy } , ((peers select: [ :each | copies includesKey: each ]) collect: [ :each | { each. copies at: each } asReadOnlyCopy ])) asArray asReadOnlyCopy
 ]

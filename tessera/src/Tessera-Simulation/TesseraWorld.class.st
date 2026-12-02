@@ -99,18 +99,21 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #wake ifTrue: [ ^ self tellHome: anEvent selector: #worldWake: arguments: { anEvent at: 4 } ].
 	anEvent first = #probe ifTrue: [ ^ self probe: (anEvent at: 3) at: (anEvent at: 2) ].
 	anEvent first = #rate ifTrue: [ ^ self setRate: (anEvent at: 3) of: (anEvent at: 2) ].
+	anEvent first = #checkpoint ifTrue: [ ^ self checkpointAt: (anEvent at: 2) ].
 	^ log add: { time. #unknownEvent. anEvent }
 ]
 
 { #category : #faults }
 TesseraWorld >> inject: aFault [
-	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the home replica's applied version of an object no longer matches, as a diverged replica's would)."
+	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the home replica's applied version of an object no longer matches, as a diverged replica's would), { #withhold. node. aBoolean } (§7.3: the node's checkpoint storage taken away, or given back), { #damageCheckpoint. node } (storage hands back other bytes for the checkpoint it holds)."
 	log add: { time. #fault } , aFault.
 	aFault first = #crash ifTrue: [ ^ self crash: (aFault at: 2) ].
 	aFault first = #restart ifTrue: [ ^ self boot: (aFault at: 2) ].
 	aFault first = #partition ifTrue: [ ^ groups := aFault at: 2 ].
 	aFault first = #heal ifTrue: [ ^ groups := nil ].
 	aFault first = #corrupt ifTrue: [ ^ (stores at: (aFault at: 2)) damageEntry: (aFault at: 3) payload: #[0] ].
+	aFault first = #withhold ifTrue: [ ^ (stores at: (aFault at: 2)) withholdCheckpoints: (aFault at: 3) ].
+	aFault first = #damageCheckpoint ifTrue: [ ^ (stores at: (aFault at: 2)) damageCheckpoint ].
 	aFault first = #diverge ifTrue: [
 		((homes includesKey: (aFault at: 2)) and: [ self isUp: (aFault at: 2) ]) ifFalse: [ ^ self ].
 		busy := aFault at: 2.
@@ -577,4 +580,67 @@ TesseraWorld >> wake: aNode incarnation: anIncarnation after: aDelay token: aTok
 	"A home replica asks to be woken after aDelay simulated ticks with aToken (worldWake:); a wake for an incarnation that is gone by then is dropped."
 	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ self ].
 	self schedule: { #wake. aNode. anIncarnation. aToken } after: aDelay
+]
+
+{ #category : #ports }
+TesseraWorld >> storeCheckpoint: someBytes home: aHome cut: anIndex node: aNode incarnation: anIncarnation replyTo: aQueue [
+	"A home replica's checkpoint (§5.1): its voter's store keeps it in place of the copy before, verified; answered the manifest { home. cut. C }, #refused when the store refuses it (withheld, the quota), #crashed when the replica's incarnation is gone."
+	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ (SharedQueue on: aQueue) nextPut: #crashed ].
+	(SharedQueue on: aQueue) nextPut: ([ (stores at: aNode) putCheckpoint: someBytes home: aHome cut: anIndex by: anIncarnation ]
+		on: TesseraStoreRefused, TesseraLogFault
+		do: [ :e | e return: #refused ])
+]
+
+{ #category : #ports }
+TesseraWorld >> holdersOf: aNode incarnation: anIncarnation replyTo: aQueue [
+	"Who holds which verified checkpoint, as the node's voter knows it (TesseraRaftNode holders); none for a replica whose incarnation is gone."
+	(SharedQueue on: aQueue) nextPut: ((self isCurrent: aNode incarnation: anIncarnation)
+		ifTrue: [ (nodes at: aNode) holders ]
+		ifFalse: [ #() ])
+]
+
+{ #category : #ports }
+TesseraWorld >> storedCheckpointOf: aNode incarnation: anIncarnation replyTo: aQueue [
+	"The content of the checkpoint the node's store holds, verified as it is read, or nil (recovery, §5.1); a copy handed to a replica, which restores it, is noted in the log ({ time. node. #restored. cut })."
+	| bytes |
+	bytes := (self isCurrent: aNode incarnation: anIncarnation)
+		ifTrue: [ [ (stores at: aNode) checkpointBytes ] on: TesseraLogFault do: [ :e | e return: nil ] ]
+		ifFalse: [ nil ].
+	bytes ifNotNil: [ | manifest |
+		manifest := (stores at: aNode) checkpointManifest.
+		log add: { time. aNode. #restored. manifest isNil ifTrue: [ nil ] ifFalse: [ manifest at: 2 ] } ].
+	(SharedQueue on: aQueue) nextPut: bytes
+]
+
+{ #category : #ports }
+TesseraWorld >> proposeInclusion: someFields node: aNode incarnation: anIncarnation [
+	"A leader's inclusion record (INC, TesseraHomeEntries inclusionHome:cut:sum:holders:committed:reading:): its voter, as leader, takes its commit index and then its timer's reading as it appends it, since the record carries a tick (§1.5); someFields { home. cut. C. holders }. Nobody waits for its commit; a voter that does not lead appends nothing."
+	| node actions payload position |
+	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ self ].
+	node := nodes at: aNode.
+	node isLeader ifFalse: [ ^ self ].
+	payload := TesseraHomeEntries inclusionHome: someFields first cut: (someFields at: 2) sum: (someFields at: 3) holders: (someFields at: 4) committed: node commitIndex reading: (self readingOf: aNode).
+	actions := OrderedCollection new.
+	position := [ node propose: #checkpointControl home: someFields first payload: (TesseraTce encode: payload) into: actions ]
+		on: TesseraStoreRefused
+		do: [ :e | e return: nil ].
+	position ifNil: [ ^ self ].
+	self perform: actions from: aNode
+]
+
+{ #category : #faults }
+TesseraWorld >> checkpoint: aNode at: aTime [
+	"At aTime, have aNode's home replica, when it leads, commit a checkpoint (TesseraHome worldCheckpoint)."
+	^ events add: { #checkpoint. aNode } at: aTime
+]
+
+{ #category : #faults }
+TesseraWorld >> checkpointAt: aNode [
+	"The node's home replica commits a checkpoint where it leads, holding the baton while it does; a tick later when its turn waits for its proposal."
+	| home |
+	home := homes at: aNode ifAbsent: [ ^ self ].
+	(self isUp: aNode) ifFalse: [ ^ self ].
+	(pending includesKey: aNode) ifTrue: [ ^ self schedule: { #checkpoint. aNode } after: 1 ].
+	busy := aNode.
+	home send: #worldCheckpoint withArguments: #()
 ]

@@ -59,3 +59,39 @@ TesseraLocalLogPort >> leaderHint [
 	"The one replica of a local log always leads: no other leader to name."
 	^ nil
 ]
+
+{ #category : #checkpoints }
+TesseraLocalLogPort >> storeCheckpoint: someBytes home: aHome cut: anIndex [
+	"TM1's one-replica log has no voters' stores: it keeps no checkpoint copy, so no manifest of its home qualifies (Appendix A asks for copies on two voters), nothing is retired or compacted, and nothing waits on elapsed time."
+	^ #refused
+]
+
+{ #category : #checkpoints }
+TesseraLocalLogPort >> holders [
+	"No voter holds a copy (storeCheckpoint:home:cut:)."
+	^ #()
+]
+
+{ #category : #checkpoints }
+TesseraLocalLogPort >> storedCheckpoint [
+	"None: a replica on TM1's one-replica log recovers from the log alone."
+	^ nil
+]
+
+{ #category : #checkpoints }
+TesseraLocalLogPort >> proposeInclusion: someFields [
+	"Nothing: no manifest qualifies on TM1's one-replica log (storeCheckpoint:home:cut:)."
+	^ self
+]
+
+{ #category : #checkpoints }
+TesseraLocalLogPort >> proposeTickFor: aHome [
+	"Nothing: on TM1's one-replica log nothing waits on elapsed time (storeCheckpoint:home:cut:), so its home never ticks."
+	^ self
+]
+
+{ #category : #checkpoints }
+TesseraLocalLogPort >> wakeAfter: someMicros token: aToken [
+	"Nothing: on TM1's one-replica log nothing waits on elapsed time (proposeTickFor:)."
+	^ self
+]

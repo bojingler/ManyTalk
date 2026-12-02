@@ -199,3 +199,15 @@ TesseraGroupCase >> ticks [
 		record := TesseraTce decode: each payload.
 		{ each index. each term. record at: 3. record at: 4 } ]
 ]
+
+{ #category : #helpers }
+TesseraGroupCase >> checkpointAt: aNode [
+	"Have aNode's home replica, where it leads, commit a checkpoint now (TesseraWorld checkpoint:at:)."
+	^ (world request: #checkpoint:at: withArguments: { aNode. self now } asReadOnlyCopy) observation value
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> inclusions [
+	"{ node. inclusion } of every live replica, the inclusion { cut. C. holders } of the qualifying checkpoint it knows, or nil (TesseraHome inclusion)."
+	^ ((self ask: #roles) collect: [ :each | { each first. ((self homeOf: each first) request: #inclusion) observation value } ]) asArray
+]

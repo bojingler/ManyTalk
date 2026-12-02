@@ -105,3 +105,30 @@ TesseraWorldLogPort >> wakeAfter: someMicros token: aToken [
 	"Have the home's actor woken after someMicros microseconds of simulated time (whole ticks of a millisecond, rounded up) with aToken (TesseraHome worldWake:)."
 	world send: #wake:incarnation:after:token: withArguments: { node. incarnation. (someMicros + 999) // 1000. aToken } asReadOnlyCopy
 ]
+
+{ #category : #checkpoints }
+TesseraWorldLogPort >> storeCheckpoint: someBytes home: aHome cut: anIndex [
+	"Have the voter's store keep the home's checkpoint content as of cut anIndex: the manifest { home. cut. C } once verified, #refused when the store refuses it; TesseraCrash when this replica's incarnation is gone."
+	| answer |
+	answer := self ask: #storeCheckpoint:home:cut:node:incarnation:replyTo: with: { someBytes. aHome. anIndex. node. incarnation }.
+	answer = #crashed ifTrue: [ ^ TesseraCrash new signal: 'node ' , node printString , ' is gone' ].
+	^ answer
+]
+
+{ #category : #checkpoints }
+TesseraWorldLogPort >> holders [
+	"{ node. copy } of every voter whose verified checkpoint the voter knows of, as leader (TesseraRaftNode holders)."
+	^ self ask: #holdersOf:incarnation:replyTo: with: { node. incarnation }
+]
+
+{ #category : #checkpoints }
+TesseraWorldLogPort >> storedCheckpoint [
+	"The content of the checkpoint the voter's store holds, verified as it is read, or nil."
+	^ self ask: #storedCheckpointOf:incarnation:replyTo: with: { node. incarnation }
+]
+
+{ #category : #checkpoints }
+TesseraWorldLogPort >> proposeInclusion: someFields [
+	"Have the voter, as leader, append an inclusion record (INC) for someFields { home. cut. C. holders }, taking its commit index and then its timer's reading as it does (the record carries a tick, §1.5); nobody waits for its commit."
+	world send: #proposeInclusion:node:incarnation: withArguments: { someFields asReadOnlyCopy. node. incarnation } asReadOnlyCopy
+]

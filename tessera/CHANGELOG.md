@@ -22,6 +22,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   leader's ticks and a slow timer. On a node process the loop's voter takes the loop's monotonic
   clock, and the loop wakes the home when a wake is due; three real loops in one image show the
   same. Nothing waits yet: retirement (4c) is the first to.
+- **Full checkpoints** (TM4's slice 4b, first part; §5.1, §1.5): a leader's `CPT` has every
+  replica capture the home's state as of the entry before it (`CKC`, the port's own record, in
+  canonical order) and its voter's store keep it, verified (memory, and `raft/checkpoint` in a
+  node's files); voters report their verified copies in their answers to appends; once two
+  voters hold one, the leader commits the inclusion record `INC`, which carries a tick. A replica
+  that has applied nothing starts from its voter's copy and applies only the entries after it.
+  `TesseraCheckpointTest` covers qualification, storage withheld on two of three voters
+  (§7.3), and a restart from a copy; `TesseraHomeTest` the content's round trip.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own).
 
