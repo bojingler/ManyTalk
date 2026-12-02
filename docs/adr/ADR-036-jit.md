@@ -1492,3 +1492,23 @@ a store into the published region faults, in a child process —; the special se
 against the interpreter's fast path; entry points, depths and refusals; the review's careless
 runtime); `mt-core`'s stack 5;
 `mt-process`'s layout 3; `mt-platform`'s region; `mt-interp`'s `tests/jit.rs` 4; the CLI's parse.
+
+**The flag-off guard rows** (B.9; `crates/mt-conformance/benches/RESULTS.md`, "J1a: the flag-off
+guard rows (WS-J1a)"; the rule written before any number: the `interp` rows, `Plain` and the two
+programs, the slice's binary with the JIT off against main's release build of its base, `39d42f89`,
+at L0 and L1, medians of five, the arms alternating; a row above 1.03 at both layouts flagged).
+Two holds the evening of 2026-12-02, H1 19:48 to 20:05 under the reference executor (D150's form,
+after 48 minutes without D55's quiet) and H2 20:18 to 20:43 on one worker (D55's rule), the load a
+median of 6 % through both, the slice's arm `628c67a2`: **no row flagged**. With the JIT off the
+twenty rows read 0.960 to 1.041 of the base's — the one above 1.03, `Float` at L0 under the
+reference executor, reads 0.994 at L1 —, `Plain` 1.010 and 1.013 (reference) and 1.000 and 1.002
+(one worker), the programs 0.993 to 1.008: the larger frame record and the stack type cost about 1 %
+where they show at all. Beside, the JIT on (one worker): `loop` 0.09 and `SmallInteger` 0.10 of the
+base's time, `object` 0.62, `send` 0.77, `Float` 0.83, `Array` 0.87, `Plain` 0.92, `garbage` 0.96 to
+0.97, and the two programs slower, the compiler 1.05 to 1.06 and json 1.07 to 1.08 — every send two
+exits in J1a; compiled sends and returns are J1b's, and J1c reads the rows again.
+
+**Correctness, the final binary** (`628c67a2`; the image suite, 2 139 tests, against `--reference`
+through `level0_diff.py results`): `--workers 1 --jit on`, the same under the exit stress, both
+again at `--gc-frozen-code off` with `MANYTALK_GC_STRESS=1000`, and 15 workers with `--jit on` and
+under the exit stress: each 2 009 passed, 0 failed, 130 skipped, every outcome the oracle's.

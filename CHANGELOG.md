@@ -58,7 +58,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `#[repr(C)]` with a code field (ADR-003's amendment); ADR-007 gains `mt-jit` as a fourth crate
   that may hold `unsafe`, `mt-core`'s stack type and `mt-platform`'s executable memory.
   `MANYTALK_JIT_STRESS=exit`, a test setting, exits at every entry point. The answers, exceptions
-  and step counts are the interpreter's; compiled sends and returns follow in slice J1b.
+  and step counts are the interpreter's; compiled sends and returns follow in slice J1b. With the
+  JIT off, its guard rows read 0.96 to 1.04 of main's at two layouts, no row above 1.03 at both
+  (`Plain` 1.00 to 1.01); with it on, `loop` takes 0.09 of main's time, `Plain` 0.92, and the
+  send-heavy programs 1.05 to 1.08, every send two exits until J1b (`RESULTS.md`, "J1a: the
+  flag-off guard rows (WS-J1a)").
 
 ### Changed
 
