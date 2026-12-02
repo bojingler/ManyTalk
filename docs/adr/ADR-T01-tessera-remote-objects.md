@@ -2302,7 +2302,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     (L2380); the clock's records and restart; another deployment's journal refused; a torn last
     record of a file journal cut; Appendix A's lease values.
 - **The voter's durable state for mechanism 3** (slice 4f, second part, first step; 2026-12-03
-  00:1x to 00:4x; §6.4.3 'Quorum eligibility' and 'Across a restart', L1683–1687).
+  00:1x; §6.4.3 'Quorum eligibility' and 'Across a restart', L1683–1687).
   - **The term of acceptance.** Each stored entry keeps the term of the leader from which the
     voter accepted it, "whether or not the voter needs a record of eligibility" (L1685), as
     evidence for §6.4.4's reconciliation, which comes with restoration after TM7 (T44): a
@@ -2330,3 +2330,50 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     record kept across a reopen or a crash, its refusals, lowered by a truncation and by a
     snapshot, kept by a compaction, a damaged one stopping the store, a rebuild dropping it; the
     file store's earlier tests with records a byte longer.
+- **The holder and the voter's fence check** (slice 4f, second part; 2026-12-03 00:1x to
+  00:2x; §6.4.3 L1676–1720; 4f's Q1–Q3, T42, T43).
+  - **`TesseraLeaseHolder`**, one per voter incarnation, which the world (4f3) or the node's loop
+    (4f4) owns and gives its timer's reading (`now:`): the world's per-node timer, or in a
+    process H13's clock that counts through sleep (T43), so that no suspension detector is
+    needed. `requestDue` answers a new request when no live lease holds more than the margin
+    M, or the outstanding one again, its ID unchanged, on Appendix A's backoff (50 ms doubling
+    to 5 s, L3284); IDs are C over `[machine, group, bootNonce, counter]`, cut to 16 bytes, so
+    unique for the holder's life (Q1); the first sending's reading is taken once (L1694).
+    `take:` verifies a grant (type 13, the authority's credential as role 2 under the floor,
+    subject group, holder, request, fence `[7, servingEpoch]`) and keeps the latest-ending one;
+    `isLive` holds strictly before the duration has passed since the first sending (L1710). A
+    suite or floor given anew re-verifies the lease and drops it when refused (T38, through
+    TS-0). `measureFromLastSending:` is L2701's first broken variant, for 4f3's oracle. A
+    restarted process gets a new holder: no lease survives it (L1697's "need not").
+  - **The voter** (`TesseraRaftNode fence:`; nil keeps TM2's plain Raft for the Raft tests
+    alone). Without a live lease it writes nothing durably and reports nothing: an append, a
+    vote request, a snapshot and any message of a later term go unanswered and change nothing, a
+    follower or candidate does not campaign, a proposal answers nil, and a leader steps down in
+    memory so that a leased voter can be elected (Q3). With one, `validate` follows every
+    durable write and precedes every report: what is durable then — the log through its last
+    entry, by index and term, the term and the vote — becomes eligible, and the store records it
+    when it changed (the option "re-validate after the write is durable", L1676; the record
+    follows the validation, L1687). Reports are capped at what is eligible (L1685): an append's
+    match and a refusal's hint at the eligible index (at least the base), a vote granted only
+    when the eligible vote is that grant — a repeated grant found on the disk included —, and a
+    leader's own count toward a quorum only through its eligible index. A restarted voter
+    starts from its store's record, nothing beyond it eligible (L1686); `revalidate`, the
+    owner's call when a lease is taken, makes what is durable eligible without a write, so that
+    bytes written while a lease had lapsed become eligible under a later live lease (T42).
+  - **The record per validation.** The record is replaced whenever a validation changes it,
+    one atomic replace in a node's files per durable write; Q13 allows it to lag (once per
+    loop pass), which 4f4 may take up when the loop is wired.
+  - **Not yet.** Validation that stalls after the write (the world's fault, Q10) and the cases
+    it shows — a write never acknowledged, a leader's own entry not counted — are 4f3's; the
+    world and the loop own no holders yet, and no gate runs under leases.
+  - **Tested.** `TesseraLeaseHolderTest` (with a plain authority): the first sending counts and
+    a repeat keeps its ID on the backoff; live strictly before the duration; renewal at M and the
+    later lease kept; another holder's grant, an unknown request, another type and bytes that are
+    no statement ignored; a refusing suite ends the lease; IDs 16 bytes and unique; the broken
+    variant keeps a lease past its end. `TesseraLeasedRaftNodeTest` (fences a test makes live or
+    not): every case of `TesseraRaftNodeTest` under live leases; an unleased voter writes and
+    reports nothing and does not campaign; an unleased leader proposes nothing and steps down,
+    and a leased voter is elected; the record follows each validation and is never written
+    unleased; after a restart only the record is eligible, and a later live lease validates
+    what was durable, an acknowledgment then naming it; a vote is granted only as the eligible
+    vote, and an unleased voter answers no vote request.

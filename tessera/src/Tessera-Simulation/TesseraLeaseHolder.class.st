@@ -1,0 +1,157 @@
+"I hold a voter's lease of fencing mechanism 3 (§6.4.3; Appendix A, Leases; TM4's slice 4f2): a plain object, one per voter incarnation, which a simulated world or a node's loop owns and hands to the voter as its fence (TesseraRaftNode). I know my machine ID (TS-STMT-04's form, node-<n>), my group's number (1), my lineage's serving epoch, the trust suite and the authority's credential and floor, by which I verify a grant; and my timer's reading in microseconds, which my owner gives me (now:): the world's per-node timer, or in a process the clock that counts through sleep (hood item H13, T43), so that a suspension counts as elapsed time (L1696, L3307). A restart of my process keeps no lease (L1697's 'need not'): my owner makes a new holder.
+
+requestDue answers the request to send now, { machine. group. request }, or nil: a new one when I hold no live lease or when no more than the margin M remains of it (L3307), and the same request again, its ID unchanged, on Appendix A's client backoff (50 ms doubling to 5 s, L3284) while it is unanswered. A request's ID is the first 16 bytes of C over [machine, group, bootNonce, counter], unique for my life (the TESSERA session's decision on 4f's Q1: the boot nonce is the world's incarnation number, or a process's wall clock at its start); its first sending's reading is taken once, and a repeat never moves it (L1694, L1707). take: verifies a statement the authority answered (type 13, signed by its credential as role 2 and not refused by its floor, subject group mine, body holder mine, its request one I sent, fence [7, servingEpoch]), and keeps the grant whose end — the first sending plus its duration — is the latest; an answer to a request I do not know, or one that fails verification, is ignored. isLive is true while I hold a lease and my timer shows less than its duration since the request's first sending (L1710: on a timer that has counted without a break since then); remaining answers how much is left. A suite or a floor I am given anew re-verifies the lease I hold and drops it when refused (L2394's rule, through TS-0's refusal; T38). measureFromLastSending: is a broken variant for the tests (§7.6 L2701): it measures from the last sending instead, which the run's oracle must catch."
+Class {
+	#name : #TesseraLeaseHolder,
+	#superclass : #IdentityObject,
+	#instVars : [ 'machine', 'group', 'servingEpoch', 'suite', 'credential', 'floor', 'bootNonce', 'counter', 'reading', 'requests', 'lease', 'fromLastSending' ],
+	#category : 'Tessera-Simulation'
+}
+
+{ #category : #timing }
+TesseraLeaseHolder class >> backoffMicrosAfter: aCount [
+	"Appendix A's client backoff (L3284) after aCount sendings: 50 ms, doubling, at most 5 s."
+	^ (50000 * (2 raisedTo: (aCount - 1 max: 0))) min: 5000000
+]
+
+{ #category : #'instance creation' }
+TesseraLeaseHolder class >> machine: aMachineId group: aGroupNumber servingEpoch: anEpoch suite: aSuite credential: someCredentialBytes floor: someFloorBytes bootNonce: aNonce [
+	"A holder for the voter aMachineId of group aGroupNumber, verifying grants by the authority's credential and floor, its request IDs drawn from aNonce, unique for this incarnation."
+	^ self new setMachine: aMachineId group: aGroupNumber servingEpoch: anEpoch suite: aSuite credential: someCredentialBytes floor: someFloorBytes bootNonce: aNonce
+]
+
+{ #category : #trust }
+TesseraLeaseHolder >> floor: someFloorBytes [
+	"A floor given anew: the lease I hold is verified again and dropped when refused."
+	floor := TesseraFloor fromSigned: someFloorBytes.
+	self reverify
+]
+
+{ #category : #grants }
+TesseraLeaseHolder >> isLive [
+	"Whether I hold a lease my timer shows to have time left: less than its duration since its request's first sending (L1710)."
+	lease isNil ifTrue: [ ^ false ].
+	^ reading - (lease at: 2) < (lease at: 3)
+]
+
+{ #category : #grants }
+TesseraLeaseHolder >> lease [
+	"{ request. firstSending. durationMicros. statement } of the lease I hold, or nil."
+	^ lease
+]
+
+{ #category : #accessing }
+TesseraLeaseHolder >> machine [
+	^ machine
+]
+
+{ #category : #grants }
+TesseraLeaseHolder >> margin [
+	"M: when no more than this remains I ask again (Appendix A: 30 minutes of 60; half a scaled lease)."
+	^ TesseraProfile leaseMarginMicrosFor: (lease isNil ifTrue: [ TesseraProfile leaseDurationMicros ] ifFalse: [ lease at: 3 ])
+]
+
+{ #category : #testing }
+TesseraLeaseHolder >> measureFromLastSending: aBoolean [
+	"The broken variant of §7.6 L2701 (tests only): a lease measured from its request's last sending instead of its first."
+	fromLastSending := aBoolean
+]
+
+{ #category : #timer }
+TesseraLeaseHolder >> now: aReading [
+	"My timer reads aReading microseconds; an earlier reading is ignored (a monotonic timer)."
+	reading := reading max: aReading.
+	^ reading
+]
+
+{ #category : #timer }
+TesseraLeaseHolder >> reading [
+	^ reading
+]
+
+{ #category : #grants }
+TesseraLeaseHolder >> remaining [
+	"The microseconds my lease has left on my timer; 0 without a live one."
+	self isLive ifFalse: [ ^ 0 ].
+	^ (lease at: 3) - (reading - (lease at: 2))
+]
+
+{ #category : #requests }
+TesseraLeaseHolder >> requestDue [
+	"The lease request to send now, { machine. group. request }, or nil: none while my lease is live with more than the margin left; a repeat of the outstanding request once its backoff has passed; otherwise a new request, its first sending now."
+	| outstanding |
+	(self isLive and: [ self remaining > self margin ]) ifTrue: [ ^ nil ].
+	requests isEmpty ifTrue: [
+		counter := counter + 1.
+		requests add: { self requestIdOf: counter. reading. reading. 1 } asReadOnlyCopy.
+		^ { machine. group. requests last first } asReadOnlyCopy ].
+	outstanding := requests last.
+	reading - (outstanding at: 3) < (self class backoffMicrosAfter: (outstanding at: 4)) ifTrue: [ ^ nil ].
+	requests removeLast.
+	requests add: { outstanding at: 1. outstanding at: 2. reading. (outstanding at: 4) + 1 } asReadOnlyCopy.
+	^ { machine. group. outstanding at: 1 } asReadOnlyCopy
+]
+
+{ #category : #requests }
+TesseraLeaseHolder >> requestIdOf: aCounter [
+	"The 16-byte ID of my request aCounter: the first 16 bytes of C over [machine, group, bootNonce, counter], unique for my life (4f's Q1)."
+	^ TesseraLogEntry checksumOf: { machine. group. bootNonce. aCounter }
+]
+
+{ #category : #trust }
+TesseraLeaseHolder >> reverify [
+	lease isNil ifTrue: [ ^ self ].
+	(self verifies: (TesseraStatement fromSigned: (lease at: 4))) ifFalse: [ lease := nil ]
+]
+
+{ #category : #initialization }
+TesseraLeaseHolder >> setMachine: aMachineId group: aGroupNumber servingEpoch: anEpoch suite: aSuite credential: someCredentialBytes floor: someFloorBytes bootNonce: aNonce [
+	machine := aMachineId.
+	group := aGroupNumber.
+	servingEpoch := anEpoch.
+	suite := aSuite.
+	credential := TesseraCredential fromSigned: someCredentialBytes.
+	floor := TesseraFloor fromSigned: someFloorBytes.
+	bootNonce := aNonce.
+	counter := 0.
+	reading := 0.
+	requests := OrderedCollection new.
+	lease := nil.
+	fromLastSending := false
+]
+
+{ #category : #trust }
+TesseraLeaseHolder >> suite: aSuite [
+	"A trust suite given anew: the lease I hold is verified again and dropped when refused (T38; L2394's rule through TS-0)."
+	suite := aSuite.
+	self reverify
+]
+
+{ #category : #grants }
+TesseraLeaseHolder >> take: someStatementBytes [
+	"A statement the authority answered to one of my requests: kept when it verifies as my lease and ends later than the one I hold; answers whether it was. An answer to a request I do not know, or one that fails, is ignored."
+	| statement body request sent duration start |
+	statement := [ TesseraStatement fromSigned: someStatementBytes ] on: Error do: [ :e | ^ false ].
+	(self verifies: statement) ifFalse: [ ^ false ].
+	body := statement body.
+	request := body at: 2.
+	sent := requests detect: [ :each | (each at: 1) = request ] ifNone: [ nil ].
+	sent isNil ifTrue: [ ^ false ].
+	duration := (body at: 3) * 1000.
+	start := fromLastSending ifTrue: [ sent at: 3 ] ifFalse: [ sent at: 2 ].
+	requests := (requests reject: [ :each | (each at: 1) = request ]) asOrderedCollection.
+	(lease notNil and: [ (lease at: 2) + (lease at: 3) >= (start + duration) ]) ifTrue: [ ^ false ].
+	lease := { request. start. duration. someStatementBytes } asReadOnlyCopy.
+	^ true
+]
+
+{ #category : #grants }
+TesseraLeaseHolder >> verifies: aStatement [
+	"Whether aStatement is a lease of mine: type 13, signed by the authority's credential as role 2 and not refused by its floor under my suite (R9.3; TesseraStatement verifiedWith:signer:floor:roleKind:), subject group mine, body holder mine, fence [7, servingEpoch]."
+	| record |
+	record := aStatement record.
+	(record at: 5) = 13 ifFalse: [ ^ false ].
+	[ aStatement verifiedWith: suite signer: credential floor: floor roleKind: 2 ] on: TesseraTrustRefused do: [ :e | ^ false ].
+	((aStatement subject at: 3) = group and: [ (aStatement body at: 1) = machine ]) ifFalse: [ ^ false ].
+	^ aStatement fence = { 7. servingEpoch }
+]

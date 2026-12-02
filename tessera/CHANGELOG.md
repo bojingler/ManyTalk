@@ -118,6 +118,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   first and a rebuild drops; in a node's files, `raft/eligible`. The file store's log records
   change: a data directory written before this is refused. `TesseraFileStoreTest` and
   `TesseraSimulationTest` cover both. Nothing validates yet: the voters do in the next step.
+- **Lease holders and the voter's fence check** (TM4's slice 4f, second part; §6.4.3): a
+  voter's lease holder asks the authority for leases, measures each from its request's first
+  sending on a timer that counts through sleep, renews at the margin and verifies every grant.
+  A voter without a live lease writes nothing and reports nothing, and a leader without one
+  steps down; with one, the voter validates the fence after each durable write and before each
+  report, records what is eligible after the validation, and reports no more than that — an
+  acknowledgment, a vote, a leader's own count toward a quorum. `TesseraLeaseHolderTest` and
+  `TesseraLeasedRaftNodeTest` cover both. The simulated group and the node processes do not
+  run under leases yet (4f3, 4f4).
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),

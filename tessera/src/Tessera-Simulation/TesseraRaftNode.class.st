@@ -1,8 +1,10 @@
-"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended, #snapshot), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #installed. cut } when my store takes a leader's checkpoint, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore, or TesseraFileStore on a node), written before I answer anything that depends on them; my log is my store's entries. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2956). Every answer to an append carries the home checkpoint my store holds, verified as it is read ({ home. cut. C }, or nil; TM4's slice 4b), and as leader I keep each peer's (copies), so that the home can tell which voters hold a verified copy of a cut (holders) without a message of its own; a new leader learns them with its first round of appends. My store's log may begin after a base, a prefix compacted through a qualifying checkpoint's cut (TM4's slice 4b2): the consistency check reads the base's term (termAt:), an index below the base passes it and entries at or below it are skipped, my commit index starts at the base, and a peer whose next index lies below my base gets my store's checkpoint instead of entries (sendSnapshotTo:into:, Raft's InstallSnapshot), which it installs (install:from:at:random:into:) and answers as an append through the cut. A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. As leader I append an entry only within its storage class's own share of my store's quota (§2.4's separate reserves; TesseraProfile storageShareOf:quota:; admits:size:): normal admission, reclamation control and readiness each have theirs, and none spends another's; what is left of the quota is for my checkpoint copy (recovery and checkpoint staging). I count the bytes of my store's entries by class (classBytes, bytesOfClass:): as entries are appended, and again from my store's entries when its base, or the term of the entry counted through, has changed — a compaction, a snapshot taken, a truncated suffix. An entry its class has no room for is refused before effect: TesseraLogExhausted, nothing appended. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none)."
+"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended, #snapshot), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #installed. cut } when my store takes a leader's checkpoint, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore, or TesseraFileStore on a node), written before I answer anything that depends on them; my log is my store's entries, each kept with the term of the leader I accepted it from. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2956). Every answer to an append carries the home checkpoint my store holds, verified as it is read ({ home. cut. C }, or nil; TM4's slice 4b), and as leader I keep each peer's (copies), so that the home can tell which voters hold a verified copy of a cut (holders) without a message of its own; a new leader learns them with its first round of appends. My store's log may begin after a base, a prefix compacted through a qualifying checkpoint's cut (TM4's slice 4b2): the consistency check reads the base's term (termAt:), an index below the base passes it and entries at or below it are skipped, my commit index starts at the base, and a peer whose next index lies below my base gets my store's checkpoint instead of entries (sendSnapshotTo:into:, Raft's InstallSnapshot), which it installs (install:from:at:random:into:) and answers as an append through the cut. A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. As leader I append an entry only within its storage class's own share of my store's quota (§2.4's separate reserves; TesseraProfile storageShareOf:quota:; admits:size:): normal admission, reclamation control and readiness each have theirs, and none spends another's; what is left of the quota is for my checkpoint copy (recovery and checkpoint staging). I count the bytes of my store's entries by class (classBytes, bytesOfClass:): as entries are appended, and again from my store's entries when its base, or the term of the entry counted through, has changed — a compaction, a snapshot taken, a truncated suffix. An entry its class has no room for is refused before effect: TesseraLogExhausted, nothing appended. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none).
+
+Under fencing mechanism 3 (§6.4.3; TM4's slice 4f2) my owner gives me a fence (fence:), the lease holder of my incarnation (TesseraLeaseHolder; nil keeps TM2's plain Raft, for the Raft tests alone). Without a live lease I write nothing durably and report nothing: an append, a vote request or a snapshot is left unanswered, a message of a later term is ignored, a follower or candidate does not campaign, and a leader steps down in memory, so that a leased voter can be elected (leadership stays Raft's, L1703; 4f's Q3), and a proposal answers nil. With one, I validate the fence after every durable write and before every report (validate): what is durable then becomes eligible — my log through its last entry, by index and term, and my term and vote — and my store records it, after the validation and never before (recordEligibility:by:, L1687). A report never names more than is eligible (L1685): an append's acknowledgment and its refusal's hint are capped at my eligible index, a vote is granted only when the eligible vote is that grant, also a repeated grant found on my disk, and as leader I count my own entries toward a quorum only through my eligible index. After a restart I start from my store's record of eligibility, nothing beyond it eligible until I validate again (L1686). Bytes written while my lease had lapsed become eligible when a later live lease validates them after they were durable (T42; 4f's Q2)."
 Class {
 	#name : #TesseraRaftNode,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'classBytes', 'countedBase', 'countedThrough', 'countedTerm' ],
+	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'classBytes', 'countedBase', 'countedThrough', 'countedTerm', 'fence', 'eligible', 'eligibleVote' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -13,7 +15,7 @@ TesseraRaftNode class >> id: anId peers: someIds group: aGroup store: aStore inc
 
 { #category : #replication }
 TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"AppendEntries: refused for an earlier term or a failed consistency check; otherwise a conflicting suffix truncated, the missing entries appended, each with the leader's term as the term I accepted it in (§6.4.3 'Across a restart'), the commit index raised to what the leader committed and I hold. An index below my log's base passes the check, and an entry at or below it is skipped: those entries were committed, and my checkpoint covers them (TM4's slice 4b2). Every answer carries my store's verified checkpoint (copy)."
+	"AppendEntries: refused for an earlier term or a failed consistency check; otherwise a conflicting suffix truncated, the missing entries appended, each with the leader's term as the term I accepted it in (§6.4.3 'Across a restart'), the commit index raised to what the leader committed and I hold. An index below my log's base passes the check, and an entry at or below it is skipped: those entries were committed, and my checkpoint covers them (TM4's slice 4b2). Every answer carries my store's verified checkpoint (copy). Under a fence I validate after my writes and before I answer, and the index an answer names — the match, or a refusal's hint — is never past my eligible index (L1685), also for entries a heartbeat finds already in my log."
 	| term prevIndex ok entries match |
 	term := self term.
 	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0. self copy } } ].
@@ -22,7 +24,9 @@ TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into
 	self resetDeadline: aTime random: aRandom into: someActions.
 	prevIndex := aMessage at: 4.
 	ok := prevIndex < store base or: [ store lastIndex >= prevIndex and: [ (store termAt: prevIndex) = (aMessage at: 5) ] ].
-	ok ifFalse: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. store lastIndex min: prevIndex - 1. self copy } } ].
+	ok ifFalse: [
+		self validate.
+		^ someActions add: { #send. aSender. { #appended. term. id. false. (store lastIndex min: prevIndex - 1) min: self eligibleIndex. self copy } } ].
 	entries := aMessage at: 6.
 	entries do: [ :each |
 		each index > store base ifTrue: [
@@ -30,7 +34,8 @@ TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into
 			store lastIndex < each index ifTrue: [ store append: each acceptedIn: term by: incarnation ] ] ].
 	match := prevIndex + entries size max: store base.
 	self advanceCommitTo: ((aMessage at: 7) min: match) into: someActions.
-	someActions add: { #send. aSender. { #appended. term. id. true. match. self copy } }
+	self validate.
+	someActions add: { #send. aSender. { #appended. term. id. true. match min: (self eligibleIndex max: store base). self copy } }
 ]
 
 { #category : #replication }
@@ -56,9 +61,11 @@ TesseraRaftNode >> advanceCommitTo: anIndex into: someActions [
 
 { #category : #replication }
 TesseraRaftNode >> advanceLeaderCommitInto: someActions [
-	"The highest index of my term that a majority holds is committed, and every entry before it; an earlier term's entry never by counting alone. Nothing at or below my log's base is counted: it was committed."
+	"The highest index of my term that a majority holds as eligible is committed, and every entry before it; an earlier term's entry never by counting alone (§6.4.3 'To learn late of a quorum is not to form one'). My followers' matches are their eligible indexes, and I count myself only through mine. Nothing at or below my log's base is counted: it was committed."
+	| own |
+	own := self eligibleIndex.
 	store lastIndex to: (commitIndex max: store base) + 1 by: -1 do: [ :n |
-		((store entryAt: n) term = self term and: [ (peers count: [ :each | (matchIndex at: each) >= n ]) + 1 >= self majority ])
+		((store entryAt: n) term = self term and: [ (peers count: [ :each | (matchIndex at: each) >= n ]) + (own >= n ifTrue: [ 1 ] ifFalse: [ 0 ]) >= self majority ])
 			ifTrue: [ ^ self advanceCommitTo: n into: someActions ] ]
 ]
 
@@ -76,14 +83,17 @@ TesseraRaftNode >> becomeLeader: aTime into: someActions [
 
 { #category : #elections }
 TesseraRaftNode >> campaign: aTime random: aRandom into: someActions [
-	"Begin an election in the next term, voting for myself (persisted first)."
+	"Begin an election in the next term, voting for myself (persisted first, then validated under a fence, so that my own vote counts only once it is eligible). Without a live lease I do not campaign: I wait for another deadline."
 	| term |
+	self isUnleased ifTrue: [ ^ self resetDeadline: aTime random: aRandom into: someActions ].
 	term := self term + 1.
 	self persistTerm: term vote: id.
 	role := #candidate.
-	votes := Set with: id.
+	votes := Set new.
 	leader := nil.
 	self resetDeadline: aTime random: aRandom into: someActions.
+	self validate ifFalse: [ ^ self ].
+	votes add: id.
 	peers do: [ :each | someActions add: { #send. each. { #requestVote. term. id. store lastIndex. store lastTerm } } ].
 	votes size >= self majority ifTrue: [ self becomeLeader: aTime into: someActions ]
 ]
@@ -115,7 +125,7 @@ TesseraRaftNode >> crash [
 
 { #category : #elections }
 TesseraRaftNode >> grant: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"RequestVote: a vote once per term, for a candidate whose log is at least as up to date as mine."
+	"RequestVote: a vote once per term, for a candidate whose log is at least as up to date as mine. Under a fence the vote is validated after it is durable, and granted in my answer only when the eligible vote is this one — also a repeated grant found on my disk (§6.4.3, L1685)."
 	| term vote upToDate granted |
 	term := self term.
 	vote := self votedFor.
@@ -124,7 +134,8 @@ TesseraRaftNode >> grant: aMessage from: aSender at: aTime random: aRandom into:
 	granted ifTrue: [
 		self persistTerm: term vote: (aMessage at: 3).
 		self resetDeadline: aTime random: aRandom into: someActions ].
-	someActions add: { #send. aSender. { #vote. term. id. granted } }
+	self validate.
+	someActions add: { #send. aSender. { #vote. term. id. granted and: [ self holdsEligibleVote: { term. aMessage at: 3 } ] } }
 ]
 
 { #category : #replication }
@@ -167,13 +178,15 @@ TesseraRaftNode >> persistTerm: aTerm vote: aVote [
 
 { #category : #proposing }
 TesseraRaftNode >> propose: aType home: aHome payload: someBytes into: someActions [
-	"As leader, append an entry of my term and send it; answer { index. term }, or nil when I am not leader. An entry whose storage class has no room left in my store is refused before effect (admits:size:, §2.4): TesseraLogExhausted, nothing appended."
+	"As leader, append an entry of my term and send it; answer { index. term }, or nil when I am not leader, or hold no live lease under a fence (§6.4.3: I write nothing then). An entry whose storage class has no room left in my store is refused before effect (admits:size:, §2.4): TesseraLogExhausted, nothing appended. Under a fence the entry is validated after it is durable, and I count it toward a quorum only once it is eligible (advanceLeaderCommitInto:)."
 	| index entry |
 	role = #leader ifFalse: [ ^ nil ].
+	self isUnleased ifTrue: [ ^ nil ].
 	(self admits: aType size: someBytes size) ifFalse: [ ^ TesseraLogExhausted new signal: (TesseraProfile storageClassOf: aType) ].
 	index := store lastIndex + 1.
 	entry := TesseraLogEntry group: group term: self term index: index home: aHome type: aType payload: someBytes.
 	store append: entry by: incarnation.
+	self validate.
 	peers do: [ :each | self sendAppendTo: each into: someActions ].
 	peers isEmpty ifTrue: [ self advanceLeaderCommitInto: someActions ].
 	^ { index. entry term }
@@ -181,9 +194,10 @@ TesseraRaftNode >> propose: aType home: aHome payload: someBytes into: someActio
 
 { #category : #messages }
 TesseraRaftNode >> receive: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"A message of another voter. One of a later term makes me a follower of that term first."
+	"A message of another voter. One of a later term makes me a follower of that term first. Without a live lease (isUnleased) I ignore what would have me write or report: a message of a later term, a vote request, an append, a snapshot (§6.4.3)."
 	(stopped or: [ role = #crashed ]) ifTrue: [ ^ self ].
-	[ (aMessage at: 2) > self term ifTrue: [ self stepDownTo: (aMessage at: 2) into: someActions ].
+	[ (self isUnleased and: [ (aMessage at: 2) > self term or: [ #(#requestVote #append #snapshot) includes: aMessage first ] ]) ifTrue: [ ^ self ].
+	(aMessage at: 2) > self term ifTrue: [ self stepDownTo: (aMessage at: 2) into: someActions ].
 	aMessage first = #requestVote ifTrue: [ ^ self grant: aMessage from: aSender at: aTime random: aRandom into: someActions ].
 	aMessage first = #vote ifTrue: [ ^ self count: aMessage at: aTime into: someActions ].
 	aMessage first = #append ifTrue: [ ^ self accept: aMessage from: aSender at: aTime random: aRandom into: someActions ].
@@ -218,7 +232,7 @@ TesseraRaftNode >> sendAppendTo: aPeer into: someActions [
 
 { #category : #initialization }
 TesseraRaftNode >> setId: anId peers: someIds group: aGroup store: aStore incarnation: anIncarnation timing: anArray [
-	"A voter over aStore; its commit index starts at the store's base, since a compacted prefix was committed (TM4's slice 4b2)."
+	"A voter over aStore; its commit index starts at the store's base, since a compacted prefix was committed (TM4's slice 4b2). Without a fence (fence:) it is TM2's plain Raft."
 	id := anId.
 	peers := someIds asArray.
 	group := aGroup.
@@ -235,6 +249,9 @@ TesseraRaftNode >> setId: anId peers: someIds group: aGroup store: aStore incarn
 	leader := nil.
 	stopped := false.
 	copies := Dictionary new.
+	fence := nil.
+	eligible := nil.
+	eligibleVote := nil.
 	store attach: anIncarnation
 ]
 
@@ -246,9 +263,11 @@ TesseraRaftNode >> start: aTime random: aRandom into: someActions [
 
 { #category : #elections }
 TesseraRaftNode >> stepDownTo: aTerm into: someActions [
+	"A later term: written, then validated under a fence (a change of term is a durable Raft write, §6.4.3)."
 	| wasLeader |
 	wasLeader := role = #leader.
 	self persistTerm: aTerm vote: nil.
+	self validate.
 	role := #follower.
 	votes := Set new.
 	leader := nil.
@@ -275,9 +294,14 @@ TesseraRaftNode >> term [
 
 { #category : #running }
 TesseraRaftNode >> timeout: aTime random: aRandom into: someActions [
-	"A timer: a leader's heartbeat when due, a follower's or candidate's election once its deadline passed; a timer that no longer applies does nothing."
+	"A timer: a leader's heartbeat when due, a follower's or candidate's election once its deadline passed; a timer that no longer applies does nothing. A leader without a live lease under a fence steps down in memory instead, and stops heartbeating, so that a leased voter can be elected (4f's Q3; leadership stays Raft's, L1703)."
 	(stopped or: [ role = #crashed ]) ifTrue: [ ^ self ].
-	[ role = #leader
+	[ (role = #leader and: [ self isUnleased ]) ifTrue: [
+		role := #follower.
+		leader := nil.
+		someActions add: { #follower. self term }.
+		^ self resetDeadline: aTime random: aRandom into: someActions ].
+	role = #leader
 		ifTrue: [ aTime >= heartbeatDue ifTrue: [ self heartbeat: aTime into: someActions ] ]
 		ifFalse: [ aTime >= deadline ifTrue: [ self campaign: aTime random: aRandom into: someActions ] ] ]
 		on: TesseraLogFault do: [ :e | e return: (self stopInto: someActions) ]
@@ -312,7 +336,7 @@ TesseraRaftNode >> sendSnapshotTo: aPeer into: someActions [
 
 { #category : #checkpoints }
 TesseraRaftNode >> install: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"InstallSnapshot (TM4's slice 4b2): a leader's checkpoint in place of the entries I lack. Refused for an earlier term; a cut my commit index has reached is answered as held; otherwise my store checks the content against its C and takes it (installSnapshot:home:cut:term:sum:by:), I note it ({ #installed. cut }), my commit index reaches the cut, and my home starts from the copy when it next applies. A store that refuses it (withheld, the quota, a failed checksum) leaves me unanswered: the leader sends again with its next heartbeat."
+	"InstallSnapshot (TM4's slice 4b2): a leader's checkpoint in place of the entries I lack. Refused for an earlier term; a cut my commit index has reached is answered as held; otherwise my store checks the content against its C and takes it (installSnapshot:home:cut:term:sum:by:), I note it ({ #installed. cut }), my commit index reaches the cut, and my home starts from the copy when it next applies. A store that refuses it (withheld, the quota, a failed checksum) leaves me unanswered: the leader sends again with its next heartbeat. Under a fence I validate before I answer, and the answer names no more than is eligible."
 	| term cut |
 	term := self term.
 	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0. self copy } } ].
@@ -326,7 +350,8 @@ TesseraRaftNode >> install: aMessage from: aSender at: aTime random: aRandom int
 			do: [ :e | e return: nil ]) ifNil: [ ^ self ].
 		someActions add: { #installed. cut }.
 		self advanceCommitTo: cut into: someActions ].
-	someActions add: { #send. aSender. { #appended. term. id. true. cut. self copy } }
+	self validate.
+	someActions add: { #send. aSender. { #appended. term. id. true. cut min: (self eligibleIndex max: store base). self copy } }
 ]
 
 { #category : #proposing }
@@ -362,4 +387,67 @@ TesseraRaftNode >> countEntries [
 		classBytes at: class put: (classBytes at: class ifAbsent: [ 0 ]) + each payload size ].
 	countedThrough := last.
 	countedTerm := store termAt: last
+]
+
+{ #category : #fencing }
+TesseraRaftNode >> fence: aFence [
+	"Write and report under aFence, my incarnation's lease holder (§6.4.3; TesseraLeaseHolder, or anything that answers isLive). I start from my store's record of eligibility: nothing beyond it is eligible until I validate (L1686); without one, nothing after my base."
+	| held |
+	fence := aFence.
+	held := store eligibility.
+	held isNil
+		ifTrue: [
+			eligible := { store base. store termAt: store base }.
+			eligibleVote := nil ]
+		ifFalse: [
+			eligible := { held at: 1. held at: 2 }.
+			eligibleVote := { held at: 3. held at: 4 } ]
+]
+
+{ #category : #fencing }
+TesseraRaftNode >> isUnleased [
+	"Whether I am fenced and hold no live lease: I then write nothing durably and report nothing."
+	^ fence notNil and: [ fence isLive not ]
+]
+
+{ #category : #fencing }
+TesseraRaftNode >> validate [
+	"Validate the fence after my durable writes and before a report (§6.4.3, the second option of L1676): under a live lease, what my store holds durably now is eligible — my log through its last entry, by index and term, my term and my vote — and my store records it, after the validation (L1687). Answers whether the fence validated; without a fence it always does, and nothing is recorded."
+	| termAndVote record |
+	fence isNil ifTrue: [ ^ true ].
+	fence isLive ifFalse: [ ^ false ].
+	termAndVote := store termAndVote.
+	record := { store lastIndex. store lastTerm. termAndVote first. termAndVote last }.
+	eligible := { record at: 1. record at: 2 }.
+	eligibleVote := { record at: 3. record at: 4 }.
+	store eligibility = record ifFalse: [ store recordEligibility: record by: incarnation ].
+	^ true
+]
+
+{ #category : #fencing }
+TesseraRaftNode >> eligibleIndex [
+	"The last index of my log a report may name (L1685): my store's last without a fence."
+	fence isNil ifTrue: [ ^ store lastIndex ].
+	^ eligible first min: store lastIndex
+]
+
+{ #category : #fencing }
+TesseraRaftNode >> eligibility [
+	"{ { logIndex. logTerm }. { term. vote } } as far as they are eligible, or nil without a fence."
+	fence isNil ifTrue: [ ^ nil ].
+	^ { eligible. eligibleVote }
+]
+
+{ #category : #fencing }
+TesseraRaftNode >> revalidate [
+	"My owner's call when my fence may have become live with nothing to write (a lease taken): what is durable becomes eligible now. Answers whether the fence validated."
+	(stopped or: [ role = #crashed ]) ifTrue: [ ^ false ].
+	^ [ self validate ] on: TesseraLogFault do: [ :e | e return: false ]
+]
+
+{ #category : #fencing }
+TesseraRaftNode >> holdsEligibleVote: aTermAndVote [
+	"Whether aTermAndVote { term. vote } is my eligible term and vote; always without a fence."
+	fence isNil ifTrue: [ ^ true ].
+	^ eligibleVote = aTermAndVote
 ]
