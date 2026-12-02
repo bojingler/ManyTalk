@@ -1,10 +1,10 @@
-"I am what a home's replica is started with (TESSERA §1.1.2, §6.4.1): its home ID and timeline, the identity of its group's log, the name of its root object's class and the names of the classes its objects may have (a class is no value, so it is named, ADR-T01 B), the reservation of serials the identity authority made for it and the reservation of its effect IDs (§6.4.1: ""Effect IDs come from durable non-reusing reservations""; none when not given, so that effect-producing work is not admitted, AllocationExhausted), the code manifest identity its receipts name (§1.1.6), and the identity authority's credential and floor, as signed bytes, under which it verifies a statement of a session's issuance (§1.4, §6.5.5). A leader allocates from blocks it takes from the reservations (§1.1.1, 'Allocation by term'): blockSerials and blockEffects are a block's size, reserveSerials and reserveEffects what the blocks it holds must still supply before it admits a turn — the most one turn may take —; P0-default-22's values (2^14 and 2^8 a block, 10,000 OIDs and 16 effect IDs a turn) unless a gate run shrinks them (withBlocksOf:effects:reserving:and:). queuePositions and groupBound size the leader's attempt queue and each of its waiting groups (§6.2; 1,024 and 64), which a gate run may scale and must report (Appendix A, Service envelope; withQueueOf:groupsOf:). tickInterval (microseconds) and rateBound (a Fraction) are the ledger of elapsed time's (§1.5): the profile's 60 seconds, which a gate run scales with T_retire and must report, and its timer's rate bound 1.01 (Appendix A, Elapsed-time evidence; withTicksOf:rateBound:). retireAfter is T_retire and inclusionLag the inclusion lag bound, both in microseconds (§1.5; Appendix A: 24 hours and 1 hour), which a gate run may scale — T_retire to no less than 60 seconds — and must report (withRetirementAfter:inclusionLag:). dispositionPeriod (microseconds) and dispositionBound (units of 8 bytes) are those of the records of compacted sessions' dispositions (§1.5; Appendix A: 30 days and 65,536 units), which a gate run may scale — the period to no less than 60 seconds — and must report (withDispositionsFor:bound:)."
+"I am what a home's replica is started with (TESSERA §1.1.2, §6.4.1): its home ID and timeline, the identity of its group's log, the name of its root object's class and the names of the classes its objects may have (a class is no value, so it is named, ADR-T01 B), the reservation of serials the identity authority made for it and the reservation of its effect IDs (§6.4.1: ""Effect IDs come from durable non-reusing reservations""; none when not given, so that effect-producing work is not admitted, AllocationExhausted), the code manifest identity its receipts name (§1.1.6), and the identity authority's credential and floor, as signed bytes, under which it verifies a statement of a session's issuance (§1.4, §6.5.5). A leader allocates from blocks it takes from the reservations (§1.1.1, 'Allocation by term'): blockSerials and blockEffects are a block's size, reserveSerials and reserveEffects what the blocks it holds must still supply before it admits a turn — the most one turn may take —; P0-default-22's values (2^14 and 2^8 a block, 10,000 OIDs and 16 effect IDs a turn) unless a gate run shrinks them (withBlocksOf:effects:reserving:and:). queuePositions and groupBound size the leader's attempt queue and each of its waiting groups (§6.2; 1,024 and 64), which a gate run may scale and must report (Appendix A, Service envelope; withQueueOf:groupsOf:). tickInterval (microseconds) and rateBound (a Fraction) are the ledger of elapsed time's (§1.5): the profile's 60 seconds, which a gate run scales with T_retire and must report, and its timer's rate bound 1.01 (Appendix A, Elapsed-time evidence; withTicksOf:rateBound:). retireAfter is T_retire and inclusionLag the inclusion lag bound, both in microseconds (§1.5; Appendix A: 24 hours and 1 hour), which a gate run may scale — T_retire to no less than 60 seconds — and must report (withRetirementAfter:inclusionLag:). dispositionPeriod (microseconds) and dispositionBound (units of 8 bytes) are those of the records of compacted sessions' dispositions (§1.5; Appendix A: 30 days and 65,536 units), which a gate run may scale — the period to no less than 60 seconds — and must report (withDispositionsFor:bound:). outboxQuota is the bytes of pending outbox items the home may hold, each item charged at its full self-contained size at admission (§2.4, 'Outbox backlog isolation'; Appendix A: 32 MiB per home, and 256 MiB per group, which a group of the port, carrying one home, never reaches first), which a gate run may scale and must report (withOutboxQuota:). maxBatch is the number of requests one entry may carry (Appendix A, Batching: 1 for the conformance run), carried as a parameter for the model and the harness (§7.1); home batches (§1.2) are optional in Phase 0 and not built, so a configuration with another value is refused (withMaxBatch:). Every copy is made by copyWith:, which carries every field."
 Class {
 	#name : #TesseraHomeConfiguration,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound ],
-	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound ],
+	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch ],
+	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch ],
 	#category : 'Tessera-Homes'
 }
 
@@ -107,20 +107,15 @@ TesseraHomeConfiguration >> setHome: aHome timeline: aTimeline group: aGroup roo
 	retireAfter := TesseraProfile retireMicros.
 	inclusionLag := TesseraProfile inclusionLagMicros.
 	dispositionPeriod := TesseraProfile dispositionPeriodMicros.
-	dispositionBound := TesseraProfile dispositionBound
+	dispositionBound := TesseraProfile dispositionBound.
+	outboxQuota := TesseraProfile outboxQuota.
+	maxBatch := TesseraProfile maxBatch
 ]
 
 { #category : #copying }
 TesseraHomeConfiguration >> withBlocksOf: aSerialCount effects: anEffectCount reserving: aSerialReserve and: anEffectReserve [
 	"This configuration with blocks of aSerialCount OIDs and anEffectCount effect IDs, a leader holding aSerialReserve OIDs and anEffectReserve effect IDs before it admits a turn: the shrunk blocks of a gate run (Appendix A, Identity reservations)."
-	^ self class basicNew
-		setHome: home timeline: timeline group: group root: rootClass classes: classNames serials: { lowSerial. highSerial } effects: { lowEffect. highEffect } manifest: manifest credential: credential floor: floor;
-		setBlocksOf: aSerialCount effects: anEffectCount reserving: aSerialReserve and: anEffectReserve;
-		setQueueOf: queuePositions groupsOf: groupBound;
-		setTicksOf: tickInterval rateBound: rateBound;
-		setRetireAfter: retireAfter inclusionLag: inclusionLag;
-		setDispositionsFor: dispositionPeriod bound: dispositionBound;
-		complete
+	^ self copyWith: [ :copy | copy setBlocksOf: aSerialCount effects: anEffectCount reserving: aSerialReserve and: anEffectReserve ]
 ]
 
 { #category : #initialization }
@@ -154,14 +149,7 @@ TesseraHomeConfiguration >> reserveEffects [
 { #category : #copying }
 TesseraHomeConfiguration >> withQueueOf: aPositionCount groupsOf: aGroupBound [
 	"This configuration with an attempt queue of aPositionCount positions and waiting groups of at most aGroupBound members: the scaled service envelope of a gate run (Appendix A)."
-	^ self class basicNew
-		setHome: home timeline: timeline group: group root: rootClass classes: classNames serials: { lowSerial. highSerial } effects: { lowEffect. highEffect } manifest: manifest credential: credential floor: floor;
-		setBlocksOf: blockSerials effects: blockEffects reserving: reserveSerials and: reserveEffects;
-		setQueueOf: aPositionCount groupsOf: aGroupBound;
-		setTicksOf: tickInterval rateBound: rateBound;
-		setRetireAfter: retireAfter inclusionLag: inclusionLag;
-		setDispositionsFor: dispositionPeriod bound: dispositionBound;
-		complete
+	^ self copyWith: [ :copy | copy setQueueOf: aPositionCount groupsOf: aGroupBound ]
 ]
 
 { #category : #initialization }
@@ -201,27 +189,13 @@ TesseraHomeConfiguration >> tickInterval [
 { #category : #copying }
 TesseraHomeConfiguration >> withTicksOf: someMicros rateBound: aRate [
 	"This configuration with a tick interval of someMicros microseconds and a timer rate bound of aRate (a number at least 1): a gate run's scaled interval, which it must report (Appendix A, Elapsed-time evidence)."
-	^ self class basicNew
-		setHome: home timeline: timeline group: group root: rootClass classes: classNames serials: { lowSerial. highSerial } effects: { lowEffect. highEffect } manifest: manifest credential: credential floor: floor;
-		setBlocksOf: blockSerials effects: blockEffects reserving: reserveSerials and: reserveEffects;
-		setQueueOf: queuePositions groupsOf: groupBound;
-		setTicksOf: someMicros rateBound: aRate;
-		setRetireAfter: retireAfter inclusionLag: inclusionLag;
-		setDispositionsFor: dispositionPeriod bound: dispositionBound;
-		complete
+	^ self copyWith: [ :copy | copy setTicksOf: someMicros rateBound: aRate ]
 ]
 
 { #category : #copying }
 TesseraHomeConfiguration >> withRetirementAfter: retireMicros inclusionLag: lagMicros [
 	"This configuration with T_retire of retireMicros and an inclusion lag bound of lagMicros microseconds: a gate run's scaled values (T_retire no less than 60 seconds), which it must report (Appendix A)."
-	^ self class basicNew
-		setHome: home timeline: timeline group: group root: rootClass classes: classNames serials: { lowSerial. highSerial } effects: { lowEffect. highEffect } manifest: manifest credential: credential floor: floor;
-		setBlocksOf: blockSerials effects: blockEffects reserving: reserveSerials and: reserveEffects;
-		setQueueOf: queuePositions groupsOf: groupBound;
-		setTicksOf: tickInterval rateBound: rateBound;
-		setRetireAfter: retireMicros inclusionLag: lagMicros;
-		setDispositionsFor: dispositionPeriod bound: dispositionBound;
-		complete
+	^ self copyWith: [ :copy | copy setRetireAfter: retireMicros inclusionLag: lagMicros ]
 ]
 
 { #category : #initialization }
@@ -245,14 +219,7 @@ TesseraHomeConfiguration >> inclusionLag [
 { #category : #copying }
 TesseraHomeConfiguration >> withDispositionsFor: periodMicros bound: someUnits [
 	"This configuration with a disposition period of periodMicros microseconds and a disposition bound of someUnits units of 8 bytes: a gate run's scaled values (the period no less than 60 seconds), which it must report (Appendix A, Session dispositions)."
-	^ self class basicNew
-		setHome: home timeline: timeline group: group root: rootClass classes: classNames serials: { lowSerial. highSerial } effects: { lowEffect. highEffect } manifest: manifest credential: credential floor: floor;
-		setBlocksOf: blockSerials effects: blockEffects reserving: reserveSerials and: reserveEffects;
-		setQueueOf: queuePositions groupsOf: groupBound;
-		setTicksOf: tickInterval rateBound: rateBound;
-		setRetireAfter: retireAfter inclusionLag: inclusionLag;
-		setDispositionsFor: periodMicros bound: someUnits;
-		complete
+	^ self copyWith: [ :copy | copy setDispositionsFor: periodMicros bound: someUnits ]
 ]
 
 { #category : #initialization }
@@ -271,4 +238,55 @@ TesseraHomeConfiguration >> dispositionPeriod [
 TesseraHomeConfiguration >> dispositionBound [
 	"The disposition bound in units of 8 bytes (§1.5; Appendix A: 65,536)."
 	^ dispositionBound
+]
+
+{ #category : #copying }
+TesseraHomeConfiguration >> copyWith: aBlock [
+	"A copy of this configuration, every field carried, with what aBlock sets on it before it is completed: the one way the copying methods make theirs."
+	| copy |
+	copy := self class basicNew.
+	copy
+		setHome: home timeline: timeline group: group root: rootClass classes: classNames serials: { lowSerial. highSerial } effects: { lowEffect. highEffect } manifest: manifest credential: credential floor: floor;
+		setBlocksOf: blockSerials effects: blockEffects reserving: reserveSerials and: reserveEffects;
+		setQueueOf: queuePositions groupsOf: groupBound;
+		setTicksOf: tickInterval rateBound: rateBound;
+		setRetireAfter: retireAfter inclusionLag: inclusionLag;
+		setDispositionsFor: dispositionPeriod bound: dispositionBound;
+		setOutboxQuota: outboxQuota;
+		setMaxBatch: maxBatch.
+	aBlock value: copy.
+	^ copy complete
+]
+
+{ #category : #initialization }
+TesseraHomeConfiguration >> setOutboxQuota: aByteCount [
+	outboxQuota := aByteCount
+]
+
+{ #category : #initialization }
+TesseraHomeConfiguration >> setMaxBatch: aCount [
+	maxBatch := aCount
+]
+
+{ #category : #accessing }
+TesseraHomeConfiguration >> outboxQuota [
+	^ outboxQuota
+]
+
+{ #category : #accessing }
+TesseraHomeConfiguration >> maxBatch [
+	^ maxBatch
+]
+
+{ #category : #copying }
+TesseraHomeConfiguration >> withOutboxQuota: aByteCount [
+	"This configuration with an outbox quota of aByteCount bytes of pending items: a gate run's scaled value, which it must report (Appendix A, Outbox quota)."
+	^ self copyWith: [ :copy | copy setOutboxQuota: aByteCount ]
+]
+
+{ #category : #copying }
+TesseraHomeConfiguration >> withMaxBatch: aCount [
+	"This configuration with entries of at most aCount requests (Appendix A, Batching). Home batches (§1.2) are optional in Phase 0 and not built: any other value than 1 is refused."
+	aCount = 1 ifFalse: [ ^ self error: 'home batches (maxBatch above 1) are not built; maxBatch is 1 (Appendix A, Batching)' ].
+	^ self copyWith: [ :copy | copy setMaxBatch: aCount ]
 ]

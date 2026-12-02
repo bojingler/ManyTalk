@@ -101,8 +101,10 @@ browser tools.
 
 The profile P0-default-22's bounds hold (`TesseraProfile`), and a turn that passes one is
 `NotAdmitted` and records nothing: at most sixteen effects or 64 KiB of encoded instructions, a
-result of 64 KiB, a transition charged 960 KiB (R5.5), an entry of 1 MiB. A turn's cost grows
-with what it writes, not with the size of its home (ADR-T01's TM2 notes).
+result of 64 KiB, a transition charged 960 KiB (R5.5), an entry of 1 MiB. A turn with effects is
+also refused, `NotAdmitted(OutboxBacklogExceeded)`, when its outbox items do not fit what is left
+of the home's outbox quota (32 MiB of pending items, §2.4); a turn without effects is not. A
+turn's cost grows with what it writes, not with the size of its home (ADR-T01's TM2 notes).
 
 ## Where to go next
 

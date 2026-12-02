@@ -717,3 +717,93 @@ TesseraHomeTest >> testACheckpointKeepsTheImmutableFlag [
 	answer := self ask: replica to: #query: with: (TesseraTce encode: (TesseraRecords queryReceiver: rootRef operation: (TesseraRecords sendOperation: #isImmutable:) arguments: { item } declared: #())).
 	self assert: answer value description: 'the recovered home holds the flag'
 ]
+
+{ #category : #helpers }
+TesseraHomeTest >> reopenWithOutboxQuota: aByteCount [
+	"Replace the test's home by one over a fresh log, its configuration the same but for an outbox quota of aByteCount bytes, as a gate run may scale it (Appendix A, Outbox quota): the same home, reservations and root."
+	configuration := configuration withOutboxQuota: aByteCount.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log.
+	rootRef := self ask: home to: #open
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> chargeOfItem: someBytes [
+	"What the outbox quota is charged at admission for the item whose OBX's canonical bytes are someBytes (R8): the item with its transition's term, index and revision at their largest, 2^64 - 1, as the leader encodes it before its entry has them."
+	| item largest transition |
+	largest := (2 raisedTo: 64) - 1.
+	item := TesseraTce decode: someBytes.
+	transition := { (item at: 5) first. largest. largest. (item at: 5) at: 4. largest }.
+	^ (TesseraTce encode: ((1 to: item size) collect: [ :i | i = 5 ifTrue: [ transition ] ifFalse: [ item at: i ] ])) size
+]
+
+{ #category : #'tests - outbox quota' }
+TesseraHomeTest >> testTheOutboxQuotaChargesAnItemAtItsLargestSize [
+	"§2.4, 'Outbox backlog isolation': each pending item is charged to the outbox quota at its full self-contained size, at admission (Appendix A, Outbox record), before its entry has a term, an index and a revision. The leader charges the item with those three at their largest, nine bytes each: an outbox quota one byte smaller than that refuses the request — NotAdmitted(OutboxBacklogExceeded), nothing in the outbox, the key unrecorded —, a quota of exactly that admits it, and the item applied is the same, no larger than its charge."
+	| item charge refused committed |
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	self assert: (self submit: #ship:of: with: { 1. 'widget' } token: 't2') isCommitted.
+	item := (self ask: home to: #outboxItems) first at: 3.
+	charge := self chargeOfItem: item.
+	self assert: charge - item size = 24 description: 'term, index and revision, one byte each when applied, nine bytes each in the charge'.
+	self reopenWithOutboxQuota: charge - 1.
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	refused := self submit: #ship:of: with: { 1. 'widget' } token: 't2'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #OutboxBacklogExceeded.
+	self assert: (self ask: home to: #outboxItems) isEmpty.
+	self assert: (self lookUp: #ship:of: with: { 1. 'widget' } token: 't2') kind equals: #unrecorded.
+	self reopenWithOutboxQuota: charge.
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	committed := self submit: #ship:of: with: { 1. 'widget' } token: 't2'.
+	self assert: committed isCommitted.
+	self assert: ((self ask: home to: #outboxItems) first at: 3) = item description: 'the same item as on a home with the default quota'.
+	self assert: (self ask: home to: #outboxBacklog) equals: item size
+]
+
+{ #category : #'tests - outbox quota' }
+TesseraHomeTest >> testAFullOutboxRefusesOnlyEffectProducingMutations [
+	"§2.4, 'Outbox backlog isolation', rules 1 and 2: a home at its outbox quota refuses a new effect-producing mutation with NotAdmitted(OutboxBacklogExceeded), which proposes nothing and is not recorded against the key — a lookup finds the key unrecorded, and its retry is refused again while the backlog stands (in Phase 0a no item leaves the outbox; dispatch is Phase 0c's) —, while a mutation without effects, a strict read, a retry lookup and a retry of a recorded effect-producing key are answered as before."
+	| charge shipped before refused |
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't0'.
+	self submit: #ship:of: with: { 1. 'widget' } token: 't1'.
+	charge := self chargeOfItem: ((self ask: home to: #outboxItems) first at: 3).
+	self reopenWithOutboxQuota: charge * 2.
+	self submit: #stock:count: with: { 'widget'. 9 } token: 't0'.
+	shipped := self submit: #ship:of: with: { 1. 'widget' } token: 't1'.
+	self assert: shipped isCommitted.
+	self assert: (self submit: #ship:of: with: { 1. 'widget' } token: 't2') isCommitted.
+	before := self entries.
+	refused := self submit: #ship:of: with: { 1. 'widget' } token: 't3'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #OutboxBacklogExceeded.
+	self assert: self entries = before description: 'the refusal proposed nothing'.
+	self assert: (self lookUp: #ship:of: with: { 1. 'widget' } token: 't3') kind equals: #unrecorded.
+	self assert: (self submit: #ship:of: with: { 1. 'widget' } token: 't3') text equals: #OutboxBacklogExceeded.
+	self assert: (self submit: #stock:count: with: { 'gadget'. 4 } token: 't4') isCommitted.
+	self assert: (self query: #countOf: with: { 'widget' }) result equals: 7.
+	self assert: (self submit: #ship:of: with: { 1. 'widget' } token: 't1') receipt equals: shipped receipt.
+	self assert: (self ask: home to: #outboxItems) size equals: 2.
+	self assert: (self ask: home to: #outboxBacklog) <= (charge * 2)
+]
+
+{ #category : #'tests - outbox quota' }
+TesseraHomeTest >> testTheConfigurationCarriesTheBoundsOfAGateRun [
+	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1); a gate run scales the first, and each copying method changes what it sets alone (copyWith:). maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
+	| scaled |
+	self assert: configuration outboxQuota equals: TesseraProfile outboxQuota.
+	self assert: configuration maxBatch equals: 1.
+	scaled := (((configuration withOutboxQuota: 4096) withQueueOf: 8 groupsOf: 2) withRetirementAfter: 60000000 inclusionLag: 1000000) withMaxBatch: 1.
+	self assert: scaled outboxQuota equals: 4096.
+	self assert: scaled maxBatch equals: 1.
+	self assert: scaled queuePositions equals: 8.
+	self assert: scaled groupBound equals: 2.
+	self assert: scaled retireAfter equals: 60000000.
+	self assert: scaled inclusionLag equals: 1000000.
+	self assert: scaled tickInterval equals: configuration tickInterval.
+	self assert: scaled dispositionBound equals: configuration dispositionBound.
+	self assert: scaled blockSerials equals: configuration blockSerials.
+	self assert: scaled home equals: configuration home.
+	self assert: scaled manifest equals: configuration manifest.
+	self should: [ configuration withMaxBatch: 2 ] raise: Error
+]

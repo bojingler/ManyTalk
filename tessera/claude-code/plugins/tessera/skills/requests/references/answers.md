@@ -67,7 +67,7 @@ A caller below the façade — a raw delivery (`Tessera attemptOn:…`), another
 | `#sessionRetired` | yes | the key's session was compacted at the home (§1.4 rule 1, ahead of every other rule); `disposition` is `#NoAdmissions`, `#HadAdmissions`, or nil once the home dropped the record of it (§1.5) | as `TesseraSessionRetired` above |
 | `#closed` | yes | a request to close a session (`TesseraSessionClose`) committed `SessionClose`, or found it committed; `revision` is the first closure's (§1.5) | done; it closes the session at this home only, the authority closes it everywhere |
 | `#outcomeUnknown` | no | the attempt may or may not have committed (§2.5) | retry the same key |
-| `#notAdmitted` | no | this delivery proposed nothing; `text` names why: `QueueFull`, `BindingNotRetained`, `SessionUnverified`, `AllocationExhausted`, `LimitExceeded(…)` | retry the same key, except for `LimitExceeded`, which repeats |
+| `#notAdmitted` | no | this delivery proposed nothing; `text` names why: `QueueFull`, `BindingNotRetained`, `SessionUnverified`, `AllocationExhausted`, `OutboxBacklogExceeded` (the home's outbox has no room for the request's effects, §2.4), `LimitExceeded(…)` | retry the same key, except for `LimitExceeded`, which repeats; `OutboxBacklogExceeded` repeats while the outbox is full, and in Phase 0a nothing drains it |
 | `#redirect` | no | this replica does not lead; `text` hints the leader | send to the leader, same key |
 | `#malformed`, `#unauthorized` | no | refused before acceptance; a request to close another caller's session is `#unauthorized` | fix the request |
 | `#read` | yes | a strict query's result; `revision` its observation's | done |

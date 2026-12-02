@@ -76,6 +76,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   (`#sessionRetired`; the façade signals `TesseraSessionRetired`). `TesseraSessionCompactionTest`
   covers §7.3 steps 1 to 5 and 12 for sessions compacted one by one, a change of leader, the
   bound and a restart from a copy.
+- **The outbox quota and `maxBatch`** (TM4's slice 4e, first part; §2.4, §1.5): a transition
+  with effects is admitted only while the bytes of the pending outbox items and of its own items
+  stay within the home's outbox quota (32 MiB, scaled by gate runs: `withOutboxQuota:`); each
+  item is charged at admission at a safe upper bound of its self-contained size, its term, index
+  and revision taken at their largest. Otherwise the request is `NotAdmitted(OutboxBacklogExceeded)`
+  and records nothing; mutations without effects, reads, lookups and control transitions go on.
+  In Phase 0a no item leaves the outbox, so a full outbox refuses effects until 0c's dispatch.
+  The configuration also carries `maxBatch` (1; another value is refused, home batches are not
+  built), each copy now made by one method that carries every field. `TesseraHomeTest` covers
+  the charge at its boundary, a full outbox and what goes on beside it.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own).
 

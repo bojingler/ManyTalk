@@ -2154,3 +2154,40 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     dropped after its period, the token then with no disposition, the shortest time kept no
     less than the period); the bound dropping the oldest record first; markers and records
     across a restart from a copy. `TesseraRequestsTest`: the façade's signals.
+- **Bounds: the outbox quota and `maxBatch`** (slice 4e, first part; 2026-12-02; §2.4
+  L1022–1041, §1.5 L893, §2.5 L1065–1068, Appendix A L3261, L3277, L3295).
+  - **The charge.** A pending item is charged to the outbox quota at its full self-contained
+    size when its transition is admitted (L893). The leader evaluates before it proposes, so it
+    knows every part of each item but what the entry's commit gives it: the term, the index and
+    the revision in the transition's identity (R8). It encodes each item with those three at
+    2^64 − 1, nine bytes each, a safe upper bound (L893, L1033): 24 bytes per item above the
+    item applied while they are below 24. The backlog is the bytes of the pending items as
+    applied (`outboxBacklog`), a function of the applied state, summed when asked.
+  - **The refusal.** After the evaluation, and after the recorded rejections (a rejected turn
+    has no effects), a transition with effects whose items would pass the quota is
+    `NotAdmitted(OutboxBacklogExceeded)`: nothing is recorded, the evaluation's private changes
+    are discarded and the IDs it took stay burned, as for every refusal (L1038, L1068).
+    Mutations without effects, reads, lookups and every control transition are not held back
+    (L1039–1040): the check sits where a transition gains effects, and nowhere else.
+  - **Not at step 3.** §2.5 claim 3 (L1065) lets step 3 end an attempt before its evaluation
+    when the outbox quota is exhausted. The port does not: only the evaluation shows whether a
+    transition has effects, and L1039 keeps a mutation without effects eligible. This is a
+    finding against the text, for the administrator.
+  - **One home per group.** A group of the port carries one home, so the group's quota of
+    256 MiB is never reached before the home's 32 MiB; a check across the homes of a group comes
+    with several homes in one group.
+  - **Phase 0a.** No item leaves the outbox before Phase 0c's registration and dispatch (TM6),
+    so a full outbox refuses effects for good; item 4 of the drain test (L2487–2494) and its
+    repetition with an `UnresolvedDelivery` are 0c's.
+  - **`maxBatch`.** The configuration carries it (L3261, §7.1 L2082): 1, and any other value is
+    refused, since home batches (§1.2 L548) are optional in Phase 0 and not built. The history
+    format's version 2 (4g) writes it for the checker and the model.
+  - **The configuration.** It adds `outboxQuota` and `maxBatch`, the profile's values by
+    default. Every copying method now goes through `copyWith:`, which carries every field, so a
+    field added later cannot be dropped by one of them.
+  - **Tested** (`TesseraHomeTest`): the charge at its boundary (a quota one byte below an item's
+    charge refuses it, with nothing in the outbox and the key unrecorded; a quota of the charge
+    admits it, the item applied the same as under the default quota); a full outbox (an
+    effect-producing request refused, proposing nothing, unrecorded, and refused again on retry;
+    a mutation without effects, a strict read and a retry of a recorded key answered); the
+    configuration's defaults, copies and `maxBatch`.

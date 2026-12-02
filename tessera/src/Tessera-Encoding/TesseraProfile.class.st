@@ -167,3 +167,33 @@ TesseraProfile class >> dispositionBound [
 	"Appendix A, Session dispositions: the disposition bound, 65,536 units of 8 bytes (about 0.5 MiB of control state), counted as §1.5 counts it — two for each sub-run of a record's run, one for the baseline of its period, one for each session with admissions it names."
 	^ 65536
 ]
+
+{ #category : #outbox }
+TesseraProfile class >> outboxQuota [
+	"Appendix A, Outbox quota: 32 MiB of pending outbox items per home, each charged at its full self-contained size at admission (§2.4, 'Outbox backlog isolation'). A home at its quota refuses effect-producing mutations with NotAdmitted(OutboxBacklogExceeded); gate runs may scale it and must report the value used."
+	^ 33554432
+]
+
+{ #category : #outbox }
+TesseraProfile class >> groupOutboxQuota [
+	"Appendix A, Outbox quota: 256 MiB of pending outbox items per group (§2.4). A group of the port carries one home, whose own quota is the smaller."
+	^ 268435456
+]
+
+{ #category : #outbox }
+TesseraProfile class >> outboxRecordBound [
+	"Appendix A, Outbox record: the self-contained outbox items of one request (§1.5) come to at most 256 KiB, charged in full to the outbox quota at admission. A request within the key, binding and effect bounds stays under it."
+	^ 262144
+]
+
+{ #category : #storage }
+TesseraProfile class >> homeQuota [
+	"Appendix A, Per-home quota: 1 GiB of a home's entries and checkpoint copy in its voter's store (§2.4). Gate runs may scale it and must report the value used."
+	^ 1073741824
+]
+
+{ #category : #batching }
+TesseraProfile class >> maxBatch [
+	"Appendix A, Batching: maxBatch = 1 request per entry for the conformance run; the model and the harness carry it as a parameter (§7.1). Home batches (§1.2, maxBatch above 1) are optional in Phase 0 and not built."
+	^ 1
+]
