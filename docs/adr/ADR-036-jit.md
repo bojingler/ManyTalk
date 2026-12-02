@@ -6,7 +6,8 @@ code changed. Reviewed and revised the same day, the findings and their resoluti
 WS-J0A's numbers cited and E.7 applied the same day (05:13 onward), which added question 8; its
 eight questions decided by D164 (2026-12-01 about 11:20), every one as recommended. It stays
 Proposed until J0's go/no-go. The spike of E is slice WS-J0C's, after this record and WS-J0A; J0's
-go/no-go follows the spike.
+go/no-go follows the spike. The spike was built and read by WS-J0C on 2026-12-02 (its notes at the
+end): E.6 gives go; the go/no-go is the administrator's.
 Date: 2026-12-01
 Spec: §3.3, §4.10, §5.2, §6, §8.2, §8.3, §16 to §20, §21 to §26, §28.3, §28.5, §29, §32, §34.4.
 ADR-001, -002, -003, -004, -006, -007, -011, -015, -019, -020, -021, -022, -023, -024, -026, -028,
@@ -1162,3 +1163,156 @@ heaviest tests 0.73 on the release machine; no row slower than its base.
 - **Not done in T0** (A.1): threaded dispatch, superinstructions, the frame record not copied;
   dispatch's remaining share is J0C's denominator and, if the spike reads marginal or no-go, a
   later bounded look (D75).
+
+## Implementation notes (slice WS-J0C: the spike, 2026-12-02)
+
+The spike of E, built on the branch `ws-j0c` from main e7575b2a (it never merges; what merges is
+these notes and `RESULTS.md`'s section "J0C: the JIT's spike (WS-J0C)"). `crates/mt-jit` holds
+every `unsafe` block of it, each with its `// SAFETY:` comment, and is compiled into `mt-interp`
+and `manytalk` only with the measuring feature `jit-spike`, which no shipped build has
+(`cargo build --release` without it builds what main's does: the workspace's default members leave
+`mt-jit` out). `MANYTALK_JIT_SPIKE=1` turns it on, `stress` adds B.1's exit stress; unset, the
+same binary runs the interpreter with the feature's frame record (E.5's off arm). No dependency.
+
+**What it compiles (E.1).** arm64, the `Plain` mode, every method and block at its first
+activation (`run_jit`'s look or an inline cache's fill), each instruction in one of three forms:
+
+- compiled in full: the temporaries (the value stack's slot, or the materialised `Context`'s after
+  a `createBlock` or `thisContext`), the receiver's variables and `pushGlobal`'s sealed binding
+  through ADR-002's dispatch inline (B.4), `pushOuterTemporary`, the literals and constants,
+  `send` and `sendSpecial` through monomorphic inline caches (the SmallInteger and identity fast
+  paths inline, every other `sendSpecial` a compiled send through its own cache), the jumps, the
+  local returns, `pop` and `dup`;
+- by a helper call: `createBlock` (the interpreter's `create_block`, a GC point) and every
+  primitive a cache resolves to (through the registry, then `yield_requested` tested);
+- left to the interpreter (an exit, the instruction executed there, compiled code entered again at
+  the next entry point): `pushThisContext`, the outer stores, `storeGlobal` and
+  `popStoreGlobal`, `superSend`, `returnNonLocal`, `createBlock` with copied values.
+
+The eight `interp` rows exit only where a quantum's budget ends (and some twenty times at
+start-up); the `block` row once an iteration, after `value:`'s primitive pushes the block's frame,
+the return then linked to the caller's continuation (E.1).
+
+**What it includes (E.3)**, each with its place in the code:
+
+- Interpreter-shaped frames and value stack: compiled code reads and writes `Process.frames`'
+  records and `Process.stack`'s slots where the interpreter does; a compiled send's callee pushes
+  its frame record whole as `Frame::new` and `push_frame` make it — the process's generation
+  counter advanced and stamped, its attempt epoch copied — with B.10's code field (the code-table
+  index, the native continuation and the `pc` it belongs to); `Frame` is `#[repr(C)]`, its enums
+  `#[repr(C, u8)]`, in the feature's build.
+- `run_jit`, chosen once per quantum in `run_for` (one test of the session's flag), with entry
+  points at 0, at every backward jump's target, at every poll's own `pc` and after every send and
+  every instruction left to the interpreter, each method's entries a sorted table; the exits by
+  cause (`mt_jit::EXIT_*`), the re-entry at the next entry point, the exit stress.
+- The polls at every send, `sendSpecial` and backward jump: the step count charged per straight
+  run (and given back where the instruction exits), the quantum's budget tested, the worker's
+  attention word, the mask depth then the request word (B.3).
+- ADR-002's check inline at every instance-variable access and `pushGlobal` (the reference, the
+  format, the size, the tag, the process's tag set: two loads and a compare), its misses exiting
+  to the interpreter, which refills and executes the instruction again; every store a plain store
+  with the store site's empty body (B.5).
+- Inline caches stamped with the code epoch, compared at every hit, their resolution recorded (a
+  body's send entry, or a primitive); the code table's oops in a traced table of the interpreter
+  (`jit_oops`, two per entry), the constants (`nil`, `true`, `false`) refreshed from the
+  interpreter's traced fields after every helper call; no oop in machine code, none in a register
+  across a helper call or an exit (B.2).
+- `locate`'s computation over the space table (base, the space by the offset's bits 42 and 43,
+  the index under the space's bump pointer) with its two checks, a failure a fatal exit (B.7).
+- W^X: one `MAP_JIT` region per worker (E.4: no code shared), written with the thread's switch off
+  and made coherent with `sys_icache_invalidate` before it runs (C.2).
+
+**Deviations, recorded.**
+
+- The two stacks stay `Vec`s (B.10 has `mt-core`'s stack type with a `#[repr(C)]` header): the
+  brief keeps `unsafe` in `mt-jit` alone, so compiled code is lent their raw parts at each entry
+  and after each helper call, and `mt-jit` sets their lengths back at each exit and before each
+  helper call — the same loads and stores the header would cost.
+- A compiled return exits whenever the process's handler list is not empty (B.1's rule), as built.
+- The space table, the constants and the process's addresses are copied into the context after
+  every helper call rather than read in place: a cost J1 may avoid, which makes the ratio no
+  smaller.
+- Outer-context reads are compiled as the interpreter makes them (`rt_slot`: a `Context` is the
+  runtime's, its slots read without the ownership check), through `locate`.
+- The code table holds its methods strongly (B.2 has them weak): the spike frees no code (E.4).
+- Two of B's checks are left out, each at most a load and a compare a return or a re-entry, a
+  few per cent at most where returns dominate (found by the independent review): the code field
+  carries no flush count, so a compiled return compares only the continuation's `pc` (B.10); and
+  a cache's lookup and fill neither compare the code's generation nor issue B.6's `isb` (the
+  spike never frees or rewrites code, E.4). J1b adds both.
+
+**The probe (C.5), the release machine** (2026-12-02 02:37 to 03:07, item 8 in hold H1 at 05:26;
+a program of the standard library alone):
+
+1. `codesign -dv`: the 0.7.0 archive's binary (of 649ec2cf) and the spike's cargo release build
+   read `flags=0x20002(adhoc,linker-signed)`, no hardened-runtime flag, no entitlements, no team.
+2. `mmap` of 64 MiB, readable, writable and executable with `MAP_JIT`, succeeds;
+   `pthread_jit_write_protect_supported_np` answers 1; `mov w0, #42; ret` written with the switch
+   off, the switch on, `sys_icache_invalidate`: the call answers 42.
+3. A second thread calling that function in a loop (302 M calls) while the first held the region
+   writable and wrote a second function further on (9.7 M writes): neither faulted.
+4. Refused, each in a child process: a store into the region with the thread's protection on
+   (`SIGBUS`); a readable, writable and executable `mmap` without `MAP_JIT` (`EACCES`, 13).
+5. Recorded, not used: `mprotect` to read-execute on an ordinary anonymous mapping is accepted,
+   and the call runs (answers 42).
+6. A copy re-signed `codesign -s - -f -o runtime`: `MAP_JIT` refused (`EINVAL`, 22); a copy
+   re-signed so with an entitlements file holding `allow-jit`: accepted under the ad-hoc
+   signature, the call answers 42 (question 5's (d): the entitlement works without an identity).
+7. Read without launching (a copy of the 0.7.0 binary with a `com.apple.quarantine` attribute):
+   `spctl --assess --type execute` answers "rejected" (as for the unquarantined original);
+   `syspolicy_check distribution` reports "Adhoc Signed App" (a warning) and "Notary Ticket
+   Missing" (fatal). No quarantined copy was launched: that waits for the administrator's word.
+8. A pair of switches (off, on): 21.2 ns, the median of a million (in batches of a hundred);
+   `sys_icache_invalidate` 416 ns for 4 KiB and 2 875 ns for 64 KiB, medians of 10 000 (hold H1,
+   D150's caveat).
+
+**E.6's table and status** (`RESULTS.md`, "J0C: the JIT's spike (WS-J0C)": two holds of 21
+minutes, L0 and L1, three arms — the spike's binary with the JIT on and off, main's release build
+of e7575b2a —, medians of five; D55's rule met at each start, the load through each hold a median
+of 6 %, so every reading carries D150's caveat):
+
+| row | r at L0 | r at L1 | r | threshold |
+|---|---:|---:|---:|---|
+| `Plain` | 0.172 | 0.173 | **0.173** | go ≤ 0.50 |
+| `loop` | 0.086 | 0.086 | **0.086** | go ≤ 0.50 |
+| `send` | 0.067 | 0.065 | **0.067** | go ≤ 0.50 |
+| `block` | 0.452 | 0.451 | **0.452** | go ≤ 0.80 |
+| `SmallInteger` | 0.098 | 0.098 | 0.098 | ≤ 1.05 |
+| `Float` | 0.655 | 0.667 | 0.667 | ≤ 1.05 |
+| `object` | 0.384 | 0.380 | 0.384 | ≤ 1.05 |
+| `Array` | 0.287 | 0.310 | 0.310 | ≤ 1.05 |
+| `garbage` | 0.831 | 0.846 | 0.846 | ≤ 1.05 |
+
+**E.6 gives: go** — every criterion met, E.7 allowing it, correctness as reported below; the
+go/no-go is the administrator's. The spike's off arm over main's build (the first reading of J1's
+flag-off cost, B.9): 0.985 to 1.040 at L0, 0.991 to 1.027 at L1, medians 1.013 and 1.011.
+
+**E.7 restated** on the slice's readings (the kept time unchanged since WS-J0A): `Plain` 2 050 ms
+on main's build, 14.5 ns a step, **13.9×** at both layouts (above 2.0: the go allowed); the
+reference suite's ten heaviest tests 12.87 s and 12.90 s, **2.03×** at both layouts (above 1.5: no
+cap).
+
+**The exit's price** (the eight rows under the exit stress, paired with the JIT on in the same
+hold, over the exits the spike counted): **17 to 24 ns an exit and its re-entry** (19 ns on `loop`,
+24 ns on `Plain`, at both layouts), about one and a half of T0's steps.
+
+**Correctness** (the image suite, 2 139 tests, against `--reference` through `level0_diff.py
+results`' pairing): under the exit stress every outcome the oracle's; with the JIT on (and again
+under `MANYTALK_GC_STRESS=10000`) one difference, reported and found the test's, not the spike's:
+`CapturePlanTest>>testIndependentOperationsTakeSnapshotEntriesOnly` compares the session's ledger
+count across its body, which earlier tests' children settling on the parallel executor change; it
+passes alone in every setting, and on one worker over a selection of Kernel-Tests the interpreter
+fails it where the JIT, the exit stress and the reference executor pass.
+
+**Read beside**: compile time 6.3 µs a method and 141 ns a byte of bytecode (the suite's 15 555
+methods and blocks in 98.7 ms); 96 bytes of code a byte of bytecode; the rows not read at 15
+workers.
+
+**The independent review** (2026-12-02, before the go/no-go went to the administrator): every r
+recomputed from the holds' raw records matches to three decimals, the first tries alone or the
+unmarked runs alone moving an r by 0.02 at most; the arms are E.5's, each tree a `git archive` of
+its commit; E.3's costs each found in the code, with the two checks above left out; the step
+counts identical with the JIT off, on and under the stress. Its one caution: the timed doits check
+their results only in part, `Plain`'s not at all, as on main; the review's untimed runs found the
+nine rows' answers identical in the three settings. J1c's differential checks `Plain`'s final
+state (`RESULTS.md`'s section has the details).

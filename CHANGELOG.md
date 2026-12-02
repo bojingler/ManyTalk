@@ -27,6 +27,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   primitives, allocation, polls and the method cache, and gives the headroom a compiler could
   take (`crates/mt-conformance/benches/RESULTS.md`, "Where the interpreter's time goes (J0;
   WS-J0A)"). The spike `spikes/jit-floors` measures the floors compiled code would pay.
+- **J0's spike read: a baseline JIT on arm64 against T0's interpreter** (ADR-036 E, the
+  administrator's decisions D163 and D164; slice WS-J0C). The spike — arm64, the `Plain` mode, every
+  method compiled at its first activation onto the interpreter's own frames, with every cost ADR-036
+  E.3 names on the rows' paths — was built on a branch that never merges; what lands is its
+  readings. Against main's release build (T0's interpreter), at both layouts, the JIT takes 0.17 of
+  `Plain`'s time, 0.09 of `loop`'s, 0.07 of `send`'s and 0.45 of `block`'s, which exits to the
+  interpreter every iteration; no row is slower; an exit and its re-entry cost 17 to 24 ns; the same
+  binary with the JIT off reads 1.01 of main's. The image suite agrees with the reference executor
+  under the exit stress; with the JIT on, one test differs, found order-dependent and not the
+  spike's. By ADR-036 E.6's thresholds, fixed before any number, the spike reads go; the zero-floor
+  bound of the reference suite's ten heaviest tests is 2.03×. The readings were taken under the
+  release machine's light background load, in D150's form, and checked by an independent review;
+  J0's go/no-go is the administrator's (`crates/mt-conformance/benches/RESULTS.md`, "J0C: the JIT's
+  spike (WS-J0C)"; ADR-036's notes of the slice).
 
 ### Changed
 
