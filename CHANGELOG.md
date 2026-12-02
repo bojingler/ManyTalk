@@ -103,8 +103,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   holds a child record until it settles: after a test that installs and removes many methods, the
   announcements `SystemChangeNotifier` still had to deliver settled during the body, and the test
   failed on one worker ("Expected 8 but was 1") though it passed alone. Each now reads its
-  baseline once the counts have held still across 1000 yields (`quiescentLedgerCounts`); what it
-  asserts is unchanged.
+  baseline once the counts have held still across 1000 yields (`quiescentLedgerCounts`, about
+  6 ms when nothing else runs); what it asserts is unchanged. A ledger that does not hold still
+  within 200,000 yields fails the test with a message saying so (slice WS-K58b; the first cap,
+  2,000,000, lay beyond the step budget, which would have stopped the test first).
 
 0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the
 administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by slice WS-MC5:
