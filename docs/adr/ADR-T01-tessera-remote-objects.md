@@ -400,7 +400,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 |---|---|---|---|
 | H1 | The third root and the stand-in (B.1, D.1 to D.4; T10). `RemoteObject` under `Object`: the Foundation §1 and the glossary, the boot planner's name test, `isAbstract` and the refusal's text, the receiver kind of both compilers, `PackageManager`'s text, row R-1-01 with its test and documents. The stand-in: H0.6 named `REMOTE` (ADR-001 amended), the test and the protocol's lookup with the forward in `send_at`, a primitive that makes a stand-in, `identityEqual` and `identityHash` by OID (and a resident's identity hash from its OID at allocation), the boundary engine's admission by the bit, runtime layout version 11 | early in TM1, after a spike in a hood worktree | M |
 | H2 | `Transaction class >> writtenObjects`: the distinct objects of the current attempt's undo log and redo targets, kept already for rollback (ADR-006) | TM1 | S |
-| H3 | A work budget on an attempt that ends it at the boundary with a typed failure | TM4 | S–M |
+| H3 | A work budget on an attempt that ends it at the boundary with a typed failure: `Transaction class >> stepLimit: aCount during: aBlock` in Kernel-Transactions over the row `transactionStepLimit` (process state, transactional), `aBlock` run with at most `aCount` further interpreter steps of the attempt's process; at the limit the whole attempt ends on ADR-020 F.6's path — its frames dropped without their cleanups, rolled back, no retry — and the reserved `TransactionFailure` is delivered at the `atomic:` send with the reason `#stepLimit` (`mt_ledger::Reason::StepLimit`, code 7), the tag `#StepLimitExceeded`; an inner limit only lowers an outer one; a cancellation already unwinding wins; inside the limit `parallelCollect:` and its kin are refused (`TransactionEffectError`), and so is the message outside a transaction and inside a member (ADR-019 B.12 as amended); built by slice tessera-hood-steplimit | TM4 | S–M |
 | H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect. Since the branch's decision T32 only to a granted port — one the process's own open listeners are bound to, or one `manytalk run --connect <port>` names —, every other refused with `NetError` before any attempt; built by slice tessera-hood-grant | TM3 | S |
 | H5 | A data directory for a process: `manytalk run --data-dir <dir>` — at most once, made when it is missing, its canonical path fixed at the start — and under `manytalk test` a scratch directory of each run's own, removed at its end; every other command grants none. `SystemData`'s class side in Web-Server over seven rows, external effects submitted to the blocking pool as `fileRead` is: `append:bytes:sync:` (`dataAppend`, `sync_data` when asked), `read:from:count:` (`dataRead`, at most 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (`dataReplace`: a temporary file beside it, `sync_all`, a rename, the directory synced) and `truncate:to:` (`dataTruncate`, synced; never lengthens). Paths relative, at most four names of `[A-Za-z0-9._-]`, never `.` or `..`, refused with `SystemDataError` before any I/O; no symbolic link followed. Beside main's journal primitives, which it does not touch; built by slice tessera-hood-data | TM3 | M |
 | H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
@@ -426,8 +426,14 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
    compiled code, the port's record 67 (D.10, T22). The vectors of `TIS-1` (`CODE`, `CLASS`,
    `MAN`, `EXE`) are not reproduced (T1).
 2. The data types of E.2.
-3. The work bound limits work and reproduces no number until H3, and then counts ManyTalk's steps,
-   which are not the same under both executors.
+3. The work bound counts ManyTalk's interpreter steps (H3: `Transaction stepLimit:during:`,
+   ADR-019 B.12 as amended), not a number edition 16 names: steps as the scheduler's quantum
+   counts them, so a primitive is one step whatever its length (callers bound its input instead)
+   and a wait costs none; the members of a transaction-compatible collection run in processes of
+   their own and are not counted — such an operation is refused inside the bound, a gap for TM4 —;
+   the activation depth stays the global 4,096. The abort comes at the limit under the
+   interpreter, which runs every step of a transaction, and would come at the first poll past it
+   under compiled code (ADR-036 D.3).
 4. An entry records the objects it wrote with their expected versions and what its binding names;
    the runtime keeps no read set for actor-owned storage.
 5. Determinism is bounded, not enforced: inside the transaction every effect is refused, while
@@ -2242,3 +2248,69 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     qualifies, the voters compact and the refused sale commits under its key; the profile's
     shares and the classes of the types; every control entry under the bound at the largest
     integers.
+
+## Implementation notes of slice tessera-hood-steplimit (H3, a step limit inside an attempt; 2026-12-02 23:42 to 2026-12-03 00:24)
+
+TM4's hood item for the profile's bounds: the work bound of a turn, which until now limited work
+and reproduced no number (G item 3). The design was settled before the build (the session's draft,
+the main session's answers and corrections, its review of the ADR-019 text); built on the slice's
+branch from `TESSERA` b38533f4, after main's WS-J1a, in main's areas (mt-interp, mt-process,
+mt-ledger, mt-tx, Kernel-Transactions), so it stays on the branch until the merge (T4, T29). The
+home's use of it is the session's, not the slice's.
+
+- **A region, not the attempt** (main's answer 1). `Transaction stepLimit: aCount during: aBlock`
+  bounds a part of a transaction, so that a home can bound a request's evaluation and leave the
+  commit work around it — tracing, encoding, the charge, which grows with the transition — outside
+  the bound. One form, one row; no `atomic:stepLimit:` sugar.
+- **The meter** (`mt_process::StepMeter` in `Attempt::meters`, ADR-019 B.3 as amended): the block's
+  activation and the absolute `Process.steps` value at which the attempt ends, never above the
+  innermost live limit. A limit applies while its frame is live; `Process::step_limit` drops the
+  meters whose frames are gone, the live ones being a prefix of the list. A retry's record starts
+  without one: each attempt gets the whole limit afresh.
+- **The `FrameRef` after J1a** (the brief's step 1). A frame reference is an index and a
+  generation; J1a moved the counter beside the frame stack's `#[repr(C)]` header, where every push
+  stamps it (`push_frame`; from J1b a compiled activation alike, ADR-036 B.10) and nothing resets it
+  (`rearm` goes on counting). The one re-push of a record, a queued shared access's native frame
+  set aside across a checkpoint, puts back the same activation. So a reused slot never matches a
+  meter, and no further key was needed (main agreed).
+- **The check** (main's answer 4). `run_for` reads the limit before each dispatch of a process
+  inside a transaction — one load and one compare without a meter — and gives the attempt's mode at
+  most the steps left under it, keeping the rest of the quantum; at zero the attempt ends, and the
+  rest of the quantum runs. So the abort comes exactly at the limit under the interpreter, and a
+  limit not reached never moves a quantum boundary. The one-step API (`Interpreter::step`) tests per
+  call. A step is `Process.steps`, the quantum's own count: an attention yield's step is given back,
+  a primitive is one step, a wait costs none. A yield requested by the limit's very last step gives
+  way to the abort, which comes first.
+- **The abort** (`Interpreter::abort_step_limit`) is ADR-020 F.6's exhaustion path with one more
+  rule: a cancellation already unwinding inside the attempt wins, as at a retry. Otherwise the
+  frames above the boundary go without their cleanups, the attempt rolls back with its open layers,
+  and the outer boundary's existing reservation is delivered at the `atomic:` send, armed with the
+  tag `#StepLimitExceeded` — a Symbol only, named by `TransactionFailure class >> stepLimitTag` so
+  that the delivery finds it interned and allocates nothing — and the origin `#error`; its reason is
+  `#stepLimit`, a new minimal-failure code, `mt_ledger::Reason::StepLimit = 7` (main's answer 2;
+  §27.6.4 lists its codes as a minimum). The delivery is shared with `abort_exhausted`
+  (`deliver_reserved_minimal`), and the cancellation test with the retry (`cancelling_above`).
+- **The choices the layers left** (main accepted all four): outside a transaction the message
+  signals `TransactionEffectError` — no transaction-only row refused outside an attempt before, and
+  that is the transaction rows' class for misuse —; inside a family member it is refused too (no
+  `atomic:` send to deliver at; members' steps are the gap); while a limit is live `collectionRun`
+  and `reductionRun`, the two rows whose attempt functions admit a family, refuse before effect.
+  Members started earlier in the attempt ran uncounted, but their operation's join returned before
+  the region began.
+- **Differences, recorded** (main's answer 5): a primitive is one step whatever its length, and the
+  activation depth stays the global 4,096. Counting members' steps through a shared counter is
+  TM4's gap.
+- **Tests.** Rust (`crates/mt-interp/tests/transactions.rs`): the abort exactly at the limit with
+  quanta of 1, 7 and 997 steps, one call for the whole run and the one-step API (one total of steps
+  for all five, the abort beginning at the limit under a quantum of one); every quantum spent whole
+  under quanta drawn as the reference executor draws them, through two hundred clamping limits not
+  reached and one reached, and the same answer under the reference executor; the delivery (reason,
+  tag, origin, no description, the minimal record's code 7, the reservation spent, rolled back,
+  never retried, no handler or cleanup inside run); both executors, the meter moving between the
+  parallel executor's workers; a cancellation unwinding through a looping `ensure:` winning; and
+  one test per refused row. The quantum and the cancellation tests were checked to fail with the
+  clamp's rest and the cancellation rule taken out. `mt-process` tests the meters' liveness, `mt-tx`
+  the row's class and its failure into the body, `mt-ledger` the eighth reason. Corpus:
+  `Kernel-Tests/TransactionStepLimitTest`, thirteen tests, under both executors and both forms of
+  Level 0. The Rust tests live in `transactions.rs`, which already runs both executors with the
+  transaction rows registered; `tests/executor.rs` registers no transaction rows.

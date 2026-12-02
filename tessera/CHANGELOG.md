@@ -101,6 +101,24 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own).
 
+### Under the hood
+
+- **`Transaction stepLimit: aCount during: aBlock`, a step limit inside a transaction** (ADR-T01 F
+  row H3; slice tessera-hood-steplimit; ADR-019 B.3, B.12, L.6, L.7 and O amended), in
+  Kernel-Transactions over the primitive `transactionStepLimit`: `aBlock` runs with at most
+  `aCount` further interpreter steps of the process. At the limit the whole transaction ends at
+  once — no retry, no `ensure:` or `ifCurtailed:` block inside run, everything rolled back, its
+  `afterCommit:` blocks dropped — and the handlers outside `atomic:` receive the reserved
+  `TransactionFailure` with the reason `#stepLimit` (`isStepLimit`; a new minimal-failure reason,
+  `mt_ledger::Reason::StepLimit`, code 7), the tag `#StepLimitExceeded`; handlers inside never see
+  it. The scheduler's dispatch clamps the steps it gives a transaction to the steps left, so the
+  abort comes exactly at the limit and a limit not reached never moves a quantum boundary. An
+  inner limit only lowers an outer one; a cancellation already unwinding wins. Refused with
+  `TransactionEffectError`: the message outside a transaction and inside a member of a
+  transaction-compatible collection, and `parallelCollect:`, `parallelDo:`,
+  `parallelReduce:initial:` and `parallelReduceFixed:initial:` inside a limit, whose members' steps
+  it would not count.
+
 ## TM3 — three processes on one machine (2026-12-02)
 
 - **Two processes exchange a request** (TM3's first slice; decisions T21, T30, T33): the package
