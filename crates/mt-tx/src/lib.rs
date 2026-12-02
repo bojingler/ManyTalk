@@ -309,12 +309,14 @@ mod tests {
         // tessera-hood-connect (ADR-T01 F row H4): `netConnect`, an outgoing connection to a
         // loopback port, an external effect (forbidden); slice tessera-hood-data (ADR-T01 F row
         // H5): the data directory's seven, `dataAppend`, `dataRead`, `dataSize`, `dataList`,
-        // `dataDelete`, `dataReplace` and `dataTruncate`, external effects (forbidden).
+        // `dataDelete`, `dataReplace` and `dataTruncate`, external effects (forbidden); slice
+        // tessera-hood-clock (ADR-T01 F row H13): `clockContinuousMicros`, a clock that counts
+        // through sleep, an external effect (forbidden) as `clockMonotonicMillis` is.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 308);
+        assert_eq!(entries.len(), 309);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -323,7 +325,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 42),
-                ("forbidden", 96),
+                ("forbidden", 97),
                 ("transactional", 170),
             ])
         );

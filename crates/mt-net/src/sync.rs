@@ -213,6 +213,16 @@ impl SyncNet {
         }
     }
 
+    /// Microseconds since the machine's boot on the clock that counts through sleep
+    /// (`clockContinuousMicros`; ADR-T01 F row H13, on the branch TESSERA); fails with
+    /// [`NetErrorKind::Unsupported`](crate::NetErrorKind::Unsupported) where there is none.
+    pub fn continuous_micros(&self) -> Result<u64, NetError> {
+        match self.run(Operation::ContinuousMicros)? {
+            Outcome::ContinuousMicros(micros) => Ok(micros),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Milliseconds since the Unix epoch.
     pub fn wall_millis(&self) -> Result<u64, NetError> {
         match self.run(Operation::WallMillis)? {

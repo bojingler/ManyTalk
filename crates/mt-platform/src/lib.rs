@@ -67,6 +67,11 @@
 //!   it holds, the user the owner of it all, checked and repaired by `icacls` run as a process with
 //!   the SID `whoami /user` prints; a file system without ACLs (FAT, exFAT) answered
 //!   [`Access::Unprotected`].
+//! - [`continuous_micros`]: microseconds since the machine's boot on a monotonic clock that keeps
+//!   counting while the machine sleeps, the timer of a lease holder (on the branch TESSERA:
+//!   ADR-T01 F row H13, its decisions T43 and T46) — `clock_gettime` with `CLOCK_MONOTONIC` on
+//!   macOS, with `CLOCK_BOOTTIME` on 64-bit Linux, `QueryInterruptTime` on Windows; `None`
+//!   elsewhere and where the call fails, the primitive then failing.
 //!
 //! On Windows (ADR-024 B; D52):
 //!
@@ -117,15 +122,15 @@
 //! names as the `std`-only fallback (a process run, a file read, `None`, or nothing done). D130's
 //! `mmap` is the exception: a mapping the system refuses is the caller's refused reservation
 //! (ADR-032 E.9), the fallback, the allocator's zeroed path, serving only the systems without it.
-//! `mt-net`, `mt-sched` depend on this crate for Windows alone
-//! (`[target.'cfg(windows)'.dependencies]`), `mt-heap` and `manytalk` on every platform; all call
-//! the wrappers without `unsafe` of their own. The crate stays `std` only: no `windows-sys`, no
+//! `mt-sched` depends on this crate for Windows alone (`[target.'cfg(windows)'.dependencies]`),
+//! `mt-heap`, `manytalk` and, since TESSERA's H13 (T46), `mt-net` on every platform; all call the
+//! wrappers without `unsafe` of their own. The crate stays `std` only: no `windows-sys`, no
 //! `libc`, no normal dependency.
 //!
 //! `scripts/check.sh` compiles and lints it for macOS, `x86_64-pc-windows-msvc` and
 //! `aarch64-pc-windows-msvc` on every run (ADR-024 A.5); the Linux arm — `sched_setaffinity`, the
-//! file reads and since D130 the semispaces' mapping — is compiled where it runs, its parsers
-//! tested everywhere on fixtures.
+//! file reads, since D130 the semispaces' mapping and since TESSERA's H13 the clock — is compiled
+//! where it runs, its parsers tested everywhere on fixtures.
 // ADR-007 as amended by D52 and D94: the third crate that opts in to `unsafe`, for the platforms'
 // foreign calls alone; every block carries its `// SAFETY:` comment.
 #![allow(unsafe_code)]
@@ -163,6 +168,11 @@ pub use signals::{
     on_termination_unless_ignored,
 };
 pub use topology::{Core, Placement, Processor, Slice, Topology, current_processor, topology};
+
+// On the branch TESSERA (ADR-T01 F row H13; T43, T46): a clock that counts through sleep, in a
+// module of its own.
+mod clock;
+pub use clock::continuous_micros;
 
 #[cfg(windows)]
 mod windows;

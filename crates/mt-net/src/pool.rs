@@ -190,6 +190,10 @@ pub enum Operation {
     },
     /// `clockMonotonicMillis`.
     MonotonicMillis,
+    /// `clockContinuousMicros` — microseconds since the machine's boot on a clock that counts
+    /// while the machine sleeps (ADR-T01 F row H13, on the branch TESSERA;
+    /// [`clock::continuous_micros`]).
+    ContinuousMicros,
     /// `clockWallMillis`.
     WallMillis,
     /// `clockSleepMillis` — suspend for a duration (no external effect).
@@ -240,6 +244,7 @@ impl Operation {
             Self::Shutdown { .. } => "netShutdown",
             Self::Close { .. } => "netClose",
             Self::MonotonicMillis => "clockMonotonicMillis",
+            Self::ContinuousMicros => "clockContinuousMicros",
             Self::WallMillis => "clockWallMillis",
             Self::Sleep { .. } => "clockSleepMillis",
             Self::Entropy { .. } => "entropyBytes",
@@ -304,6 +309,9 @@ pub enum Outcome {
     Closed,
     /// Milliseconds on the monotonic clock.
     MonotonicMillis(u64),
+    /// Microseconds since the machine's boot on the clock that counts through sleep
+    /// (`clockContinuousMicros`; ADR-T01 F row H13).
+    ContinuousMicros(u64),
     /// Milliseconds since the Unix epoch.
     WallMillis(u64),
     /// The sleep is over.
@@ -1085,6 +1093,9 @@ impl Shared {
                 Ok(Outcome::Closed)
             }
             Operation::MonotonicMillis => Ok(Outcome::MonotonicMillis(clock::monotonic_millis())),
+            Operation::ContinuousMicros => {
+                clock::continuous_micros().map(Outcome::ContinuousMicros)
+            }
             Operation::WallMillis => Ok(Outcome::WallMillis(clock::wall_millis())),
             Operation::Sleep { duration } => self.sleep(duration),
             Operation::Entropy { count } => entropy::bytes(count).map(Outcome::Entropy),
@@ -1466,6 +1477,7 @@ mod tests {
             },
             Operation::Close { handle: Handle(2) },
             Operation::MonotonicMillis,
+            Operation::ContinuousMicros,
             Operation::WallMillis,
             Operation::Sleep {
                 duration: Duration::ZERO,

@@ -1175,6 +1175,10 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // ADR-033 stage C, H.1 (slice WS-FC1): the frozen code region's read-only record.
     entry("frozenCodeStats", E::Diagnostics, system::frozen_code_stats),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
+    // ADR-T01 F row H13 (slice tessera-hood-clock, branch TESSERA; T43, T46): microseconds since
+    // the machine's boot on a clock that counts through sleep; an external effect, as the
+    // monotonic clock's row is.
+    entry("clockContinuousMicros", E::External, system::host_operation),
     entry("clockMonotonicMillis", E::External, system::host_operation),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep),
     entry("clockWallMillis", E::External, system::host_operation),
@@ -1863,7 +1867,8 @@ mod tests {
         // one of an outgoing connection (ADR-T01 F row H4), `netConnect`, among the `Web-*` host
         // primitives; slice tessera-hood-data's seven of the data directory (ADR-T01 F row H5),
         // `dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`, `dataReplace` and
-        // `dataTruncate`, among them too.
+        // `dataTruncate`, among them too; slice tessera-hood-clock's one of the clock that counts
+        // through sleep (ADR-T01 F row H13), `clockContinuousMicros`, among them too.
         const MAIN_ROWS: usize =
             137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2;
         const FLOAT_BYTES_ROWS: usize = 2;
@@ -1873,6 +1878,7 @@ mod tests {
         const BYTES_ROWS: usize = 2;
         const CONNECT_ROWS: usize = 1;
         const DATA_ROWS: usize = 7;
+        const CLOCK_ROWS: usize = 1;
         assert_eq!(
             PRIMITIVES.len(),
             MAIN_ROWS
@@ -1883,6 +1889,7 @@ mod tests {
                 + BYTES_ROWS
                 + CONNECT_ROWS
                 + DATA_ROWS
+                + CLOCK_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
