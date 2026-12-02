@@ -527,7 +527,7 @@ fn env_jit_stress() -> bool {
 /// `MANYTALK_JIT_CODE_BUDGET`'s value (ADR-036 A.4; slice WS-J1b): the bytes of compiled code the
 /// session's region takes before it is flushed whole, a positive integer with `K`, `M` or `G`
 /// (powers of 1024) from 16K to 1G — a small budget is the flush's test, the suite run under it
-/// flushing many times. [`mt_jit::REGION_BYTES`] (64M) by default.
+/// flushing many times. [`mt_interp::JIT_DEFAULT_BUDGET`] (64M) by default.
 pub fn parse_jit_code_budget(text: &str) -> Result<usize, String> {
     let refused = || {
         format!(
@@ -546,7 +546,7 @@ pub fn parse_jit_code_budget(text: &str) -> Result<usize, String> {
         .parse::<usize>()
         .ok()
         .and_then(|n| n.checked_mul(unit))
-        .filter(|bytes| (mt_jit::MIN_BUDGET..=mt_jit::MAX_BUDGET).contains(bytes))
+        .filter(|bytes| (mt_interp::JIT_MIN_BUDGET..=mt_interp::JIT_MAX_BUDGET).contains(bytes))
         .ok_or_else(refused)
 }
 
@@ -557,9 +557,9 @@ fn env_jit_code_budget() -> usize {
     *READ.get_or_init(|| match std::env::var("MANYTALK_JIT_CODE_BUDGET") {
         Ok(text) => parse_jit_code_budget(&text).unwrap_or_else(|e| {
             errln!("manytalk: MANYTALK_JIT_CODE_BUDGET ignored: {e}");
-            mt_jit::REGION_BYTES
+            mt_interp::JIT_DEFAULT_BUDGET
         }),
-        Err(_) => mt_jit::REGION_BYTES,
+        Err(_) => mt_interp::JIT_DEFAULT_BUDGET,
     })
 }
 
@@ -873,7 +873,7 @@ impl RuntimeOptions {
     }
 
     /// The session's code budget (ADR-036 A.4): `MANYTALK_JIT_CODE_BUDGET`, else
-    /// [`mt_jit::REGION_BYTES`].
+    /// [`mt_interp::JIT_DEFAULT_BUDGET`].
     pub fn jit_code_budget(&self) -> usize {
         env_jit_code_budget()
     }

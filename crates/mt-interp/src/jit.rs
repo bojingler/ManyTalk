@@ -218,10 +218,10 @@ impl Interpreter {
         let stop = self.stop_world(heap, process);
         if jit.region().flush_wanted() {
             let nil = self.nil;
-            let methods = lock(&self.world.jit_methods);
+            let methods = Oop::from_raw(self.world.jit_methods.load(Ordering::Acquire));
             if !methods.is_null() {
-                for i in 0..stop.len(*methods) {
-                    stop.set_slot(*methods, i, nil);
+                for i in 0..stop.len(methods) {
+                    stop.set_slot(methods, i, nil);
                 }
             }
             jit.flush();
@@ -295,8 +295,8 @@ impl Interpreter {
             let hash = heap.ident_hash(code);
             let bytecodes = rt_slot(heap, code, method::BYTECODES).ok()?;
             let lookup = {
-                let methods = lock(&self.world.jit_methods);
-                let array = *methods;
+                let world = &self.world;
+                let array = Oop::from_raw(world.jit_methods.load(Ordering::Acquire));
                 let len = if array.is_null() { 0 } else { heap.len(array) };
                 let shared: &Heap = heap;
                 jit.find_or_add(
@@ -305,9 +305,12 @@ impl Interpreter {
                         let k = 2 * i as usize;
                         k + 1 < len && shared.slot(array, k) == code
                     },
+                    // Under the table's lock: the array is still the world's (none replaced it
+                    // since it was read), with room.
                     |i| {
                         let k = 2 * i as usize;
-                        if k + 1 >= len {
+                        if k + 1 >= len || world.jit_methods.load(Ordering::Acquire) != array.raw()
+                        {
                             return false;
                         }
                         // Runtime bookkeeping (ADR-019 C.11): the session's table, outside every
@@ -322,7 +325,7 @@ impl Interpreter {
                 Lookup::Found(idx) => return Some(idx),
                 Lookup::Full => return None,
                 Lookup::NoRoom => {
-                    if !self.jit_grow(heap, process) {
+                    if !self.jit_grow(jit, heap, process) {
                         return None;
                     }
                 }
@@ -332,15 +335,16 @@ impl Interpreter {
 
     /// Grows the world's weak array of the code table's methods to twice its slots (at least
     /// [`FIRST_ENTRIES`] entries), its entries copied, `nil` above: an allocation outside every
-    /// attempt's chunks, a GC point, under no lock (a collection traces the array). Keeps the
-    /// current array where another worker grew it meanwhile. `false` when the allocation failed.
-    fn jit_grow(&mut self, heap: &mut Heap, process: &mut Process) -> bool {
+    /// attempt's chunks, a GC point, under no lock (a collection traces the array), then the copy
+    /// and the replacement under the code table's lock. Keeps the current array where another
+    /// worker grew it meanwhile. `false` when the allocation failed.
+    fn jit_grow(&mut self, jit: &Jit, heap: &mut Heap, process: &mut Process) -> bool {
         let wanted = {
-            let methods = lock(&self.world.jit_methods);
+            let methods = Oop::from_raw(self.world.jit_methods.load(Ordering::Acquire));
             let len = if methods.is_null() {
                 0
             } else {
-                heap.len(*methods)
+                heap.len(methods)
             };
             (len * 2).max(2 * FIRST_ENTRIES)
         };
@@ -358,21 +362,23 @@ impl Interpreter {
             return false;
         };
         let nil = self.nil;
-        let mut methods = lock(&self.world.jit_methods);
-        let current = *methods;
-        let len = if current.is_null() {
-            0
-        } else {
-            heap.len(current)
-        };
-        if heap.len(table) <= len {
-            return true;
-        }
-        for i in 0..heap.len(table) {
-            let value = if i < len { heap.slot(current, i) } else { nil };
-            heap.set_slot(table, i, value);
-        }
-        *methods = table;
+        let world = &self.world;
+        let heap: &Heap = heap;
+        jit.with_table(|| {
+            let current = Oop::from_raw(world.jit_methods.load(Ordering::Acquire));
+            let len = if current.is_null() {
+                0
+            } else {
+                heap.len(current)
+            };
+            if heap.len(table) > len {
+                for i in 0..heap.len(table) {
+                    let value = if i < len { heap.slot(current, i) } else { nil };
+                    heap.set_slot(table, i, value);
+                }
+                world.jit_methods.store(table.raw(), Ordering::Release);
+            }
+        });
         true
     }
 
@@ -400,10 +406,6 @@ impl Interpreter {
             _ => jit.refuse(idx),
         }
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The receiver's key in the inline caches (B.6): a reference's class index (H0's field, as
@@ -460,7 +462,7 @@ impl Rt<'_> {
 
 impl Runtime for Rt<'_> {
     fn view(&mut self) -> Option<View<'_>> {
-        let methods = *lock(&self.interp.world.jit_methods);
+        let methods = Oop::from_raw(self.interp.world.jit_methods.load(Ordering::Acquire));
         let methods = if methods.is_null() {
             &[][..]
         } else {

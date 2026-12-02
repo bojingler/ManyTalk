@@ -1,0 +1,260 @@
+//! Compiled sends and returns (ADR-036 F's J1b; slice WS-J1b) through the binary, whose host
+//! compiles methods at run time (`Compiler compile:in:classified:`): doits that define a class
+//! and its methods, then send through inline caches, return to compiled callers, return
+//! non-locally, unwind through `ensure:`, signal and resume through compiled frames, materialise
+//! a compiled caller's context, and replace a method under a compiled loop — B.6's tests —,
+//! answer under `--workers 1 --jit on`, the exit stress, the smallest code budget (the region
+//! flushed many times, A.4) and four workers as under the reference executor; and an epoch
+//! advanced on one worker takes effect at another's compiled send. Where the system gives no
+//! executable memory the session runs interpreted (C.1), and the answers are the same.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// The kernel image, built once per test binary into its own temporary directory.
+fn image() -> &'static Path {
+    static IMAGE: OnceLock<PathBuf> = OnceLock::new();
+    IMAGE.get_or_init(|| {
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        let dir = std::env::temp_dir().join(format!("manytalk-jit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("kernel.mtimage");
+        let built = common::manytalk_command()
+            .args([
+                "build",
+                corpus.to_str().unwrap(),
+                "-o",
+                image.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        image
+    })
+}
+
+/// `manytalk run --eval expression` with `args` and the environment `env`: its standard output,
+/// trimmed (no panic on standard error).
+fn run(args: &[&str], env: &[(&str, &str)], expression: &str) -> String {
+    let mut command = common::manytalk_command();
+    command
+        .arg("run")
+        .args(args)
+        .args(["--image", image().to_str().unwrap(), "--eval", expression])
+        .env_remove("MANYTALK_JIT")
+        .env_remove("MANYTALK_JIT_STRESS")
+        .env_remove("MANYTALK_JIT_CODE_BUDGET")
+        .env_remove("MANYTALK_JIT_STATS");
+    for (k, v) in env {
+        command.env(k, v);
+    }
+    let output = command.output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("panicked"), "{args:?} {env:?}: {stderr}");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// A doit that defines the identity class `name` with `methods` (selector and source, quotes as
+/// in a Smalltalk string literal), bound to `c`, then evaluates `body`, an error answered as its
+/// class's name and message.
+fn class_doit(name: &str, methods: &[(&str, &str)], body: &str) -> String {
+    let mut s = format!(
+        "[ | c | c := Behavior primDefine: {{ #name -> #{name}. #superclass -> #IdentityObject. \
+         #instVars -> #(). #category -> #'Kernel-Tests'. #package -> #'Kernel-Tests'. \
+         #comment -> 'a JIT probe' }}. "
+    );
+    for (selector, source) in methods {
+        s.push_str(&format!(
+            "c addSelector: #{selector} withMethod: (Compiler compile: '{source}' in: c \
+             classified: #probe). "
+        ));
+    }
+    s.push_str(body);
+    s.push_str(" ] on: Error do: [ :e | e class name , ': ' , e messageText asString ]");
+    s
+}
+
+/// The doits, one array: the answers' order is the doits'.
+fn send_doits() -> String {
+    let deep = (
+        "deep:with:",
+        "deep: k with: b k = 0 ifTrue: [ b value: 99 ]. ^ (self deep: k - 1 with: b) + 1",
+    );
+    let doits = [
+        class_doit(
+            "JitFib",
+            &[(
+                "fib:",
+                "fib: n ^ n < 2 ifTrue: [ n ] ifFalse: [ (self fib: n - 1) + (self fib: n - 2) ]",
+            )],
+            "c new fib: 20",
+        ),
+        class_doit(
+            "JitFind",
+            &[(
+                "find:in:",
+                "find: n in: coll coll do: [ :e | e = n ifTrue: [ ^ e * 10 ] ]. ^ 0",
+            )],
+            "{ c new find: 3 in: #(1 2 3 4). c new find: 9 in: #(1 2 3) }",
+        ),
+        class_doit(
+            "JitEscape",
+            &[deep, ("run", "run ^ self deep: 50 with: [ :v | ^ v ]")],
+            "c new run",
+        ),
+        class_doit(
+            "JitEnsure",
+            &[
+                deep,
+                (
+                    "inner:",
+                    "inner: log [ self deep: 10 with: [ :v | log add: v. ^ v ] ] ensure: [ log \
+                     add: #done ]",
+                ),
+                (
+                    "ensureLog",
+                    "ensureLog | log | log := OrderedCollection new. self inner: log. ^ log \
+                     asArray",
+                ),
+            ],
+            "c new ensureLog",
+        ),
+        class_doit(
+            "JitSignal",
+            &[
+                (
+                    "zeroDeep:",
+                    "zeroDeep: k k = 0 ifTrue: [ ^ 1 / 0 ]. ^ (self zeroDeep: k - 1) + 1",
+                ),
+                (
+                    "warnDeep:",
+                    "warnDeep: k k = 0 ifTrue: [ ^ Warning signal: ''w'' ]. ^ (self warnDeep: k \
+                     - 1) + 1",
+                ),
+            ],
+            "{ [ c new zeroDeep: 30 ] on: ZeroDivide do: [ :e | e return: -1 ]. [ c new \
+             warnDeep: 30 ] on: Warning do: [ :e | e resume: 5 ] }",
+        ),
+        class_doit(
+            "JitContext",
+            &[
+                ("peek", "peek ^ thisContext sender"),
+                ("poke", "poke thisContext sender tempAt: 1 put: 40"),
+                (
+                    "outer",
+                    "outer | var a | a := 3. self peek. a := a + 1. ^ a",
+                ),
+                ("peekTemp", "peekTemp | var a | a := 3. self poke. ^ a"),
+            ],
+            "{ c new outer. c new peekTemp }",
+        ),
+        class_doit(
+            "JitReplaced",
+            &[
+                ("probe", "probe ^ 1"),
+                (
+                    "loop",
+                    "loop | var s | s := 0. 1 to: 1000 do: [ :k | s := s + self probe. k = 500 \
+                     ifTrue: [ self class addSelector: #probe withMethod: (Compiler compile: \
+                     ''probe ^ 2'' in: self class classified: #probe) ] ]. ^ s",
+                ),
+            ],
+            "c new loop",
+        ),
+        class_doit(
+            "JitFinishing",
+            &[(
+                "run",
+                "run | var s | s := 0. 1 to: 100 do: [ :k | s := s + 1. k = 50 ifTrue: [ self \
+                 class addSelector: #run withMethod: (Compiler compile: ''run ^ 0'' in: self \
+                 class classified: #probe) ] ]. ^ s",
+            )],
+            "{ c new run. c new run }",
+        ),
+    ];
+    format!("{{ {} }}", doits.join(". "))
+}
+
+/// The answers, in the doits' order: fib, a non-local return out of `do:`, one across 50
+/// compiled frames, `ensure:` run by it, ZeroDivide returned and Warning resumed through 30
+/// compiled frames, a compiled caller's context materialised by its callee and written through,
+/// B.6's method replaced under a compiled loop (500 sends of the old, 500 of the new) and its
+/// compiled frame finishing in the old code.
+const ANSWERS: &str = "#(6765 #(30 0) 99 #(99 #done) #(-1 35) #(4 40) 1500 #(100 0))";
+
+#[test]
+fn compiled_sends_and_returns_answer_as_the_reference_executor() {
+    let doits = send_doits();
+    assert_eq!(run(&[], &[], &doits), ANSWERS, "the reference executor");
+    let jit = ["--workers", "1", "--jit", "on"];
+    let stats = std::env::temp_dir().join(format!("manytalk-jit-stats-{}", std::process::id()));
+    let stats_path = stats.to_str().unwrap();
+    let _ = std::fs::remove_file(&stats);
+    assert_eq!(
+        run(&jit, &[("MANYTALK_JIT_STATS", stats_path)], &doits),
+        ANSWERS,
+        "--jit on"
+    );
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let line = std::fs::read_to_string(&stats).unwrap();
+        let count = |name: &str| -> u64 {
+            line.split_whitespace()
+                .find_map(|w| w.strip_prefix(name))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0)
+        };
+        assert!(
+            count("ic_fills=") > 10 && count("entered=") > 10 && count("compiled=") > 10,
+            "inline caches filled, callees entered: {line}"
+        );
+    }
+    let _ = std::fs::remove_file(&stats);
+    let stress = [("MANYTALK_JIT_STRESS", "exit")];
+    assert_eq!(run(&jit, &stress, &doits), ANSWERS, "the exit stress");
+    let small = [("MANYTALK_JIT_CODE_BUDGET", "16K")];
+    assert_eq!(run(&jit, &small, &doits), ANSWERS, "a small code budget");
+    let small_stress = [
+        ("MANYTALK_JIT_CODE_BUDGET", "16K"),
+        ("MANYTALK_JIT_STRESS", "exit"),
+    ];
+    assert_eq!(
+        run(&jit, &small_stress, &doits),
+        ANSWERS,
+        "a small code budget under the exit stress"
+    );
+    assert_eq!(
+        run(&["--workers", "4", "--jit", "on"], &[], &doits),
+        ANSWERS,
+        "four workers"
+    );
+}
+
+/// B.6's third case: a future loops on a compiled send until the method it resolves to answers
+/// 2, which the doit's own process installs, on another worker; without the epoch's compare at the
+/// inline cache's hit the loop would never end.
+#[test]
+fn an_epoch_advanced_on_one_worker_takes_effect_at_anothers_compiled_send() {
+    let doit = class_doit(
+        "JitWorkers",
+        &[],
+        "c privateSealDefined. c primBind. c class addSelector: #probe withMethod: (Compiler \
+         compile: 'probe ^ 1' in: c class classified: #probe). [ :f | 1 to: 300000 do: [ :k | k \
+         ]. c class addSelector: #probe withMethod: (Compiler compile: 'probe ^ 2' in: c class \
+         classified: #probe). f value >= 0 ] value: [ | var n | n := 0. [ (Smalltalk at: \
+         #JitWorkers) probe = 1 ] whileTrue: [ n := n + 1 ]. n ] future",
+    );
+    let jit = ["--workers", "4", "--jit", "on"];
+    assert_eq!(run(&jit, &[], &doit), "true", "--jit on");
+    assert_eq!(
+        run(&jit, &[("MANYTALK_JIT_STRESS", "exit")], &doit),
+        "true",
+        "the exit stress"
+    );
+}

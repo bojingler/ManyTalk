@@ -182,6 +182,8 @@ pub struct Region {
     helper: usize,
     /// The bytes a flush keeps: the trampolines.
     prefix: usize,
+    /// The code budget, the bytes above them.
+    budget: usize,
     table: Mutex<Table>,
     /// The flush count (A.4, B.10): never 0, a number no other table or flush used.
     flush: AtomicU32,
@@ -417,6 +419,7 @@ impl Region {
             exit: base + prefix.exit,
             helper: base + prefix.helper,
             prefix: PREFIX,
+            budget,
             table: Mutex::new(Table::default()),
             flush: AtomicU32::new(next_flush_count()),
             generation: AtomicU64::new(0),
@@ -435,7 +438,7 @@ impl Region {
 
     /// The code budget: the region's bytes above the trampolines.
     pub fn budget(&self) -> usize {
-        lock(&self.code).len() - self.prefix
+        self.budget
     }
 
     /// Whether code is compiled with the exit stress.
@@ -901,6 +904,15 @@ impl Jit {
         Lookup::Found(idx)
     }
 
+    /// Runs `f` under the code table's lock, which every entry's addition holds while the
+    /// runtime records the entry's method ([`find_or_add`](Self::find_or_add)'s `add`): the
+    /// runtime replaces the array of its half of the table there, so that no addition meanwhile
+    /// writes into the array it leaves.
+    pub fn with_table<T>(&self, f: impl FnOnce() -> T) -> T {
+        let _table = lock(&self.region.table);
+        f()
+    }
+
     /// What this worker holds of entry `idx`, mirroring a record another worker compiled.
     pub fn mirror(&mut self, idx: u32) -> Mirror {
         if self.mirror.get(idx as usize).is_some_and(Option::is_some) {
@@ -1010,6 +1022,12 @@ impl Jit {
             region.flush_wanted.store(true, Ordering::Relaxed);
             return Err(CompileError::RegionFull);
         };
+        // Code larger than the whole budget would ask for a flush at every look: refused for good.
+        if out.bytes.len() > region.budget {
+            self.stats.refused += 1;
+            table.entries[idx as usize].state = State::Refused;
+            return Err(CompileError::RegionFull);
+        }
         let Some(base) = region.append(&out.bytes) else {
             region.flush_wanted.store(true, Ordering::Relaxed);
             return Err(CompileError::RegionFull);

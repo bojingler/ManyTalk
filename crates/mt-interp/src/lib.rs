@@ -242,6 +242,12 @@ pub const JIT_ON: u8 = 1;
 /// The JIT on with B.1's exit stress (`MANYTALK_JIT_STRESS=exit`): every entry point of compiled
 /// code exits once before it runs, and `run_jit` enters again at the same `pc`.
 pub const JIT_STRESS: u8 = 2;
+/// The JIT's code budgets (ADR-036 A.4; slice WS-J1b; `MANYTALK_JIT_CODE_BUDGET`): the default
+/// ([`mt_jit::REGION_BYTES`]) and the bounds a region takes ([`mt_jit::MIN_BUDGET`],
+/// [`mt_jit::MAX_BUDGET`]), for the session that reads the variable.
+pub use mt_jit::{
+    MAX_BUDGET as JIT_MAX_BUDGET, MIN_BUDGET as JIT_MIN_BUDGET, REGION_BYTES as JIT_DEFAULT_BUDGET,
+};
 
 /// The outcome of one interpreter step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -581,8 +587,12 @@ pub struct World {
     /// entry. The world traces the object, not its slots, so the table holds its methods weakly,
     /// as the symbol table holds Symbols (ADR-023 D.3): an entry whose method died is cleared by
     /// the collection's weak pass and its space comes back at the region's next flush (A.4).
-    /// Compiled code reads the pairs at its inline caches' hits (`Heap::jit_body`).
-    pub(crate) jit_methods: Mutex<Oop>,
+    /// Compiled code reads the pairs at its inline caches' hits (`Heap::jit_body`). The oop's raw
+    /// word, read with one load at every entry into compiled code and after every helper call; an
+    /// entry is recorded and the array replaced under the code table's lock alone
+    /// (`mt_jit::Jit::find_or_add`, `mt_jit::Jit::with_table`), and a collection rewrites it in its
+    /// stop.
+    pub(crate) jit_methods: AtomicU64,
     /// The lessons of Level 0's predictor the workers share (ADR-028 J.4 item 3; slice WS-L2.3):
     /// consulted when a worker classifies a method and at each lesson, emptied by the reset
     /// (R.1), whose generation every worker's predictor compares once per quantum under the flag.
@@ -770,7 +780,7 @@ impl World {
             level0: AtomicU8::new(Level0Form::Off as u8),
             jit: AtomicU8::new(JIT_OFF),
             jit_region: OnceLock::new(),
-            jit_methods: Mutex::new(Oop::NULL),
+            jit_methods: AtomicU64::new(Oop::NULL.raw()),
             level0_counters: level0::SessionCounters::default(),
             level0_lessons: level0_predictor::SharedLessons::new(),
         };
@@ -1047,11 +1057,10 @@ impl World {
         // among them (ADR-036 B.2; slice WS-J1b).
         lock(&self.non_resumable).trace(visitor);
         lock(&self.boundary_non_resumable).trace(visitor);
-        {
-            let mut methods = lock(&self.jit_methods);
-            if !methods.is_null() {
-                visitor(&mut *methods);
-            }
+        let mut methods = Oop::from_raw(self.jit_methods.load(Ordering::Acquire));
+        if !methods.is_null() {
+            visitor(&mut methods);
+            self.jit_methods.store(methods.raw(), Ordering::Release);
         }
         // The keyed table, rebuilt with the moved oops where the visit rewrites them (ADR-034
         // A.5): a compaction's mark visit hands the keys and rebuilds nothing.
