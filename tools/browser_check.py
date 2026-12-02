@@ -332,7 +332,7 @@ before any removal, the refusal in the status line and every method kept. `menus
 checks; what the leg made is removed again whatever happened.
 
 Inspect (--inspect; ADR-021 D.3, D.9, the inspector — slice WS-E8.3): one tab. The Inspector is
-the sixth menu item and shows nothing before the first Inspect it. (1) A value: the workspace holds
+the eighth menu item and shows nothing before the first Inspect it. (1) A value: the workspace holds
 `3/4` and a real click on Inspect it opens it in the Inspector view — kind value with its badge,
 class Fraction, a value, not retired, its hash equal to its identity hash, its descriptor (fields
 numerator and denominator, the numeric domain) on the page's one line (inspector_descriptor_text

@@ -30,6 +30,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **`docs/web-tools.md` in two parts, with a screenshot of each tab** (the administrator's request
+  of 2026-12-02; slice WS-K57). *Using the tools*, for the user of the page: starting and stopping
+  the server, the URL and its token, the main menu as a table, and one section per tab — Browser,
+  Changes, Approvals, Workspace and Transcript, Processes, Regions, Inspector, System — each
+  opening with what the view is for, its screenshot (`docs/images/web-tools/`) and what one can do
+  there. *Reference*, for developers: the protocol, the server, the process model, the MCP
+  workspaces and endpoint, `--assets-dir`, `--sources-dir`, files changed on disk, adding a tool
+  and verifying. A contents list leads; long paragraphs became short ones, lists and tables; the
+  headings' ADR and slice citations moved into a line under them. The content is unchanged but for
+  four stale counts (the menu's nine items, the inspector's four sections, the served scripts). The
+  release archives carry the seven screenshots with `docs/` (about 6 MB).
+
 - **`String >> at:` costs constant time a character in a loop over a String with characters beyond
   ASCII** (slice WS-K54; [ADR-021](docs/adr/ADR-021-m7-first-outcome.md)'s notes of the slice).
   Such a String, which never has the ASCII kind, was decoded from its first byte at every `at:`,
