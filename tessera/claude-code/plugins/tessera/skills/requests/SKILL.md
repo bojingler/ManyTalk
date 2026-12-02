@@ -8,8 +8,8 @@ description: >-
   enqueue:, no message to another home's object, clean blocks, results that are values or live
   references); strict queries and stale reads; and every answer — a recorded result,
   TesseraRejected, TesseraRequestIdConflict, TesseraRequestRetired, TesseraSessionClosed,
-  TesseraUnavailable, TesseraMutationRequiresRequest, and a home's raw responses (committed,
-  rejected, retiredRequest, closedSession, outcomeUnknown, notAdmitted, redirect, read,
+  TesseraSessionRetired, TesseraUnavailable, TesseraMutationRequiresRequest, and a home's raw
+  responses (committed, rejected, retiredRequest, closedSession, sessionRetired, outcomeUnknown, notAdmitted, redirect, read,
   queryFailed, unavailable, stale) — with the caller's next step; closing a session (Tessera
   closeSession:at:, T_session). Use when code sends to a remote object, writes, sends or retries
   a TESSERA request, closes a session, or handles a TESSERA answer or error.
@@ -73,6 +73,7 @@ Tessera atomicOn: stock requestId: id do: [
 | `TesseraRequestIdConflict` | the ID completed under another operation: fix the caller |
 | `TesseraRequestRetired` | the request ran once, and its record was retired after `T_retire` (its text `WasCommitted` or `WasRejected`): done, the result is gone and it never runs again |
 | `TesseraSessionClosed` | the session is closed at the home and the request never ran there (§1.4 rule 4): issue the work again under a **new session** |
+| `TesseraSessionRetired` | the session was compacted at the home: `NoAdmissions` proves the request never ran there (issue it again under a new session); `HadAdmissions` or `NoDisposition` proves nothing about this request |
 | `TesseraUnavailable` | not known now (the outcome may be unknown, or the home did not admit it): **retry under the same ID**, later; a text naming `malformed` or `LimitExceeded` will not change by retrying, so fix the request |
 
 Retry with backoff under the same request ID:
@@ -99,6 +100,9 @@ at: aStandIn` closes it at one home, on the home's record of the session or its 
 issuance, never on the caller's word. After the closure a key of the session that never ran
 answers `TesseraSessionClosed`: only that proves the work never ran, so only then issue it again
 under a new session. Never abandon a session's unanswered request for a new session before.
+At least `T_retire` later the home compacts the session, and its keys answer
+`TesseraSessionRetired` with the session's disposition for the disposition period (30 days):
+look unresolved work up before then.
 
 ## Reading without changing
 

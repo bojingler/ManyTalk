@@ -65,6 +65,17 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   `closeExpiredAt:`) and certifies each closure (`certificationOf:`); the home runs no timer of
   its own. `TesseraSessionCloseTest` covers the cases of L2396–2400, `TesseraSessionLifetimeTest`
   expiry, §7.3 step 2, a change of leader and a restart from a copy.
+- **Compacting a closed session** (TM4's slice 4d, second part; §1.5, §1.4 rule 1): a closure
+  is included like a completion, and once `T_retire` has been credited since its inclusion and
+  every completion of the session has retired, the leader commits `SessionHorizonCompact`
+  (`SRT`, the port's record 76): the session's per-key evidence and record go, a
+  `SessionRetired` marker stays, and a record of its disposition — `NoAdmissions` or
+  `HadAdmissions` — is kept for the disposition period from its anchor, within the disposition
+  bound, oldest dropped first (`withDispositionsFor:bound:`). Every token of a retired session
+  answers `SessionRetired` with its disposition, or none once the record is dropped
+  (`#sessionRetired`; the façade signals `TesseraSessionRetired`). `TesseraSessionCompactionTest`
+  covers §7.3 steps 1 to 5 and 12 for sessions compacted one by one, a change of leader, the
+  bound and a restart from a copy.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own).
 

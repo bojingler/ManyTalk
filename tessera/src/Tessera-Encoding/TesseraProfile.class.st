@@ -155,3 +155,15 @@ TesseraProfile class >> sessionLifetimeMicros [
 	"Appendix A, Session lifetime T_session: at most 7 days open, in microseconds on the identity authority's own clock, from a session's issuance to its closure there, which the authority certifies to homes (§1.5). Gate runs may scale it to no less than 60 seconds and must report the value used (L3301)."
 	^ 604800000000
 ]
+
+{ #category : #sessions }
+TesseraProfile class >> dispositionPeriodMicros [
+	"Appendix A, Session dispositions: the disposition period, 30 days in microseconds, measured as T_retire is (§1.5), from the anchor of a compaction's commit; a home keeps the record of a compaction at least so long, within the disposition bound. Gate runs may scale it to no less than 60 seconds and must report the value used (L3300)."
+	^ 2592000000000
+]
+
+{ #category : #sessions }
+TesseraProfile class >> dispositionBound [
+	"Appendix A, Session dispositions: the disposition bound, 65,536 units of 8 bytes (about 0.5 MiB of control state), counted as §1.5 counts it — two for each sub-run of a record's run, one for the baseline of its period, one for each session with admissions it names."
+	^ 65536
+]

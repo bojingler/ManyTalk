@@ -1,4 +1,4 @@
-"I am a home's answer (TESSERA §1.4, ""One meaning per response""; §2.3). The authoritative kinds: #committed and #rejected (outcome the canonical bytes of the RES or REJ record, receipt those of the RCPT, revision the home revision of the completion), #requestIdConflict, #unrecorded (to a status lookup, at the revision of its observation), #retiredRequest (the key's completion was retired, §1.5; text, and disposition, #WasCommitted or #WasRejected; revision that of its observation; TM4's slice 4c), #closedSession (§1.4 rule 4: the key's session is closed at the home and the key has no completion there, so it never ran and never will; text, and session, the session's ID; TM4's slice 4d), #closed (a request to close a session committed SessionClose, or found it committed; revision the first closure's; session its ID). The non-authoritative #notAdmitted (text the reason: SessionUnverified, AllocationExhausted, LimitExceeded(transitionBytes), …), which says that this delivery proposed nothing. Refusals before acceptance: #malformed, #unauthorized. To a strict query: #read (outcome a RES, revision that of its observation), #mutationRequiresRequest, #unavailable, #queryFailed (outcome the REJ it would have recorded). To a stale read: #stale (outcome a RES, revision the one read, text { timeline. recovery lineage }; timelineRead, lineageRead) and #noCachedValue, the others as a strict query's. A #redirect names in text the voter last heard of as leader. references names the class of every live reference of the outcome, { oid. className } (edition 16's RES carries [7, timeline, oid] alone), which the home adds from its table. result, reason and detail decode the outcome; value decodes the result as a caller uses it, each live reference as a stand-in of its object's class (ADR-T01 D.4)."
+"I am a home's answer (TESSERA §1.4, ""One meaning per response""; §2.3). The authoritative kinds: #committed and #rejected (outcome the canonical bytes of the RES or REJ record, receipt those of the RCPT, revision the home revision of the completion), #requestIdConflict, #unrecorded (to a status lookup, at the revision of its observation), #retiredRequest (the key's completion was retired, §1.5; text, and disposition, #WasCommitted or #WasRejected; revision that of its observation; TM4's slice 4c), #closedSession (§1.4 rule 4: the key's session is closed at the home and the key has no completion there, so it never ran and never will; text, and session, the session's ID; TM4's slice 4d), #closed (a request to close a session committed SessionClose, or found it committed; revision the first closure's, or for a retired session its compaction's; session its ID), #sessionRetired (§1.4 rule 1: the key's session was compacted at the home; text, and disposition, #NoAdmissions, #HadAdmissions or nil once the home dropped the record of it). The non-authoritative #notAdmitted (text the reason: SessionUnverified, AllocationExhausted, LimitExceeded(transitionBytes), …), which says that this delivery proposed nothing. Refusals before acceptance: #malformed, #unauthorized. To a strict query: #read (outcome a RES, revision that of its observation), #mutationRequiresRequest, #unavailable, #queryFailed (outcome the REJ it would have recorded). To a stale read: #stale (outcome a RES, revision the one read, text { timeline. recovery lineage }; timelineRead, lineageRead) and #noCachedValue, the others as a strict query's. A #redirect names in text the voter last heard of as leader. references names the class of every live reference of the outcome, { oid. className } (edition 16's RES carries [7, timeline, oid] alone), which the home adds from its table. result, reason and detail decode the outcome; value decodes the result as a caller uses it, each live reference as a stand-in of its object's class (ADR-T01 D.4)."
 Class {
 	#name : #TesseraResponse,
 	#superclass : #ValueObject,
@@ -232,9 +232,9 @@ TesseraResponse class >> retired: aDisposition revision: aRevision [
 
 { #category : #accessing }
 TesseraResponse >> disposition [
-	"A retired request's disposition, #WasCommitted or #WasRejected; nil for every other kind."
-	kind = #retiredRequest ifFalse: [ ^ nil ].
-	^ text asSymbol
+	"A retired request's disposition, #WasCommitted or #WasRejected; a retired session's, #NoAdmissions, #HadAdmissions or nil when the home no longer holds it; nil for every other kind."
+	(kind = #retiredRequest or: [ kind = #sessionRetired ]) ifFalse: [ ^ nil ].
+	^ text ifNotNil: [ :found | found asSymbol ]
 ]
 
 { #category : #'instance creation' }
@@ -254,4 +254,10 @@ TesseraResponse >> session [
 	"The session that a ClosedSession or a closure names; nil for every other kind."
 	(kind = #closedSession or: [ kind = #closed ]) ifFalse: [ ^ nil ].
 	^ text
+]
+
+{ #category : #'instance creation' }
+TesseraResponse class >> sessionRetired: aDispositionOrNil revision: aRevision [
+	"Authoritative (§1.4 rule 1, ahead of every other rule): SessionRetired(sessionId, disposition) — the key's session was compacted at the home (§1.5), whether or not the key ever ran; aDispositionOrNil #NoAdmissions (no key of the session ran there: the proof that this one never did), #HadAdmissions (some key of it ran there), or nil once the record of the session's disposition is dropped, when the status proves nothing about the key. In text; revision is that of the observation that found it."
+	^ self kind: #sessionRetired outcome: nil receipt: nil revision: aRevision text: aDispositionOrNil
 ]

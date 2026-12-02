@@ -1,10 +1,10 @@
-"I am what a home's replica is started with (TESSERA §1.1.2, §6.4.1): its home ID and timeline, the identity of its group's log, the name of its root object's class and the names of the classes its objects may have (a class is no value, so it is named, ADR-T01 B), the reservation of serials the identity authority made for it and the reservation of its effect IDs (§6.4.1: ""Effect IDs come from durable non-reusing reservations""; none when not given, so that effect-producing work is not admitted, AllocationExhausted), the code manifest identity its receipts name (§1.1.6), and the identity authority's credential and floor, as signed bytes, under which it verifies a statement of a session's issuance (§1.4, §6.5.5). A leader allocates from blocks it takes from the reservations (§1.1.1, 'Allocation by term'): blockSerials and blockEffects are a block's size, reserveSerials and reserveEffects what the blocks it holds must still supply before it admits a turn — the most one turn may take —; P0-default-22's values (2^14 and 2^8 a block, 10,000 OIDs and 16 effect IDs a turn) unless a gate run shrinks them (withBlocksOf:effects:reserving:and:). queuePositions and groupBound size the leader's attempt queue and each of its waiting groups (§6.2; 1,024 and 64), which a gate run may scale and must report (Appendix A, Service envelope; withQueueOf:groupsOf:). tickInterval (microseconds) and rateBound (a Fraction) are the ledger of elapsed time's (§1.5): the profile's 60 seconds, which a gate run scales with T_retire and must report, and its timer's rate bound 1.01 (Appendix A, Elapsed-time evidence; withTicksOf:rateBound:). retireAfter is T_retire and inclusionLag the inclusion lag bound, both in microseconds (§1.5; Appendix A: 24 hours and 1 hour), which a gate run may scale — T_retire to no less than 60 seconds — and must report (withRetirementAfter:inclusionLag:)."
+"I am what a home's replica is started with (TESSERA §1.1.2, §6.4.1): its home ID and timeline, the identity of its group's log, the name of its root object's class and the names of the classes its objects may have (a class is no value, so it is named, ADR-T01 B), the reservation of serials the identity authority made for it and the reservation of its effect IDs (§6.4.1: ""Effect IDs come from durable non-reusing reservations""; none when not given, so that effect-producing work is not admitted, AllocationExhausted), the code manifest identity its receipts name (§1.1.6), and the identity authority's credential and floor, as signed bytes, under which it verifies a statement of a session's issuance (§1.4, §6.5.5). A leader allocates from blocks it takes from the reservations (§1.1.1, 'Allocation by term'): blockSerials and blockEffects are a block's size, reserveSerials and reserveEffects what the blocks it holds must still supply before it admits a turn — the most one turn may take —; P0-default-22's values (2^14 and 2^8 a block, 10,000 OIDs and 16 effect IDs a turn) unless a gate run shrinks them (withBlocksOf:effects:reserving:and:). queuePositions and groupBound size the leader's attempt queue and each of its waiting groups (§6.2; 1,024 and 64), which a gate run may scale and must report (Appendix A, Service envelope; withQueueOf:groupsOf:). tickInterval (microseconds) and rateBound (a Fraction) are the ledger of elapsed time's (§1.5): the profile's 60 seconds, which a gate run scales with T_retire and must report, and its timer's rate bound 1.01 (Appendix A, Elapsed-time evidence; withTicksOf:rateBound:). retireAfter is T_retire and inclusionLag the inclusion lag bound, both in microseconds (§1.5; Appendix A: 24 hours and 1 hour), which a gate run may scale — T_retire to no less than 60 seconds — and must report (withRetirementAfter:inclusionLag:). dispositionPeriod (microseconds) and dispositionBound (units of 8 bytes) are those of the records of compacted sessions' dispositions (§1.5; Appendix A: 30 days and 65,536 units), which a gate run may scale — the period to no less than 60 seconds — and must report (withDispositionsFor:bound:)."
 Class {
 	#name : #TesseraHomeConfiguration,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag ],
-	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag ],
+	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound ],
+	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound ],
 	#category : 'Tessera-Homes'
 }
 
@@ -105,7 +105,9 @@ TesseraHomeConfiguration >> setHome: aHome timeline: aTimeline group: aGroup roo
 	tickInterval := TesseraProfile tickIntervalMicros.
 	rateBound := TesseraProfile timerRateBound.
 	retireAfter := TesseraProfile retireMicros.
-	inclusionLag := TesseraProfile inclusionLagMicros
+	inclusionLag := TesseraProfile inclusionLagMicros.
+	dispositionPeriod := TesseraProfile dispositionPeriodMicros.
+	dispositionBound := TesseraProfile dispositionBound
 ]
 
 { #category : #copying }
@@ -117,6 +119,7 @@ TesseraHomeConfiguration >> withBlocksOf: aSerialCount effects: anEffectCount re
 		setQueueOf: queuePositions groupsOf: groupBound;
 		setTicksOf: tickInterval rateBound: rateBound;
 		setRetireAfter: retireAfter inclusionLag: inclusionLag;
+		setDispositionsFor: dispositionPeriod bound: dispositionBound;
 		complete
 ]
 
@@ -157,6 +160,7 @@ TesseraHomeConfiguration >> withQueueOf: aPositionCount groupsOf: aGroupBound [
 		setQueueOf: aPositionCount groupsOf: aGroupBound;
 		setTicksOf: tickInterval rateBound: rateBound;
 		setRetireAfter: retireAfter inclusionLag: inclusionLag;
+		setDispositionsFor: dispositionPeriod bound: dispositionBound;
 		complete
 ]
 
@@ -203,6 +207,7 @@ TesseraHomeConfiguration >> withTicksOf: someMicros rateBound: aRate [
 		setQueueOf: queuePositions groupsOf: groupBound;
 		setTicksOf: someMicros rateBound: aRate;
 		setRetireAfter: retireAfter inclusionLag: inclusionLag;
+		setDispositionsFor: dispositionPeriod bound: dispositionBound;
 		complete
 ]
 
@@ -215,6 +220,7 @@ TesseraHomeConfiguration >> withRetirementAfter: retireMicros inclusionLag: lagM
 		setQueueOf: queuePositions groupsOf: groupBound;
 		setTicksOf: tickInterval rateBound: rateBound;
 		setRetireAfter: retireMicros inclusionLag: lagMicros;
+		setDispositionsFor: dispositionPeriod bound: dispositionBound;
 		complete
 ]
 
@@ -234,4 +240,35 @@ TesseraHomeConfiguration >> retireAfter [
 TesseraHomeConfiguration >> inclusionLag [
 	"The inclusion lag bound in microseconds (§1.5)."
 	^ inclusionLag
+]
+
+{ #category : #copying }
+TesseraHomeConfiguration >> withDispositionsFor: periodMicros bound: someUnits [
+	"This configuration with a disposition period of periodMicros microseconds and a disposition bound of someUnits units of 8 bytes: a gate run's scaled values (the period no less than 60 seconds), which it must report (Appendix A, Session dispositions)."
+	^ self class basicNew
+		setHome: home timeline: timeline group: group root: rootClass classes: classNames serials: { lowSerial. highSerial } effects: { lowEffect. highEffect } manifest: manifest credential: credential floor: floor;
+		setBlocksOf: blockSerials effects: blockEffects reserving: reserveSerials and: reserveEffects;
+		setQueueOf: queuePositions groupsOf: groupBound;
+		setTicksOf: tickInterval rateBound: rateBound;
+		setRetireAfter: retireAfter inclusionLag: inclusionLag;
+		setDispositionsFor: periodMicros bound: someUnits;
+		complete
+]
+
+{ #category : #initialization }
+TesseraHomeConfiguration >> setDispositionsFor: periodMicros bound: someUnits [
+	dispositionPeriod := periodMicros.
+	dispositionBound := someUnits
+]
+
+{ #category : #accessing }
+TesseraHomeConfiguration >> dispositionPeriod [
+	"The disposition period in microseconds (§1.5; Appendix A: 30 days)."
+	^ dispositionPeriod
+]
+
+{ #category : #accessing }
+TesseraHomeConfiguration >> dispositionBound [
+	"The disposition bound in units of 8 bytes (§1.5; Appendix A: 65,536)."
+	^ dispositionBound
 ]

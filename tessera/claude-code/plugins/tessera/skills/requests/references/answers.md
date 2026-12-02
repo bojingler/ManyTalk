@@ -23,6 +23,7 @@ already sent a delivery the home did not admit again under the same key, up to
 | `TesseraRequestIdConflict` | the request ID already completed under another operation | a bug in the caller: one token names one operation |
 | `TesseraRequestRetired` (its text `WasCommitted` or `WasRejected`) | the request ran once and its record was retired (§1.5, after `T_retire`): its result is gone, the disposition remains | done; it never runs again under this request ID, and no retry brings the result back |
 | `TesseraSessionClosed` (its text names the session) | the request's session is closed at the home and the request never ran there (§1.4 rule 4, `ClosedSession`; §1.5): no key of the session will run there again | issue the work again under a **new session**: this answer is the proof that it never ran |
+| `TesseraSessionRetired` (its text `NoAdmissions`, `HadAdmissions` or `NoDisposition`) | the request's session was compacted at the home (§1.4 rule 1): `NoAdmissions` proves that no key of the session ran there, so neither did this one; `HadAdmissions` that some key of it ran there, perhaps this one; `NoDisposition` proves nothing | with `NoAdmissions`, issue the work again under a new session; otherwise the application decides, a second execution is possible |
 | `TesseraUnavailable` | no authoritative answer now: the outcome may be unknown (the leader changed while it waited, the reply was lost), or the home could not admit it within the attempts | **retry under the same request ID**, later; its answer is authoritative once it comes. Its text says why: one naming `malformed` or a `LimitExceeded` bound will not change by retrying, fix the request |
 
 A message sent to a stand-in from outside a turn is a strict query (§2.3):
@@ -63,6 +64,7 @@ A caller below the façade — a raw delivery (`Tessera attemptOn:…`), another
 | `#unrecorded` | yes, at its revision | a status lookup found nothing recorded under the key, at `revision`; an attempt may still arrive later | submit the request (same key), or look up again |
 | `#retiredRequest` | yes | the key completed and its record was retired (§1.5); `disposition` is `#WasCommitted` or `#WasRejected`, the result is discarded; it answers every binding under the key, ahead of `#requestIdConflict` (§1.4 rule 2) | done |
 | `#closedSession` | yes | the key's session is closed at the home, and the key has no completion there: it never ran and never will (§1.4 rule 4); `session` names it; it answers a lookup and an attempt alike, after rules 2 and 3 | issue the work again under a new session |
+| `#sessionRetired` | yes | the key's session was compacted at the home (§1.4 rule 1, ahead of every other rule); `disposition` is `#NoAdmissions`, `#HadAdmissions`, or nil once the home dropped the record of it (§1.5) | as `TesseraSessionRetired` above |
 | `#closed` | yes | a request to close a session (`TesseraSessionClose`) committed `SessionClose`, or found it committed; `revision` is the first closure's (§1.5) | done; it closes the session at this home only, the authority closes it everywhere |
 | `#outcomeUnknown` | no | the attempt may or may not have committed (§2.5) | retry the same key |
 | `#notAdmitted` | no | this delivery proposed nothing; `text` names why: `QueueFull`, `BindingNotRetained`, `SessionUnverified`, `AllocationExhausted`, `LimitExceeded(…)` | retry the same key, except for `LimitExceeded`, which repeats |
@@ -89,6 +91,14 @@ certification.
 Once the session is closed at a home, a key of it that never ran answers `ClosedSession` there
 (`TesseraSessionClosed`), the proof that the work never ran: only then issue it again under a new
 session. A key that completed keeps its result until its record is retired.
+
+At least `T_retire` after the closure is included in a qualifying checkpoint, and once every
+completion of the session has retired, the home compacts the session: every token of it then
+answers `SessionRetired` (`TesseraSessionRetired`) with the session's disposition there.
+`NoAdmissions` still proves that the key never ran; `HadAdmissions` says that some key of the
+session ran there. The disposition is kept for the disposition period (Appendix A: 30 days) and
+then dropped; after that the answer proves nothing, and whether to issue the work again is the
+application's decision. A caller with unresolved work looks it up before then.
 
 ## Why it is safe to retry
 

@@ -77,7 +77,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `T_session` (`sessionLifetime:`, no less than 60 s) and report it, and read its clock from the
   world's time (`closeExpiredAt:`, which answers the certifications of the sessions whose
   lifetime ended); a key of a closed session that never ran answers `#closedSession` (§1.4
-  rule 4, §1.5);
+  rule 4, §1.5); scale the disposition period and bound in `configure:`
+  (`withDispositionsFor:bound:`, the period no less than 60 s) and report them: a closed
+  session is compacted `T_retire` after its closure's inclusion, and its keys answer
+  `#sessionRetired` with their `disposition` (§1.4 rule 1);
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history (a run that compacts
   gives it the log after the base only, so a run for the checker takes no checkpoint).

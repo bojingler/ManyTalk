@@ -2105,3 +2105,52 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     token answers `ClosedSession`, committed and rejected tokens their receipts); a closure
     across a change of leader and a restart from a copy. `TesseraAuthorityTest`: lifetimes on
     the authority's clock.
+- **Compacting a closed session** (slice 4d, second part; 2026-12-02; §1.5 L845–867, §1.4
+  rule 1 L755, §7.3 steps 1 to 5 and 12 L2521–2532).
+  - **What a home keeps.** Every replica keeps the keys that completed under each session
+    (`sessionKeys`, CKC field 20), which decide the disposition and whose evidence goes with the
+    compaction. A closure is `{ revision. baseline }`: it is included like a completion, by the
+    first qualifying checkpoint that captured it, and applying that `INC` sets its baseline, the
+    credited time once the `INC`'s tick is credited (condition 4 runs from there). A leader that
+    commits a closure cuts a checkpoint within half the inclusion lag bound, as for a completion.
+  - **The transition.** On its ticks a leader commits `SRT [76, homeId, sessionId, disposition]`
+    (log type `sessionControl`) for each closed session where `T_retire` has been credited since
+    the closure's baseline, every completion of it is retired (condition 2) and the table is
+    complete (5; no fence in Phase 0a); 3 holds, as no merge dependency exists yet. The
+    disposition is 1 `NoAdmissions` where no key of the session completed at the home, 2
+    `HadAdmissions` otherwise. Every replica drops the session's record, its keys' retirement
+    evidence and its closure, and keeps a `SessionRetired` marker (`markers`, field 21). An empty
+    session is compacted as any other, after its own delay.
+  - **Records of dispositions.** Each compaction records its run, here the one session, with its
+    disposition, `{ revision. index. session. disposition. baseline }` (`records`, field 22). Its
+    baseline is the credited time at the first tick whose committed position covers the
+    compaction's index (L802): the leader proposes one right after the commit, and no tick
+    proposed before it can serve. A record is dropped once the disposition period has been
+    credited since its baseline (the port drops records whose period passed, L864's MAY); where
+    keeping one would pass the disposition bound, the oldest goes first, and one that alone
+    passes it is never kept. Units are counted as L865 counts them: two for the run's one
+    sub-run, one for the baseline, one for a session with admissions. Records are dropped whole,
+    never rewritten. `recordStats` (field 23) keeps for the report how many the bound dropped,
+    the shortest credited time one was kept, and how many were never kept. The configuration
+    carries the period and the bound (`withDispositionsFor:bound:`; Appendix A's 30 days and
+    65,536 units).
+  - **Answers.** A key of a retired session is settled: an observation answers
+    `SessionRetired` with OBS answer 7 (`HadAdmissions`), 6 (`NoAdmissions`) or 5 (none, once the
+    record is dropped), ahead of every other rule, and `TesseraResponse sessionRetired:revision:`
+    (`#sessionRetired`, `disposition`); the façade signals `TesseraSessionRetired`, its text the
+    disposition or `NoDisposition`. A close of a retired session answers its compaction.
+  - **Waiting.** A closure whose inclusion is verified and a record awaiting its anchor or
+    running its period wait on elapsed time, so the leader ticks while they exist, at least once
+    in each tick interval (Appendix A) — for a record, the whole disposition period.
+  - **Not yet.** Ranges and horizons, which absorb markers, the runs of several sessions with
+    sub-runs, and certified coverage are Phase 0c's (TM6): a run here is always one session. The
+    history writer writes `SRT` as `{ session, disposition }` and `SCL` as `{ session }`, the
+    shapes the checker's reader takes, under the log type `sessionControl` until format 2 (4g).
+  - **Tested** (`TesseraSessionCompactionTest`: `T_retire` 60 s, ticks of 6.4 s, an inclusion
+    lag bound of 12.8 s, a disposition period of 60 s, a bound of 7 units): §7.3 steps 1 to 5
+    for sessions compacted one by one (B's tokens `HadAdmissions`, C's `NoAdmissions`, A open
+    and untouched, B's evidence and record reclaimed, its outbox item still `Pending`); no
+    session compacted before its delay across a change of leader (step 3); step 12 (a record
+    dropped after its period, the token then with no disposition, the shortest time kept no
+    less than the period); the bound dropping the oldest record first; markers and records
+    across a restart from a copy. `TesseraRequestsTest`: the façade's signals.

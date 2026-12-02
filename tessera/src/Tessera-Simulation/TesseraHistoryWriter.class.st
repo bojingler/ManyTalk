@@ -156,7 +156,7 @@ TesseraHistoryWriter >> outcome: anOutcome [
 
 { #category : #records }
 TesseraHistoryWriter >> record: aPayload [
-	"The record of a committed entry as the format writes it; a SessionClose (SCL, 75) as { session }, the shape the checker's reader takes for an entry that closes a session (checker.md, 'Not yet checked'); a record the format does not know by its code."
+	"The record of a committed entry as the format writes it; a SessionClose (SCL, 75) as { session } and a compaction (SRT, 76) as { session. disposition }, the shapes the checker's reader takes for the entries that close and compact a session (checker.md, 'Not yet checked'); a record the format does not know by its code."
 	| code |
 	code := aPayload first.
 	code = 69 ifTrue: [ ^ self object: #() ].
@@ -181,6 +181,7 @@ TesseraHistoryWriter >> record: aPayload [
 		(observation at: 2) = 1 ifTrue: [ ^ self object: { 'observation' -> 'status'. 'key' -> (self key: (observation at: 3)). 'answer' -> (observation at: 5) } ].
 		^ self object: { 'observation' -> 'read'. 'query' -> (TesseraTce hexOf: (observation at: 3)). 'result' -> (self outcome: (observation at: 5)) } ].
 	code = 75 ifTrue: [ ^ self object: { 'session' -> (aPayload at: 3) } ].
+	code = 76 ifTrue: [ ^ self object: { 'session' -> (aPayload at: 3). 'disposition' -> ((aPayload at: 4) = 2 ifTrue: [ 'hadAdmissions' ] ifFalse: [ 'noAdmissions' ]) } ].
 	^ self object: { 'code' -> code }
 ]
 

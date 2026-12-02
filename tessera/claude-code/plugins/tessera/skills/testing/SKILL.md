@@ -137,7 +137,10 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   caller's, or the authority's certification relayed (requester `nil`); the authority's
   `sessionLifetime:` scales `T_session` (at least 60 s) and `closeExpiredAt:` reads its clock
   from the world's time (`self now * 1000`) and answers the certifications of the sessions it
-  closed; a key of a closed session answers `#closedSession`.
+  closed; a key of a closed session answers `#closedSession`, and after its compaction
+  (`T_retire` after the closure's inclusion) `#sessionRetired` with a `disposition`;
+  `withDispositionsFor:bound:` in `configure:` scales the disposition period (at least 60 s)
+  and bound.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history (after compaction, the log from the base
   only: a run for the checker takes no checkpoint).

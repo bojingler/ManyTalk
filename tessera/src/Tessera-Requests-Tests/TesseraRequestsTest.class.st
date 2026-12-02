@@ -314,3 +314,15 @@ TesseraRequestsTest >> testThePublishingPrimitivesNeedATurn [
 	self assert: 'text' publishDeeplyImmutable equals: 'text'.
 	self deny: (self on: root request: 'r2' send: #isItemImmutable: with: { 'widget' })
 ]
+
+{ #category : #tests }
+TesseraRequestsTest >> testTheFacadeSignalsASessionsAnswers [
+	"§1.4 rules 1 and 4 through the façade: ClosedSession signals TesseraSessionClosed naming the session; SessionRetired signals TesseraSessionRetired with the disposition, NoDisposition where the home holds none."
+	| closed retired dropped |
+	closed := [ Tessera answerOf: (TesseraResponse closedSession: 1002 revision: 7) ] on: TesseraSessionClosed do: [ :e | e return: e messageText ].
+	self assert: (closed includesSubstring: '1002').
+	retired := [ Tessera answerOf: (TesseraResponse sessionRetired: #HadAdmissions revision: 9) ] on: TesseraSessionRetired do: [ :e | e return: e messageText ].
+	self assert: retired equals: 'HadAdmissions'.
+	dropped := [ Tessera answerOf: (TesseraResponse sessionRetired: nil revision: 9) ] on: TesseraSessionRetired do: [ :e | e return: e messageText ].
+	self assert: dropped equals: 'NoDisposition'
+]
