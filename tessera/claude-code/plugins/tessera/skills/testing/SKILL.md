@@ -116,7 +116,9 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
 - **Run**: `runFor: ticks` advances the world; `leader` is the one voter that leads (the test
   fails if there is none or several); `ask: #roles`, `ask: #leaders`.
 - **Faults**: `fault:` with `{ #crash. node }`, `{ #restart. node }`,
-  `{ #partition. groups }`, `{ #heal }`, `{ #corrupt. node. index }`, `{ #rebuild. node }`; the
+  `{ #partition. groups }`, `{ #heal }`, `{ #corrupt. node. index }`, `{ #rebuild. node }`,
+  `{ #withhold. node. aBoolean }` (checkpoint storage taken away or given back),
+  `{ #damageCheckpoint. node }`; the
   world's `dropReplyOf:` loses the reply of one delivery; `arm: point at: node` crashes a
   replica at a point of an entry's application: `#beforeApply` (committed, not applied),
   `#afterInstall` (the state installed, the receipt and the outbox not yet), `#beforeReply`.
@@ -124,8 +126,13 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   node` makes one run fast or slow; `ticks` lists the committed ticks and `ledgers` every
   replica's credited time. A subclass scales the tick interval in `configure:`
   (`withTicksOf:rateBound:`) and reports it.
+- **Checkpoints**: `checkpointAt: node` has the leader take a full checkpoint; `inclusions`
+  lists every replica's last inclusion record (what qualified), `bases` every voter's log base
+  and bytes (`{ node. base. used }`, after compaction); the world's log notes `#restored`,
+  `#compacted` and `#installed`.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
-  `historyLines` is the run as the checker's history.
+  `historyLines` is the run as the checker's history (after compaction, the log from the base
+  only: a run for the checker takes no checkpoint).
 
 A run is a function of its seed (`seed`) and its script, under both executors, so a failure
 repeats. TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`.

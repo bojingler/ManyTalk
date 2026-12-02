@@ -52,15 +52,22 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
 - deliver requests to a node (`submit:at:`, `lookUp:at:`, `queryAt:selector:with:`), or have one
   delivered later (`deliver:operation:at:after:`), and run the world (`runFor:`);
 - inject faults (`fault:`): `{ #crash. node }`, `{ #restart. node }`, `{ #partition. groups }`,
-  `{ #heal }`, `{ #corrupt. node. index }`, `{ #rebuild. node }`; drop a delivery's reply (the
+  `{ #heal }`, `{ #corrupt. node. index }`, `{ #rebuild. node }`, `{ #withhold. node. aBoolean }`
+  (its checkpoint storage taken away or given back, §7.3), `{ #damageCheckpoint. node }` (its
+  copy fails its checksum from then on); drop a delivery's reply (the
   world's `dropReplyOf:`); arm a crash point in a replica (`arm:at:`): `#beforeApply` (an entry
   committed, not applied), `#afterInstall` (its state installed, its receipt and outbox not
   yet), `#beforeReply`;
 - run a voter's timer fast or slow (`timerRate:at:`) for the ledger of elapsed time (§1.5), and
   read the committed ticks (`ticks`) and every replica's credited time (`ledgers`); a subclass
   scales the tick interval in `configure:` (`withTicksOf:rateBound:`) and reports it;
+- have the leader take a full checkpoint (`checkpointAt:`, §5.1), and read what qualified
+  (`inclusions`, every replica's last inclusion record) and how far each voter's log was
+  compacted (`bases`: `{ node. base. used }`); the world's `log` notes `#restored`,
+  `#compacted` and `#installed` (a follower that took the leader's checkpoint);
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
-  same prefix (§2.2); `historyLines` is the run as the checker's history.
+  same prefix (§2.2); `historyLines` is the run as the checker's history (a run that compacts
+  gives it the log after the base only, so a run for the checker takes no checkpoint).
 
 A run is a function of its seed and its script, under both executors, so a failure repeats.
 TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`. The history goes to

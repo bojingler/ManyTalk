@@ -30,6 +30,17 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   that has applied nothing starts from its voter's copy and applies only the entries after it.
   `TesseraCheckpointTest` covers qualification, storage withheld on two of three voters
   (§7.3), and a restart from a copy; `TesseraHomeTest` the content's round trip.
+- **Prefix drops and snapshot transfer** (TM4's slice 4b, second part; §2.4, §5.1): once a
+  checkpoint qualifies, each voter whose store holds its verified copy drops its log's prefix
+  through the cut, and no further; the stores keep a base and its term (a node's files in
+  `raft/base`, written before any segment goes), and an entry below the base is gone
+  (`TesseraLogCompacted`). A follower that lacks entries no log holds gets the leader's
+  checkpoint (Raft's InstallSnapshot, wire code 5), checked against its C, and its replica
+  starts again from it. A compacted voter whose copy fails its checksum stops until rebuilt. The
+  file store's checkpoint file is now a whole record, its checksum covering the home and the cut.
+  `TesseraCheckpointTest` covers compaction, a follower that catches up by snapshot, each voter
+  removed in turn (§7.3 L2483), a damaged copy after compaction, and storage withheld then given
+  back (L2537, L2540); the Raft, file store and wire tests cover the parts.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own).
 

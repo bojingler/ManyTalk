@@ -1,4 +1,4 @@
-"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore), written before I answer anything that depends on them; my log is my store's entries. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2956). Every answer to an append carries the home checkpoint my store holds, verified as it is read ({ home. cut. C }, or nil; TM4's slice 4b), and as leader I keep each peer's (copies), so that the home can tell which voters hold a verified copy of a cut (holders) without a message of its own; a new leader learns them with its first round of appends. A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none)."
+"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended, #snapshot), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #installed. cut } when my store takes a leader's checkpoint, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore, or TesseraFileStore on a node), written before I answer anything that depends on them; my log is my store's entries. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2956). Every answer to an append carries the home checkpoint my store holds, verified as it is read ({ home. cut. C }, or nil; TM4's slice 4b), and as leader I keep each peer's (copies), so that the home can tell which voters hold a verified copy of a cut (holders) without a message of its own; a new leader learns them with its first round of appends. My store's log may begin after a base, a prefix compacted through a qualifying checkpoint's cut (TM4's slice 4b2): the consistency check reads the base's term (termAt:), an index below the base passes it and entries at or below it are skipped, my commit index starts at the base, and a peer whose next index lies below my base gets my store's checkpoint instead of entries (sendSnapshotTo:into:, Raft's InstallSnapshot), which it installs (install:from:at:random:into:) and answers as an append through the cut. A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none)."
 Class {
 	#name : #TesseraRaftNode,
 	#superclass : #IdentityObject,
@@ -13,7 +13,7 @@ TesseraRaftNode class >> id: anId peers: someIds group: aGroup store: aStore inc
 
 { #category : #replication }
 TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"AppendEntries: refused for an earlier term or a failed consistency check; otherwise a conflicting suffix truncated, the missing entries appended, the commit index raised to what the leader committed and I hold. Every answer carries my store's verified checkpoint (copy)."
+	"AppendEntries: refused for an earlier term or a failed consistency check; otherwise a conflicting suffix truncated, the missing entries appended, the commit index raised to what the leader committed and I hold. An index below my log's base passes the check, and an entry at or below it is skipped: those entries were committed, and my checkpoint covers them (TM4's slice 4b2). Every answer carries my store's verified checkpoint (copy)."
 	| term prevIndex ok entries match |
 	term := self term.
 	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0. self copy } } ].
@@ -21,13 +21,14 @@ TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into
 	leader := aMessage at: 3.
 	self resetDeadline: aTime random: aRandom into: someActions.
 	prevIndex := aMessage at: 4.
-	ok := prevIndex = 0 or: [ store lastIndex >= prevIndex and: [ (store entryAt: prevIndex) term = (aMessage at: 5) ] ].
+	ok := prevIndex < store base or: [ store lastIndex >= prevIndex and: [ (store termAt: prevIndex) = (aMessage at: 5) ] ].
 	ok ifFalse: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. store lastIndex min: prevIndex - 1. self copy } } ].
 	entries := aMessage at: 6.
 	entries do: [ :each |
-		(store lastIndex >= each index and: [ (store entryAt: each index) term ~= each term ]) ifTrue: [ store truncateFrom: each index by: incarnation ].
-		store lastIndex < each index ifTrue: [ store append: each by: incarnation ] ].
-	match := prevIndex + entries size.
+		each index > store base ifTrue: [
+			(store lastIndex >= each index and: [ (store termAt: each index) ~= each term ]) ifTrue: [ store truncateFrom: each index by: incarnation ].
+			store lastIndex < each index ifTrue: [ store append: each by: incarnation ] ] ].
+	match := prevIndex + entries size max: store base.
 	self advanceCommitTo: ((aMessage at: 7) min: match) into: someActions.
 	someActions add: { #send. aSender. { #appended. term. id. true. match. self copy } }
 ]
@@ -55,8 +56,8 @@ TesseraRaftNode >> advanceCommitTo: anIndex into: someActions [
 
 { #category : #replication }
 TesseraRaftNode >> advanceLeaderCommitInto: someActions [
-	"The highest index of my term that a majority holds is committed, and every entry before it; an earlier term's entry never by counting alone."
-	store lastIndex to: commitIndex + 1 by: -1 do: [ :n |
+	"The highest index of my term that a majority holds is committed, and every entry before it; an earlier term's entry never by counting alone. Nothing at or below my log's base is counted: it was committed."
+	store lastIndex to: (commitIndex max: store base) + 1 by: -1 do: [ :n |
 		((store entryAt: n) term = self term and: [ (peers count: [ :each | (matchIndex at: each) >= n ]) + 1 >= self majority ])
 			ifTrue: [ ^ self advanceCommitTo: n into: someActions ] ]
 ]
@@ -94,7 +95,7 @@ TesseraRaftNode >> commitIndex [
 
 { #category : #reading }
 TesseraRaftNode >> committedEntriesFrom: anIndex [
-	"The committed entries from anIndex, each verified as it is read."
+	"The committed entries from anIndex, each verified as it is read; from at or below my store's base they are gone (TesseraLogCompacted), and what they did is in its checkpoint."
 	^ ((anIndex to: commitIndex) collect: [ :i | store entryAt: i ]) asArray
 ]
 
@@ -185,7 +186,8 @@ TesseraRaftNode >> receive: aMessage from: aSender at: aTime random: aRandom int
 	aMessage first = #requestVote ifTrue: [ ^ self grant: aMessage from: aSender at: aTime random: aRandom into: someActions ].
 	aMessage first = #vote ifTrue: [ ^ self count: aMessage at: aTime into: someActions ].
 	aMessage first = #append ifTrue: [ ^ self accept: aMessage from: aSender at: aTime random: aRandom into: someActions ].
-	aMessage first = #appended ifTrue: [ ^ self acknowledge: aMessage from: aSender into: someActions ] ]
+	aMessage first = #appended ifTrue: [ ^ self acknowledge: aMessage from: aSender into: someActions ].
+	aMessage first = #snapshot ifTrue: [ ^ self install: aMessage from: aSender at: aTime random: aRandom into: someActions ] ]
 		on: TesseraLogFault do: [ :e | e return: (self stopInto: someActions) ]
 ]
 
@@ -204,16 +206,18 @@ TesseraRaftNode >> role [
 
 { #category : #replication }
 TesseraRaftNode >> sendAppendTo: aPeer into: someActions [
-	| next prevIndex prevTerm last |
+	"Send aPeer the entries from its next index, after the consistency check's index and its term; when that index lies below my log's base, the entries it needs are gone, and it gets my checkpoint instead (sendSnapshotTo:into:)."
+	| next prevIndex last |
 	next := nextIndex at: aPeer.
 	prevIndex := next - 1.
-	prevTerm := prevIndex = 0 ifTrue: [ 0 ] ifFalse: [ (store entryAt: prevIndex) term ].
+	prevIndex < store base ifTrue: [ ^ self sendSnapshotTo: aPeer into: someActions ].
 	last := store lastIndex min: next + (timing at: 4) - 1.
-	someActions add: { #send. aPeer. { #append. self term. id. prevIndex. prevTerm. ((next to: last) collect: [ :i | store entryAt: i ]) asArray. commitIndex } }
+	someActions add: { #send. aPeer. { #append. self term. id. prevIndex. store termAt: prevIndex. ((next to: last) collect: [ :i | store entryAt: i ]) asArray. commitIndex } }
 ]
 
 { #category : #initialization }
 TesseraRaftNode >> setId: anId peers: someIds group: aGroup store: aStore incarnation: anIncarnation timing: anArray [
+	"A voter over aStore; its commit index starts at the store's base, since a compacted prefix was committed (TM4's slice 4b2)."
 	id := anId.
 	peers := someIds asArray.
 	group := aGroup.
@@ -221,7 +225,7 @@ TesseraRaftNode >> setId: anId peers: someIds group: aGroup store: aStore incarn
 	incarnation := anIncarnation.
 	timing := anArray.
 	role := #follower.
-	commitIndex := 0.
+	commitIndex := aStore base.
 	votes := Set new.
 	nextIndex := Dictionary new.
 	matchIndex := Dictionary new.
@@ -293,4 +297,33 @@ TesseraRaftNode >> copy [
 TesseraRaftNode >> holders [
 	"{ node. copy } for me and for every peer whose answer I hold as leader, each copy { home. cut. C } or nil: who holds which verified checkpoint, as far as I know (TM4's slice 4b)."
 	^ ({ { id. self copy } asReadOnlyCopy } , ((peers select: [ :each | copies includesKey: each ]) collect: [ :each | { each. copies at: each } asReadOnlyCopy ])) asArray asReadOnlyCopy
+]
+
+{ #category : #checkpoints }
+TesseraRaftNode >> sendSnapshotTo: aPeer into: someActions [
+	"Send aPeer the checkpoint my store holds, verified as it is read, in place of entries my log no longer holds (Raft's InstallSnapshot; TM4's slice 4b2): { #snapshot. term. leader. cut. the cut's term. home. C. content }. Its cut is at my base or after it always (compactThrough:by: drops no further than the copy covers); without a verified copy I send nothing, and my store has stopped me."
+	| manifest bytes |
+	manifest := store checkpointManifest.
+	bytes := store checkpointBytes.
+	(manifest isNil or: [ bytes isNil ]) ifTrue: [ ^ self ].
+	someActions add: { #send. aPeer. { #snapshot. self term. id. manifest at: 2. store termAt: (manifest at: 2). manifest first. manifest at: 3. bytes } }
+]
+
+{ #category : #checkpoints }
+TesseraRaftNode >> install: aMessage from: aSender at: aTime random: aRandom into: someActions [
+	"InstallSnapshot (TM4's slice 4b2): a leader's checkpoint in place of the entries I lack. Refused for an earlier term; a cut my commit index has reached is answered as held; otherwise my store checks the content against its C and takes it (installSnapshot:home:cut:term:sum:by:), I note it ({ #installed. cut }), my commit index reaches the cut, and my home starts from the copy when it next applies. A store that refuses it (withheld, the quota, a failed checksum) leaves me unanswered: the leader sends again with its next heartbeat."
+	| term cut |
+	term := self term.
+	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0. self copy } } ].
+	role := #follower.
+	leader := aMessage at: 3.
+	self resetDeadline: aTime random: aRandom into: someActions.
+	cut := aMessage at: 4.
+	cut > commitIndex ifTrue: [
+		([ store installSnapshot: (aMessage at: 8) home: (aMessage at: 6) cut: cut term: (aMessage at: 5) sum: (aMessage at: 7) by: incarnation ]
+			on: TesseraStoreRefused
+			do: [ :e | e return: nil ]) ifNil: [ ^ self ].
+		someActions add: { #installed. cut }.
+		self advanceCommitTo: cut into: someActions ].
+	someActions add: { #send. aSender. { #appended. term. id. true. cut. self copy } }
 ]

@@ -1,4 +1,4 @@
-"TesseraPeerWire: every message of the voters comes back as it went, entries verified; a payload that is no message — a damaged entry, an unknown code, a field of the wrong kind, bytes that do not decode — is refused as nil, never acted on (§7.3); a hello names its group and node. And TesseraFrameReader over a loopback connection in one process: a frame is taken only once it has arrived whole, a damaged one is refused (TesseraFrameError), and a connection that ends is a NetError."
+"TesseraPeerWire: every message of the voters comes back as it went, entries verified, a leader's checkpoint (#snapshot, TM4's slice 4b2) among them; a payload that is no message — a damaged entry, an unknown code, a field of the wrong kind, a snapshot whose C is not 16 bytes or whose content is no bytes, bytes that do not decode — is refused as nil, never acted on (§7.3); a hello names its group and node. And TesseraFrameReader over a loopback connection in one process: a frame is taken only once it has arrived whole, a damaged one is refused (TesseraFrameError), and a connection that ends is a NetError."
 Class {
 	#name : #TesseraPeerWireTest,
 	#superclass : #TestCase,
@@ -57,10 +57,11 @@ TesseraPeerWireTest >> testAHelloNamesItsGroupAndNode [
 
 { #category : #tests }
 TesseraPeerWireTest >> testEveryMessageComesBackAsItWent [
-	"Each message, an append's answer with the voter's checkpoint or none (TM4's slice 4b) among them."
-	| messages copy |
+	"Each message, an append's answer with the voter's checkpoint or none (TM4's slice 4b) and a leader's checkpoint sent in place of entries (#snapshot, TM4's slice 4b2) among them."
+	| messages copy sum |
 	copy := { #[1 2 3]. 5. #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] }.
-	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. #(#append 3 1 0 0 #() 0). { #appended. 3. 2. true. 6. copy }. #(#appended 3 2 false 0 nil) }.
+	sum := #[7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7].
+	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. #(#append 3 1 0 0 #() 0). { #appended. 3. 2. true. 6. copy }. #(#appended 3 2 false 0 nil). { #snapshot. 3. 1. 9. 2. #[1 2 3]. sum. #[4 5 6 7] } }.
 	messages do: [ :each | | back |
 		back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: each).
 		self assert: back size equals: each size.
@@ -78,6 +79,8 @@ TesseraPeerWireTest >> testWhatIsNoMessageIsRefused [
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(9 3 1))) isNil description: 'an unknown code'.
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(2 3 2 1))) isNil description: 'a vote whose grant is no Boolean'.
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(1 3 1 5))) isNil description: 'a request for a vote one field short'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 5. 3. 1. 9. 2. #[1]. #[7 7]. #[4] })) isNil description: 'a snapshot whose C is not 16 bytes'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 5. 3. 1. 9. 2. #[1]. #[7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7]. 4 })) isNil description: 'a snapshot whose content is no bytes'.
 	self assert: (TesseraPeerWire messageOf: #[255 0]) isNil description: 'bytes that do not decode'.
 	self should: [ TesseraPeerWire bytesOf: #(#gossip 1) ] raise: TesseraFrameError
 ]

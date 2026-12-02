@@ -211,3 +211,9 @@ TesseraGroupCase >> inclusions [
 	"{ node. inclusion } of every live replica, the inclusion { cut. C. holders } of the qualifying checkpoint it knows, or nil (TesseraHome inclusion)."
 	^ ((self ask: #roles) collect: [ :each | { each first. ((self homeOf: each first) request: #inclusion) observation value } ]) asArray
 ]
+
+{ #category : #helpers }
+TesseraGroupCase >> bases [
+	"{ node. base. used } of every voter's store: the index its log begins after, once a prefix was compacted (TM4's slice 4b2), and the bytes it holds (TesseraWorld bases)."
+	^ self ask: #bases
+]

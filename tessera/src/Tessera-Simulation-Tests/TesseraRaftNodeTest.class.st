@@ -1,4 +1,4 @@
-"TesseraRaftNode against Raft as TESSERA §2.1 relies on it, three voters stepped by hand: messages wait in order until delivered (to a node that is not down), timeouts come when a test says. One leader per term; an entry commits once a majority holds it and reaches the followers; a leader without a majority commits nothing; a stale log cannot win an election; a follower's conflicting suffix is replaced by the leader's; an earlier term's entry is not committed by counting alone (§7.8, L2956); a store that fails its checksum silences its node; a restarted voter does not vote twice in a term."
+"TesseraRaftNode against Raft as TESSERA §2.1 relies on it, three voters stepped by hand: messages wait in order until delivered (to a node that is not down), timeouts come when a test says. One leader per term; an entry commits once a majority holds it and reaches the followers; a leader without a majority commits nothing; a stale log cannot win an election; a follower's conflicting suffix is replaced by the leader's; an earlier term's entry is not committed by counting alone (§7.8, L2956); a store that fails its checksum silences its node; a restarted voter does not vote twice in a term; a follower that lags behind its peers' compacted logs gets the leader's checkpoint, and a voter restarted over a compacted store starts at its base (TM4's slice 4b2)."
 Class {
 	#name : #TesseraRaftNodeTest,
 	#superclass : #TestCase,
@@ -223,4 +223,31 @@ TesseraRaftNodeTest >> reopenStoreOf: anId [
 TesseraRaftNodeTest >> damageEntry: anIndex of: aStore [
 	"Storage hands back other bytes for the acknowledged entry anIndex of aStore."
 	^ aStore damageEntry: anIndex payload: #[9]
+]
+
+{ #category : #tests }
+TesseraRaftNodeTest >> testALaggingFollowerGetsTheLeadersCheckpoint [
+	"TM4's slice 4b2: a follower that was down while the others compacted their logs through a checkpoint's cut lacks entries no log holds; the leader sends it its checkpoint (#snapshot), the follower's store takes it as its copy and its log begins after the cut, its commit index reaches the cut, and the entries after it follow. A voter restarted over a compacted store starts with its commit index at the base."
+	self elect: 1.
+	down add: 3.
+	1 to: 6 do: [ :i | self propose: (ByteArray withAll: { i }) at: 1 ].
+	self deliverAll.
+	self assert: (nodes at: 1) commitIndex equals: 6.
+	#(1 2) do: [ :each |
+		(stores at: each) putCheckpoint: #[1 2 3] home: 2 cut: 4 by: 1.
+		self assert: ((stores at: each) compactThrough: 4 by: 1) equals: 4 ].
+	down remove: 3.
+	self timeout: 1.
+	self deliverAll.
+	self assert: (notices anySatisfy: [ :each | each first = 3 and: [ (each at: 2) = #installed and: [ (each at: 3) = 4 ] ] ]) description: 'the follower installed the leader''s checkpoint'.
+	self timeout: 1.
+	self deliverAll.
+	self assert: (stores at: 3) base equals: 4.
+	self assert: (stores at: 3) checkpointBytes equals: #[1 2 3].
+	self assert: (stores at: 3) lastIndex equals: 6.
+	self assert: ((stores at: 3) entryAt: 6) payload equals: #[6].
+	self assert: (nodes at: 3) commitIndex equals: 6.
+	self restart: 1.
+	self assert: (nodes at: 1) commitIndex equals: 4.
+	self assert: (nodes at: 1) store lastIndex equals: 6
 ]

@@ -1,8 +1,8 @@
-"I am a simulated node's durable state (the TESSERA session's TM2 design; TESSERA §2.1's storage fault model, §2.4's quotas): what I acknowledged I keep through the node's crash, and I hand back nothing I cannot verify. I hold the node's log entries (TesseraLogEntry, each with its checksum), its current term and vote (with a checksum of their own), a byte quota and the bytes used, an epoch that counts the times I was rebuilt from peers, and the home's latest full checkpoint (§5.1, Appendix A 'Checkpoints'; TM4's slice 4b): its content's bytes with the home, the cut and C of the content, replaced only by a later copy (putCheckpoint:home:cut:by:) and verified whenever it is read (checkpointManifest, checkpointBytes), so that a damaged copy is neither reported nor loaded. One writer at a time (attach:, detach:): a second process acting as the same voter is outside the fault budget (§2.1) and I refuse it (TesseraStoreRefused). Every entry I hand back is verified first: one whose checksum fails stops me — I serve nothing more until rebuilt — and signals TesseraLogFault, never skipping, truncating or guessing (§2.1). damageEntry:payload:, damageVote, damageCheckpoint and withholdCheckpoints: (§7.3's checkpoint storage taken away: a copy is refused before effect) are fault injection for tests; rebuild empties me for a catch-up from the node's peers and counts the epoch, so that a rebuilt voter is told apart from a disk reverted to an earlier state (§2.1, a finding for the administrator: the specification's rebuild under the same identity cannot be told from a reversion without such a mark)."
+"I am a simulated node's durable state (the TESSERA session's TM2 design; TESSERA §2.1's storage fault model, §2.4's quotas): what I acknowledged I keep through the node's crash, and I hand back nothing I cannot verify. I hold the node's log entries (TesseraLogEntry, each with its checksum), its current term and vote (with a checksum of their own), a byte quota and the bytes used, an epoch that counts the times I was rebuilt from peers, and the home's latest full checkpoint (§5.1, Appendix A 'Checkpoints'; TM4's slice 4b): its content's bytes with the home, the cut and C of the content, replaced only by a later copy (putCheckpoint:home:cut:by:) and verified whenever it is read (checkpointManifest, checkpointBytes), so that a damaged copy is neither reported nor loaded. My log may begin after a base (TM4's slice 4b2): compactThrough:by: drops the entries through a cut that the copy I hold covers, and never further (§2.4, L1020: what the prefix did is then in the copy), and installSnapshot:home:cut:term:sum:by: takes a leader's checkpoint in place of the entries I lack. The base and its entry's term (baseTerm) answer for the dropped prefix: termAt: the base answers baseTerm, lastIndex and lastTerm count from them, and an entry at or below the base is gone (TesseraLogCompacted). Once my log is compacted, a copy that fails its checksum stops me, since nothing stands in for the prefix. One writer at a time (attach:, detach:): a second process acting as the same voter is outside the fault budget (§2.1) and I refuse it (TesseraStoreRefused). Every entry I hand back is verified first: one whose checksum fails stops me — I serve nothing more until rebuilt — and signals TesseraLogFault, never skipping, truncating or guessing (§2.1). damageEntry:payload:, damageVote, damageCheckpoint and withholdCheckpoints: (§7.3's checkpoint storage taken away: a copy is refused before effect) are fault injection for tests; rebuild empties me for a catch-up from the node's peers and counts the epoch, so that a rebuilt voter is told apart from a disk reverted to an earlier state (§2.1, a finding for the administrator: the specification's rebuild under the same identity cannot be told from a reversion without such a mark)."
 Class {
 	#name : #TesseraMemoryStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoint', 'withheld' ],
+	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoint', 'withheld', 'base', 'baseTerm' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -15,7 +15,7 @@ TesseraMemoryStore class >> node: aNode quota: aByteCount [
 TesseraMemoryStore >> append: anEntry by: anIncarnation [
 	"Acknowledge anEntry, the next one, durably; refused past the quota before effect (§2.4)."
 	self checkWriter: anIncarnation.
-	anEntry index = (entries size + 1) ifFalse: [ ^ TesseraStoreRefused new signal: 'entry ' , anEntry index printString , ' is not the next one' ].
+	anEntry index = (self lastIndex + 1) ifFalse: [ ^ TesseraStoreRefused new signal: 'entry ' , anEntry index printString , ' is not the next one' ].
 	used + anEntry payload size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
 	entries add: anEntry.
 	used := used + anEntry payload size.
@@ -40,8 +40,8 @@ TesseraMemoryStore >> checkWriter: anIncarnation [
 TesseraMemoryStore >> damageEntry: anIndex payload: someBytes [
 	"Fault injection: storage hands back other bytes for an acknowledged entry, with its old checksum."
 	| entry |
-	entry := entries at: anIndex.
-	entries at: anIndex put: (TesseraLogEntry group: entry group term: entry term index: entry index home: entry home typeCode: (TesseraLogEntry typeCode: entry type) payload: someBytes checksum: entry checksum).
+	entry := entries at: anIndex - base.
+	entries at: anIndex - base put: (TesseraLogEntry group: entry group term: entry term index: entry index home: entry home typeCode: (TesseraLogEntry typeCode: entry type) payload: someBytes checksum: entry checksum).
 	^ anIndex
 ]
 
@@ -61,16 +61,17 @@ TesseraMemoryStore >> detach: anIncarnation [
 
 { #category : #log }
 TesseraMemoryStore >> entriesFrom: anIndex [
-	"The entries from anIndex on, each verified as it is read."
-	^ ((anIndex to: entries size) collect: [ :i | self entryAt: i ]) asArray
+	"The entries from anIndex on, each verified as it is read; from at or below my base they are gone (TesseraLogCompacted)."
+	^ ((anIndex to: self lastIndex) collect: [ :i | self entryAt: i ]) asArray
 ]
 
 { #category : #log }
 TesseraMemoryStore >> entryAt: anIndex [
-	"The entry at anIndex, verified as it is read (§2.1)."
+	"The entry at anIndex, verified as it is read (§2.1); one at or below my base was dropped with the prefix (TesseraLogCompacted)."
 	| entry |
 	stopped ifTrue: [ ^ TesseraLogFault new signal: 'node ' , node printString , ' has stopped after a checksum failure' ].
-	entry := entries at: anIndex.
+	anIndex <= base ifTrue: [ ^ TesseraLogCompacted new signal: 'entry ' , anIndex printString , ' of node ' , node printString , ' is compacted: its log begins after ' , base printString ].
+	entry := entries at: anIndex - base.
 	entry isIntact ifFalse: [
 		stopped := true.
 		^ TesseraLogFault new signal: 'entry ' , anIndex printString , ' of node ' , node printString , ' fails its checksum: the node stops' ].
@@ -89,13 +90,14 @@ TesseraMemoryStore >> isStopped [
 
 { #category : #log }
 TesseraMemoryStore >> lastIndex [
-	^ entries size
+	"The index of my last entry, my base when none follows it."
+	^ base + entries size
 ]
 
 { #category : #log }
 TesseraMemoryStore >> lastTerm [
-	"The term of the last entry, 0 when there is none."
-	^ entries isEmpty ifTrue: [ 0 ] ifFalse: [ (self entryAt: entries size) term ]
+	"The term of the last entry; when none follows my base, the base's (0 for an empty log)."
+	^ entries isEmpty ifTrue: [ baseTerm ] ifFalse: [ (self entryAt: self lastIndex) term ]
 ]
 
 { #category : #accessing }
@@ -105,10 +107,12 @@ TesseraMemoryStore >> node [
 
 { #category : #faults }
 TesseraMemoryStore >> rebuild [
-	"Empty the log and the checkpoint for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1: a voter that found a bad checksum is a lost domain until rebuilt from its peers). The term and vote stay when they verify, so that the node never votes twice in a term (Raft's election safety); a vote that fails its checksum becomes #abstain at its term, and the node votes again only in a later term."
+	"Empty the log, its base and the checkpoint for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1: a voter that found a bad checksum is a lost domain until rebuilt from its peers). The term and vote stay when they verify, so that the node never votes twice in a term (Raft's election safety); a vote that fails its checksum becomes #abstain at its term, and the node votes again only in a later term."
 	| intact |
 	intact := voteChecksum = (self checksumOfTerm: term vote: vote).
 	entries := OrderedCollection new.
+	base := 0.
+	baseTerm := 0.
 	checkpoint := nil.
 	used := 0.
 	stopped := false.
@@ -123,6 +127,8 @@ TesseraMemoryStore >> setNode: aNode quota: aByteCount [
 	node := aNode.
 	writer := nil.
 	entries := OrderedCollection new.
+	base := 0.
+	baseTerm := 0.
 	quota := aByteCount.
 	used := 0.
 	stopped := false.
@@ -151,10 +157,11 @@ TesseraMemoryStore >> termAndVote [
 
 { #category : #log }
 TesseraMemoryStore >> truncateFrom: anIndex by: anIncarnation [
-	"Drop the entries from anIndex on (Raft: a follower's suffix that conflicts with its leader's log)."
+	"Drop the entries from anIndex on (Raft: a follower's suffix that conflicts with its leader's log); never at or below my base, which a checkpoint of committed entries covers."
 	self checkWriter: anIncarnation.
-	[ entries size >= anIndex ] whileTrue: [ used := used - entries removeLast payload size ].
-	^ entries size
+	anIndex <= base ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' keeps its entries through its base ' , base printString ].
+	[ self lastIndex >= anIndex ] whileTrue: [ used := used - entries removeLast payload size ].
+	^ self lastIndex
 ]
 
 { #category : #accessing }
@@ -191,9 +198,13 @@ TesseraMemoryStore >> checkpointBytes [
 
 { #category : #checkpoints }
 TesseraMemoryStore >> checkpointManifest [
-	"{ home. cut. C } of the copy I hold, verified as it is read; nil when I hold none, or when it fails its checksum."
+	"{ home. cut. C } of the copy I hold, verified as it is read; nil when I hold none, or when it fails its checksum. A copy that fails while my log begins after a base stops me (TesseraLogFault): the prefix is gone, and nothing stands in for it (L1020)."
 	checkpoint ifNil: [ ^ nil ].
-	(self class checksumOf: checkpoint last) = (checkpoint at: 3) ifFalse: [ ^ nil ].
+	(self class checksumOf: checkpoint last) = (checkpoint at: 3) ifFalse: [
+		base > 0 ifTrue: [
+			stopped := true.
+			^ TesseraLogFault new signal: 'the checkpoint of node ' , node printString , ' fails its checksum where its log begins after ' , base printString , ': the node stops' ].
+		^ nil ].
 	^ { checkpoint first. checkpoint at: 2. checkpoint at: 3 } asReadOnlyCopy
 ]
 
@@ -222,4 +233,60 @@ TesseraMemoryStore >> putCheckpoint: someBytes home: aHome cut: anIndex by: anIn
 TesseraMemoryStore >> withholdCheckpoints: aBoolean [
 	"Take checkpoint storage away (aBoolean true), or give it back: §7.3's 'Checkpoints withheld'."
 	withheld := aBoolean
+]
+
+{ #category : #log }
+TesseraMemoryStore >> base [
+	"The index my log begins after: the entries through it were dropped with a compacted prefix (0 when none was)."
+	^ base
+]
+
+{ #category : #log }
+TesseraMemoryStore >> termAt: anIndex [
+	"The term of the entry at anIndex: at my base the base's term (0 at index 0 of an uncompacted log), after it the entry's own, verified; below it the entry is gone (TesseraLogCompacted)."
+	stopped ifTrue: [ ^ TesseraLogFault new signal: 'node ' , node printString , ' has stopped after a checksum failure' ].
+	anIndex = base ifTrue: [ ^ baseTerm ].
+	^ (self entryAt: anIndex) term
+]
+
+{ #category : #checkpoints }
+TesseraMemoryStore >> compactThrough: aCut by: anIncarnation [
+	"Drop the entries through aCut, a qualifying checkpoint's cut (§2.4, §5.1), when the copy I hold covers it — its cut at aCut or later, verified now — and never further, so that what the prefix did stays in a copy (L1020); the bytes the entries took are free again (L2540). The base's term is the cut's entry's. A cut I cannot drop through changes nothing. Answers my base."
+	| manifest cutTerm |
+	self checkWriter: anIncarnation.
+	(aCut > base and: [ aCut <= self lastIndex ]) ifFalse: [ ^ base ].
+	manifest := self checkpointManifest.
+	(manifest notNil and: [ (manifest at: 2) >= aCut ]) ifFalse: [ ^ base ].
+	cutTerm := (self entryAt: aCut) term.
+	[ base < aCut ] whileTrue: [
+		used := used - entries removeFirst payload size.
+		base := base + 1 ].
+	baseTerm := cutTerm.
+	^ base
+]
+
+{ #category : #checkpoints }
+TesseraMemoryStore >> installSnapshot: someBytes home: aHome cut: aCut term: aTerm sum: aSum by: anIncarnation [
+	"Take a leader's checkpoint of aHome as of cut aCut, whose entry has term aTerm, in place of the entries I lack (Raft's InstallSnapshot; TM4's slice 4b2): its content checked against aSum (C) before anything changes, kept as my copy, and my log made to begin after aCut — the entries after it kept when mine holds the cut's entry in aTerm, every entry dropped otherwise. Refused before effect while checkpoint storage is withheld (§7.3), for content that fails aSum, for a cut at or below my base, and past the quota (§2.4). Answers the copy's manifest { home. cut. C }."
+	| keep kept |
+	self checkWriter: anIncarnation.
+	withheld ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no checkpoint storage' ].
+	(self class checksumOf: someBytes) = aSum ifFalse: [ ^ TesseraStoreRefused new signal: 'a snapshot for node ' , node printString , ' fails its checksum' ].
+	aCut <= base ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' holds its log through ' , base printString , ' already' ].
+	keep := aCut <= self lastIndex and: [ (self entryAt: aCut) term = aTerm ].
+	kept := keep
+		ifTrue: [ (self entriesFrom: aCut + 1) inject: 0 into: [ :sum :each | sum + each payload size ] ]
+		ifFalse: [ 0 ].
+	kept + someBytes size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
+	keep
+		ifTrue: [ [ base < aCut ] whileTrue: [
+				entries removeFirst.
+				base := base + 1 ] ]
+		ifFalse: [
+			entries := OrderedCollection new.
+			base := aCut ].
+	baseTerm := aTerm.
+	checkpoint := { aHome. aCut. aSum. someBytes } asReadOnlyCopy.
+	used := kept + someBytes size.
+	^ self checkpointManifest
 ]

@@ -1,4 +1,4 @@
-"I am one TESSERA node's loop (the TESSERA session's TM3 design, slice 3c): I own everything of the node that blocks — its voter (TesseraRaftNode) over its store (a TesseraFileStore over the process's data directory), the listener its peers connect to, its connections to them and its deadlines — and I run in the one process that holds them (a connection is its process's, WS-MV3b), never in an actor, whose waiting turn would block its mailbox. Each pass (pass) answers the questions on my inbox — the home replica's port (TesseraNodeLogPort) and a controller put them there —, takes the connections peers made, reads every whole frame their connections hold (TesseraFrameReader; never waiting for one) and steps the voter on each message, fires the voter's deadlines, performs what the voter asks — a message written as a frame (TesseraPeerWire) on my connection to that peer, the home's waiting proposal answered on its reply cell once the voter committed it ({ index. term }) or left leadership first (#lost), the home told when the voter is elected (led) —, connects to every peer I hold no connection to once its backoff has passed, wakes the home where it asked to be woken (wake:), and tells the home to apply what the voter committed (applyThrough:, §2.2). A message to a peer I hold no connection to is lost, as Raft allows: the voter sends again. The home's ticks (§1.5) are appended by the voter as leader, which takes its commit index and then my monotonic clock's reading in microseconds (proposeTick:into:); nobody waits for them. Time is milliseconds since I started; timing is the voter's { electionMin. electionMax. heartbeat. batch } in milliseconds, the batch small enough that an append of entries at the entry bound fits a frame. stop answers the waiting proposal #lost, sets the life cell to 2 — so that the home's port answers its questions itself from then on and never waits on a loop that is gone —, answers what is still on the inbox, detaches the voter from its store and closes every connection. run: runs loops pass after pass, passMillis apart at least, until each is stopped: one in a node's process, three in one process for a test in one image."
+"I am one TESSERA node's loop (the TESSERA session's TM3 design, slice 3c): I own everything of the node that blocks — its voter (TesseraRaftNode) over its store (a TesseraFileStore over the process's data directory), the listener its peers connect to, its connections to them and its deadlines — and I run in the one process that holds them (a connection is its process's, WS-MV3b), never in an actor, whose waiting turn would block its mailbox. Each pass (pass) answers the questions on my inbox — the home replica's port (TesseraNodeLogPort) and a controller put them there —, takes the connections peers made, reads every whole frame their connections hold (TesseraFrameReader; never waiting for one) and steps the voter on each message, fires the voter's deadlines, performs what the voter asks — a message written as a frame (TesseraPeerWire) on my connection to that peer, the home's waiting proposal answered on its reply cell once the voter committed it ({ index. term }) or left leadership first (#lost), the home told when the voter is elected (led) —, connects to every peer I hold no connection to once its backoff has passed, wakes the home where it asked to be woken (wake:), and tells the home to apply what the voter committed (applyThrough:, §2.2). A message to a peer I hold no connection to is lost, as Raft allows: the voter sends again; so is one beyond the frame bound, such as a checkpoint larger than a frame, which I note (#unsent). The home's ticks and inclusion records (§1.5) are appended by the voter as leader, which takes its commit index and then my monotonic clock's reading in microseconds (proposeTick:into:, proposeInclusion:into:); nobody waits for them. The home's full checkpoints (TM4's slice 4b) go to the voter's store on its question; after an inclusion record the store drops its log's prefix through the cut (#compactThrough, TM4's slice 4b2), committed entries some of which are gone are answered #compacted, and a leader's checkpoint the voter installs in place of entries is noted (#installed). Time is milliseconds since I started; timing is the voter's { electionMin. electionMax. heartbeat. batch } in milliseconds, the batch small enough that an append of entries at the entry bound fits a frame. stop answers the waiting proposal #lost, sets the life cell to 2 — so that the home's port answers its questions itself from then on and never waits on a loop that is gone —, answers what is still on the inbox, detaches the voter from its store and closes every connection. run: runs loops pass after pass, passMillis apart at least, until each is stopped: one in a node's process, three in one process for a test in one image."
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
@@ -63,7 +63,7 @@ TesseraNodeLoop >> acceptPeers [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it; a tick, an inclusion record and a wake have no cell."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it; a tick, an inclusion record, a wake and a compaction have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2)."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -73,11 +73,18 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 	selector = #tick ifTrue: [ ^ self proposeTick: arguments first into: someActions ].
 	selector = #inclusion ifTrue: [ ^ self proposeInclusion: arguments first into: someActions ].
 	selector = #wake ifTrue: [ ^ self wakeAfter: arguments first token: (arguments at: 2) ].
+	selector = #compactThrough ifTrue: [
+		^ [ raft store compactThrough: arguments first by: 1 ]
+			on: TesseraStoreRefused, TesseraLogFault
+			do: [ :e | e return: nil ] ].
 	selector = #status ifTrue: [ ^ self reply: self status to: cell ].
 	selector = #leaderTerm ifTrue: [ ^ self reply: (self guarded: [ raft isLeader ifTrue: [ raft term ] ifFalse: [ #notLeader ] ] otherwise: #notLeader) to: cell ].
 	selector = #leaderHint ifTrue: [ ^ self reply: raft leader to: cell ].
 	selector = #committedIndex ifTrue: [ ^ self reply: raft commitIndex to: cell ].
-	selector = #entriesFrom ifTrue: [ ^ self reply: (self guarded: [ (raft committedEntriesFrom: arguments first) asReadOnlyCopy ] otherwise: #()) to: cell ].
+	selector = #entriesFrom ifTrue: [
+		^ self reply: ([ (raft committedEntriesFrom: arguments first) asReadOnlyCopy ]
+			on: TesseraLogFault
+			do: [ :e | e return: ((e isKindOf: TesseraLogCompacted) ifTrue: [ #compacted ] ifFalse: [ #() ]) ]) to: cell ].
 	selector = #storeCheckpoint ifTrue: [
 		^ self reply: ([ raft store putCheckpoint: (arguments at: 1) home: (arguments at: 2) cut: (arguments at: 3) by: 1 ]
 			on: TesseraStoreRefused, TesseraLogFault
@@ -233,13 +240,13 @@ TesseraNodeLoop >> peerPorts: anArray [
 
 { #category : #voter }
 TesseraNodeLoop >> perform: someActions [
-	"What the voter asks for: messages to peers; a commit answers the waiting proposal; leaving leadership, or a store that stops the voter, answers it #lost; an election tells the home (led), so that waiting on elapsed time begins at the term's start (§1.5). Timers need nothing: every pass fires the voter's deadlines."
+	"What the voter asks for: messages to peers; a commit answers the waiting proposal; leaving leadership, or a store that stops the voter, answers it #lost; an election tells the home (led), so that waiting on elapsed time begins at the term's start (§1.5); a leader's checkpoint installed in place of entries is noted (TM4's slice 4b2). Timers need nothing: every pass fires the voter's deadlines."
 	someActions do: [ :each |
 		each first = #send ifTrue: [ self send: (each at: 3) to: (each at: 2) ].
 		each first = #committed ifTrue: [ self committed: (each at: 2) ].
 		(each first = #follower or: [ each first = #stopped ]) ifTrue: [ self answerPendingWith: #lost ].
 		each first = #leader ifTrue: [ self tellHome: #led arguments: #() ].
-		(#(#leader #follower #stopped) includes: each first) ifTrue: [ self note: each ] ]
+		(#(#leader #follower #stopped #installed) includes: each first) ifTrue: [ self note: each ] ]
 ]
 
 { #category : #proposing }
@@ -296,13 +303,15 @@ TesseraNodeLoop >> reply: aValue to: aCellReference [
 
 { #category : #connections }
 TesseraNodeLoop >> send: aMessage to: aPeer [
-	"Write the message as one frame on my connection to aPeer; without one it is lost (the voter sends again), and a connection that fails is closed, to be made again after the backoff."
+	"Write the message as one frame on my connection to aPeer; without one it is lost (the voter sends again), and a connection that fails is closed, to be made again after the backoff. A message beyond the frame bound — a checkpoint larger than a frame (TM4's slice 4b2) — is lost too, and noted ({ #unsent. name. peer })."
 	| socket |
 	socket := outgoing at: aPeer ifAbsent: [ nil ].
 	socket isNil ifTrue: [ ^ self ].
 	[ TesseraFrames write: (TesseraPeerWire bytesOf: aMessage) on: socket ]
-		on: NetError
-		do: [ :e | e return: (self disconnect: aPeer) ]
+		on: NetError, TesseraFrameError
+		do: [ :e | e return: ((e isKindOf: TesseraFrameError)
+			ifTrue: [ self note: { #unsent. aMessage first. aPeer } ]
+			ifFalse: [ self disconnect: aPeer ]) ]
 ]
 
 { #category : #inbox }

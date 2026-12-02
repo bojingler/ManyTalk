@@ -1,4 +1,4 @@
-"TesseraFileStore over a TesseraMemoryDisk (TESSERA §2.1's storage fault model, §7.3): what it acknowledged survives a reopen and a power loss; its log rolls over into segments and a truncation leaves a prefix across them; a record cut short at the end of the log is cut away on open, and nothing else is — damage anywhere, the tail included, an entry out of place, a segment that does not continue the log, an unknown file, stop it, and a stopped store serves nothing; an entry that fails its own checksum is refused before effect; one writer, and the quota; the term and vote in two copies, a second copy behind the first written again, a damaged or missing first copy stopping the store, rebuild keeping the term and vote of an intact copy and refusing without one; files a crashed replace left are deleted. Records here are 57 bytes, so that a segment of 200 bytes holds three."
+"TesseraFileStore over a TesseraMemoryDisk (TESSERA §2.1's storage fault model, §7.3): what it acknowledged survives a reopen and a power loss; its log rolls over into segments and a truncation leaves a prefix across them; a record cut short at the end of the log is cut away on open, and nothing else is — damage anywhere, the tail included, an entry out of place, a segment that does not continue the log, an unknown file, stop it, and a stopped store serves nothing; an entry that fails its own checksum is refused before effect; one writer, and the quota; the term and vote in two copies, a second copy behind the first written again, a damaged or missing first copy stopping the store, rebuild keeping the term and vote of an intact copy and refusing without one; files a crashed replace left are deleted. The home's checkpoint is kept verified (TM4's slice 4b); a compacted log keeps its base across a reopen, goes no further than its copy covers, and stops when no verified copy covers the base; a leader's checkpoint installed replaces the entries it covers; segments a crash left below the base are deleted on open (TM4's slice 4b2). Records here are 57 bytes, so that a segment of 200 bytes holds three."
 Class {
 	#name : #TesseraFileStoreTest,
 	#superclass : #TestCase,
@@ -401,4 +401,91 @@ TesseraFileStoreTest >> testACheckpointIsKeptVerifiedAndADamagedOneIsNot [
 	rebuilt := self store.
 	rebuilt rebuild.
 	self assert: (disk sizeOf: 'raft/checkpoint') isNil
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testACompactedLogKeepsItsBaseAcrossAReopen [
+	"TM4's slice 4b2: compactThrough:by: drops the entries through a cut its copy covers and no further, writes the base, and deletes the segments wholly at or below it; an entry at or below the base is gone, the base's term is kept, and a reopen finds the same log."
+	| store again |
+	store := self fill: (self storeWith: 200) count: 7.
+	self assert: (store compactThrough: 5 by: #w) equals: 0.
+	store putCheckpoint: #[1 2 3] home: 1 cut: 4 by: #w.
+	self assert: (store compactThrough: 5 by: #w) equals: 0.
+	store putCheckpoint: #[1 2 3 4] home: 1 cut: 5 by: #w.
+	self assert: (store compactThrough: 5 by: #w) equals: 5.
+	self assert: store base equals: 5.
+	self assert: store lastIndex equals: 7.
+	self assert: (store termAt: 5) equals: 1.
+	self should: [ store entryAt: 5 ] raise: TesseraLogCompacted.
+	self should: [ store entriesFrom: 3 ] raise: TesseraLogCompacted.
+	self assertEntry: (store entryAt: 6) is: 6 term: 1.
+	self assert: store segmentPaths size equals: 2.
+	store append: (self entry: 8 term: 2) by: #w.
+	again := self storeWith: 200.
+	self deny: again isStopped.
+	self assert: again base equals: 5.
+	self assert: again lastIndex equals: 8.
+	self assert: again lastTerm equals: 2.
+	self assert: (again termAt: 5) equals: 1.
+	self assert: ((again entriesFrom: 6) collect: [ :each | each index ]) asArray equals: #(6 7 8).
+	self assert: again used equals: 9
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testABaseThatNoVerifiedCopyCoversStops [
+	"L1020: once the log begins after a base, the copy is all that holds the prefix; a copy damaged on the disk stops the store when it is read and when it is opened."
+	| store size |
+	store := self fill: self store count: 4.
+	store putCheckpoint: #[1 2 3] home: 1 cut: 3 by: #w.
+	store compactThrough: 3 by: #w.
+	size := disk sizeOf: 'raft/checkpoint'.
+	disk damage: 'raft/checkpoint' at: size - 20.
+	self should: [ store checkpointBytes ] raise: TesseraLogFault.
+	self assert: store isStopped.
+	self assert: self store isStopped
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testAnInstalledSnapshotReplacesTheEntriesItCovers [
+	"TM4's slice 4b2: a leader's checkpoint is refused when its content fails its C; installed, it becomes the copy and the log begins after its cut — the entries after the cut kept when the log holds the cut's entry in its term, every segment deleted otherwise —, and a reopen finds the same."
+	| store sum wrong again kept |
+	store := self fill: (self storeWith: 200) count: 4.
+	sum := (TesseraSha384 digestOf: #[9 9 9]) copyFrom: 1 to: 16.
+	wrong := (TesseraSha384 digestOf: #[9]) copyFrom: 1 to: 16.
+	self should: [ store installSnapshot: #[9 9 9] home: 1 cut: 10 term: 2 sum: wrong by: #w ] raise: TesseraStoreRefused.
+	self assert: store lastIndex equals: 4.
+	self assert: ((store installSnapshot: #[9 9 9] home: 1 cut: 10 term: 2 sum: sum by: #w) at: 2) equals: 10.
+	self assert: store base equals: 10.
+	self assert: store lastIndex equals: 10.
+	self assert: store lastTerm equals: 2.
+	self assert: store segmentPaths isEmpty.
+	store append: (self entry: 11 term: 2) by: #w.
+	again := self storeWith: 200.
+	self deny: again isStopped.
+	self assert: again base equals: 10.
+	self assert: again lastIndex equals: 11.
+	self assert: again checkpointBytes equals: #[9 9 9].
+	kept := self fill: (TesseraFileStore node: 2 disk: disk prefix: 'kept' segmentBytes: 200 quota: 1000000) count: 7.
+	kept installSnapshot: #[9 9 9] home: 1 cut: 5 term: 1 sum: sum by: #w.
+	self assert: kept base equals: 5.
+	self assert: kept lastIndex equals: 7.
+	self assertEntry: (kept entryAt: 6) is: 6 term: 1.
+	self assert: (TesseraFileStore node: 2 disk: disk prefix: 'kept' segmentBytes: 200 quota: 1000000) lastIndex equals: 7
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testSegmentsACrashLeftBelowTheBaseAreDeletedOnOpen [
+	"A crash after a base is written and before the segments it lets go are deleted leaves them on the disk: open deletes every segment that holds nothing after the base, and serves the log that follows it."
+	| store again |
+	store := self fill: (self storeWith: 200) count: 4.
+	store putCheckpoint: #[1 2 3] home: 1 cut: 10 by: #w.
+	store writeBase: 10 term: 2.
+	again := self storeWith: 200.
+	self deny: again isStopped.
+	self assert: again base equals: 10.
+	self assert: again lastIndex equals: 10.
+	self assert: (disk list: 'raft/log') isEmpty.
+	again attach: #v.
+	again append: (self entry: 11 term: 2) by: #v.
+	self assert: (self storeWith: 200) lastIndex equals: 11
 ]

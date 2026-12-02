@@ -1,4 +1,4 @@
-"I am the wire form of what TESSERA's voters say to each other (TesseraRaftNode's messages; the TESSERA session's TM3 design, slice 3c), class side only: a payload is the canonical encoding (TCE-1) of the message with its name as a code — 1 requestVote, 2 vote, 3 append, 4 appended — an append's entries as their seven fields each (TesseraLogEntry fields), and an append's answer with the sender's verified home checkpoint { home. cut. C } or nil as its last field (TM4's slice 4b). messageOf: takes a payload back and answers nil for anything that is not a message of its shape, an entry that fails its checksum included, so that nothing damaged is acted on (§2.1, §7.3). The first frame on a connection between two nodes is a hello, code 0 with the group and the sender's node id (helloBytes:node:, helloOf:), so that a node takes messages only from a peer of its own group. The frames around the payloads are TesseraFrames'."
+"I am the wire form of what TESSERA's voters say to each other (TesseraRaftNode's messages; the TESSERA session's TM3 design, slice 3c), class side only: a payload is the canonical encoding (TCE-1) of the message with its name as a code — 1 requestVote, 2 vote, 3 append, 4 appended, 5 snapshot — an append's entries as their seven fields each (TesseraLogEntry fields), an append's answer with the sender's verified home checkpoint { home. cut. C } or nil as its last field (TM4's slice 4b), and a snapshot — a leader's checkpoint sent in place of entries its log no longer holds — with its cut, the cut's term, the home, C (16 bytes) and the content's bytes (TM4's slice 4b2; one frame carries it, so that a checkpoint is at most TesseraFrames maximumPayload). messageOf: takes a payload back and answers nil for anything that is not a message of its shape, an entry that fails its checksum included, so that nothing damaged is acted on (§2.1, §7.3); a snapshot's content is checked against its C by the store that takes it. The first frame on a connection between two nodes is a hello, code 0 with the group and the sender's node id (helloBytes:node:, helloOf:), so that a node takes messages only from a peer of its own group. The frames around the payloads are TesseraFrames'."
 Class {
 	#name : #TesseraPeerWire,
 	#superclass : #IdentityObject,
@@ -42,6 +42,8 @@ TesseraPeerWire class >> is: aField a: aKind [
 	aKind = #flag ifTrue: [ ^ aField == true or: [ aField == false ] ].
 	aKind = #entries ifTrue: [ ^ aField isKindOf: Array ].
 	aKind = #copy ifTrue: [ ^ aField isNil or: [ (aField isKindOf: Array) and: [ aField size = 3 and: [ (aField at: 2) isInteger ] ] ] ].
+	aKind = #sum ifTrue: [ ^ (aField isKindOf: ByteArray) and: [ aField size = 16 ] ].
+	aKind = #bytes ifTrue: [ ^ aField isKindOf: ByteArray ].
 	^ true
 ]
 
@@ -69,11 +71,11 @@ TesseraPeerWire class >> messageOf: someBytes [
 { #category : #codes }
 TesseraPeerWire class >> names [
 	"The messages' names, their codes their positions."
-	^ #(#requestVote #vote #append #appended)
+	^ #(#requestVote #vote #append #appended #snapshot)
 ]
 
 { #category : #codes }
 TesseraPeerWire class >> shapes [
-	"What each message's fields are, by code: #code first, then counts (unsigned Integers), flags (Booleans), an append's entries, and an answer's copy (the voter's verified checkpoint, TM4's slice 4b)."
-	^ #(#(#code #count #count #count #count) #(#code #count #count #flag) #(#code #count #count #count #count #entries #count) #(#code #count #count #flag #count #copy))
+	"What each message's fields are, by code: #code first, then counts (unsigned Integers), flags (Booleans), an append's entries, an answer's copy (the voter's verified checkpoint, TM4's slice 4b), and a snapshot's home (any value), its C (16 bytes) and its content (bytes; TM4's slice 4b2)."
+	^ #(#(#code #count #count #count #count) #(#code #count #count #flag) #(#code #count #count #count #count #entries #count) #(#code #count #count #flag #count #copy) #(#code #count #count #count #count #home #sum #bytes))
 ]

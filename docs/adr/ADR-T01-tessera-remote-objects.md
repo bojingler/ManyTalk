@@ -1964,3 +1964,49 @@ conformance report. The administrator decided its open questions on 2026-12-02:
   - **Found on the way.** A mutable Array inside a read-only one cannot cross an actor boundary,
     and a turn that fails holding the world's baton stops the run without a word: the inclusion's
     holders are made read-only at every level. The kernel's Array has no `at:ifAbsent:`.
+- **Prefix drops and snapshot transfer** (slice 4b, second part; 2026-12-02).
+  - **Who drops what** (§2.4, L1020, L3304). A replica that applied an `INC` naming a later cut
+    has its voter's store drop the log's prefix through that cut (port `compactThrough:`, sent
+    once the entry's transaction is over), and the store drops it only as far as its own
+    verified copy covers: a voter without the copy keeps its log, so every allowed single loss
+    leaves the prefix or a copy. While checkpoint storage is withheld nothing qualifies, so
+    nothing is dropped (L2537); once it is back the next `INC` reclaims the prefix's bytes
+    (L2540).
+  - **Stores.** Both stores keep a base and its entry's term: `termAt:` the base answers the
+    base's term, `lastIndex`/`lastTerm` count from it, and an entry at or below it signals
+    `TesseraLogCompacted`, a `TesseraLogFault` that readers able to go on from the checkpoint
+    ask for by name. The file store writes the base in its own record (`raft/base`), replaced
+    atomically before any segment goes, then deletes the segments wholly at or below it; on open
+    it verifies records below the base but serves none, deletes segments a crash left below it,
+    and stops when no verified copy covers the base. Once a log is compacted, a copy that fails
+    its checksum stops the voter: the prefix is gone, and nothing stands in for it. The file
+    store's checkpoint file became a whole record, so that its checksum covers the home and the
+    cut too, not the content alone (4b1 checked the content against C only).
+  - **Snapshot transfer** (Raft's InstallSnapshot). A leader whose next index for a peer lies
+    below its base sends `{ #snapshot. term. leader. cut. cutTerm. home. C. content }` (wire
+    code 5, one frame, so a checkpoint is at most `TesseraFrames maximumPayload`; a larger one
+    is noted unsent). The follower's store checks the content against C before anything
+    changes, keeps it as its copy, and keeps its entries after the cut when it holds the cut's
+    entry in the cut's term, dropping every entry otherwise; its commit index reaches the cut,
+    and it answers as an append through the cut. A store that refuses it (withheld, the quota, a
+    failed checksum) leaves it unanswered, and the leader sends again with its next heartbeat. A
+    voter's commit index starts at its store's base, which was committed.
+  - **The home** answers a log that dropped entries it has not applied (`#compacted`) by setting
+    its applied state aside (`resetState`, split from `setConfiguration:log:`) and restoring its
+    voter's copy (`resetFromCopy`); the attempt queue and what waits in it stay.
+  - **The checker's history.** `TesseraWorld committedLog` answers the entries after the base of
+    the voter that committed most, the least compacted of those; a run that compacts gives the
+    checker a log without its prefix. TM3's gate does not compact; a checked run that does will
+    need the checkpoint in its history, which the history format gains with 4g.
+  - **Tested.** `TesseraCheckpointTest`: an inclusion compacts the voters that hold the copy; a
+    follower down while the others compact catches up by the leader's checkpoint; each voter in
+    turn removed while the others capture, qualify and compact (L2483); a damaged copy after
+    compaction stops its voter until it is rebuilt by snapshot (L1020); withheld storage drops
+    nothing, and its return drops the prefix (L2537, L2540). `TesseraRaftNodeTest` (and over
+    files): a lagging follower gets the leader's checkpoint, and a voter restarted over a
+    compacted store starts at its base. `TesseraFileStoreTest`: the base kept across a reopen,
+    no further than the copy, a base without a verified copy stops, an installed snapshot
+    replaces what it covers, segments a crash left below the base are deleted on open.
+    `TesseraPeerWireTest`: the snapshot round trip and its refusals.
+  - **Found on the way.** The image's `save_method` moves an existing method to
+    `'as yet unclassified'` when no category is passed; reported to the main session.

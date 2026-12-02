@@ -1,4 +1,4 @@
-"I am a home replica's port to its group's log when the log is TM1's one-replica TesseraLocalLog actor (the TESSERA session's TM2 world design: a home reaches its log through a port, so that the same home runs over the local log and over a simulated group of replicas). Each of my messages is a request to the log actor, answered at once: propose:home:payload: answers { index. term } of the committed entry; beginTerm, the new term; committedIndex; entriesFrom:, the committed entries from an index, verified; crashPoint: answers #continue, since a local log injects no faults."
+"I am a home replica's port to its group's log when the log is TM1's one-replica TesseraLocalLog actor (the TESSERA session's TM2 world design: a home reaches its log through a port, so that the same home runs over the local log and over a simulated group of replicas). Each of my messages is a request to the log actor, answered at once: propose:home:payload: answers { index. term } of the committed entry; beginTerm, the new term; committedIndex; entriesFrom:, the committed entries from an index, verified; crashPoint: answers #continue, since a local log injects no faults. The one-replica log keeps no ledger of elapsed time and no checkpoint (TM4's slices 4a and 4b): proposeTickFor:, wakeAfter:token:, proposeInclusion: and compactThrough: do nothing, storeCheckpoint:home:cut: is #refused, holders none and storedCheckpoint nil."
 Class {
 	#name : #TesseraLocalLogPort,
 	#superclass : #IdentityObject,
@@ -94,4 +94,10 @@ TesseraLocalLogPort >> proposeTickFor: aHome [
 TesseraLocalLogPort >> wakeAfter: someMicros token: aToken [
 	"Nothing: on TM1's one-replica log nothing waits on elapsed time (proposeTickFor:)."
 	^ self
+]
+
+{ #category : #checkpoints }
+TesseraLocalLogPort >> compactThrough: aCut [
+	"TM1's one-replica log keeps no checkpoint and drops nothing."
+	^ 0
 ]
