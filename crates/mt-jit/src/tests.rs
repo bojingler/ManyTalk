@@ -500,6 +500,228 @@ mod arm64 {
         assert_eq!(b.flush_count(), region.flush_count());
     }
 
+    /// A send that ends the run (the review of 038eee19, its test ported): the runtime keeps the
+    /// step, and another worker's flush happens while this one waits inside the helper.
+    struct EndingSender {
+        heap: Heap,
+        epoch: AtomicU64,
+        flush_during: Option<std::sync::Arc<Region>>,
+    }
+
+    impl Runtime for EndingSender {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _: &mut Process, _: u32) -> bool {
+            false
+        }
+
+        fn send(&mut self, _: &mut Process, _: crate::SendKind, _: u32) -> crate::SendOutcome {
+            if let Some(region) = &self.flush_during {
+                region.flush();
+            }
+            crate::SendOutcome::Ended
+        }
+    }
+
+    /// `pushSelf`, `send` of literal 0, `returnMethod`, entered on a frame of no method with
+    /// `rt`: the exit's cause.
+    fn send_then_return(region: &std::sync::Arc<Region>, rt: &mut dyn Runtime) -> u32 {
+        let mut jit = Jit::new(std::sync::Arc::clone(region));
+        let mut code = Vec::new();
+        Instruction::PushSelf.encode(&mut code);
+        Instruction::Send {
+            selector: 0,
+            arity: 0,
+        }
+        .encode(&mut code);
+        Instruction::ReturnMethod.encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let idx = add(&mut jit, 77);
+        jit.compile(idx, &info).unwrap();
+        let at = jit.entry(idx, 0, false).unwrap();
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        jit.run(&mut process, rt, at, 1_000_000).unwrap().0
+    }
+
+    /// The review's must-fix: a send that ends the run answers `result` whether or not the region
+    /// was flushed while the helper ran (it answered `flushed`, which `run_jit` continued past,
+    /// losing the step: `atomic:`'s mode switch, a park, an error).
+    #[test]
+    fn a_send_that_ends_the_run_during_a_flush_still_answers_result() {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut rt = EndingSender {
+            heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
+            flush_during: None,
+        };
+        assert_eq!(send_then_return(&region, &mut rt), EXIT_RESULT);
+        rt.flush_during = Some(std::sync::Arc::clone(&region));
+        assert_eq!(
+            send_then_return(&region, &mut rt),
+            EXIT_RESULT,
+            "a flush meanwhile"
+        );
+    }
+
+    /// A safe runtime that swaps the JIT it is lent (the review of 038eee19, its test ported).
+    struct Swapper {
+        heap: Heap,
+        epoch: AtomicU64,
+        stale: Jit,
+        stale_idx: u32,
+    }
+
+    impl Runtime for Swapper {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _: &mut Process, _: u32) -> bool {
+            false
+        }
+
+        /// A send that activates a method of no temporaries, as `activate_method` pushes it.
+        fn send(
+            &mut self,
+            process: &mut Process,
+            _: crate::SendKind,
+            _: u32,
+        ) -> crate::SendOutcome {
+            let base = process.stack.len();
+            let receiver = process.stack[base - 1];
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, Oop::NULL, base, 0, receiver));
+            crate::SendOutcome::Went(None)
+        }
+
+        /// Safe code: the lent JIT swapped with one that never followed the flush.
+        fn top_entry(&mut self, jit: &mut Jit, _: &mut Process) -> Option<crate::EntryPoint> {
+            std::mem::swap(jit, &mut self.stale);
+            jit.entry(self.stale_idx, 0, false)
+        }
+    }
+
+    /// The review's should-fix: a runtime that swaps in a JIT of the same region that never
+    /// followed a flush cannot make compiled code jump into the code the flush took back — the
+    /// helper leaves compiled code (`flushed`) when the JIT it was lent is no longer of the
+    /// context's flush count; the callee's frame stays at `pc` 0, nothing run in it.
+    #[test]
+    fn a_swapped_jit_cannot_make_compiled_code_run_code_the_flush_took_back() {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut a = Jit::new(std::sync::Arc::clone(&region));
+        let mut stale = Jit::new(std::sync::Arc::clone(&region));
+        let compile = |jit: &mut Jit, hash: u32, code: &[u8]| -> u32 {
+            let idx = add(jit, hash);
+            let info = MethodInfo {
+                bytecodes: code,
+                num_temps: 0,
+                num_args: 0,
+                literals: 1,
+            };
+            jit.compile(idx, &info).unwrap();
+            idx
+        };
+        // Before the flush `stale` compiles a filler, then P: two pushes and an exit.
+        let mut filler = Vec::new();
+        for _ in 0..400 {
+            Instruction::PushNil.encode(&mut filler);
+        }
+        Instruction::ReturnMethod.encode(&mut filler);
+        compile(&mut stale, 1, &filler);
+        let mut p = Vec::new();
+        Instruction::PushNil.encode(&mut p);
+        Instruction::PushNil.encode(&mut p);
+        Instruction::PushThisContext.encode(&mut p);
+        let p_idx = compile(&mut stale, 2, &p);
+        a.flush();
+        // After it `a` compiles C (a send, then an exit) into the space taken back.
+        let mut c = Vec::new();
+        Instruction::PushSelf.encode(&mut c);
+        Instruction::Send {
+            selector: 0,
+            arity: 0,
+        }
+        .encode(&mut c);
+        Instruction::PushThisContext.encode(&mut c);
+        let c_idx = compile(&mut a, 3, &c);
+        let at = a.entry(c_idx, 0, false).unwrap();
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        let mut rt = Swapper {
+            heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
+            stale,
+            stale_idx: p_idx,
+        };
+        let (cause, _) = a.run(&mut process, &mut rt, at, 1_000_000).unwrap();
+        let top = process.frames.last().unwrap();
+        assert_eq!(
+            (cause, process.frames.len(), top.pc, process.stack.len()),
+            (crate::EXIT_FLUSHED, 2, 0, 2),
+            "compiled code ran P's code from before the flush"
+        );
+    }
+
+    /// B.6 per thread (the review of 038eee19): a JIT moved to another thread owes that thread an
+    /// `isb` before its next entry, whatever it synchronised on the thread it came from.
+    #[test]
+    fn a_jit_moved_to_another_thread_synchronises_it_afresh() {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut jit = Jit::new(region);
+        jit.on_this_thread();
+        jit.isb = false;
+        jit.on_this_thread();
+        assert!(!jit.isb, "the same thread owes nothing");
+        let jit = std::thread::spawn(move || {
+            jit.on_this_thread();
+            jit
+        })
+        .join()
+        .unwrap();
+        assert!(jit.isb, "another thread owes an isb");
+    }
+
     /// `mov w0, #42; ret` written and published, called (C.5 item 2).
     fn published_42() -> (CodeRegion, usize) {
         let mut region = CodeRegion::new(1 << 16).expect("a MAP_JIT region");

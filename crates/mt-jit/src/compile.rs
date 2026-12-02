@@ -44,10 +44,10 @@ use mt_process::{Frame, FrameKind, FrameStack, Marker};
 
 use crate::a64::{Asm, Cond, Label, R, SP, bitmask_imm};
 use crate::{
-    ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_FLUSHED, EXIT_STEP_BOOL,
-    EXIT_STEP_CONTEXT, EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_NONLOCAL, EXIT_STEP_POLL,
-    EXIT_STEP_RETURN, EXIT_STEP_SEND, EXIT_STEP_STORE, EXIT_STRESS, Helpers, IMMEDIATE_KEY,
-    IcEntry, NO_SITE, SUPER_KEY, SendKind,
+    ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_STEP_BOOL, EXIT_STEP_CONTEXT,
+    EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_NONLOCAL, EXIT_STEP_POLL, EXIT_STEP_RETURN,
+    EXIT_STEP_SEND, EXIT_STEP_STORE, EXIT_STRESS, Helpers, IMMEDIATE_KEY, IcEntry, NO_SITE,
+    SUPER_KEY, SendKind,
 };
 
 const CTX: R = R(19);
@@ -237,8 +237,9 @@ pub(crate) struct Prefix {
 ///   compiled code, after an `isb` when the helper's `x1` asks — unless the answer is `ABORT`
 ///   (the region was flushed while the helper ran, so the code it would return into may be taken
 ///   back): then it restores the entry's stack pointer from `x29` and leaves through the exit's
-///   restoring half with [`EXIT_FLUSHED`], never returning into compiled code (the helper wrote
-///   the process's state and the budget already).
+///   restoring half with the cause in `x1` — [`EXIT_FLUSHED`](crate::EXIT_FLUSHED), or
+///   [`EXIT_RESULT`](crate::EXIT_RESULT) when the helper's call ended the run —, never returning
+///   into compiled code (the helper wrote the process's state and the budget already).
 pub(crate) fn prefix() -> Prefix {
     let mut a = Asm::new();
     a.stp_pre(R(29), R(30), SP, -96);
@@ -282,7 +283,8 @@ pub(crate) fn prefix() -> Prefix {
     a.ret();
     a.bind(abort);
     a.mov_sp(SP, R(29));
-    a.mov_imm(R(0), u64::from(EXIT_FLUSHED));
+    // The exit's cause, the helper's `x1` (`flushed`, or `result` when the run ended).
+    a.mov(R(0), R(1));
     a.b(restore);
     a.finish().expect("the trampolines resolve");
     Prefix {
@@ -709,6 +711,24 @@ impl Cx {
         a.bind(ok);
     }
 
+    /// The receiver's H0 in `h0` against `Header0::SEND_PRELUDE_MASK` (the review of 038eee19):
+    /// any bit set takes the miss path, the interpreter's send, whose prelude acts on it. Emitted
+    /// only while the mask is not 0 (none on main); clobbers `x17`.
+    fn prelude_test(&mut self, h0: R, slow: Label) {
+        let mask = Header0::SEND_PRELUDE_MASK;
+        if mask == 0 {
+            return;
+        }
+        if bitmask_imm(mask).is_some() {
+            self.a.tst_imm(h0, mask);
+            self.a.b_cond(Cond::Ne, slow);
+        } else {
+            self.a.mov_imm(T17, mask);
+            self.a.and(T17, h0, T17);
+            self.a.cbnz(T17, slow);
+        }
+    }
+
     /// A send site's frame fields (B.10): the frame's `pc` past the send (the interpreter's fetch
     /// advanced it before the instruction ran), and its continuation — the `pc` and the site's
     /// ordinal plus one —, which a compiled return of the callee looks up in the worker's table.
@@ -768,6 +788,17 @@ impl Cx {
         self.operand(R(0), arity + 1);
         if sup {
             self.a.mov_imm(R(4), u64::from(SUPER_KEY));
+            if Header0::SEND_PRELUDE_MASK != 0 {
+                // A reference receiver's header against the prelude's bits (no key from it).
+                let imm = self.a.label();
+                self.a.tst_imm(R(0), Oop::TAG_MASK);
+                self.a.b_cond(Cond::Ne, imm);
+                self.a.cbz(R(0), slow);
+                self.locate(R(0), R(1), R(5), R(6));
+                self.a.ldr(R(5), R(1), 0);
+                self.prelude_test(R(5), slow);
+                self.a.bind(imm);
+            }
         } else {
             let imm = self.a.label();
             let have = self.a.label();
@@ -775,8 +806,9 @@ impl Cx {
             self.a.b_cond(Cond::Ne, imm);
             self.a.cbz(R(0), slow);
             self.locate(R(0), R(1), R(5), R(6));
+            self.a.ldr(R(4), R(1), 0);
+            self.prelude_test(R(4), slow);
             let a = &mut self.a;
-            a.ldr(R(4), R(1), 0);
             a.ubfx(R(4), R(4), CLASS_SHIFT, CLASS_WIDTH);
             a.b(have);
             a.bind(imm);

@@ -187,8 +187,16 @@ impl Interpreter {
                             resume = true;
                             continue;
                         }
-                        // The frames as a helper left them, or a flush: looked at again.
-                        mt_jit::EXIT_REENTER | mt_jit::EXIT_FLUSHED => continue,
+                        // The frames as a helper left them, or a flush: looked at again — unless
+                        // the helper's send ended the run (the review of 038eee19: a flush while
+                        // the helper waited at a GC point lost `atomic:`'s mode switch, a park,
+                        // an error).
+                        mt_jit::EXIT_REENTER | mt_jit::EXIT_FLUSHED => {
+                            if let Some(step) = result {
+                                return step;
+                            }
+                            continue;
+                        }
                         mt_jit::EXIT_FATAL => panic!(
                             "compiled code's locate met a reference outside the heap (ADR-036 B.7)"
                         ),

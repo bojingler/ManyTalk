@@ -126,9 +126,11 @@ impl CodeRegion {
     ///
     /// No thread executes, or executes again, any byte at or above offset `keep` until it has been
     /// written and published anew: the write-once contract holds for the bytes that may run. The
-    /// JIT's flush calls it in a world stop, every other worker parked outside compiled code or
-    /// inside a helper call that never returns into compiled code once it sees the flush (ADR-036's
-    /// notes of slice WS-J1b), and itself outside compiled code.
+    /// JIT calls it once every worker's flag "executing compiled code" reads clear after the flush
+    /// count advanced — at the flush itself, which `mt-interp` makes in a world stop, or, where a
+    /// worker was still in compiled code then, at the next lookup or compilation that finds none
+    /// there —, a worker coming back reading the new count and entering no code of the old one,
+    /// nor returning into it from a helper (ADR-036's notes of slice WS-J1b).
     pub unsafe fn rewind(&mut self, keep: usize) {
         self.published = self.published.min(keep);
     }

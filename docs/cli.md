@@ -586,9 +586,9 @@ then no longer carries —; the rule step at the stop's end holds it within the 
 ### The JIT
 
 **`--jit on|off`** ([ADR-036](adr/ADR-036-jit.md); the administrator's decisions D164 and D167;
-slices WS-J1a and WS-J1b) says whether the session runs compiled code. Without it `MANYTALK_JIT=on|off`, then
-`off`; another word is a usage error, exit status 2. `run`, `test`, `serve`, `verify --fixpoint`
-and `mcp` take it, before the command or after it.
+slices WS-J1a and WS-J1b) says whether the session runs compiled code. Without it
+`MANYTALK_JIT=on|off`, then `off`; another word is a usage error, exit status 2. `run`, `test`,
+`serve`, `verify --fixpoint` and `mcp` take it, before the command or after it.
 
 - **`off`**, the default until slice J5's go/no-go (D164 (2)): the interpreter alone.
 - **`on`**: a process outside transactions and Level 0 (the `Plain` mode, ADR-036 D.1) runs each

@@ -379,6 +379,16 @@ const _: () = assert!(std::mem::size_of::<IcEntry>() == 32);
 const _: () = assert!(std::mem::size_of::<Cont>() == 32);
 const _: () = assert!(std::mem::size_of::<ContTable>() == 16);
 
+/// A number for the calling thread, never 0, which no other thread holds ([`Jit::run`]'s check
+/// of where a `Jit`'s instruction-stream record was made).
+fn thread_token() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    thread_local! {
+        static TOKEN: u64 = NEXT.fetch_add(1, Ordering::Relaxed);
+    }
+    TOKEN.with(|t| *t)
+}
+
 /// The flush counts the tables take: every region, and every flush of one, a number no other
 /// holds, never 0 (a frame's "not looked up").
 static FLUSH_COUNTS: AtomicU32 = AtomicU32::new(1);
@@ -785,6 +795,10 @@ pub struct Jit {
     synced: u64,
     /// An `isb` before the next jump into compiled code.
     isb: bool,
+    /// The thread `synced` and `isb` were recorded on ([`thread_token`]): a `Jit` moved to
+    /// another thread synchronises that thread's instruction stream afresh (the review of
+    /// 038eee19: `Jit` is `Send`).
+    thread: u64,
     executing: Arc<Executing>,
     stats: Stats,
 }
@@ -813,6 +827,7 @@ impl Jit {
             synced: 0,
             // The first entry synchronises the instruction stream.
             isb: true,
+            thread: 0,
             executing,
             stats: Stats::default(),
         }
@@ -1111,6 +1126,17 @@ impl Jit {
             })
     }
 
+    /// B.6 on the calling thread: a `Jit` another thread used last owes this one an `isb` (its
+    /// record of the generation it synchronised at is that thread's), taken at the next entry.
+    fn on_this_thread(&mut self) {
+        let thread = thread_token();
+        if self.thread != thread {
+            self.thread = thread;
+            self.synced = self.region.generation.load(Ordering::Acquire);
+            self.isb = true;
+        }
+    }
+
     /// This worker's counts.
     pub fn stats(&self) -> &Stats {
         &self.stats
@@ -1191,6 +1217,7 @@ impl Jit {
             self.stats.not_entered += 1;
             return None;
         }
+        self.on_this_thread();
         let view = rt.view()?;
         // The room the code's deepest point needs above the entry's operands (the code checks no
         // capacity of its own there).
@@ -1448,7 +1475,8 @@ fn helper_addresses() -> Helpers {
 
 /// A helper's answer, in `x0` and `x1` (AAPCS64 returns a 16-byte composite in two registers):
 /// the cause, a code address or 0 to go on, or [`ABORT`]; and 1 for an `isb` before compiled code
-/// goes on (B.6).
+/// goes on (B.6) — after [`ABORT`] the exit's cause ([`EXIT_RESULT`] when the run ended,
+/// [`EXIT_FLUSHED`] else).
 #[repr(C)]
 pub(crate) struct Answer {
     a: u64,
@@ -1500,9 +1528,21 @@ fn back_into_code(
         // A runtime that gives no view now: compiled code exits at once, reading no heap word.
         None => u64::from(EXIT_RESULT),
     };
+    // Out of compiled code at once — the run's end kept (the review of 038eee19: a send that
+    // ended the run during a flush answered `flushed`) — when the region was flushed during the
+    // call, or the JIT the runtime was lent is no longer one of the context's flush count (a safe
+    // runtime may swap it: its caches and continuations may name code the flush took back).
     let flush = ctx.flush as u32;
-    if !jit.enter_code(flush) {
-        return Answer { a: ABORT, b: 0 };
+    if jit.flush != flush || !jit.enter_code(flush) {
+        let cause = if answer == u64::from(EXIT_RESULT) {
+            EXIT_RESULT
+        } else {
+            EXIT_FLUSHED
+        };
+        return Answer {
+            a: ABORT,
+            b: u64::from(cause),
+        };
     }
     Answer {
         a: answer,

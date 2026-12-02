@@ -52,8 +52,8 @@ The JIT (ADR-036; slices WS-J1a and WS-J1b; `--jit on`, off by default). `mt-jit
 method's or block's bytecodes into arm64 code by templates that run on the interpreter's own frame
 records and value stack, so that every exit leaves an interpreter frame at a `pc` and the
 interpreter takes over there (B.1); `mt-interp`'s `run_jit`, which `run_for` chooses for a `Plain`
-quantum while the session's JIT is on, enters compiled code at the frame's entry point and steps
-the interpreter between, under the invariants of ADR-036 B: no oop in machine code, ADR-002's check
+quantum while the session's JIT is on, enters compiled code at the frame's entry point and steps the
+interpreter between, under the invariants of ADR-036 B: no oop in machine code, ADR-002's check
 inline with its misses re-executed by the interpreter, every reference store through the store
 site's helper, the interpreter's polls and step counts, `locate`'s checks. Since slice J1b sends and
 returns are compiled: a send tries its worker's inline cache — the receiver's class index and the
@@ -65,8 +65,8 @@ finds in its own table by the send site the caller's record names. The code live
 region of `mt-platform`'s (`CodeRegion`, W^X per thread) with one code table shared by the workers
 (compiled once, published under the table's lock, an `isb` before a worker's first jump into code of
 a newer generation: ADR-015's H11); the table holds its methods weakly (the world's weak array), and
-once the code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full the region is flushed whole in
-a world stop. The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the
+once the code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full the region is flushed whole
+in a world stop. The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the
 frame record `#[repr(C)]` with a code field (ADR-003's amendments), for every build. The reference
 executor never compiles (B.8).
 
