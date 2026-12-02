@@ -438,6 +438,34 @@ holds no ledger record and is traced by the owner's table or the worker that run
 process drops its live attempts (`Executor::settle` calls `Interpreter::level0_end`); a cancellation
 drops them before its delivery (C.8, the `unwind` hook). Without the flag nothing of it runs.
 
+## Amendment (ADR-036 B.10: the frame record and the stacks' type; slice WS-J1a, 2026-12-02)
+
+ADR-036 B.10 as built (the administrator's decision D164 (1); slice WS-J1a), for every build, the
+JIT off included:
+
+- **The two stacks are `mt_core::Stack`s**: `Process.stack` a `Stack<Oop>`, `Process.frames` a
+  `FrameStack` — the records' `Stack<Frame>` with the generation counter `push_frame` stamps beside
+  its header, one `#[repr(C)]` record. A `Stack`'s header is `#[repr(C)]` — the first element's
+  address, the length, the capacity — over storage it owns (a `Vec`'s, taken apart and put together
+  again when it grows or drops), with the safe operations the interpreter used on `Vec` and the
+  slice's through `Deref`, so that the continuation stays plain data and every caller reads as
+  before. Its raw parts are lent to compiled code, which writes elements within the capacity and the
+  value stack's length at every exit and before every helper call, and reads them again after;
+  Rust and compiled code never touch the stacks at once.
+- **`Frame` is `#[repr(C)]`**, its fields in a fixed order (the larger first), **`FrameKind` and
+  `Marker` `#[repr(C, u8)]`** (`Method` 0, `Block` 1, `Native` 2; `Marker::None` 0): 160 bytes where
+  Rust's layout packed 136 — the C layouts give up `FrameKind`'s niche (8 bytes), and the code field
+  adds 24. Compiled code reads the record at fixed offsets and tests the tag bytes directly.
+- **The code field**: `jit_index` and `jit_flush` — the compiled code's index in the code table and
+  the table's flush count under which it was written, 0 for none; a flush (slice J1b) advances the
+  count, and in slice J1a, whose code is per worker, every worker's table counts from a number no
+  other table holds, so that a frame another worker ran last is looked up afresh —; `jit_cont` and
+  `jit_cont_pc`, a compiled send's native continuation and the `pc` it belongs to, written from
+  slice J1b on. `Frame::new` zeroes it; the interpreter never reads or clears it.
+
+What the larger record and the stack type cost the interpreter is read by the flag-off guard rows
+(ADR-036 B.9; `crates/mt-conformance/benches/RESULTS.md`, "J1a: the flag-off guard rows (WS-J1a)").
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

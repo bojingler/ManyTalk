@@ -4031,3 +4031,19 @@ selector; the original's text and a fresh instance's. It fails without the fix (
 both executors. `boundary::tests::owner_bound_text_names_every_owner_bound_class` (`mt-authority`):
 the text lists exactly the classes of `OWNER_BOUND_WELL_KNOWN` and `RegionControl`; the old text
 fails it.
+
+## Amendment (ADR-036 B.8: the reference executor runs no compiled code; slice WS-J1a, 2026-12-02)
+
+ADR-036 B.8 as built. `--jit on|off` joins the runtime options of A (off by default; `run`,
+`test`, `serve`, `mcp` and `verify --fixpoint`; `MANYTALK_JIT` when it is absent). The reference
+executor of A.1 stays the interpreter and the oracle: **`--jit on` with it — given as
+`--reference` or the default — is a usage error**, exit status 2 ("`--jit on` needs the parallel
+executor (`--parallel` or `--workers <n>`): the reference executor runs no compiled code (ADR-036
+B.8)"), and `MANYTALK_JIT=on` is ignored there, so that an oracle's run in an environment that sets
+it stays the interpreter's; a worker of the reference executor never makes a JIT, whatever a
+session set up (`mt-interp`'s `run_jit`). The parallel executor's quantum (A.2) is spent alike
+with compiled code: it charges each straight-line run's instructions and tests the budget at its
+polls, so that a quantum ends at the first poll after its budget — a few instructions past where
+the interpreter would end it, never past a poll —, the steps a process counts staying the
+interpreter's (ADR-036 B.3); the attention word and the cancellation request are polled at the
+interpreter's places in `accept`'s order, and their delivery is the interpreter's.

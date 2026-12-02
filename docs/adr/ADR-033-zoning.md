@@ -5348,3 +5348,23 @@ measured and did not keep; (3) another hash, one line, which only moves the coll
 recommendation, (1) with this loop's case in (2)'s entry, is the record: the roadmap's smaller item
 names it. The administrator then decided (2) for 0.7.0 (D153): slice WS-SC1 built it, a cache of
 1 024 sets × 2 ways indexed by the selectors' identity hashes (ADR-026's notes of slice WS-SC1).
+
+## Amendment (ADR-036 B.5, B.7: B.9 as built by the JIT's first part; slice WS-J1a, 2026-12-02)
+
+B.9 as built. Every compiled store of a reference into a heap slot — an instance variable
+(`storeReceiverVariable`, `popStoreReceiverVariable`), a materialised frame's temporary — goes
+through one code-generation helper, `mt_jit`'s `emit_ref_store`: the plain 64-bit store, the store
+site's body empty while the shipped site is the no-op (B.8), so that the compiled store is the
+store alone and a decision on zoning changes that helper. In slice J1a compiled code stores no
+other reference into the heap (the outer temporaries' and the globals' stores and every bulk store
+are the interpreter's) and allocates nothing itself (`createBlock` calls the runtime), so no
+elision is taken. The tag-0 and tag-1 refusals G.4 rests on stay: a compiled store reaches a slot
+only through ADR-002's dispatch, which refuses both. **The test builds that observe every store**
+(`barrier-verify`'s recorder, `frozen-verify`'s guard; `mt_heap::STORE_SITE_OBSERVED`) get no
+compiled store: the instruction exits and the interpreter stores through `set_slot`, so that the
+bypass test and the region verifier miss none with the JIT on (ADR-036 J1c runs them so). Compiled
+code embeds no reference (ADR-036 B.2), so "references embedded in compiled code and its inline
+caches are roots of every minor collection" holds vacuously. H.7's facts are taken as ADR-036 B.7
+says: compiled code computes `locate` over the heap's space table (`mt_heap::JitView`, the four
+spaces' words and bump pointers) with both of its checks, and embeds no address — the region's
+stable addresses a later lever.
