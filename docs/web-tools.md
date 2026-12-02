@@ -38,13 +38,15 @@ threat model.
 
 ## Using the tools
 
-This part covers what exists in milestone M8 behind one main menu — how `manytalk serve` starts and
-stops the tools, the URL and token flow, and each tab:
+This part covers the tools behind the one main menu — how `manytalk serve` starts and stops them,
+the URL and token flow, and each tab:
 
 - the **system browser**, editing methods, classes and packages since M7, its method menu's
   Implementors and Senders since M8;
 - since slice WS-MV2 the **Changes** view (ADR-035 K.3: the image's code changes as several writers
   make them);
+- since slice WS-MV3b the **Approvals** view (ADR-035 K.4 item 6: the MCP endpoint's questions to
+  the user);
 - the **workspace** and the **transcript**;
 - the **processes** tool with its actor inspector, since M5 its **provisional attempts** (ADR-019 N)
   and since M8 the session's actors, the **Workers** column (the administrator's decision D43) and
@@ -75,10 +77,10 @@ type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 Standard output carries nothing but those two lines: transcript output goes to the browser, and
 errors go to standard error. The token appears nowhere else (SECURITY.md).
 
-Open the URL in Safari or Chrome. The page shows the connection status and a main menu with eight
-items: **Browser** (selected when the page opens), since slice WS-MV2 **Changes**, **Workspace**,
-**Transcript**, **Processes**, **Regions**, **Inspector** and, since slice WS-E10.2, **System**
-([the main menu](#the-main-menu)).
+Open the URL in Safari or Chrome. The page shows the connection status and a main menu with nine
+items: **Browser** (selected when the page opens), since slice WS-MV2 **Changes**, since slice
+WS-MV3b **Approvals**, **Workspace**, **Transcript**, **Processes**, **Regions**, **Inspector** and,
+since slice WS-E10.2, **System** ([the main menu](#the-main-menu)).
 
 #### Stopping the server
 
@@ -1110,7 +1112,7 @@ diagnostics badge](images/web-tools/inspector.png)
 *Notice the object ID left unobserved until Observe ID, and the owner apart under diagnostics.*
 
 The tool bar has **Back** (along the trail of objects opened), **Refresh**, **Observe ID** and
-**Release**, and three sections:
+**Release**, and four sections:
 
 - **Object** (badge *lifecycle*):
   - the class;
@@ -3230,7 +3232,7 @@ binary, two tabs at once.
 |---|---|
 | `GET /?token=…`, `GET /index.html?token=…` | `200`, the page |
 | `GET /`, `GET /index.html` without the right token | `403` |
-| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/mt-processes.js`, `/web/mt-regions.js`, `/web/mt-inspector.js`, `/web/style.css` | `200`, the asset with its media type |
+| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/mt-processes.js`, `/web/mt-regions.js`, `/web/mt-inspector.js`, `/web/mt-changes.js`, `/web/mt-approvals.js`, `/web/mt-system.js`, `/web/style.css` | `200`, the asset with its media type |
 | `GET /ws?token=…` with the RFC 6455 headers | `101 Switching Protocols`, then frames, the first `session.attached` |
 | `GET /ws?token=…&session=<id>` with the RFC 6455 headers | `101`, the socket handed to the live session the id names (a reload, a takeover), else a new session (since WS-E9.0) |
 | `GET /ws` without the right token | `403` (checked first) |
@@ -4300,7 +4302,7 @@ whether the access leg could be set up.
 #### The inspect check
 
 The inspect check (`--inspect`, ADR-021 D.3, D.9; slice WS-E8.3) uses one tab; the Inspector is the
-sixth menu item:
+eighth menu item:
 
 - a real click on **Inspect it** opens `3/4` there — kind value, its hash equal to its identity
   hash, its descriptor's line, its two fields, the owner section under *diagnostics* saying a value

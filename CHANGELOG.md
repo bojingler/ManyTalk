@@ -38,7 +38,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   there. *Reference*, for developers: the protocol, the server, the process model, the MCP
   workspaces and endpoint, `--assets-dir`, `--sources-dir`, files changed on disk, adding a tool
   and verifying. A contents list leads; long paragraphs became short ones, lists and tables; the
-  headings' ADR and slice citations moved into a line under them. The content is unchanged. The
+  headings' ADR and slice citations moved into a line under them. The content is unchanged but for
+  four stale counts (the menu's nine items, the inspector's four sections, the served scripts). The
   release archives carry the seven screenshots with `docs/` (about 6 MB).
 
 - **`String >> at:` costs constant time a character in a loop over a String with characters beyond
