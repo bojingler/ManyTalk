@@ -9,7 +9,7 @@
     {
       "name": "tessera",
       "source": "./plugins/tessera",
-      "description": "Develop TESSERA applications on ManyTalk: remote objects in homes, requests that run at most once per key, and every answer with the caller's next step.",
+      "description": "Develop TESSERA applications on ManyTalk: remote objects in homes, requests that run at most once per key, every answer with the caller's next step, tests under faults, and node processes.",
       "category": "development"
     }
   ]

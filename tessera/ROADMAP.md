@@ -13,12 +13,13 @@ specification is
 Phases 1 to 3 (an authority home, moves, distributed GC, retained history, forks) and its
 Appendix B are beyond this plan's horizon.
 
-## Where it stands (2026-12-01)
+## Where it stands (2026-12-02)
 
 - TM0, TM1 and TM2 are complete.
 - TM3 is under way: a node runs as a process of its own over its files. Across three node
   processes a request runs once although its leader is killed after the commit, and the killed
-  node comes back over its files (the gate's first run, 2026-12-01).
+  node comes back over its files (the gate's first run, 2026-12-01). The plugin teaches testing
+  and running nodes, and its examples are checked in the project's image.
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -56,9 +57,11 @@ Appendix B are beyond this plan's horizon.
 - **Done: the harness**: three node processes and a caller; the leader is killed after its
   commit, the caller's retry under the same key is answered from the record, and the killed node
   restarts over its files (`crates/manytalk/tests/tessera_nodes.rs`).
-- **Still to come:** the processes' histories to the checker written apart (T27), more of §8's
-  faults across processes (a lost reply, a crash during application), and the end-of-TM3 skills
-  and check below.
+- **Done: the skills** `testing` and `operating` with the pages they follow, and the plugin's
+  check, which evaluates the skills' marked examples in the project's image
+  (`tessera/tools/plugin_check.py`, in `scripts/check.sh`).
+- **Still to come:** the processes' histories to the checker written apart (T27), and more of
+  §8's faults across processes (a lost reply, a crash during application).
 
 ## TM4: Phase 0a complete
 
@@ -135,7 +138,7 @@ describe.
 | When | Pages | Plugin |
 |---|---|---|
 | done | [guide.md](docs/guide.md), [answers.md](docs/answers.md) | the skill `requests`; the case `rule-retry-under-the-same-key` |
-| end of TM3 | [testing.md](docs/testing.md), [deploying.md](docs/deploying.md) (written) | the skills `testing` and `operating`; a check that runs the skills' examples against the project (to do) |
+| TM3, done | [testing.md](docs/testing.md), [deploying.md](docs/deploying.md) | the skills `testing` and `operating`; the check `tessera/tools/plugin_check.py`, which runs the skills' examples in the project's image |
 | TM4 | `modelling.md`, `profile.md` | the skill `modelling` |
 | TM5, TM7 | updated for staging and for the security layer | updated |
 | TM8 | — | the plugin beside `manytalk`; `manytalk`'s language and concurrency skills told of the third root and the turn |

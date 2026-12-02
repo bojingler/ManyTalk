@@ -10,7 +10,8 @@
 #      T, the test binaries through tools/test_binaries.py, as many at once as three quarters of
 #      the memory allow (tools/machine.py), then the doc tests; L, every clippy run and rustdoc,
 #      under nice; P, the Python checks; I, `lint corpus`, since slice WS-CC1 the Claude Code
-#      plugin's check (tools/plugin_check.py, which needs the binary; ADR-035 H.5), and
+#      plugin's check (tools/plugin_check.py, which needs the binary; ADR-035 H.5), on the branch
+#      TESSERA the plugin tessera's (tessera/tools/plugin_check.py, T36), and
 #      Conformance-LevelZero under the reference executor, deterministic per seed whatever runs
 #      beside them, then the verifying binary built under nice into target/barrier-verify (slice
 #      WS-Z0's barrier-verify), since slice WS-RC1 with heap-verify as well (ADR-034 E.4), since
@@ -202,6 +203,10 @@ lane_p() {
 
     step "conformance tools tests"
     python3 -B -m unittest discover -s tools/tests
+
+    # The branch TESSERA: its tools' tests (tessera/tools/tests), the plugin check's among them.
+    step "the TESSERA tools' tests (tessera/tools/tests)"
+    python3 -B -m unittest discover -s tessera/tools/tests
     step "lane P done"
 }
 
@@ -218,6 +223,13 @@ lane_i() {
     step "the Claude Code plugin (tools/plugin_check.py, ADR-035 H.5)"
     python3 -B tools/plugin_check.py --manytalk ./target/debug/manytalk \
         --image target/check-level0/kernel.mtimage
+
+    # The branch TESSERA's decision T36: the plugin `tessera` against the TESSERA project — its
+    # manifests at the workspace's version, its references the renderings of tessera/docs/'s
+    # pages, every class it names a class of the project, every example a skill marks evaluated
+    # in the project's image (built over this binary into a scratch directory).
+    step "the TESSERA plugin (tessera/tools/plugin_check.py, T36)"
+    python3 -B tessera/tools/plugin_check.py --manytalk ./target/debug/manytalk
 
     step "Conformance-LevelZero under --level0, the reference executor (ADR-022 K.5)"
     ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 \

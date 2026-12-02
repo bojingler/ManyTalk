@@ -19,12 +19,29 @@ d := TesseraExampleDeployment withStock: 1.
 alice := d sessionFor: 'alice'.
 first := d reserve: 'order-1' for: alice.
 again := d reserve: 'order-1' for: alice.
-self assert: again receipt = first receipt
+self assert: again equals: first.
+self assert: d outboxItems size equals: 1
 ```
 
-Assert on the **response**: its kind (`isCommitted`, `kind`), its `result`, its `receipt`. A
-retry under the same key must answer the same receipt, never a second change. This level has no
-faults; use it for an application's logic and its rejections.
+Through the façade (`Tessera atomicOn:…`) a retry under the same key answers the **recorded
+result**, and the outbox holds one instruction. To assert on the **response** itself — its
+`kind`, its `result`, its `receipt` — deliver the attempt raw to the home:
+
+```smalltalk
+| d alice deliver first again |
+d := TesseraExampleDeployment withStock: 1.
+alice := d sessionFor: 'alice'.
+deliver := [ (d home request: #submit: with: (d attemptFor: alice token: 'order-1'
+    send: #sellOneFor: withArguments: { 'order-1' })) observation value ].
+first := deliver value.
+again := deliver value.
+self assert: first isCommitted.
+self assert: again receipt equals: first receipt
+```
+
+A retry under the same key must answer the same receipt, never a second change. This level has
+no faults; use it for an application's logic and its rejections, and `close` the deployment at
+the end.
 
 ## A simulated group
 
@@ -36,9 +53,9 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   delivered later (`deliver:operation:at:after:`), and run the world (`runFor:`);
 - inject faults (`fault:`): `{ #crash. node }`, `{ #restart. node }`, `{ #partition. groups }`,
   `{ #heal }`, `{ #corrupt. node. index }`, `{ #rebuild. node }`; drop a delivery's reply (the
-  world's `dropReplyOf:`); arm a crash point
-  in a replica (`arm:at:`, for example `#beforeApply`, between an entry's commit and its
-  application);
+  world's `dropReplyOf:`); arm a crash point in a replica (`arm:at:`): `#beforeApply` (an entry
+  committed, not applied), `#afterInstall` (its state installed, its receipt and outbox not
+  yet), `#beforeReply`;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history.
 

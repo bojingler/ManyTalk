@@ -26,14 +26,19 @@ options.
 | Part | What |
 |---|---|
 | `plugins/tessera/skills/requests` | Writing requests and reading their answers: keys, sessions and retries under the same request ID, the rules of a turn, strict queries and stale reads, every answer and the next step; `references/answers.md` is a copy of [`../docs/answers.md`](../docs/answers.md) |
+| `plugins/tessera/skills/testing` | Testing an application under faults at four levels: one home in one image, a simulated group of three with scheduled faults and crash points, real node loops in one image, node processes killed and restarted; what to assert; `references/testing.md` is a copy of [`../docs/testing.md`](../docs/testing.md) |
+| `plugins/tessera/skills/operating` | Running a group as node processes: starting, stopping and killing nodes, a caller in another process with its redirects and retries, what survives a node's end, the branch's limits; `references/deploying.md` is a copy of [`../docs/deploying.md`](../docs/deploying.md) |
 | `plugins/tessera/evals/rule-retry-under-the-same-key` | A graded case: a checkout that retries without ever selling twice |
 
-More skills follow TESSERA's milestones: `testing` and `operating` with TM3's harness and nodes,
-`modelling` with TM4's profile.
+The skill `modelling` follows with TM4's profile.
 
 ## Kept true
 
 The branch's decision T36: a change to a request, answer or turn rule, a profile bound, a node
 option, or a class or selector a skill names changes the skill, its references and the pages in
-[`../docs/`](../docs/) in the same commit. Before the merge a check runs the skills' marked
-examples against the TESSERA project's image, as `tools/plugin_check.py` does for `manytalk`.
+[`../docs/`](../docs/) in the same commit. `tessera/tools/plugin_check.py` checks what a tool can
+see of it, in `scripts/check.sh`'s lane I: the manifests at the workspace's version; each
+reference that copies a page is that page's rendering (`--write` writes them); every class a
+skill names (`Tessera…`) is a class of the project; and every example a skill marks
+(```` ```smalltalk run ````, ```` ```tonel ````) is evaluated in the project's image, as
+`tools/plugin_check.py` does for `manytalk`.

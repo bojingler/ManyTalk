@@ -1,0 +1,169 @@
+---
+name: testing
+description: >-
+  Testing a ManyTalk application on TESSERA under faults, at four levels: one home in one image
+  (a deployment like TesseraExampleDeployment: requests, retries, receipts, the outbox); a
+  simulated group of three (TesseraGroupCase and TesseraWorld: submit:at:, deliver:operation:at:after:,
+  runFor:, fault: with crash, restart, partition, heal, corrupt and rebuild, arm:at: crash points,
+  digests, historyLines, a seed); real node loops in one image (TesseraNodeLoopTest: bounded
+  waits, stopping the loops, sleepsInRealTime); and node processes killed and restarted
+  (crates/manytalk/tests/tessera_nodes.rs). What to assert: the same receipt for a retry under
+  the same key, the same state digest on every live replica, nothing changed by an answer that
+  is not authoritative. Use when writing, running or debugging tests of a TESSERA application,
+  injecting faults, or when a TESSERA test hangs or crawls under manytalk test.
+---
+
+# Testing an application on TESSERA
+
+TESSERA's promises are about failure: a request runs at most once per key, every replica applies
+the same history, and every answer says what is known (§1.4, §2.2). So a test of a TESSERA
+application is mostly a test under faults. The `manytalk` plugin's testing skill
+(`manytalk:testing`) holds for everything here: write SUnit tests in the image, run them with
+`run_tests`, prove the files with `manytalk test --project .`. How to read each answer is the
+`requests` skill (`tessera:requests`); how nodes are started is `tessera:operating`.
+
+## Four levels, from the quickest to the most real
+
+| Level | What it shows | Where it runs |
+|---|---|---|
+| One home in one image | the application's logic, its rejections, a retry's recorded answer | `run_tests`, `manytalk test` under both executors |
+| A simulated group of three | elections, lost replies, crashes at a chosen point, partitions, replay | the same; a run is a function of its seed |
+| Node loops in one image | what only real sockets and timers show | `run_tests`, `manytalk test --parallel`; skipped on a virtual clock |
+| Node processes | a killed process, its restart over its files, a caller in another process | `cargo test -p manytalk --test tessera_nodes` |
+
+Start at the first level and go down only for what it cannot show.
+
+## One home in one image
+
+A deployment builds a home on a one-replica log in the image: an authority, a configuration,
+the home's actor and its root. `TesseraExampleDeployment` is one; an application's own follows
+its shape. Through the façade a retry under the same key answers the **recorded result**, and
+nothing runs twice:
+
+```smalltalk run
+| d alice first again |
+d := TesseraExampleDeployment withStock: 1.
+alice := d sessionFor: 'alice'.
+first := d reserve: 'order-1' for: alice.
+again := d reserve: 'order-1' for: alice.
+{ first. again. d outboxItems size }
+"=> #(0 0 1)"
+```
+
+To see the **response** itself, deliver the attempt raw to the home (`submit:`): its `kind`, its
+`result`, its `receipt`. A retry under the same key answers the same receipt:
+
+```smalltalk run
+| d alice deliver first again |
+d := TesseraExampleDeployment withStock: 1.
+alice := d sessionFor: 'alice'.
+deliver := [ (d home request: #submit: with: (d attemptFor: alice token: 'order-1'
+    send: #sellOneFor: withArguments: { 'order-1' })) observation value ].
+first := deliver value.
+again := deliver value.
+{ first kind. first result. again receipt = first receipt. d outboxItems size }
+"=> #(#committed 0 true 1)"
+```
+
+This level has no faults. Close a deployment when the test ends (`close`), so that its actors
+can be collected.
+
+## A simulated group
+
+`TesseraGroupCase` (package `Tessera-Simulation-Tests`) runs a home on a simulated group of three
+voters: simulated time, a network whose delays a seed draws, faults the test schedules. Subclass
+it, name the root class and the home's classes, and write the test:
+
+```tonel
+Class {
+	#name : #ShopGroupTest,
+	#superclass : #TesseraGroupCase,
+	#category : 'Shop-Tests'
+}
+
+{ #category : #running }
+ShopGroupTest >> rootClass [
+	^ #Shop
+]
+
+{ #category : #running }
+ShopGroupTest >> classNames [
+	^ #(#Shop)
+]
+
+{ #category : #tests }
+ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
+	| first lost second retry |
+	first := self leader.
+	self submit: (self attempt: #replenish: with: #(1) token: 'deploy' session: alice attempt: 1) at: first.
+	self arm: #afterInstall at: first.
+	lost := self submit: (self attempt: #sellOneFor: with: #('order-a') token: 'order-a' session: alice attempt: 1) at: first.
+	self assert: lost isNil.
+	second := self leader.
+	retry := self submit: (self attempt: #sellOneFor: with: #('order-a') token: 'order-a' session: alice attempt: 2) at: second.
+	self assert: retry isCommitted.
+	self assert: (self outboxAt: second) size equals: 1.
+	self fault: { #restart. first } asReadOnlyCopy.
+	self runFor: 3000.
+	self assert: self digests asSet size equals: 1
+]
+```
+
+- **Deliver**: `submit:at:` (a request, answered or `nil` when no reply reached the caller),
+  `lookUp:at:` (a status lookup), `queryAt:selector:with:` (a strict query);
+  `deliver:operation:at:after:` schedules a delivery and answers the queue its response comes
+  back on (`responseOn:`), for requests in flight side by side.
+- **Run**: `runFor: ticks` advances the world; `leader` is the one voter that leads (the test
+  fails if there is none or several); `ask: #roles`, `ask: #leaders`.
+- **Faults**: `fault:` with `{ #crash. node }`, `{ #restart. node }`,
+  `{ #partition. groups }`, `{ #heal }`, `{ #corrupt. node. index }`, `{ #rebuild. node }`; the
+  world's `dropReplyOf:` loses the reply of one delivery; `arm: point at: node` crashes a
+  replica at a point of an entry's application: `#beforeApply` (committed, not applied),
+  `#afterInstall` (the state installed, the receipt and the outbox not yet), `#beforeReply`.
+- **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
+  `historyLines` is the run as the checker's history.
+
+A run is a function of its seed (`seed`) and its script, under both executors, so a failure
+repeats. TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`.
+
+## Node loops in one image
+
+`TesseraNodeLoopTest` (package `Tessera-Node-Tests`) runs three real node loops in one image:
+loopback connections, real time, file stores on disks in memory. Two rules:
+
+- **Bound every wait**, and stop the loops in `tearDown`: a test left waiting holds a process.
+  A home whose loop is gone answers itself, so a stopped loop never leaves a caller hanging.
+- **Real time needs a real clock.** `manytalk test`'s reference executor keeps a virtual clock:
+  a sleep ends only when nothing else can run and no I/O is pending, so that a run is a function
+  of its seed. Loops that poll sockets crawl there. A test that needs real elections skips on a
+  virtual clock (`sleepsInRealTime`, asked before any loop runs); it runs in the image
+  (`run_tests`) and under `manytalk test --parallel`.
+
+## Node processes
+
+`crates/manytalk/tests/tessera_nodes.rs` starts nodes as a deployment does (`tessera:operating`)
+and a caller beside them. Its gate case commits a request at the leader, kills the leader's
+process (`SIGKILL`), checks that the caller's retry under the same key is answered from the
+record with the same receipt, and restarts the killed node over its files. Each process builds
+its own image, so a run takes a minute or two; a failure prints every node's standard error,
+where a node that ended says why.
+
+## What to assert
+
+- A retry under the same key answers the **same receipt** (§1.4), wherever it is sent; the
+  outbox holds **one** instruction.
+- After the faults, every live replica has the **same state digest** (§2.2).
+- An answer that is not authoritative (`notAdmitted`, `unavailable`, `redirect`, no reply)
+  changed nothing: the caller sends again under the same key.
+
+## Mistakes to avoid
+
+- A retry in a test under a **fresh token or session**: that is a new request and proves nothing
+  about at-most-once.
+- Asserting on a façade's answer as if it were a response: `Tessera atomicOn:…` answers the
+  recorded result (or signals); the response with its receipt comes from a raw delivery.
+- A wait on a queue or a reply cell without a bound: a lost reply then hangs the run.
+- A real-time test under the reference executor without the `sleepsInRealTime` guard: it crawls
+  and times out.
+
+[references/testing.md](references/testing.md) is the page this skill follows.

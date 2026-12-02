@@ -1546,6 +1546,25 @@ push follows the full check of the first slice (T33, T21's moment).
     messages now carry every process's standard error, where a node that ended says why.
   - **Still to come:** the processes' histories to the checker written apart (T27), and more of
     §8's faults across processes (a lost reply, a crash during application).
+- **The skills of TM3 and their check** (2026-12-02 02:0x). The plugin `tessera` gained the skills
+  `testing` (four levels, from one home in one image to node processes, and what to assert) and
+  `operating` (starting, stopping and killing nodes, a caller, what survives), each with the
+  page it follows copied into its `references/` (decision T36).
+  - **The check.** `tessera/tools/plugin_check.py` checks what a tool can see of T36. It covers
+    the manifests at the workspace's version and the layout. Each reference that copies a page
+    must be that page's rendering, with its links written as plain paths, since an installed
+    plugin does not see the repository. Every class a skill, a reference or an eval names
+    (`Tessera…`) must be a class of the project, and every `tessera:` or `manytalk:` skill named
+    must exist. Every example a skill marks is evaluated in the project's image, built over the
+    binary into a scratch directory.
+  - **What it reuses.** It loads `tools/plugin_check.py` under a name of its own and reuses its
+    readers, limits and example runner, so a marked example means the same in both plugins.
+  - **Where it runs.** `scripts/check.sh` runs it in lane I, about 15 s on the debug binary,
+    and its unit tests in lane P. That is a change in main's area, held on `TESSERA` until the
+    merge (T29).
+  - **Found by it.** `docs/testing.md`'s first example sent `receipt` to what the façade answers,
+    the recorded result (an Integer), not a response. The page and the skill now show both: the
+    façade's recorded result, and a raw delivery's response with its receipt.
 - **Found on the way.**
   - A value class compares an Array or ByteArray field by identity, so two equal requests decoded
     apart are not `=`; the wire's tests compare field by field.

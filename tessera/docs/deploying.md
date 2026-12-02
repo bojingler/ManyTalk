@@ -46,6 +46,8 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
   (Phase 0's authority is deterministic).
 - **`--no-step-limit`** lets the node run without the evaluation's step budget.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
+- **One process per data directory**, always: two nodes over one directory corrupt each other's
+  log, and nothing on this branch locks the directory yet.
 
 ## A caller
 
@@ -72,6 +74,8 @@ gone. `TesseraNodeExample leaderChangeWithPorts:` is such a caller.
 - **Damage stops a node** (§2.1, §7.3): a record that fails its checksum, anywhere but a half
   written tail, leaves the node silent; it is never skipped or repaired by guessing. The group
   goes on without it. Rebuilding it from its peers is not yet a command.
+- **Why a node ended** is on its standard error: an error nothing handled ends the process with
+  a line `Unhandled <class>: <text>`. Keep each node's standard error in a file.
 
 ## Limits on this branch
 

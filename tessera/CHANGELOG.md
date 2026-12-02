@@ -42,7 +42,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   [`docs/answers.md`](docs/answers.md) (every answer and the caller's next step), and the Claude
   Code plugin `tessera` in a marketplace of its own,
   `tessera/claude-code`, beside ManyTalk's `manytalk` plugin, which it needs: its skill `requests`
-  and a first graded case, a checkout that retries under the same request ID.
+  and a first graded case, a checkout that retries under the same request ID. With TM3 come the
+  pages [`docs/testing.md`](docs/testing.md) and [`docs/deploying.md`](docs/deploying.md) and the
+  skills `testing` and `operating`. The plugin is checked by `tessera/tools/plugin_check.py` in
+  `scripts/check.sh`: its manifests, its references as renderings of the pages, every class it
+  names a class of the project, and every example it marks evaluated in the project's image.
 - **Decided:** T28 (`run`'s two options), T29 (main's areas stay on `TESSERA` until the merge), T30
   (a Rust harness), T31 (§7.2 L2186's interpreter written apart dismissed), T32 (`netConnect`
   needs a grant), T33 (the first push), T34 to T36 (the pages and the plugin).

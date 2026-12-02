@@ -70,9 +70,15 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
   rules of a turn, keys and retries, reading without changing, the limits.
 - [docs/answers.md](docs/answers.md): every answer, whether it is authoritative, and the caller's
   next step.
+- [docs/testing.md](docs/testing.md): testing an application under faults, from one home in one
+  image to node processes killed and restarted.
+- [docs/deploying.md](docs/deploying.md): running a group as node processes, a caller, and what
+  survives a node's end.
 - [claude-code/](claude-code/README.md): the Claude Code plugin `tessera` (the branch's decision
-  T34), which needs ManyTalk's `manytalk` plugin; its first skill, `requests`, teaches the two
-  pages above. Both are kept true in the same commit as the code they describe (T36).
+  T34), which needs ManyTalk's `manytalk` plugin. Its skills `requests`, `testing` and
+  `operating` teach the pages above. Both are kept true in the same commit as the code they
+  describe (T36), and `python3 -B tessera/tools/plugin_check.py` checks the plugin against the
+  project, its marked examples evaluated in the project's image.
 
 ## Histories
 
