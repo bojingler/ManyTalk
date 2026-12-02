@@ -1,33 +1,10 @@
-"I am a caller of a group of TESSERA nodes, in a process of its own granted their client ports (ports, by node id), and I keep what I send and receive as the checker's history (the branch's decision T27; tessera/docs/history-format.md). Every delivery goes over a connection of its own (deliver:operation:request:to:): once a connection is made it is recorded as an invocation at that node, and the answer, when one comes, as its reply; a delivery that finds no node listening is not recorded, since nothing reached the group. factsWithin: and sessionFor: ask for the home's facts and a session's statement (not recorded). submit:with:token:within: delivers a keyed request to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it. waitUntilGone:within: notes, for the reader, the end of a node it sees. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration (every node builds the same, TesseraNodeMain), my events in the order I saw them, then the committed entries a node gave (entriesFrom:). leaderChangeWithPorts:deployment:root:classes: is TM3's gate, the caller's side."
+"I am a caller of a group of TESSERA nodes, in a process of its own granted their client ports (ports, by node id), and I keep what I send and receive as the checker's history (the branch's decision T27; tessera/docs/history-format.md). Every delivery goes over a connection of its own (deliver:operation:request:to:): once a connection is made it is recorded as an invocation at that node, and the answer, when one comes, as its reply; a delivery that finds no node listening is not recorded, since nothing reached the group. factsWithin: and sessionFor: ask for the home's facts and a caller's session (not recorded; sessions holds one statement per caller's name). submit:with:token:as:within: delivers a keyed request to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it; leader is the node that answered last with authority. submitWithoutReply:with:token:as: sends a request there and closes its connection without reading the answer: §8's lost reply, recorded as an invocation and a dropped reply. waitUntilGone:within: and waitUntilBack:within: note, for the reader, the end and the return of a node they see. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration (every node builds the same, TesseraNodeMain), my events in the order I saw them, then the committed entries a node gave (entriesFrom:). decisiveCaseWithPorts:deployment:root:classes: is TM3's gate, the caller's side."
 Class {
 	#name : #TesseraNodeCaller,
 	#superclass : #IdentityObject,
-	#instVars : [ 'ports', 'facts', 'caller', 'statement', 'history', 'faults', 'deliveries', 'attempts', 'origin' ],
+	#instVars : [ 'ports', 'facts', 'sessions', 'leader', 'history', 'faults', 'deliveries', 'attempts', 'origin' ],
 	#category : 'Tessera-Node'
 }
-
-{ #category : #'the gate' }
-TesseraNodeCaller class >> leaderChangeWithPorts: someClientPorts deployment: aName root: aRootName classes: someNames [
-	"TM3's gate, the caller's side (§8 across processes): replenish the stock by two under one key at the leader; once the harness has killed that node, retry the key at the nodes that remain and read the count. Then write the run as the checker's history (T27) and answer a line saying what happened across the leader's end."
-	| client first again read configuration entries |
-	client := self ports: someClientPorts.
-	(client factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(client sessionFor: 'alice') ifFalse: [ ^ 'no node issued a session' ].
-	first := client submit: #replenish: with: #(2) token: 'tm3-gate' within: 60000.
-	first isNil ifTrue: [ ^ 'no node committed the request' ].
-	((first at: 2) isCommitted and: [ (first at: 2) result = 2 ]) ifFalse: [ ^ 'unexpected: ' , (first at: 2) kind ].
-	Transcript show: 'committed at node ' , first first printString; cr.
-	(client waitUntilGone: first first within: 60000) ifFalse: [ ^ 'node ' , first first printString , ' did not end' ].
-	again := client submit: #replenish: with: #(2) token: 'tm3-gate' within: 60000.
-	again isNil ifTrue: [ ^ 'no node answered the retry' ].
-	read := client query: #count within: 30000.
-	read isNil ifTrue: [ ^ 'no node answered the read' ].
-	configuration := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames.
-	entries := client entriesFrom: read first.
-	entries isNil ifTrue: [ ^ 'node ' , read first printString , ' gave no entries' ].
-	client writeHistory: 'tm3-leader-change' configuration: configuration entries: entries.
-	^ 'leader ' , first first printString , ' ended; retry at node ' , again first printString , ': ' , (again at: 2) kind , ', same receipt ' , ((again at: 2) receipt = (first at: 2) receipt) printString , '; read ' , (read at: 2) result printString
-]
 
 { #category : #'instance creation' }
 TesseraNodeCaller class >> ports: someClientPorts [
@@ -128,7 +105,9 @@ TesseraNodeCaller >> query: aSelector within: someMillis [
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | response |
 		response := self deliver: [ :client | client query: bytes references: #() ] operation: #query: request: bytes to: node.
-		(response notNil and: [ response kind = #read ]) ifTrue: [ ^ { node. response } ].
+		(response notNil and: [ response kind = #read ]) ifTrue: [
+			leader := node.
+			^ { node. response } ].
 		node := self nodeAfter: node response: response.
 		SystemClock sleepMillis: 100 ].
 	^ nil
@@ -136,12 +115,11 @@ TesseraNodeCaller >> query: aSelector within: someMillis [
 
 { #category : #delivering }
 TesseraNodeCaller >> sessionFor: aCallerName [
-	"A session's statement for aCallerName from the first node that issues one (Phase 0: one authority, whose copy in every node signs alike); whether one did."
+	"A session's statement for aCallerName from the first node that issues one (Phase 0: one authority, whose copy in every node signs alike), kept for the caller's requests; whether one did."
 	1 to: ports size do: [ :node | | issued |
 		issued := self ask: [ :client | client sessionFor: aCallerName ] at: node.
 		issued isNil ifFalse: [
-			caller := aCallerName.
-			statement := issued.
+			sessions at: aCallerName put: issued.
 			^ true ] ].
 	^ false
 ]
@@ -149,27 +127,12 @@ TesseraNodeCaller >> sessionFor: aCallerName [
 { #category : #initialization }
 TesseraNodeCaller >> setPorts: someClientPorts [
 	ports := someClientPorts asArray asReadOnlyCopy.
+	sessions := Dictionary new.
 	history := OrderedCollection new.
 	faults := OrderedCollection new.
 	deliveries := 0.
 	attempts := 0.
 	origin := SystemClock monotonicMillis
-]
-
-{ #category : #delivering }
-TesseraNodeCaller >> submit: aSelector with: someArguments token: aToken within: someMillis [
-	"Deliver a keyed request of the send form to the root, under my session and aToken, to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome — committed, rejected, a request ID conflict —: { node. response }; nil when none does in someMillis."
-	| var node deadline |
-	node := 1.
-	deadline := SystemClock monotonicMillis + someMillis.
-	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | attempt response |
-		attempts := attempts + 1.
-		attempt := TesseraNodeClient attemptFor: facts send: aSelector with: someArguments caller: caller statement: statement token: aToken attempt: attempts.
-		response := self deliver: [ :client | client submit: attempt ] operation: #submit: request: attempt to: node.
-		(response notNil and: [ #(#committed #rejected #requestIdConflict) includes: response kind ]) ifTrue: [ ^ { node. response } ].
-		node := self nodeAfter: node response: response.
-		SystemClock sleepMillis: 100 ].
-	^ nil
 ]
 
 { #category : #delivering }
@@ -193,4 +156,106 @@ TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: 
 	Transcript show: '>>> tessera-history ' , aName; cr.
 	(self historyLinesFor: aConfiguration entries: someEntries) do: [ :line | Transcript show: line; cr ].
 	Transcript show: '<<< tessera-history'; cr
+]
+
+{ #category : #'the gate' }
+TesseraNodeCaller class >> decisiveCaseWithPorts: someClientPorts deployment: aName root: aRootName classes: someNames [
+	"TM3's gate, the caller's side: TESSERA §8's decisive case across processes, in two phases, the harness killing and restarting nodes on my Transcript's lines. Phase 1: replenish the stock by two under one key at the leader A ('committed at node A'); once the harness has killed A, retry the key at the nodes that remain and read the count ('phase 1: …'). Phase 2, once the harness has restarted A and its replica holds the home: sell one item to alice at the leader X and lose the reply ('sent at node X'); once the harness has killed X — before, during or after the sale's commit and application, whichever its signal meets — retry the sale under its key, sell to bob, then to carol, who finds the stock sold out, and read the count. Then write the whole run as the checker's history (T27) and answer phase 2's line."
+	| caller a first again read b x sale bobs carols final configuration entries |
+	caller := self ports: someClientPorts.
+	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
+	(#('alice' 'bob' 'carol') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'no node issued the sessions' ].
+	first := caller submit: #replenish: with: #(2) token: 'tm3-gate' as: 'alice' within: 60000.
+	first isNil ifTrue: [ ^ 'no node committed the request' ].
+	((first at: 2) isCommitted and: [ (first at: 2) result = 2 ]) ifFalse: [ ^ 'unexpected: ' , (first at: 2) kind ].
+	a := first first.
+	Transcript show: 'committed at node ' , a printString; cr.
+	(caller waitUntilGone: a within: 60000) ifFalse: [ ^ 'node ' , a printString , ' did not end' ].
+	again := caller submit: #replenish: with: #(2) token: 'tm3-gate' as: 'alice' within: 60000.
+	again isNil ifTrue: [ ^ 'no node answered the retry' ].
+	read := caller query: #count within: 30000.
+	read isNil ifTrue: [ ^ 'no node answered the read' ].
+	b := again first.
+	Transcript show: 'phase 1: leader ' , a printString , ' ended; retry at node ' , b printString , ': ' , (again at: 2) kind , ', same receipt ' , ((again at: 2) receipt = (first at: 2) receipt) printString , '; read ' , (read at: 2) result printString; cr.
+	(caller waitUntilBack: a within: 240000) ifFalse: [ ^ 'node ' , a printString , ' did not come back' ].
+	(caller query: #count within: 30000) isNil ifTrue: [ ^ 'no node answered the read before the sale' ].
+	x := caller submitWithoutReply: #sellOneFor: with: #('order-a') token: 'order-a' as: 'alice'.
+	x isNil ifTrue: [ ^ 'no node took the sale' ].
+	Transcript show: 'sent at node ' , x printString; cr.
+	(caller waitUntilGone: x within: 60000) ifFalse: [ ^ 'node ' , x printString , ' did not end' ].
+	sale := caller submit: #sellOneFor: with: #('order-a') token: 'order-a' as: 'alice' within: 60000.
+	sale isNil ifTrue: [ ^ 'no node answered the sale''s retry' ].
+	bobs := caller submit: #sellOneFor: with: #('order-b') token: 'order-b' as: 'bob' within: 60000.
+	bobs isNil ifTrue: [ ^ 'no node answered bob' ].
+	carols := caller submit: #sellOneFor: with: #('order-c') token: 'order-c' as: 'carol' within: 60000.
+	carols isNil ifTrue: [ ^ 'no node answered carol' ].
+	final := caller query: #count within: 30000.
+	final isNil ifTrue: [ ^ 'no node answered the last read' ].
+	configuration := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames.
+	entries := caller entriesFrom: final first.
+	entries isNil ifTrue: [ ^ 'node ' , final first printString , ' gave no entries' ].
+	caller writeHistory: 'tm3-decisive' configuration: configuration entries: entries.
+	^ 'phase 2: leader ' , x printString , ' ended after a lost reply; retry at node ' , sale first printString , ': ' , (self outcomeOf: (sale at: 2)) , '; bob ' , (self outcomeOf: (bobs at: 2)) , '; carol ' , (self outcomeOf: (carols at: 2)) , '; read ' , (final at: 2) result printString
+]
+
+{ #category : #'the gate' }
+TesseraNodeCaller class >> outcomeOf: aResponse [
+	"A recorded outcome in a few words: 'committed <result>', 'rejected', or the response's kind."
+	aResponse isCommitted ifTrue: [ ^ 'committed ' , aResponse result printString ].
+	aResponse isRejected ifTrue: [ ^ 'rejected' ].
+	^ aResponse kind asString
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> attemptFor: aSelector with: someArguments token: aToken as: aCallerName [
+	"A fresh attempt of a keyed request under aCallerName's session and aToken: a new attempt ID for each delivery (§1.4)."
+	attempts := attempts + 1.
+	^ TesseraNodeClient attemptFor: facts send: aSelector with: someArguments caller: aCallerName statement: (sessions at: aCallerName) token: aToken attempt: attempts
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> submit: aSelector with: someArguments token: aToken as: aCallerName within: someMillis [
+	"Deliver a keyed request of the send form to the root, under aCallerName's session and aToken, to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome — committed, rejected, a request ID conflict —: { node. response }; nil when none does in someMillis."
+	| var node deadline |
+	node := 1.
+	deadline := SystemClock monotonicMillis + someMillis.
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | attempt response |
+		attempt := self attemptFor: aSelector with: someArguments token: aToken as: aCallerName.
+		response := self deliver: [ :client | client submit: attempt ] operation: #submit: request: attempt to: node.
+		(response notNil and: [ #(#committed #rejected #requestIdConflict) includes: response kind ]) ifTrue: [
+			leader := node.
+			^ { node. response } ].
+		node := self nodeAfter: node response: response.
+		SystemClock sleepMillis: 100 ].
+	^ nil
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> submitWithoutReply: aSelector with: someArguments token: aToken as: aCallerName [
+	"Send a keyed request to the node that answered last with authority, and close its connection without reading the answer: §8's lost reply. The node runs the delivery all the same. Recorded as an invocation and a dropped reply; answers the node, or nil when no connection is made."
+	| node attempt client id |
+	node := leader ifNil: [ 1 ].
+	attempt := self attemptFor: aSelector with: someArguments token: aToken as: aCallerName.
+	client := TesseraNodeClient connectToPort: (ports at: node).
+	client isNil ifTrue: [ ^ nil ].
+	deliveries := deliveries + 1.
+	id := deliveries.
+	history add: { self now. #invoke. id. node. #submit:. attempt } asReadOnlyCopy.
+	[ [ client send: (TesseraWire submit: attempt) ] on: NetError do: [ :e | e return: nil ] ] ensure: [ client close ].
+	history add: { self now. #dropped. id } asReadOnlyCopy.
+	^ node
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> waitUntilBack: aNode within: someMillis [
+	"Whether node aNode answers its facts with the root within someMillis, its replica holding the home again; its return, once seen, is noted as a fault for the reader of the history."
+	| deadline |
+	deadline := SystemClock monotonicMillis + someMillis.
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | told |
+		told := self ask: [ :client | client hello ] at: aNode.
+		(told notNil and: [ (told at: 3) notNil ]) ifTrue: [
+			faults add: { self now. #fault. #restart. aNode } asReadOnlyCopy.
+			^ true ].
+		SystemClock sleepMillis: 200 ].
+	^ false
 ]

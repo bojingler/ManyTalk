@@ -9,7 +9,7 @@ and commands, the branch's hood items H1 to H12 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
-## TM3 — three processes on one machine (under way)
+## TM3 — three processes on one machine (2026-12-02)
 
 - **Two processes exchange a request** (TM3's first slice; decisions T21, T30, T33): the package
   `Tessera-Net` frames a payload with its length and its checksum C, refused on read when damaged
@@ -42,6 +42,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   the group's committed log (the wire's new delivery `entries`, `TesseraNodeClient
   entriesFrom:`). It writes them as a history in the checker's format, and the gate fails unless
   the checker written apart accepts it. Each delivery is now a fresh attempt under the same key.
+- **The decisive test across processes** (TM3's slice 3f, its gate): §8's case runs across three
+  node processes, in one caller process and two phases. A request commits, its leader is killed,
+  the retry is answered from the record with the same receipt, and the killed node restarts over
+  its files. Then a sale's reply is lost (`TesseraNodeClient send:`,
+  `TesseraNodeCaller submitWithoutReply:with:token:as:`) and the leader that took it is killed at
+  once, wherever the sale stands there; the retry sells once, a second buyer takes the last item
+  and a third is told it is sold out. The checker written apart accepts the whole run's history,
+  which now records the lost reply and the restarted node.
 - **TESSERA for application developers** (the branch's decisions T34 to T36): the pages
   [`docs/guide.md`](docs/guide.md) (programming with TESSERA) and
   [`docs/answers.md`](docs/answers.md) (every answer and the caller's next step), and the Claude

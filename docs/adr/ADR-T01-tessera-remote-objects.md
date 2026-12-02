@@ -1585,8 +1585,38 @@ push follows the full check of the first slice (T33, T21's moment).
     leader 2 killed, the retry answered at node 1 with the same receipt, in 77 s.
   - **Who may ask.** Until TM7 any caller may ask for the committed log, as for a session.
     TM7's roles confine both.
-  - **Still to come:** more of §8's faults across processes (a lost reply, a crash during
-    application).
+  - **Still to come** then: the rest of §8's faults across processes, slice 3f below.
+- **The decisive test across processes** (slice 3f; 2026-12-02 03:1x to 06:4x). TM3's gate now
+  runs §8's decisive test across processes, as TM2's `testTheDecisiveTest` runs it in one image:
+  - **One caller, two phases.** One caller process runs the whole case, so that one history
+    holds every key the log commits: the checker refuses a completion that no invocation in its
+    history could have caused. The harness and the caller keep step through the caller's
+    Transcript lines. The harness kills on `committed at node` and on `sent at node`, and
+    restarts the first killed node once the caller has written the first phase's line.
+  - **Phase 1: the leader ends after its commit.** As in slice 3d: a replenishment commits at
+    the leader, the harness kills the leader's process, the retry under the same key is answered
+    from the record with the same receipt at another node, and the read follows it. The killed
+    node then restarts over its files, and the caller notes its return as a `fault` (`restart`)
+    once it answers with the root.
+  - **Phase 2: a lost reply, and a crash around the application.** The caller finds the leader
+    with a strict read and sends it alice's sale without reading the answer
+    (`TesseraNodeClient send:`, `TesseraNodeCaller submitWithoutReply:with:token:as:`): an
+    invocation and a dropped reply in the history. The harness kills that leader as soon as the
+    caller says it sent. The signal falls wherever the sale then stands at that node: not yet
+    proposed, proposed but not committed, committed but not applied, applied without its
+    receipt, or answered. Alice's retry under the same key at the others sells once; bob takes
+    the last item; carol is told it is sold out; the read is 0. Each buyer has a session of its
+    own (`sessions`, by name).
+  - **Why a kill stands for a crash point.** A node process has no crash point a harness can arm
+    from outside, and the kernel has no primitive that ends a process from inside. A restarted
+    node replays its log, so a kill at any moment is a crash at whichever point the node had
+    reached. The simulated runs arm each point in turn and repeat by their seed
+    (`TesseraGroupTest`); the process run takes the point the signal finds.
+  - **First runs** (two, on a debug build). Each killed leader 3 in phase 1, with the retry
+    answered at node 1, and leader 1 in phase 2, with the retry run at node 2. The checker
+    accepted both histories (52 and 50 lines: the deliveries that met a node gone, or a redirect,
+    differ between runs). Each run took 123 s, most of it six image builds (three nodes, the
+    caller, two restarts) and the elections after the kills.
 - **Found on the way.**
   - A value class compares an Array or ByteArray field by identity, so two equal requests decoded
     apart are not `=`; the wire's tests compare field by field.
@@ -1791,3 +1821,29 @@ and stays on the branch until the merge (T29).
   reads, replaces and deletes the files of that one directory, and nothing outside it; a node
   should be given a directory of its own. ADR-021 D.6 is amended: D.6's grant is unchanged, and
   this is a third one beside it.
+
+## Notes of milestone TM3 (three processes on one machine; 2026-12-01 to 2026-12-02)
+
+TM3 runs TM2's group as three `manytalk` processes on one machine. Its gate is met: §8's decisive
+test passes across processes (slice 3f above). A request runs once although its leader is killed
+after the commit, and again although the next leader is killed as soon as a sale's reply was
+lost, wherever the sale then stood; the killed nodes restart over their files; and the checker
+written apart accepts the run's history (T27). Under the hood TM3 brought H4 (`netConnect` on
+loopback, granted as T32 decides), H5 (a data directory per process) and H12 (`run`'s options
+for nodes), beside H6 from TM1. In the project it brought `Tessera-Net`, `Tessera-Store` and
+`Tessera-Node`, the harness `crates/manytalk/tests/tessera_nodes.rs`, the pages `testing.md`
+and `deploying.md`, the plugin's skills `testing` and `operating`, and the plugin's check. The
+project's 234 tests are green from the files: 231 pass and 3 skip under the reference executor,
+whose virtual clock the real-time loop tests skip, and 233 pass and 1 skips under the parallel
+one. The milestone closes with one full `scripts/check.sh` on its close-out tree.
+
+- **Moved, by name.** Full checkpoints in a node's files go to TM4 with compaction; until then a
+  node recovers by replaying its log. H7 (many long-lived peer links without a pool thread each)
+  waits for evidence.
+- **Proposed** for the administrator, not acted on:
+  - `run --data-dir` takes an exclusive lock on its directory, since two processes over one
+    voter's state could vote twice in a term (§2.1);
+  - the data directory's files are opened without following a link, closing the gap between the
+    look and the open (slice tessera-hood-data above). That needs `openat` and `O_NOFOLLOW`,
+    which ADR-007's rules leave out today.
+- **Decisions** taken within TM3: the branch's T28 to T30 and T32 to T36 (T31 is in TM2's notes).

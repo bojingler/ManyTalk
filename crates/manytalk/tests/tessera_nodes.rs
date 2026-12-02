@@ -10,18 +10,23 @@
 //! the count: the request runs once, its retry is answered from the record with the same receipt
 //! (§1.4), the read follows it (§2.3). The server is stopped by `SIGTERM`, as a node is.
 //!
-//! The second case is TM3's gate, TESSERA §8's decisive case across processes: three node
+//! The second case is TM3's gate, TESSERA §8's decisive case across processes. Three node
 //! processes (`TesseraNodeMain`, slice 3c), each over a data directory of its own (H5), elect a
-//! leader over loopback and open the example's home on it; a caller in a fourth process commits a
-//! request under one key at the leader, the leader's process is killed (`SIGKILL`: a crash), and
-//! the caller's retry of the key at the nodes that remain is answered from the record with the
-//! same receipt, the count read once (§1.4, §2.1, §2.2); the killed node then restarts over its
-//! files and its replica holds the home again. The caller (`TesseraNodeCaller`) writes the run as
-//! a history in the format of `tessera/docs/history-format.md`: its invocations and replies in
-//! the order it saw them, then the group's committed log as a node gives it. The checker written
-//! apart from the implementation (`crates/mt-conformance/tests/tessera_support`, the branch's
-//! decision T27) must accept it. Standard library only (ADR-007). Unix only: the processes are
-//! stopped by signals.
+//! leader over loopback and open the example's home on it; a caller in a fourth process
+//! (`TesseraNodeCaller`) runs two phases, and the harness kills and restarts nodes on its lines:
+//! - phase 1: a request under one key commits at the leader, whose process is killed
+//!   (`SIGKILL`: a crash); the caller's retry of the key at the nodes that remain is answered from
+//!   the record with the same receipt, the count read once (§1.4, §2.1, §2.2); the killed node
+//!   restarts over its files and its replica holds the home again;
+//! - phase 2: a sale is sent to the leader and its reply lost (§8), and the leader is killed at
+//!   once, before, during or after the sale's commit and application, wherever the signal falls;
+//!   the retry sells once, a second buyer takes the last item, a third finds the stock sold out.
+//!
+//! The caller writes the run as a history in the format of `tessera/docs/history-format.md`: its
+//! invocations, replies and lost replies in the order it saw them, then the group's committed
+//! log as a node gives it. The checker written apart from the implementation
+//! (`crates/mt-conformance/tests/tessera_support`, the branch's decision T27) must accept it.
+//! Standard library only (ADR-007). Unix only: the processes are stopped by signals.
 
 #![cfg(unix)]
 
@@ -349,9 +354,48 @@ fn caller_history(seen: &[String]) -> Option<(String, Vec<String>)> {
     None
 }
 
-/// TM3's gate: a request runs once across the end of its leader's process, the checker accepts
-/// the run's history, and the node that ended comes back over its files (the module's second
-/// case).
+/// The node id at the end of `line` after `prefix` (`committed at node 2`), checked to be one of
+/// the group's three.
+fn node_after(line: &str, prefix: &str) -> usize {
+    let id: usize = line[prefix.len()..].trim().parse().expect("a node id");
+    assert!((1..=3).contains(&id), "{line}");
+    id
+}
+
+/// Kills node `id`'s process (`SIGKILL`: a crash) and waits for its end.
+fn kill_node(processes: &mut Processes, id: usize) {
+    let mut ended = processes.0[id - 1].take().expect("the node runs");
+    ended.kill().expect("SIGKILL");
+    ended.wait().expect("the node ends");
+}
+
+/// Restarts node `id` over its data directory and waits until it says it is ready.
+fn restart_node(
+    run: (&Path, &Path, &Path),
+    id: usize,
+    ports: (&[u16], &[u16]),
+    processes: &mut Processes,
+    lines: &Sender<(usize, String)>,
+    received: &Receiver<(usize, String)>,
+    seen: &mut Vec<String>,
+) {
+    let (tessera, corpus, dir) = run;
+    let child = start_node(tessera, corpus, dir, id, ports, lines);
+    processes.0[id - 1] = Some(child);
+    assert!(
+        wait_until_ready(received, seen, id),
+        "node {id} did not restart: {seen:#?}\n{}",
+        errors(dir)
+    );
+}
+
+/// TM3's gate, TESSERA §8's decisive case across processes (the module's second case), in two
+/// phases on the caller's lines. Phase 1: a request commits at the leader A, A is killed, and the
+/// retry under the same key is answered from the record with the same receipt; A restarts over
+/// its files. Phase 2: a sale is sent to the leader X and its reply lost, X is killed at once —
+/// before, during or after the sale's commit and application —, the retry sells once, a second
+/// buyer takes the last item and a third finds the stock sold out. The checker accepts the run's
+/// history, and X comes back over its files.
 #[test]
 fn a_request_runs_once_across_the_end_of_its_leader() {
     let Some((corpus, tessera)) = roots() else {
@@ -389,7 +433,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     }
     more.push("--eval".to_string());
     more.push(format!(
-        "TesseraNodeCaller leaderChangeWithPorts: {} deployment: 'tessera-tm3' \
+        "TesseraNodeCaller decisiveCaseWithPorts: {} deployment: 'tessera-tm3' \
          root: #TesseraStock classes: #(#TesseraStock)",
         literal(clients)
     ));
@@ -401,6 +445,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         .expect("the manytalk binary runs");
     forward_lines(&mut caller, 0, &lines);
     processes.0.push(Some(caller));
+    // Phase 1: the leader's process crashes after the commit.
     let Some((_, committed)) = wait_for_line(
         &received,
         Duration::from_secs(300),
@@ -409,20 +454,13 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     ) else {
         panic!("the caller committed nothing: {seen:#?}\n{}", errors(&dir));
     };
-    let leader: usize = committed["committed at node ".len()..]
-        .trim()
-        .parse()
-        .expect("a node id");
-    assert!((1..=3).contains(&leader), "{committed}");
-    // The leader's process crashes.
-    let mut ended = processes.0[leader - 1].take().expect("the leader runs");
-    ended.kill().expect("SIGKILL");
-    ended.wait().expect("the leader ends");
-    let Some((_, answer)) = wait_for_line(
+    let first = node_after(&committed, "committed at node ");
+    kill_node(&mut processes, first);
+    let Some((_, phase1)) = wait_for_line(
         &received,
         Duration::from_secs(180),
         &mut seen,
-        |tag, line| tag == 0 && line.contains(" ended; retry at node "),
+        |tag, line| tag == 0 && line.starts_with("phase 1: "),
     ) else {
         panic!(
             "the caller's retry was not answered: {seen:#?}\n{}",
@@ -430,12 +468,53 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         );
     };
     assert!(
-        answer.contains(&format!("'leader {leader} ended; retry at node "))
-            && answer.contains(": committed, same receipt true; read 2'"),
+        phase1.starts_with(&format!("phase 1: leader {first} ended; retry at node "))
+            && phase1.ends_with(": committed, same receipt true; read 2"),
+        "the caller's line: {phase1}\n{seen:#?}\n{}",
+        errors(&dir)
+    );
+    println!("the caller, {phase1}");
+    // The node that ended restarts over its data directory; the caller waits for its replica.
+    let run = (tessera.as_path(), corpus.as_path(), dir.as_path());
+    restart_node(
+        run,
+        first,
+        (peers, clients),
+        &mut processes,
+        &lines,
+        &received,
+        &mut seen,
+    );
+    // Phase 2: a sale's reply is lost and its leader killed at once.
+    let Some((_, sent)) = wait_for_line(
+        &received,
+        Duration::from_secs(300),
+        &mut seen,
+        |tag, line| tag == 0 && line.starts_with("sent at node "),
+    ) else {
+        panic!("the caller sent no sale: {seen:#?}\n{}", errors(&dir));
+    };
+    let second = node_after(&sent, "sent at node ");
+    kill_node(&mut processes, second);
+    let Some((_, answer)) = wait_for_line(
+        &received,
+        Duration::from_secs(300),
+        &mut seen,
+        |tag, line| tag == 0 && line.contains("'phase 2: "),
+    ) else {
+        panic!(
+            "the caller's sale was not answered: {seen:#?}\n{}",
+            errors(&dir)
+        );
+    };
+    assert!(
+        answer.contains(&format!(
+            "'phase 2: leader {second} ended after a lost reply; retry at node "
+        )) && answer.contains(": committed 1; bob committed 0; carol rejected; read 0'"),
         "the caller's line: {answer}\n{seen:#?}\n{}",
         errors(&dir)
     );
-    println!("the caller: {answer}");
+    println!("the caller, {}", answer.trim().trim_matches('\''));
     // The run's history (T27): the checker finds one serial history in which every answer the
     // caller received stands, computed again from the operations over the committed log.
     let Some((name, history)) = caller_history(&seen) else {
@@ -445,7 +524,12 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
     match tessera_support::check_file(&file) {
         Ok(verdict) if verdict.accepted() => {
-            println!("the checker: {verdict} ({} lines)", history.len())
+            let verdict = verdict.to_string();
+            println!(
+                "the checker: {} ({} lines)",
+                verdict.trim_end(),
+                history.len()
+            )
         }
         Ok(verdict) => panic!(
             "the checker rejects the run's history: {verdict}\n{}",
@@ -453,17 +537,19 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         ),
         Err(error) => panic!("the run's history does not read: {error}"),
     }
-    // The node that ended restarts over its data directory, and its replica holds the home again.
-    let child = start_node(&tessera, &corpus, &dir, leader, (peers, clients), &lines);
-    processes.0[leader - 1] = Some(child);
-    assert!(
-        wait_until_ready(&received, &mut seen, leader),
-        "node {leader} did not restart: {seen:#?}\n{}",
-        errors(&dir)
+    // The second node that ended restarts too, and its replica holds the home again.
+    restart_node(
+        run,
+        second,
+        (peers, clients),
+        &mut processes,
+        &lines,
+        &received,
+        &mut seen,
     );
-    let port = clients[leader - 1].to_string();
+    let port = clients[second - 1].to_string();
     let ask = format!("TesseraNodeCaller rootAtPort: {port} within: 120000");
-    let second = node(
+    let again = node(
         &tessera,
         &corpus,
         &dir.join("caller"),
@@ -471,11 +557,11 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     )
     .output()
     .expect("the manytalk binary runs");
-    let printed = String::from_utf8_lossy(&second.stdout);
+    let printed = String::from_utf8_lossy(&again.stdout);
     assert!(
         printed.contains(&format!("'root known at port {port}'")),
         "the restarted node: {printed}\n{}\n{seen:#?}\n{}",
-        String::from_utf8_lossy(&second.stderr),
+        String::from_utf8_lossy(&again.stderr),
         errors(&dir)
     );
     drop(processes);

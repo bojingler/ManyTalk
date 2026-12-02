@@ -15,12 +15,13 @@ Appendix B are beyond this plan's horizon.
 
 ## Where it stands (2026-12-02)
 
-- TM0, TM1 and TM2 are complete.
-- TM3 is under way: a node runs as a process of its own over its files. Across three node
-  processes a request runs once although its leader is killed after the commit, and the killed
-  node comes back over its files (the gate's first run, 2026-12-01), and the checker written
-  apart accepts the run's history. The plugin teaches testing and running nodes, and its
-  examples are checked in the project's image.
+- TM0, TM1, TM2 and TM3 are complete. TM3's gate, §8's decisive test, passes across three node
+  processes on one machine: a request runs once although its leader is killed after the commit,
+  and again although the next leader is killed as soon as the sale's reply was lost; the killed
+  nodes come back over their files, and the checker written apart accepts the run's history.
+  The plugin teaches testing and running nodes, and its examples are checked in the project's
+  image.
+- TM4 is next.
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -30,42 +31,12 @@ Appendix B are beyond this plan's horizon.
 | TM0 | The design record and spikes in a running image | ADR-T01 accepted | done 2026-11-24 |
 | TM1 | One home in one image: the object model and the request contract (§1) | Edition 16's vectors and §7.2's one-home cases, both executors | done 2026-11-27 |
 | TM2 | Three replicas, simulated in one image | §8's decisive test, the election cases, §2.2's crash case | done 2026-12-01 |
-| TM3 | Three processes on one machine | §8's decisive test across processes | under way |
+| TM3 | Three processes on one machine | §8's decisive test across processes | done 2026-12-02 |
 | TM4 | Phase 0a complete | §7.2 and §7.3 for 0a | next |
 | TM5 | Phase 0b: several homes | the staging model of §7.8 | |
 | TM6 | Phase 0c | the outbox lifecycle against the test journal and recipient | |
 | TM7 | The security layer (§6.5) | the `TS` vectors, the two-peer run of §7.10 | |
 | TM8 | The merge with `main` | one full check on the exact tree; the hood as separate commits | the administrator's call |
-
-## TM3: three processes on one machine
-
-- **Done:** two processes exchange a request (`Tessera-Net`,
-  `crates/manytalk/tests/tessera_nodes.rs`), over `netConnect` (H4) and `run`'s options for nodes
-  (H12); a process connects only to its own listeners and to ports named at start
-  (`run --connect <port>`, T32).
-- **Done: a data directory** (H5): `run --data-dir <dir>` grants one directory per process, with
-  append-and-sync, ranged read, size, listing, delete, atomic replace and truncate
-  (`SystemData`); `test` grants each run a scratch one.
-- **Done: a voter's state in files** (`Tessera-Store`, tested over a disk in memory and over
-  real files): `TesseraFileStore`, the log as segments of checksummed records, the term and
-  vote in two copies replaced atomically, a torn tail cut on open and any other damage stopping
-  the voter (§2.1, §7.3). Full checkpoints wait for TM4's compaction: until then a node recovers
-  by replaying its log.
-- **Done: the node** (`Tessera-Node`): one loop per process owns the voter over its file
-  store, Raft's connections and the deadlines on the monotonic clock; the home reaches it
-  through its log port. `TesseraNodeMain` starts a node; peers sit on fixed ports, which the
-  harness chooses and grants with `--connect`. Three loops in one image elect, commit and apply.
-- **Done: the harness**: three node processes and a caller; the leader is killed after its
-  commit, the caller's retry under the same key is answered from the record, and the killed node
-  restarts over its files (`crates/manytalk/tests/tessera_nodes.rs`).
-- **Done: the skills** `testing` and `operating` with the pages they follow, and the plugin's
-  check, which evaluates the skills' marked examples in the project's image
-  (`tessera/tools/plugin_check.py`, in `scripts/check.sh`).
-- **Done: the histories of processes**: the gate's caller keeps its deliveries and replies, and
-  a node gives the group's committed log; the checker written apart accepts the run's history
-  (T27).
-- **Still to come:** more of §8's faults across processes (a lost reply, a crash during
-  application).
 
 ## TM4: Phase 0a complete
 
@@ -73,7 +44,8 @@ Appendix B are beyond this plan's horizon.
   - retirement and the ledger of elapsed time;
   - session lifetime;
   - closure and compaction to markers with dispositions;
-  - qualifying checkpoints.
+  - qualifying checkpoints, and full checkpoints in a node's files, which TM3 left to
+    compaction: until then a node recovers by replaying its log.
 - **Bounds:**
   - budgets and quotas;
   - the outbox quota;
@@ -84,6 +56,12 @@ Appendix B are beyond this plan's horizon.
   L2417–L2421), which need leases that outlast its outage, and the authority's further ranges.
 - **The port's profile MT-P0-1 published:** every difference from TESSERA as written, with its
   bounds.
+- **Proposed from TM3**, for the administrator's decision:
+  - `run --data-dir` takes an exclusive lock on the directory, so that two processes never run
+    one voter's state (§2.1);
+  - the data directory's files are opened without following a symbolic link, closing the gap
+    between the look and the open (H5), which needs `openat` and `O_NOFOLLOW` beyond std and
+    so an exception to ADR-007's rules.
 
 ## TM5: Phase 0b, several homes
 
@@ -129,7 +107,7 @@ Built so far: H1, H2, H4, H5, H6, H9, H10, H11 and H12 (see [CHANGELOG.md](CHANG
 | Item | What | When |
 |---|---|---|
 | H3 | A work budget on a turn's attempt that no handler inside can swallow | TM4 |
-| H7 | Waiting on many long-lived peer links without one pool thread each | TM3 or later, on evidence |
+| H7 | Waiting on many long-lived peer links without one pool thread each | on evidence |
 | H8 | The trust suite `TS-1` and addresses beyond loopback | TM7 |
 | optional | Identity by OID inside `==`; a strict gate on diagnostics in a turn; a reply hook converting residents | on evidence |
 

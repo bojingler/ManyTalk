@@ -142,14 +142,24 @@ loopback connections, real time, file stores on disks in memory. Two rules:
 ## Node processes
 
 `crates/manytalk/tests/tessera_nodes.rs` starts nodes as a deployment does (`tessera:operating`)
-and a caller beside them. Its gate case commits a request at the leader, kills the leader's
-process (`SIGKILL`), checks that the caller's retry under the same key is answered from the
-record with the same receipt, and restarts the killed node over its files. Its caller,
-`TesseraNodeCaller`, keeps every delivery it makes and every reply it gets, and at the end the
-group's committed log (`entriesFrom:`), as the checker's history; the checker written apart
-from the implementation must accept it. Each process builds its own image, so a run takes a
-minute or two; a failure prints every node's standard error, where a node that ended says
-why.
+and a caller beside them. Its gate case is §8's decisive test across processes, in two phases:
+
+1. A request commits at the leader; the harness kills the leader's process (`SIGKILL`); the
+   caller's retry under the same key is answered from the record with the same receipt; the
+   killed node restarts over its files.
+2. The caller sends a sale to the new leader without reading the answer (a lost reply,
+   `TesseraNodeCaller >> submitWithoutReply:with:token:as:`), and the harness kills that leader
+   at once, wherever the sale stands there. The retry under the same key sells once, a second
+   buyer takes the last item, a third is told it is sold out.
+
+A node process has no crash point to arm from outside, but a restarted node replays its log, so
+a kill at any moment is a crash at whatever point the node had reached; to choose the point, use
+a simulated group (`arm:at:`). The harness and the caller keep step through the caller's
+Transcript lines. The caller, `TesseraNodeCaller`, keeps every delivery it makes, every reply it
+gets and every fault it sees, and at the end the group's committed log (`entriesFrom:`), as the
+checker's history; the checker written apart from the implementation must accept it. Each
+process builds its own image, so a run takes about two minutes; a failure prints every node's
+standard error, where a node that ended says why.
 
 ## What to assert
 

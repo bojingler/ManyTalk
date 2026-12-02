@@ -20,9 +20,10 @@ and so is TM2, three replicas simulated in one image (2026-12-01; ADR-T01's note
 TM2): TESSERA §8's decisive test passes on a simulated group of three, with §6.2's coalescing by
 key, §7.2's receipt, coalescing, allocation and leader-change cases, §7.3's crash and corruption
 cases, stale reads (§2.3) and expected versions (§2.1). TM3, three processes on one machine, is
-under way: two `manytalk` processes exchange a request over a loopback connection, one serving
-the example's home and one its caller (`crates/manytalk/tests/tessera_nodes.rs`). The design
-record is
+complete too (2026-12-02; ADR-T01's notes of milestone TM3): §8's decisive test passes across
+three node processes, each over its own files, with their leaders killed and restarted
+(`crates/manytalk/tests/tessera_nodes.rs`), and the checker written apart accepts the run's
+history. The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package with
 its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
@@ -38,7 +39,7 @@ its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 | `Tessera-Simulation` | TM2's simulated deployment, deterministic so that a schedule replays: a seeded generator that decides faults (splitmix64), the simulated time's event queue, a node's durable store (checksummed entries and vote, a quota, one writer, corruption and rebuild), Raft's voter (`TesseraRaftNode`), and `TesseraWorld`, the actor that owns time, the network, the voters, the faults and the callers and hands the home replicas the baton one at a time; its tests include §8's decisive test |
 | `Tessera-Examples` | TESSERA §1.2's example: a stock whose last item two buyers race for, each sale with its shipment instruction in one transition, deployed in one image by `TesseraExampleDeployment`, the request in §1.2's own text; its tests are §7.2's one-home cases, with a sequential model that explains the log's history |
 | `Tessera-Net` | TM3's connections between processes: frames over loopback connections (hood item H4), each with its length and its checksum, verified on read (§7.3); the wire forms of a caller's deliveries and a home's answers; a home served to callers in other processes (`TesseraNodeServer`, `TesseraNodeClient`) |
-| `Tessera-Node` | a TESSERA node as a process of its own: one loop (`TesseraNodeLoop`) owns the voter over its file store, the listener and connections to its peers and its deadlines, polling without waiting; Raft's messages as checksummed frames taken only whole (`TesseraPeerWire`, `TesseraFrameReader`); the home's port to its loop (`TesseraNodeLogPort`); `TesseraNodeMain` starts a node under `manytalk run --data-dir --connect` |
+| `Tessera-Node` | a TESSERA node as a process of its own: one loop (`TesseraNodeLoop`) owns the voter over its file store, the listener and connections to its peers and its deadlines, polling without waiting; Raft's messages as checksummed frames taken only whole (`TesseraPeerWire`, `TesseraFrameReader`); the home's port to its loop (`TesseraNodeLogPort`); `TesseraNodeMain` starts a node under `manytalk run --data-dir --connect`; a caller of a group, in a process of its own, that keeps its deliveries, replies and the faults it sees as the checker's history (`TesseraNodeCaller`, TM3's gate) |
 | `Tessera-Store` | a voter's durable state in files (`TesseraFileStore`), the simulated store's protocol over a disk — the data directory of a process (hood item H5) or a disk in memory for the tests: the log as segments of checksummed records, each synced before it is acknowledged, the term and vote in two copies replaced atomically, every record verified when read, a torn tail cut on open and any other damage stopping the voter until it is rebuilt (§2.1, §7.3) |
 | `Tessera-Spikes` | TM0's spikes, which tested the design's load-bearing assumptions |
 

@@ -85,14 +85,22 @@ check what only real sockets and timers show. Two rules:
 
 `crates/manytalk/tests/tessera_nodes.rs` starts nodes as a deployment does
 (`tessera/docs/deploying.md`) and a caller beside them, and kills and restarts processes. Its
-gate case commits a request at the leader, kills the leader's process (`SIGKILL`), and checks
-that the caller's retry under the same key is answered from the record with the same receipt,
-and that the killed node comes back over its files. Its caller (`TesseraNodeCaller`) keeps what
-it sends and receives, and the group's committed log a node gives it, as a history in the
-checker's format (`tessera/docs/history-format.md`); the checker written apart must accept
-it (`tessera/docs/checker.md`). Run it with
-`cargo test -p manytalk --test tessera_nodes`. Its processes build their own images, so a run
-takes a minute or two.
+gate case is §8's decisive test across processes, in two phases:
+
+1. A request commits at the leader. The harness kills the leader's process (`SIGKILL`); the
+   caller's retry under the same key is answered from the record with the same receipt, and the
+   killed node comes back over its files.
+2. The caller sends a sale to the new leader without reading the answer: a lost reply. The
+   harness kills that leader at once, wherever the sale stands there: not yet committed,
+   committed but not applied, applied, or answered. The retry under the same key sells once, a
+   second buyer takes the last item, and a third is told it is sold out.
+
+Its caller (`TesseraNodeCaller`) keeps what it sends and receives, the faults it sees, and the
+group's committed log a node gives it, as a history in the checker's format
+(`tessera/docs/history-format.md`); the checker written apart must accept it
+(`tessera/docs/checker.md`). Run it with `cargo test -p manytalk --test tessera_nodes`. Its
+processes build their own images and the killed nodes restart, so a run takes about two
+minutes.
 
 ## What to assert
 
