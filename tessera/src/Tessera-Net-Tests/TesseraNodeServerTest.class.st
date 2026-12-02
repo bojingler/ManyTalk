@@ -7,7 +7,7 @@ Class {
 
 { #category : #tests }
 TesseraNodeServerTest >> testACallerOnAnotherConnectionCommitsOnceAndReads [
-	| deployment home authority facts cell cellRef served client hello statement session root key binding first again read |
+	| deployment home authority facts cell cellRef served client hello statement session root key binding first again read log |
 	deployment := TesseraExampleDeployment withStock: 0.
 	home := deployment home.
 	authority := deployment authority.
@@ -35,7 +35,10 @@ TesseraNodeServerTest >> testACallerOnAnotherConnectionCommitsOnceAndReads [
 	read := client query: (TesseraTce encode: (TesseraRecords queryReceiver: root operation: (TesseraRecords sendOperation: #count) arguments: #() declared: #())) references: #().
 	self assert: read kind equals: #read.
 	self assert: read result equals: 2.
+	log := client entriesFrom: 1.
+	self assert: (log collect: [ :each | each fields ]) = (deployment entries collect: [ :each | each fields ]) description: 'the committed log crosses as the home has it, a harness''s evidence (T27)'.
+	self assert: log last type equals: #strictObservation.
 	client close.
-	self assert: served value equals: 5.
+	self assert: served value equals: 6.
 	deployment close
 ]

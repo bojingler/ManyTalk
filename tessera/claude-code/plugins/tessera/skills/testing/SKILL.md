@@ -144,9 +144,12 @@ loopback connections, real time, file stores on disks in memory. Two rules:
 `crates/manytalk/tests/tessera_nodes.rs` starts nodes as a deployment does (`tessera:operating`)
 and a caller beside them. Its gate case commits a request at the leader, kills the leader's
 process (`SIGKILL`), checks that the caller's retry under the same key is answered from the
-record with the same receipt, and restarts the killed node over its files. Each process builds
-its own image, so a run takes a minute or two; a failure prints every node's standard error,
-where a node that ended says why.
+record with the same receipt, and restarts the killed node over its files. Its caller,
+`TesseraNodeCaller`, keeps every delivery it makes and every reply it gets, and at the end the
+group's committed log (`entriesFrom:`), as the checker's history; the checker written apart
+from the implementation must accept it. Each process builds its own image, so a run takes a
+minute or two; a failure prints every node's standard error, where a node that ended says
+why.
 
 ## What to assert
 

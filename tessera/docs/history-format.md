@@ -147,3 +147,13 @@ image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and wr
 to `tessera/build/histories/<scenario>.jsonl` (or the directory `--out` names), for the checker's
 `TESSERA_HISTORIES`: `TESSERA_HISTORIES=$PWD/tessera/build/histories cargo test -p mt-conformance
 --test tessera_oracle -- --nocapture` checks each one ([checker.md](checker.md)).
+
+TM3's gate across processes (`crates/manytalk/tests/tessera_nodes.rs`) writes its own: its caller,
+`TesseraNodeCaller` in a process of its own, records an `invoke` for each delivery once its
+connection is made and a `reply` for each response; a delivery that found no node listening
+reached nothing and is not recorded. It also records a `fault` (`crash`) once it sees the
+killed leader gone. At the end it asks a node for the group's committed log (the wire's
+`entries`) and writes the history between a line `>>> tessera-history <name>` and a line
+`<<< tessera-history`, the entries after its events. `time` is then milliseconds since the
+caller started, on its monotonic clock. The test hands the history to the checker and fails
+unless it is accepted.

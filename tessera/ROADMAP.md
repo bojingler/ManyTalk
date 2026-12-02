@@ -18,8 +18,9 @@ Appendix B are beyond this plan's horizon.
 - TM0, TM1 and TM2 are complete.
 - TM3 is under way: a node runs as a process of its own over its files. Across three node
   processes a request runs once although its leader is killed after the commit, and the killed
-  node comes back over its files (the gate's first run, 2026-12-01). The plugin teaches testing
-  and running nodes, and its examples are checked in the project's image.
+  node comes back over its files (the gate's first run, 2026-12-01), and the checker written
+  apart accepts the run's history. The plugin teaches testing and running nodes, and its
+  examples are checked in the project's image.
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -60,8 +61,11 @@ Appendix B are beyond this plan's horizon.
 - **Done: the skills** `testing` and `operating` with the pages they follow, and the plugin's
   check, which evaluates the skills' marked examples in the project's image
   (`tessera/tools/plugin_check.py`, in `scripts/check.sh`).
-- **Still to come:** the processes' histories to the checker written apart (T27), and more of
-  §8's faults across processes (a lost reply, a crash during application).
+- **Done: the histories of processes**: the gate's caller keeps its deliveries and replies, and
+  a node gives the group's committed log; the checker written apart accepts the run's history
+  (T27).
+- **Still to come:** more of §8's faults across processes (a lost reply, a crash during
+  application).
 
 ## TM4: Phase 0a complete
 

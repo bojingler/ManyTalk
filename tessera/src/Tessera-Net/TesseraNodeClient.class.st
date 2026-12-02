@@ -1,4 +1,4 @@
-"I am a caller's connection to a node in another process (TesseraNodeServer): each delivery is a frame out and its answer a frame back (TesseraFrames, TesseraWire). hello answers { timeline. homeId. rootOid }, from which the caller builds its keys and bindings (TesseraRecords); sessionFor: a session's statement issued to a caller; submit:, lookUp: and query:references: the home's TesseraResponse, as the home's actor answers it. A connection that cannot be made answers nil from connectToPort:; one that breaks, or an answer that cannot be read, signals NetError or TesseraFrameError, and the caller retries under the same key (§1.4)."
+"I am a caller's connection to a node in another process (TesseraNodeServer): each delivery is a frame out and its answer a frame back (TesseraFrames, TesseraWire). hello answers { timeline. homeId. rootOid }, from which the caller builds its keys and bindings (TesseraRecords); sessionFor: a session's statement issued to a caller; submit:, lookUp: and query:references: the home's TesseraResponse, as the home's actor answers it; entriesFrom: the group's committed log, each entry verified, for a harness (T27). A connection that cannot be made answers nil from connectToPort:; one that breaks, or an answer that cannot be read, signals NetError or TesseraFrameError, and the caller retries under the same key (§1.4)."
 Class {
 	#name : #TesseraNodeClient,
 	#superclass : #IdentityObject,
@@ -98,4 +98,10 @@ TesseraNodeClient class >> connectToPort: aPort within: someMillis [
 		SystemClock sleepMillis: 100.
 		waited := waited + 100 ].
 	^ client
+]
+
+{ #category : #delivering }
+TesseraNodeClient >> entriesFrom: anIndex [
+	"The group's committed entries from anIndex on, as the node's replica has them, each verified (TesseraLogEntry): a harness's evidence for the checker (T27)."
+	^ self ask: (TesseraWire entriesFrom: anIndex)
 ]

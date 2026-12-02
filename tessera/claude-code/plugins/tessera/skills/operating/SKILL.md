@@ -75,7 +75,8 @@ b := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'shop' ut
 A caller is any process granted the client ports (`run --connect`). Through `TesseraNodeClient`
 it asks a node for the home's facts (`hello`: timeline, home, root, the root `nil` until the
 node's replica holds it), a session's statement (`sessionFor:`), and delivers requests
-(`submit:`), status lookups (`lookUp:`) and strict queries (`query:references:`):
+(`submit:`), status lookups (`lookUp:`) and strict queries (`query:references:`); a harness may
+also ask for the group's committed log (`entriesFrom:`):
 
 ```smalltalk
 | client facts statement attempt response |
@@ -93,7 +94,8 @@ response kind
   when it knows one. Send there, or to the next node when the hint is empty or that node is gone.
 - **Retries** go under the same key (the same statement and token, the next `attempt:`),
   wherever they are sent: the new leader answers from the record, never by running it again.
-  `TesseraNodeExample leaderChangeWithPorts:` is a caller that does both.
+  `TesseraNodeCaller` is a caller that does both, and keeps what it sends and receives as the
+  checker's history (`tessera:testing`).
 - **Sessions come from one node**: every process holds its own copy of Phase 0's authority,
   whose statements verify at every node but whose session numbers are its own.
 - **Bound every wait**: a connection, an answer, the loop over nodes; a caller with no answer

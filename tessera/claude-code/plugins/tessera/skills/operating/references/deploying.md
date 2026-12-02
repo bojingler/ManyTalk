@@ -57,9 +57,11 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
 A caller is any process granted the client ports (`run --connect`). Through `TesseraNodeClient`
 it asks a node for the home's facts (`hello`: timeline, home, root), a session (`sessionFor:`),
 and delivers requests (`submit:`), status lookups (`lookUp:`) and strict queries
-(`query:references:`). A node that does not lead answers a request with a **redirect** naming
+(`query:references:`); a harness may also ask for the group's committed log (`entriesFrom:`),
+the checker's evidence. A node that does not lead answers a request with a **redirect** naming
 the leader's node id; the caller sends it there, or to the next node when the hint is empty or
-gone. `TesseraNodeExample leaderChangeWithPorts:` is such a caller.
+gone. `TesseraNodeCaller` is such a caller, and it keeps what it sends and receives as the
+checker's history (`tessera/docs/testing.md`).
 
 - **Sessions** come from one node: each process holds its own copy of Phase 0's authority, whose
   statements verify at every node, but whose session numbers are its own.

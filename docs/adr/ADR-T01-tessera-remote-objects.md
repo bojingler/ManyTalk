@@ -1544,8 +1544,6 @@ push follows the full check of the first slice (T33, T21's moment).
     so a pass that ended at its limit asked for a sleep of 0 ms or less, which `SystemClock`
     refuses. The clock is now read once and only a positive rest is slept. The harness's failure
     messages now carry every process's standard error, where a node that ended says why.
-  - **Still to come:** the processes' histories to the checker written apart (T27), and more of
-    §8's faults across processes (a lost reply, a crash during application).
 - **The skills of TM3 and their check** (2026-12-02 02:0x). The plugin `tessera` gained the skills
   `testing` (four levels, from one home in one image to node processes, and what to assert) and
   `operating` (starting, stopping and killing nodes, a caller, what survives), each with the
@@ -1565,6 +1563,30 @@ push follows the full check of the first slice (T33, T21's moment).
   - **Found by it.** `docs/testing.md`'s first example sent `receipt` to what the façade answers,
     the recorded result (an Integer), not a response. The page and the skill now show both: the
     façade's recorded result, and a raw delivery's response with its receipt.
+- **The histories of processes** (slice 3e, decision T27; 2026-12-02 02:1x). The gate's run now
+  goes to the checker written apart, as the simulated runs' histories do:
+  - **The caller keeps the history.** `TesseraNodeCaller` (Tessera-Node) replaces
+    `TesseraNodeExample`'s calls across a group. Each delivery goes over its own connection.
+    Once the connection is made, the delivery is recorded as an invocation at that node, and
+    its response, when one comes, as the reply. A delivery that found no node listening reached
+    nothing and is not recorded. Each delivery is a fresh attempt under the same key, where the
+    example had sent one attempt to every node it tried (§1.4: an attempt ID per delivery). The
+    end of the killed leader, once seen, is a `fault` for the reader.
+  - **The committed log comes from a node.** The wire's sixth delivery, `entries`, answers the
+    group's committed log from an index, as the home's replica has it (`TesseraHome
+    committedEntriesFrom:`, over the log port the loop answers). Each entry travels as its
+    seven fields and is verified as it is rebuilt.
+  - **One writer.** The history is written by the simulated runs' writer
+    (`TesseraHistoryWriter`): the header from the configuration every node builds, the
+    caller's events in the order it saw them, then the entries. The caller writes it framed on
+    the Transcript.
+  - **The checker.** `tessera_nodes.rs` includes `crates/mt-conformance/tests/tessera_support`
+    by its path and fails unless `check_file` accepts the history. The first run was accepted:
+    leader 2 killed, the retry answered at node 1 with the same receipt, in 77 s.
+  - **Who may ask.** Until TM7 any caller may ask for the committed log, as for a session.
+    TM7's roles confine both.
+  - **Still to come:** more of §8's faults across processes (a lost reply, a crash during
+    application).
 - **Found on the way.**
   - A value class compares an Array or ByteArray field by identity, so two equal requests decoded
     apart are not `=`; the wire's tests compare field by field.

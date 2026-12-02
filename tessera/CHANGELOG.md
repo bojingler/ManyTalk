@@ -37,6 +37,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   after applying an earlier leader's opening, and a redirect's leader now crosses the wire.
   Three loops in one image elect, commit and apply on every replica over real loopback
   connections.
+- **The histories of processes** (TM3's slice 3e; decision T27): the gate's caller,
+  `TesseraNodeCaller`, keeps every delivery it makes and every reply it gets, and asks a node for
+  the group's committed log (the wire's new delivery `entries`, `TesseraNodeClient
+  entriesFrom:`). It writes them as a history in the checker's format, and the gate fails unless
+  the checker written apart accepts it. Each delivery is now a fresh attempt under the same key.
 - **TESSERA for application developers** (the branch's decisions T34 to T36): the pages
   [`docs/guide.md`](docs/guide.md) (programming with TESSERA) and
   [`docs/answers.md`](docs/answers.md) (every answer and the caller's next step), and the Claude

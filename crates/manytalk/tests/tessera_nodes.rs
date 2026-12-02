@@ -16,12 +16,20 @@
 //! request under one key at the leader, the leader's process is killed (`SIGKILL`: a crash), and
 //! the caller's retry of the key at the nodes that remain is answered from the record with the
 //! same receipt, the count read once (§1.4, §2.1, §2.2); the killed node then restarts over its
-//! files and its replica holds the home again. Standard library only (ADR-007). Unix only: the
-//! processes are stopped by signals.
+//! files and its replica holds the home again. The caller (`TesseraNodeCaller`) writes the run as
+//! a history in the format of `tessera/docs/history-format.md`: its invocations and replies in
+//! the order it saw them, then the group's committed log as a node gives it. The checker written
+//! apart from the implementation (`crates/mt-conformance/tests/tessera_support`, the branch's
+//! decision T27) must accept it. Standard library only (ADR-007). Unix only: the processes are
+//! stopped by signals.
 
 #![cfg(unix)]
 
 mod common;
+
+/// The checker of TESSERA's gate histories, shared with `mt-conformance`'s `tessera_oracle.rs`.
+#[path = "../../mt-conformance/tests/tessera_support/mod.rs"]
+mod tessera_support;
 
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
@@ -320,8 +328,30 @@ fn wait_until_ready(
     .is_some()
 }
 
-/// TM3's gate: a request runs once across the end of its leader's process, and the node that
-/// ended comes back over its files (the module's second case).
+/// The history the caller wrote, tagged 0 in `seen`, between a line `>>> tessera-history <name>`
+/// and a line `<<< tessera-history`: its name and its lines.
+fn caller_history(seen: &[String]) -> Option<(String, Vec<String>)> {
+    let mut name = None;
+    let mut lines = Vec::new();
+    for entry in seen {
+        let Some(line) = entry.strip_prefix("0: ") else {
+            continue;
+        };
+        if let Some(rest) = line.strip_prefix(">>> tessera-history ") {
+            name = Some(rest.trim().to_string());
+            lines.clear();
+        } else if line.trim() == "<<< tessera-history" {
+            return name.map(|name| (name, lines));
+        } else if name.is_some() {
+            lines.push(line.to_string());
+        }
+    }
+    None
+}
+
+/// TM3's gate: a request runs once across the end of its leader's process, the checker accepts
+/// the run's history, and the node that ended comes back over its files (the module's second
+/// case).
 #[test]
 fn a_request_runs_once_across_the_end_of_its_leader() {
     let Some((corpus, tessera)) = roots() else {
@@ -359,7 +389,8 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     }
     more.push("--eval".to_string());
     more.push(format!(
-        "TesseraNodeExample leaderChangeWithPorts: {}",
+        "TesseraNodeCaller leaderChangeWithPorts: {} deployment: 'tessera-tm3' \
+         root: #TesseraStock classes: #(#TesseraStock)",
         literal(clients)
     ));
     let more: Vec<&str> = more.iter().map(String::as_str).collect();
@@ -405,6 +436,23 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         errors(&dir)
     );
     println!("the caller: {answer}");
+    // The run's history (T27): the checker finds one serial history in which every answer the
+    // caller received stands, computed again from the operations over the committed log.
+    let Some((name, history)) = caller_history(&seen) else {
+        panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
+    };
+    let file = dir.join(format!("{name}.jsonl"));
+    std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
+    match tessera_support::check_file(&file) {
+        Ok(verdict) if verdict.accepted() => {
+            println!("the checker: {verdict} ({} lines)", history.len())
+        }
+        Ok(verdict) => panic!(
+            "the checker rejects the run's history: {verdict}\n{}",
+            history.join("\n")
+        ),
+        Err(error) => panic!("the run's history does not read: {error}"),
+    }
     // The node that ended restarts over its data directory, and its replica holds the home again.
     let child = start_node(&tessera, &corpus, &dir, leader, (peers, clients), &lines);
     processes.0[leader - 1] = Some(child);
@@ -414,7 +462,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         errors(&dir)
     );
     let port = clients[leader - 1].to_string();
-    let ask = format!("TesseraNodeExample rootAtPort: {port} within: 120000");
+    let ask = format!("TesseraNodeCaller rootAtPort: {port} within: 120000");
     let second = node(
         &tessera,
         &corpus,

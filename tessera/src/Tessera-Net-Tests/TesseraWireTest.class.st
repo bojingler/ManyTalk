@@ -81,3 +81,21 @@ TesseraWireTest >> fieldsOf: aValue [
 	(aValue isKindOf: TesseraAttempt) ifTrue: [ ^ { aValue key. aValue binding. aValue statement. aValue attemptId. aValue references. aValue code } ].
 	^ { aValue kind. aValue outcome. aValue receipt. aValue revision. aValue text. aValue references }
 ]
+
+{ #category : #tests }
+TesseraWireTest >> testTheCommittedLogCrossesVerified [
+	"A harness's question (T27): the delivery entries names a log index from 1; its answer carries each entry as its seven fields, rebuilt and verified on the other side, and an entry that is not intact makes the answer a TesseraFrameError."
+	| deployment entries crossed damaged |
+	self assert: (TesseraWire deliveryFrom: (TesseraWire entriesFrom: 3)) equals: { #entriesFrom:. #(3) }.
+	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 1. 6. 0 }) ] raise: TesseraFrameError.
+	deployment := TesseraExampleDeployment withStock: 1.
+	entries := deployment entries.
+	deployment close.
+	crossed := TesseraWire answerFrom: (TesseraWire entriesBytes: entries).
+	self assert: crossed size equals: entries size.
+	self assert: (crossed collect: [ :each | each fields ]) = (entries collect: [ :each | each fields ]) description: 'every entry crosses unchanged'.
+	self assert: crossed isReadOnly.
+	damaged := entries first fields.
+	damaged at: 6 put: #[1 2 3].
+	self should: [ TesseraWire answerFrom: (TesseraTce encode: { 6. { damaged } }) ] raise: TesseraFrameError
+]

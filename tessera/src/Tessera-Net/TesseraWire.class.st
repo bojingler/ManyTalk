@@ -1,4 +1,4 @@
-"I am the wire form of what a caller and a node send each other (milestone TM3), class side only: canonical encodings (TCE-1) of the port's own arrays, each a frame's payload (TesseraFrames). A delivery is [1, operation, argument]: 1 submit and 2 lookUp with an attempt [key, binding, statement or null, attemptId, references, code], 3 query with [queryBytes, references], 4 hello with null, 5 session with a caller's name. An answer is [2, kind, outcome, receipt, revision, text, references] for a home's response (TesseraResponse; text null, [0, a Symbol's bytes], [1, a String's bytes], [2, an Array] or [3, an Integer]: a redirect's leader, a node id), [3, timeline, homeId, rootOid] for hello, [4, statement] for a session, [5, message] for a delivery the node could not read. A reference is [oid, className]; a code locator [identity, className, isMeta, selector, blockIndex]; names travel as UTF-8 bytes, since TCE-1 has no text. What is decoded is read-only at every level, so that it crosses to a home's actor. A payload that is none of these is a TesseraFrameError."
+"I am the wire form of what a caller and a node send each other (milestone TM3), class side only: canonical encodings (TCE-1) of the port's own arrays, each a frame's payload (TesseraFrames). A delivery is [1, operation, argument]: 1 submit and 2 lookUp with an attempt [key, binding, statement or null, attemptId, references, code], 3 query with [queryBytes, references], 4 hello with null, 5 session with a caller's name, 6 entries with a log index (a harness's question: the group's committed log from there, the checker's evidence, T27). An answer is [2, kind, outcome, receipt, revision, text, references] for a home's response (TesseraResponse; text null, [0, a Symbol's bytes], [1, a String's bytes], [2, an Array] or [3, an Integer]: a redirect's leader, a node id), [3, timeline, homeId, rootOid] for hello, [4, statement] for a session, [5, message] for a delivery the node could not read, [6, entries] for entries, each entry its seven fields (TesseraLogEntry fields), verified as it is rebuilt. A reference is [oid, className]; a code locator [identity, className, isMeta, selector, blockIndex]; names travel as UTF-8 bytes, since TCE-1 has no text. What is decoded is read-only at every level, so that it crosses to a home's actor. A payload that is none of these is a TesseraFrameError."
 Class {
 	#name : #TesseraWire,
 	#superclass : #IdentityObject,
@@ -7,7 +7,7 @@ Class {
 
 { #category : #answers }
 TesseraWire class >> answerFrom: someBytes [
-	"What an answer says: a TesseraResponse; { timeline. homeId. rootOid } for hello; a statement's bytes for a session; a node's refusal of a delivery signals TesseraFrameError."
+	"What an answer says: a TesseraResponse; { timeline. homeId. rootOid } for hello; a statement's bytes for a session; the committed entries for entriesFrom:; a node's refusal of a delivery signals TesseraFrameError."
 	| structure |
 	structure := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
 	(structure isArray and: [ structure notEmpty ]) ifFalse: [ ^ self refuse: 'an answer that is not an array' ].
@@ -15,6 +15,7 @@ TesseraWire class >> answerFrom: someBytes [
 	(structure first = 3 and: [ structure size = 4 ]) ifTrue: [ ^ structure allButFirst asReadOnlyCopy ].
 	(structure first = 4 and: [ structure size = 2 ]) ifTrue: [ ^ structure at: 2 ].
 	(structure first = 5 and: [ structure size = 2 ]) ifTrue: [ ^ self refuse: 'the node refused the delivery: ' , (structure at: 2) utf8Decoded ].
+	(structure first = 6 and: [ structure size = 2 and: [ (structure at: 2) isArray ] ]) ifTrue: [ ^ self entriesOf: (structure at: 2) ].
 	^ self refuse: 'no answer of the wire'
 ]
 
@@ -38,7 +39,7 @@ TesseraWire class >> attemptStructure: anAttempt [
 
 { #category : #deliveries }
 TesseraWire class >> deliveryFrom: someBytes [
-	"{ selector. its arguments } of a delivery, read-only: #submit:, #lookUp: (a TesseraAttempt), #query:references:, #hello, #session: (a caller's name as bytes)."
+	"{ selector. its arguments } of a delivery, read-only: #submit:, #lookUp: (a TesseraAttempt), #query:references:, #hello, #session: (a caller's name as bytes), #entriesFrom: (a log index, from 1)."
 	| structure operation argument |
 	structure := self structureOf: someBytes tag: 1 size: 3.
 	operation := structure at: 2.
@@ -50,6 +51,7 @@ TesseraWire class >> deliveryFrom: someBytes [
 		^ { #query:references:. { argument first. self referencesFrom: (argument at: 2) } asReadOnlyCopy } asReadOnlyCopy ].
 	operation = 4 ifTrue: [ ^ { #hello. #() } asReadOnlyCopy ].
 	(operation = 5 and: [ argument class == ByteArray ]) ifTrue: [ ^ { #session:. { argument } asReadOnlyCopy } asReadOnlyCopy ].
+	(operation = 6 and: [ argument isInteger and: [ argument > 0 ] ]) ifTrue: [ ^ { #entriesFrom:. { argument } asReadOnlyCopy } asReadOnlyCopy ].
 	^ self refuse: 'no delivery of the wire'
 ]
 
@@ -153,4 +155,26 @@ TesseraWire class >> textStructure: aText [
 	aText isArray ifTrue: [ ^ { 2. aText } ].
 	aText isInteger ifTrue: [ ^ { 3. aText } ].
 	^ self refuse: 'a response text the wire has no form for'
+]
+
+{ #category : #deliveries }
+TesseraWire class >> entriesFrom: anIndex [
+	"A harness's delivery: the group's committed entries from anIndex on, as the node's voter has them — the checker's evidence (the branch's decision T27; tessera/docs/history-format.md). Until the security layer (TM7) any caller may ask."
+	^ TesseraTce encode: { 1. 6. anIndex }
+]
+
+{ #category : #answers }
+TesseraWire class >> entriesBytes: someEntries [
+	"The answer to entriesFrom:: [6, the entries], each entry as its seven fields (TesseraLogEntry fields), its checksum among them."
+	^ TesseraTce encode: { 6. (someEntries collect: [ :each | each fields ]) asArray }
+]
+
+{ #category : #answers }
+TesseraWire class >> entriesOf: someFields [
+	"The entries an answer [6, …] carries, each verified as it is rebuilt (TesseraLogEntry fromFields:); one that is not intact makes the answer a TesseraFrameError."
+	^ (someFields collect: [ :each |
+		| entry |
+		entry := each isArray ifTrue: [ TesseraLogEntry fromFields: each ] ifFalse: [ nil ].
+		entry ifNil: [ ^ self refuse: 'an entry that is not intact' ].
+		entry ]) asArray asReadOnlyCopy
 ]

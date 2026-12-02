@@ -1101,3 +1101,9 @@ TesseraHome >> openIfLeading [
 		on: TesseraLeadershipLost
 		do: [ :e | e return: nil ]
 ]
+
+{ #category : #accessing }
+TesseraHome >> committedEntriesFrom: anIndex [
+	"The group's committed entries from anIndex on, as this replica's log has them, verified as they are read: the checker's evidence for a harness (the branch's decision T27), read-only so that they cross to the asker."
+	^ (log entriesFrom: anIndex) asArray asReadOnlyCopy
+]

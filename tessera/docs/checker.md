@@ -33,6 +33,10 @@ why. With `TESSERA_HISTORIES` unset the test passes with a note. The fixtures an
 with `cargo test -p mt-conformance --test tessera_oracle` and `--test tessera_model`; the fixtures
 are rewritten by `python3 -B crates/mt-conformance/tests/fixtures/tessera/generate.py`.
 
+TM3's gate across processes (`crates/manytalk/tests/tessera_nodes.rs`) includes this module by
+its path and checks the history its run wrote (`check_file`): the checker is the same code and
+reads the same format, and the gate fails unless it accepts.
+
 ## What the oracle checks
 
 Its input is the operation specification, the invocations with their keys, bindings and arguments,

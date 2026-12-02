@@ -86,7 +86,9 @@ From TM2 on, the gate runs write what happened as a history in the format of
 [docs/history-format.md](docs/history-format.md), which a checker written apart from the
 implementation reads (TESSERA §7.1, §7.2, §7.8). `python3 tessera/tools/export_histories.py`
 writes the simulated scenarios' histories to `tessera/build/histories/`, and the checker in
-`crates/mt-conformance` ([docs/checker.md](docs/checker.md)) accepts all six.
+`crates/mt-conformance` ([docs/checker.md](docs/checker.md)) accepts all six. TM3's gate across
+processes writes its run's history too, from its caller's deliveries and the group's committed
+log, and checks it with the same checker.
 
 ## Working on it
 

@@ -84,7 +84,10 @@ check what only real sockets and timers show. Two rules:
 ([deploying.md](deploying.md)) and a caller beside them, and kills and restarts processes. Its
 gate case commits a request at the leader, kills the leader's process (`SIGKILL`), and checks
 that the caller's retry under the same key is answered from the record with the same receipt,
-and that the killed node comes back over its files. Run it with
+and that the killed node comes back over its files. Its caller (`TesseraNodeCaller`) keeps what
+it sends and receives, and the group's committed log a node gives it, as a history in the
+checker's format ([history-format.md](history-format.md)); the checker written apart must accept
+it ([checker.md](checker.md)). Run it with
 `cargo test -p manytalk --test tessera_nodes`. Its processes build their own images, so a run
 takes a minute or two.
 
