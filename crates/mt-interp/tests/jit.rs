@@ -137,8 +137,18 @@ impl Session {
     fn answer(&self, run: &Run) -> String {
         match run {
             Run::Done(v) if v.is_reference() => String::from_utf8_lossy(self.heap.bytes(*v)).into(),
+            Run::Terminated(Termination::Unhandled(e)) => self.unhandled(*e),
             other => format!("{other:?}"),
         }
+    }
+
+    /// An unhandled exception by its class, never its address: where the exception lands differs
+    /// between settings (the chunks a worker's allocation takes) while the evaluation does not.
+    fn unhandled(&self, exception: Oop) -> String {
+        format!(
+            "Unhandled {}",
+            self.interp.class_name_of(&self.heap, exception)
+        )
     }
 
     /// `source` run through the executor.
@@ -176,6 +186,9 @@ impl Session {
                         String::from_utf8_lossy(self.heap.bytes(v)).into(),
                         process.steps,
                     );
+                }
+                Step::Terminated(Termination::Unhandled(e)) => {
+                    return (self.unhandled(e), process.steps);
                 }
                 other => return (format!("{other:?}"), process.steps),
             }
