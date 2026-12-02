@@ -1567,7 +1567,8 @@ missed instruction. Finding 3, taken: `sendSpecial`'s SmallInteger tests are `ts
   compiled method without a primitive or a marker (`Resolved::Body`), a receiver
   `send_prelude` answered cacheable — **the one function the interpreter's send and the caches'
   fill go through** (ADR-036's note "For slice J1b"), where TESSERA's forwarding of a stand-in lands
-  once, answering `cacheable: false` for a receiver it acts on.
+  once, answering `cacheable: false` for a receiver it acts on; such a receiver's header bits are
+  `Header0::SEND_PRELUDE_MASK`'s, which every hit tests (the review of 038eee19, item 3).
 - *Compiled frames* (B.10): a cache's hit writes the callee's record as `activate_method` and
   `push_frame` do — the generation counter beside the frame stack's header advanced once and
   stamped, never reset, so that a `FrameRef` of a frame gone never names a live one (the
@@ -1685,6 +1686,41 @@ bitmask `orr`s, the indexed store — matched by `tools/a64_golden_check.py`); `
 and for both Windows targets, rustdoc for macOS and Windows, fmt, `tools/docs_check.py`,
 `tools/cli_doc_check.py`. The branch merged `ws-k60` (the integrator's: the JIT test names an
 unhandled exception by its class), its `unhandled` taking J1b's answers too.
+
+**The independent review of 038eee19** (2026-12-03, 00:3x): the `unsafe` inventory as counted; the
+reviewer's suite runs equal to the reference executor's (15 workers at a `1M` budget: 23 547
+flushes). Its findings and what became of them:
+
+1. *Must fix, fixed*: a run's end was lost after a flush. Another worker's flush while this one
+   waited inside the send helper (at an allocation's GC point) made the helper leave compiled code
+   with `flushed` even when the send had ended the run, and `run_jit` looked at the frames again,
+   dropping the step — `atomic:`'s mode switch (the attempt's body then running as `Plain`, without
+   its undo log), a park, an error; the reviewer's 15-worker runs took that path 4 and 7 times. Now
+   the helper's abort carries its cause (`result` when the run ended; the helper trampoline takes it
+   from `x1`), and `run_jit` returns a kept step after `flushed` and `reenter` alike. `mt-jit`'s
+   test `a_send_that_ends_the_run_during_a_flush_still_answers_result` is the reviewer's.
+2. *Should fix, fixed*: a safe runtime could make compiled code run flushed code by swapping the JIT
+   it is lent (`Runtime::top_entry`) for one of the same region that never followed the flush: the
+   entry it answered fitted that JIT's own count. Now every helper leaves compiled code when the JIT
+   is no longer of the context's flush count (J1a's rule), whatever the region's count says;
+   `a_swapped_jit_cannot_make_compiled_code_run_code_the_flush_took_back` is the reviewer's case.
+   And the `isb` record (the generation a JIT's thread synchronised at) is tied to the thread: `Jit`
+   is `Send` (an interpreter, which holds it, moves to its worker's thread), so `Jit::run` compares
+   a per-thread token and owes a thread it has not run on an `isb`
+   (`a_jit_moved_to_another_thread_synchronises_it_afresh`).
+3. *Should fix, fixed — made structural* (the integrator's decision): an inline cache's hit compared
+   the receiver's class index alone, so a receiver `send_prelude` acts on that keeps an ordinary
+   receiver's class index (TESSERA's stand-in) would have hit a cache an ordinary receiver filled.
+   `mt-core`'s `Header0::SEND_PRELUDE_MASK` names the receiver's header bits the prelude acts on — 0
+   on main —; every compiled hit, a super send's included, tests a reference receiver's H0 against
+   it and takes the miss path when a bit is set (the test emitted only while the mask is not 0), and
+   `send_prelude` answers such a receiver uncacheable (a test that folds away while the mask is 0,
+   reading no header on the flag-off path). **The rule: any receiver property `send_prelude` acts on
+   must be a bit of `Header0::SEND_PRELUDE_MASK`**; TESSERA sets it to its stand-in bit at its
+   merge.
+4. *Notes, fixed*: `CodeRegion::rewind`'s contract named a world stop alone (a deferred rewind runs
+   at a lookup or a compilation); the development guide's row of `mt-interp`; two lines over 100
+   characters.
 
 **The flag-off path changed** in one place: `send.rs`'s `send_at` reads its prelude and its
 method's activation through two functions (`send_prelude`, `send_found`), each

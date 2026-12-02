@@ -776,7 +776,8 @@ impl Interpreter {
         };
         // A receiver whose header carries a bit this prelude acts on is never cached
         // (`Header0::SEND_PRELUDE_MASK`, 0 on main: the test folds away, and the flag-off send
-        // reads no header for it).
+        // reads no header for it). The mask is 0 by design until a prelude acts on a header bit.
+        #[allow(clippy::bad_bit_mask)]
         let cacheable = mt_core::Header0::SEND_PRELUDE_MASK == 0
             || !receiver.is_reference()
             || heap.header0(receiver).raw() & mt_core::Header0::SEND_PRELUDE_MASK == 0;

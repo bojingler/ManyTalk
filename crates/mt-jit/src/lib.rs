@@ -51,11 +51,13 @@
 //! and its own capacity checks vouch for, and jumps only to addresses of this crate's own tables
 //! (the code table's records, the worker's inline caches and continuations). After every call of
 //! the runtime the shim checks what the runtime left, reserves the value stack's room again and
-//! takes the process's addresses and the heap's view afresh. The flush takes the code's space back
-//! only once every worker's flag says it executes no compiled code, read after the flush count
-//! advanced; a worker that comes back into compiled code reads the count and enters no code of
-//! an older one, nor returns from a helper into it. What a safe runtime can still break is
-//! correctness — the answers —, never memory.
+//! takes the process's addresses and the heap's view afresh, leaving compiled code — the run's end
+//! kept — when the region was flushed meanwhile or the JIT the runtime was lent is no longer of
+//! the context's flush count. The flush takes the code's space back only once every worker's flag
+//! says it executes no compiled code, read after the flush count advanced; a worker that comes
+//! back into compiled code reads the count and enters no code of an older one, nor returns from a
+//! helper into it. What a safe runtime can still break is correctness — the answers —, never
+//! memory.
 #![allow(unsafe_code)]
 
 pub mod a64;
