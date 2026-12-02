@@ -2191,3 +2191,54 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     effect-producing request refused, proposing nothing, unrecorded, and refused again on retry;
     a mutation without effects, a strict read and a retry of a recorded key answered); the
     configuration's defaults, copies and `maxBatch`.
+- **Bounds: storage classes and the control-record bound** (slice 4e, second part; 2026-12-02;
+  §2.4 L1022–1041, Appendix A L3275, L3291–3294, §7.3 L2538–2543).
+  - **Classes.** Every entry type has a storage class (`TesseraProfile storageClassOf:`):
+    reclamation for `retirement`, `sessionControl` and `checkpointControl` (a CPT and an INC),
+    readiness for `allocationBlock` and `tick`, normal for the rest — requests and their
+    rejections, observations, a query's `NoOp`, the installation. Recovery and checkpoint
+    staging are a voter's checkpoint copy, which is no entry.
+  - **Separate shares.** Each class has its own share of Q (`storageShareOf:quota:`): normal 70%
+    and no more than the per-home quota, reclamation 10%, readiness 5%; a class never spends
+    another's, and what is left, 15% and more, holds the copy. Ceilings stacked one above the
+    other (normal to 70%, reclamation to 80%, readiness to 85%) were tried first and fail: ticks
+    fill past 80% while storage is withheld, then no INC fits, so nothing compacts and nothing
+    frees; any order of shared ceilings starves one class. §2.4 asks for separate reserves.
+  - **The per-home quota scales with Q.** A group of the port carries one home, so its entries
+    are its voters' stores' entries, and the per-home quota, 1 GiB of 8 GiB, is the normal mark
+    that binds. A gate run that scales Q scales it with Q, as the same eighth: a checkpoint copy
+    of what normal entries hold is about as large as they are, and fits the recovery share only
+    so. Appendix A does not say that the per-home quota scales; the port reports it as scaled.
+  - **Where.** The voter checks, as leader, every entry it appends (`TesseraRaftNode
+    admits:size:`): a home's proposals, ticks and inclusion records alike, on a simulated group
+    and in a node process. It is the group's one writer, so its count holds every home's
+    entries. It counts its store's entry bytes by class (`bytesOfClass:`), adding what is
+    appended and counting again from the store when its base, or the term of the entry counted
+    through, has changed (a compaction, a snapshot, a truncated suffix). An entry must also fit
+    the store's quota, copy included. A follower takes what its leader sends within its store's
+    own quota, as before. The leader judges by its own store: a follower's may hold a copy more
+    or less.
+  - **Answers.** A refused entry is not appended (`TesseraLogExhausted`, the world's and the
+    node loop's `#exhausted`). The home answers a write `NotAdmitted(ResourceExhausted)` — the
+    port's name: §2.4 says "apply §1.4 to writes" and names none — and a logged read, a lookup
+    or a query, `Unavailable(resourceExhausted)` (L1041); a retry waiting with a lookup is
+    answered as the lookup is. The IDs a refused evaluation took stay burned. Control work
+    refused waits: a checkpoint, a retirement or a compaction is asked for again at the next
+    wake, an INC when the copies are next asked after, a tick at the next tick; no evidence is
+    dropped (L1041). A leader whose block its readiness share cannot hold is unready and answers
+    as one that leads no term; the share is there so that this does not happen.
+  - **The control record bound.** Each control entry of the port is one record, within 256 to
+    an entry; the largest, a retirement of 1,024 keys, is about 51 KiB, under 64 KiB (L3275).
+  - **Not yet.** The report of a withheld interval as a missing dependency of row 5, the
+    refusals left out of the offered load, and the run that has storage and cuts no checkpoint
+    (L2541–2543) are 4g's report. The general exhaustion case across several homes (L2496) is
+    Phase 0b's.
+  - **Tested** (`TesseraStorageClassTest`, Q of 16,000 bytes: a normal share of 2,000,
+    reclamation 1,600, readiness 800): with checkpoint storage withheld from every voter, sales
+    commit until the normal share is in fact full, the next is `NotAdmitted(ResourceExhausted)`
+    and unrecorded, lookups then answer `Unavailable(resourceExhausted)`, a query too; a closure
+    commits from the reclamation share and a new leader's block from the readiness share, and
+    the new leader refuses the sale as the old one did; with the storage given back a checkpoint
+    qualifies, the voters compact and the refused sale commits under its key; the profile's
+    shares and the classes of the types; every control entry under the bound at the largest
+    integers.

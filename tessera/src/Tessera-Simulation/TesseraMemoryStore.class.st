@@ -290,3 +290,9 @@ TesseraMemoryStore >> installSnapshot: someBytes home: aHome cut: aCut term: aTe
 	used := kept + someBytes size.
 	^ self checkpointManifest
 ]
+
+{ #category : #accessing }
+TesseraMemoryStore >> quota [
+	"The bytes I may hold, entries and checkpoint copy together (§2.4; Appendix A's Q, scaled): past it a write is refused before effect."
+	^ quota
+]

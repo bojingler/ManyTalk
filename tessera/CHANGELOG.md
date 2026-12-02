@@ -86,6 +86,18 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   The configuration also carries `maxBatch` (1; another value is refused, home batches are not
   built), each copy now made by one method that carries every field. `TesseraHomeTest` covers
   the charge at its boundary, a full outbox and what goes on beside it.
+- **Storage classes and the control-record bound** (TM4's slice 4e, second part; §2.4): a voter,
+  as leader, appends an entry only within its storage class's own share of its store's quota:
+  requests and observations up to the per-home quota (an eighth of Q, scaled with it),
+  reclamation control (retirement, session control, checkpoints) 10%, readiness (allocation
+  blocks, ticks) 5%; what is left holds the checkpoint copy. Past its share a write is
+  `NotAdmitted(ResourceExhausted)` and a read `Unavailable(resourceExhausted)`, nothing
+  recorded; a control transition waits for its next turn, and no evidence is dropped. The voter
+  counts its store's entries by class, again after a compaction, a snapshot or a truncation; a
+  simulated world's stores take a quota (`startWithQuota:`). Every control entry stays within
+  the control record bound (64 KiB). `TesseraStorageClassTest` covers a full normal share with
+  checkpoint storage withheld, a closure and a new leader's block committing from their own
+  shares, admission resuming once the storage is given back, the shares and the bound.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own).
 

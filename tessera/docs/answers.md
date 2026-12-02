@@ -64,13 +64,13 @@ A caller below the façade — a raw delivery (`Tessera attemptOn:…`), another
 | `#sessionRetired` | yes | the key's session was compacted at the home (§1.4 rule 1, ahead of every other rule); `disposition` is `#NoAdmissions`, `#HadAdmissions`, or nil once the home dropped the record of it (§1.5) | as `TesseraSessionRetired` above |
 | `#closed` | yes | a request to close a session (`TesseraSessionClose`) committed `SessionClose`, or found it committed; `revision` is the first closure's (§1.5) | done; it closes the session at this home only, the authority closes it everywhere |
 | `#outcomeUnknown` | no | the attempt may or may not have committed (§2.5) | retry the same key |
-| `#notAdmitted` | no | this delivery proposed nothing; `text` names why: `QueueFull`, `BindingNotRetained`, `SessionUnverified`, `AllocationExhausted`, `OutboxBacklogExceeded` (the home's outbox has no room for the request's effects, §2.4), `LimitExceeded(…)` | retry the same key, except for `LimitExceeded`, which repeats; `OutboxBacklogExceeded` repeats while the outbox is full, and in Phase 0a nothing drains it |
+| `#notAdmitted` | no | this delivery proposed nothing; `text` names why: `QueueFull`, `BindingNotRetained`, `SessionUnverified`, `AllocationExhausted`, `OutboxBacklogExceeded` (the home's outbox has no room for the request's effects, §2.4), `ResourceExhausted` (the group's storage for requests is full, §2.4), `LimitExceeded(…)` | retry the same key, except for `LimitExceeded`, which repeats; `OutboxBacklogExceeded` repeats while the outbox is full, and in Phase 0a nothing drains it; `ResourceExhausted` until a checkpoint lets the voters drop their logs' prefix |
 | `#redirect` | no | this replica does not lead; `text` hints the leader | send to the leader, same key |
 | `#malformed`, `#unauthorized` | no | refused before acceptance; a request to close another caller's session is `#unauthorized` | fix the request |
 | `#read` | yes | a strict query's result; `revision` its observation's | done |
 | `#queryFailed` | yes | the query failed, ordered after a `NoOp` | done |
 | `#mutationRequiresRequest` | yes | the query would change the home, ordered after a `NoOp` | use a request |
-| `#unavailable` | no | no service now; a deposed leader answers its queries so | read again later |
+| `#unavailable` | no | no service now; a deposed leader answers its queries so, and a home whose storage for logged reads is full answers a lookup or a query `resourceExhausted` (§2.4) | read again later |
 | `#stale` | — | a stale read's result at `revision` of one replica, `text` { timeline. lineage } (T25) | use it as of that revision |
 | `#noCachedValue` | no | the replica has not reached the minimum position asked | another replica, or later |
 

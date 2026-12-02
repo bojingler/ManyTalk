@@ -129,7 +129,7 @@ TesseraGroupCase >> setUp [
 		credential: (authority request: #credentialBytes) observation value
 		floor: (authority request: #floorBytes) observation value).
 	world := TesseraWorld spawnSeed: self seed voters: 3.
-	(world request: #start) observation value.
+	(world request: #startWithQuota: with: self storeQuota) observation value.
 	self runFor: 2000.
 	opened := SharedQueue new: 4.
 	world send: #openHome:replyTo: withArguments: { configuration. opened reference } asReadOnlyCopy.
@@ -222,4 +222,16 @@ TesseraGroupCase >> bases [
 TesseraGroupCase >> close: aClose at: aNode [
 	"A request to close a session (TesseraSessionClose, §1.5) delivered to aNode: a caller's, or the identity authority's certification relayed (requester nil). Answers the response the caller received, or nil when none reached it."
 	^ self request: aClose operation: #closeSession: at: aNode
+]
+
+{ #category : #running }
+TesseraGroupCase >> storeQuota [
+	"The bytes each voter's store may hold: Appendix A's Q, scaled as a gate run may scale it and must report (64 MiB by default; a subclass shrinks it to reach the storage classes' marks, §2.4)."
+	^ 64 * 1024 * 1024
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> storage [
+	"{ node. normal. reclamation. readiness. used. quota } of every voter's store: its entries' bytes by storage class, the bytes it holds in all, and its quota (TesseraWorld storage, §2.4)."
+	^ self ask: #storage
 ]

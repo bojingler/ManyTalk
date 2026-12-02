@@ -1,8 +1,8 @@
-"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended, #snapshot), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #installed. cut } when my store takes a leader's checkpoint, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore, or TesseraFileStore on a node), written before I answer anything that depends on them; my log is my store's entries. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2956). Every answer to an append carries the home checkpoint my store holds, verified as it is read ({ home. cut. C }, or nil; TM4's slice 4b), and as leader I keep each peer's (copies), so that the home can tell which voters hold a verified copy of a cut (holders) without a message of its own; a new leader learns them with its first round of appends. My store's log may begin after a base, a prefix compacted through a qualifying checkpoint's cut (TM4's slice 4b2): the consistency check reads the base's term (termAt:), an index below the base passes it and entries at or below it are skipped, my commit index starts at the base, and a peer whose next index lies below my base gets my store's checkpoint instead of entries (sendSnapshotTo:into:, Raft's InstallSnapshot), which it installs (install:from:at:random:into:) and answers as an append through the cut. A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none)."
+"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended, #snapshot), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #installed. cut } when my store takes a leader's checkpoint, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore, or TesseraFileStore on a node), written before I answer anything that depends on them; my log is my store's entries. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2956). Every answer to an append carries the home checkpoint my store holds, verified as it is read ({ home. cut. C }, or nil; TM4's slice 4b), and as leader I keep each peer's (copies), so that the home can tell which voters hold a verified copy of a cut (holders) without a message of its own; a new leader learns them with its first round of appends. My store's log may begin after a base, a prefix compacted through a qualifying checkpoint's cut (TM4's slice 4b2): the consistency check reads the base's term (termAt:), an index below the base passes it and entries at or below it are skipped, my commit index starts at the base, and a peer whose next index lies below my base gets my store's checkpoint instead of entries (sendSnapshotTo:into:, Raft's InstallSnapshot), which it installs (install:from:at:random:into:) and answers as an append through the cut. A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. As leader I append an entry only within its storage class's own share of my store's quota (§2.4's separate reserves; TesseraProfile storageShareOf:quota:; admits:size:): normal admission, reclamation control and readiness each have theirs, and none spends another's; what is left of the quota is for my checkpoint copy (recovery and checkpoint staging). I count the bytes of my store's entries by class (classBytes, bytesOfClass:): as entries are appended, and again from my store's entries when its base, or the term of the entry counted through, has changed — a compaction, a snapshot taken, a truncated suffix. An entry its class has no room for is refused before effect: TesseraLogExhausted, nothing appended. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none)."
 Class {
 	#name : #TesseraRaftNode,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies' ],
+	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'classBytes', 'countedBase', 'countedThrough', 'countedTerm' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -167,9 +167,10 @@ TesseraRaftNode >> persistTerm: aTerm vote: aVote [
 
 { #category : #proposing }
 TesseraRaftNode >> propose: aType home: aHome payload: someBytes into: someActions [
-	"As leader, append an entry of my term and send it; answer { index. term }, or nil when I am not leader."
+	"As leader, append an entry of my term and send it; answer { index. term }, or nil when I am not leader. An entry whose storage class has no room left in my store is refused before effect (admits:size:, §2.4): TesseraLogExhausted, nothing appended."
 	| index entry |
 	role = #leader ifFalse: [ ^ nil ].
+	(self admits: aType size: someBytes size) ifFalse: [ ^ TesseraLogExhausted new signal: (TesseraProfile storageClassOf: aType) ].
 	index := store lastIndex + 1.
 	entry := TesseraLogEntry group: group term: self term index: index home: aHome type: aType payload: someBytes.
 	store append: entry by: incarnation.
@@ -326,4 +327,39 @@ TesseraRaftNode >> install: aMessage from: aSender at: aTime random: aRandom int
 		someActions add: { #installed. cut }.
 		self advanceCommitTo: cut into: someActions ].
 	someActions add: { #send. aSender. { #appended. term. id. true. cut. self copy } }
+]
+
+{ #category : #proposing }
+TesseraRaftNode >> admits: aType size: aCount [
+	"Whether my store has room for aCount more bytes of an entry of type aType within its storage class's own share of the store's quota (§2.4; TesseraProfile storageClassOf:, storageShareOf:quota:), and within the quota itself, its checkpoint copy counted. A voter is its group's one writer as leader, so what it counts is every home's of the group; normal admission stops at its high-water mark and never spends what is reserved for reclamation control and readiness, nor they each other's."
+	| class |
+	class := TesseraProfile storageClassOf: aType.
+	store used + aCount <= store quota ifFalse: [ ^ false ].
+	^ (self bytesOfClass: class) + aCount <= (TesseraProfile storageShareOf: class quota: store quota)
+]
+
+{ #category : #proposing }
+TesseraRaftNode >> bytesOfClass: aClass [
+	"The bytes of the entries of storage class aClass that my store holds after its base (§2.4), as counted by countEntries."
+	self countEntries.
+	^ classBytes at: aClass ifAbsent: [ 0 ]
+]
+
+{ #category : #proposing }
+TesseraRaftNode >> countEntries [
+	"Bring the count of my store's entry bytes by storage class (classBytes) up to my store's last entry: the entries appended since are added; where my store's base has moved (a compaction, a snapshot taken), its log has become shorter, or the entry counted through has another term than counted (a truncated suffix written again), everything after the base is counted again. Raft's log matching makes the index and the term of the entry counted through name the whole prefix."
+	| last |
+	last := store lastIndex.
+	(classBytes isNil or: [ countedBase ~= store base or: [ last < countedThrough or: [ countedThrough > countedBase and: [ (store termAt: countedThrough) ~= countedTerm ] ] ] ])
+		ifTrue: [
+			classBytes := Dictionary new.
+			countedBase := store base.
+			countedThrough := countedBase.
+			countedTerm := nil ].
+	countedThrough < last ifFalse: [ ^ self ].
+	(store entriesFrom: countedThrough + 1) do: [ :each | | class |
+		class := TesseraProfile storageClassOf: each type.
+		classBytes at: class put: (classBytes at: class ifAbsent: [ 0 ]) + each payload size ].
+	countedThrough := last.
+	countedTerm := store termAt: last
 ]

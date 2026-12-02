@@ -229,11 +229,8 @@ TesseraWorld >> setSeed: aSeed voters: aCount timing: aTiming delays: someDelays
 
 { #category : #running }
 TesseraWorld >> start [
-	"Create the voters over fresh stores and start them; answer how many."
-	voters do: [ :each |
-		stores at: each put: (TesseraMemoryStore node: each quota: 64 * 1024 * 1024).
-		self boot: each ].
-	^ voters size
+	"Create the voters over fresh stores of 64 MiB each and start them; answer how many."
+	^ self startWithQuota: 64 * 1024 * 1024
 ]
 
 { #category : #homes }
@@ -375,13 +372,18 @@ TesseraWorld >> isCurrent: aNode incarnation: anIncarnation [
 
 { #category : #ports }
 TesseraWorld >> propose: aType home: aHome payload: someBytes node: aNode incarnation: anIncarnation replyTo: aQueue [
-	"A home replica's proposal: the voter appends and replicates it as leader, and the home yields the baton until the world answers { index. term } or #lost; a voter that does not lead answers #lost at once, the home keeping the baton; a replica whose incarnation is gone is answered #crashed."
+	"A home replica's proposal: the voter appends and replicates it as leader, and the home yields the baton until the world answers { index. term } or #lost; a voter that does not lead answers #lost at once, the home keeping the baton; one whose store has no room for the entry's storage class answers #exhausted at once, nothing appended (§2.4; noted in the log { time. node. #exhausted. type }); a replica whose incarnation is gone is answered #crashed."
 	| actions position |
 	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ (SharedQueue on: aQueue) nextPut: #crashed ].
 	actions := OrderedCollection new.
-	position := [ (nodes at: aNode) propose: aType home: aHome payload: someBytes into: actions ]
+	position := [ [ (nodes at: aNode) propose: aType home: aHome payload: someBytes into: actions ]
+			on: TesseraLogExhausted
+			do: [ :e |
+				log add: { time. aNode. #exhausted. aType }.
+				e return: #exhausted ] ]
 		on: TesseraStoreRefused
 		do: [ :e | e return: nil ].
+	position = #exhausted ifTrue: [ ^ (SharedQueue on: aQueue) nextPut: #exhausted ].
 	position ifNil: [ ^ (SharedQueue on: aQueue) nextPut: #lost ].
 	busy := nil.
 	pending at: aNode put: { position first. position last. aQueue }.
@@ -538,7 +540,7 @@ TesseraWorld >> probe: aBoolean node: aNode at: aTime [
 
 { #category : #ports }
 TesseraWorld >> proposeTick: aHome node: aNode incarnation: anIncarnation [
-	"A home replica's tick (§1.5): its voter, as leader, takes its commit index and then its timer's reading, in that order, and appends the tick (TCK, TesseraHomeEntries) in its term. Nobody waits for its commit, and the home keeps the baton. A voter that does not lead, or a replica whose incarnation is gone, proposes nothing."
+	"A home replica's tick (§1.5): its voter, as leader, takes its commit index and then its timer's reading, in that order, and appends the tick (TCK, TesseraHomeEntries) in its term. Nobody waits for its commit, and the home keeps the baton. A voter that does not lead, or a replica whose incarnation is gone, proposes nothing; a voter whose store has no room left in the readiness reserve appends nothing (§2.4; noted { time. node. #exhausted. #tick }), and the home's next wake asks again."
 	| node actions payload position |
 	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ self ].
 	node := nodes at: aNode.
@@ -546,8 +548,10 @@ TesseraWorld >> proposeTick: aHome node: aNode incarnation: anIncarnation [
 	payload := TesseraHomeEntries tickHome: aHome committed: node commitIndex reading: (self readingOf: aNode).
 	actions := OrderedCollection new.
 	position := [ node propose: #tick home: aHome payload: (TesseraTce encode: payload) into: actions ]
-		on: TesseraStoreRefused
-		do: [ :e | e return: nil ].
+		on: TesseraStoreRefused, TesseraLogExhausted
+		do: [ :e |
+			(e isKindOf: TesseraLogExhausted) ifTrue: [ log add: { time. aNode. #exhausted. #tick } ].
+			e return: nil ].
 	position ifNil: [ ^ self ].
 	self perform: actions from: aNode
 ]
@@ -624,7 +628,7 @@ TesseraWorld >> storedCheckpointOf: aNode incarnation: anIncarnation replyTo: aQ
 
 { #category : #ports }
 TesseraWorld >> proposeInclusion: someFields node: aNode incarnation: anIncarnation [
-	"A leader's inclusion record (INC, TesseraHomeEntries inclusionHome:cut:sum:holders:committed:reading:): its voter, as leader, takes its commit index and then its timer's reading as it appends it, since the record carries a tick (§1.5); someFields { home. cut. C. holders }. Nobody waits for its commit; a voter that does not lead appends nothing."
+	"A leader's inclusion record (INC, TesseraHomeEntries inclusionHome:cut:sum:holders:committed:reading:): its voter, as leader, takes its commit index and then its timer's reading as it appends it, since the record carries a tick (§1.5); someFields { home. cut. C. holders }. Nobody waits for its commit; a voter that does not lead appends nothing, nor one whose store has no room left in the reclamation reserve (§2.4; noted { time. node. #exhausted. #checkpointControl }), and the home asks again when it next asks whether the copies qualify."
 	| node actions payload position |
 	(self isCurrent: aNode incarnation: anIncarnation) ifFalse: [ ^ self ].
 	node := nodes at: aNode.
@@ -632,8 +636,10 @@ TesseraWorld >> proposeInclusion: someFields node: aNode incarnation: anIncarnat
 	payload := TesseraHomeEntries inclusionHome: someFields first cut: (someFields at: 2) sum: (someFields at: 3) holders: (someFields at: 4) committed: node commitIndex reading: (self readingOf: aNode).
 	actions := OrderedCollection new.
 	position := [ node propose: #checkpointControl home: someFields first payload: (TesseraTce encode: payload) into: actions ]
-		on: TesseraStoreRefused
-		do: [ :e | e return: nil ].
+		on: TesseraStoreRefused, TesseraLogExhausted
+		do: [ :e |
+			(e isKindOf: TesseraLogExhausted) ifTrue: [ log add: { time. aNode. #exhausted. #checkpointControl } ].
+			e return: nil ].
 	position ifNil: [ ^ self ].
 	self perform: actions from: aNode
 ]
@@ -692,4 +698,27 @@ TesseraWorld >> noteCommitsThrough: anIndex on: aNode [
 TesseraWorld >> inclusionLags [
 	"{ the largest inclusion lag measured, in simulated ticks (milliseconds), or nil. how many were measured. how many completions still wait }, read-only: what every run of §7.3 measures and its report states (§1.5 'What is reported')."
 	^ { lags isEmpty ifTrue: [ nil ] ifFalse: [ lags inject: 0 into: [ :most :each | most max: each ] ]. lags size. unincluded size } asReadOnlyCopy
+]
+
+{ #category : #running }
+TesseraWorld >> startWithQuota: aByteCount [
+	"Create the voters over fresh stores of aByteCount bytes each — Appendix A's Q, scaled, which a run must report — and start them; answer how many."
+	voters do: [ :each |
+		stores at: each put: (TesseraMemoryStore node: each quota: aByteCount).
+		self boot: each ].
+	^ voters size
+]
+
+{ #category : #inspecting }
+TesseraWorld >> storage [
+	"{ node. normal. reclamation. readiness. used. quota } of every voter's store: the bytes of its entries of each storage class after its base, as its voter counts them (TesseraRaftNode bytesOfClass:, §2.4), the bytes it holds in all, its checkpoint copy with them, and its quota; nil in place of the counts for a voter that is down or whose store stopped it. Read-only, so that they cross to the asker."
+	^ (voters collect: [ :each | | node store counts |
+		node := nodes at: each ifAbsent: [ nil ].
+		store := stores at: each.
+		counts := node isNil
+			ifTrue: [ #(nil nil nil) ]
+			ifFalse: [ [ #(#normal #reclamation #readiness) collect: [ :class | node bytesOfClass: class ] ]
+				on: TesseraLogFault
+				do: [ :e | e return: #(nil nil nil) ] ].
+		({ each } , counts , { store used. store quota }) asReadOnlyCopy ]) asArray asReadOnlyCopy
 ]

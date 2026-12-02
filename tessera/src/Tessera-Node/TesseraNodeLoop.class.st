@@ -251,12 +251,13 @@ TesseraNodeLoop >> perform: someActions [
 
 { #category : #proposing }
 TesseraNodeLoop >> propose: someArguments reply: aCellReference into: someActions [
-	"The home's proposal { type. home. payload }: appended and sent by the voter as leader, answered once it resolves; #lost at once when the voter does not lead or its store refuses the entry. A home has one unresolved entry (§1.2): one still waiting is answered #lost first."
+	"The home's proposal { type. home. payload }: appended and sent by the voter as leader, answered once it resolves; #lost at once when the voter does not lead or its store refuses the entry, #exhausted at once when the store has no room left for the entry's storage class (§2.4, TesseraLogExhausted), nothing appended. A home has one unresolved entry (§1.2): one still waiting is answered #lost first."
 	| position |
 	self answerPendingWith: #lost.
 	position := [ raft propose: (someArguments at: 1) home: (someArguments at: 2) payload: (someArguments at: 3) into: someActions ]
-		on: TesseraStoreRefused, TesseraLogFault
-		do: [ :e | e return: nil ].
+		on: TesseraStoreRefused, TesseraLogFault, TesseraLogExhausted
+		do: [ :e | e return: ((e isKindOf: TesseraLogExhausted) ifTrue: [ #exhausted ] ifFalse: [ nil ]) ].
+	position = #exhausted ifTrue: [ ^ self reply: #exhausted to: aCellReference ].
 	position isNil ifTrue: [ ^ self reply: #lost to: aCellReference ].
 	pending := { position first. position last. aCellReference }
 ]
@@ -390,12 +391,12 @@ TesseraNodeLoop >> fireWakes [
 
 { #category : #'elapsed time' }
 TesseraNodeLoop >> proposeTick: aHome into: someActions [
-	"The home's tick (§1.5, TCK): appended by the voter as leader, which takes its commit index and then my clock's reading in microseconds, in that order; nobody waits for it. A voter that does not lead, or whose store refuses the entry, appends nothing."
+	"The home's tick (§1.5, TCK): appended by the voter as leader, which takes its commit index and then my clock's reading in microseconds, in that order; nobody waits for it. A voter that does not lead, or whose store refuses the entry or has no room left in the readiness reserve (§2.4), appends nothing; the home's next wake asks again."
 	| payload |
 	(self guarded: [ raft isLeader ] otherwise: false) ifFalse: [ ^ self ].
 	payload := TesseraHomeEntries tickHome: aHome committed: raft commitIndex reading: self now * 1000.
 	[ raft propose: #tick home: aHome payload: (TesseraTce encode: payload) into: someActions ]
-		on: TesseraStoreRefused, TesseraLogFault
+		on: TesseraStoreRefused, TesseraLogFault, TesseraLogExhausted
 		do: [ :e | e return: nil ]
 ]
 
@@ -417,11 +418,11 @@ TesseraNodeLoop >> wakeAfter: someMicros token: aToken [
 
 { #category : #'elapsed time' }
 TesseraNodeLoop >> proposeInclusion: someFields into: someActions [
-	"The home's inclusion record (INC, TesseraHomeEntries) for someFields { home. cut. C. holders }: appended by the voter as leader, which takes its commit index and then my clock's reading in microseconds, since the record carries a tick (§1.5); nobody waits for it."
+	"The home's inclusion record (INC, TesseraHomeEntries) for someFields { home. cut. C. holders }: appended by the voter as leader, which takes its commit index and then my clock's reading in microseconds, since the record carries a tick (§1.5); nobody waits for it. A store with no room left in the reclamation reserve (§2.4) takes nothing, and the home asks again."
 	| payload |
 	(self guarded: [ raft isLeader ] otherwise: false) ifFalse: [ ^ self ].
 	payload := TesseraHomeEntries inclusionHome: someFields first cut: (someFields at: 2) sum: (someFields at: 3) holders: (someFields at: 4) committed: raft commitIndex reading: self now * 1000.
 	[ raft propose: #checkpointControl home: someFields first payload: (TesseraTce encode: payload) into: someActions ]
-		on: TesseraStoreRefused, TesseraLogFault
+		on: TesseraStoreRefused, TesseraLogFault, TesseraLogExhausted
 		do: [ :e | e return: nil ]
 ]

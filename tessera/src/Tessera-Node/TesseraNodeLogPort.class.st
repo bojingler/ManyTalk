@@ -67,10 +67,11 @@ TesseraNodeLogPort >> leaderTermFor: aTermOrNil [
 
 { #category : #proposing }
 TesseraNodeLogPort >> propose: aType home: aHome payload: someBytes [
-	"Propose to the voter and wait: { index. term } once committed; TesseraLeadershipLost when the voter left leadership first, or could not take the entry (#lost); TesseraCrash when the node's loop is gone, which ends the home's turn."
+	"Propose to the voter and wait: { index. term } once committed; TesseraLeadershipLost when the voter left leadership first, or could not take the entry (#lost); TesseraLogExhausted when the voter's store has no room left for the entry's storage class (#exhausted, §2.4), nothing appended; TesseraCrash when the node's loop is gone, which ends the home's turn."
 	| answer |
 	answer := self ask: #propose with: { aType. aHome. someBytes } otherwise: #crashed.
 	answer = #lost ifTrue: [ ^ TesseraLeadershipLost new signal: 'node ' , node printString , ' left leadership before its entry committed' ].
+	answer = #exhausted ifTrue: [ ^ TesseraLogExhausted new signal: (TesseraProfile storageClassOf: aType) ].
 	answer = #crashed ifTrue: [ ^ TesseraCrash new signal: 'node ' , node printString , ' is gone' ].
 	^ answer
 ]

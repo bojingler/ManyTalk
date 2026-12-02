@@ -695,3 +695,9 @@ TesseraFileStore >> installSnapshot: someBytes home: aHome cut: aCut term: aTerm
 	used := kept.
 	^ checkpoint
 ]
+
+{ #category : #accessing }
+TesseraFileStore >> quota [
+	"The bytes of payload I may hold, entries and checkpoint copy together (§2.4; Appendix A's Q, scaled): past it a write is refused before effect."
+	^ quota
+]

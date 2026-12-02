@@ -141,6 +141,11 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   (`T_retire` after the closure's inclusion) `#sessionRetired` with a `disposition`;
   `withDispositionsFor:bound:` in `configure:` scales the disposition period (at least 60 s)
   and bound.
+- **Storage**: `storeQuota` (a subclass's, Appendix A's Q scaled) shrinks each voter's store, so
+  that the storage classes' shares fill (§2.4): normal entries an eighth of Q, reclamation
+  control 10%, readiness 5%, each from its own; past its share a write answers `#notAdmitted`
+  (`ResourceExhausted`), a read `#unavailable` (`resourceExhausted`); `storage` reads each
+  store's bytes by class, and the world's log notes `#exhausted`.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history (after compaction, the log from the base
   only: a run for the checker takes no checkpoint).

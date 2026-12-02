@@ -78,6 +78,12 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (`withDispositionsFor:bound:`, the period no less than 60 s) and report them: a closed
   session is compacted `T_retire` after its closure's inclusion, and its keys answer
   `#sessionRetired` with their `disposition` (§1.4 rule 1);
+- shrink each voter's store (`storeQuota`, Appendix A's Q scaled, 64 MiB by default) to reach
+  the storage classes' shares (§2.4): normal entries an eighth of Q, reclamation control 10%,
+  readiness 5%, each from its own; past its share a write is answered `#notAdmitted`
+  (`ResourceExhausted`) and a read `#unavailable` (`resourceExhausted`), and `storage` reads
+  each store's bytes by class (`{ node. normal. reclamation. readiness. used. quota }`); the
+  world's `log` notes `#exhausted` with the entry's type;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history (a run that compacts
   gives it the log after the base only, so a run for the checker takes no checkpoint).

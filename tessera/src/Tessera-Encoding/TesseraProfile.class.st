@@ -188,7 +188,7 @@ TesseraProfile class >> outboxRecordBound [
 
 { #category : #storage }
 TesseraProfile class >> homeQuota [
-	"Appendix A, Per-home quota: 1 GiB of a home's entries and checkpoint copy in its voter's store (§2.4). Gate runs may scale it and must report the value used."
+	"Appendix A, Per-home quota: 1 GiB (§2.4), an eighth of Q. A group of the port carries one home, whose entries are its voter's store's: normal entries fill a store no further than this, scaled with Q (storageShareOf:quota:)."
 	^ 1073741824
 ]
 
@@ -196,4 +196,63 @@ TesseraProfile class >> homeQuota [
 TesseraProfile class >> maxBatch [
 	"Appendix A, Batching: maxBatch = 1 request per entry for the conformance run; the model and the harness carry it as a parameter (§7.1). Home batches (§1.2, maxBatch above 1) are optional in Phase 0 and not built."
 	^ 1
+]
+
+{ #category : #storage }
+TesseraProfile class >> storageQuota [
+	"Appendix A, Group storage quota Q: 8 GiB per voter (§2.4). Gate runs may scale it and must report the value used; a simulated voter's store and a node's are given theirs."
+	^ 8589934592
+]
+
+{ #category : #storage }
+TesseraProfile class >> normalAdmission [
+	"Appendix A, Normal admission: up to 70% of Q, the normal high-water mark (§2.4)."
+	^ 7 / 10
+]
+
+{ #category : #storage }
+TesseraProfile class >> reclamationReserve [
+	"Appendix A, Reserves: 10% of Q for reclamation control work (§2.4: Retirement, SessionControl, CheckpointControl and the transitions of later phases)."
+	^ 1 / 10
+]
+
+{ #category : #storage }
+TesseraProfile class >> readinessReserve [
+	"Appendix A, Reserves: 5% of Q for election and readiness (§2.4): a term's allocation block, the ledger's ticks."
+	^ 1 / 20
+]
+
+{ #category : #storage }
+TesseraProfile class >> recoveryReserve [
+	"Appendix A, Reserves: 15% of Q for recovery and checkpoint staging (§2.4): a voter's checkpoint copy and a snapshot it takes, which the store's quota bounds: what the entries' shares leave of it."
+	^ 3 / 20
+]
+
+{ #category : #storage }
+TesseraProfile class >> storageClassOf: aType [
+	"The storage class of a log entry of type aType (§2.4: normal admission must not consume what is reserved for control transitions; Appendix A, Normal admission and Reserves): #reclamation for the control transitions that reclaim (Retirement, SessionControl, CheckpointControl), #readiness for a term's allocation block and the ledger's ticks (election and readiness), #normal for everything else — requests and their rejections, observations, a query's NoOp, the home's installation. Recovery and checkpoint staging are the store's checkpoint copies, which are not entries."
+	(#(#retirement #sessionControl #checkpointControl) includes: aType) ifTrue: [ ^ #reclamation ].
+	(#(#allocationBlock #tick) includes: aType) ifTrue: [ ^ #readiness ].
+	^ #normal
+]
+
+{ #category : #'encoded sizes' }
+TesseraProfile class >> controlRecordBound [
+	"Appendix A, Encoded sizes: a control record of at most 64 KiB. Each control entry of the port is one record: a retirement of at most retirementBatch keys, a session's closure or compaction, a checkpoint, an inclusion record."
+	^ 65536
+]
+
+{ #category : #batching }
+TesseraProfile class >> controlEntryRecords [
+	"Appendix A, Batching: up to 256 records per control entry. The port's control entries carry one record each."
+	^ 256
+]
+
+{ #category : #storage }
+TesseraProfile class >> storageShareOf: aClass quota: aQuota [
+	"The bytes of entries of storage class aClass (storageClassOf:) that a voter's store of quota aQuota (Q) may hold (§2.4: separate reserves, and normal admission never consumes what is reserved for control work; Appendix A): normal entries up to the normal high-water mark, 70% of Q, and no more than the per-home quota — a group of the port carries one home, whose entries are its store's —, which is 1 GiB of 8 GiB, an eighth of Q, and scales with Q as a gate run scales it, so that a checkpoint copy of what normal entries hold fits the recovery share; reclamation control entries 10% of Q; election and readiness entries 5% of Q. The remaining 15% is for recovery and checkpoint staging, a voter's checkpoint copy, which the store's quota bounds. A class never spends another's share. A reserve is finite: control work that its share cannot hold waits."
+	aClass = #normal ifTrue: [ ^ (aQuota * (self normalAdmission min: self homeQuota / self storageQuota)) floor ].
+	aClass = #reclamation ifTrue: [ ^ (aQuota * self reclamationReserve) floor ].
+	aClass = #readiness ifTrue: [ ^ (aQuota * self readinessReserve) floor ].
+	^ (aQuota * self recoveryReserve) floor
 ]

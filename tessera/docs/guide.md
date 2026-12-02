@@ -103,8 +103,12 @@ The profile P0-default-22's bounds hold (`TesseraProfile`), and a turn that pass
 `NotAdmitted` and records nothing: at most sixteen effects or 64 KiB of encoded instructions, a
 result of 64 KiB, a transition charged 960 KiB (R5.5), an entry of 1 MiB. A turn with effects is
 also refused, `NotAdmitted(OutboxBacklogExceeded)`, when its outbox items do not fit what is left
-of the home's outbox quota (32 MiB of pending items, §2.4); a turn without effects is not. A
-turn's cost grows with what it writes, not with the size of its home (ADR-T01's TM2 notes).
+of the home's outbox quota (32 MiB of pending items, §2.4); a turn without effects is not. The
+group's storage is shared out by class (§2.4): requests and reads may fill an eighth of each
+voter's store, and past it a request is `NotAdmitted(ResourceExhausted)` and a read
+`Unavailable(resourceExhausted)` until a checkpoint lets the voters drop their logs' prefix;
+retirement, closing sessions and a new leader's readiness have shares of their own. A turn's
+cost grows with what it writes, not with the size of its home (ADR-T01's TM2 notes).
 
 ## Where to go next
 

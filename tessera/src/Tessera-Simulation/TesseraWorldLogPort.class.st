@@ -62,10 +62,11 @@ TesseraWorldLogPort >> leaderTermFor: aTermOrNil [
 
 { #category : #proposing }
 TesseraWorldLogPort >> propose: aType home: aHome payload: someBytes [
-	"Propose to the voter through the world and wait: { index. term } once committed; TesseraLeadershipLost when the voter left leadership first (#lost); TesseraCrash when this replica's incarnation is gone (#crashed), which ends its turn."
+	"Propose to the voter through the world and wait: { index. term } once committed; TesseraLeadershipLost when the voter left leadership first (#lost); TesseraLogExhausted when the voter's store has no room left for the entry's storage class (#exhausted, §2.4), nothing appended; TesseraCrash when this replica's incarnation is gone (#crashed), which ends its turn."
 	| answer |
 	answer := self ask: #propose:home:payload:node:incarnation:replyTo: with: { aType. aHome. someBytes. node. incarnation }.
 	answer = #lost ifTrue: [ ^ TesseraLeadershipLost new signal: 'node ' , node printString , ' left leadership before its entry committed' ].
+	answer = #exhausted ifTrue: [ ^ TesseraLogExhausted new signal: (TesseraProfile storageClassOf: aType) ].
 	answer = #crashed ifTrue: [ ^ TesseraCrash new signal: 'node ' , node printString , ' is gone' ].
 	^ answer
 ]
