@@ -249,9 +249,9 @@ mod imp {
 
     pub(super) fn map(_len: usize) -> Result<usize, Refused> {
         Err(Refused(if cfg!(windows) {
-            "the JIT's region on Windows comes with slice J2 (ADR-036 C.3)".to_string()
+            "Windows' executable memory comes with slice J2".to_string()
         } else {
-            "the JIT compiles for arm64 on macOS alone (ADR-036 B.9)".to_string()
+            "the JIT compiles for arm64 on macOS alone".to_string()
         }))
     }
 
