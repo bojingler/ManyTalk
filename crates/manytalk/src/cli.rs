@@ -174,6 +174,12 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             collection copies or traces — its methods and blocks, their literals,
                             the Symbols and the completed values (ADR-033 G.1; the same commands
                             and `mcp`; not `build`); default MANYTALK_GC_FROZEN_CODE, else on
+  --jit <on|off>            run the Plain mode's bytecodes as compiled code between sends
+                            (ADR-036; the same commands and `mcp`): off by default; on needs
+                            the parallel executor (--parallel or --workers), the reference
+                            executor running no compiled code; compiled for arm64 on macOS,
+                            elsewhere the session runs interpreted with one notice; default
+                            MANYTALK_JIT, else off
 "
 );
 
@@ -291,6 +297,8 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
+  --jit <on|off>             compiled code for the Plain mode (ADR-036): off (the default) or
+                             on, which needs --parallel or --workers; default MANYTALK_JIT
 ";
 
 /// Help of `manytalk run`.
@@ -330,6 +338,8 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
+  --jit <on|off>             compiled code for the Plain mode (ADR-036): off (the default) or
+                             on, which needs --parallel or --workers; default MANYTALK_JIT
 ";
 
 /// Help of `manytalk test`.
@@ -388,6 +398,8 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
+  --jit <on|off>             compiled code for the Plain mode (ADR-036): off (the default) or
+                             on, which needs --parallel or --workers; default MANYTALK_JIT
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -507,6 +519,8 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
+  --jit <on|off>             compiled code for the Plain mode (ADR-036): off (the default) or
+                             on, which needs --parallel or --workers; default MANYTALK_JIT
 "
         )
     };
@@ -951,6 +965,10 @@ fn parse_runtime_flag(
                 "--gc-frozen-code",
             )?)?);
         }
+        // ADR-036 B.1 (slice WS-J1a): the session's compiled code, off by default;
+        // `MANYTALK_JIT` when it is absent. `on` needs the parallel executor
+        // (`refuse_jit_under_reference`, checked once the command's options are read).
+        "--jit" => runtime.jit = Some(crate::session::parse_jit(&value(args, i, "--jit")?)?),
         flag if flag.starts_with("--level0=") => {
             return Err(format!(
                 "`{flag}` is not a form of Level 0: `--level0` (`--level0=restricted`) or \
@@ -1003,6 +1021,20 @@ fn refuse_test_options(runtime: &RuntimeOptions, command: &str) -> Result<(), St
     }
     if runtime.timeout.is_some() {
         return Err(not_an_option("--timeout", command));
+    }
+    Ok(())
+}
+
+/// `--jit on` with the reference executor — the default, or `--reference` — is a usage error
+/// (ADR-036 B.8, ADR-011 A's amendment of slice WS-J1a): the reference executor stays the
+/// interpreter and the oracle, and runs no compiled code.
+fn refuse_jit_under_reference(runtime: &RuntimeOptions) -> Result<(), String> {
+    if runtime.jit == Some(true) && !runtime.is_parallel() {
+        return Err(
+            "`--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): the \
+             reference executor runs no compiled code (ADR-036 B.8)"
+                .to_string(),
+        );
     }
     Ok(())
 }
@@ -1237,6 +1269,7 @@ fn parse_verify(
              and `verify` opens none without it (ADR-021 B.4)"
         ));
     }
+    refuse_jit_under_reference(&runtime)?;
     let image = paths.pop();
     Ok(Command::Verify {
         roots: paths,
@@ -1276,6 +1309,7 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
         i += 1;
     }
     refuse_test_options(&run.runtime, "run")?;
+    refuse_jit_under_reference(&run.runtime)?;
     refuse_image_with_project(&run.project, run.image.as_deref())?;
     Ok(Command::Run(run))
 }
@@ -1325,6 +1359,7 @@ fn parse_test(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Stri
              and `test` writes none without it"
         ));
     }
+    refuse_jit_under_reference(&test.runtime)?;
     refuse_image_with_project(&test.project, test.image.as_deref())?;
     Ok(Command::Test(test))
 }
@@ -1412,6 +1447,7 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
         i += 1;
     }
     refuse_test_options(&serve.runtime, "serve")?;
+    refuse_jit_under_reference(&serve.runtime)?;
     refuse_image_with_project(&serve.project, serve.image.as_deref())?;
     if serve.project.is_project() && serve.sources_dir.is_some() {
         return Err(
@@ -1540,6 +1576,7 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
         i += 1;
     }
     refuse_test_options(&mcp.runtime, "mcp")?;
+    refuse_jit_under_reference(&mcp.runtime)?;
     refuse_image_with_project(&mcp.project, mcp.image.as_deref())?;
     if browser {
         mcp.web_port.get_or_insert(0);
@@ -3425,6 +3462,81 @@ mod tests {
             ]))
             .is_err(),
             "`mcp header` opens no session"
+        );
+    }
+
+    /// ADR-036 B.1, B.8 (slice WS-J1a): `--jit on|off` for `run`, `test`, `serve`, `mcp` and
+    /// `verify --fixpoint`, before the command and after it; `on` needs the parallel executor —
+    /// with the reference executor, the default or `--reference`, a usage error.
+    #[test]
+    fn the_jit_setting_is_parsed_and_needs_the_parallel_executor() {
+        let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
+            Command::Run(r) => r.runtime,
+            Command::Test(t) => t.runtime,
+            Command::Serve(s) => s.runtime,
+            Command::Mcp(m) => m.runtime,
+            Command::Verify {
+                fixpoint: Some(f), ..
+            } => f.runtime,
+            other => panic!("{other:?}"),
+        };
+        let on = &["--jit", "on", "--workers", "1"][..];
+        let refused = "`--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): \
+                       the reference executor runs no compiled code (ADR-036 B.8)";
+        for command in [
+            &["run", "--eval", "3"][..],
+            &["test"],
+            &["serve"],
+            &["mcp"],
+            &["verify", "corpus", "k.mtimage", "--fixpoint"],
+        ] {
+            for words in [[command, on].concat(), [on, command].concat()] {
+                let runtime = runtime_of(&words);
+                assert_eq!(runtime.jit, Some(true), "{words:?}");
+                assert!(runtime.jit(), "{words:?}");
+            }
+            let off = runtime_of(&[command, &["--jit", "off"]].concat());
+            assert_eq!(off.jit, Some(false));
+            assert!(!off.jit());
+            assert_eq!(runtime_of(command).jit, None, "{command:?}");
+            assert!(
+                !runtime_of(command).jit(),
+                "the reference executor never compiles"
+            );
+            for words in [
+                [command, &["--jit", "on"]].concat(),
+                [&["--jit", "on"], command].concat(),
+                [command, &["--jit", "on", "--reference"]].concat(),
+                [&["--reference"], command, &["--jit", "on"]].concat(),
+            ] {
+                assert_eq!(parse(&args(&words)).unwrap_err(), refused, "{words:?}");
+            }
+        }
+        const {
+            assert!(
+                !crate::session::DEFAULT_JIT,
+                "off until J5 (ADR-036 F, D164 (2))"
+            )
+        };
+        for word in ["yes", "ON", "1", ""] {
+            let error = parse(&args(&["run", "--eval", "3", "--jit", word])).unwrap_err();
+            assert!(error.contains("on or off"), "{word:?}: {error}");
+        }
+        assert_eq!(
+            parse(&args(&["run", "--eval", "3", "--jit"])).unwrap_err(),
+            "--jit needs a value"
+        );
+        assert!(
+            parse(&args(&[
+                "--jit",
+                "off",
+                "build",
+                "corpus",
+                "-o",
+                "k.mtimage"
+            ]))
+            .is_err(),
+            "the build runs no session"
         );
     }
 
