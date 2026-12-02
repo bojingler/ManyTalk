@@ -49307,6 +49307,194 @@ correctness runs on the administrator's Windows machine (above) ran before W2, u
   not measured again (no samples were taken), so ADR-036 E.7's bounds fall by T0's saving alone
   (ADR-036's notes of slice WS-T0).
 
+## J0C: the JIT's spike (WS-J0C)
+
+ADR-036 E's spike, built on the branch `ws-j0c` (it never merges): `crates/mt-jit`, compiled into
+`mt-interp` and `manytalk` by the measuring feature `jit-spike` alone, `MANYTALK_JIT_SPIKE=1`
+turning it on (`stress`: B.1's exit stress), one binary for both settings. arm64, the `Plain`
+mode, every method and block compiled at its first activation; what it compiles, includes and
+leaves out is ADR-036's "Implementation notes (slice WS-J0C)". E.5 to E.7 fixed the rows, the
+arms, the ratio and the statuses before any number (2026-12-01, D164 (6)); the slice's plan
+repeated them before its first timed run. It reads; the go/no-go is the administrator's.
+
+**The rows** (E.5): `platform_costs`' eight `interp` rows, doits verbatim with their counts
+(`loop`, `send`, `SmallInteger` 4 000 000; `Float`, `object`, `Array` 2 000 000; `garbage`
+100 000; `Plain` 1 000 000, `tx_costs`' loop), and WS-J0A's `block` row (`x := b value: i`, a
+one-argument block in a temporary, 4 000 000), each through `manytalk run --workers 1` (one worker
+of the parallel executor), read by the doit's own clock (ms).
+
+**The arms**, each built from a `git archive` of its commit with its own image (every image the
+same bytes, `ca13d796…`):
+
+| arm | what | L0 binary (SHA-256) | L1 binary (SHA-256) |
+|---|---|---|---|
+| A | the spike's binary (`ws-j0c` bf82ea87, `--features jit-spike`), JIT on | `085dc2e9…` | `0c746510…` |
+| B | the same binary, JIT off | (A's) | (A's) |
+| C | main's release build of e7575b2a (T0's interpreter) | `02de3260…` | `37b17e5e…` |
+
+L1 is `-C metadata=placement-1` (ADR-026 C.1, C.2). Per hold, per row a warm-up of each arm,
+then five rounds of the three arms, the order rotated each round; medians of five. Then the exit
+stress: the eight `interp` rows on A's binary under `MANYTALK_JIT_SPIKE=stress`, paired run by run
+with A. **r(row)** = median(A) / min(median(B), median(C)) at one layout; a row's r is the larger
+of its two layouts'.
+
+**The holds** (E.8; D164 (8)), on the release machine:
+
+| hold | layout | lock | quiet | runs | readings (before, after) | load through the hold |
+|---|---|---|---|---|---|---|
+| H1 | L0 | 05:05:26 – 05:26:30 (1 288 s) | D55's rule met at 05:05:03 after 15 min waiting; floor 4.97 % | 221 timed runs and 44 warm-ups; 49 repeated, 18 kept marked | 2.7 to 19.5 %, median 3.81 % | median 6.0 %, 4 to 18 % |
+| H2 | L1 | 05:52:52 – 06:13:46 (1 278 s) | D55's rule met at 05:52:28 after 7 min waiting; floor 3.42 % | 220 timed runs and 44 warm-ups; 35 repeated, 2 kept marked | 2.9 to 22.8 %, median 3.59 % | median 6.0 %, 4 to 24 % |
+
+Both holds started under D55's rule; a run read at 5 % or more was marked and repeated once, the
+repeat used. The load sampled every 10 s through each hold had a median of 6 % (macOS's services,
+the monitoring tools and the hold's own `manytalk` runs), so **every reading below carries D150's
+caveat**. The kept marked runs: H1 `Float` 1, `object` 3, `garbage` 3, `block` 2 of the rows' 135,
+the stress part's `object` 3, `Array` 1, `garbage` 1, `Plain` 3 of 80, one of the ten tests' runs;
+H2 `Array` 1 and the stress part's `garbage` 1 (one settle guard found no quiet reading within
+60 s, 06:10, and its run was repeated, marked again).
+
+**The rows** (ms, medians of five; B / C is the spike's flag-off build over main's):
+
+| row | A L0 | B L0 | C L0 | r L0 | B / C L0 | A L1 | B L1 | C L1 | r L1 | B / C L1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `loop` | 23 | 273 | 269 | 0.086 | 1.015 | 23 | 270 | 267 | 0.086 | 1.011 |
+| `send` | 32 | 496 | 480 | 0.067 | 1.033 | 31 | 493 | 480 | 0.065 | 1.027 |
+| `SmallInteger` | 32 | 338 | 325 | 0.098 | 1.040 | 32 | 330 | 327 | 0.098 | 1.009 |
+| `Float` | 347 | 530 | 533 | 0.655 | 0.994 | 351 | 526 | 531 | 0.667 | 0.991 |
+| `object` | 99 | 258 | 258 | 0.384 | 1.000 | 98 | 258 | 259 | 0.380 | 0.996 |
+| `Array` | 119 | 415 | 417 | 0.287 | 0.995 | 127 | 417 | 410 | 0.310 | 1.017 |
+| `garbage` | 54 | 65 | 66 | 0.831 | 0.985 | 55 | 66 | 65 | 0.846 | 1.015 |
+| `Plain` | 352 | 2 076 | 2 050 | 0.172 | 1.013 | 355 | 2 079 | 2 050 | 0.173 | 1.014 |
+| `block` | 328 | 742 | 726 | 0.452 | 1.022 | 332 | 744 | 736 | 0.451 | 1.011 |
+
+The JIT's rows of a few tens of milliseconds read at the doit clock's millisecond: `loop`,
+`send` and `SmallInteger` carry ±3 % from it, far from any threshold.
+
+**E.6's table**, r = the larger of the layouts':
+
+| row | r | E.6's threshold |
+|---|---:|---|
+| `Plain` | **0.173** | go ≤ 0.50; marginal ≤ 0.67 |
+| `loop` | **0.086** | go ≤ 0.50 |
+| `send` | **0.067** | go ≤ 0.50 |
+| `block` | **0.452** | go ≤ 0.80 |
+| `SmallInteger` | 0.098 | no row above 1.05 |
+| `Float` | 0.667 | no row above 1.05 (E.7: half its time completes the boxed result) |
+| `object` | 0.384 | no row above 1.05 |
+| `Array` | 0.310 | no row above 1.05 |
+| `garbage` | 0.846 | no row above 1.05 (the collector's time kept) |
+
+Every criterion of the go reads met: r(`Plain`), r(`loop`) and r(`send`) at most 0.50, r(`block`)
+at most 0.80, no row above 1.05, E.7 allowing a go (below), correctness as E.5 states it (below:
+one difference, reported, which the slice finds the test's and not the spike's). **E.6 gives:
+go**, under D150's caveat; the decision is the administrator's.
+
+**The off arm over main's** (B / C, E.5's first reading of J1's flag-off cost: the frame record
+`#[repr(C)]` with its code field, copied by every step, and `run_for`'s one test): 0.985 to 1.040
+at L0, 0.991 to 1.027 at L1, the median 1.013 and 1.011; `send` and `SmallInteger` read 1.03 to
+1.04 at L0, 1.03 and 1.01 at L1.
+
+**The exit's price** (E.5): (median of the stress − median of A, paired in the same hold) over the
+exits the stress adds (the spike's own counts, untimed runs of the same doits under
+`MANYTALK_JIT_STATS`): 12.0 M to 52.9 M exits a row, a few hundred thousand for `garbage`.
+
+| row | A ms | stress ms | exits added | ns an exit and re-entry, L0 | L1 |
+|---|---:|---:|---:|---:|---:|
+| `loop` | 24 | 253 | 12 000 265 | 19.1 | 19.0 |
+| `send` | 31 | 455 | 19 989 373 | 21.2 | 21.0 |
+| `SmallInteger` | 33 | 348 | 16 000 268 | 19.7 | 18.8 |
+| `Float` | 355 | 532 | 8 000 282 | 22.1 | 24.1 |
+| `object` | 99 | 268 | 8 000 265 | 21.1 | 21.5 |
+| `Array` | 119 | 408 | 11 989 218 | 24.1 | 23.4 |
+| `garbage` | 55 | 65 | 599 756 | 16.7 | 18.3 |
+| `Plain` | 359 | 1 634 | 52 712 294 | 24.2 | 24.2 |
+
+An exit and its re-entry cost **about 17 to 24 ns** (19 ns on the plain loop, 24 ns on `Plain`):
+the trampoline's return, `run_jit`'s turn (the top frame's code field, the entry table's search,
+the stacks' capacity), the context's refresh and the trampoline's entry — about one and a half of
+T0's steps (14.7 ns on `Plain`). The `block` row pays one every iteration (`value:`'s primitive
+pushes the block's frame; E.4: J1b compiles that activation as a send).
+
+**E.7 restated on these readings** (the zero-floor bound = the time measured over WS-J0A's kept
+time, which T0 left unchanged):
+
+- `Plain`: arm C 2 050 ms at both layouts, 14.5 ns a step (141.8 M steps), against WS-J0A's kept
+  1.04 ns a step: **13.9×** (WS-J0A read 20.5× and 19.5× on the interpreter before T0). Far above
+  2.0: rule (i) allows a go.
+- The reference suite's ten heaviest tests (WS-J0A's ranking, `manytalk test --seed 1` with ten
+  filters, the reference executor, the command's wall clock, arm C, medians of five): 12.87 s at L0
+  and 12.90 s at L1, against WS-J0A's kept 6.35 s and 6.37 s (its 2.79× and 2.80× over T0's base
+  arm's 17.70 s and 17.83 s): **2.03×** at both layouts, above 1.5: rule (ii) puts **no cap**.
+  `char_at`'s O(index) scan is still in them (WS-J0A: 30 % of their time); the bound reads the
+  measured number, as E.7 writes.
+
+**Read beside, never criteria** (untimed runs, `MANYTALK_JIT_STATS`):
+
+- Compile time: 15 555 methods and blocks in the image suite's run, 98.7 ms in all — 6.3 µs a
+  method, 141 ns a byte of bytecode; `Plain`'s doit and what it sends, 45 methods in 0.25 ms.
+- Code bytes: 96 bytes a byte of bytecode over the suite (67.0 MB for 698 kB), 105 on `Plain`'s
+  45 methods: every instance-variable access carries ADR-002's check and `locate` inline, every
+  send its cache test and two helper calls' sequences.
+- Exits by cause: the eight rows exit only where a quantum's budget ends (1 657 to 138 218 exits)
+  and some twenty times at start-up; `block` once an iteration (`look_prim`, 4 000 008); the
+  suite's run 59.2 M entries, 44.3 M of them after a primitive pushed a frame or failed into its
+  method, 8.3 M returns the interpreter made (a handler list not empty: B.1's rule), 1.8 M
+  instructions left to the interpreter, 0.10 M barrier misses.
+- C.5's item 8 (in H1): a pair of switches (off, on) 21.2 ns, the median of a million;
+  `sys_icache_invalidate` 416 ns for 4 KiB and 2 875 ns for 64 KiB, medians of 10 000.
+- At 15 workers the spike was not read (E.5 asks it only if it runs there; not tried).
+
+**Correctness** (E.5; untimed; A's binary, the image suite, 2 139 tests, `--coverage`,
+`tools/level0_diff.py results` against `--reference --seed 1`):
+
+- Under the exit stress on one worker: **every outcome the oracle's**.
+- With the JIT on, on one worker, and again under `MANYTALK_GC_STRESS=10000`: 2 138 agree and one
+  disagrees, `Kernel-Tests.CapturePlanTest>>testIndependentOperationsTakeSnapshotEntriesOnly`
+  ("Expected 67 but was 9", reproducible). Reported, and found the test's: it compares the session's
+  ledger count (`RuntimeDiagnostics ledgerCounts at: 1`) before and after its body, a count earlier
+  tests' children settling on the parallel executor change; it passes alone in every setting, and on
+  one worker over a selection of Kernel-Tests (the classes from A and B, and `CapturePlanTest`) the
+  interpreter (JIT off) fails it ("Expected 8 but was 1") where the JIT, the exit stress and the
+  reference executor pass (the independent review's run, below). The JIT off on one worker agrees
+  with the oracle over the whole suite. Since slice WS-K58 the test reads its baseline once the
+  ledger holds still, independent of what earlier tests left running.
+- `mt-interp`'s `tests/jit_spike.rs` (on the branch): 28 doits (the rows, blocks, non-local returns,
+  exceptions, `ensure:`, `thisContext`, recursion through a block, a `doesNotUnderstand:`, large
+  integers) answer with the JIT on and under the stress as with it off; the rows under
+  `MANYTALK_GC_STRESS=200` answer correctly in every setting.
+
+**The independent review** (2026-12-02, before the go/no-go went to the administrator; a reviewer
+that took nothing from the slice on trust):
+
+- Every r and B / C, recomputed from the holds' raw records by a script of its own, matches the
+  tables above to three decimals. Reading the first tries alone, or the unmarked runs alone, moves
+  an r by 0.02 at most (`Array` 0.310 to 0.290, `garbage` 0.846 to 0.833): no threshold is near.
+- The arms' trees are byte for byte a `git archive` of their commits; the feature `jit-spike`
+  only in A's and B's builds, the placement only in L1's; arm B is A's binary and command line
+  without `MANYTALK_JIT_SPIKE`, so it runs the interpreter.
+- E.3's costs are each found in the code (ADR-036's notes of the slice name the two of B's checks
+  the spike leaves out, at most a load and a compare a return or re-entry). The step counts with
+  the JIT off, on and under the stress are identical (`Plain`'s doit body 2 835 276 steps at
+  20 000 iterations), and so are the nine rows' answers, `Plain`'s whole final state included.
+- The timed doits check their results only in part, as on main: `Plain` verifies nothing (the
+  loop as `tx_costs` has it), `loop`, `send` and `block` their last value, `object`, `Array` and
+  `garbage` a class or a size, `SmallInteger` and `Float` their full sums. Every one of the 441
+  timed runs ended with status 0 and no error output.
+
+**The commands**:
+
+```
+cargo build --release -p manytalk --features jit-spike          # arms A and B, from git archive
+cargo build --release -p manytalk                               # arm C, main e7575b2a
+MANYTALK_JIT_SPIKE=1 manytalk run --workers 1 --image IMG --eval DOIT       # arm A
+manytalk run --workers 1 --image IMG --eval DOIT                            # arms B and C
+MANYTALK_JIT_SPIKE=stress manytalk run --workers 1 --image IMG --eval DOIT  # the exit stress
+MANYTALK_JIT_SPIKE=1 MANYTALK_JIT_STATS=FILE manytalk run ...               # the counts
+manytalk test --image IMG --seed 1 --coverage -o ref.json                   # the oracle
+MANYTALK_JIT_SPIKE=1 manytalk test --image IMG --workers 1 --coverage -o jit.json
+tools/level0_diff.py results --pair ref.json jit.json
+```
+
 ## Commands
 
 ```

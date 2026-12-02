@@ -95,7 +95,7 @@ ActorMailboxTest >> testFullRejectingMailboxRefusesAnEnvelopeWithoutTransfer [
 	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
 	actor send: #note: with: #queued.
 	envelope := self newEnvelope: #stays.
-	before := RuntimeDiagnostics ledgerCounts.
+	before := self quiescentLedgerCounts.
 	row := self rowOf: actor.
 	self should: [ actor send: #receive: with: envelope ] raise: MailboxFull.
 	self should: [ actor request: #receive: with: envelope ] raise: MailboxFull.
@@ -128,7 +128,7 @@ ActorMailboxTest >> testCancellationBeforeAcceptanceLeavesTheWaitingSendUnaccept
 	kept := SharedStorage size: 1 initial: nil.
 	actor := (self spawn: 'cancelFirst008' log: log capacity: 1 admission: #wait reporter: nil) reference.
 	self settle: actor.
-	base := self childCount.
+	base := self quiescentLedgerCounts at: 1.
 	actor send: #holdUntil: with: flag.
 	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
 	actor send: #note: with: #queued.
@@ -174,7 +174,7 @@ ActorMailboxTest >> testAcceptanceBeforeCancellationKeepsTheAcceptedMessage [
 	kept := SharedStorage size: 1 initial: nil.
 	actor := (self spawn: 'acceptFirst008' log: log capacity: 1 admission: #wait reporter: nil) reference.
 	self settle: actor.
-	base := self childCount.
+	base := self quiescentLedgerCounts at: 1.
 	actor send: #holdUntil: with: flag.
 	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
 	actor send: #note: with: #queued.
@@ -225,7 +225,7 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 	actor := control reference.
 	self settle: actor.
 	self settle: collector.
-	base := self childCount.
+	base := self quiescentLedgerCounts at: 1.
 	actor send: #holdUntil: with: first.
 	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
 	actor send: #holdUntil: with: second.
@@ -284,7 +284,7 @@ ActorMailboxTest >> testActorClosingItselfAnswersEveryWaitingSender [
 	actor := (self spawn: 'selfClosing009' log: log capacity: 2 admission: #wait reporter: collector) reference.
 	self settle: actor.
 	self settle: collector.
-	base := self childCount.
+	base := self quiescentLedgerCounts at: 1.
 	actor send: #closeWhen: with: flag.
 	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
 	request := actor request: #note: with: #queuedRequest.

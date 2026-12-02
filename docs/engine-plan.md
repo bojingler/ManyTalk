@@ -15,7 +15,7 @@ Since then the evidence chose parallel copying alone and parked the concurrent c
 [ADR-033](adr/ADR-033-zoning.md)); section 5 gives the order. The JIT's design round, J0, is
 under way (D163, 2026-12-01): its design is [ADR-036](adr/ADR-036-jit.md), Proposed, its
 questions decided (D164); a cheaper interpreter step, T0, is built (slice WS-T0), and the spike
-comes next.
+(slice WS-J0C) reads go by the record's thresholds; J0's go/no-go is the administrator's.
 
 ## 1. Where it stands
 
