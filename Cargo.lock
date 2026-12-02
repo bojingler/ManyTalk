@@ -247,11 +247,24 @@ dependencies = [
  "mt-core",
  "mt-facilities",
  "mt-heap",
+ "mt-jit",
  "mt-ledger",
  "mt-process",
  "mt-sched",
  "mt-tx",
  "mt-values",
+]
+
+[[package]]
+name = "mt-jit"
+version = "0.7.0"
+dependencies = [
+ "mt-authority",
+ "mt-bytecode",
+ "mt-core",
+ "mt-heap",
+ "mt-platform",
+ "mt-process",
 ]
 
 [[package]]

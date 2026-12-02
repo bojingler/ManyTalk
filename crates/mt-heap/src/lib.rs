@@ -226,7 +226,7 @@ pub use roots::{
 pub use rule::RuleClock;
 pub use space::{
     ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, LEVEL0_CHUNK_WORDS, MEMBER_CHUNK_WORDS,
-    NESTED_CHUNK_WORDS, SPACE_STRIDE,
+    NESTED_CHUNK_WORDS, SPACE_SHIFT, SPACE_STRIDE,
 };
 pub use weak::{
     AttemptOwner, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment, note_inside_attempt,
@@ -240,7 +240,7 @@ use mt_core::{
 use crate::alloc::{Several, WorkerState};
 use crate::gc::Cause;
 use crate::handshake::{Handshake, RoundKind};
-use crate::space::{ChunkTable, SPACE_SHIFT, Shape, Space, View};
+use crate::space::{ChunkTable, Shape, Space, View};
 use crate::store_site::Overwritten;
 
 /// Whether this build compiles the serial copy as the collector's oracle (ADR-032 A.2): the
@@ -272,8 +272,57 @@ const SPACES: usize = 4;
 /// The frozen region's place among the spaces (ADR-033 stage C, G.2).
 pub(crate) const REGION: usize = 2;
 /// What `locate` accepts above a heap's base: its two semispaces' strides and the frozen region's
-/// (ADR-033 stage C, G.2).
-const LOCATE_SPAN: u64 = 3 * SPACE_STRIDE;
+/// (ADR-033 stage C, G.2). Public for the JIT's compiled `locate` (ADR-036 B.7), which keeps the
+/// same check.
+pub const LOCATE_SPAN: u64 = 3 * SPACE_STRIDE;
+
+/// Whether the build observes every reference store at the store site (ADR-033 B.8, G.8): the test
+/// builds `barrier-verify`, whose recorder logs each store, and `frozen-verify`, whose guard
+/// refuses one into the frozen region. The JIT's compiled stores then leave the store to the
+/// interpreter's `set_slot` (ADR-036 B.5; slice WS-J1a), so that neither test misses one; in every
+/// other build the site is the no-op and a compiled store is the plain store.
+pub const STORE_SITE_OBSERVED: bool =
+    cfg!(any(feature = "barrier-verify", feature = "frozen-verify"));
+
+/// What the JIT's compiled code reads of a worker's heap (ADR-036 B.3, B.7; slice WS-J1a): the
+/// worker's attention word, which its polls load, and the space table its `locate` computes with
+/// — the first space's base and, per space, the address of its words and of its bump pointer.
+/// Taken by safe code ([`Heap::jit_view`]) and tied to the heap's borrow (`'h`): the addresses are
+/// the heap's own structures, valid while the heap lives (a collection moves objects, never the
+/// spaces' words or the slot), so a view cannot outlive the heap it names:
+///
+/// ```compile_fail
+/// let view = {
+///     let heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
+///     heap.jit_view()
+/// };
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct JitView<'h> {
+    attention: usize,
+    base: u64,
+    spaces: [[usize; 2]; SPACES],
+    heap: std::marker::PhantomData<&'h Heap>,
+}
+
+impl JitView<'_> {
+    /// The worker's attention word's address (an `AtomicU32`).
+    pub fn attention(&self) -> usize {
+        self.attention
+    }
+
+    /// The first space's virtual base, `locate`'s.
+    pub fn base(&self) -> u64 {
+        self.base
+    }
+
+    /// Per space (`locate`'s four: the two semispaces, the frozen region, an empty fourth): the
+    /// address of its first word and of its bump pointer (an `AtomicUsize`, the index below which
+    /// words are allocated).
+    pub fn spaces(&self) -> [[usize; 2]; SPACES] {
+        self.spaces
+    }
+}
 /// The write guard's fault (ADR-033 stage C, G.8), out of line.
 #[cfg(feature = "frozen-verify")]
 #[cold]
@@ -2420,6 +2469,31 @@ impl Heap {
     #[inline]
     pub fn attention(&self) -> u32 {
         self.slot.attention()
+    }
+
+    /// The view the JIT's compiled code reads (ADR-036 B.3, B.7; [`JitView`]); `None` on Windows'
+    /// reservation arm, whose words compiled code reaches through views (slice J2's).
+    pub fn jit_view(&self) -> Option<JitView<'_>> {
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        {
+            None
+        }
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        {
+            let mut spaces = [[0usize; 2]; SPACES];
+            for (k, space) in self.shared.spaces.iter().enumerate() {
+                spaces[k] = [
+                    space.words.as_ptr() as usize,
+                    std::ptr::from_ref(&space.bump) as usize,
+                ];
+            }
+            Some(JitView {
+                attention: std::ptr::from_ref(self.slot.attention_word()) as usize,
+                base: self.shared.spaces[0].base,
+                spaces,
+                heap: std::marker::PhantomData,
+            })
+        }
     }
 
     /// Adds a worker slot and answers its id (an attach point for another thread;

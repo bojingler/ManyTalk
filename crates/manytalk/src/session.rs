@@ -477,6 +477,53 @@ fn env_gc_frozen_code() -> Option<bool> {
     })
 }
 
+/// Whether a session runs compiled code when neither `--jit` nor `MANYTALK_JIT` says (ADR-036 F,
+/// D164 (2); slice WS-J1a): off until slice J5's go/no-go, `--jit on` the opt-in.
+pub const DEFAULT_JIT: bool = false;
+
+/// `--jit on|off`'s and `MANYTALK_JIT`'s value (ADR-036 B.1; slice WS-J1a): `on` runs the `Plain`
+/// mode's bytecodes as compiled code where it can, `off` the interpreter alone.
+pub fn parse_jit(text: &str) -> Result<bool, String> {
+    match text {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!(
+            "`{text}` is not whether the session runs compiled code: on or off (ADR-036)"
+        )),
+    }
+}
+
+/// The environment's JIT setting (the option first): `MANYTALK_JIT=on|off`. A value that is no
+/// setting is reported on standard error and ignored. Read once a process.
+fn env_jit() -> Option<bool> {
+    static READ: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_JIT").ok()?;
+        match parse_jit(&text) {
+            Ok(setting) => Some(setting),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_JIT ignored: {e}");
+                None
+            }
+        }
+    })
+}
+
+/// B.1's exit stress, a test setting (ADR-036 B.1; slice WS-J1a): `MANYTALK_JIT_STRESS=exit` has
+/// every entry point of compiled code exit once before it runs, `run_jit` entering again at the
+/// same `pc`; any other value is reported on standard error and ignored. Read once a process.
+fn env_jit_stress() -> bool {
+    static READ: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| match std::env::var("MANYTALK_JIT_STRESS") {
+        Ok(text) if text == "exit" => true,
+        Ok(text) => {
+            errln!("manytalk: MANYTALK_JIT_STRESS ignored: `{text}` is not a stress: exit");
+            false
+        }
+        Err(_) => false,
+    })
+}
+
 /// The copy threads a session's start chose (ADR-032 B.4, D.3 to D.6; slice WS-R1P.4): the pool
 /// whose threads the session's heap takes over — holding the count-up's result when one ran —,
 /// its collections' thread count — the count-up's knee, `--gc-threads`' count or D.6's fallback
@@ -601,6 +648,12 @@ pub struct RuntimeOptions {
     /// [`DEFAULT_GC_FROZEN_CODE`], on since slice WS-FC4 ([`RuntimeOptions::gc_frozen_code`];
     /// `HeapConfig::frozen`). On every platform since slice WS-FC2 (Windows' arm).
     pub gc_frozen_code: Option<bool>,
+    /// `--jit on|off` (ADR-036 B.1, F; slice WS-J1a; `None` by default): whether the session runs
+    /// the `Plain` mode's bytecodes as compiled code where it can. Without it `MANYTALK_JIT`, then
+    /// [`DEFAULT_JIT`], off ([`RuntimeOptions::jit`]). Under the parallel executor alone: `--jit
+    /// on` with the reference executor is a usage error (B.8), and the environment's setting is
+    /// ignored there.
+    pub jit: Option<bool>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -632,6 +685,7 @@ impl Default for RuntimeOptions {
             gc_placement: None,
             gc_compact: None,
             gc_frozen_code: None,
+            jit: None,
             clock: Clock::Virtual,
         }
     }
@@ -765,6 +819,18 @@ impl RuntimeOptions {
         self.gc_frozen_code
             .or_else(env_gc_frozen_code)
             .unwrap_or(DEFAULT_GC_FROZEN_CODE)
+    }
+
+    /// Whether the session runs compiled code (ADR-036 B.1, B.8: the option first): under the
+    /// parallel executor `--jit`, else `MANYTALK_JIT`, else [`DEFAULT_JIT`]; under the reference
+    /// executor never.
+    pub fn jit(&self) -> bool {
+        self.is_parallel() && self.jit.or_else(env_jit).unwrap_or(DEFAULT_JIT)
+    }
+
+    /// Whether compiled code carries B.1's exit stress (`MANYTALK_JIT_STRESS=exit`).
+    pub fn jit_stress(&self) -> bool {
+        env_jit_stress()
     }
 
     /// The threads a collection copies with (ADR-032 D.4: the option first): `--gc-threads`, else
@@ -1293,6 +1359,15 @@ impl Session {
         interp.world.set_level0_form(options.level0);
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_ledger(Arc::clone(&ledger));
+        // ADR-036 B.1, C.1 (slice WS-J1a): the session's JIT, its region made before anything
+        // runs; where the system refuses executable memory the session runs interpreted, with one
+        // notice a process.
+        if options.jit()
+            && let Err(refused) = interp.world.enable_jit(options.jit_stress())
+        {
+            static NOTICE: std::sync::Once = std::sync::Once::new();
+            NOTICE.call_once(|| errln!("manytalk: the JIT is off: {refused} (ADR-036 C.1)"));
+        }
         // ADR-023 B.2, C (slice WS-W2.1): the collection hooks — the tag census and the weak
         // policy — eagerly, the scheduler being final, before anything runs or collects.
         interp.install_tag_census();

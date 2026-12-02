@@ -183,6 +183,13 @@ impl WorkerSlot {
         self.attention.load(Ordering::Relaxed)
     }
 
+    /// The attention word itself, whose address the JIT's compiled code polls (ADR-036 B.3;
+    /// [`crate::JitView`]; none on Windows' reservation arm, slice J2's).
+    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+    pub(crate) fn attention_word(&self) -> &AtomicU32 {
+        &self.attention
+    }
+
     /// Asks the worker thread to leave its loop (`ATTN_STOP`); the heap ignores the bit.
     pub fn request_stop(&self) {
         self.attention.fetch_or(ATTN_STOP, Ordering::Release);

@@ -815,6 +815,28 @@ in the `Level0` mode —, never a `TransactionEffectError` outside a transaction
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here; the mode
 constant `Mode::CHAIN` is declared in `mt-interp`, false on the four modes.
 
+## Amendment (ADR-036 B.4: the check in compiled code; slice WS-J1a, 2026-12-02)
+
+ADR-036 B.4 as built by its first part (the administrator's decisions D164 and D167). With
+`--jit on` (off by default), compiled code runs this record's dispatch at every
+`pushReceiverVariable`, `storeReceiverVariable`, `popStoreReceiverVariable` and `pushGlobal`, its
+fast path inline (`mt_jit`'s barrier template): the holder a reference, located, of a format that
+holds oops, without an overflow length, with the slot below its size — `slot_ok` —, then the H1
+tag: tag 1 read plainly and never written, tag 0 and region 0 (`IMAGE_SHARED_TAG`) out of line,
+any other tag probed in the process's own `cache_rd` or `cache_wr` (its way the tag's low bits: two
+loads and a compare). Every refusal and every miss exits to the interpreter at the instruction's
+`pc`, which executes it again: this record's refill-then-re-execute, whose reason — no registers
+spilled around an inline slow path — holds for compiled code too; the faults, the shared protocol
+and the class-side slots stay the interpreter's. Compiled code reads the process's own caches,
+never a copy, so a handshake's flush reaches it at the safepoint at which it reaches the
+interpreter, and the decode's constants (the format kind's and SIZE's fields, the tag's shift, the
+ways) are `mt-core`'s and `mt-authority`'s, so that a change of the header changes the compiled
+check with it. No check is removed: ADR-036 B.4's rule for a later removal — a repeated check of
+one holder for one operation between two consecutive safepoints of one compiled method, by verified
+construction, with its test — is written there before any slice ships one. An outer temporary is
+read as the interpreter reads it (`rt_slot`'s check, no ownership check: a `Context` is the
+runtime's); its store stays the interpreter's in that slice.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

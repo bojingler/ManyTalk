@@ -42,10 +42,17 @@
 //!   SmallInteger and unpacks to the same slot and generation; a [`Pid`] is below 2⁴⁸ and so is a
 //!   SmallInteger too; a valid [`AttemptId`] lies in `1..2⁶⁰`, the payload of an orec.
 //!
-//! This crate performs no allocation, no I/O and no `unsafe` operations; it only names bits
-//! (the xorshift generator is integer arithmetic; [`sync::lock`] only calls `std`'s mutex).
-// The workspace denies `unsafe_code`; this crate is one of the two allowed to opt in (ADR-007),
-// but its current contents need none and the allowance is left unused on purpose.
+//! Since slice WS-J1a (ADR-036 B.10, the administrator's decision D164 (1)) it also holds the
+//! stack type of a process's two stacks, [`Stack`]: a growable array whose header — the first
+//! element's address, the length, the capacity — is `#[repr(C)]`, so that the JIT's compiled
+//! code can be lent its raw parts.
+//!
+//! Apart from [`Stack`], which allocates its storage as a `Vec` does, this crate performs no
+//! allocation, no I/O and no `unsafe` operations; it only names bits (the xorshift generator is
+//! integer arithmetic; [`sync::lock`] only calls `std`'s mutex).
+// The workspace denies `unsafe_code`; this crate is one of the crates allowed to opt in (ADR-007),
+// and since slice WS-J1a uses the allowance in one module alone, `stack` (ADR-036 B.10; ADR-007's
+// amendment of that slice), whose every block carries its `// SAFETY:` comment.
 
 mod categories;
 mod header;
@@ -54,6 +61,7 @@ pub mod layout;
 pub mod no_alloc;
 mod oop;
 pub mod rng;
+pub mod stack;
 pub mod sync;
 
 pub use categories::{
@@ -68,3 +76,4 @@ pub use ids::{
 pub use no_alloc::NoAllocZone;
 pub use oop::{Oop, OopKind};
 pub use rng::Xorshift64Star;
+pub use stack::Stack;

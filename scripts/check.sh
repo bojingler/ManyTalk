@@ -191,6 +191,11 @@ lane_p() {
     step "the command line's page names every command, option, variable and feature (docs/cli.md)"
     python3 -I tools/cli_doc_check.py
 
+    # ADR-036 A.2 (slice WS-J1a): the JIT's encoder's golden encodings against the system's
+    # assembler for arm64, where one is installed (a skip line where none is).
+    step "the JIT's golden encodings against the system's assembler (tools/a64_golden_check.py)"
+    python3 -I tools/a64_golden_check.py
+
     # D161 (slice WS-K52): the tracked THIRD-PARTY-NOTICES.txt is what the generator writes for the
     # toolchain, the list and the records, a failure otherwise; for a toolchain the list is not
     # for, a warning naming the refresh (D154).

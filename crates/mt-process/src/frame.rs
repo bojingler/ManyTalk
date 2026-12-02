@@ -2,7 +2,7 @@
 //! continuation frames of primitives, markers, and the pending control transfer an unwind
 //! carries.
 
-use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, ScopeIdx};
+use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, ScopeIdx, Stack};
 
 use crate::attempt::RetryWait;
 
@@ -20,7 +20,13 @@ pub struct FrameRef {
 }
 
 /// What kind of activation a frame is.
+///
+/// A defined tag-and-payload layout, `#[repr(C, u8)]` (ADR-036 B.10; ADR-003's amendment of slice
+/// WS-J1a): the tag byte first — `Method` 0, `Block` 1, `Native` 2 ([`FrameKind::METHOD_TAG`],
+/// [`FrameKind::BLOCK_TAG`], [`FrameKind::NATIVE_TAG`]) —, which compiled code tests, then the
+/// payload, a native frame's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C, u8)]
 pub enum FrameKind {
     /// A method activation (`code` is a `CompiledMethod`).
     Method,
@@ -37,7 +43,11 @@ pub enum FrameKind {
 /// frame is discarded; `AbortBoundary` makes handler search interceptable (§18.2, M5; from M6
 /// also a layer's `NestedBoundary` and a member's `ChildBoundary`, ADR-020 A.2);
 /// `ScopeBoundary` marks a task scope's exit frame (ADR-018 E.6).
+///
+/// `#[repr(C, u8)]` (ADR-036 B.10; ADR-003's amendment of slice WS-J1a): the tag byte first,
+/// `None` 0 ([`Marker::NONE_TAG`]), which compiled code tests, then a byte of payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C, u8)]
 pub enum Marker {
     /// No marker.
     None,
@@ -507,23 +517,30 @@ pub enum ExitTransfer {
 /// indexed part and `base..base + num_temps` is unused: the interpreter's materialisation sets
 /// those slots to `nil`, so that the process's trace keeps nothing alive through them (ADR-032 F
 /// item 1). The caller is always the frame below.
+///
+/// **The record's layout** (ADR-036 B.10; ADR-003's amendment of slice WS-J1a): `#[repr(C)]`, its
+/// fields at fixed offsets in the order declared here (the larger first, so that padding stays
+/// out), so that the JIT's compiled code reads and writes them where the interpreter does; its
+/// enums [`FrameKind`] and [`Marker`] `#[repr(C, u8)]`. 160 bytes, where Rust's own layout packed
+/// 136: the C layouts give up the niche packing of `FrameKind`'s tag, and the code field adds 24.
+///
+/// **The code field** — [`jit_index`](Self::jit_index), [`jit_flush`](Self::jit_flush),
+/// [`jit_cont_pc`](Self::jit_cont_pc), [`jit_cont`](Self::jit_cont) — names the compiled code the
+/// frame runs: its index in the code table with the flush count under which it was written, so
+/// that a frame from before a flush, or from another table, finds its code gone; and the native
+/// continuation of its last compiled send with the `pc` it belongs to (B.10: a compiled return
+/// jumps to it only while both match). Zero is "not looked up". The interpreter never reads or
+/// clears it; `Frame::new` zeroes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub struct Frame {
     /// The kind.
     pub kind: FrameKind,
-    /// The marker.
-    pub marker: Marker,
     /// The `CompiledMethod` or `CompiledBlock` executing; for a native frame the method the
     /// primitive belongs to (or `Oop::NULL`).
     pub code: Oop,
     /// The `Bytes` object holding the bytecodes (`Oop::NULL` for native frames).
     pub bytecodes: Oop,
-    /// The program counter: offset of the next instruction.
-    pub pc: u32,
-    /// Index of the first temporary in the value stack.
-    pub base: u32,
-    /// Number of temporaries, arguments included (the operand area starts at `base + num_temps`).
-    pub num_temps: u16,
     /// The receiver.
     pub receiver: Oop,
     /// The `BlockClosure` of a block frame, else `Oop::NULL`.
@@ -539,6 +556,28 @@ pub struct Frame {
     pub generation: u64,
     /// Attempt epoch at activation (ADR-006 hook 3; 0 outside transactions).
     pub epoch: u64,
+    /// The program counter: offset of the next instruction.
+    pub pc: u32,
+    /// Index of the first temporary in the value stack.
+    pub base: u32,
+    /// Number of temporaries, arguments included (the operand area starts at `base + num_temps`).
+    pub num_temps: u16,
+    /// The marker.
+    pub marker: Marker,
+    /// The `pc` the native continuation [`jit_cont`](Self::jit_cont) belongs to (ADR-036 B.10;
+    /// written by compiled sends from slice J1b on).
+    pub jit_cont_pc: u32,
+    /// The compiled code's index in the code table (ADR-036 B.10), valid while
+    /// [`jit_flush`](Self::jit_flush) is the table's flush count.
+    pub jit_index: u32,
+    /// The code table's flush count under which [`jit_index`](Self::jit_index) was written, 0 for
+    /// none (ADR-036 A.4, B.10): a flush advances the count, so that every frame's index goes
+    /// stale. Each worker's table counts its flushes from a number no other table uses (slice
+    /// WS-J1a: code per worker), so that a frame another worker ran last finds its index stale too.
+    pub jit_flush: u32,
+    /// The native continuation of the frame's last compiled send, the entry of the `pc` after it,
+    /// 0 for none (ADR-036 B.10; from slice J1b on). The interpreter never clears it.
+    pub jit_cont: u64,
 }
 
 impl Frame {
@@ -559,6 +598,10 @@ impl Frame {
             context: Oop::NULL,
             generation: 0,
             epoch: 0,
+            jit_cont_pc: 0,
+            jit_index: 0,
+            jit_flush: 0,
+            jit_cont: 0,
         }
     }
 
@@ -594,6 +637,91 @@ impl Frame {
         if let FrameKind::Native(kind) = &mut self.kind {
             kind.trace(visitor);
         }
+    }
+}
+
+impl FrameKind {
+    /// The tag byte of [`FrameKind::Method`] (`#[repr(C, u8)]`'s declaration order).
+    pub const METHOD_TAG: u8 = 0;
+    /// The tag byte of [`FrameKind::Block`].
+    pub const BLOCK_TAG: u8 = 1;
+    /// The tag byte of [`FrameKind::Native`].
+    pub const NATIVE_TAG: u8 = 2;
+}
+
+impl Marker {
+    /// The tag byte of [`Marker::None`] (`#[repr(C, u8)]`'s declaration order).
+    pub const NONE_TAG: u8 = 0;
+}
+
+/// A process's frame records with the generation counter beside their header (ADR-036 B.10;
+/// ADR-003's amendment of slice WS-J1a): `Process.frames`. `#[repr(C)]`, the records'
+/// [`Stack`] first and the counter [`Process::push_frame`](crate::Process::push_frame) stamps
+/// after it, so that compiled code reaches both from one address. It reads as the records'
+/// stack (`Deref`), so `frames.len()`, `frames.push(..)`, `frames[i]` and the slice's methods
+/// read as they did on a `Vec<Frame>`.
+#[derive(Clone, Debug, Default)]
+#[repr(C)]
+pub struct FrameStack {
+    records: Stack<Frame>,
+    generation: u64,
+}
+
+impl FrameStack {
+    /// The offset of the generation counter from the frame stack's address.
+    pub const GENERATION_OFFSET: usize = std::mem::offset_of!(FrameStack, generation);
+
+    /// No frames, the counter at 0.
+    pub const fn new() -> FrameStack {
+        FrameStack {
+            records: Stack::new(),
+            generation: 0,
+        }
+    }
+
+    /// The generation counter: the stamp of the last frame pushed.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Advances the generation counter and answers the new stamp (`push_frame`'s).
+    pub(crate) fn next_generation(&mut self) -> u64 {
+        self.generation += 1;
+        self.generation
+    }
+}
+
+impl std::ops::Deref for FrameStack {
+    type Target = Stack<Frame>;
+
+    #[inline(always)]
+    fn deref(&self) -> &Stack<Frame> {
+        &self.records
+    }
+}
+
+impl std::ops::DerefMut for FrameStack {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Stack<Frame> {
+        &mut self.records
+    }
+}
+
+impl<'a> IntoIterator for &'a FrameStack {
+    type Item = &'a Frame;
+    type IntoIter = std::slice::Iter<'a, Frame>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.records.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut FrameStack {
+    type Item = &'a mut Frame;
+    type IntoIter = std::slice::IterMut<'a, Frame>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.records.iter_mut()
     }
 }
 
@@ -703,4 +831,56 @@ pub enum TempLocation {
         /// The absolute slot index inside it.
         slot: usize,
     },
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use std::mem::{offset_of, size_of};
+
+    /// ADR-036 B.10: the record's C layout, which compiled code reads at these offsets.
+    #[test]
+    fn the_frame_record_has_its_c_layout() {
+        assert_eq!(
+            size_of::<FrameKind>(),
+            56,
+            "a tag byte, then the native state at 8"
+        );
+        assert_eq!(size_of::<Marker>(), 2, "a tag byte and a byte of payload");
+        assert_eq!(size_of::<Frame>(), 160);
+        assert_eq!(offset_of!(Frame, kind), 0);
+        assert_eq!(offset_of!(Frame, code), 56);
+        assert_eq!(offset_of!(Frame, receiver), 72);
+        assert_eq!(offset_of!(Frame, context), 104);
+        assert_eq!(offset_of!(Frame, pc), 128);
+        assert_eq!(offset_of!(Frame, base), 132);
+        assert_eq!(offset_of!(Frame, num_temps), 136);
+        assert_eq!(offset_of!(Frame, marker), 138);
+        assert_eq!(offset_of!(Frame, jit_cont_pc), 140);
+        assert_eq!(offset_of!(Frame, jit_index), 144);
+        assert_eq!(offset_of!(Frame, jit_flush), 148);
+        assert_eq!(offset_of!(Frame, jit_cont), 152);
+    }
+
+    /// The tag bytes compiled code tests are the declaration order (`mt-jit`'s tests read them
+    /// from records, which takes `unsafe`).
+    #[test]
+    fn the_tag_bytes_are_the_declaration_order() {
+        assert_eq!(FrameKind::METHOD_TAG, 0);
+        assert_eq!(FrameKind::BLOCK_TAG, 1);
+        assert_eq!(FrameKind::NATIVE_TAG, 2);
+        assert_eq!(Marker::NONE_TAG, 0);
+    }
+
+    #[test]
+    fn the_generation_counter_lies_beside_the_frames_header() {
+        assert_eq!(FrameStack::GENERATION_OFFSET, size_of::<Stack<Frame>>());
+        let mut frames = FrameStack::new();
+        assert_eq!(frames.next_generation(), 1);
+        frames.push(Frame::new(FrameKind::Block, Oop::NULL, 0, 0, Oop::NULL));
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames.generation(), 1);
+        frames.clear();
+        assert_eq!(frames.generation(), 1, "emptying keeps the count");
+    }
 }

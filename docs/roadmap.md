@@ -48,7 +48,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J1a: the crate `mt-jit`, `mt-core`'s stack type, the frame record, the executable region, `run_jit` with its entry points, compiled code without sends (each send an exit), behind `--jit on` / `off`, off by default | [ADR-036](adr/ADR-036-jit.md) F, B.10, C | running (WS-J1a, from 2026-12-02) | its flag-off guard rows: a row above 1.03 at both layouts goes to the administrator |
+| 1 | J1a: the crate `mt-jit`, `mt-core`'s stack type, the frame record, the executable region, `run_jit` with its entry points, compiled code without sends (each send an exit), behind `--jit on` / `off`, off by default | [ADR-036](adr/ADR-036-jit.md) F, B.10, C | built on its branch (WS-J1a, 2026-12-02): the image suite with `--jit on` and under its exit stress the reference executor's; the guard rows' holds the night of 2026-12-02 | its flag-off guard rows: a row above 1.03 at both layouts goes to the administrator |
 | 2 | J1b: inline caches, linked frames and returns, the closures' activations, the region's flush | ADR-036 F, A.4, B.6 | after J1a | — |
 | 3 | J1c: the oracle, the exit and GC stresses, the gates with the JIT on, the readings | ADR-036 F, B.8 | after J1b | — |
 | 4 | J2: x86-64 and Windows (templates, the region by dual mapping, the gates on Windows) | ADR-036 F, C.3 | after J1b | the administrator's Windows visits, each told a day ahead |

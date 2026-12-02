@@ -3885,3 +3885,17 @@ helper's shadow slides into a buffer, and only a heap with copy threads takes he
 rewrite now leaves a reference into the region as it is, as the rewrite in place does; the
 compaction against the layout oracle with the slide cut into shadows, the buffers among the slid
 words, is in `frozen_tests` at every thread count. At `off` nothing changed.
+
+## Amendment (ADR-036 B.2: the JIT's code table among the roots; slice WS-J1a, 2026-12-02)
+
+A.5 as built for the JIT. Compiled code embeds no reference — literals, selectors and bindings are
+read through the frame's method; `nil`, `true` and `false` from a context taken again after every
+point at which a collection may run —, so no copy, compaction or re-form patches code. The code
+table's references, each entry's method or block, are kept beside the native table in the worker's
+interpreter (`Interpreter::jit_methods`) and handed by its `Roots::trace` in the same order at both
+of a compaction's visits, among the interpreter's other roots; the table is keyed by identity hash
+(H1, stable across moves), so that no visit rebuilds anything and the test builds' third, read-only
+visit hands the rewrite's mapping in order. They stay with the interpreter while it is lent to a
+collection inside a helper call, when the native half is taken out. Slice J1a holds them strongly
+(ADR-036 B.2's weak hold comes with slice J1b's flush), bounded by the region: a full region takes
+no entry.
