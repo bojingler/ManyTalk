@@ -2244,7 +2244,7 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     shares and the classes of the types; every control entry under the bound at the largest
     integers.
 
-## Implementation notes of slice tessera-hood-clock (H13, a clock that counts through sleep; 2026-12-02 23:42 to 2026-12-03 CHECKS-END)
+## Implementation notes of slice tessera-hood-clock (H13, a clock that counts through sleep; 2026-12-02 23:42 to 2026-12-03 00:35)
 
 TM4's slice 4f needs it: the holder of fencing mechanism 3's lease must stop acting before its
 lease ends by a timer "that keeps counting while its machine is suspended" (Appendix A L3307;
@@ -2353,4 +2353,19 @@ Web-Server are main's areas, so it stays on the branch until the merge (T4, T29)
   swapped, and that copy, run on macOS, answered `None` for clock 7 — the failure path. The
   Windows arm was linted for both Windows targets, never linked nor run; its first check on
   Windows is `cargo test -p mt-platform --test clock`.
-- **Checks** CHECKS-TEXT
+- **Checks** (targeted, D137; 2026-12-02 23:55 to 2026-12-03 00:30): rustfmt; `cargo test` for
+  `mt-platform` (51: 47 unit tests and `tests/clock.rs`' 4, that binary also 30 times over),
+  `mt-net` (62), `mt-tx` (9), `mt-interp` (every binary: 242 passed, and `jit`'s
+  `the_jit_answers_as_the_interpreter` failing as on the base, where it compares an oop's address,
+  already reported to main) and `manytalk` (every binary: 390 passed, 2 ignored as before;
+  `run`'s `the_session_counts_its_copy_threads_up_at_its_start` failed once under the suite's
+  load — the count-up under `--heap-limit 32M` read `#budget` where it expects `#memory` — and
+  passed alone; nothing of the slice is on its path); `-p mt-syntax --test corpus_syntax`; clippy
+  (`--all-targets`, `-D warnings`) for the five crates natively, for `x86_64-pc-windows-msvc` and
+  with `--all-features` for `aarch64-pc-windows-msvc`, and rustdoc (`-D warnings`) natively and
+  for `x86_64-pc-windows-msvc`; the Linux arm in its swapped copy (above); the image built (0
+  errors, 0 warnings) and `manytalk lint corpus` at 0; Web-Server's 119 tests with the release
+  binary under the reference executor, `--parallel`, `--level0` and `--level0=broad`, and
+  `SystemClockTest` over seeds 1..30 under both executors; the manual check's two expressions
+  under `manytalk run`, the machine awake (the second with a sleep of 1 s: `#(1001 1001)`);
+  `docs_check` and `cli_doc_check` — all green.
