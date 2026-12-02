@@ -281,7 +281,8 @@ pub const LOCATE_SPAN: u64 = 3 * SPACE_STRIDE;
 /// refuses one into the frozen region. The JIT's compiled stores then leave the store to the
 /// interpreter's `set_slot` (ADR-036 B.5; slice WS-J1a), so that neither test misses one; in every
 /// other build the site is the no-op and a compiled store is the plain store.
-pub const STORE_SITE_OBSERVED: bool = cfg!(any(feature = "barrier-verify", feature = "frozen-verify"));
+pub const STORE_SITE_OBSERVED: bool =
+    cfg!(any(feature = "barrier-verify", feature = "frozen-verify"));
 
 /// What the JIT's compiled code reads of a worker's heap (ADR-036 B.3, B.7; slice WS-J1a): the
 /// worker's attention word, which its polls load, and the space table its `locate` computes with

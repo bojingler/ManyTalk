@@ -1,0 +1,235 @@
+//! The crate's tests: the region's W^X and coherence on arm64 (C.5's items 2 to 4 in the test
+//! binary), the frame record's tag bytes as compiled code reads them, the trampoline and the
+//! compiler's entry points and refusals. The templates' behaviour on real frames is tested through
+//! `mt-interp` with the image (doits with the JIT on, off and under the exit stress; the image
+//! suite against the reference executor).
+
+use mt_bytecode::{Instruction, SpecialSelector};
+use mt_core::Oop;
+use mt_process::{Frame, FrameKind, Marker, NativeKind};
+
+use super::compile::{self, MethodInfo};
+use super::{CompileError, Helpers};
+
+fn bytecodes(instrs: &[Instruction]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for i in instrs {
+        i.encode(&mut out);
+    }
+    out
+}
+
+fn helpers() -> Helpers {
+    Helpers { create_block: 0 }
+}
+
+#[test]
+fn the_trampoline_assembles() {
+    let (code, exit) = compile::trampoline();
+    assert!(exit > 0 && exit < code.len());
+    assert_eq!(code.len() % 4, 0);
+}
+
+/// The tag bytes compiled code tests are the records' first bytes (ADR-036 B.10).
+#[test]
+fn the_frame_records_tag_bytes_are_the_declared_ones() {
+    fn first_byte<T>(value: &T) -> u8 {
+        // SAFETY: a `#[repr(C, u8)]` enum (or a `#[repr(C)]` record starting with one) begins with
+        // its tag byte, initialised; the read is within the value, borrowed for the call.
+        unsafe { std::ptr::from_ref(value).cast::<u8>().read() }
+    }
+    let mut frame = Frame::new(FrameKind::Method, Oop::NULL, 0, 0, Oop::NULL);
+    assert_eq!(first_byte(&frame), FrameKind::METHOD_TAG);
+    frame.kind = FrameKind::Block;
+    assert_eq!(first_byte(&frame), FrameKind::BLOCK_TAG);
+    frame.kind = FrameKind::Native(NativeKind::AfterFault(mt_process::FaultCompletion::Discard));
+    assert_eq!(first_byte(&frame), FrameKind::NATIVE_TAG);
+    assert_eq!(first_byte(&Marker::None), Marker::NONE_TAG);
+    assert_ne!(
+        first_byte(&Marker::Unwind { done: false }),
+        Marker::NONE_TAG
+    );
+}
+
+#[test]
+fn the_entry_points_are_b1s_with_their_depths() {
+    use Instruction as I;
+    // `^ t0 + t1` with a backward jump around nothing: 0 pushTemporary 0, 1.. pushTemporary 1,
+    // sendSpecial +, returnMethod.
+    let code = bytecodes(&[
+        I::PushTemporary(0),
+        I::PushTemporary(1),
+        I::SendSpecial(SpecialSelector::Plus),
+        I::Send {
+            selector: 0,
+            arity: 0,
+        },
+        I::ReturnMethod,
+    ]);
+    let info = MethodInfo {
+        bytecodes: &code,
+        num_temps: 2,
+        literals: 1,
+    };
+    let out = compile::compile(&info, false, 0x1000, helpers()).unwrap();
+    let pcs: Vec<(u32, u32)> = out.entries.iter().map(|e| (e.pc, e.depth)).collect();
+    let decoded: Vec<u32> = {
+        let mut pcs = Vec::new();
+        let mut pc = 0;
+        while pc < code.len() {
+            pcs.push(pc as u32);
+            pc = Instruction::decode(&code, pc).unwrap().1;
+        }
+        pcs
+    };
+    // pc 0 (depth 0); the sendSpecial's own pc (depth 2) and the pc after it (depth 1, the send);
+    // the pc after the send (depth 1, the return).
+    assert_eq!(
+        pcs,
+        vec![
+            (decoded[0], 0),
+            (decoded[2], 2),
+            (decoded[3], 1),
+            (decoded[4], 1)
+        ]
+    );
+    assert_eq!(out.max_depth, 2);
+    assert!(out.entries.iter().all(|e| e.entry == e.resume));
+    // Under the stress each entry's resumption lies past its stress exit.
+    let stressed = compile::compile(&info, true, 0x1000, helpers()).unwrap();
+    assert!(stressed.entries.iter().all(|e| e.resume == e.entry + 4));
+}
+
+#[test]
+fn unverified_and_unresolved_code_is_refused() {
+    use Instruction as I;
+    fn info(code: &[u8]) -> MethodInfo<'_> {
+        MethodInfo {
+            bytecodes: code,
+            num_temps: 0,
+            literals: 0,
+        }
+    }
+    // A pop of nothing.
+    let code = bytecodes(&[I::Pop, I::ReturnMethod]);
+    assert_eq!(
+        compile::compile(&info(&code), false, 0, helpers()).err(),
+        Some(CompileError::Unverified)
+    );
+    // Depths that disagree where two paths meet: true jumps over a push.
+    let code = bytecodes(&[
+        I::PushTrue,
+        I::JumpIfTrue(1),
+        I::PushNil,
+        I::PushNil,
+        I::ReturnMethod,
+    ]);
+    assert_eq!(
+        compile::compile(&info(&code), false, 0, helpers()).err(),
+        Some(CompileError::Unverified)
+    );
+    // A jump past the end.
+    let code = bytecodes(&[I::Jump(200), I::PushNil, I::ReturnMethod]);
+    assert_eq!(
+        compile::compile(&info(&code), false, 0, helpers()).err(),
+        Some(CompileError::Unresolved)
+    );
+    assert_eq!(
+        compile::compile(&info(&[]), false, 0, helpers()).err(),
+        Some(CompileError::Undecodable)
+    );
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod arm64 {
+    use mt_platform::CodeRegion;
+
+    use crate::a64::{Asm, R};
+
+    /// `mov w0, #42; ret` written and published, called (C.5 item 2).
+    fn published_42() -> (CodeRegion, usize) {
+        let mut region = CodeRegion::new(1 << 16).expect("a MAP_JIT region");
+        let mut a = Asm::new();
+        a.movz(R(0), 42, 0);
+        a.ret();
+        a.finish().unwrap();
+        let bytes = a.bytes();
+        region.write(0, &bytes).unwrap();
+        region.publish(bytes.len()).unwrap();
+        let at = region.base();
+        (region, at)
+    }
+
+    fn call(at: usize) -> u64 {
+        // SAFETY: `at` is code published in a live region (written with the thread's protection
+        // off, then on, made coherent) that follows the C calling convention: no arguments, the
+        // answer in `x0`, nothing else written, `ret` at the end.
+        unsafe {
+            let f = std::mem::transmute::<usize, unsafe extern "C" fn() -> u64>(at);
+            f()
+        }
+    }
+
+    #[test]
+    fn published_code_runs_and_another_thread_runs_it_while_this_one_writes() {
+        let (mut region, at) = published_42();
+        assert_eq!(call(at), 42);
+        // C.5 item 3: a second thread calls the function while this one writes further on.
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let runner = {
+            let stop = std::sync::Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let mut calls = 0u64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) || calls == 0 {
+                    assert_eq!(call(at), 42);
+                    calls += 1;
+                }
+                calls
+            })
+        };
+        let mut a = Asm::new();
+        a.movz(R(0), 7, 0);
+        a.ret();
+        a.finish().unwrap();
+        let bytes = a.bytes();
+        for k in 1..2000usize {
+            let off = 16 * k;
+            region.write(off, &bytes).unwrap();
+            region.publish(off + bytes.len()).unwrap();
+            assert_eq!(call(region.base() + off), 7);
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(runner.join().unwrap() > 0);
+    }
+
+    /// C.5 item 4: a store into the region by a thread whose protection is on faults (W^X), in a
+    /// child process: this test binary run again for the store alone.
+    #[test]
+    fn a_store_into_the_region_with_the_protection_on_faults() {
+        if std::env::var_os("MT_JIT_WX_CHILD").is_some() {
+            let (_region, at) = published_42();
+            // SAFETY: none in the sense of memory: this store into the published, executable
+            // region must fault (the point of the test), in a child process that exists for it.
+            unsafe { (at as *mut u32).write_volatile(0) };
+            // Not reached when W^X holds.
+            std::process::exit(0);
+        }
+        let exe = std::env::current_exe().unwrap();
+        let status = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "tests::arm64::a_store_into_the_region_with_the_protection_on_faults",
+                "--nocapture",
+            ])
+            .env("MT_JIT_WX_CHILD", "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert!(
+            status.signal().is_some(),
+            "the store did not fault: {status:?}"
+        );
+    }
+}
