@@ -63,6 +63,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   (`Plain` 1.00 to 1.01); with it on, `loop` takes 0.09 of main's time, `Plain` 0.92, and the
   send-heavy programs 1.05 to 1.08, every send two exits until J1b (`RESULTS.md`, "J1a: the
   flag-off guard rows (WS-J1a)").
+- **The JIT's second part: compiled sends and returns, behind `--jit on`** (ADR-036 F's J1b; the
+  administrator's decisions D164 and D167; slice WS-J1b). A send in compiled code tries its
+  worker's inline cache — the receiver's class index and the code-modification epoch it was filled
+  under, held as data, never an oop — and pushes the callee's frame record and enters its code; on
+  a miss it calls the interpreter's own send (its prelude, lookup, primitives, markers,
+  `doesNotUnderstand:`), entering at once the code of a method or block the send activated, so
+  that blocks run compiled as methods do. A return pops its frame and goes on in its caller's
+  code, found in the worker's own table by the send site the caller's record names; a marker, a
+  handler list or a caller without code leaves it to the interpreter. The outer temporaries' stores
+  are compiled too. The code is shared by the workers: one code table per session, a method
+  compiled once and published under the table's lock, an `isb` before a worker's first jump into
+  newer code (ADR-015's new hand-over row H11), the table holding its methods weakly; when the code
+  budget or the table is full, the region is flushed whole in a world stop
+  (`MANYTALK_JIT_CODE_BUDGET`, 16K to 1G, `64M` by default). `MANYTALK_JIT_STATS` writes the JIT's
+  counts, exits by cause among them, as a command returns. The answers, exceptions and step counts
+  stay the interpreter's; `--jit off` is still the default.
 
 ### Changed
 

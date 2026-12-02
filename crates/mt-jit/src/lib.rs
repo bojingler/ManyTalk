@@ -884,10 +884,12 @@ impl Jit {
             self.local.insert(hash, idx);
             return Lookup::Found(idx);
         }
-        if table.rewind_pending || table.entries.len() >= region.max_entries {
-            if !table.rewind_pending {
-                region.flush_wanted.store(true, Ordering::Relaxed);
-            }
+        // A flush waiting for its rewind: taken now if no worker executes compiled code.
+        if table.rewind_pending && !region.try_rewind(&mut table) {
+            return Lookup::Full;
+        }
+        if table.entries.len() >= region.max_entries {
+            region.flush_wanted.store(true, Ordering::Relaxed);
             return Lookup::Full;
         }
         let Ok(idx) = u32::try_from(table.entries.len()) else {

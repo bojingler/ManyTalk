@@ -344,6 +344,162 @@ mod arm64 {
         assert_eq!(careless_run(true, 1, 64), (EXIT_RESULT, 1 + 1));
     }
 
+    /// A safe runtime whose send leaves the frames otherwise than any send does (slice WS-J1b): it
+    /// pushes `pushes` operands and, with `frame`, a method activation whose base lies far past
+    /// the value stack, then answers that the send went.
+    struct CarelessSender {
+        heap: Heap,
+        epoch: AtomicU64,
+        pushes: usize,
+        frame: bool,
+    }
+
+    impl Runtime for CarelessSender {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _process: &mut Process, _literal: u32) -> bool {
+            false
+        }
+
+        fn send(
+            &mut self,
+            process: &mut Process,
+            _kind: crate::SendKind,
+            _arity: u32,
+        ) -> crate::SendOutcome {
+            for _ in 0..self.pushes {
+                process.stack.push(Oop::small_integer(5).unwrap());
+            }
+            if self.frame {
+                process.frames.push(Frame::new(
+                    FrameKind::Method,
+                    Oop::NULL,
+                    1 << 30,
+                    3,
+                    Oop::NULL,
+                ));
+            }
+            crate::SendOutcome::Went(None)
+        }
+    }
+
+    /// `send` of literal 0 with no argument, then `pushThisContext` (an exit), on a frame of no
+    /// method: the exit's cause, the value stack's length and the frames' count.
+    fn careless_send(pushes: usize, frame: bool) -> (u32, usize, usize) {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut jit = Jit::new(region);
+        let mut code = Vec::new();
+        Instruction::PushSelf.encode(&mut code);
+        Instruction::Send {
+            selector: 0,
+            arity: 0,
+        }
+        .encode(&mut code);
+        Instruction::PushThisContext.encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let idx = add(&mut jit, 77);
+        jit.compile(idx, &info).unwrap();
+        let at = jit.entry(idx, 0, false).unwrap();
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        let mut rt = CarelessSender {
+            heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
+            pushes,
+            frame,
+        };
+        let (cause, _) = jit.run(&mut process, &mut rt, at, 1_000_000).unwrap();
+        assert!(process.stack.len() <= process.stack.capacity());
+        (cause, process.stack.len(), process.frames.len())
+    }
+
+    /// The send helper's checks (slice WS-J1b): a send that leaves the caller's operands as the
+    /// instruction does goes on in compiled code (here to the exit after it); one that leaves
+    /// more, or pushes a frame whose code the worker does not hold (its base far past the stack),
+    /// hands the frames to `run_jit` (`reenter`), compiled code entering nothing.
+    #[test]
+    fn a_careless_runtimes_send_cannot_make_compiled_code_run_on_its_frames() {
+        // The receiver's slot left holding a word: the operands as the instruction leaves them.
+        assert_eq!(careless_send(0, false), (EXIT_STEP_CONTEXT, 1 + 1, 1));
+        // More operands than the send leaves.
+        assert_eq!(careless_send(1, false).0, crate::EXIT_REENTER);
+        assert_eq!(careless_send(5, false).0, crate::EXIT_REENTER);
+        // A frame the worker holds no code for.
+        assert_eq!(careless_send(0, true), (crate::EXIT_REENTER, 1 + 1, 2));
+    }
+
+    /// The flush's rewind (A.4; slice WS-J1b) waits while a worker executes compiled code: the
+    /// table is emptied and the flush count advanced at once, but no compilation succeeds — the
+    /// code's space is not taken back — until the worker's flag is clear.
+    #[test]
+    fn the_flush_takes_the_code_back_only_when_no_worker_executes_it() {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut a = Jit::new(std::sync::Arc::clone(&region));
+        let mut b = Jit::new(std::sync::Arc::clone(&region));
+        let mut code = Vec::new();
+        Instruction::PushNil.encode(&mut code);
+        Instruction::ReturnMethod.encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 0,
+        };
+        let idx = add(&mut a, 1);
+        a.compile(idx, &info).unwrap();
+        let used = region.used();
+        let before = region.flush_count();
+        // Worker `b` in compiled code (its entry's flag), `a` flushing.
+        assert!(b.enter_code(before));
+        a.flush();
+        assert_ne!(region.flush_count(), before, "the count advanced");
+        assert_eq!(region.entries(), 0, "the table emptied");
+        assert_eq!(
+            a.find_or_add(2, |_| false, |_| true),
+            Lookup::Full,
+            "no entry, no compilation, while a worker may run the old code"
+        );
+        assert_eq!(region.used(), used, "nothing taken back");
+        // `b` comes back from a helper: the count moved, so it leaves compiled code.
+        assert!(
+            !b.enter_code(before),
+            "no return into code of the old count"
+        );
+        b.leave_code();
+        let idx = add(&mut a, 2);
+        a.compile(idx, &info).unwrap();
+        assert!(
+            region.used() < used + 16,
+            "the space taken back: {}",
+            region.used()
+        );
+        b.sync();
+        assert_eq!(b.flush_count(), region.flush_count());
+    }
+
     /// `mov w0, #42; ret` written and published, called (C.5 item 2).
     fn published_42() -> (CodeRegion, usize) {
         let mut region = CodeRegion::new(1 << 16).expect("a MAP_JIT region");
