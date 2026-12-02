@@ -40,19 +40,20 @@ CapturePlanTest >> planUnder: aPlan [
 
 { #category : #fixture }
 CapturePlanTest >> quiescentLedgerCounts [
-	"RuntimeDiagnostics ledgerCounts (§31) once they have held still across 1000 yields in a row,
-	at most 2000000 yields (slice WS-K58). The counts are session-wide: every accepted actor
-	message holds a child record until it settles, and every future and task until it does, so
-	the children an earlier test leaves behind settle while a later test runs — the announcements
-	SystemChangeNotifier has still to deliver after a test that installs and removes many methods
-	among them. A baseline read once the ledger holds still leaves out what earlier tests left
-	running. The wait is a polling loop that yields, like the conformance cases' waits, which
-	both executors serve: the reference executor runs the other processes at each yield, the
-	parallel one on its other workers as well."
+	"RuntimeDiagnostics ledgerCounts (§31) once they have held still across 1000 yields in a row
+	(slice WS-K58). The counts are session-wide: every accepted actor message holds a child
+	record until it settles, and every future and task until it does, so the children an earlier
+	test leaves behind settle while a later test runs — the announcements SystemChangeNotifier
+	has still to deliver after a test that installs and removes many methods among them. A
+	baseline read once the ledger holds still leaves out what earlier tests left running. The
+	wait is a polling loop that yields, like the conformance cases' waits, which both executors
+	serve: the reference executor runs the other processes at each yield, the parallel one on its
+	other workers as well. A ledger that has not held still within 200000 yields fails the test,
+	saying so, rather than answering a baseline that is still moving (slice WS-K58b)."
 	| var counts var still |
 	counts := RuntimeDiagnostics ledgerCounts.
 	still := 0.
-	1 to: 2000000 do: [ :i |
+	1 to: 200000 do: [ :i |
 		| now |
 		Processor yield.
 		now := RuntimeDiagnostics ledgerCounts.
@@ -63,7 +64,8 @@ CapturePlanTest >> quiescentLedgerCounts [
 			ifFalse: [
 				counts := now.
 				still := 0 ] ].
-	^ counts
+	^ self fail: 'the ledger counts did not hold still for 1000 yields within 200000: '
+		, counts printString
 ]
 
 { #category : #tests }

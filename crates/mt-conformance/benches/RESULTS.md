@@ -49425,8 +49425,10 @@ time, which T0 left unchanged):
   filters, the reference executor, the command's wall clock, arm C, medians of five): 12.87 s at L0
   and 12.90 s at L1, against WS-J0A's kept 6.35 s and 6.37 s (its 2.79× and 2.80× over T0's base
   arm's 17.70 s and 17.83 s): **2.03×** at both layouts, above 1.5: rule (ii) puts **no cap**.
-  `char_at`'s O(index) scan is still in them (WS-J0A: 30 % of their time); the bound reads the
-  measured number, as E.7 writes.
+  The bound reads the measured number, as E.7 writes. Its kept time is WS-J0A's, measured before
+  WS-K54 with `char_at`'s O(index) scan in it (30 % of the ten tests' time then); slice WS-K59
+  found that scan none of their time now and derives a bound of about 6.4× from today's samples
+  ("K59: `String >> at:`'s remaining slow path (WS-K59)", below).
 
 **Read beside, never criteria** (untimed runs, `MANYTALK_JIT_STATS`):
 
@@ -49493,6 +49495,58 @@ MANYTALK_JIT_SPIKE=1 MANYTALK_JIT_STATS=FILE manytalk run ...               # th
 manytalk test --image IMG --seed 1 --coverage -o ref.json                   # the oracle
 MANYTALK_JIT_SPIKE=1 manytalk test --image IMG --workers 1 --coverage -o jit.json
 tools/level0_diff.py results --pair ref.json jit.json
+```
+
+## K59: `String >> at:`'s remaining slow path (WS-K59)
+
+WS-J0A's samples (main 9f42adc8) put 30 % of the reference suite's ten heaviest tests' time in
+`char_at`, behind `String >> at:`. WS-K54 then read a completed String with characters beyond ASCII
+through the worker's `CharPositions` (ADR-021's notes of the slice), which left `char_at`'s O(index)
+prefix check and decoding to a byte object that is not a completed value. WS-K59 measured whether
+that path still costs the ten tests anything: main 39d42f89, 2026-12-02, 09:29 to 09:45 by `date`,
+on the shared Mac **without the measuring lock**, a first look rather than a hold.
+
+- **The ten tests' time** (WS-J0A's selection, `manytalk test --seed 1` with ten `--filter`s, the
+  reference executor, the release build, the command's wall clock): 13.39, 13.45 and 13.76 s after
+  a reading of 36 % of the CPU busy (median 13.45 s); 13.01, 13.03 and 13.03 s with 5.5 to 9.0 %
+  busy before each run (median 13.03 s).
+- **Where `String >> at:`'s time goes** (three runs of the profiling build under xctrace's Time
+  Profiler at high frequency, 122 943 to 128 809 execution samples each; attributed by the lines of
+  `text.rs` in each sample's inline frames): `string_at` 0.59 to 0.68 % of execution; the positions
+  (`CharPositions::char_at` and its `walk`) at most 0.30 %; `char_at`'s own lines, the ASCII kind's
+  byte and the slow path, 0 or 1 sample a run (0.00 %); `String >> size` 0.04 to 0.05 %. All of
+  `text.rs` takes 4.6 to 4.8 %, most of it `StringBuilder >> nextPut:` (about 3 %).
+- **Which Strings reach the slow path** (a counting probe in `string_at`, never committed, over
+  untimed runs): of the ten tests' about 6.4 million `at:` calls, 2.1 million read a value of the
+  ASCII kind and 4.3 million a completed String beyond ASCII (through the positions). **None** reads
+  a byte object that is not a completed value. Over the whole reference suite 300 000 calls do,
+  all from one site, the one WS-K54's probe found: `(String new: 1000) collect:` in
+  `McpEndpointTest >> testARunsReplyKeepsItsBound`, whose String is construction storage of NUL
+  bytes, so that each call passes the word-at-a-time prefix check, about 500 bytes a call.
+
+**The decision** (WS-K59's rule: a fix only above about 5 % of the ten tests' time): the slow path
+takes none of their time, so nothing is changed.
+
+**ADR-036 E.7 read again.** As WS-J0C read it, the zero-floor bound is the time over WS-J0A's kept
+6.35 s: 13.03 s over 6.35 s gives 2.05× (WS-J0C, under its hold: 2.03×), above 1.5. That kept time
+is WS-J0A's kept share, measured before WS-K54 with `char_at`'s 30 % in it, applied to WS-T0's base
+arm. On this slice's samples the kept share is 15.6 to 15.7 % (primitives 9.5 to 9.7 %, the rest
+5.9 to 6.0 %), sorted by WS-J0A's categories with `send.rs`'s primitive range moved to this tree's
+lines. That is a zero-floor bound of 6.4× (6.39× to 6.43×). The figure is derived, unlocked and
+from the profiling build's samples, so it is not E.7's number. Both readings are above 1.5, so no
+status changes.
+
+**The commands**:
+
+```
+cargo build --release -p manytalk                   # main 39d42f89
+cargo build --profile profiling -p manytalk         # the samples' build (line tables)
+manytalk build corpus -o IMG
+manytalk test --image IMG --seed 1 --filter TEST ...           # the ten tests, wall clock
+xctrace record --template 'Time Profiler' --recording-options HF.json --no-prompt \
+  --output T.trace --launch -- PROFILING/manytalk test --image IMG --seed 1 --filter TEST ...
+xctrace export --input T.trace \
+  --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'
 ```
 
 ## Commands
