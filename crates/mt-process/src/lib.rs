@@ -11,10 +11,13 @@
 //!
 //! # Invariants maintained
 //!
-//! - **The continuation is plain data.** `frames: Vec<Frame>` and `stack: Vec<Oop>` hold the
+//! - **The continuation is plain data.** `frames: FrameStack` and `stack: Stack<Oop>` hold the
 //!   whole logical stack; nothing about an activation lives on the Rust stack between two
 //!   interpreter steps, so a process can be parked after any step and resumed by any worker.
-//!   Deep recursion grows the vectors, never the native stack.
+//!   Deep recursion grows the stacks, never the native stack. Since slice WS-J1a both are
+//!   `mt_core::Stack`s, whose `#[repr(C)]` headers compiled code is lent (ADR-036 B.10), the frame
+//!   records `#[repr(C)]` with their code field and the generation counter beside the frames'
+//!   header ([`FrameStack`]).
 //! - **Receiver-slot convention.** A caller pushes receiver and arguments; the callee's `base`
 //!   is the first argument, the receiver sits at `base - 1`, and a return truncates the stack to
 //!   `base - 1` and pushes the result there. Native continuation frames follow the same
@@ -106,7 +109,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mt_authority::AuthorityContext;
 use mt_core::{
     AccessWaitIdx, ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, LeaseIdx,
-    Oop, Pid, ScopeIdx, ServiceId,
+    Oop, Pid, ScopeIdx, ServiceId, Stack,
 };
 use mt_heap::{Roots, Visit};
 
@@ -114,7 +117,7 @@ pub use attempt::{
     Attempt, AttemptKind, ChainMarks, Labels, Layer, MemberLink, MemberMode, RetryWait,
 };
 pub use frame::{
-    AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef,
+    AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, FrameStack,
     Level0Phase, Marker, NativeKind, NestedPhase, Pending, ReExecuteWait, ScopePhase, TempLocation,
     Termination,
 };
@@ -383,6 +386,12 @@ impl Cancellation {
         self.sticky
     }
 
+    /// The request word itself, which the JIT's compiled polls read after the mask depth, as
+    /// [`accept`](Self::accept) does (ADR-036 B.3; slice WS-J1a).
+    pub fn request_word(&self) -> &AtomicBool {
+        &self.requested
+    }
+
     /// The shared request word (a capability holder's handle).
     pub fn handle(&self) -> Arc<AtomicBool> {
         self.requested.clone()
@@ -480,10 +489,11 @@ pub struct Process {
     pub object: Oop,
     /// Lifecycle state.
     pub state: ProcessState,
-    /// The frames, bottom first.
-    pub frames: Vec<Frame>,
-    /// Temporaries and operands of every frame.
-    pub stack: Vec<Oop>,
+    /// The frames, bottom first, with the generation counter beside their header (ADR-036 B.10).
+    pub frames: FrameStack,
+    /// Temporaries and operands of every frame (ADR-036 B.10: `mt_core::Stack`, its header
+    /// lent to compiled code).
+    pub stack: Stack<Oop>,
     /// The access authority the process executes with (ADR-002).
     pub authority: AuthorityContext,
     /// The authority objects (`RegionControl`s) of `authority.alloc_stack`, parallel to it, for
@@ -592,7 +602,6 @@ pub struct Process {
     /// to ADR-019 M's `KEPT_ENTRIES`, taken for the next chain's opening instead of a fresh
     /// allocation. `None` before the first chain and in every session but `--level0=broad`'s.
     pub level0_spare: Option<Box<Attempt>>,
-    generation: u64,
 }
 
 impl Process {
@@ -603,8 +612,8 @@ impl Process {
             kind: ProcessKind::Logical,
             object,
             state: ProcessState::Runnable,
-            frames: Vec::new(),
-            stack: Vec::new(),
+            frames: FrameStack::new(),
+            stack: Stack::new(),
             authority,
             alloc_authorities: Vec::new(),
             cancel: Cancellation::new(),
@@ -632,7 +641,6 @@ impl Process {
             level0: None,
             level0_off: 0,
             level0_spare: None,
-            generation: 0,
         }
     }
 
@@ -681,7 +689,6 @@ impl Process {
             level0_off,
             // ADR-028 B.3: a cleared chain record holds no oop and is kept for the next life.
             level0_spare: _,
-            generation: _,
         } = self;
         *own_pid = pid;
         *kind = ProcessKind::Logical;
@@ -768,8 +775,7 @@ impl Process {
 
     /// Pushes a frame, stamping its generation and epoch; answers its reference.
     pub fn push_frame(&mut self, mut frame: Frame) -> FrameRef {
-        self.generation += 1;
-        frame.generation = self.generation;
+        frame.generation = self.frames.next_generation();
         frame.epoch = self.epoch;
         self.frames.push(frame);
         self.frame_ref(self.frames.len() - 1)
@@ -1130,7 +1136,7 @@ impl Process {
 
     /// The current generation counter (diagnostics and tests).
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.frames.generation()
     }
 }
 

@@ -19,9 +19,10 @@ manytalk (CLI)         build | inspect | verify | run | test | serve | lint    -
 mt-boot                corpus → image, verify; doits, methods and classes lowered into a running image
 mt-tx                  transactions, closed children, failure export       (stages 5–6)
 mt-facilities          futures, tasks, scopes, collections, reductions, actors
-mt-interp              interpreter loop, method cache, closures, primitives
+mt-interp              interpreter loop, method cache, closures, primitives; run_jit (--jit on)
+mt-jit                 the JIT: arm64 templates on the interpreter's frames (ADR-036)
 mt-sched               workers, pools, waits, helping, schedule injection   (implements Quiescer)
-mt-process             Process, segmented stacks, frames, cancellation, checkpoints
+mt-process             Process, frames (#[repr(C)], ADR-036 B.10), cancellation, checkpoints
 mt-authority           domains, regions, footprints, leases, escrow, access barrier (consumes Quiescer)
 mt-ledger              admission records (children, endpoints, actors; lease and scope types from M4.0),
                        minimal failure representation, settlement walkers
@@ -31,7 +32,7 @@ mt-heap                shared heap, worker handles + TLABs, chunks, moving GC, s
                        the parallel copy and its copy threads, the heap rule, the count-up (ADR-032);
                        the tag census; the weak policy, the ephemeron fixpoint and the ephemeron
                        roots' interface, the weak symbol table (ADR-022 J row 5, ADR-023)
-mt-core                Oop tagging, header layout, IDs, error categories
+mt-core                Oop tagging, header layout, IDs, error categories; the stacks' type
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
 mt-net                 external effects: sockets, files, clock, entropy
 mt-platform            the platforms' foreign calls behind safe wrappers (ADR-024; ADR-032 D.8)
@@ -46,6 +47,19 @@ same oops in the same order each time; ADR-034 A.5, slice WS-RC0). Above the cra
 carries the kernel written in ManyTalk, built from `corpus/` (§8): among it the in-image compiler
 (`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
 web tools with their server (§9).
+
+The JIT (ADR-036; slice WS-J1a; `--jit on`, off by default). `mt-jit` compiles a method's or
+block's bytecodes into arm64 code by templates that run on the interpreter's own frame records
+and value stack, so that every exit leaves an interpreter frame at a `pc` and the interpreter takes
+over there (B.1); `mt-interp`'s `run_jit`, which `run_for` chooses for a `Plain` quantum while the
+session's JIT is on, enters compiled code at the frame's entry point and steps the interpreter
+between. Its first part compiles the straight-line stretches between sends — every send and return
+exits — under the invariants of ADR-036 B: no oop in machine code, ADR-002's check inline with
+its misses re-executed by the interpreter, every reference store through the store site's helper,
+the interpreter's polls and step counts, `locate`'s checks. The code lives in one `MAP_JIT` region
+of `mt-platform`'s (`CodeRegion`, W^X per thread), each worker compiling its own; the process's two
+stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the frame record `#[repr(C)]` with a code
+field (ADR-003's amendment), for every build. The reference executor never compiles (B.8).
 
 The platform layer (ADR-024 B). ManyTalk runs on macOS and, from 0.2.0 on, Windows 11; every
 difference between them is an item or an arm under `cfg(windows)` beside the macOS code, so macOS

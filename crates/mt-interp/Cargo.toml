@@ -62,6 +62,7 @@ mt-authority = { path = "../mt-authority" }
 mt-process = { path = "../mt-process" }
 mt-sched = { path = "../mt-sched" }
 mt-ledger = { path = "../mt-ledger" }
+mt-jit = { path = "../mt-jit" }
 
 [dev-dependencies]
 mt-boot = { path = "../mt-boot" }

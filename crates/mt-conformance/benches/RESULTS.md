@@ -49549,6 +49549,124 @@ xctrace export --input T.trace \
   --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'
 ```
 
+## J1a: the flag-off guard rows (WS-J1a)
+
+**Measured under the evening's background load (D150's form for H1, D55's rule for H2; D164 (8)).**
+Hold H1 waited from 19:00 for D55's rule (60 s below 5 %) and never met it — the release machine
+read 10 to 19 % until about 19:45 — and started under D150's form after its 30 minutes, at 19:48:
+the start and every settle guard below 10 %, every run read at 5 % or more before or after it
+marked and repeated once, the load recorded through the hold. Hold H2 met D55's rule at 20:18. The
+load through both read a median of 6.0 % (4 to 17 %: the system's own monitors, a menu-bar
+agent and a firewall agent recurring). The ratios are taken run by run within one hold, the arms
+alternating, so a steady load falls on every arm alike; every reading carries that caveat.
+
+ADR-036 F's J1a (the administrator's decisions D164 and D167): the JIT's first part, behind
+`--jit on|off`, off by default. It changes the build with the JIT off too (ADR-036 B.9, B.10;
+ADR-003's amendment of the slice): the process's two stacks are `mt_core::Stack`s with
+`#[repr(C)]` headers instead of `Vec`s, the frame record is `#[repr(C)]` with a code field —
+136 bytes where Rust's layout packed it, 160 now —, and `run_for`'s `Plain` arm tests the session's
+flag once per quantum. These are the rows that read what that costs the interpreter.
+
+**Fixed before the first timed number** (the slice's records, 2026-12-02 09:30): the rows —
+`platform_costs`' eight `interp` rows, `Plain` among them (`tx_costs`' loop verbatim), and WS-J0A's
+two programs (the compiler over `OrderedCollection`'s methods, json's rendering and parsing), as
+WS-T0 ran them (each doit's own clock); the arms — main's release build of the slice's base,
+`39d42f89`, against the slice's with the JIT off, at L0 and L1, medians of five, the arms
+alternating run by run; the rule — **a row above 1.03 at both layouts is flagged** to the
+integrator, who takes it to the administrator; the rows with `--jit on` read beside, never a
+criterion (every send exits to the interpreter in J1a). Hold H1 ran the rows under the reference
+executor, H2 on one worker of the parallel executor with the JIT-on arms beside; each a warm-up of
+every arm, then five rounds, the arms' order rotated each round and reversed every other.
+
+**The builds.** Each a release build of a `git archive` of its commit in a tree of its own, L1
+with `-C metadata=placement-1` (ADR-026 C.1). The slice's arm is its head after the independent
+review's fixes, `628c67a2`, whose code since `9b4a8afd`, the commit first built, changes the JIT's
+shim, its literal and object checks and the heap's view alone, nothing the flag-off path runs. Every
+arm runs one image, the base's (`a9eda35f…`, which `9b4a8afd` built byte for byte; `628c67a2`'s
+merge of main brought corpus test changes, which the rows do not run).
+
+| build | SHA-256 |
+|---|---|
+| `39d42f89` L0 (base) | `02de32609c1ad0246542719e7408256ce67aa726f37d44d3c23d33c026b0eace` |
+| `39d42f89` L1 (base) | `37b17e5e8cbe39248397943d94d0fd457eb53b7a9f96d46ef9a8864192bd86f7` |
+| `628c67a2` L0 | `f05cab77e13cc24333c70e6c12de925842e53d953b53c8035435c562c34461f5` |
+| `628c67a2` L1 | `8cad6488bd5ae5d294a7d14959b3897197ff5e08f409380c38808dee67e2de49` |
+| the image | `a9eda35fed26e395c7841a537345dffc2d8fffacdd864842bf7c327417f4ea77` |
+
+**The holds.** H1: lock 19:48:44 to 20:04:57 (996 s), floor 4.79 % (3.7 to 6.6), 200 timed runs and
+50 warm-ups, 39 repeated for a mark, 31 kept marked. H2: lock 20:18:24 to 20:43:05 (1 505 s),
+floor 3.60 % (3.1 to 6.1), 300 timed runs and 66 warm-ups, 30 repeated, 5 kept marked. Every
+command answered status 0 and every doit its check.
+
+**The readings** (milliseconds, the doit's own clock; σ the base's relative standard deviation over
+its five runs; "off" the slice's binary with the JIT off, "on" with `--jit on`):
+
+| executor | row | layout | base | σ | off | off / base | on | on / base |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| reference | `loop` | L0 | 274 | 1.9 % | 268 | 0.978 | — | — |
+| reference | `loop` | L1 | 276 | 0.8 % | 265 | 0.960 | — | — |
+| reference | `send` | L0 | 492 | 1.1 % | 493 | 1.002 | — | — |
+| reference | `send` | L1 | 489 | 0.3 % | 494 | 1.010 | — | — |
+| reference | `SmallInteger` | L0 | 336 | 0.9 % | 334 | 0.994 | — | — |
+| reference | `SmallInteger` | L1 | 334 | 1.5 % | 324 | 0.970 | — | — |
+| reference | `Float` | L0 | 540 | 1.4 % | 562 | 1.041 | — | — |
+| reference | `Float` | L1 | 538 | 3.0 % | 535 | 0.994 | — | — |
+| reference | `object` | L0 | 263 | 1.7 % | 259 | 0.985 | — | — |
+| reference | `object` | L1 | 266 | 1.6 % | 260 | 0.977 | — | — |
+| reference | `Array` | L0 | 425 | 1.6 % | 422 | 0.993 | — | — |
+| reference | `Array` | L1 | 416 | 0.7 % | 419 | 1.007 | — | — |
+| reference | `garbage` | L0 | 67 | 2.4 % | 68 | 1.015 | — | — |
+| reference | `garbage` | L1 | 67 | 0.8 % | 67 | 1.000 | — | — |
+| reference | `Plain` | L0 | 2 083 | 1.1 % | 2 103 | 1.010 | — | — |
+| reference | `Plain` | L1 | 2 059 | 0.6 % | 2 086 | 1.013 | — | — |
+| reference | compiler | L0 | 1 145 | 1.1 % | 1 145 | 1.000 | — | — |
+| reference | compiler | L1 | 1 141 | 0.9 % | 1 137 | 0.996 | — | — |
+| reference | json | L0 | 2 087 | 0.6 % | 2 103 | 1.008 | — | — |
+| reference | json | L1 | 2 088 | 0.7 % | 2 105 | 1.008 | — | — |
+| one worker | `loop` | L0 | 269 | 1.6 % | 263 | 0.978 | 24 | 0.089 |
+| one worker | `loop` | L1 | 270 | 1.3 % | 263 | 0.974 | 23 | 0.085 |
+| one worker | `send` | L0 | 494 | 1.4 % | 484 | 0.980 | 378 | 0.765 |
+| one worker | `send` | L1 | 488 | 1.2 % | 483 | 0.990 | 377 | 0.773 |
+| one worker | `SmallInteger` | L0 | 326 | 0.7 % | 317 | 0.972 | 32 | 0.098 |
+| one worker | `SmallInteger` | L1 | 326 | 0.8 % | 319 | 0.979 | 32 | 0.098 |
+| one worker | `Float` | L0 | 526 | 2.2 % | 526 | 1.000 | 437 | 0.831 |
+| one worker | `Float` | L1 | 539 | 1.4 % | 534 | 0.991 | 446 | 0.827 |
+| one worker | `object` | L0 | 258 | 0.5 % | 257 | 0.996 | 159 | 0.616 |
+| one worker | `object` | L1 | 258 | 1.3 % | 256 | 0.992 | 159 | 0.616 |
+| one worker | `Array` | L0 | 416 | 1.4 % | 416 | 1.000 | 360 | 0.865 |
+| one worker | `Array` | L1 | 412 | 1.2 % | 416 | 1.010 | 357 | 0.867 |
+| one worker | `garbage` | L0 | 66 | 2.2 % | 66 | 1.000 | 64 | 0.970 |
+| one worker | `garbage` | L1 | 66 | 4.5 % | 65 | 0.985 | 63 | 0.955 |
+| one worker | `Plain` | L0 | 2 059 | 0.6 % | 2 058 | 1.000 | 1 893 | 0.919 |
+| one worker | `Plain` | L1 | 2 054 | 0.4 % | 2 058 | 1.002 | 1 896 | 0.923 |
+| one worker | compiler | L0 | 1 134 | 0.4 % | 1 126 | 0.993 | 1 188 | 1.048 |
+| one worker | compiler | L1 | 1 124 | 0.5 % | 1 125 | 1.001 | 1 193 | 1.061 |
+| one worker | json | L0 | 2 066 | 0.6 % | 2 076 | 1.005 | 2 219 | 1.074 |
+| one worker | json | L1 | 2 065 | 1.0 % | 2 075 | 1.005 | 2 219 | 1.075 |
+
+**The rule: no row flagged.** With the JIT off the twenty rows read 0.960 to 1.041 of the base's at
+L0 and L1; the one above 1.03, the reference executor's `Float` at L0 (1.041), reads 0.994 at L1
+and 1.000 and 0.991 on one worker. `Plain` reads 1.010 and 1.013 under the reference executor and
+1.000 and 1.002 on one worker, the programs 0.993 to 1.008: the larger frame record (160 bytes for
+136) and the stack type cost the interpreter about 1 % where they show at all, within the base's
+own σ on most rows — the first reading of WS-J0C's spike, its off arm at 1.01 over main's, read
+again.
+
+**Beside, never a criterion: the JIT on.** The rows whose loops send nothing compiled run whole in
+compiled code: `loop` at 0.09 of the base's time and `SmallInteger` at 0.10, as the spike read
+them. Every other row sends, and in J1a every send and every return exits to the interpreter and
+enters again (B.1): `object` 0.62, `send` 0.77, `Float` 0.83, `Array` 0.87, `Plain` 0.92, `garbage`
+0.96–0.97 gain what their straight-line stretches allow, and the two programs, whose time is in
+sends, **lose** 5 to 8 % (compiler 1.048 and 1.061, json 1.074 and 1.075): each send costs two
+exits, the interpreter's send and return, and a look at the callee's code. Compiled sends and
+returns are slice J1b's (ADR-036 F); these rows are J1c's to read again after them.
+
+**Correctness beside** (the image suite, 2 139 tests, against `--reference` through
+`tools/level0_diff.py results`; the final binary, `628c67a2`): `--workers 1 --jit on`, the same
+under `MANYTALK_JIT_STRESS=exit`, both again under `--gc-frozen-code off` and
+`MANYTALK_GC_STRESS=1000`, and `--parallel` (15 workers) with `--jit on` and under the exit stress:
+each 2 009 passed, 0 failed, 130 skipped, every outcome the oracle's.
+
 ## Commands
 
 ```

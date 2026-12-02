@@ -235,6 +235,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
 | `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
+| `--jit on\|off` | `on` or `off` | `off` (until slice J5; D164 (2)) | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use, an experiment | Whether the session runs the `Plain` mode's bytecodes as compiled arm64 code between sends ([the JIT](#the-jit)) | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
@@ -583,6 +584,37 @@ semispaces, the compaction's side tables and the region together (D124, D125). *
 after the copy's commit ahead was capped at the room the ceiling left, so during that stop the
 charge may pass the ceiling by the words folded — the region's growth, which the semispace's copy
 then no longer carries —; the rule step at the stop's end holds it within the ceiling again.
+
+### The JIT
+
+**`--jit on|off`** ([ADR-036](adr/ADR-036-jit.md); the administrator's decisions D164 and D167;
+slice WS-J1a) says whether the session runs compiled code. Without it `MANYTALK_JIT=on|off`, then
+`off`; another word is a usage error, exit status 2. `run`, `test`, `serve`, `verify --fixpoint`
+and `mcp` take it, before the command or after it.
+
+- **`off`**, the default until slice J5's go/no-go (D164 (2)): the interpreter alone.
+- **`on`**: a process outside transactions and Level 0 (the `Plain` mode, ADR-036 D.1) runs each
+  method and block, at its first activation, as arm64 code compiled from its bytecodes, on the
+  interpreter's own frames, so that every exit leaves an interpreter frame and the interpreter
+  takes over there (B.1). In this first part (slice J1a) compiled code runs the straight-line
+  stretches between sends — temporaries, instance variables through the access check, literals,
+  sealed globals, the special selectors' SmallInteger and identity cases, jumps, closures'
+  creation —, and every send and every return exits to the interpreter, which executes it, compiled
+  code going on at the next instruction; slice J1b adds compiled sends and returns. **`on` needs
+  the parallel executor** (`--parallel` or `--workers N`): with the reference executor, the default
+  or `--reference`, it is a usage error ("`--jit on` needs the parallel executor …"), since the
+  reference executor stays the interpreter and the oracle (B.8); there `MANYTALK_JIT=on` is
+  ignored.
+
+What it changes for a program: nothing it may observe — the answers, the exceptions and the step
+counts are the interpreter's (B.3) — but its speed. Where the system gives no executable memory —
+anywhere but macOS on arm64 in this release (Windows' comes with slice J2), or a binary re-signed
+with the hardened runtime and no `allow-jit` entitlement (C.5 item 6) — the session runs
+interpreted, with one notice on standard error (`manytalk: the JIT is off: …`; C.1). The code
+lives in one region of 64 MiB of address space per process (C.1), each worker compiling its own;
+once it is full, methods not yet compiled run interpreted (the region's flush comes with slice
+J1b). `MANYTALK_JIT_STRESS=exit`, a test setting, makes every entry point of compiled code exit
+once before it runs (B.1's exit stress).
 
 ## 3. Each command's own options
 
@@ -1248,6 +1280,8 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_GC_PLACEMENT` | `--gc-placement` | all four sessions | Reported and ignored | ADR-032 D.3 |
 | `MANYTALK_GC_COMPACT` | `--gc-compact` | all four sessions | Reported and ignored (`budget` too since slice WS-RC2d) | ADR-034 B.1, B.3 |
 | `MANYTALK_GC_FROZEN_CODE` | `--gc-frozen-code` | all four sessions and `mcp` | Reported and ignored | ADR-033 H.3 |
+| `MANYTALK_JIT` | `--jit` | all four sessions and `mcp`, under the parallel executor | Reported and ignored | ADR-036 B.1, B.8 |
+| `MANYTALK_JIT_STRESS=exit` | — | all four sessions and `mcp` with the JIT on | Any other value is reported and ignored | ADR-036 B.1 |
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Ignored unless a whole number | [development.md](development.md#debugging-and-fault-injection) |
 | `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
@@ -1255,8 +1289,9 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_SUPERVISOR_LIMITS` | — | `mcp`, `serve --project --mcp` (the supervisor) | `name=seconds` pairs, separated by commas, over the defaults ([`mcp`](#mcp), "Supervision"); a malformed value is reported on standard error and the defaults kept | ADR-035 J.6, J.11 |
 | `SystemRoot` | — | `serve --open` and `mcp --open` on Windows | Unset: `C:\Windows` | ADR-024 B.3 |
 
-The option wins over its variable. `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER` and
-`MANYTALK_LEDGER_WATCH` are debugging aids and test knobs the shipped binary reads too:
+The option wins over its variable. `MANYTALK_JIT_STRESS`, `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER`
+and `MANYTALK_LEDGER_WATCH` are debugging aids and test knobs the shipped binary reads too
+(`MANYTALK_JIT_STRESS`: [the JIT](#the-jit)):
 `MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker, in either executor, with a
 full world stop each time (`N=1`: at every allocation), turning a missed root into a prompt failure;
 `MANYTALK_GC_EAGER=1` creates the copy threads with the heap instead of after the first collection

@@ -276,15 +276,22 @@ impl Header0 {
     pub const GC_BITS: u64 = Self::GC_MARK | Self::FORWARDED;
     /// Largest element count the SIZE field holds.
     pub const MAX_SIZE: u32 = 0xFF_FFFF;
-    const FORMAT_SHIFT: u32 = 8;
+    /// The format kind's first bit. The field shifts and masks are public since slice WS-J1a: the
+    /// JIT's compiled access check derives its decode from them (ADR-036 B.4), so that a change
+    /// of the header changes the compiled check with it.
+    pub const FORMAT_SHIFT: u32 = 8;
     /// The format kind: bits 8–13 (64 kinds, seven used — the six formats, the ephemeron's kind 5
     /// among them since slice WS-W2.2, and the ASCII kind of ADR-021 E.4 b; ADR-001's amendments of
     /// ADR-016, of slice WS-A11.3 and of slice WS-W2.2).
-    const FORMAT_MASK: u64 = 0x3F << Self::FORMAT_SHIFT;
-    const CLASS_SHIFT: u32 = 16;
-    const CLASS_MASK: u64 = 0xFF_FFFF << Self::CLASS_SHIFT;
-    const SIZE_SHIFT: u32 = 40;
-    const SIZE_MASK: u64 = 0xFF_FFFF << Self::SIZE_SHIFT;
+    pub const FORMAT_MASK: u64 = 0x3F << Self::FORMAT_SHIFT;
+    /// The class index's first bit.
+    pub const CLASS_SHIFT: u32 = 16;
+    /// The class index: bits 16–39.
+    pub const CLASS_MASK: u64 = 0xFF_FFFF << Self::CLASS_SHIFT;
+    /// The SIZE field's first bit.
+    pub const SIZE_SHIFT: u32 = 40;
+    /// The SIZE field: bits 40–63.
+    pub const SIZE_MASK: u64 = 0xFF_FFFF << Self::SIZE_SHIFT;
 
     /// A header with all flag bits clear.
     ///
@@ -586,9 +593,13 @@ impl std::fmt::Debug for Header0 {
 pub struct Header1(u64);
 
 impl Header1 {
+    /// The tag's first bit (bits 32–63; public since slice WS-J1a for the JIT's compiled access
+    /// check, ADR-036 B.4).
+    pub const TAG_SHIFT: u32 = 32;
+
     /// A header word from its two fields.
     pub const fn new(ident_hash: u32, tag: Tag) -> Header1 {
-        Header1((ident_hash as u64) | ((tag.0 as u64) << 32))
+        Header1((ident_hash as u64) | ((tag.0 as u64) << Self::TAG_SHIFT))
     }
 
     /// Wraps a raw word.
@@ -612,7 +623,7 @@ impl Header1 {
     /// The ownership tag.
     #[inline]
     pub const fn tag(self) -> Tag {
-        Tag((self.0 >> 32) as u32)
+        Tag((self.0 >> Self::TAG_SHIFT) as u32)
     }
 
     /// Copy with another identity hash.
@@ -622,7 +633,7 @@ impl Header1 {
 
     /// Copy with another tag.
     pub const fn with_tag(self, tag: Tag) -> Header1 {
-        Header1((self.0 & 0xFFFF_FFFF) | ((tag.0 as u64) << 32))
+        Header1((self.0 & 0xFFFF_FFFF) | ((tag.0 as u64) << Self::TAG_SHIFT))
     }
 }
 

@@ -1,0 +1,22 @@
+[package]
+name = "mt-jit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The JIT's baseline tier (ADR-036): arm64 templates on the interpreter's frames, entered by run_jit; off by default"
+
+[lints]
+workspace = true
+
+# ADR-007 as amended by slice WS-J1a (the administrator's decision D164 (1)): std only, the
+# fourth crate that may hold `unsafe` — the entry into compiled code and its `extern "C"` shims —,
+# every block with its `// SAFETY:` comment; executable memory through `mt-platform`'s wrappers.
+[dependencies]
+mt-core = { path = "../mt-core" }
+mt-bytecode = { path = "../mt-bytecode" }
+mt-heap = { path = "../mt-heap" }
+mt-authority = { path = "../mt-authority" }
+mt-process = { path = "../mt-process" }
+mt-platform = { path = "../mt-platform" }

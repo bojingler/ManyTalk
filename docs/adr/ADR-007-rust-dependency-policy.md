@@ -8,7 +8,9 @@ ADR-024, a third crate that may hold `unsafe`, `mt-platform` (D52), accepted as 
 `signal` by D127 (ADR-035 C.3; the note of 2026-11-20), and its use by `manytalk serve` by D134
 (ADR-035 D.3; the second note of 2026-11-21) — for `SIGHUP` too by D139 (slice WS-K38), no
 function added (the note of 2026-11-24) —, and `mmap` and `munmap` by D130 (ADR-032 D.8; the note of
-2026-11-21)
+2026-11-21); and its amendment for ADR-036 by D164 (1) and (5) — a fourth crate that may hold
+`unsafe`, `mt-jit`, `mt-core`'s stack type and `mt-platform`'s executable memory on macOS — built by
+slice WS-J1a (the note of 2026-12-02)
 Date: 2026-10-17
 
 ## Context
@@ -24,9 +26,10 @@ would write ourselves.
   `rust-version` is the stable release current at project start (1.99) and is raised
   deliberately, never implicitly.
 - **Runtime crates** (`mt-core`, `mt-heap`, `mt-values`, `mt-ledger`, `mt-authority`,
-  `mt-process`, `mt-sched`, `mt-bytecode`, `mt-interp`, `mt-facilities`, `mt-tx`, and since
-  ADR-024 `mt-platform`, a dependency of `mt-net` and `mt-sched` on Windows alone and, since
-  ADR-032 D.8 (D94), of `mt-heap` and `manytalk` on every platform):
+  `mt-process`, `mt-sched`, `mt-bytecode`, `mt-interp`, `mt-facilities`, `mt-tx`, since ADR-036
+  (slice WS-J1a) `mt-jit`, and since ADR-024 `mt-platform`, a dependency of `mt-net` and
+  `mt-sched` on Windows alone and, since ADR-032 D.8 (D94), of `mt-heap` and `manytalk` on every
+  platform):
   **std only** as normal dependencies. Work-stealing deques, atomics, hashing and the like are
   written in the repository with tests.
 - **Tooling crates** (`mt-syntax`, `mt-compiler`, `mt-net`, `mt-boot`, `manytalk`): std by
@@ -36,8 +39,9 @@ would write ourselves.
 - **Dev-dependencies** (tests, benches): allowed without amendment from this list —
   `proptest` (property tests), `loom` (concurrency model checking), `criterion` (benchmarks),
   `stateright` (model checking of protocols). Anything else requires an amendment.
-- **`unsafe`**: denied workspace-wide by lint; `mt-core`, `mt-heap` and `mt-platform` opt in at
-  crate level, and every `unsafe` block carries a `// SAFETY:` comment. Other crates may not use
+- **`unsafe`**: denied workspace-wide by lint; `mt-core`, `mt-heap`, `mt-platform` and, since
+  ADR-036 (slice WS-J1a), `mt-jit` opt in at crate level, and every `unsafe` block carries a
+  `// SAFETY:` comment. Other crates may not use
   `unsafe`; they reach a platform's functions through `mt-platform`'s safe wrappers (the
   administrator's decision D52, ADR-024; the note of 2026-11-01 below).
   *Note 2026-10-17 (ADR-011 A.2):* no change in M2 — `mt-sched`'s work deque is a
@@ -320,6 +324,41 @@ would write ourselves.
   (FAT and exFAT hold no ACL). `SetNamedSecurityInfoW`, `GetVolumeInformationW` and the token's
   calls stay undeclared. `dacl_of` and `security_of` (`Get-Acl`, the owner too) read them back for
   the tests. No dependency is added.*
+  *Note 2026-12-02 (ADR-036 B.10, C.4; the administrator's decision D164, questions 1 and 5; slice
+  WS-J1a):* the JIT adds `unsafe` in three places, and no dependency:
+  - **`mt-jit`**, a fourth crate that opts in at crate level (a runtime crate, std only, over
+    `mt-core`, `mt-bytecode`, `mt-heap`, `mt-authority`, `mt-process` and `mt-platform`): the entry
+    into compiled code (`Jit::run`: the session's trampoline taken as an `unsafe extern "C"`
+    function and called, one block; the runtime's trait object's lifetime erased for the shim, one
+    block) and the `extern "C"` shim compiled code calls for `createBlock`
+    (`helper_create_block`, an `unsafe fn` whose contract compiled code keeps: the context's raw
+    pointer, then the process's and the runtime's, turned back into references, two blocks); in its
+    tests, five blocks — published code called, a record's tag byte read, and the store into the
+    published region that must fault (W^X, in a child process). The entry is sound whatever the
+    runtime does: `Jit::run` enters only where the top frame is a method or block activation with
+    the code's temporaries at the entry's `pc` and exactly the operand depth the code's analysis
+    gives there, after reserving the code's deepest point; compiled code reaches an object's words
+    only through `rt_slot`'s check and below the space's allocated top, whatever the word in hand;
+    after the runtime's call the shim checks the frame and its operands, reserves the value stack's
+    room again and takes the addresses afresh, the heap's view borrowing the heap it names (the
+    independent review's must-fixes of 2026-12-02, each with its test). `mt-interp` implements the
+    crate's safe trait `Runtime` and holds no `unsafe`;
+  - **`mt-core`** uses its allowance for the first time, in one module, `stack` (`Stack<T: Copy>`,
+    the stacks' type): a `Vec`'s parts taken back (`Vec::from_raw_parts`), the element `push`
+    writes and `pop` reads, `extend_from_slice`'s copy, the slices `Deref` lends, six blocks, and
+    `Send` and `Sync` as a `Vec<T>`'s, each with its `// SAFETY:` comment, one block more in a test;
+  - **`mt-platform`**'s executable memory on macOS on arm64 (`code_region.rs`, `CodeRegion`): five
+    foreign functions of `libSystem`, declared by hand in an `unsafe extern "C"` block — `mmap`
+    (readable, writable and executable with `MAP_JIT`, beside D130's readable and writable
+    mapping), `munmap`, `pthread_jit_write_protect_supported_np`, `pthread_jit_write_protect_np` and
+    `sys_icache_invalidate` —, five blocks, each in a safe wrapper whose contract keeps W^X (a write
+    only above the published part, the calling thread's protection off for the copy alone, the
+    copy the standard library's) and coherence (a publication makes its range coherent). Elsewhere
+    the region is refused, no function declared: Windows' (`CreateFileMappingW`, `MapViewOfFileEx`,
+    `UnmapViewOfFile`, `FlushInstructionCache`, `GetProcessMitigationPolicy`) are slice J2's note.
+  `mt-heap` adds no `unsafe`: its `JitView` takes the addresses compiled code reads by safe code,
+  as `mt-interp` and `mt-process` do. No other `Send` or `Sync` and no normal dependency is
+  added.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 
