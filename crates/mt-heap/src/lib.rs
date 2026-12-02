@@ -287,17 +287,25 @@ pub const STORE_SITE_OBSERVED: bool =
 /// What the JIT's compiled code reads of a worker's heap (ADR-036 B.3, B.7; slice WS-J1a): the
 /// worker's attention word, which its polls load, and the space table its `locate` computes with
 /// — the first space's base and, per space, the address of its words and of its bump pointer.
-/// Taken by safe code ([`Heap::jit_view`]); the addresses are the heap's own structures, valid
-/// while the heap lives (a collection moves objects, never the spaces' words or the slot), and
-/// read again after every point at which a collection may run.
+/// Taken by safe code ([`Heap::jit_view`]) and tied to the heap's borrow (`'h`): the addresses are
+/// the heap's own structures, valid while the heap lives (a collection moves objects, never the
+/// spaces' words or the slot), so a view cannot outlive the heap it names:
+///
+/// ```compile_fail
+/// let view = {
+///     let heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
+///     heap.jit_view()
+/// };
+/// ```
 #[derive(Clone, Copy, Debug)]
-pub struct JitView {
+pub struct JitView<'h> {
     attention: usize,
     base: u64,
     spaces: [[usize; 2]; SPACES],
+    heap: std::marker::PhantomData<&'h Heap>,
 }
 
-impl JitView {
+impl JitView<'_> {
     /// The worker's attention word's address (an `AtomicU32`).
     pub fn attention(&self) -> usize {
         self.attention
@@ -2465,7 +2473,7 @@ impl Heap {
 
     /// The view the JIT's compiled code reads (ADR-036 B.3, B.7; [`JitView`]); `None` on Windows'
     /// reservation arm, whose words compiled code reaches through views (slice J2's).
-    pub fn jit_view(&self) -> Option<JitView> {
+    pub fn jit_view(&self) -> Option<JitView<'_>> {
         #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
         {
             None
@@ -2483,6 +2491,7 @@ impl Heap {
                 attention: std::ptr::from_ref(self.slot.attention_word()) as usize,
                 base: self.shared.spaces[0].base,
                 spaces,
+                heap: std::marker::PhantomData,
             })
         }
     }

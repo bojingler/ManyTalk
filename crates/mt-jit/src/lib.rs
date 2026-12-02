@@ -34,8 +34,12 @@
 //! `pc` with exactly the operand depth the code's static analysis gives there, after reserving the
 //! value stack's room for the code's deepest point; compiled code reaches heap words only through
 //! `locate`'s checks and a bounds check of the slot, frame records and the value stack only
-//! within what that entry check vouches for, and the runtime's helper is checked to have left the
-//! frame and its operands as the contract says.
+//! within what that entry check vouches for. After every call of the runtime the shim checks that
+//! it left the frame and its operands as the contract says, reserves the value stack's room again
+//! (the runtime may have replaced its storage) and takes the process's addresses and the heap's
+//! view afresh; the view borrows the heap it names ([`View`]), so a runtime cannot hand over the
+//! addresses of a heap it does not hold. What a safe runtime can still break is correctness — the
+//! answers —, never memory.
 #![allow(unsafe_code)]
 
 pub mod a64;
@@ -160,11 +164,13 @@ impl std::fmt::Debug for Region {
 /// What compiled code reads of the runtime, taken again at every entry and after every helper call
 /// (each a point at which a collection may run, B.2): the heap's view — the worker's attention
 /// word and the space table (B.3, B.7) — and the constants, `nil`, `true` and `false`, which a
-/// collection may move.
+/// collection may move. The heap's view borrows the heap (`'h`), so a runtime can hand over only
+/// the view of a heap it holds; it is taken again after every call of the runtime, so compiled
+/// code never runs on the addresses of a heap the runtime let go of.
 #[derive(Clone, Copy, Debug)]
-pub struct View {
+pub struct View<'h> {
     /// The worker's heap, as compiled code reads it.
-    pub heap: mt_heap::JitView,
+    pub heap: mt_heap::JitView<'h>,
     /// `nil`.
     pub nil: Oop,
     /// `true`.
@@ -180,7 +186,7 @@ pub struct View {
 pub trait Runtime {
     /// What compiled code reads of the runtime now ([`View`]); `None` where the heap gives
     /// compiled code no view (Windows' reservation arm, slice J2's), and no code is entered.
-    fn view(&mut self) -> Option<View>;
+    fn view(&mut self) -> Option<View<'_>>;
 
     /// `createBlock` of block literal `literal` in the top frame, its closure pushed, as the
     /// interpreter's instruction makes it (a point at which a collection may run): `true` to go
@@ -538,6 +544,7 @@ impl Jit {
         // capacity of its own).
         process.stack.reserve(at.reserve as usize);
         let mut ctx = Ctx::new(budget);
+        ctx.reserve = at.reserve as usize;
         ctx.lend(process);
         ctx.take(&view);
         ctx.process = std::ptr::from_mut(process);
@@ -558,13 +565,15 @@ impl Jit {
         // the code touches: the top frame record (`ctx.frame_top`, inside the frame stack's
         // storage), the value stack within its capacity — the entry check above vouches that the
         // stack holds the frame's temporaries and exactly the operands the code's analysis gives
-        // at this `pc`, and the reserve gives room for its deepest point — and its header's
-        // length, which it writes back (≤ capacity, every element below written as a word, which
-        // any `Oop` is); heap words through `locate`'s checks and a slot's bounds; the words the
-        // view and `ctx.lend` name (the attention word, the space table, the process's mask depth,
-        // request word and tag sets), each alive while the heap and the process are borrowed by
-        // this call. `process` and `rt` are not used between here and the return but through
-        // `ctx`'s pointers, by the shim.
+        // at this `pc`, and the reserve gives room for its deepest point, reserved again by the
+        // shim after every call of the runtime — and its header's length, which it writes back (≤
+        // capacity, every element below written as a word, which any `Oop` is); heap words through
+        // `locate`'s checks and a slot's bounds; the words the view and `ctx.lend` name (the
+        // attention word, the space table, the process's mask depth, request word and tag sets):
+        // the process's taken from `process`, borrowed by this call, and the heap's from a view
+        // that borrowed a heap the runtime holds, both taken again after every call of the
+        // runtime, the only code that runs between. `process` and `rt` are not used between here
+        // and the return but through `ctx`'s pointers, by the shim.
         let cause = unsafe {
             let enter: unsafe extern "C" fn(*mut Ctx, usize) -> u64 = std::mem::transmute::<
                 usize,
@@ -619,6 +628,9 @@ pub(crate) struct Ctx {
     pub(crate) spaces: [[usize; 2]; 4],
     /// The budget at the last synchronisation of `Process.steps`.
     synced_budget: i64,
+    /// The room the entry reserved above the value stack's length (the code's deepest point
+    /// above the entry's operands), reserved again after every call of the runtime.
+    reserve: usize,
     /// The record `frame_top` names when a helper left no frame: compiled code's reload reads it
     /// harmlessly before it exits on the helper's answer.
     empty: Frame,
@@ -630,7 +642,7 @@ pub(crate) struct Ctx {
 struct Unset;
 
 impl Runtime for Unset {
-    fn view(&mut self) -> Option<View> {
+    fn view(&mut self) -> Option<View<'_>> {
         None
     }
 
@@ -656,6 +668,7 @@ impl Ctx {
             space_base: 0,
             spaces: [[0; 2]; 4],
             synced_budget: budget,
+            reserve: 0,
             empty: Frame::new(FrameKind::Method, Oop::NULL, 0, 0, Oop::NULL),
             process: std::ptr::null_mut(),
             rt: std::ptr::null_mut::<Unset>() as *mut (dyn Runtime + 'static),
@@ -676,7 +689,7 @@ impl Ctx {
     }
 
     /// The runtime's words compiled code reads.
-    fn take(&mut self, view: &View) {
+    fn take(&mut self, view: &View<'_>) {
         self.attention = view.heap.attention();
         self.nil = view.nil.raw();
         self.true_object = view.true_object.raw();
@@ -741,10 +754,15 @@ unsafe extern "C" fn helper_create_block(ctx: *mut Ctx, literal: u64, depth: u64
         "the runtime's create_block left the frame or its operands otherwise than the JIT's \
          contract says (ADR-036 B.10)"
     );
+    // The value stack's room again: the runtime may have replaced its storage (a clone's capacity
+    // is its length), and compiled code checks no capacity of its own. One compare where the room
+    // is there.
+    process.stack.reserve(ctx.reserve);
     ctx.lend(process);
     match rt.view() {
         Some(view) => ctx.take(&view),
-        None => unreachable!("a view was given at the entry and is given while the heap lives"),
+        // A runtime that gives no view now: compiled code exits at once, reading no heap word.
+        None => return u64::from(EXIT_RESULT),
     }
     0
 }

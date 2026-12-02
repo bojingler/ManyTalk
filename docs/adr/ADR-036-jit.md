@@ -1359,10 +1359,11 @@ interpreted.
 
 - *B.1*: `run_for` runs a `Plain` quantum in `run_jit` while the session's flag is on (one relaxed
   load per quantum beside `World::level0`'s); at each turn the top frame's code field, else the code
-  table by identity hash, compiled at the first activation, its entry point at the frame's `pc`, else
-  one interpreter step. **The exit stress** (`MANYTALK_JIT_STRESS=exit`, a session setting) exits
-  at every entry point once before it runs, `run_jit` entering again past that exit: a superset of
-  B.1's "every poll and every continuation", since in J1a every continuation is an entry point.
+  table by identity hash, compiled at the first activation, its entry point at the frame's `pc`,
+  else one interpreter step. **The exit stress** (`MANYTALK_JIT_STRESS=exit`, a session setting)
+  exits at every entry point once before it runs, `run_jit` entering again past that exit: a
+  superset of B.1's "every poll and every continuation", since in J1a every continuation is an entry
+  point.
 - *B.2*: no oop in machine code; `nil`, `true` and `false` and the heap's view in a context taken
   again at every entry and after every helper call; no oop in a register across the helper call or
   an exit; the code table's methods and blocks in the worker interpreter's roots
@@ -1382,9 +1383,9 @@ interpreted.
   observe every store (`mt_heap::STORE_SITE_OBSERVED`: `barrier-verify`, `frozen-verify`) no
   compiled store at all, the instruction exiting to the interpreter's `set_slot` (ADR-033's
   amendment).
-- *B.6*: nothing goes stale in J1a: no inline cache exists and every send is the interpreter's, so an
-  edit takes effect at the next send as it does interpreted; compiled code is never wrong (a method's
-  bytecodes never change). B.6's tests come with J1b's caches.
+- *B.6*: nothing goes stale in J1a: no inline cache exists and every send is the interpreter's, so
+  an edit takes effect at the next send as it does interpreted; compiled code is never wrong (a
+  method's bytecodes never change). B.6's tests come with J1b's caches.
 - *B.7*: `locate` over the heap's space table (`mt_heap::JitView`: the base, each space's words and
   bump pointer) with both checks, a failure the fatal error the interpreter's `locate` makes.
 - *B.8*: the reference executor never compiles: a worker of it makes no JIT whatever the session
@@ -1396,9 +1397,13 @@ interpreted.
   and before the helper call and reads it again after. **Memory safety does not rest on the
   runtime**: `Jit::run` enters only where the top frame is a method or block activation with the
   code's temporaries, at the entry's `pc` with exactly the operand depth the analysis gives there,
-  after reserving the room the code's deepest point needs (compiled code checks no capacity), and
-  the shim checks that the runtime's `create_block` left the frame and its operands as the contract
-  says. C.4's functions behind `mt-platform`'s `CodeRegion` (ADR-007's note).
+  after reserving the room the code's deepest point needs (compiled code checks no capacity); after
+  the runtime's `create_block` the shim checks that it left the frame and its operands as the
+  contract says, reserves the value stack's room again (the runtime may have replaced its storage)
+  and takes the process's addresses and the heap's view afresh; the view borrows the heap it names
+  (`mt_heap::JitView<'h>`), so a runtime cannot hand over the addresses of a heap it does not hold.
+  What a safe runtime can still break is the answers, never memory. C.4's functions behind
+  `mt-platform`'s `CodeRegion` (ADR-007's note).
 
 **The `unsafe`, per crate** (each block with its `// SAFETY:` comment): `mt-jit` four blocks and
 one `unsafe extern "C" fn` (the entry, the trait object's lifetime, the shim's two), five more in
@@ -1424,13 +1429,43 @@ hold none.
 - *`--jit on` with the default executor* is a usage error too: B.8 names `--reference`; the default
   is the same executor, and a flag that silently changed nothing would mislead.
 
+**The independent review of 9b4a8afd** (2026-12-02, 11:27): the `unsafe` inventory as counted, the
+`// SAFETY:` comments holding but one; the suite runs reproduced (`--workers 1 --jit on` under the
+exit stress, and with `MANYTALK_GC_STRESS=10000`, equal to `--reference`). Its findings and what
+became of them:
+
+1. *Must fix, fixed*: the shim checked the frame and the operand count after the runtime's call but
+   not the value stack's capacity, and the heap's view (`Copy`) was not tied to the heap: a safe
+   runtime that replaced the value stack's storage (a clone's capacity is its length) made compiled
+   pushes write past the allocation (the review's safe-code test: `Jit::run`'s assertion, then a
+   fault). Now the shim reserves the entry's room again after the call and the view borrows the
+   heap (above); `mt-jit`'s test `a_careless_runtime_cannot_make_compiled_code_write_past_the_stack`
+   is the review's case, failing without the fix. Off the flag-off path: the shim and the view are
+   the JIT's alone.
+2. *Should fix, fixed*: `tools/a64_golden_check.py` names the target (`--target=arm64-apple-macos`,
+   read alike by every clang) instead of Darwin's `-arch arm64`, asks each assembler for one `ret`
+   first and skips with a line where none targets arm64, and calls `llvm-objdump -d` without
+   options newer versions alone know.
+3. *Recorded*: `tbz` and `tbnz` reach ±32 KiB, so a method whose code puts a stub farther away is
+   refused (`CompileError::Unresolved`) and runs interpreted, never miscompiled. J1b takes it if its
+   readings show large methods refused (a `tst` with `b.cond`, as the barrier's tests already use).
+4. *Recorded*: no entry point follows an instruction that can miss, so after a barrier's miss the
+   interpreter runs to the next entry point where B.1 says the next instruction: speed alone. J1b
+   takes it with its readings of the exits by cause.
+5. *Made structural*: the code table's two halves — the native entries and the runtime's
+   `jit_methods` — start empty together (a worker's JIT made afresh clears the methods) and grow
+   together in one place, which asserts it; they lined up by push order alone before.
+6. *Recorded*: a panic in the shim (its contract check, or the runtime's own) aborts at the
+   `extern "C"` boundary, as B.1 says: the helpers never unwind into compiled code.
+
 **For slice J1b** (the integrator's note of 2026-12-02 on TESSERA): in J1a every send is the
 interpreter's, so its send path stays authoritative; J1b's inline caches must keep whatever the
 interpreter's send does before its lookup — TESSERA's forwarding of a stand-in in `send.rs` among
 it —: a cache's resolution never bypasses it.
 
-**Checks** (targeted, the integrator's batch running the full one): `mt-jit` 10 tests (the golden
+**Checks** (targeted, the integrator's batch running the full one): `mt-jit` 11 tests (the golden
 encodings, 65 forms, matched by `tools/a64_golden_check.py` against the system's assembler; W^X —
 a store into the published region faults, in a child process —; the special selectors' templates
-against the interpreter's fast path; entry points, depths and refusals); `mt-core`'s stack 5;
+against the interpreter's fast path; entry points, depths and refusals; the review's careless
+runtime); `mt-core`'s stack 5;
 `mt-process`'s layout 3; `mt-platform`'s region; `mt-interp`'s `tests/jit.rs` 4; the CLI's parse.

@@ -45,6 +45,25 @@ class A64GoldenCheckTest(ToolCase):
         self.assertGreater(len(pairs), 50)
         self.assertEqual(len({t for t, _ in pairs}), len(pairs), "every text once")
 
+    def test_no_assembler_for_arm64_is_a_skip(self):
+        probes = (a64_golden_check.probe_clang, a64_golden_check.probe_mc)
+        a64_golden_check.probe_clang = lambda clang: False
+        a64_golden_check.probe_mc = lambda mc: False
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                import sys
+                argv = sys.argv
+                sys.argv = ["a64_golden_check.py"]
+                try:
+                    status = a64_golden_check.main()
+                finally:
+                    sys.argv = argv
+        finally:
+            a64_golden_check.probe_clang, a64_golden_check.probe_mc = probes
+        self.assertEqual(status, 0)
+        self.assertIn("skipped", out.getvalue())
+
     def test_the_repository_passes(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):

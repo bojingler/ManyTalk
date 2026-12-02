@@ -142,9 +142,109 @@ fn unverified_and_unresolved_code_is_refused() {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod arm64 {
+    use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
+    use mt_bytecode::Instruction;
+    use mt_core::Oop;
+    use mt_heap::{Heap, HeapConfig};
     use mt_platform::CodeRegion;
+    use mt_process::{Frame, FrameKind, Process};
 
     use crate::a64::{Asm, R};
+    use crate::{EXIT_RESULT, EXIT_STEP_INSTR, Jit, MethodInfo, Region, Runtime, View};
+
+    /// A safe runtime as a careless one might be (the review of slice WS-J1a): its `create_block`
+    /// keeps the frame and the operand count the shim checks, but may replace the value stack's
+    /// storage by a clone (capacity = length), and may give no view after its first.
+    struct Careless {
+        heap: Heap,
+        clone_stack: bool,
+        views: u32,
+        views_given: u32,
+    }
+
+    impl Runtime for Careless {
+        fn view(&mut self) -> Option<View<'_>> {
+            if self.views_given == self.views {
+                return None;
+            }
+            self.views_given += 1;
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+            })
+        }
+
+        fn create_block(&mut self, process: &mut Process, _literal: u32) -> bool {
+            process.stack.push(Oop::small_integer(7).unwrap());
+            if self.clone_stack {
+                process.stack = process.stack.clone();
+            }
+            true
+        }
+    }
+
+    /// `createBlock` then `pushes` pushes and a send (an exit), run on a frame of no method: the
+    /// exit's cause and the value stack's length.
+    fn careless_run(clone_stack: bool, views: u32, pushes: usize) -> (u32, usize) {
+        let region = Region::new().expect("a MAP_JIT region");
+        let mut jit = Jit::new(region, false);
+        let mut code = Vec::new();
+        Instruction::CreateBlock {
+            block: 0,
+            copied: 0,
+        }
+        .encode(&mut code);
+        for _ in 0..pushes {
+            Instruction::PushNil.encode(&mut code);
+        }
+        Instruction::Send {
+            selector: 0,
+            arity: 0,
+        }
+        .encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            literals: 1,
+        };
+        let idx = jit.add(1234).unwrap();
+        jit.compile(idx, &info).unwrap();
+        let at = jit.entry(idx, 0, false).expect("an entry at pc 0");
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        let mut rt = Careless {
+            heap: Heap::new(HeapConfig::default()),
+            clone_stack,
+            views,
+            views_given: 0,
+        };
+        let (cause, _) = jit
+            .run(&mut process, &mut rt, at, 1_000_000)
+            .expect("entered");
+        assert!(process.stack.len() <= process.stack.capacity());
+        (cause, process.stack.len())
+    }
+
+    /// The review's case: a runtime that replaces the value stack's storage inside `create_block`
+    /// leaves compiled code its room (the shim reserves it again), and one that gives no view
+    /// after the call ends the run at once.
+    #[test]
+    fn a_careless_runtime_cannot_make_compiled_code_write_past_the_stack() {
+        assert_eq!(careless_run(false, 2, 64), (EXIT_STEP_INSTR, 1 + 1 + 64));
+        assert_eq!(careless_run(true, 2, 64), (EXIT_STEP_INSTR, 1 + 1 + 64));
+        assert_eq!(careless_run(true, 1, 64), (EXIT_RESULT, 1 + 1));
+    }
 
     /// `mov w0, #42; ret` written and published, called (C.5 item 2).
     fn published_42() -> (CodeRegion, usize) {

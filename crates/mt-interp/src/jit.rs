@@ -92,6 +92,9 @@ impl Interpreter {
         match region {
             Some(region) => {
                 let stress = self.world.jit_setting() == JIT_STRESS;
+                // The table's other half starts with the table: index k of the one is index k of
+                // the other (`jit_entry_for`).
+                self.jit_methods.clear();
                 self.jit = Some(Box::new(Jit::new(region, stress)));
                 true
             }
@@ -202,9 +205,15 @@ impl Interpreter {
         if let Some(idx) = jit.lookup(hash, |i| methods[i as usize] == code) {
             return Some(idx);
         }
+        // The two halves stay aligned by construction: both start empty together (`make_jit`) and
+        // grow by one entry together, here alone.
+        assert_eq!(
+            self.jit_methods.len(),
+            jit.len(),
+            "the code table's halves out of step"
+        );
         let idx = jit.add(hash)?;
         self.jit_methods.push(code);
-        debug_assert_eq!(self.jit_methods.len(), idx as usize + 1);
         Some(idx)
     }
 
@@ -239,7 +248,7 @@ struct Rt<'a> {
 }
 
 impl Runtime for Rt<'_> {
-    fn view(&mut self) -> Option<View> {
+    fn view(&mut self) -> Option<View<'_>> {
         Some(View {
             heap: self.heap.jit_view()?,
             nil: self.interp.nil,
