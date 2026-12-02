@@ -1072,7 +1072,9 @@ were put, the record of what was weighed; the text they settle follows the decis
 - An image format carrying the region as a segment (ADR-033 H.2): not J0's.
 - `char_at`'s O(index) scan behind `String >> at:` (30 % of the ten heaviest tests) and a `Float`'s
   completion through big integers (half the `Float` row): defects WS-J0A found, each a fix of its
-  own outside the JIT.
+  own outside the JIT. The scan was removed for completed Strings by WS-K54; WS-K59 (2026-12-02)
+  found it none of the ten tests' time since, their zero-floor bound about 6.4× on its samples
+  (derived, `RESULTS.md`).
 - A JIT for Linux: nothing ships for Linux.
 
 ## Review findings and their resolution (2026-12-01)
