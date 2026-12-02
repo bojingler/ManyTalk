@@ -69,7 +69,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `atomicNested:` layer's merge no longer keeps undo entries for the objects of the attempt or
   layer it merges into ([ADR-020](docs/adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md)
   B.2's amendment): an attempt that completed such an object after the layer and then failed
-  restored its bytes, which a debug build refused by aborting.
+  restored its bytes, which a debug build refused by aborting. Measured since (slice WS-K59, a
+  first look without the measuring lock), `String >> at:` takes 0.6 % of those ten tests' time, and
+  none of their calls takes the O(index) path still left for a String that is not a completed value
+  (`crates/mt-conformance/benches/RESULTS.md`, "K59: `String >> at:`'s remaining slow path
+  (WS-K59)").
 - **A cheaper interpreter step: the bytecodes located once per activation, the decode inlined**
   (ADR-036 question 7 (b), the administrator's decision D164 (7); slice WS-T0). WS-J0A's division
   put a third to two fifths of `Plain`'s and the two programs' time into locating the frame's
