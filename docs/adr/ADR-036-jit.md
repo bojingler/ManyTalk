@@ -1517,3 +1517,21 @@ exits in J1a; compiled sends and returns are J1b's, and J1c reads the rows again
 through `level0_diff.py results`): `--workers 1 --jit on`, the same under the exit stress, both
 again at `--gc-frozen-code off` with `MANYTALK_GC_STRESS=1000`, and 15 workers with `--jit on` and
 under the exit stress: each 2 009 passed, 0 failed, 130 skipped, every outcome the oracle's.
+
+**On the administrator's Windows machine** (slice WS-W4, 2026-12-03 from 00:01 to 04:27;
+`crates/mt-conformance/benches/RESULTS.md`, "J1a on the administrator's Windows machine (WS-W4)"):
+J1a's first build and run on x86-64, where clippy had been its only check. Correctness on main
+`3b1c0109`: the tests of `mt-core`, `mt-platform`, `mt-jit`, `mt-process` and `mt-interp` in release
+and debug (400 and 401 passed, none failed; `mt-jit`'s tests that run code are macOS on arm64's, and
+`mt-interp`'s `tests/jit.rs` skip themselves where no region is given); the image suite under the
+default settings, `--workers 1 --jit on` and `--parallel --jit on` (63 workers), each 2 009 passed,
+0 failed, 130 skipped, every outcome the reference executor's; C.1's notice, `manytalk: the JIT is
+off: Windows' executable memory comes with slice J2 (ADR-036 C.1)`, once a session, the exit status
+unchanged, and B.8's usage error under the reference executor; `cargo build --target
+aarch64-pc-windows-msvc -p manytalk` builds. The flag-off guard rows, B.9's rule as WS-J1a applied
+it (main `e87ae007` against `3b1c0109`, between them J1a's code alone; L0 and L1; medians of five,
+the arms alternating; the reference executor and one worker; the machine's floor rule, in three
+holds): **no row flagged**. The forty read 0.972 to 1.040; the two above 1.03 are `Float` at L0
+(1.036 and 1.040), which read 0.99 at L1, as on the release machine; `Plain` 0.987 to 1.013; `send`
+1.019 to 1.028 and the two programs 1.005 to 1.016, so the larger frame record and the stack type
+show in a send and its return by about 2 % on x86-64, below the rule.
