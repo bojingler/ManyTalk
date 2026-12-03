@@ -2454,6 +2454,31 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     acknowledgment after `revalidate`; a truncation lowering the eligible index under a deferred
     validation) and `TesseraLeaseHolderTest` (the replaced request, the next due reading, the
     validations kept).
+  - **The world's lease traffic** (third step, 11:0x). A world told before it starts to use an
+    authority actor (`useAuthority:seed:timing:`) holds its voters' leases through a
+    `TesseraWorldLeases`: each voter incarnation gets a holder as its fence at boot, before the
+    voter starts (L1649), its timer the voter's; the holder is brought up to date before every
+    call the world makes of its voter (deliveries, timers, proposals, ticks, inclusion records)
+    and serviced after it — its validations drained into the oracle, a due request sent, a wake
+    set at `nextDueReading`. The world asks the authority within its own turn, as a home asks its
+    log; the authority never calls the world (T41). The traffic is the world's events —
+    `#leaseRequest`, `#leasePropose` (after the batch ticks), `#leaseGrants` (the transition's
+    record written), `#leaseGrant`, `#leaseDue` — on the authority's clock (the world's
+    `#authority` timer) and with delays from a seeded generator of its own, so that a run
+    without an authority, and one with instant authority timing, draws and schedules what it
+    did before; grants carry the authority's epoch so that 4f3's stops can drop stale ones. The
+    oracle checks each validation in the event that made it: under a committed grant
+    (`#unrecorded`) and before the grant's reading plus Δ_guard on the authority's clock
+    (`#afterGuard`; L2694, L2701). `TesseraGroupCase` gains hooks — `usesLeases` (off in this
+    step), `timing`, `delays`, `authorityTiming` (instant by default), `electionTicks`,
+    `openTicks` — and `TesseraWorld spawnSeed:voters:timing:delays:`. **Cost** (Q4):
+    `TesseraLeaseTest` runs Raft × 100 (elections after 15 to 30 s, heartbeats every 5 s),
+    authority timing 1–10 ticks each way, 2 to write and 10 to batch: a simulated hour with the
+    home open costs 5,073 events (and about a second in the image), three transitions renewing
+    all three leases (boot, 30 and 60 minutes). Tested (`TesseraLeaseTest`): every voter leased
+    and no violation before a request commits, the lineage's mechanisms `#(2 3)` (L1649, L2544);
+    one transition of three grants at boot (L2697, L3307); renewal at the margin over 70 minutes
+    with no voter unleased (L3307). Every other group case runs as before.
 
 ## Implementation notes of slice tessera-hood-steplimit (H3, a step limit inside an attempt; 2026-12-02 23:42 to 2026-12-03 00:24)
 

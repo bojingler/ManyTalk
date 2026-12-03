@@ -149,6 +149,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   on but reports nothing beyond what was eligible before; a truncation lowers what is eligible.
   A lease holder replaces a request unanswered for a whole lease and says when it next needs to
   be woken. `TesseraLeasedRaftNodeTest` and `TesseraLeaseHolderTest` cover them.
+- **The simulated group holds leases** (TM4's slice 4f3, third step; §6.4.3, Appendix A L3307):
+  a simulated world can hold its voters' leases from an identity authority, each voter fenced by
+  its own lease holder from its boot, the authority's requests, transitions and grants carried
+  as events of the world, and a run's oracle checking that every validation falls under a
+  committed grant and before its guard ends. `TesseraLeaseTest` runs the group with the
+  profile's 60-minute leases and Raft timing × 100: every voter is leased before it writes, one
+  transition grants all three at boot, and leases are renewed at the margin with no voter ever
+  unleased; a simulated hour costs about 5,000 events.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),
