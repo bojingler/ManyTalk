@@ -1,0 +1,82 @@
+"TesseraAuthorityWire without a connection (TM4's slice 4f4): every request and every kind of answer between a node and the identity authority's process crosses the wire unchanged, read-only at every level; a payload the wire does not know, or one whose fields are not of their kinds, is refused."
+Class {
+	#name : #TesseraAuthorityWireTest,
+	#superclass : #TestCase,
+	#category : 'Tessera-Net-Tests'
+}
+
+{ #category : #helpers }
+TesseraAuthorityWireTest >> facts [
+	^ { 'tessera-tm3' utf8Encoded. 1. 1. #(1 4096). #(1 1024). #[1 2 3]. #[4 5]. 1. 1. { 'node-1' utf8Encoded. 'node-2' utf8Encoded. 'node-3' utf8Encoded }. 20000 }
+]
+
+{ #category : #helpers }
+TesseraAuthorityWireTest >> isDeeplyReadOnly: aStructure [
+	aStructure isArray ifFalse: [ ^ true ].
+	^ aStructure isReadOnly and: [ aStructure allSatisfy: [ :each | self isDeeplyReadOnly: each ] ]
+]
+
+{ #category : #tests }
+TesseraAuthorityWireTest >> testEveryKindOfAnswerCrossesTheWire [
+	| var answer |
+	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire factsBytes: self facts).
+	self assert: answer first equals: #facts.
+	self assert: (answer at: 2) size equals: 11.
+	1 to: 11 do: [ :i | self assert: ((answer at: 2) at: i) = (self facts at: i) description: 'fact ' , i printString ].
+	self assert: (self isDeeplyReadOnly: answer).
+	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire sessionBytes: #[7 7 7]).
+	self assert: answer first equals: #session.
+	self assert: (answer at: 2) equals: #[7 7 7].
+	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire grantBytes: (ByteArray new: 16) statement: #[8 9]).
+	self assert: answer first equals: #grant.
+	self assert: (answer at: 2) equals: (ByteArray new: 16).
+	self assert: (answer at: 3) equals: #[8 9].
+	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire refusedBytes: (ByteArray new: 16) text: 'machine is no voter').
+	self assert: answer first equals: #refused.
+	self assert: (answer at: 2) equals: (ByteArray new: 16).
+	self assert: (answer at: 3) equals: 'machine is no voter'.
+	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire refusedBytes: nil text: 'no').
+	self assert: (answer at: 2) isNil.
+	self assert: (self isDeeplyReadOnly: answer)
+]
+
+{ #category : #tests }
+TesseraAuthorityWireTest >> testEveryRequestCrossesTheWire [
+	| var request |
+	request := TesseraAuthorityWire requestFrom: TesseraAuthorityWire deploymentRequest.
+	self assert: request first equals: #deployment.
+	self assert: (request at: 2) isEmpty.
+	request := TesseraAuthorityWire requestFrom: (TesseraAuthorityWire sessionRequest: 'alice').
+	self assert: request first equals: #session:.
+	self assert: (request at: 2) first equals: 'alice' utf8Encoded.
+	self assert: (self isDeeplyReadOnly: request).
+	request := TesseraAuthorityWire requestFrom: (TesseraAuthorityWire leaseRequest: { 'node-2' utf8Encoded. 1. (ByteArray new: 16) }).
+	self assert: request first equals: #lease:.
+	self assert: (request at: 2) first first equals: 'node-2' utf8Encoded.
+	self assert: ((request at: 2) first at: 2) equals: 1.
+	self assert: ((request at: 2) first at: 3) equals: (ByteArray new: 16).
+	self assert: (self isDeeplyReadOnly: request)
+]
+
+{ #category : #tests }
+TesseraAuthorityWireTest >> testWhatTheWireDoesNotKnowIsRefused [
+	| var broken |
+	self should: [ TesseraAuthorityWire requestFrom: #[1 2 3] ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: #()) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: #(1 2)) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: #(3)) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: { 2. 5 }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: { 5. #[1]. #[1]. #[1] }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: { 5. #[1]. 1 }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 1. 2 }) ] raise: TesseraFrameError.
+	broken := self facts copy.
+	broken at: 4 put: #(5 1).
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraAuthorityWire factsBytes: broken) ] raise: TesseraFrameError.
+	broken := self facts copy.
+	broken at: 11 put: 0.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraAuthorityWire factsBytes: broken) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire factsBytes: #(1 2) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 6. #[1] }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 7. 3. #[1] }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 2. nil }) ] raise: TesseraFrameError
+]
