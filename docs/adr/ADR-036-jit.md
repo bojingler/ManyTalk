@@ -1909,7 +1909,10 @@ stress and verify lanes must show above 0 (`--jit-count`) and the rows' GC-stres
 (only the rows that allocate collect). Its note, taken: the exit stress must reach its entries,
 not just exit once — stress exits are 0.999 of entries in the suite and 0.9999 in the rows, so
 `--jit-ratio` asks for 0.9 in the stress lane and the rows ask it of every exit-stress run.
-SEEDSGC
+The block alone again (10:50 to 11:00): clean it passed in 197 s (`gc_stress` 2 554 in the stress
+lane, 2 542 in the verify lane, 61 over the rows; stress exits 0.99923 of the entries); with the
+stress lane's `MANYTALK_GC_STRESS=10k` the binary's notice failed the lane and the pairing failed
+at `gc_stress=0`; with the variable dropped the pairing failed at `gc_stress=0`.
 
 **The flag-off path** (B.9): send, return, the frame, the method cache and `run_for`'s dispatch are
 as J1b left them, and the flag-off rows are not read again. Until the re-review the branch changed
