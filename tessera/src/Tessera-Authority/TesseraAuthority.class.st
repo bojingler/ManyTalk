@@ -2,11 +2,13 @@
 
 I grant the leases of fencing mechanism 3 (§6.4.3; Appendix A, Leases; TM4's slice 4f1) to the voters of my lineage's one group, which my genesis numbers 1 and lists by machine ID (TS-STMT-04's form, node-1 to node-3 by default). A voter asks with requestLease:at: { holder. group. request }, its 16-byte request ID fixed at its first sending: a new request waits in one queue in arrival order (#waiting), and so does its repeat, keeping its place; a request already granted is answered with the recorded grant's statement (L1707), unless the grant is older than Δ_guard on my clock, when a repeat is refused (the TESSERA session's decision on 4f's Q1: request IDs are unique for the holder's life, from a boot nonce and a counter). proposeGrantsAt: fixes the next transition's grants — waiting requests in arrival order, at most one per scope (holder × group, L1704, L2698) and at most TesseraProfile grantsPerTransition (3, L3307) — and answers its token, or nil while none waits or one is outstanding; commitGrants:at: records them and only then answers { holder. request. statement } for each, one statement per holder, never a batch (L2010): type 13, subject [null, null, group], fence [7, servingEpoch], body [holder, request, duration in milliseconds] (R9.3). A request that arrives while a transition is outstanding waits for the next (L1706, L2697); a crash between proposal and commit gives nothing out ('whole or not at all', L2697). lastGrantReading and guardEndsAt (the last grant + Δ_guard, L1695) serve restoration and a run's oracle; lineageMechanisms: answers #(2 3) for my lineage (L2544).
 
-Every act that changes my state is one record of my journal (TesseraAuthorityJournal), appended and made durable before I answer it (L1570, L1572, L3309), and my state is what replaying the journal rebuilds (start): the genesis AGEN [80, deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis], written at my first start, then AHOM [81, home], AINC [82, home, incarnation], ARNG [83, kind (1 OIDs, 2 effect IDs), home, incarnation, low, high, requestKey], ASES [84, session, caller, reading], ACLS [85, session, reading], AGRT [86, reading, servingEpoch, grants], each grant [holder, group, request, leaseMillis], ACLK [87, reading], written when my clock has gone a minute past its last recorded reading, and ALIF [88, sessionLifetimeMicros]. Waiting requests and an outstanding proposal are not recorded: a crash forgets them, and the voters ask again. My clock is a monotonic reading in microseconds that only grows, the readings I am given (on a simulated group the world's time; across processes the authority process's timer), and after a restart it starts from the largest reading my journal holds: time stands still while I am down, so Δ_guard then waits longer in real time, which is safe, and sessions expire later by the downtime, during which no session expiry is certified anyway (L3309). setDeployment: keeps a journal in memory of my own; setDeployment:machines:lease:journal: takes one a world or a process keeps. My lineage and timeline are 1, the production timeline of Phase 0, and my serving epoch is 1."
+Every act that changes my state is one record of my journal (TesseraAuthorityJournal), appended and made durable before I answer it (L1570, L1572, L3309), and my state is what replaying the journal rebuilds (start): the genesis AGEN [80, deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis], written at my first start, then AHOM [81, home], AINC [82, home, incarnation], ARNG [83, kind (1 OIDs, 2 effect IDs), home, incarnation, low, high, requestKey], ASES [84, session, caller, reading], ACLS [85, session, reading], AGRT [86, reading, servingEpoch, grants], each grant [holder, group, request, leaseMillis], ACLK [87, reading], written when my clock has gone a minute past its last recorded reading, and ALIF [88, sessionLifetimeMicros]. Waiting requests and an outstanding proposal are not recorded: a crash forgets them, and the voters ask again. My clock is a monotonic reading in microseconds that only grows, the readings I am given (on a simulated group the world's time; across processes the authority process's timer), and after a restart it starts from the largest reading my journal holds: time stands still while I am down, so Δ_guard then waits longer in real time, which is safe, and sessions expire later by the downtime, during which no session expiry is certified anyway (L3309). setDeployment: keeps a journal in memory of my own; setDeployment:machines:lease:journal: takes one a world or a process keeps. My lineage and timeline are 1, the production timeline of Phase 0, and my serving epoch is 1.
+
+A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2386, §7.6 L2693, L2697): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }. addToOutstanding: is a broken variant for the tests (§7.6 L2701, its first): a request that arrives while a transition is outstanding is added to it, which the run's oracle must catch."
 Class {
 	#name : #TesseraAuthority,
 	#superclass : #IdentityObject,
-	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'sessions', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded' ],
+	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'sessions', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -19,6 +21,7 @@ TesseraAuthority class >> newActorBehaviour: aDeployment [
 TesseraAuthority >> abandonIncarnationOf: aHome [
 	"A clone or a restore: what the old incarnation did not give out stays reserved to it, and burned (AINC)."
 	| next |
+	self checkAvailable.
 	next := (self incarnationOf: aHome) + 1.
 	self record: { 82. aHome. next }.
 	^ next
@@ -28,6 +31,7 @@ TesseraAuthority >> abandonIncarnationOf: aHome [
 TesseraAuthority >> closeSession: aSession requestedBy: aCallerIdentity [
 	"Closed at the authority at its caller's request (§1.5), recorded (ACLS), answered with my certification that it is closed (type 2, certificationOf:), on which every home closes it."
 	| held |
+	self checkAvailable.
 	held := sessions at: aSession ifAbsent: [ ^ TesseraAuthorityRefused new signal: 'no session ' , aSession printString ].
 	(held at: 1) = aCallerIdentity ifFalse: [ ^ TesseraAuthorityRefused new signal: 'session ' , aSession printString , ' is another caller''s' ].
 	(held at: 2) = #open ifTrue: [ self record: { 85. aSession. clock } ].
@@ -38,6 +42,7 @@ TesseraAuthority >> closeSession: aSession requestedBy: aCallerIdentity [
 TesseraAuthority >> createHome [
 	"A home ID never issued before, with its first allocation incarnation (AHOM)."
 	| home |
+	self checkAvailable.
 	home := nextHome.
 	self record: { 81. home }.
 	^ home
@@ -61,6 +66,7 @@ TesseraAuthority >> floorBytes [
 TesseraAuthority >> homeOfOid: anOid [
 	"The home whose reserved range holds anOid, or nil when no range does."
 	| home serial |
+	self checkAvailable.
 	home := TesseraOids homeOf: anOid.
 	serial := TesseraOids serialOf: anOid.
 	^ (reservations anySatisfy: [ :range |
@@ -71,6 +77,7 @@ TesseraAuthority >> homeOfOid: anOid [
 
 { #category : #homes }
 TesseraAuthority >> incarnationOf: aHome [
+	self checkAvailable.
 	^ incarnations at: aHome ifAbsent: [ TesseraAuthorityRefused new signal: 'no home ' , aHome printString ]
 ]
 
@@ -86,6 +93,7 @@ TesseraAuthority >> issueCredentialFor: aMachineId roles: someRoles publicKey: a
 TesseraAuthority >> issueSessionTo: aCallerIdentity [
 	"A new session of aCallerIdentity, by its statement of issuance (type 1): body [sessionId, callerIdentity]. It is open for T_session from now on my clock (§1.5 'Session lifetime'), recorded (ASES) before it is answered."
 	| session |
+	self checkAvailable.
 	session := nextSession.
 	self record: { 84. session. aCallerIdentity. clock }.
 	^ self statementOfType: 1 fence: { 2. session } body: { session. aCallerIdentity }
@@ -105,6 +113,7 @@ TesseraAuthority >> reservationCount [
 TesseraAuthority >> reserve: aKind size: aSize for: aHome incarnation: anIncarnation [
 	"Record the range before answering it (ARNG): [kind, home, incarnation, low, high], serials of the home."
 	| low high |
+	self checkAvailable.
 	(self incarnationOf: aHome) = anIncarnation ifFalse: [ ^ TesseraAuthorityRefused new signal: 'incarnation ' , anIncarnation printString , ' is not the current one of home ' , aHome printString ].
 	low := nextSerials at: { aKind. aHome } asReadOnlyCopy ifAbsent: [ 1 ].
 	high := low + aSize - 1.
@@ -130,6 +139,7 @@ TesseraAuthority >> setDeployment: aDeployment [
 
 { #category : #sessions }
 TesseraAuthority >> stateOfSession: aSession [
+	self checkAvailable.
 	^ (sessions at: aSession ifAbsent: [ ^ #unknown ]) at: 2
 ]
 
@@ -144,6 +154,7 @@ TesseraAuthority >> statementOfType: aType fence: aFence body: aBody [
 TesseraAuthority >> certificationOf: aSession [
 	"My statement that aSession is closed at the authority (type 2, R9.3): body [sessionId], fence [2, sessionId]. It serves whoever presents it to a home, and the home closes the session on it, recorded there or not (§1.5 'On the identity authority's certification'). Refused while the session is open, or was never issued."
 	| record |
+	self checkAvailable.
 	record := sessions at: aSession ifAbsent: [ ^ TesseraAuthorityRefused new signal: 'no session ' , aSession printString ].
 	(record at: 2) = #closed ifFalse: [ ^ TesseraAuthorityRefused new signal: 'session ' , aSession printString , ' is open at the authority' ].
 	^ self statementOfType: 2 fence: { 2. aSession } body: { aSession }
@@ -153,6 +164,7 @@ TesseraAuthority >> certificationOf: aSession [
 TesseraAuthority >> closeExpiredAt: aMicros [
 	"My clock reads aMicros (advanceTo:). Close every open session whose T_session has ended, measured on my clock from its issuance (§1.5 'Session lifetime': the authority closes the session at the authority when that lifetime ends), each recorded (ACLS), and answer my certification of each (certificationOf:), in the order of their IDs, for the homes."
 	| expired |
+	self checkAvailable.
 	self advanceTo: aMicros.
 	expired := (sessions keys select: [ :each | | held |
 		held := sessions at: each.
@@ -164,6 +176,7 @@ TesseraAuthority >> closeExpiredAt: aMicros [
 { #category : #sessions }
 TesseraAuthority >> sessionLifetime: aMicros [
 	"A gate run's T_session, in microseconds, for the sessions issued from now on and those open (Appendix A: at most 7 days; a gate run may scale it to no less than 60 seconds and must report the value used), recorded (ALIF). Answers it."
+	self checkAvailable.
 	aMicros < 60000000 ifTrue: [ ^ TesseraAuthorityRefused new signal: 'T_session is scaled to no less than 60 seconds' ].
 	self record: { 88. aMicros }.
 	^ sessionLifetime
@@ -203,6 +216,7 @@ TesseraAuthority >> setDeployment: aDeployment machines: someMachineIds lease: a
 	nextToken := 1.
 	grants := Dictionary new.
 	lastGrantReading := nil.
+	stopped := false.
 	journal := aJournal.
 	self start
 ]
@@ -321,8 +335,9 @@ TesseraAuthority >> clock [
 
 { #category : #leases }
 TesseraAuthority >> requestLease: aRequest at: aReading [
-	"A voter's lease request { holder. group. request } (§6.4.3, L1704–1708, L1720), my clock reading aReading: #waiting while it waits for a transition, in one queue in arrival order, a repeat keeping its place; the recorded grant's statement for a request already granted (L1707), unless the grant is older than Δ_guard on my clock (Q1); refused for a holder that is not a voter of my group, another group, or a request ID of another length than 16 bytes (R9.3)."
+	"A voter's lease request { holder. group. request } (§6.4.3, L1704–1708, L1720), my clock reading aReading: #waiting while it waits for a transition, in one queue in arrival order, a repeat keeping its place; the recorded grant's statement for a request already granted (L1707), unless the grant is older than Δ_guard on my clock (Q1); refused for a holder that is not a voter of my group, another group, or a request ID of another length than 16 bytes (R9.3). Under the broken variant addToOutstanding: a new request that arrives while a transition is outstanding joins it, if its scope is not in it and it has room (L2701's first; L2697 forbids it)."
 	| holder group request grant |
+	self checkAvailable.
 	holder := aRequest at: 1.
 	group := aRequest at: 2.
 	request := aRequest at: 3.
@@ -335,6 +350,10 @@ TesseraAuthority >> requestLease: aRequest at: aReading [
 		((grant at: 1) = holder and: [ (grant at: 2) = group ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'request ' , request printString , ' was granted to another scope' ].
 		clock - (grant at: 5) > self leaseGuard ifTrue: [ ^ TesseraAuthorityRefused new signal: 'request ' , request printString , ' was granted more than Δ_guard ago' ].
 		^ self statementOfGrant: grant ].
+	(addsToOutstanding == true and: [ outstanding notNil and: [ ((outstanding at: 2) anySatisfy: [ :each | (each at: 1) = holder and: [ (each at: 2) = group ] ]) not and: [ (outstanding at: 2) size < TesseraProfile grantsPerTransition ] ] ])
+		ifTrue: [
+			outstanding := { outstanding first. ((outstanding at: 2) , { { holder. group. request } asReadOnlyCopy }) asReadOnlyCopy } asReadOnlyCopy.
+			^ #waiting ].
 	(waiting anySatisfy: [ :each | (each at: 3) = request ]) ifFalse: [ waiting add: { holder. group. request } asReadOnlyCopy ].
 	^ #waiting
 ]
@@ -343,6 +362,7 @@ TesseraAuthority >> requestLease: aRequest at: aReading [
 TesseraAuthority >> proposeGrantsAt: aReading [
 	"Fix the grants of my next transition, my clock reading aReading: the waiting requests in arrival order, at most one per scope (holder × group; L1704, L2698) and at most TesseraProfile grantsPerTransition (L3307). Answers the transition's token for commitGrants:at:, or nil while none waits or a transition is outstanding (L1706, L2697: what arrives meanwhile waits for the next)."
 	| chosen token |
+	self checkAvailable.
 	self advanceTo: aReading.
 	(outstanding notNil or: [ waiting isEmpty ]) ifTrue: [ ^ nil ].
 	chosen := OrderedCollection new.
@@ -359,6 +379,7 @@ TesseraAuthority >> proposeGrantsAt: aReading [
 TesseraAuthority >> commitGrants: aToken at: aReading [
 	"Commit the outstanding transition aToken, my clock reading aReading: its grants recorded (AGRT) before anything is given out, then { holder. request. statement } for each, one statement per holder (L2010), made from the record (L1706)."
 	| chosen record |
+	self checkAvailable.
 	(outstanding notNil and: [ outstanding first = aToken ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no outstanding transition ' , aToken printString ].
 	chosen := outstanding at: 2.
 	self advanceTo: aReading.
@@ -421,4 +442,48 @@ TesseraAuthority >> waitingCount [
 { #category : #journal }
 TesseraAuthority >> journal [
 	^ journal
+]
+
+{ #category : #'crash and restart' }
+TesseraAuthority >> crash [
+	"My process ends (a simulated world's fault { #authority. #stop }; TM4's slice 4f3): my journal is detached, what it holds staying; the waiting requests and an outstanding proposal, which it never held, are forgotten (L2697: a crash between proposal and commit gives nothing out), and every act is refused until restart (checkAvailable). Stopping a stopped authority does nothing."
+	stopped ifTrue: [ ^ self ].
+	journal detach.
+	waiting := OrderedCollection new.
+	outstanding := nil.
+	stopped := true
+]
+
+{ #category : #'crash and restart' }
+TesseraAuthority >> restart [
+	"Start again in place after a crash, so that the references to me stay good: on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened), my state what replaying it rebuilds (start), my clock from the largest reading it holds. My transitions' tokens go on counting, so that a commit of a transition proposed before the crash is refused as no outstanding one. Restarting a running authority does nothing."
+	| next |
+	stopped ifFalse: [ ^ self ].
+	next := nextToken.
+	self setDeployment: deployment machines: machines lease: leaseDuration journal: journal reopened.
+	nextToken := next
+]
+
+{ #category : #'crash and restart' }
+TesseraAuthority >> isStopped [
+	"Whether I am down: crashed and not yet restarted."
+	^ stopped
+]
+
+{ #category : #'crash and restart' }
+TesseraAuthority >> checkAvailable [
+	"Refuse the act about to run while I am down (§7.2 L2386: while the authority is away, new sessions and ranges are refused); nothing is recorded."
+	stopped ifTrue: [ ^ TesseraAuthorityUnavailable new signal: 'unavailable: the identity authority is down' ]
+]
+
+{ #category : #leases }
+TesseraAuthority >> leaseFacts [
+	"What a simulated world needs of my genesis to hold my leases (TM4's slice 4f3): { groupNumber. servingEpoch. machines. leaseDuration (microseconds). leaseGuard (microseconds) }."
+	^ { groupNumber. servingEpoch. machines. leaseDuration. self leaseGuard } asReadOnlyCopy
+]
+
+{ #category : #testing }
+TesseraAuthority >> addToOutstanding: aBoolean [
+	"The broken variant of §7.6 L2701, its first (tests only): a request that arrives while a transition is outstanding joins it, instead of waiting for the next (L2697), which the run's oracle must catch."
+	addsToOutstanding := aBoolean
 ]

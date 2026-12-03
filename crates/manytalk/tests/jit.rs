@@ -258,3 +258,50 @@ fn an_epoch_advanced_on_one_worker_takes_effect_at_anothers_compiled_send() {
         "the exit stress"
     );
 }
+
+/// Slice WS-J1c (the re-review of ae6551b6): a `MANYTALK_GC_STRESS` that is no whole number is
+/// reported ignored on standard error, as the JIT's own settings are, instead of being dropped
+/// unseen; and `MANYTALK_JIT_STATS`' line counts the collections GC stress forced (`gc_stress`),
+/// none without it — what `scripts/check.sh`'s JIT gates read to know that a run's GC stress took
+/// effect. Any executor, any platform.
+#[test]
+fn gc_stress_is_reported_ignored_when_malformed_and_counted_when_in_force() {
+    let run = |stress: &str| {
+        let output = common::manytalk_command()
+            .args(["run", "--image", image().to_str().unwrap()])
+            .args([
+                "--eval",
+                "((1 to: 2000) collect: [ :i | i printString ]) size",
+            ])
+            .env_remove("MANYTALK_JIT")
+            .env_remove("MANYTALK_JIT_STRESS")
+            .env_remove("MANYTALK_JIT_CODE_BUDGET")
+            .env("MANYTALK_JIT_STATS", "stderr")
+            .env("MANYTALK_GC_STRESS", stress)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let forced: u64 = stderr
+            .split(" gc_stress=")
+            .nth(1)
+            .and_then(|rest| rest.trim().parse().ok())
+            .unwrap_or_else(|| panic!("{stress}: no gc_stress count: {stderr}"));
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (stdout, stderr, forced)
+    };
+    for malformed in ["10k", "1e4"] {
+        let (out, err, forced) = run(malformed);
+        assert_eq!(out, "2000", "{malformed}: {err}");
+        assert!(
+            err.contains(&format!(
+                "manytalk: MANYTALK_GC_STRESS ignored: `{malformed}` is not a whole number"
+            )),
+            "{malformed}: {err}"
+        );
+        assert_eq!(forced, 0, "{malformed}: {err}");
+    }
+    let (out, err, forced) = run("50");
+    assert_eq!(out, "2000", "{err}");
+    assert!(!err.contains("ignored"), "{err}");
+    assert!(forced > 0, "{err}");
+}

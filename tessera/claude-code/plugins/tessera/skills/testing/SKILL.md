@@ -115,6 +115,16 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   back on (`responseOn:`), for requests in flight side by side.
 - **Run**: `runFor: ticks` advances the world; `leader` is the one voter that leads (the test
   fails if there is none or several); `ask: #roles`, `ask: #leaders`.
+- **Leases**: the group runs under fencing mechanism 3's leases (§6.4.3), granted by the case's
+  authority from each voter's boot and answered at once, so schedules are unchanged; a lease
+  case slows the authority (`authorityTiming`) and takes Raft timing × 100 (`timing`,
+  `electionTicks`, `openTicks`), and reads `ask: #leaseStates`, `#leaseTraffic` and
+  `#fenceViolations`; every case's `tearDown` asserts the oracle found none, so a case that
+  provokes violations takes them (`ask: #takeFenceViolations`). The authority's faults:
+  `{ #authority. #stop }`, `{ #authority. #start }`, `{ #authorityRate. aRate }`,
+  `{ #withholdGrant. node. aBoolean }`; a voter's: `{ #suspend. node. ticks }`,
+  `{ #stallValidation. node. ticks }`, `{ #refuseSigner. node }`, and the broken holders
+  `{ #keepLeaseAcrossRestart. node }`, `{ #measureFromLastSending. node }`.
 - **Faults**: `fault:` with `{ #crash. node }`, `{ #restart. node }`,
   `{ #partition. groups }`, `{ #heal }`, `{ #corrupt. node. index }`, `{ #rebuild. node }`,
   `{ #withhold. node. aBoolean }` (checkpoint storage taken away or given back),

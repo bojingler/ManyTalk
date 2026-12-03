@@ -2420,6 +2420,155 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     unleased; after a restart only the record is eligible, and a later live lease validates
     what was durable, an acknowledgment then naming it; a vote is granted only as the eligible
     vote, and an unleased voter answers no vote request.
+- **The simulated group under leases** (slice 4f3, from 2026-12-03 10:3x; §6.4.3, §7.2 L2380–2386,
+  §7.6 L2693–2701; T39, T41, T45). The plan of its steps is the session's (from the code at
+  ed62ba5d): the voter's and the holder's hooks, an authority that stops, the world's lease
+  traffic, every group case under leases, the run's oracle, the authority's faults, the nodes'.
+  - **An authority that stops** (first step, 10:4x). The world stops and restarts the authority
+    actor in place, so that the references the tests, the homes and the world hold stay good:
+    `crash` detaches its journal, what the journal holds staying, forgets the waiting requests
+    and an outstanding proposal (which no record holds, L2697), and from then on every act —
+    homes, incarnations, ranges, sessions, certifications, expiries, the scaled `T_session`,
+    lease requests, proposals and commits — is refused by `TesseraAuthorityUnavailable`, a
+    `TesseraAuthorityRefused` of its own that says nothing of the request (L2386: new sessions
+    and ranges are refused while the authority is away), nothing recorded. `restart` replays
+    the journal's store under its writer's next incarnation (`TesseraAuthorityJournal
+    reopened`). The transitions' tokens go on counting across the restart, so that a commit of
+    a transition proposed before the crash is refused as no outstanding one — the 4f3 plan's
+    risk 3, where the world's event for that commit would otherwise meet a new transition of
+    the same token. What only inspects the authority (its clock, journal and counts, the trust
+    and lease values) stays answered while it is down. `leaseFacts` answers what the world
+    needs of the genesis to hold leases: `{ groupNumber. servingEpoch. machines. leaseDuration.
+    leaseGuard }`. Tested (`TesseraAuthorityTest`): every act refused while stopped and the
+    journal unchanged; after the restart the home, its range, the session and the grant (its
+    repeat answered with the recorded statement, L1707) known, nothing waiting, the old token
+    refused and never given again, a second crash and restart; the facts across a restart; the
+    actor refusing through a request and serving again after its restart.
+  - **The voter's and the holder's hooks** (second step, 11:1x). The voter tells its fence of
+    every validation, with the record it made eligible (`validated:`), and the holder keeps each
+    with its timer's reading and its lease's request until its owner takes them
+    (`takeValidations`): the data of the world's oracle (every validation before its grant's
+    guard ends on the authority's clock, L2694, L2701). `deferValidation:` makes the voter's
+    validations fail while set, the world's `#stallValidation` (Q10): it writes on, but reports
+    nothing beyond what was eligible before — an append not acknowledged, a vote not granted, a
+    leader's own entry not counted (L2681–L2683) — until its owner ends the stall and calls
+    `revalidate`. Since a validation may now fail after a write, a truncation lowers what is
+    eligible in memory as the store lowers its record (`lowerEligibleTo:`); before, the
+    validation that always followed in the same event hid that the in-memory value could name an
+    index whose entry had changed. An installed snapshot needs no lowering: what it covers is
+    committed. The holder replaces a request outstanding for a whole lease since its first
+    sending, whose grant could never be live (the plan's risk 5: after a long outage of the
+    authority the first grant would otherwise arrive expired and cost a round), and says when
+    its owner should wake it (`nextDueReading`: now, the end of the backoff, or the margin
+    before its lease ends). Tested: `TesseraLeasedRaftNodeTest` (every validation told, none
+    while unleased; a deferred validation reporting nothing beyond the eligible, then the
+    acknowledgment after `revalidate`; a truncation lowering the eligible index under a deferred
+    validation) and `TesseraLeaseHolderTest` (the replaced request, the next due reading, the
+    validations kept).
+  - **The world's lease traffic** (third step, 11:0x). A world told before it starts to use an
+    authority actor (`useAuthority:seed:timing:`) holds its voters' leases through a
+    `TesseraWorldLeases`: each voter incarnation gets a holder as its fence at boot, before the
+    voter starts (L1649), its timer the voter's; the holder is brought up to date before every
+    call the world makes of its voter (deliveries, timers, proposals, ticks, inclusion records)
+    and serviced after it — its validations drained into the oracle, a due request sent, a wake
+    set at `nextDueReading`. The world asks the authority within its own turn, as a home asks its
+    log; the authority never calls the world (T41). The traffic is the world's events —
+    `#leaseRequest`, `#leasePropose` (after the batch ticks), `#leaseGrants` (the transition's
+    record written), `#leaseGrant`, `#leaseDue` — on the authority's clock (the world's
+    `#authority` timer) and with delays from a seeded generator of its own, so that a run
+    without an authority, and one with instant authority timing, draws and schedules what it
+    did before; grants carry the authority's epoch so that 4f3's stops can drop stale ones. The
+    oracle checks each validation in the event that made it: under a committed grant
+    (`#unrecorded`) and before the grant's reading plus Δ_guard on the authority's clock
+    (`#afterGuard`; L2694, L2701). `TesseraGroupCase` gains hooks — `usesLeases` (off in this
+    step), `timing`, `delays`, `authorityTiming` (instant by default), `electionTicks`,
+    `openTicks` — and `TesseraWorld spawnSeed:voters:timing:delays:`. **Cost** (Q4):
+    `TesseraLeaseTest` runs Raft × 100 (elections after 15 to 30 s, heartbeats every 5 s),
+    authority timing 1–10 ticks each way, 2 to write and 10 to batch: a simulated hour with the
+    home open costs 5,073 events (and about a second in the image), three transitions renewing
+    all three leases (boot, 30 and 60 minutes). Tested (`TesseraLeaseTest`): every voter leased
+    and no violation before a request commits, the lineage's mechanisms `#(2 3)` (L1649, L2544);
+    one transition of three grants at boot (L2697, L3307); renewal at the margin over 70 minutes
+    with no voter unleased (L3307). Every other group case runs as before.
+  - **Every group case under leases** (fourth step, 11:1x). `TesseraGroupCase usesLeases` is
+    true: every test of a home on the simulated group runs under mechanism 3 from its lineage's
+    first entry, as Phase 0a's gate runs (L2544), with the authority's traffic instant
+    (`authorityTiming` `#(0 0 0 0)`), so that the voters hold their leases from their boot's tick
+    and the seeded schedules — elections, crashes, restarts, partitions, crash points,
+    compactions, retirements, session closures — are the ones they had: all 101 tests of
+    `Tessera-Simulation-Tests` pass unchanged. **The cost, and what it took.** At first the
+    package ran in 61 s against 39 s, and two long cases (`TesseraRetirementTest >>
+    testNothingRetiresWhileNoCheckpointQualifies`, `TesseraSessionCompactionTest >>
+    testARecordIsDroppedOnceItsPeriodHasPassed`, 27,642 events over 192 simulated seconds)
+    passed `manytalk test`'s budget of 200 million steps under the reference executor. Every
+    validation read the store's record of eligibility back, and the term, the vote and the last
+    entry's term, each read verifying a checksum (TCE and H) — on every heartbeat. Now a
+    validation writes the record only when it changes and never reads it back (what is eligible
+    in memory is what the record says); a voter marks itself unvalidated at each durable write
+    and a validation that finds nothing written since the last one makes the same eligible
+    again without reading the store (`revalidate` reads afresh); the world services a holder
+    fully only once its next due time has come, drains validations only when there are some,
+    and the oracle keeps each voter's last grant, its request compared by identity. The package
+    now runs in about 50 s from the files under either executor, and both cases pass.
+  - **The run's oracle** (fifth step, 11:2x; L2544, L2694, L2697, L2701, L1685, L2519). Beside
+    `#unrecorded` and `#afterGuard`, the oracle finds a validation under a lease whose request an
+    earlier incarnation of the voter sent (`#fromEarlierIncarnation`, L2385: a lease kept across
+    a restart; the world notes who sent each request first), a grant answering a request that
+    reached the authority after its transition was proposed (`#addedAfterProposal`, L2697; the
+    world numbers the requests' first arrivals and notes the count at each proposal), and a
+    report beyond what the voter last validated (`audit:from:` after each call of a voter): an
+    append's answer naming an index beyond its last validated record or its log's base
+    (`#reportBeyondEligible`), a vote granted that is not the validated vote
+    (`#voteNotValidated`). And it notes in the world's log when a majority's validated records
+    first agree on an index, a majority of the stores holding one term there
+    (`{ time. #eligibleMajority. index }`), beside the leader's `#committed` (L2519: "the run
+    records both"). Every group case's `tearDown` asserts that the oracle found nothing; a case
+    that provokes violations takes them first (`takeFenceViolations`). The authority gains
+    L2701's first broken variant, `addToOutstanding:`, and the world `authorityTiming:` to slow
+    the authority mid-run. Tested (`TesseraLeaseTest`): the eligible majority no later than the
+    commit (L2519); the broken authority caught, the grant it added found as
+    `#addedAfterProposal` (L2701); the correct authority making the late request wait for a
+    second transition, both voters leased, nothing found (L2697). All 101 group and simulation
+    cases pass under the oracle.
+  - **The authority's faults** (sixth step, 11:3x; §7.2 L2382–L2386, §7.6 L2693, L2695, L2697,
+    L2700). The world injects `{ #authority. #stop }` — the authority actor crashes in place,
+    the world's events of its own traffic in flight (a proposal, a transition's record) carry
+    the epoch before and are dropped, requests that reach it are refused and lost, and the
+    holders ask again on their backoff — and `{ #authority. #start }` (a restart on its
+    journal); `{ #authorityRate. r }` (its clock at rate r from now, for L2694); and
+    `{ #withholdGrant. node. aBoolean }` (the grants given out to one voter lost). Tested
+    (`TesseraLeaseTest`, the profile's 60-minute leases): an outage of 21 minutes from just
+    before the renewals at 30, with the lease precondition of L2382 checked, stops nothing and
+    the renewals are granted when it returns (L2693, L2695); one from 29 to 61 minutes stops
+    every voter at its lease's end — no lease, no leader, no commit — and the group commits again
+    within two minutes of the return (L2693, L2695); the leader replaced while the authority is
+    away and the group committing without a grant (L2384); the whole group restarted while it is
+    away — no lease, no term and no entry written, no leader — until it returns (L2385); new
+    sessions and ranges refused while a known session keeps working (L2386); a stop between a
+    transition's proposal and its record giving nothing out, and a later transition granting the
+    voter (L2697); a withheld voter stopping at its lease's end while the others renew and commit
+    (L2700's first half). All pass under the oracle.
+  - **The voters' faults and the broken variants** (seventh step, 11:4x; §7.6 L2694, L2699,
+    L2701, §7.2 L2385, L2394's rule, L2681–L2683). The world suspends a voter's machine
+    (`{ #suspend. node. ticks }`: every event for the voter, its home or its holder that falls
+    due meanwhile is put off to the resume, in order, while its timer counts on, as one that
+    counts through sleep does — H13's clock in a process) and stalls its validation
+    (`{ #stallValidation. node. ticks }`, then `#validate`); the leases take, per voter and
+    across its boots, `{ #refuseSigner. node }` (a TS-0 suite refusing the authority's key: the
+    lease it holds ends, no later grant verifies) and two broken variants for the oracle,
+    `{ #keepLeaseAcrossRestart. node }` (the next incarnation takes over the last one's lease,
+    measured on a timer started again — `TesseraLeaseHolder adoptLease:`) and
+    `{ #measureFromLastSending. node }`. Tested (`TesseraLeaseTest`): holders slow by ε, the
+    authority fast by ε and a voter suspended across its lease's end and the renewals — no
+    validation after any guard, the group renewing (L2694); a kept lease caught as
+    `#fromEarlierIncarnation` (L2385); on L2699's schedule — a grant committed, withheld five
+    minutes while the holder repeats, then answered — the broken measure from the last sending
+    caught as `#afterGuard` once the authority stops before the renewals (L2701's second
+    variant), and the holder as it is measuring from the first sending and finding nothing
+    (L2699); a refused signer ending the lease, also after a restart, the others committing
+    (L2394's rule); the followers' validation stalled, an entry written but not acknowledged
+    or committed until it resumes, its retry then answered with its receipt (L2681–L2683, beyond
+    0a). L2686–L2687 show nothing with expiry as the revocation and stay with restoration (T44).
 
 ## Implementation notes of slice tessera-hood-steplimit (H3, a step limit inside an attempt; 2026-12-02 23:42 to 2026-12-03 00:24)
 

@@ -135,6 +135,53 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   takes its block above every block of the home in the voter's log, committed or not, through a
   new question of every log port, `blocksOf:after:`. `TesseraGroupAllocationTest` forces that
   order on a simulated group.
+- **An identity authority that stops and starts again** (TM4's slice 4f3, first step; §7.2
+  L2386, §7.6 L2697): the authority can be stopped in place and restarted on its journal, as the
+  simulated group's outages of the authority will need. While it is down, every act is refused
+  with `TesseraAuthorityUnavailable` and nothing is recorded; after its restart it knows every act
+  it recorded, has forgotten the requests that waited and a transition that was proposed but not
+  committed, and never reuses a transition's token. `leaseFacts` answers the group, the serving
+  epoch, the voters, the lease and Δ_guard. `TesseraAuthorityTest` covers the refusals, the
+  replay, the tokens and the actor's restart.
+- **A voter's validations, told and stalled** (TM4's slice 4f3, second step; §6.4.3 L1685–L1687,
+  L2681–L2683): a voter tells its lease holder of every validation and what it made eligible,
+  for the simulated group's oracle; a world can stall a voter's validation, which then writes
+  on but reports nothing beyond what was eligible before; a truncation lowers what is eligible.
+  A lease holder replaces a request unanswered for a whole lease and says when it next needs to
+  be woken. `TesseraLeasedRaftNodeTest` and `TesseraLeaseHolderTest` cover them.
+- **The simulated group holds leases** (TM4's slice 4f3, third step; §6.4.3, Appendix A L3307):
+  a simulated world can hold its voters' leases from an identity authority, each voter fenced by
+  its own lease holder from its boot, the authority's requests, transitions and grants carried
+  as events of the world, and a run's oracle checking that every validation falls under a
+  committed grant and before its guard ends. `TesseraLeaseTest` runs the group with the
+  profile's 60-minute leases and Raft timing × 100: every voter is leased before it writes, one
+  transition grants all three at boot, and leases are renewed at the margin with no voter ever
+  unleased; a simulated hour costs about 5,000 events.
+- **Every simulated group case runs under leases** (TM4's slice 4f3, fourth step; L2544): the
+  tests of a home on the simulated group run under fencing mechanism 3 from the first entry,
+  with the authority answering at once, so that their schedules are the ones they had; all of
+  them pass unchanged.
+- **The run's oracle under leases** (TM4's slice 4f3, fifth step; §7.6 L2697, L2701, §7.3
+  L2519): every simulated group case now ends by asserting that the oracle found no fence
+  violation — no validation outside a committed grant's guard or under a lease of an earlier
+  incarnation, no grant added to a transition after its proposal, no report beyond what the
+  voter validated — and the run records when a majority first holds an index eligible beside
+  the leader's commit. `TesseraLeaseTest` shows the oracle catching an authority that adds a
+  late request to an outstanding transition, and the correct authority making it wait.
+- **Outages of the identity authority** (TM4's slice 4f3, sixth step; §7.2 L2384–L2386, §7.6
+  L2693–L2697, L2700): a simulated group's authority can be stopped and started again, its
+  clock run fast, and one voter's grants withheld. With 60-minute leases, an outage shorter
+  than the margin stops nothing; a longer one stops every voter at its lease's end and the group
+  commits again soon after the authority returns; a leader replaced while it is away is followed
+  by a leased voter; a group restarted while it is away writes nothing until it returns; new
+  sessions and ranges are refused meanwhile; a stop in the middle of a transition gives nothing
+  out of it; and a voter whose grants are withheld stops while the others go on.
+- **Suspended machines, stalled validations and broken lease holders** (TM4's slice 4f3, seventh
+  step; §7.6 L2694, L2699, L2701, §7.2 L2385): a simulated voter's machine can be suspended
+  (its timer counting on), its validation stalled, and its lease holder made to refuse the
+  authority's key; two broken holders — one keeping its lease across a restart, one measuring a
+  lease from its request's last sending — are caught by the run's oracle, while the holder as it
+  is passes the same schedules.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),

@@ -128,12 +128,13 @@ TesseraGroupCase >> setUp [
 		manifest: (TesseraSha384 digestOf: 'tessera-group' utf8Encoded)
 		credential: (authority request: #credentialBytes) observation value
 		floor: (authority request: #floorBytes) observation value).
-	world := TesseraWorld spawnSeed: self seed voters: 3.
+	world := TesseraWorld spawnSeed: self seed voters: 3 timing: self timing delays: self delays.
+	self usesLeases ifTrue: [ (world request: #useAuthority:seed:timing: withArguments: { authority. self seed. self authorityTiming } asReadOnlyCopy) observation value ].
 	(world request: #startWithQuota: with: self storeQuota) observation value.
-	self runFor: 2000.
+	self runFor: self electionTicks.
 	opened := SharedQueue new: 4.
 	world send: #openHome:replyTo: withArguments: { configuration. opened reference } asReadOnlyCopy.
-	self runFor: 1000.
+	self runFor: self openTicks.
 	root := opened next.
 	target := RemoteStandIn for: (Smalltalk at: self rootClass) oid: root oid timeline: 1.
 	alice := TesseraSession issuedBy: authority to: 'alice' utf8Encoded.
@@ -234,4 +235,51 @@ TesseraGroupCase >> storeQuota [
 TesseraGroupCase >> storage [
 	"{ node. normal. reclamation. readiness. used. quota } of every voter's store: its entries' bytes by storage class, the bytes it holds in all, and its quota (TesseraWorld storage, §2.4)."
 	^ self ask: #storage
+]
+
+{ #category : #running }
+TesseraGroupCase >> usesLeases [
+	"Whether the group runs under the leases of fencing mechanism 3, granted by the case's authority (TM4's slice 4f3; TesseraWorld useAuthority:seed:timing:): every group case does, as Phase 0a's gate runs (L2544: mechanism 3 from the lineage's first entry)."
+	^ true
+]
+
+{ #category : #running }
+TesseraGroupCase >> timing [
+	"The group's Raft timing { electionMin. electionMax. heartbeat. batch } in ticks: the port's default (TesseraWorld spawnSeed:voters:); the lease cases take it × 100."
+	^ #(150 300 50 64)
+]
+
+{ #category : #running }
+TesseraGroupCase >> delays [
+	"The network's delays { min. max } between voters, in ticks."
+	^ #(1 10)
+]
+
+{ #category : #running }
+TesseraGroupCase >> authorityTiming [
+	"The authority's traffic { delayMin. delayMax. writeTicks. batchTicks } in ticks (TesseraWorldLeases): instant by default, so that the voters hold their leases from their boot's tick and a group's schedule is the one it had without leases."
+	^ #(0 0 0 0)
+]
+
+{ #category : #running }
+TesseraGroupCase >> electionTicks [
+	"How long setUp runs the group before it opens the home: long enough for a leader."
+	^ 2000
+]
+
+{ #category : #running }
+TesseraGroupCase >> openTicks [
+	"How long setUp runs the group while the home opens."
+	^ 1000
+]
+
+{ #category : #running }
+TesseraGroupCase >> tearDown [
+	"Every group case runs under the oracle of fencing mechanism 3 (TM4's slice 4f3; L2544, L2694, L2701, L1685): no validation outside a committed grant's guard, none under a lease of an earlier incarnation, no grant added to a transition after its proposal, no report beyond what was validated. A case that provokes violations takes them first (takeFenceViolations)."
+	| found |
+	found := world isNil
+		ifTrue: [ #() ]
+		ifFalse: [ [ self ask: #fenceViolations ] on: Error do: [ :e | e return: #() ] ].
+	super tearDown.
+	self assert: found isEmpty description: 'the oracle found fence violations: ' , found printString
 ]

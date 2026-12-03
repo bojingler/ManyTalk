@@ -5368,3 +5368,17 @@ caches are roots of every minor collection" holds vacuously. H.7's facts are tak
 says: compiled code computes `locate` over the heap's space table (`mt_heap::JitView`, the four
 spaces' words and bump pointers) with both of its checks, and embeds no address — the region's
 stable addresses a later lever.
+
+**Since slices J1b and J1c** (ADR-036; checked against what runs, 2026-12-03). Slice J1b compiles
+two more reference stores into the heap, each through `emit_ref_store` behind B.4's dispatch: the
+outer temporaries' (`storeOuterTemporary`, `popStoreOuterTemporary`) and a linked return's store
+of the `pc` into a materialised frame's `Context` (`return_from_top`'s, a SmallInteger); the
+globals' stores and every bulk store stay the interpreter's, so the helper still emits every
+compiled store of a reference into a heap slot and no elision is taken. Slice J1c makes the two
+tests with the JIT on gates (B.9's "the bypass test and the region verifier's write guard run with
+the JIT on"): `scripts/check.sh`'s verifying binary (`barrier-verify`, `heap-verify`,
+`frozen-verify`) runs the image suite under `--parallel --jit on`, `MANYTALK_GC_STRESS=10000`,
+`--gc-compact always` and the region formed, its outcomes paired with the reference executor's.
+Seeded for the slice and never committed, `emit_ref_store` storing plainly in the observing builds
+— compiled code's stores past the recorder — was caught at once: "the interval after collection 4:
+3 oop slots changed without a record (a store bypassed the site, ADR-033 B.8)", the run aborting.

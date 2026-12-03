@@ -348,3 +348,69 @@ TesseraAuthorityTest >> testTheLeaseValuesOfAppendixA [
 	self assert: TesseraProfile leasesPerGroup equals: 3.
 	self assert: TesseraProfile grantsPerTransition equals: 3
 ]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testAStoppedAuthorityRefusesEveryActAndARestartReplays [
+	"TM4's slice 4f3; §7.2 L2380, L2386, §7.6 L2697: an authority stopped in place refuses every act (TesseraAuthorityUnavailable) and records nothing; restarted, it replays its journal under the writer's next incarnation and knows what it recorded, has forgotten what waited and what was outstanding, refuses a commit of a transition proposed before the crash, and never gives a token twice."
+	| store authority home oids oid alice statement token size |
+	store := self memoryStore.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	home := authority createHome.
+	oids := authority reserveOidsFor: home incarnation: 1.
+	oid := TesseraOids oidOfHome: home serial: oids first.
+	alice := (TesseraStatement fromSigned: (authority issueSessionTo: 'alice' utf8Encoded)) body first.
+	authority requestLease: (self request: 1 id: 1) at: 1000.
+	statement := (authority commitGrants: (authority proposeGrantsAt: 1000) at: 1000) first at: 3.
+	authority requestLease: (self request: 2 id: 2) at: 2000.
+	token := authority proposeGrantsAt: 2000.
+	authority requestLease: (self request: 3 id: 3) at: 2000.
+	size := authority journal size.
+	authority crash.
+	self assert: authority isStopped.
+	{ [ authority createHome ]. [ authority incarnationOf: home ]. [ authority abandonIncarnationOf: home ]. [ authority reserveOidsFor: home incarnation: 1 ]. [ authority homeOfOid: oid ]. [ authority issueSessionTo: 'bob' utf8Encoded ]. [ authority closeSession: alice requestedBy: 'alice' utf8Encoded ]. [ authority stateOfSession: alice ]. [ authority certificationOf: alice ]. [ authority closeExpiredAt: 3000 ]. [ authority sessionLifetime: 60000000 ]. [ authority requestLease: (self request: 1 id: 4) at: 3000 ]. [ authority proposeGrantsAt: 3000 ]. [ authority commitGrants: token at: 3000 ] }
+		do: [ :each | self should: each raise: TesseraAuthorityUnavailable ].
+	self assert: authority journal size equals: size.
+	authority restart.
+	self deny: authority isStopped.
+	self assert: authority journal incarnation equals: 2.
+	self assert: authority journal size equals: size.
+	self assert: (authority incarnationOf: home) equals: 1.
+	self assert: (authority homeOfOid: oid) equals: home.
+	self assert: (authority stateOfSession: alice) equals: #open.
+	self assert: (authority requestLease: (self request: 1 id: 1) at: 3000) = statement description: 'the grant is answered with its recorded statement (L1707)'.
+	self assert: authority waitingCount equals: 0.
+	self should: [ authority commitGrants: token at: 3000 ] raise: TesseraAuthorityRefused.
+	self assert: (authority requestLease: (self request: 2 id: 2) at: 3000) equals: #waiting.
+	self deny: (authority proposeGrantsAt: 3000) = token description: 'a token is never given twice'.
+	authority crash.
+	authority restart.
+	self assert: authority journal incarnation equals: 3
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testLeaseFactsAreTheGenesis [
+	"TM4's slice 4f3: what a simulated world asks of the authority to hold its leases is its genesis's — group 1, serving epoch 1, its voters, the lease and Δ_guard — and a restart changes none of it."
+	| authority facts again |
+	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
+	facts := authority leaseFacts.
+	self assert: facts first equals: 1.
+	self assert: (facts at: 2) equals: 1.
+	self assert: (facts at: 3) asArray equals: ((1 to: 3) collect: [ :each | self machine: each ]) asArray.
+	self assert: (facts at: 4) equals: TesseraProfile leaseDurationMicros.
+	self assert: (facts at: 5) equals: authority leaseGuard.
+	authority crash; restart.
+	again := authority leaseFacts.
+	1 to: 5 do: [ :i | self assert: ((again at: i) = (facts at: i) or: [ (again at: i) asArray = (facts at: i) asArray ]) description: 'fact ' , i printString , ' survives the restart' ]
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testAStoppedAuthorityActorRefusesAndServesAgainAfterItsRestart [
+	"TM4's slice 4f3: stopped and restarted in place through requests, the authority actor stays the same reference; while down, its refusal reaches the asker as TesseraAuthorityUnavailable, and after its restart it goes on from its journal."
+	| authority home |
+	authority := self newAuthority.
+	home := self ask: authority to: #createHome with: #().
+	self ask: authority to: #crash with: #().
+	self should: [ self ask: authority to: #createHome with: #() ] raise: TesseraAuthorityUnavailable.
+	self ask: authority to: #restart with: #().
+	self assert: (self ask: authority to: #createHome with: #()) equals: home + 1
+]
