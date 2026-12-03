@@ -75,11 +75,12 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 | 3 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | after J1c | — |
 | 4 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
 | 5 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
-| 6 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 7 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
-| 8 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
-| 9 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
-| 10 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
+| 6 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
+| 7 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
+| 8 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 9 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
+| 10 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
+| 11 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
 
 ### The JIT (items 1 to 5)
 
@@ -103,7 +104,25 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - the barrier's removal;
   - T2 and T3, after J5's readings.
 
-### After the JIT (items 6 to 10)
+### Round L, the everyday library (item 6; D168)
+
+- **What the corpus lacks today:** no audit against ANSI's protocols; ANSI's `Bag`,
+  `SortedCollection`, `ScaledDecimal`, `DateAndTime`, `Duration` and file streams; `allInstances`,
+  `allInstVarNames`, `assert` outside tests, `printString:`, `deepCopy`, a process-local `Random`;
+  date and time beyond the clocks' milliseconds; files beyond whole ones and a network client;
+  Markdown. `Json`, `Base64`, `Hex` and `Sha1` sit in `Web-Server`.
+- **Its slices:**
+  - L0, the audit: ANSI's protocols, selector by selector, and the everyday selectors of the
+    classic dialects, each present, different (with its compatibility row) or missing;
+  - L1, reflection and basics, `SortedCollection`, `Bag` and `Stack` in the kernel;
+  - L1b, `allInstances` within what the caller may see (§28.4), an ADR first;
+  - L3, `Date`, `Time`, `DateAndTime` and `Duration` as values, ISO 8601, fixed offsets;
+  - L6, the encodings in a library package, and Markdown;
+  - L4, files, and L5, a network client, after the TESSERA branch's merge, on its primitives.
+- **Its rules:** the corpus's (ADR-009 P8 to P11, D9). Everything the round adds sees only what the
+  caller may see. Each slice reports the image's growth and the check's added time.
+
+### After the JIT and round L (items 7 to 11)
 
 - **Waiting workers beside the copy:** a collection paused longer with workers waiting beside the
   copy threads. On the administrator's Linux machine, 127 − k waiting workers beside k copy threads
@@ -132,6 +151,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
     ([compatibility-plan.md](compatibility-plan.md));
   - persisted non-quiescent images;
   - a Linux VM;
+  - Unicode text: character properties, case mapping and normalisation (D168);
   - debugger edit and restart.
 
   Its parcels supply the larger corpus the levers want.
