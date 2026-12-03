@@ -1937,3 +1937,16 @@ note gains J1b's two compiled stores (the outer temporaries' and a linked return
 materialised `Context`, both through `emit_ref_store`) and the gate with its seeded bypass;
 ADR-034's A.5 note gains J1b's weak array in place of `Interpreter::jit_methods`, which it named;
 ADR-011's note holds as run (`MANYTALK_JIT=on` leaves a reference run interpreted, `compiled=0`).
+
+**The readings** (`RESULTS.md`, "J1c: the JIT on, the rows and the exits (WS-J1c)"; one hold under
+D150's form, 2026-12-03 23:46 to 2026-12-04 00:23, after the 19:00 booking was lost to the release
+machine's sleep on battery). No flag-off guard rows: the binary's changes are off the step loop, as
+above. One binary of main `e1a21fcc` at L0 and L1, the JIT off and on, at one worker and at 15:
+`Plain` 0.28 to 0.29 of its JIT-off time, `send` 0.08, `loop` and `SmallInteger` about 0.10, the
+compiler 0.50, json 0.40, `Array` 0.47, `Float` 0.83 to 0.90, `garbage` 0.86 to 0.90: J1b's gains
+held, and 15 workers read as one within about 5 %. `object` read 0.68 where J1b's hold read 0.54;
+an untimed look after the hold read J1b's and this binary alike at J1b's value, and the hold's
+reading stays unexplained (D75; the row is read beside). Beside (E.5): 128 to 138 bytes of code per
+bytecode byte, 3.5 to 5.7 µs of compile time a method, exits nearly all the quantum's end, and
+primitives sent through the send helper 2 M times in `Float`, `object` and `Array`: the code's size
+and a primitive's send through the helper stay the levers after J1 that J1b's notes name.
