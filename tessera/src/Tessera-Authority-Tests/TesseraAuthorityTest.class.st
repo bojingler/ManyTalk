@@ -447,3 +447,27 @@ TesseraAuthorityTest >> authorityOnDisk: aDisk [
 		lease: 4000000
 		journal: (TesseraAuthorityJournal on: (TesseraFileStore node: 0 disk: aDisk prefix: 'authority' segmentBytes: 1048576 quota: 1000000) incarnation: 1)
 ]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testFurtherRangesAreKeyedByTheirNumber [
+	"TM4's slice 4f5 (§1.1.1; 4f's Q12): a home's ranges of a kind are numbered in the order they were reserved, its first the one its configuration holds; asking for the next reserves it, asking again for one that exists answers the recorded range — a lost answer, or a second leader asking for the same range, reserves nothing more —, a number past the next is refused, and so is an incarnation that is not the current one. A gate run's range sizes are recorded and replayed."
+	| authority home first second |
+	authority := TesseraAuthority new setDeployment: 'deployment-1' utf8Encoded.
+	authority rangeSizes: #(100 10).
+	home := authority createHome.
+	first := authority reserveOidsFor: home incarnation: 1.
+	self assert: first equals: #(1 100).
+	self assert: (authority range: 1 of: #oids for: home incarnation: 1) equals: first.
+	second := authority range: 2 of: #oids for: home incarnation: 1.
+	self assert: second equals: #(101 200).
+	self assert: (authority range: 2 of: #oids for: home incarnation: 1) equals: second.
+	self assert: authority reservationCount equals: 2.
+	self should: [ authority range: 4 of: #oids for: home incarnation: 1 ] raise: TesseraAuthorityRefused.
+	self assert: (authority range: 1 of: #effectIds for: home incarnation: 1) equals: #(1 10).
+	self should: [ authority range: 1 of: #oids for: home incarnation: 2 ] raise: TesseraAuthorityRefused.
+	authority crash.
+	authority restart.
+	self assert: (authority range: 2 of: #oids for: home incarnation: 1) equals: second.
+	self assert: (authority range: 3 of: #oids for: home incarnation: 1) equals: #(201 300).
+	self assert: (authority homeOfOid: (TesseraOids oidOfHome: home serial: 250)) equals: home
+]

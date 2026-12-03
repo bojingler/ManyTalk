@@ -1,14 +1,14 @@
-"I am TESSERA's identity authority in Phase 0 (§1.1.1, §6.4.1), a single instance: the behaviour of an actor, each request one of my turns, answered with integers, byte strings, symbols and read-only arrays, or a plain object that a simulated world steps. I issue home IDs that are never reused (createHome), each home's allocation incarnations (incarnationOf:, abandonIncarnationOf: for a clone or a restore), and ranges of OID serials and effect-ID serials to a home and its current incarnation (reserveOidsFor:incarnation:, reserveEffectIdsFor:incarnation:): a reservation is recorded before it is answered and is never withdrawn, shrunk, moved or given out again, so the set of reserved ranges only grows (§1.1.1, 'Reservations are monotone'), and homeOfOid: answers the home whose reserved range holds an OID, or nil when none does. I issue sessions (issueSessionTo:) and close them at their caller's request (closeSession:requestedBy:), each by a statement I sign as the authority through the trust seam (edition 16, R9.3, types 1 and 2); and as the issuer I certify machine credentials out of band, at initialization (Phase 0a), with the floor that accepts them. Every session is issued with the maximum open lifetime T_session (§1.5 'Session lifetime'; TesseraProfile sessionLifetimeMicros, 7 days, which a gate run scales to no less than 60 seconds with sessionLifetime: and reports), measured on my own clock from its issuance; I close a session when its lifetime ends (closeExpiredAt:), and my statement that a session is closed at the authority (type 2; certificationOf:) is the certification on which every home closes it, recorded there or not (TM4's slice 4d).
+"I am TESSERA's identity authority in Phase 0 (§1.1.1, §6.4.1), a single instance: the behaviour of an actor, each request one of my turns, answered with integers, byte strings, symbols and read-only arrays, or a plain object that a simulated world steps or a process's loop serves (TesseraAuthorityLoop; TM4's slice 4f4). I issue home IDs that are never reused (createHome), each home's allocation incarnations (incarnationOf:, abandonIncarnationOf: for a clone or a restore), and ranges of OID serials and effect-ID serials to a home and its current incarnation (reserveOidsFor:incarnation:, reserveEffectIdsFor:incarnation:): a reservation is recorded before it is answered and is never withdrawn, shrunk, moved or given out again, so the set of reserved ranges only grows (§1.1.1, 'Reservations are monotone'), and homeOfOid: answers the home whose reserved range holds an OID, or nil when none does. A home's further ranges are keyed (TM4's slice 4f5; 4f's Q12): range:of:for:incarnation: answers the range of a kind with that number for the home's incarnation — its first the one its configuration holds —, reserving it when it is the next and answering the recorded one to a repeat, so that a lost answer, or two leaders asking in turn, never reserve a range twice; its size is Appendix A's (2^20 OIDs, 2^16 effect IDs), or what rangeSizes: set for a gate run, which reports it. rangesOf: answers a home's first two ranges, factsOfHome: what every node of a deployment builds its home's configuration and its lease holder from, and ensureGenesisHome makes the deployment's home and its first reservations, each only while missing (TM4's slice 4f4). I issue sessions (issueSessionTo:) and close them at their caller's request (closeSession:requestedBy:), each by a statement I sign as the authority through the trust seam (edition 16, R9.3, types 1 and 2); and as the issuer I certify machine credentials out of band, at initialization (Phase 0a), with the floor that accepts them. Every session is issued with the maximum open lifetime T_session (§1.5 'Session lifetime'; TesseraProfile sessionLifetimeMicros, 7 days, which a gate run scales to no less than 60 seconds with sessionLifetime: and reports), measured on my own clock from its issuance; I close a session when its lifetime ends (closeExpiredAt:), and my statement that a session is closed at the authority (type 2; certificationOf:) is the certification on which every home closes it, recorded there or not (TM4's slice 4d).
 
 I grant the leases of fencing mechanism 3 (§6.4.3; Appendix A, Leases; TM4's slice 4f1) to the voters of my lineage's one group, which my genesis numbers 1 and lists by machine ID (TS-STMT-04's form, node-1 to node-3 by default). A voter asks with requestLease:at: { holder. group. request }, its 16-byte request ID fixed at its first sending: a new request waits in one queue in arrival order (#waiting), and so does its repeat, keeping its place; a request already granted is answered with the recorded grant's statement (L1707), unless the grant is older than Δ_guard on my clock, when a repeat is refused (the TESSERA session's decision on 4f's Q1: request IDs are unique for the holder's life, from a boot nonce and a counter). proposeGrantsAt: fixes the next transition's grants — waiting requests in arrival order, at most one per scope (holder × group, L1704, L2698) and at most TesseraProfile grantsPerTransition (3, L3307) — and answers its token, or nil while none waits or one is outstanding; commitGrants:at: records them and only then answers { holder. request. statement } for each, one statement per holder, never a batch (L2010): type 13, subject [null, null, group], fence [7, servingEpoch], body [holder, request, duration in milliseconds] (R9.3). A request that arrives while a transition is outstanding waits for the next (L1706, L2697); a crash between proposal and commit gives nothing out ('whole or not at all', L2697). lastGrantReading and guardEndsAt (the last grant + Δ_guard, L1695) serve restoration and a run's oracle; lineageMechanisms: answers #(2 3) for my lineage (L2544).
 
-Every act that changes my state is one record of my journal (TesseraAuthorityJournal), appended and made durable before I answer it (L1570, L1572, L3309), and my state is what replaying the journal rebuilds (start): the genesis AGEN [80, deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis], written at my first start, then AHOM [81, home], AINC [82, home, incarnation], ARNG [83, kind (1 OIDs, 2 effect IDs), home, incarnation, low, high, requestKey], ASES [84, session, caller, reading], ACLS [85, session, reading], AGRT [86, reading, servingEpoch, grants], each grant [holder, group, request, leaseMillis], ACLK [87, reading], written when my clock has gone a minute past its last recorded reading, and ALIF [88, sessionLifetimeMicros]. Waiting requests and an outstanding proposal are not recorded: a crash forgets them, and the voters ask again. My clock is a monotonic reading in microseconds that only grows, the readings I am given (on a simulated group the world's time; across processes the authority process's timer), and after a restart it starts from the largest reading my journal holds: time stands still while I am down, so Δ_guard then waits longer in real time, which is safe, and sessions expire later by the downtime, during which no session expiry is certified anyway (L3309). setDeployment: keeps a journal in memory of my own; setDeployment:machines:lease:journal: takes one a world or a process keeps. My lineage and timeline are 1, the production timeline of Phase 0, and my serving epoch is 1.
+Every act that changes my state is one record of my journal (TesseraAuthorityJournal), appended and made durable before I answer it (L1570, L1572, L3309), and my state is what replaying the journal rebuilds (start): the genesis AGEN [80, deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis], written at my first start, then AHOM [81, home], AINC [82, home, incarnation], ARNG [83, kind (1 OIDs, 2 effect IDs), home, incarnation, low, high, requestKey], the request key a further range's number or nil, ASES [84, session, caller, reading], ACLS [85, session, reading], AGRT [86, reading, servingEpoch, grants], each grant [holder, group, request, leaseMillis], ACLK [87, reading], written when my clock has gone a minute past its last recorded reading, ALIF [88, sessionLifetimeMicros] and ARSZ [89, oidRangeSize, effectRangeSize]. Waiting requests and an outstanding proposal are not recorded: a crash forgets them, and the voters ask again. My clock is a monotonic reading in microseconds that only grows, the readings I am given (on a simulated group the world's time; across processes the authority process's timer), and after a restart it starts from the largest reading my journal holds: time stands still while I am down, so Δ_guard then waits longer in real time, which is safe, and sessions expire later by the downtime, during which no session expiry is certified anyway (L3309). setDeployment: keeps a journal in memory of my own; setDeployment:machines:lease:journal: takes one a world or a process keeps. My lineage and timeline are 1, the production timeline of Phase 0, and my serving epoch is 1.
 
 A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2386, §7.6 L2693, L2697): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }. addToOutstanding: is a broken variant for the tests (§7.6 L2701, its first): a request that arrives while a transition is outstanding is added to it, which the run's oracle must catch."
 Class {
 	#name : #TesseraAuthority,
 	#superclass : #IdentityObject,
-	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'sessions', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding' ],
+	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'sessions', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -111,24 +111,18 @@ TesseraAuthority >> reservationCount [
 
 { #category : #reservations }
 TesseraAuthority >> reserve: aKind size: aSize for: aHome incarnation: anIncarnation [
-	"Record the range before answering it (ARNG): [kind, home, incarnation, low, high], serials of the home."
-	| low high |
-	self checkAvailable.
-	(self incarnationOf: aHome) = anIncarnation ifFalse: [ ^ TesseraAuthorityRefused new signal: 'incarnation ' , anIncarnation printString , ' is not the current one of home ' , aHome printString ].
-	low := nextSerials at: { aKind. aHome } asReadOnlyCopy ifAbsent: [ 1 ].
-	high := low + aSize - 1.
-	self record: { 83. #(#oids #effectIds) indexOf: aKind. aHome. anIncarnation. low. high. nil }.
-	^ { low. high } asReadOnlyCopy
+	"Record the range before answering it (ARNG): [kind, home, incarnation, low, high], serials of the home, no request key."
+	^ self reserve: aKind size: aSize for: aHome incarnation: anIncarnation key: nil
 ]
 
 { #category : #reservations }
 TesseraAuthority >> reserveEffectIdsFor: aHome incarnation: anIncarnation [
-	^ self reserve: #effectIds size: TesseraProfile effectIdReservation for: aHome incarnation: anIncarnation
+	^ self reserve: #effectIds size: (rangeSizes at: 2) for: aHome incarnation: anIncarnation
 ]
 
 { #category : #reservations }
 TesseraAuthority >> reserveOidsFor: aHome incarnation: anIncarnation [
-	^ self reserve: #oids size: TesseraProfile oidReservation for: aHome incarnation: anIncarnation
+	^ self reserve: #oids size: rangeSizes first for: aHome incarnation: anIncarnation
 ]
 
 { #category : #initialization }
@@ -211,6 +205,7 @@ TesseraAuthority >> setDeployment: aDeployment machines: someMachineIds lease: a
 	clock := 0.
 	clockRecorded := 0.
 	sessionLifetime := TesseraProfile sessionLifetimeMicros.
+	rangeSizes := { TesseraProfile oidReservation. TesseraProfile effectIdReservation } asReadOnlyCopy.
 	waiting := OrderedCollection new.
 	outstanding := nil.
 	nextToken := 1.
@@ -255,6 +250,7 @@ TesseraAuthority >> apply: aRecord [
 	number = 86 ifTrue: [ ^ self applyGrants: aRecord ].
 	number = 87 ifTrue: [ ^ self observe: (aRecord at: 2) ].
 	number = 88 ifTrue: [ sessionLifetime := aRecord at: 2. ^ self ].
+	number = 89 ifTrue: [ rangeSizes := { aRecord at: 2. aRecord at: 3 } asReadOnlyCopy. ^ self ].
 	^ TesseraLogFault new signal: 'no authority record ' , number printString
 ]
 
@@ -525,4 +521,43 @@ TesseraAuthority >> factsOfHome: aHome [
 TesseraAuthority class >> machinesOf: aCount [
 	"The voters of a group of aCount, by machine ID (TS-STMT-04's form): node-1 to node-<aCount>."
 	^ ((1 to: aCount) collect: [ :each | ('node-' , each printString) utf8Encoded ]) asArray asReadOnlyCopy
+]
+
+{ #category : #reservations }
+TesseraAuthority >> reserve: aKind size: aSize for: aHome incarnation: anIncarnation key: aKeyOrNil [
+	"Record the range before answering it (ARNG): [kind, home, incarnation, low, high, requestKey], serials of the home following every range of that kind reserved to it before."
+	| low high |
+	self checkAvailable.
+	(self incarnationOf: aHome) = anIncarnation ifFalse: [ ^ TesseraAuthorityRefused new signal: 'incarnation ' , anIncarnation printString , ' is not the current one of home ' , aHome printString ].
+	low := nextSerials at: { aKind. aHome } asReadOnlyCopy ifAbsent: [ 1 ].
+	high := low + aSize - 1.
+	self record: { 83. #(#oids #effectIds) indexOf: aKind. aHome. anIncarnation. low. high. aKeyOrNil }.
+	^ { low. high } asReadOnlyCopy
+]
+
+{ #category : #reservations }
+TesseraAuthority >> range: aNumber of: aKind for: aHome incarnation: anIncarnation [
+	"The range of aKind (#oids or #effectIds) numbered aNumber among those reserved to aHome's incarnation anIncarnation, in the order they were reserved (TM4's slice 4f5; 4f's Q12): the recorded one when it exists, so that a lost answer or a second leader asking for the same range gets that range again; a new one, recorded (ARNG, its number the request key) before it is answered, when aNumber is the next; refused otherwise, and for an incarnation that is not the current one."
+	| held |
+	self checkAvailable.
+	(self incarnationOf: aHome) = anIncarnation ifFalse: [ ^ TesseraAuthorityRefused new signal: 'incarnation ' , anIncarnation printString , ' is not the current one of home ' , aHome printString ].
+	held := (reservations select: [ :each | (each at: 1) = aKind and: [ (each at: 2) = aHome and: [ (each at: 3) = anIncarnation ] ] ]) asArray.
+	(aNumber between: 1 and: held size) ifTrue: [ ^ { (held at: aNumber) at: 4. (held at: aNumber) at: 5 } asReadOnlyCopy ].
+	aNumber = (held size + 1) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'range ' , aNumber printString , ' of ' , aKind printString , ' is not the next of home ' , aHome printString ].
+	^ self reserve: aKind size: (self rangeSizeOf: aKind) for: aHome incarnation: anIncarnation key: aNumber
+]
+
+{ #category : #reservations }
+TesseraAuthority >> rangeSizeOf: aKind [
+	"How many serials a range of aKind holds: Appendix A's 2^20 OIDs and 2^16 effect IDs, or a gate run's (rangeSizes:)."
+	^ aKind = #oids ifTrue: [ rangeSizes first ] ifFalse: [ rangeSizes at: 2 ]
+]
+
+{ #category : #reservations }
+TesseraAuthority >> rangeSizes: somePair [
+	"A gate run's range sizes { OIDs. effect IDs } for the ranges reserved from now on (Appendix A, Identity reservations: smaller ranges, no smaller than one turn may allocate, reported), recorded (ARSZ). Answers them."
+	self checkAvailable.
+	(somePair first >= 1 and: [ (somePair at: 2) >= 1 ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'a range holds at least one serial' ].
+	self record: { 89. somePair first. somePair at: 2 }.
+	^ rangeSizes
 ]
