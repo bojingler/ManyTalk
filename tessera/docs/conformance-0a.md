@@ -77,9 +77,18 @@ backup (restore activation is disabled, Appendix A).
 
 ## Inclusion
 
-The inclusion lag bound is 1 hour (Appendix A), scaled in the gate runs that measure it. Largest
-lag measured: *(to be measured: the simulated retirement cases and the gate run across processes,
-each with its scaled bound)*.
+The inclusion lag bound is 1 hour (Appendix A), scaled in the gate runs that measure it: there
+`T_retire` is 60 s, ticks come every 6.4 s and the bound is 12.8 s. A leader cuts a checkpoint
+half the bound after a completion, and again every half bound while completions wait (§1.5,
+L820–821). Largest lag measured:
+
+- **On the simulated group** (`TesseraRetirementTest`, its seven cases), from a completion's
+  commit to the commit of the inclusion record that covers it, a bound from above: 6.8 s in the
+  six cases that keep checkpoint storage. In the case that withholds it on two voters for 80 s
+  (§7.3, "Checkpoints withheld"), 90.1 s from the commit, so at most 10.2 s from the storage's
+  return, within the bound of that moment, which the case asserts.
+- **Across processes** (`a_key_retires_across_processes`), as the caller sees it, polling every
+  2 s: about 7.8 s from the commit's answer. *(The value at the tested commit, to be filled.)*
 
 ## Models and checkers
 

@@ -64,8 +64,8 @@ TesseraRetirementTest >> testARejectedKeyRetiresAsWasRejected [
 
 { #category : #tests }
 TesseraRetirementTest >> testNothingRetiresWhileNoCheckpointQualifies [
-	"§1.5 'What late inclusion costs': with checkpoint storage withheld on two voters no manifest qualifies, and nothing is retired, here for longer than T_retire and the inclusion lag together; once the storage is back the leader's next checkpoint qualifies, and the key retires T_retire later."
-	| leader others first waiting late |
+	"§1.5 'What late inclusion costs': with checkpoint storage withheld on two voters no manifest qualifies, and nothing is retired, here for longer than T_retire and the inclusion lag together; once the storage is back the leader's next checkpoint qualifies, within the inclusion lag bound of that moment (§7.3 'Checkpoints withheld'), and the key retires T_retire later. The storage comes back at least 80 s after the commit, so a lag from the commit of at most 80 s and the bound (12.8 s here) keeps that bound."
+	| leader others first waiting late lags |
 	leader := self leader.
 	others := (#(1 2 3) reject: [ :each | each = leader ]) asReadOnlyCopy.
 	others do: [ :each | self fault: { #withhold. each. true } asReadOnlyCopy ].
@@ -79,7 +79,10 @@ TesseraRetirementTest >> testNothingRetiresWhileNoCheckpointQualifies [
 	self runFor: 100000.
 	late := self lookUpReplenish: 3 token: 'deploy' attempt: 3.
 	self assert: late kind equals: #retiredRequest.
-	self assert: self digests asSet size equals: 1
+	self assert: self digests asSet size equals: 1.
+	lags := self ask: #inclusionLags.
+	self assert: (lags at: 2) >= 1 description: 'the inclusion lag was measured'.
+	self assert: lags first <= (80000 + 12800) description: 'included within the bound of the storage''s return'
 ]
 
 { #category : #tests }

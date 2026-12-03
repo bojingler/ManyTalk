@@ -2092,7 +2092,8 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     of 12.8 s): a committed key answers its receipt before `T_retire` and `RetiredRequest
     (WasCommitted)` after it, to a lookup, a retry and another binding, none of which runs, and
     the measured lag stays within the bound; a rejection retires as `WasRejected`; nothing retires
-    while checkpoint storage is withheld, and the key retires once it is back; lookups across the
+    while checkpoint storage is withheld, the key is included within the bound of the storage's
+    return (§7.3, "Checkpoints withheld") and retires `T_retire` later; lookups across the
     retirement never go back from `RetiredRequest` to `Committed` (L2143–2144, L2176); a leader
     lost during the delay is followed by one that retires later; retired keys survive a restart
     from a copy. `TesseraRecordsTest`: OBS-MT-01 and OBS-MT-02.

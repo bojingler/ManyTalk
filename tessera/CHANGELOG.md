@@ -236,8 +236,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **The conformance report for Phase 0a, a draft** (TM4's slice 4g; §7):
   [docs/conformance-0a.md](docs/conformance-0a.md) states the claim, the profile and its hashes,
   the fault budget and each trusted dependency with its own, the clock-rate and fencing
-  assumptions, the models and checkers, what was tested, what is disabled and the limitations;
-  the measured values come with 4g's last gate runs.
+  assumptions, the models and checkers, what was tested, what is disabled and the limitations.
+  The inclusion lag is measured: 6.8 s on the simulated group against a scaled bound of 12.8 s,
+  and with checkpoint storage withheld, inclusion within the bound of its return, which
+  `TesseraRetirementTest` now asserts (§7.3, "Checkpoints withheld"); the remaining values come
+  with 4g's last gate runs.
 - **The turn's work bound** (Appendix A, Turn work; edition 16 §1.3, R5.5; G item 3; T47): a
   request's preconditions and operation, and a query's evaluation, run under the profile's
   1,000,000 steps; a turn that goes past them is `NotAdmitted(LimitExceeded(turnWork))` (a query
