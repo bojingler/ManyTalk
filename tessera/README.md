@@ -75,6 +75,9 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
   image to node processes killed and restarted.
 - [docs/deploying.md](docs/deploying.md): running a group as node processes, a caller, and what
   survives a node's end.
+- [docs/profile.md](docs/profile.md): the port's execution profile MT-P0-1 (§1.3), every bound
+  and every difference from TESSERA as written; [docs/edition.md](docs/edition.md), the port's
+  edition of the reproducibility part beside edition 16.
 - [claude-code/](claude-code/README.md): the Claude Code plugin `tessera` (the branch's decision
   T34), which needs ManyTalk's `manytalk` plugin. Its skills `requests`, `testing` and
   `operating` teach the pages above. Both are kept true in the same commit as the code they

@@ -1,0 +1,175 @@
+# The port's execution profile, MT-P0-1 (version 1)
+
+TESSERA asks an implementation to publish a versioned execution profile before it runs Phase 0
+(§1.3). This is the port's: `P0-default-22`'s sizing (Appendix A) with every difference the port
+makes, and a reproducibility part of edition 16 with the port's own edition beside it. The values
+in force are `TesseraProfile`'s, one method each, named after Appendix A's row. A value changes
+only by a new version of this profile, never in place (§0.5).
+
+| | |
+|---|---|
+| Profile | MT-P0-1, version 1, of 2026-12-03 (the branch TESSERA, milestone TM4) |
+| Sizing part | Appendix A's `P0-default-22`, with the differences below |
+| Reproducibility part | edition 16 (Appendix A.1) without `TIS-1`, and the port's edition MT-1 ([edition.md](edition.md)) |
+| Trust suite | TS-0, the open stub suite: it checks structure and identities and signs nothing (difference 18) |
+| Fault budget | one voter domain of the one group of three voters; the identity authority's, for an outage longer than the leases a quorum holds (§6.4.3) |
+
+## The reproducibility part
+
+| Artifact | File | SHA-384 |
+|---|---|---|
+| Edition 16: `TCE-1`, the encodings, the vectors (`TIS-1` not used) | `spec/TESSERA-A1-edition-16.md` | `2a6cac3a2f210d2c0d003c254cb9565cfb152ac33865c5997cc4bec8c0ef1ab08f4ea9641275c2a33b593e887f10528b` |
+| Edition 16's vectors, for machines | `spec/TESSERA-A1-edition-16-vectors.json` | `69717262a3fb2e3c6aa0f0bc83ede02c49ee6b44dd409da773a5de5e4d3be02b5e4cb7c20a333cec4a41aec02eef52df` |
+| Edition 16's reference program | `spec/tessera_a1_edition16_reference.py` | `a771cfcc90aca88e1c2952d84a4af96bbfa2b17f786ab95e4d36a8c260f43492c2e119757444bb89f947954835394d57` |
+| The port's edition MT-1 | `tessera/docs/edition.md` | named in the conformance report of the run that uses it |
+
+Edition 16's files are the ones Appendix A.1 names, under the same hashes. The port's edition
+carries the float type, a retired request's two dispositions, the code identity of a block and
+the port's own records ([edition.md](edition.md)).
+
+## The sizing part
+
+Each item §1.3 asks a profile to define, with the port's value and where it is held.
+
+**What a turn and a query may do.** ManyTalk bytecode over the kernel's corpus (decision T1), in
+a transaction: every effect is refused before it happens — the clock, entropy, files, sockets,
+waits, spawned processes, sends to actors —, as R5.7 refuses an instruction outside its set,
+`NotAdmitted(LimitExceeded(instructionSet))`, and so a turn's outcome is a function of its home's
+state and its inputs. Handlers run as ManyTalk runs them; an exception no handler takes is the
+application-signalled failure, recorded as a rejection (R7 reason 1). A query that stores,
+enqueues or publishes is `MutationRequiresRequest` (R5.6). Diagnostics and shared mutable state
+stay readable (difference 5).
+
+**The bounds**, and what passing each answers. Nothing is recorded for a refused attempt, and the
+IDs it took stay burned (§1.1.1).
+
+| Bound | Value | Passing it | `TesseraProfile` |
+|---|---|---|---|
+| Turn work | 1,000,000 steps (difference 3) | `NotAdmitted(LimitExceeded(turnWork))`; a query `Unavailable` | `turnWork` |
+| Private allocation | 4 MiB, 10,000 objects — not enforced (difference 11) | — | `privateAllocationObjects` |
+| Transition | 960 KiB charged to one evaluation; 32 bytes a dependency, 128 an effect | `NotAdmitted(LimitExceeded(transitionBytes))` | `transitionBound`, `dependencyCharge`, `effectCharge` |
+| Encoded result | 64 KiB | `NotAdmitted(LimitExceeded(resultBytes))` | `resultBound` |
+| Effects | 16 a request, 64 KiB in all (difference 12) | `NotAdmitted(LimitExceeded(effectsPerRequest))`, `…(effectBytes)` | `effectsPerRequest`, `effectBytes` |
+| Outbox record | 256 KiB a request | charged in full to the outbox quota | `outboxRecordBound` |
+| Request key, binding | 1 KiB, 8 KiB | `#malformed` | `keyBound`, `bindingBound` |
+| Entry | 1 MiB | `NotAdmitted(LimitExceeded(entryBytes))` | `entryBound` |
+| Control record | 64 KiB; one record a control entry | — | `controlRecordBound`, `controlEntryRecords` |
+| `maxBatch` | 1 request an entry | — | `maxBatch` |
+| Attempt queue | 1,024 positions a home | `NotAdmitted(QueueFull)` | `attemptQueuePositions` |
+| Coalescing | 64 members a waiting group (difference 14) | `NotAdmitted(QueueFull)` | `waitingAttemptsPerKey` |
+| Staged bytes, fact charge, evidence, staging deadline and memory, dependency set | not enabled before Phase 0b | — | — |
+| Code closure | not enabled: no `CodeControl` (difference 19) | — | — |
+
+**Client retry.** Appendix A's: the same key, backoff from 50 ms to 5 s. The port's callers: the
+façade in one image (`Tessera`) sends a request again at once while its home does not admit it,
+three deliveries at most (difference 23); a caller of nodes (`TesseraNodeCaller`) waits 100 ms
+between deliveries. At most 64 attempts coalesce per key (above).
+
+**Sessions.** `T_session` 7 days, on the identity authority's clock (`sessionLifetimeMicros`); a
+gate run may scale it to no less than 60 seconds, and reports it. Retired ranges and their
+certification are Phase 0c's, not enabled.
+
+**Quotas, reserves and intervals** (§1.5, §2.4).
+
+| | Value | `TesseraProfile` |
+|---|---|---|
+| Group storage `Q` | 8 GiB a voter (a gate run's stores are smaller, reported) | `storageQuota` |
+| Normal admission; reserves | 70% of `Q`; reclamation 10%, election and readiness 5%, recovery 15% | `normalAdmission`, `reclamationReserve`, `readinessReserve`, `recoveryReserve` |
+| Per-home quota | 1 GiB | `homeQuota` |
+| Outbox quota | 32 MiB a home, 256 MiB a group | `outboxQuota`, `groupOutboxQuota` |
+| `T_retire` | 24 hours (a gate run scales it to no less than 60 s, reported) | `retireMicros` |
+| Tick interval | 60 seconds, scaled with `T_retire` | `tickIntervalMicros` |
+| Inclusion lag bound | 1 hour | `inclusionLagMicros` |
+| Session dispositions | 30 days; 65,536 units of 8 bytes | `dispositionPeriodMicros`, `dispositionBound` |
+| Checkpoints | full copies; a prefix dropped once verified copies are on two voters | `checkpointCopies` |
+| Retirement | at most 1,024 keys a transition (the port's) | `retirementBatch` |
+
+**Identity reservations** (§1.1.1). 2^20 OIDs and 2^16 effect IDs reserved to a home at a time;
+blocks of 2^14 OIDs and 2^8 effect IDs; a home asks for more when fewer than four blocks remain,
+2^16 OIDs or 2^10 effect IDs (`oidReservation`, `effectIdReservation`, `oidBlock`,
+`effectIdBlock`, `furtherRangeBlocks`). A gate run may use smaller ranges and blocks, no smaller
+than one turn may allocate, and reports them.
+
+**Coverage of imported references.** Not enabled.
+
+**Timers.** The ledger of elapsed time runs on the leader's monotonic timer, assumed to run at no
+more than 1.01 times real time; every span it credits is divided by that bound, so that an
+interval that must not end early is lengthened by it (`timerRateBound`). A lease holder measures
+its lease on a clock that counts through the machine's sleep (hood item H13), its oscillator
+assumed within ε = 0.01 of real time (`leaseEpsilon`).
+
+**Inclusion.** A committed transition is included in a qualifying manifest within the inclusion
+lag bound, 1 hour; a manifest qualifies once verified copies of its checkpoint are on two voters.
+
+**Trust.** TS-0 and no secure channels, enrollment or rotation (difference 18): §6.5's suite,
+channel protocols, rotation period, order check interval, floor bound, rekey limits and channel
+counts come with milestone TM7.
+
+**Fencing** (§6.4.3). Mechanisms 2 and 3 are recorded for the lineage when it is created; restore
+activation is disabled. Under mechanism 3: leases of 60 minutes (a run across processes uses 20
+seconds, difference 20), one for each of the group's three voters, at most 3 grants in one
+transition, a holder asking again when 30 minutes remain, Δ_guard 62 minutes (`leaseDurationMicros`,
+`leasesPerGroup`, `grantsPerTransition`, `leaseMarginMicros`, `leaseGuardMicrosFor:`).
+
+## Differences from TESSERA as written
+
+Each is a decision recorded with the administrator, or a reading the port states; the design
+record is ADR-T01 (its section G, and the notes of each milestone).
+
+1. **Instruction set.** Turns run ManyTalk bytecode over the kernel's corpus, handlers allowed; an
+   unhandled exception is the application-signalled failure; a block's code identity is the
+   port's record 67 ([edition.md](edition.md)). `TIS-1` and its vectors are not used (T1, T22).
+2. **Data types.** The port's edition adds a float type (T6, T12).
+3. **Turn work** counts ManyTalk's interpreter steps, not `TIS-1`'s bytecodes: a primitive is one
+   step whatever its length, a wait costs none, the step counts of the two executors differ. The
+   home's own work for §1.1.3's primitives and an outbox instruction is charged by edition 16's
+   column, through a pause and a charge of the step limit (T47). Until the security layer,
+   reflection on the home's own activations can find the turn's key and lift its limit
+   (ADR-019 B.12's known limit).
+4. **Dependencies.** An entry records the objects it wrote with their expected versions and what
+   its binding names; the runtime keeps no read set.
+5. **Determinism** is bounded, not enforced: every effect is refused inside the turn, while
+   diagnostics and shared mutable state stay readable.
+6. **Loopback only** until the security layer: a group's three voters are three processes on one
+   machine, or three voters simulated in one image.
+7. **One code base an image:** the homes of one image run one manifest.
+8. **Hashes per image:** a hashed collection is encoded by its contents and rebuilt on each
+   replica; its iteration order is no part of a home's state.
+9. A request whose block names code its home does not hold is malformed.
+10. A store into a frozen temporary or a published deeply immutable object is found at the
+    commit, not refused at the store: a store of an equal value goes unseen.
+11. **Private allocation** is not enforced; the heap's own limits stand in for the bound.
+12. **Effects:** "64 KiB in total" is the sum of a request's encoded instructions; passing it is
+    `LimitExceeded(effectBytes)`, the port's name, as `effectsPerRequest`, `resultBytes` and
+    `entryBytes` are.
+13. **Raft's timing** is the port's: in simulated ticks on a simulated group (elections after 150
+    to 300, heartbeats every 50, messages taking 1 to 10; the lease cases at Raft × 100), and
+    across processes elections after 2 to 4 seconds, heartbeats every 100 ms, 8 entries a message.
+    Appendix A gives none.
+14. **Coalescing:** 64 waiting attempts per key is read as 64 members a waiting group; a delivery
+    past it is shed with `QueueFull`.
+15. A **query key** is the digest of the query's canonical form: strict queries carry no caller's
+    identity yet.
+16. On a simulated group a leader receives a delivery between its home's turns.
+17. **One recovery lineage:** a stale read names lineage 1; restoration is not built.
+18. **The trust layer's part of 0a is not built** (T38): TS-0 signs nothing; no secure channels;
+    the issuer's credential and floor are TS-0 records the identity authority makes at
+    initialization.
+19. **`CodeControl` and resident code are not built** (T38): a home's manifest identity is the
+    digest of its deployment's name, every node running one corpus.
+20. **Leases across processes** last 20 seconds, with a margin of 10 seconds and Δ_guard of
+    20.404 seconds, reported by every run (T39); on a simulated group they last 60 minutes.
+21. **Sessions across processes:** a session's close and the authority's certification of a
+    closed session are not carried between processes yet; on a simulated group and in one image
+    they are.
+22. **Further ranges are keyed by their number** at the identity authority, so that a lost answer
+    reserves nothing more; the text keys them only at Phase 1's authority home.
+23. **Client retry:** the façade in one image retries at once, three deliveries at most, with no
+    backoff.
+
+## Gate runs
+
+A gate run reports every value it scales. Those the port's tests scale: `T_retire`, `T_session`
+and the disposition period (no less than 60 s); the tick interval with `T_retire`; a voter's store
+quota; allocation blocks and ranges (`TesseraFurtherRangeTest`: ranges of 24 OIDs and 12 effect
+IDs, blocks of 2 and 1); leases across processes (20 s); Raft's timing in the lease cases (× 100).

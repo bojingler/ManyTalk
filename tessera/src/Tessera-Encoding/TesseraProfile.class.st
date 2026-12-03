@@ -1,4 +1,4 @@
-"I hold the values of TESSERA's default execution profile, P0-default-22 (Appendix A, the sizing part), that the port's code uses, class side only: each method answers one value and names its row. The port's own profile (working name MT-P0-1, ADR-T01 G) takes these values and states every difference; until it is published these are the numbers in force. A value changes only by a new profile version, never in place (TESSERA §0.5)."
+"I hold the values of TESSERA's default execution profile, P0-default-22 (Appendix A, the sizing part), that the port's code uses, class side only: each method answers one value and names its row. The port's own profile, MT-P0-1 (tessera/docs/profile.md; ADR-T01 G), takes these values and states every difference, its reproducibility part edition 16 and the port's edition MT-1 (tessera/docs/edition.md). A value changes only by a new profile version, never in place (TESSERA §0.5)."
 Class {
 	#name : #TesseraProfile,
 	#superclass : #ValueObject,
