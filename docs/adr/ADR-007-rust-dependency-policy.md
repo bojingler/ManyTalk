@@ -333,9 +333,12 @@ would write ourselves.
   on macOS (`CLOCK_UPTIME_RAW`) nor on Linux (`CLOCK_MONOTONIC`). On macOS `clock_gettime` with
   `CLOCK_MONOTONIC` (6), and on Linux the same function with `CLOCK_BOOTTIME` (7), one declaration
   in an `unsafe extern "C"` block, from `libSystem` and the C library — on 64-bit Linux alone,
-  whose `timespec` is two 64-bit fields, as macOS's is; on Windows `QueryInterruptTime`
-  (`kernel32`, the DLL Microsoft's documentation names, linked with `kind = "raw-dylib"` as the
-  others are; its api set, `api-ms-win-core-realtime-l1-1-1`, would serve as well). The slice adds
+  whose `timespec` is two 64-bit fields, as macOS's is; on Windows `QueryInterruptTime` from the
+  api set `api-ms-win-core-realtime-l1-1-1`, linked with `kind = "raw-dylib"` as the others are —
+  not from `kernel32`, which Microsoft's page names but whose Windows 11 build does not export it
+  (the integrator's run of 2026-12-03: every binary linking it failed to load,
+  `STATUS_ENTRYPOINT_NOT_FOUND`; `KernelBase.dll` and the api sets `-l1-1-1` and `-l1-1-2` export
+  it). The slice adds
   two `unsafe` blocks, both in `clock.rs`, one per arm, each with its `// SAFETY:` comment — the
   call with a `timespec`, the call with a `u64`, each on the caller's frame and lent for the call
   alone —, apart from `code_region.rs`'s five (ADR-036's notes of slice WS-J1a). A failed call
