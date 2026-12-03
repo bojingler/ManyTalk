@@ -400,6 +400,21 @@ ends. Flattened `atomic:` blocks and `atomicNested:` layers share the attempt's 
 new record starts with none, so every attempt gets a fresh limit. No oop, nothing to trace; no heap
 or image layout changes.
 
+*Amended 2026-12-03 (ADR-T01 H3, T47, TESSERA):* a meter may carry a key, and the record keeps the
+pauses over its meters (B.12's second amendment). `StepMeter` becomes `{ frame, limit, key, paused,
+paused_at, floor }`: `key` is an oop compared by identity, `Oop::NULL` for a meter
+`stepLimit:during:` opened; `limit` is the meter's own end, `steps + aCount` saturating — no longer
+the minimum with the meters below it —, lowered by charges and moved by pauses; `paused` counts the
+pauses in force over the meter and `paused_at` is `Process.steps` when the first of them began;
+`floor` is the least `limit` among the meters at or below it that are not paused (`None` when all
+are), kept by the record's methods. The record also keeps `pauses: Vec<StepPause>`, innermost last,
+each `StepPause { frame, key, meters }`: the activation of `uncounted:key:`, the key, and how many
+meters were live when the pause began — it pauses those of them that carry its key. Both lists go
+with the record, so a retry's record starts with neither. The keys are the record's only new oops:
+`Attempt::trace` visits them, and `Process`'s tracing first drops the meters and pauses whose frames
+are gone, so that no key of a meter opened inside a discarded `atomicNested:` layer is traced into
+the layer's discarded chunks. No heap or image layout changes.
+
 **B.4 Entry.** `atomicRun` outside an attempt:
 
 1. secures the reporting reservation: `Process.reserved_failure` when it was allocated with the
@@ -618,6 +633,125 @@ frame is gone is dropped where the limit is read (`Process::step_limit`).
   matches it. The one re-push of a frame record (`mt_facilities::shared`'s `arrive`, a queued
   access's native frame set aside across a checkpoint) restores the same activation with its
   stamp, never a block's. No further key is needed.
+
+*Amended 2026-12-03 (ADR-T01 H3, T47, TESSERA): a key, a pause and a charge.* TESSERA's edition 16
+(R5.4's table, R5.5 "Work") counts each bytecode of the application as one and charges a primitive
+of TESSERA §1.1.3 by its row's extra work — objects frozen, objects copied, encoded bytes / 64 —;
+TESSERA's home implements those primitives in Smalltalk, whose steps a meter would count (about
+3,500 per object frozen). By the administrator's decision T47 the kernel runs a block with a meter
+paused and charges a count, so that the meter's owner counts its own work by such a column.
+
+- **The key is a capability.** `Transaction stepLimit: aCount key: aKey during: aBlock` (the row
+  `transactionStepLimit`, which dispatches on its arity) opens a meter carrying `aKey`;
+  `stepLimit:during:` opens one without a key, which nothing pauses or charges. Only code holding
+  the key a meter was opened with can pause or charge it: the code inside the limited block, the
+  application's turn, cannot lift its own limit without a reference to the key (see the known limit
+  below). The key is compared by identity and must be an object nobody else can name, so every row
+  that takes one refuses before effect, signalling `InvalidArgument` at the send: an immediate (a
+  SmallInteger, a Character, an immediate Float); `nil`, `true`, `false`; an object of the value
+  branch (a value, completed or not: a Symbol, a literal String, a number — equal values are
+  interchangeable, so a value has no identity to hold); an identity object of immutable or
+  runtime-protected contents (tag 1: a literal Array, a stand-in; tag 0: a capability the runtime
+  made); and a behavior the class table records (a class or a metaclass, named by anyone). The
+  intended key is a fresh `IdentityObject new` that its owner never hands out; past these refusals,
+  keeping it is the owner's discipline. A pause or a charge with a key that no live meter carries
+  has no effect and signals nothing: the code lacking the key cannot name it, and a key it could
+  name was refused when the meter opened; so the owner needs no test outside a metered region, as
+  `afterCommit:` needs none outside a transaction.
+- **The pause.** `Transaction uncounted: aBlock key: aKey` evaluates `aBlock` and answers its value;
+  while it runs, the live meters carrying `aKey` do not count and none of them ends the attempt. Its
+  method body brackets the block with two rows and `ensure:`. `transactionStepPause`
+  (`privatePauseSteps: aKey`) records `StepPause { frame: the method's activation, key, meters: the
+  live meters' count }`, raises `paused` of each of those meters carrying the key — setting
+  `paused_at` to `Process.steps` for the first pause over it — and answers a token, the activation's
+  generation; it answers `nil` outside a transaction's attempt, in a family member and when no live
+  meter carries the key, and the body then just evaluates the block. `aBlock ensure: [ self
+  privateResumeSteps: token ]`, the row `transactionStepResume`, ends the pause: each meter whose
+  `paused` falls to zero moves its `limit` by the steps the pause took — `Process.steps` now, less
+  `paused_at` — and so counts again from where it stood. A token that names no pause in force —
+  forged, stale, or one a handler search ended — does nothing, and nor does `nil`: the end can only
+  make a meter count again, never stop one. The pause is exact: it takes off the steps after its
+  beginning's step up to its end's, those of the block and a constant few of the bracket's own (the
+  `ensure:` activation, the cleanup block's), the same on every exit; the pause's beginning is
+  counted. It ends by a return, a non-local return or an unwinding through it, each of which runs
+  the `ensure:` block; a step-limit abort and a retry drop the frames without it, but the record and
+  its pauses go with them. A meter without the key — a limit the application opened inside the
+  pause, an outer meter of another key — counts as before, so an inner limit stays honest. Pauses
+  nest: two `privatePauseSteps:` of one key without an end between raise a meter's `paused` to two,
+  the inner end lowers it to one, and the outer end — which also ends a pause inside it still in
+  force — lets it count again, moved once by the outer pause's whole span. A meter opened inside a
+  pause is not paused by it. A pause outside an attempt has nothing to pause.
+- **The known limit: reflection reaches the key.** The refusals stop a key anyone can name, not code
+  that reads its owner's reference to it. The turn runs in its owner's process, under the same
+  authority, and the kernel's reflection works there: `thisContext` and its `sender`, `receiver`,
+  `home` and `tempAt:` walk to the owner's activations below and around the limited block and read
+  their temporaries, `Exception >> signalContext` hands a handler the signalling activation, and
+  `instVarAt:` and `basicAt:` read the slots of any object the turn reaches (the access barrier lets
+  an owner's process read its own region; `Actor current` answers a runtime-protected reference,
+  which reveals nothing). Code inside a keyed limit that finds the key so can pause or charge its
+  own meter. Closing it needs a rule of reflection — the context primitives refusing an activation
+  outside the limited block to code inside it, and the owner keeping the key in no object the turn
+  can reach —, which changes §28.1's reflection and is no part of this amendment: a recorded gap of
+  TESSERA's profile (ADR-T01 G item 3, H's security layer), to be closed with the security layer or
+  by a decision of the administrator.
+- **The owner's obligation: nothing overridable inside the pause.** Inside `uncounted:key:` the
+  owner runs only code it controls: it sends nothing that may dispatch to an application method —
+  `class`, `isKindOf:`, `=`, `hash`, `size`, `do:`, `instVarAt:` and every other message to an
+  object the application made or chose —, since an application class overriding it with a long loop
+  would run uncounted, bounded only as "What bounds an uncounted region" says; anything that might
+  dispatch so it runs counted, outside the pause. The kernel's send-free reads serve such a walk
+  where they exist (`SystemChange class >> classOf:`, row `objectClassOf`; `Behavior class >>
+  superclassOf:`, row `behaviorReadOf`). TESSERA's home meets the obligation on its side (ADR-T01).
+- **A handler outside the pause.** A handler search that moves below a pause's activation — to ask
+  an `on:do:` frame below it, or to end at an abort boundary, a scope boundary or the bottom of the
+  stack — ends the pause at that step, as an unwinding through it would (`Process::end_pauses_above`
+  from the `HandlerSearch` frame's step). So no application handler, `handles:` predicate or default
+  action runs uncounted while the pause's frames are still on the stack; a resumption back into the
+  block finds its meters counting, and the bracket's end then finds no pause and does nothing. An
+  exception signalled inside the block that no handler inside it handles therefore ends the pause, a
+  Warning or Notification included: the owner handles inside the block what its block signals. Code
+  the owner's block itself calls — a send to an application object — runs inside the pause: the
+  owner calls none.
+- **The charge.** `Transaction chargeSteps: aCount key: aKey` (row `transactionStepCharge`) counts
+  `aCount`, a non-negative SmallInteger, as further steps of every live meter carrying `aKey`,
+  paused or not: its `limit` falls by `aCount`, saturating at zero. When that reaches a meter's
+  limit — `limit` at or below `Process.steps`, or at or below `paused_at` for a paused meter — the
+  attempt ends at the charge by B.12's abort (`abort_step_limit`: reason `#stepLimit`, no handler,
+  `ensure:` or `ifCurtailed:` block inside run, a cancellation already unwinding wins); otherwise it
+  answers `nil`. Inside a pause of the same key a charge counts all the same and may end the
+  attempt: the pause takes the block's steps off the meter, while a charge is the owner's explicit
+  count (the home charges after its walk, outside the pause, but the order is defined). Outside a
+  transaction's attempt, or with no live meter carrying the key, it does nothing and answers `nil`.
+- **The clamp.** With pauses and charges the innermost live meter's limit is no longer the least, so
+  each meter keeps `floor`, the least limit of the meters at or below it that count, recomputed over
+  the record's few meters when a meter opens, a pause begins or ends, or a charge lands.
+  `Process::step_limit` stays one load and one compare — the innermost live meter's frame, then its
+  `floor` — and drops the dead meters above it as before; the live meters are still a prefix, since
+  a meter opens above every live one after the dead ones above them are dropped. With every live
+  meter paused it answers none and the attempt's mode runs unclamped. The refusal of family-starting
+  rows asks for a live meter, paused or not (`Process::has_live_meter`): it stays as it was.
+- **Re-reading the clamp.** Every change that can lower the least limit answers `Step::ModeSwitch` —
+  `transactionStepLimit` (as before), `transactionStepPause`, `transactionStepResume`,
+  `transactionStepCharge`, and the handler search's step that ended a pause —, so that `run_for`
+  reads the least limit again before the next step, as after `stepLimit:during:`'s entry. A meter
+  whose frame ends only raises it; the dispatch then comes back at the old limit and reads it again
+  (H3's path). J3's compiled attempt mode thus inherits one rule: the budget it takes is clamped at
+  each dispatch, and a `ModeSwitch` ends the dispatch (ADR-036 D.3). As built every step inside an
+  attempt is interpreted, and nothing on main changes.
+- **What bounds an uncounted region.** No separate cap: a meter that does not carry the key keeps
+  counting, so an owner that wants its own work bounded opens one around it — keyless, or under a
+  second key it never pauses — whose limit ends the attempt as any limit does. Without one a pause
+  is as bounded as the owner's code: the quantum still preempts it, so the scheduler stays fair, and
+  a pause that runs forever runs until the attempt's process is cancelled (`Task cancel`, a
+  session's stop), which rolls the attempt back as B.7 does. TESSERA's home pauses only its own
+  walks over objects that the application's counted steps made, and charges each by R5.5's column
+  after the walk.
+- **Misuse**, in B.12's classes: `InvalidArgument` for the argument shape — in the body a count that
+  is not a positive SmallInteger (a limit) or not a non-negative one (a charge), a block with
+  arguments; at the send a refused key —, and `TransactionEffectError` for `stepLimit:key:during:`
+  outside a transaction's attempt (in the body) and inside a family member (at the send), as for
+  `stepLimit:during:`. `uncounted:key:` and `chargeSteps:key:` outside an attempt evaluate their
+  block or do nothing, since a pause and a charge have nothing to end there.
 
 ### C. Rollback coverage (§16.2, §17, §3.4.1)
 
@@ -1784,6 +1918,20 @@ in `corpus/PRIMITIVES.md` and `mt-tx`'s `PRIMITIVES`:
 
 And to "Changed:" below: `collectionRun` and `reductionRun` refuse with `TransactionEffectError`
 before effect inside an attempt while a step limit is live (B.12).
+
+*Amended 2026-12-03 (ADR-T01 H3, T47, TESSERA):* `transactionStepLimit` also serves `Transaction
+class >> stepLimit: aCount key: aKey during: aBlock` (its arity says which), and three rows follow
+it, in `corpus/PRIMITIVES.md` and `mt-tx`'s `PRIMITIVES`:
+
+| Name | Corpus | Semantics | Signals | Effect | `TxClass` |
+|---|---|---|---|---|---|
+| `transactionStepPause` | `Transaction class >> privatePauseSteps: aKey` (the beginning of `uncounted: aBlock key: aKey`) | B.12 | `InvalidArgument` (at the send: a refused key); nothing else — `nil` outside a transaction's attempt, in a family member and with no live meter carrying the key | processState | Transactional |
+| `transactionStepResume` | `Transaction class >> privateResumeSteps: aToken` (its end, in an `ensure:` block) | B.12 | never (a token naming no pause in force, or `nil`, does nothing) | processState | Transactional |
+| `transactionStepCharge` | `Transaction class >> chargeSteps: aCount key: aKey` | B.12 | `InvalidArgument` (in the body: not a non-negative SmallInteger; at the send: a refused key) | processState | Transactional |
+
+`transactionStepLimit` also signals `InvalidArgument` at the send for a refused key. And to
+"Changed:": `exceptionSignal`'s and `exceptionOuter`'s handler search ends the pauses whose
+activations it moves below (B.12).
 
 Changed: `allocationDomainSelect` accepts a `SharedRegion` (J.2); `sharedAt` and `sharedAtPut` go
 through the mode (D.3, D.4) and signal `AccessSuspended` where they signalled `OwnershipError` for
