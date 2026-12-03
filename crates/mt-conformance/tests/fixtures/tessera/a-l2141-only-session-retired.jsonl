@@ -1,4 +1,4 @@
-{"format": "tessera-history", "version": 1, "operations": "stock-1", "timeline": 1, "home": 2, "initial": {"count": 0}, "voters": 3, "maxBatch": 1, "profile": {"blockSerials": 16384, "blockEffects": 256, "reserveSerials": 1048576, "reserveEffects": 65536}}
+{"format": "tessera-history", "version": 2, "operations": "stock-1", "timeline": 1, "home": 2, "initial": {"count": 0}, "voters": 3, "maxBatch": 1, "profile": {"blockSerials": 16384, "blockEffects": 256, "reserveSerials": 1048576, "reserveEffects": 65536, "oids": [1, 1048576], "effectIds": [1, 65536], "retireMicros": 60000000, "inclusionLagMicros": 12800000}}
 {"seq": 1, "kind": "entry", "index": 1, "term": 1, "home": 2, "type": "installation", "revision": 1, "record": {"root": "00000000000000020000000000000001", "published": []}}
 {"seq": 2, "kind": "entry", "index": 2, "term": 1, "home": 2, "type": "allocationBlock", "revision": 2, "record": {"term": 1, "serials": [1, 16384], "effects": [1, 256]}}
 {"seq": 3, "time": 3000, "kind": "invoke", "caller": "alice", "connection": 1, "attempt": "a-1", "op": "request", "node": 1, "key": {"caller": "alice", "session": 9, "token": "order-x"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "sellOneFor:", "args": ["order-x"]}}
@@ -7,17 +7,26 @@
 {"seq": 6, "time": 6000, "kind": "reply", "connection": 1, "attempt": "a-2", "response": {"kind": "outcomeUnknown"}}
 {"seq": 7, "time": 7000, "kind": "invoke", "caller": "alice", "connection": 1, "attempt": "a-3", "op": "request", "node": 1, "key": {"caller": "alice", "session": 9, "token": "order-x"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "sellOneFor:", "args": ["order-x"]}}
 {"seq": 8, "time": 8000, "kind": "dropped", "connection": 1, "attempt": "a-3", "what": "reply"}
-{"seq": 9, "kind": "entry", "index": 3, "term": 1, "home": 2, "type": "sessionClose", "revision": 3, "record": {"session": 9}}
-{"seq": 10, "kind": "entry", "index": 4, "term": 1, "home": 2, "type": "sessionCompact", "revision": 4, "record": {"session": 9, "disposition": "noAdmissions"}}
-{"seq": 11, "time": 11000, "kind": "invoke", "caller": "alice", "connection": 1, "attempt": "a-4", "op": "request", "node": 1, "key": {"caller": "alice", "session": 9, "token": "order-x"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "sellOneFor:", "args": ["order-x"]}}
-{"seq": 12, "kind": "entry", "index": 5, "term": 1, "home": 2, "type": "strictObservation", "revision": 5, "record": {"observation": "status", "key": {"caller": "alice", "session": 9, "token": "order-x"}, "answer": "sessionRetired"}}
-{"seq": 13, "time": 13000, "kind": "reply", "connection": 1, "attempt": "a-4", "response": {"kind": "sessionRetired", "disposition": null}}
-{"seq": 14, "time": 14000, "kind": "invoke", "caller": "bob", "connection": 2, "attempt": "restock-b", "op": "request", "node": 1, "key": {"caller": "bob", "session": 11, "token": "restock-b"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "replenish:", "args": [1]}}
-{"seq": 15, "kind": "entry", "index": 6, "term": 1, "home": 2, "type": "mutationCompletion", "revision": 6, "record": {"key": {"caller": "bob", "session": 11, "token": "restock-b"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "replenish:", "args": [1]}, "outcome": {"kind": "committed", "result": 1, "effects": []}, "published": [], "changed": ["00000000000000020000000000000001"], "effects": []}}
-{"seq": 16, "time": 16000, "kind": "dropped", "connection": 2, "attempt": "restock-b", "what": "reply"}
-{"seq": 17, "kind": "entry", "index": 7, "term": 1, "home": 2, "type": "retirement", "revision": 7, "record": {"key": {"caller": "bob", "session": 11, "token": "restock-b"}}}
-{"seq": 18, "kind": "entry", "index": 8, "term": 1, "home": 2, "type": "sessionClose", "revision": 8, "record": {"session": 11}}
-{"seq": 19, "kind": "entry", "index": 9, "term": 1, "home": 2, "type": "sessionCompact", "revision": 9, "record": {"session": 11, "disposition": "hadAdmissions"}}
-{"seq": 20, "time": 20000, "kind": "invoke", "caller": "bob", "connection": 2, "attempt": "b-2", "op": "lookup", "node": 1, "key": {"caller": "bob", "session": 11, "token": "restock-b"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "replenish:", "args": [1]}}
-{"seq": 21, "kind": "entry", "index": 10, "term": 1, "home": 2, "type": "strictObservation", "revision": 10, "record": {"observation": "status", "key": {"caller": "bob", "session": 11, "token": "restock-b"}, "answer": 5}}
-{"seq": 22, "time": 22000, "kind": "reply", "connection": 2, "attempt": "b-2", "response": {"kind": "sessionRetired", "disposition": null}}
+{"seq": 9, "kind": "entry", "index": 3, "term": 1, "home": 2, "type": "sessionControl", "revision": 3, "record": {"control": "close", "session": 9}}
+{"seq": 10, "kind": "entry", "index": 4, "term": 1, "home": 2, "type": "checkpointControl", "revision": 4, "record": {"control": "cut"}}
+{"seq": 11, "kind": "entry", "index": 5, "term": 1, "home": 2, "type": "checkpointControl", "revision": 5, "record": {"control": "inclusion", "cut": 3, "holders": [1, 2, 3], "committed": 4, "reading": 1100000}}
+{"seq": 12, "kind": "entry", "index": 6, "term": 1, "home": 2, "type": "tick", "revision": 6, "record": {"committed": 5, "reading": 62100000}}
+{"seq": 13, "kind": "entry", "index": 7, "term": 1, "home": 2, "type": "sessionControl", "revision": 7, "record": {"control": "compact", "session": 9, "disposition": "noAdmissions"}}
+{"seq": 14, "time": 14000, "kind": "invoke", "caller": "alice", "connection": 1, "attempt": "a-4", "op": "request", "node": 1, "key": {"caller": "alice", "session": 9, "token": "order-x"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "sellOneFor:", "args": ["order-x"]}}
+{"seq": 15, "kind": "entry", "index": 8, "term": 1, "home": 2, "type": "strictObservation", "revision": 8, "record": {"observation": "status", "key": {"caller": "alice", "session": 9, "token": "order-x"}, "answer": "sessionRetired"}}
+{"seq": 16, "time": 16000, "kind": "reply", "connection": 1, "attempt": "a-4", "response": {"kind": "sessionRetired", "disposition": null}}
+{"seq": 17, "time": 17000, "kind": "invoke", "caller": "bob", "connection": 2, "attempt": "restock-b", "op": "request", "node": 1, "key": {"caller": "bob", "session": 11, "token": "restock-b"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "replenish:", "args": [1]}}
+{"seq": 18, "kind": "entry", "index": 9, "term": 1, "home": 2, "type": "mutationCompletion", "revision": 9, "record": {"key": {"caller": "bob", "session": 11, "token": "restock-b"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "replenish:", "args": [1]}, "outcome": {"kind": "committed", "result": 1, "effects": []}, "published": [], "changed": ["00000000000000020000000000000001"], "effects": []}}
+{"seq": 19, "time": 19000, "kind": "dropped", "connection": 2, "attempt": "restock-b", "what": "reply"}
+{"seq": 20, "kind": "entry", "index": 10, "term": 1, "home": 2, "type": "checkpointControl", "revision": 10, "record": {"control": "cut"}}
+{"seq": 21, "kind": "entry", "index": 11, "term": 1, "home": 2, "type": "checkpointControl", "revision": 11, "record": {"control": "inclusion", "cut": 9, "holders": [1, 2, 3], "committed": 10, "reading": 62200000}}
+{"seq": 22, "kind": "entry", "index": 12, "term": 1, "home": 2, "type": "tick", "revision": 12, "record": {"committed": 11, "reading": 123200000}}
+{"seq": 23, "kind": "entry", "index": 13, "term": 1, "home": 2, "type": "retirement", "revision": 13, "record": {"keys": [{"keyDigest": "4b29e6c70f801a0f84db7b83dfff6a7042efd848809e8e31e4f1e9f51d1cf692a69262430f48075f44dad6073a926eab", "key": {"caller": "bob", "session": 11, "token": "restock-b"}, "disposition": "wasCommitted"}]}}
+{"seq": 24, "kind": "entry", "index": 14, "term": 1, "home": 2, "type": "sessionControl", "revision": 14, "record": {"control": "close", "session": 11}}
+{"seq": 25, "kind": "entry", "index": 15, "term": 1, "home": 2, "type": "checkpointControl", "revision": 15, "record": {"control": "cut"}}
+{"seq": 26, "kind": "entry", "index": 16, "term": 1, "home": 2, "type": "checkpointControl", "revision": 16, "record": {"control": "inclusion", "cut": 14, "holders": [1, 2, 3], "committed": 15, "reading": 123300000}}
+{"seq": 27, "kind": "entry", "index": 17, "term": 1, "home": 2, "type": "tick", "revision": 17, "record": {"committed": 16, "reading": 184300000}}
+{"seq": 28, "kind": "entry", "index": 18, "term": 1, "home": 2, "type": "sessionControl", "revision": 18, "record": {"control": "compact", "session": 11, "disposition": "hadAdmissions"}}
+{"seq": 29, "time": 29000, "kind": "invoke", "caller": "bob", "connection": 2, "attempt": "b-2", "op": "lookup", "node": 1, "key": {"caller": "bob", "session": 11, "token": "restock-b"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "replenish:", "args": [1]}}
+{"seq": 30, "kind": "entry", "index": 19, "term": 1, "home": 2, "type": "strictObservation", "revision": 19, "record": {"observation": "status", "key": {"caller": "bob", "session": 11, "token": "restock-b"}, "answer": 5}}
+{"seq": 31, "time": 31000, "kind": "reply", "connection": 2, "attempt": "b-2", "response": {"kind": "sessionRetired", "disposition": null}}

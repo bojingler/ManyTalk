@@ -3,9 +3,12 @@
 //!
 //! Each fixture under `tests/fixtures/tessera/` is a small history in the format of
 //! `tessera/docs/history-format.md`, written for one case of §7.2's oracle paragraph (L2133–L2149)
-//! or one of the broken variants of L2450–L2477 that one home in Phase 0a can show; each test
-//! asserts that the oracle accepts it, or rejects it naming the check and the event (`seq`) the
-//! case states. `generate.py` beside them writes them (receipts need edition 16's encoding).
+//! or one of the broken variants of L2450–L2477 that one home in Phase 0a can show, and (`*-v2-*`,
+//! slice tessera-history-v2) for each check that the format's version 2 adds from §1.5 and §1.1.1;
+//! each test asserts that the oracle accepts it, or rejects it naming the check and the event
+//! (`seq`) the case states. `generate.py` beside them writes them (receipts need edition 16's
+//! encoding). `gate/` holds histories that gate runs wrote and the checker accepts, kept as they
+//! were written.
 //!
 //! `histories_in_tessera_histories` checks every `*.jsonl` under the directory named by the
 //! environment variable `TESSERA_HISTORIES`, so that the image's gate runs can be checked; with it
@@ -88,6 +91,12 @@ accept! {
     refused_and_committed: "a-l2148-refused-and-committed.jsonl",
     // §1.2's home batches at maxBatch = 2.
     batch_of_two: "a-batch-of-two.jsonl",
+    // Version 2: §1.5's retirement with the ledger across a change of leader, §1.4 rule 2.
+    v2_retirement_across_terms: "a-v2-retirement-across-terms.jsonl",
+    // Version 2: §1.1.1's further reservations, a repeat that changes nothing, a block in them.
+    v2_reservations: "a-v2-reservations.jsonl",
+    // Version 2: the gate run across processes in which a key retires (TM4's slice 4g).
+    gate_tm4_retirement: "gate/tm4-retirement.jsonl",
 }
 
 reject! {
@@ -95,19 +104,19 @@ reject! {
     closed_session_after_committed: "r-l2138-closed-after-committed.jsonl" => StatusOrder at 9,
     committed_after_closed_session: "r-l2138-committed-after-closed.jsonl" => Admission at 8,
     // L2139.
-    committed_after_retired_request: "r-l2139-committed-after-retired.jsonl" => StatusOrder at 9,
+    committed_after_retired_request: "r-l2139-committed-after-retired.jsonl" => StatusOrder at 12,
     changed_receipt: "r-l2139-changed-receipt.jsonl" => Receipt at 8,
     changed_reason: "r-l2139-changed-reason.jsonl" => Response at 11,
-    disposition_not_the_completions: "r-l2139-wrong-disposition.jsonl" => Disposition at 9,
+    disposition_not_the_completions: "r-l2139-wrong-disposition.jsonl" => Disposition at 12,
     // L2140.
-    closed_session_after_session_retired: "r-l2140-closed-after-session-retired.jsonl" => StatusOrder at 10,
-    no_admissions_answered_where_one_was: "r-l2140-no-admissions-answered.jsonl" => Disposition at 11,
-    no_admissions_recorded_where_one_was: "r-l2140-no-admissions-recorded.jsonl" => Disposition at 8,
-    disposition_after_none: "r-l2140-disposition-after-none.jsonl" => Disposition at 10,
+    closed_session_after_session_retired: "r-l2140-closed-after-session-retired.jsonl" => StatusOrder at 13,
+    no_admissions_answered_where_one_was: "r-l2140-no-admissions-answered.jsonl" => Disposition at 17,
+    no_admissions_recorded_where_one_was: "r-l2140-no-admissions-recorded.jsonl" => Disposition at 14,
+    disposition_after_none: "r-l2140-disposition-after-none.jsonl" => Disposition at 13,
     // L2142.
     refused_attempt_executes: "r-l2142-refused-attempt-executes.jsonl" => Admission at 8,
     // L2144.
-    committed_after_retired_request_received: "r-l2144-committed-after-retired-received.jsonl" => StatusOrder at 13,
+    committed_after_retired_request_received: "r-l2144-committed-after-retired-received.jsonl" => StatusOrder at 16,
     // L2146.
     unrecorded_after_committed_received: "r-l2146-unrecorded-after-committed.jsonl" => StatusOrder at 8,
     lookup_executes_its_request: "r-l2146-lookup-executes.jsonl" => Admission at 4,
@@ -131,11 +140,47 @@ reject! {
     variant_read_without_a_logged_observation: "r-v-read-without-observation.jsonl" => Unexplained at 7,
     variant_closed_session_while_open: "r-v-closed-while-open.jsonl" => StatusOrder at 5,
     variant_refusal_of_work_that_allocates_nothing: "r-v-allocation-refuses-nothing.jsonl" => NotAdmitted at 4,
-    variant_completion_read_again: "r-v-reread-completion.jsonl" => StatusOrder at 9,
+    variant_completion_read_again: "r-v-reread-completion.jsonl" => StatusOrder at 12,
     variant_high_water_mark: "r-v-high-water-mark.jsonl" => Allocation at 12,
     variant_no_block_of_its_own: "r-v-no-block-of-its-own.jsonl" => Allocation at 9,
     variant_answered_on_another_connection: "r-v-wrong-connection.jsonl" => Delivery at 5,
     variant_answered_from_an_earlier_observation: "r-v-answered-from-earlier-observation.jsonl" => RealTime at 7,
+    // Version 2, §1.4 rule 2 and §1.5 'Retirement': RetiredRequest from an observation before the
+    // retirement; a retirement recording the other disposition; a retired key run again; no
+    // verified inclusion before it (condition 2); T_retire not credited, the time between terms
+    // not counted (condition 3); a digest of no completed key (condition 1).
+    v2_retired_request_before_the_retirement: "r-v2-retired-before-retirement.jsonl" => StatusOrder at 8,
+    v2_retirement_records_the_other_disposition: "r-v2-retirement-records-wrong-disposition.jsonl" => Disposition at 9,
+    v2_retired_key_completes_again: "r-v2-completes-after-retirement.jsonl" => Retirement at 11,
+    v2_retired_without_inclusion: "r-v2-retired-without-inclusion.jsonl" => Retirement at 8,
+    v2_retired_before_t_retire: "r-v2-retired-before-t-retire.jsonl" => Retirement at 13,
+    v2_retirement_of_an_unknown_digest: "r-v2-retirement-of-an-unknown-digest.jsonl" => Retirement at 9,
+    // Version 2, §1.5 'Compacting a closed session', condition 4.
+    v2_compacted_before_t_retire: "r-v2-compacted-before-t-retire.jsonl" => Compaction at 7,
+    // Version 2, §1.5 'Ticks': a committed position not below the tick's index; a timer run back.
+    v2_tick_committed_not_below_its_index: "r-v2-tick-committed-not-below.jsonl" => Ledger at 3,
+    v2_tick_reading_runs_back: "r-v2-tick-reading-runs-back.jsonl" => Ledger at 4,
+    // Version 2, §1.5 'Inclusion lag', Appendix A: an inclusion of no cut entry; on one voter.
+    v2_inclusion_without_a_cut: "r-v2-inclusion-without-cut.jsonl" => Checkpoint at 6,
+    v2_inclusion_on_one_voter: "r-v2-inclusion-on-one-voter.jsonl" => Checkpoint at 7,
+    // Version 2, §1.1.1: a block outside every reservation; a range number out of order; a held
+    // reservation given again with another range.
+    v2_block_outside_every_reservation: "r-v2-block-outside-reservations.jsonl" => Reservation at 7,
+    v2_range_number_out_of_order: "r-v2-range-number-out-of-order.jsonl" => Reservation at 3,
+    v2_range_given_again: "r-v2-range-given-again.jsonl" => Reservation at 4,
+}
+
+/// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
+/// no event.
+#[test]
+fn v2_header_t_retire_too_short() {
+    let v = verdict("r-v2-header-t-retire-too-short.jsonl");
+    assert!(
+        v.rejections
+            .iter()
+            .any(|f| f.check == Check::Header && f.seq.is_none() && f.message.contains("T_retire")),
+        "the header's T_retire must be rejected:\n{v}"
+    );
 }
 
 /// L2148, L2194: one envelope with one attempt ID on two connections — the key runs once, and the
@@ -211,6 +256,88 @@ fn malformed_input_names_its_line() {
     }
 }
 
+/// What a history's version does not know is an error naming its line: version 2's entries and
+/// status answers in a version 1 history, a version 2 header without its fields, a version neither
+/// knows, the version 1 reader's proposed records, and a malformed retirement.
+#[test]
+fn what_the_version_does_not_know_names_its_line() {
+    use tessera_support::history::History;
+    let first = |name: &str| -> String {
+        std::fs::read_to_string(fixture(name))
+            .expect("a fixture")
+            .lines()
+            .next()
+            .expect("a header")
+            .to_string()
+    };
+    let v1 = first("a-race-and-retry.jsonl");
+    let v2 = first("a-v2-retirement-across-terms.jsonl");
+    let entry = |n: u64, kind: &str, record: &str| {
+        format!(
+            "{{\"seq\": {n}, \"kind\": \"entry\", \"index\": {n}, \"term\": 1, \"home\": 2, \"type\": \"{kind}\", \
+             \"revision\": {n}, \"record\": {record}}}"
+        )
+    };
+    let key = r#"{"caller": "alice", "session": 5, "token": "t"}"#;
+    let status = |answer: u32| {
+        entry(
+            1,
+            "strictObservation",
+            &format!(r#"{{"observation": "status", "key": {key}, "answer": {answer}}}"#),
+        )
+    };
+    let tick = entry(1, "tick", r#"{"committed": 0, "reading": 5}"#);
+    let cases = [
+        (format!("{v1}\n{tick}\n"), 2),
+        (format!("{v1}\n{}\n", status(8)), 2),
+        (format!("{v2}\n{}\n", status(10)), 2),
+        (v2.replace("\"oids\": [1, 1048576], ", ""), 1),
+        (v2.replace("\"retireMicros\": 60000000, ", ""), 1),
+        (v1.replace("\"version\": 1", "\"version\": 3"), 1),
+        (
+            format!("{v2}\n{}\n", entry(1, "sessionClose", r#"{"session": 5}"#)),
+            2,
+        ),
+        (
+            format!(
+                "{v2}\n{}\n",
+                entry(1, "retirement", &format!(r#"{{"key": {key}}}"#))
+            ),
+            2,
+        ),
+        (
+            format!(
+                "{v2}\n{}\n",
+                entry(
+                    1,
+                    "retirement",
+                    r#"{"keys": [{"keyDigest": "abcd", "disposition": "wasCommitted"}]}"#
+                )
+            ),
+            2,
+        ),
+        (
+            format!(
+                "{v2}\n{}\n",
+                entry(
+                    1,
+                    "sessionControl",
+                    r#"{"control": "reopen", "session": 5}"#
+                )
+            ),
+            2,
+        ),
+    ];
+    for (text, line) in cases {
+        let err = History::parse(&text).expect_err(&text);
+        assert_eq!(err.line, line, "{err}");
+    }
+    for answer in [8, 9] {
+        History::parse(&format!("{v2}\n{}\n", status(answer)))
+            .unwrap_or_else(|e| panic!("answer {answer} in version 2: {e}"));
+    }
+}
+
 /// Every fixture is accepted or rejected as its name says (`a-*`, `r-*`), and every one has a
 /// test above.
 #[test]
@@ -231,7 +358,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 51, "the fixtures generate.py writes");
+    assert_eq!(n, 68, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.
