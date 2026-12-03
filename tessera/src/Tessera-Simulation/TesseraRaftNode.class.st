@@ -2,11 +2,11 @@
 
 Under fencing mechanism 3 (§6.4.3; TM4's slice 4f2) my owner gives me a fence (fence:), the lease holder of my incarnation (TesseraLeaseHolder; nil keeps TM2's plain Raft, for the Raft tests alone). Without a live lease I write nothing durably and report nothing: an append, a vote request or a snapshot is left unanswered, a message of a later term is ignored, a follower or candidate does not campaign, and a leader steps down in memory, so that a leased voter can be elected (leadership stays Raft's, L1703; 4f's Q3), and a proposal answers nil. With one, I validate the fence after every durable write and before every report (validate): what is durable then becomes eligible — my log through its last entry, by index and term, and my term and vote — and my store records it, after the validation and never before (recordEligibility:by:, L1687). A report never names more than is eligible (L1685): an append's acknowledgment and its refusal's hint are capped at my eligible index, a vote is granted only when the eligible vote is that grant, also a repeated grant found on my disk, and as leader I count my own entries toward a quorum only through my eligible index. After a restart I start from my store's record of eligibility, nothing beyond it eligible until I validate again (L1686). Bytes written while my lease had lapsed become eligible when a later live lease validates them after they were durable (T42; 4f's Q2).
 
-The simulated group under leases (TM4's slice 4f3): I tell my fence of every validation with what it made eligible (the fence's validated:, { logIndex. logTerm. term. vote }), so that a world's oracle can check when each happened. A world may defer my validation (deferValidation:, its fault #stallValidation; 4f's Q10): validate then answers false and makes nothing eligible, so that what I write meanwhile is reported no further than what was eligible before — a write not acknowledged, a vote not granted, a leader's own entry not counted (L2681–L2683) — until my owner lets me validate again (deferValidation: false, revalidate). A truncation lowers what is eligible in memory as my store lowers its record (lowerEligibleTo:), so that an index whose entry has changed is never named before it is validated again."
+The simulated group under leases (TM4's slice 4f3): I tell my fence of every validation with what it made eligible (the fence's validated:, { logIndex. logTerm. term. vote }), so that a world's oracle can check when each happened. A world may defer my validation (deferValidation:, its fault #stallValidation; 4f's Q10): validate then answers false and makes nothing eligible, so that what I write meanwhile is reported no further than what was eligible before — a write not acknowledged, a vote not granted, a leader's own entry not counted (L2681–L2683) — until my owner lets me validate again (deferValidation: false, revalidate). A truncation lowers what is eligible in memory as my store lowers its record (lowerEligibleTo:), so that an index whose entry has changed is never named before it is validated again. Every durable write of mine marks me unvalidated (from my boot, and at each append, truncation, term or vote written, snapshot installed), and a validation that finds nothing written since the last one makes the same eligible again without reading my store, whose reads verify checksums: a heartbeat costs no read."
 Class {
 	#name : #TesseraRaftNode,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'classBytes', 'countedBase', 'countedThrough', 'countedTerm', 'fence', 'eligible', 'eligibleVote', 'deferred' ],
+	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'classBytes', 'countedBase', 'countedThrough', 'countedTerm', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -34,8 +34,11 @@ TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into
 		each index > store base ifTrue: [
 			(store lastIndex >= each index and: [ (store termAt: each index) ~= each term ]) ifTrue: [
 				store truncateFrom: each index by: incarnation.
+				unvalidated := true.
 				self lowerEligibleTo: each index - 1 ].
-			store lastIndex < each index ifTrue: [ store append: each acceptedIn: term by: incarnation ] ] ].
+			store lastIndex < each index ifTrue: [
+				store append: each acceptedIn: term by: incarnation.
+				unvalidated := true ] ] ].
 	match := prevIndex + entries size max: store base.
 	self advanceCommitTo: ((aMessage at: 7) min: match) into: someActions.
 	self validate.
@@ -177,7 +180,8 @@ TesseraRaftNode >> majority [
 
 { #category : #private }
 TesseraRaftNode >> persistTerm: aTerm vote: aVote [
-	store setTerm: aTerm vote: aVote by: incarnation
+	store setTerm: aTerm vote: aVote by: incarnation.
+	unvalidated := true
 ]
 
 { #category : #proposing }
@@ -190,6 +194,7 @@ TesseraRaftNode >> propose: aType home: aHome payload: someBytes into: someActio
 	index := store lastIndex + 1.
 	entry := TesseraLogEntry group: group term: self term index: index home: aHome type: aType payload: someBytes.
 	store append: entry by: incarnation.
+	unvalidated := true.
 	self validate.
 	peers do: [ :each | self sendAppendTo: each into: someActions ].
 	peers isEmpty ifTrue: [ self advanceLeaderCommitInto: someActions ].
@@ -257,6 +262,7 @@ TesseraRaftNode >> setId: anId peers: someIds group: aGroup store: aStore incarn
 	eligible := nil.
 	eligibleVote := nil.
 	deferred := false.
+	unvalidated := true.
 	store attach: anIncarnation
 ]
 
@@ -353,6 +359,7 @@ TesseraRaftNode >> install: aMessage from: aSender at: aTime random: aRandom int
 		([ store installSnapshot: (aMessage at: 8) home: (aMessage at: 6) cut: cut term: (aMessage at: 5) sum: (aMessage at: 7) by: incarnation ]
 			on: TesseraStoreRefused
 			do: [ :e | e return: nil ]) ifNil: [ ^ self ].
+		unvalidated := true.
 		someActions add: { #installed. cut }.
 		self advanceCommitTo: cut into: someActions ].
 	self validate.
@@ -417,16 +424,21 @@ TesseraRaftNode >> isUnleased [
 
 { #category : #fencing }
 TesseraRaftNode >> validate [
-	"Validate the fence after my durable writes and before a report (§6.4.3, the second option of L1676): under a live lease, what my store holds durably now is eligible — my log through its last entry, by index and term, my term and my vote — and my store records it, after the validation (L1687), and my fence is told what it made eligible (validated:, for a world's oracle; TM4's slice 4f3). Answers whether the fence validated; without a fence it always does, and nothing is recorded; while my validation is deferred (deferValidation:, 4f's Q10) it does not, and nothing becomes eligible."
+	"Validate the fence after my durable writes and before a report (§6.4.3, the second option of L1676): under a live lease, what my store holds durably now is eligible — my log through its last entry, by index and term, my term and my vote — and my store records it, after the validation (L1687), and my fence is told what it made eligible (validated:, for a world's oracle; TM4's slice 4f3). What is eligible in memory is always what my store's record says (fence: starts from it, a truncation lowers both, lowerEligibleTo:), so the record is written only when the validation changes it, and not read back; and when nothing was written since the last validation (unvalidated false) the same is eligible again without reading my store, whose reads verify checksums: a heartbeat costs no read. Answers whether the fence validated; without a fence it always does, and nothing is recorded; while my validation is deferred (deferValidation:, 4f's Q10) it does not, and nothing becomes eligible."
 	| termAndVote record |
 	fence isNil ifTrue: [ ^ true ].
 	deferred ifTrue: [ ^ false ].
 	fence isLive ifFalse: [ ^ false ].
+	unvalidated ifFalse: [
+		fence validated: { eligible first. eligible last. eligibleVote first. eligibleVote last } asReadOnlyCopy.
+		^ true ].
 	termAndVote := store termAndVote.
 	record := { store lastIndex. store lastTerm. termAndVote first. termAndVote last }.
-	eligible := { record at: 1. record at: 2 }.
-	eligibleVote := { record at: 3. record at: 4 }.
-	store eligibility = record ifFalse: [ store recordEligibility: record by: incarnation ].
+	(eligible = { record at: 1. record at: 2 } and: [ eligibleVote = { record at: 3. record at: 4 } ]) ifFalse: [
+		eligible := { record at: 1. record at: 2 }.
+		eligibleVote := { record at: 3. record at: 4 }.
+		store recordEligibility: record by: incarnation ].
+	unvalidated := false.
 	fence validated: record asReadOnlyCopy.
 	^ true
 ]
@@ -447,8 +459,9 @@ TesseraRaftNode >> eligibility [
 
 { #category : #fencing }
 TesseraRaftNode >> revalidate [
-	"My owner's call when my fence may have become live with nothing to write (a lease taken): what is durable becomes eligible now. Answers whether the fence validated."
+	"My owner's call when my fence may have become live with nothing to write (a lease taken): what is durable becomes eligible now, read from my store afresh. Answers whether the fence validated."
 	(stopped or: [ role = #crashed ]) ifTrue: [ ^ false ].
+	unvalidated := true.
 	^ [ self validate ] on: TesseraLogFault do: [ :e | e return: false ]
 ]
 

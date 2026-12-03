@@ -190,3 +190,9 @@ TesseraLeaseHolder >> takeValidations [
 	validations := OrderedCollection new.
 	^ taken
 ]
+
+{ #category : #validations }
+TesseraLeaseHolder >> hasValidations [
+	"Whether my voter told me of a validation since my owner last took them."
+	^ validations notEmpty
+]

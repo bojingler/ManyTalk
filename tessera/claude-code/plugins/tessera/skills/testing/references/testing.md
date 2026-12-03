@@ -87,6 +87,14 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (`ResourceExhausted`) and a read `#unavailable` (`resourceExhausted`), and `storage` reads
   each store's bytes by class (`{ node. normal. reclamation. readiness. used. quota }`); the
   world's `log` notes `#exhausted` with the entry's type;
+- the group runs under the leases of fencing mechanism 3 (§6.4.3), granted by the case's identity
+  authority from each voter's boot, the authority answering at once (`authorityTiming`
+  `#(0 0 0 0)`), so a schedule is what it would be without leases; a lease case (as
+  `TesseraLeaseTest`) slows the authority (`authorityTiming`: `{ delayMin. delayMax.
+  writeTicks. batchTicks }`), takes Raft timing × 100 (`timing`, `electionTicks`, `openTicks`)
+  for the profile's 60-minute leases and reports it, and reads `ask: #leaseStates`
+  (`{ node. live. remaining. request }`), `#leaseTraffic` (`{ requests. transitions. grants }`)
+  and `#fenceViolations`, what the run's oracle found (none, in a correct run);
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history (a run that compacts
   gives it the log after the base only, so a run for the checker takes no checkpoint).

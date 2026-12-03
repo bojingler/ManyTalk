@@ -1,8 +1,8 @@
-"I carry a simulated group's leases of fencing mechanism 3 (§6.4.3; TM4's slice 4f3, T41): a plain object a TesseraWorld owns once it is told to use an identity authority (useAuthority:seed:timing:), which talks to the authority actor as a home talks to its log, by a request answered within the world's turn — the authority never calls the world. Each voter incarnation gets a TesseraLeaseHolder at its boot, which becomes its voter's fence before the voter starts, so that the fence holds from its first durable write (L1649); its timer is the voter's (the world's readingOf:), brought up to date before the world calls the voter (advance:). After every call the world makes of a voter I service its holder (service:): the validations it was told of go to the oracle, a request it has due goes to the authority, and a wake is set for when it next has one (#leaseDue at its nextDueReading). The authority's traffic is the world's events — { #leaseRequest. node. incarnation. request } arriving after a network delay, { #leasePropose. epoch } after the batch ticks, { #leaseGrants. epoch. token } once the transition's record is written, { #leaseGrant. node. statement } arriving back, { #leaseDue. node. incarnation. tick } — on the authority's own clock (the world's #authority timer) and with delays drawn from a seeded generator of my own, so that a group's schedule draws nothing more from the world's. timing is { delayMin. delayMax. writeTicks. batchTicks }: a waiting request is proposed after the batch ticks, with every request that arrived meanwhile in one transition (L3307: at most three), and its grants are given out writeTicks after the proposal; an answer the authority refuses is noted in my log and lost. The oracle (the run's clock, which no voter sees): every validation is checked as it is drained, in the event that made it, against its request's grant — one the authority committed (else #unrecorded), and before that grant's guard ends on the authority's clock, the grant's reading plus Δ_guard (else #afterGuard; L2694, L2701). Inspectors: leases ({ node. live. remaining. request } of every holder), traffic ({ requests. transitions. grants }), violations, validationCount, log."
+"I carry a simulated group's leases of fencing mechanism 3 (§6.4.3; TM4's slice 4f3, T41): a plain object a TesseraWorld owns once it is told to use an identity authority (useAuthority:seed:timing:), which talks to the authority actor as a home talks to its log, by a request answered within the world's turn — the authority never calls the world. Each voter incarnation gets a TesseraLeaseHolder at its boot, which becomes its voter's fence before the voter starts, so that the fence holds from its first durable write (L1649); its timer is the voter's (the world's readingOf:), brought up to date before the world calls the voter (advance:). After every call the world makes of a voter I service its holder (service:): the validations it was told of go to the oracle, and once the holder's next due time has come (dues; at boot, and after each full service its nextDueReading, with a wake set then, #leaseDue) a request it has due goes to the authority — so that the many events between costs only the drain. The authority's traffic is the world's events — { #leaseRequest. node. incarnation. request } arriving after a network delay, { #leasePropose. epoch } after the batch ticks, { #leaseGrants. epoch. token } once the transition's record is written, { #leaseGrant. node. statement } arriving back, { #leaseDue. node. incarnation. tick } — on the authority's own clock (the world's #authority timer) and with delays drawn from a seeded generator of my own, so that a group's schedule draws nothing more from the world's. timing is { delayMin. delayMax. writeTicks. batchTicks }: a waiting request is proposed after the batch ticks, with every request that arrived meanwhile in one transition (L3307: at most three), and its grants are given out writeTicks after the proposal; an answer the authority refuses is noted in my log and lost. The oracle (the run's clock, which no voter sees): every validation is checked as it is drained, in the event that made it, against its request's grant — one the authority committed (else #unrecorded), and before that grant's guard ends on the authority's clock, the grant's reading plus Δ_guard (else #afterGuard; L2694, L2701); the grant last found for each voter is kept (checked), since its validations come under one lease at a time. Inspectors: leases ({ node. live. remaining. request } of every holder), traffic ({ requests. transitions. grants }), violations, validationCount, log."
 Class {
 	#name : #TesseraWorldLeases,
 	#superclass : #IdentityObject,
-	#instVars : [ 'world', 'authority', 'facts', 'credential', 'floor', 'holders', 'timing', 'random', 'epoch', 'proposal', 'dues', 'traffic', 'granted', 'validations', 'violations', 'log' ],
+	#instVars : [ 'world', 'authority', 'facts', 'credential', 'floor', 'holders', 'timing', 'random', 'epoch', 'proposal', 'dues', 'traffic', 'granted', 'validations', 'violations', 'log', 'checked' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -44,12 +44,18 @@ TesseraWorldLeases >> boot: aNode node: aRaftNode incarnation: anIncarnation [
 
 { #category : #oracle }
 TesseraWorldLeases >> check: aValidation node: aNode [
-	"aValidation { reading. request. record }, drained in the event that made it: under a grant the authority committed, before that grant's guard ends on the authority's clock (L2694, L2701)."
-	| reading |
+	"aValidation { reading. request. record }, drained in the event that made it: under a grant the authority committed, before that grant's guard ends on the authority's clock (L2694, L2701). The grant last found for the voter is kept (checked), its request compared by identity, since a holder's validations come under one lease at a time."
+	| request last var reading |
 	validations := validations + 1.
-	reading := granted at: (aValidation at: 2) ifAbsent: [ nil ].
-	reading isNil ifTrue: [ ^ violations add: { world now. aNode. #unrecorded. aValidation at: 2 } asReadOnlyCopy ].
-	self reading >= (reading + (facts at: 5)) ifTrue: [ violations add: { world now. aNode. #afterGuard. aValidation at: 2 } asReadOnlyCopy ]
+	request := aValidation at: 2.
+	last := checked at: aNode ifAbsent: [ nil ].
+	(last notNil and: [ last first == request ])
+		ifTrue: [ reading := last last ]
+		ifFalse: [
+			reading := granted at: request ifAbsent: [ nil ].
+			reading isNil ifTrue: [ ^ violations add: { world now. aNode. #unrecorded. request } asReadOnlyCopy ].
+			checked at: aNode put: { request. reading } ].
+	self reading >= (reading + (facts at: 5)) ifTrue: [ violations add: { world now. aNode. #afterGuard. request } asReadOnlyCopy ]
 ]
 
 { #category : #events }
@@ -178,19 +184,20 @@ TesseraWorldLeases >> requestArrives: anEvent [
 
 { #category : #holders }
 TesseraWorldLeases >> service: aNode [
-	"After the world called the voter: drain its holder's validations into the oracle, send the request it has due, and set a wake for when it next has one."
-	| holder request tick |
+	"After the world called the voter: drain its holder's validations into the oracle; once its next due time has come (dues), send the request it has due and set a wake for when it next has one. Between, nothing it answers can change but by a grant, which only moves its due time later, or a new boot, which clears it."
+	| holder due request tick |
 	holder := holders at: aNode ifAbsent: [ ^ self ].
 	holder now: (world readingOf: aNode).
-	holder takeValidations do: [ :each | self check: each node: aNode ].
+	holder hasValidations ifTrue: [ holder takeValidations do: [ :each | self check: each node: aNode ] ].
+	due := dues at: aNode ifAbsent: [ nil ].
+	(due notNil and: [ world now < due ]) ifTrue: [ ^ self ].
 	request := holder requestDue.
 	request ifNotNil: [
 		self count: 1.
 		world schedule: { #leaseRequest. aNode. world incarnationOf: aNode. request } asReadOnlyCopy after: self delay ].
 	tick := world tickOf: holder nextDueReading node: aNode.
-	((dues at: aNode ifAbsent: [ nil ]) isNil or: [ tick < (dues at: aNode) ]) ifTrue: [
-		dues at: aNode put: tick.
-		world schedule: { #leaseDue. aNode. world incarnationOf: aNode. tick } asReadOnlyCopy after: tick - world now ]
+	dues at: aNode put: tick.
+	world schedule: { #leaseDue. aNode. world incarnationOf: aNode. tick } asReadOnlyCopy after: tick - world now
 ]
 
 { #category : #initialization }
@@ -210,7 +217,8 @@ TesseraWorldLeases >> setWorld: aWorld authority: anAuthority seed: aSeed timing
 	granted := Dictionary new.
 	validations := 0.
 	violations := OrderedCollection new.
-	log := OrderedCollection new
+	log := OrderedCollection new.
+	checked := Dictionary new
 ]
 
 { #category : #inspecting }

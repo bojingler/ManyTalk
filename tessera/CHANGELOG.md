@@ -157,6 +157,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   profile's 60-minute leases and Raft timing × 100: every voter is leased before it writes, one
   transition grants all three at boot, and leases are renewed at the margin with no voter ever
   unleased; a simulated hour costs about 5,000 events.
+- **Every simulated group case runs under leases** (TM4's slice 4f3, fourth step; L2544): the
+  tests of a home on the simulated group run under fencing mechanism 3 from the first entry,
+  with the authority answering at once, so that their schedules are the ones they had; all of
+  them pass unchanged.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),

@@ -239,8 +239,8 @@ TesseraGroupCase >> storage [
 
 { #category : #running }
 TesseraGroupCase >> usesLeases [
-	"Whether the group runs under the leases of fencing mechanism 3, granted by the case's authority (TM4's slice 4f3; TesseraWorld useAuthority:seed:timing:)."
-	^ false
+	"Whether the group runs under the leases of fencing mechanism 3, granted by the case's authority (TM4's slice 4f3; TesseraWorld useAuthority:seed:timing:): every group case does, as Phase 0a's gate runs (L2544: mechanism 3 from the lineage's first entry)."
+	^ true
 ]
 
 { #category : #running }

@@ -2479,6 +2479,26 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     and no violation before a request commits, the lineage's mechanisms `#(2 3)` (L1649, L2544);
     one transition of three grants at boot (L2697, L3307); renewal at the margin over 70 minutes
     with no voter unleased (L3307). Every other group case runs as before.
+  - **Every group case under leases** (fourth step, 11:1x). `TesseraGroupCase usesLeases` is
+    true: every test of a home on the simulated group runs under mechanism 3 from its lineage's
+    first entry, as Phase 0a's gate runs (L2544), with the authority's traffic instant
+    (`authorityTiming` `#(0 0 0 0)`), so that the voters hold their leases from their boot's tick
+    and the seeded schedules — elections, crashes, restarts, partitions, crash points,
+    compactions, retirements, session closures — are the ones they had: all 101 tests of
+    `Tessera-Simulation-Tests` pass unchanged. **The cost, and what it took.** At first the
+    package ran in 61 s against 39 s, and two long cases (`TesseraRetirementTest >>
+    testNothingRetiresWhileNoCheckpointQualifies`, `TesseraSessionCompactionTest >>
+    testARecordIsDroppedOnceItsPeriodHasPassed`, 27,642 events over 192 simulated seconds)
+    passed `manytalk test`'s budget of 200 million steps under the reference executor. Every
+    validation read the store's record of eligibility back, and the term, the vote and the last
+    entry's term, each read verifying a checksum (TCE and H) — on every heartbeat. Now a
+    validation writes the record only when it changes and never reads it back (what is eligible
+    in memory is what the record says); a voter marks itself unvalidated at each durable write
+    and a validation that finds nothing written since the last one makes the same eligible
+    again without reading the store (`revalidate` reads afresh); the world services a holder
+    fully only once its next due time has come, drains validations only when there are some,
+    and the oracle keeps each voter's last grant, its request compared by identity. The package
+    now runs in about 50 s from the files under either executor, and both cases pass.
 
 ## Implementation notes of slice tessera-hood-steplimit (H3, a step limit inside an attempt; 2026-12-02 23:42 to 2026-12-03 00:24)
 
