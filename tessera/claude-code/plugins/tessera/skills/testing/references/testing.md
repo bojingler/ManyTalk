@@ -104,8 +104,9 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   the broken holders `{ #keepLeaseAcrossRestart. node }` and `{ #measureFromLastSending. node }`,
   which the oracle must catch; `TesseraLeaseTest` holds the lease cases;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
-  same prefix (§2.2); `historyLines` is the run as the checker's history (a run that compacts
-  gives it the log after the base only, so a run for the checker takes no checkpoint).
+  same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
+  version 2, with the log from its first entry (the world keeps what a compaction drops), so a
+  run that retires, closes and compacts goes to the checker too.
 
 A run is a function of its seed and its script, under both executors, so a failure repeats.
 TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`. The history goes to
@@ -165,7 +166,10 @@ bound of 12.8 s); the caller commits a request and retries it every 2 s until it
 retired key answers the same way, and reads that the request ran once. Because a node drops the
 log's prefix that a qualifying checkpoint covers, the caller keeps the committed log as the run
 goes (`collectEntriesFrom:`), merged by index, and refuses to write a history with a gap. It
-runs without the step budget (`--no-step-limit`), as a caller waiting minutes must.
+runs without the step budget (`--no-step-limit`), as a caller waiting minutes must. The checker
+judges its history in the format's version 2: the retirement after the completion's verified
+inclusion and `T_retire` credited by the ledger (§1.5). With `TESSERA_KEEP_HISTORIES` set to a
+directory, the case keeps the history there, and the caller's line beside it.
 
 Run them with `cargo test -p manytalk --test tessera_nodes`. Their processes build their own
 images, so a run takes about three minutes, and the retirement case five.

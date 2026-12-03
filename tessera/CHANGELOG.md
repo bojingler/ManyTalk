@@ -241,6 +241,22 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   and with checkpoint storage withheld, inclusion within the bound of its return, which
   `TesseraRetirementTest` now asserts (§7.3, "Checkpoints withheld"); the remaining values come
   with 4g's last gate runs.
+- **The history format's version 2, and the checker that judges it** (TM4's slice 4g; §7.1,
+  T27): [docs/history-format.md](docs/history-format.md) gains, in its version 2, the home's
+  first reservations and the scaled intervals in the header, the answers `closedSession`,
+  `retiredRequest` and `sessionRetired`, and the entries `retirement` (each key by its digest
+  `H(TCE(KEY))`, and by itself where the log holds its completion), `sessionControl`, `tick`,
+  `checkpointControl` and `rangeReservation`; the log is whole from its first entry. The checker
+  written apart reads both versions and checks, from the specification's text: a retirement
+  after the completion, its verified inclusion in a qualifying manifest and `T_retire` credited
+  by the ledger (§1.5's four conditions), with the completion's disposition, and a retired key
+  never run again; a compaction's conditions 1, 2 and 4; ticks (committed below their index,
+  one term's readings never running back, nothing credited across terms); inclusions (a cut
+  before them, at least two distinct voters); the home's reservations (§1.1.1: numbered in
+  order, disjoint, every block inside them); `T_retire` scaled to no less than 60 s (Appendix A)
+  ([docs/checker.md](docs/checker.md), 68 fixtures). The writer now writes version 2 by
+  default, for the simulated runs and the runs across processes; the retirement run's history
+  is a fixture the checker accepts, and `a_key_retires_across_processes` has it judged.
 - **The turn's work bound** (Appendix A, Turn work; edition 16 §1.3, R5.5; G item 3; T47): a
   request's preconditions and operation, and a query's evaluation, run under the profile's
   1,000,000 steps; a turn that goes past them is `NotAdmitted(LimitExceeded(turnWork))` (a query

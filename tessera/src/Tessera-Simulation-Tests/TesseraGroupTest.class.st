@@ -107,3 +107,22 @@ TesseraGroupTest >> queryOf: aSelector with: someArguments [
 	"The canonical bytes of a strict query of the root."
 	^ TesseraTce encode: (TesseraRecords queryReceiver: (TesseraQualifiedReference timeline: 1 oid: root oid) operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments declared: #())
 ]
+
+{ #category : #histories }
+TesseraGroupTest class >> exportHistoriesOfEveryCase [
+	"Run every test of every simulated group case (TesseraGroupCase's subclasses) and write each run's history, in the format's current version, to the Transcript framed as exportHistories frames it, named Class-selector; a test that fails still writes what it ran, its name ending in -failed. For the checker written apart (T27; tessera/tools/export_histories.py --every), so that every simulated run's history is judged, not the six scenarios alone. Answers how many were written. Opt-in: no test calls it."
+	| var count |
+	count := 0.
+	TesseraGroupCase allSubclasses asArray do: [ :class |
+		(class selectors asArray select: [ :each | each beginsWith: 'test' ]) do: [ :selector |
+			| test var name |
+			test := class selector: selector.
+			name := class name asString , '-' , selector asString.
+			test setUp.
+			[ [ test perform: selector ] on: Error , TestFailure do: [ :e | name := name , '-failed' ].
+			  Transcript show: '>>> tessera-history ' , name; cr.
+			  test historyLines do: [ :line | Transcript show: line; cr ].
+			  Transcript show: '<<< tessera-history'; cr.
+			  count := count + 1 ] ensure: [ test tearDown ] ] ].
+	^ count
+]

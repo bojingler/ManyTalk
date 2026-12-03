@@ -79,8 +79,8 @@ TesseraNodeCaller >> history [
 
 { #category : #history }
 TesseraNodeCaller >> historyLinesFor: aConfiguration entries: someEntries [
-	"The run as the checker's history (TesseraHistoryWriter), in the format's version 1: the header from aConfiguration, my events and the faults I saw in the order I saw them, then someEntries, the group's committed log."
-	^ self historyLinesFor: aConfiguration entries: someEntries version: 1
+	"The run as the checker's history (TesseraHistoryWriter), in the format's version 2: the header from aConfiguration, my events and the faults I saw in the order I saw them, then someEntries, the group's committed log."
+	^ self historyLinesFor: aConfiguration entries: someEntries version: 2
 ]
 
 { #category : #delivering }
@@ -153,8 +153,8 @@ TesseraNodeCaller >> waitUntilGone: aNode within: someMillis [
 
 { #category : #history }
 TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: someEntries [
-	"Write the run's history in the format's version 1 (writeHistory:configuration:entries:version:)."
-	^ self writeHistory: aName configuration: aConfiguration entries: someEntries version: 1
+	"Write the run's history in the format's version 2 (writeHistory:configuration:entries:version:)."
+	^ self writeHistory: aName configuration: aConfiguration entries: someEntries version: 2
 ]
 
 { #category : #'the gate' }

@@ -924,6 +924,6 @@ TesseraWorld >> wantRange: aRequest node: aNode incarnation: anIncarnation [
 
 { #category : #inspecting }
 TesseraWorld >> historyLinesOfVersion: anInteger [
-	"The run as a history in the format's version anInteger (historyLines writes version 1; TM4's slice 4g brings version 2)."
+	"The run as a history in the format's version anInteger (historyLines writes version 2, the format's current one; version 1 as the checker read it before TM4's slice 4g)."
 	^ ((TesseraHistoryWriter new version: anInteger; yourself) linesFor: history log: log entries: self committedLog configuration: configuration voters: voters size) asReadOnlyCopy
 ]

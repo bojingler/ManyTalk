@@ -157,8 +157,8 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   (`ResourceExhausted`), a read `#unavailable` (`resourceExhausted`); `storage` reads each
   store's bytes by class, and the world's log notes `#exhausted`.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
-  `historyLines` is the run as the checker's history (after compaction, the log from the base
-  only: a run for the checker takes no checkpoint).
+  `historyLines` is the run as the checker's history, in the format's version 2, the log from
+  its first entry (the world keeps what a compaction drops).
 
 A run is a function of its seed (`seed`) and its script, under both executors, so a failure
 repeats. TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`.
@@ -211,7 +211,8 @@ A case of retirement starts the nodes with scaled intervals (`runNode:…scaled:
 retries a committed key every 2 s until it is answered `retiredRequest` with its disposition,
 and reads that it ran once. Nodes drop the log's prefix a qualifying checkpoint covers, so its
 caller keeps the log during the run (`collectEntriesFrom:`) and writes no history with a gap; a
-caller that waits minutes runs with `--no-step-limit`.
+caller that waits minutes runs with `--no-step-limit`. The checker judges the history (format
+version 2): a retirement stands only after verified inclusion and `T_retire` by the ledger.
 
 ## What to assert
 

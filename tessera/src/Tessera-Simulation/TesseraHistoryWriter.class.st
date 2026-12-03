@@ -1,4 +1,4 @@
-"I write a simulated run as a history in the format of tessera/docs/history-format.md, the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; the branch's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq —, then the committed log's entries, each record decoded. linesFor:log:entries:configuration:voters: answers the lines, one JSON object each. Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}. I write version 1 unless told version: 2 (TM4's slice 4g), which adds the home's first reservations and the retirement intervals to the header, the responses closedSession, retiredRequest and sessionRetired, and the records of retirement (each key mapped back from the digest the RET names to the key of the completion it retires, keysByDigest), session control, ticks, checkpoint control and further ranges."
+"I write a simulated run as a history in the format of tessera/docs/history-format.md, the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; the branch's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq —, then the committed log's entries, each record decoded. linesFor:log:entries:configuration:voters: answers the lines, one JSON object each. Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}. I write the format's version 2 (TM4's slice 4g), unless told version: 1, the version the checker read before it: version 2 adds the home's first reservations and the retirement intervals to the header, the responses closedSession, retiredRequest and sessionRetired, and the records of retirement (each key mapped back from the digest the RET names to the key of the completion it retires, keysByDigest), session control, ticks, checkpoint control and further ranges."
 Class {
 	#name : #TesseraHistoryWriter,
 	#superclass : #IdentityObject,
@@ -227,7 +227,7 @@ TesseraHistoryWriter >> response: aResponse [
 TesseraHistoryWriter >> setUp [
 	published := Set new.
 	revisions := Dictionary new.
-	version := 1.
+	version := 2.
 	keysByDigest := Dictionary new
 ]
 

@@ -87,7 +87,8 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
 ## Histories
 
 From TM2 on, the gate runs write what happened as a history in the format of
-[docs/history-format.md](docs/history-format.md), which a checker written apart from the
+[docs/history-format.md](docs/history-format.md), now its version 2 with retirement, session
+control, ticks, checkpoints and further ranges, which a checker written apart from the
 implementation reads (TESSERA §7.1, §7.2, §7.8). `python3 tessera/tools/export_histories.py`
 writes the simulated scenarios' histories to `tessera/build/histories/`, and the checker in
 `crates/mt-conformance` ([docs/checker.md](docs/checker.md)) accepts all six. TM3's gate across

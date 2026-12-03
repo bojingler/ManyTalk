@@ -1129,19 +1129,14 @@ fn a_key_retires_across_processes() {
         errors(&dir)
     );
     println!("the caller, {}", answer.trim().trim_matches('\''));
-    // The run's history, in the format's version 2 (TM4's slice 4g): the checker reads version 1
-    // alone until its version 2 lands, so its shape is checked here and the checker's verdict
-    // comes with that change. `TESSERA_KEEP_HISTORIES`, a directory, keeps a copy.
+    // The run's history, in the format's version 2 (TM4's slice 4g): the checker written apart
+    // (T27) finds the retirement after the completion's verified inclusion and `T_retire`
+    // credited by the ledger (§1.5), and every answer the caller received standing.
+    // `TESSERA_KEEP_HISTORIES`, a directory, keeps a copy, and the caller's line beside it (the
+    // conformance report's values).
     let Some((name, history)) = caller_history(&seen) else {
         panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
     };
-    assert!(
-        history
-            .first()
-            .is_some_and(|header| header.contains("\"version\":2")),
-        "the history's header: {:?}",
-        history.first()
-    );
     assert!(
         history
             .iter()
@@ -1155,6 +1150,22 @@ fn a_key_retires_across_processes() {
         let keep = PathBuf::from(keep);
         std::fs::create_dir_all(&keep).expect("the directory for histories");
         std::fs::copy(&file, keep.join(format!("{name}.jsonl"))).expect("the history is kept");
+        std::fs::write(
+            keep.join(format!("{name}.caller.txt")),
+            answer.trim().trim_matches('\'').to_string() + "\n",
+        )
+        .expect("the caller's line is kept");
+    }
+    match tessera_support::check_file(&file) {
+        Ok(verdict) if verdict.accepted() => {
+            let verdict = verdict.to_string();
+            println!("the checker: {}", verdict.trim_end())
+        }
+        Ok(verdict) => panic!(
+            "the checker rejects the run's history: {verdict}\n{}",
+            history.join("\n")
+        ),
+        Err(error) => panic!("the run's history does not read: {error}"),
     }
     println!("the history: {} lines", history.len());
     drop(processes);

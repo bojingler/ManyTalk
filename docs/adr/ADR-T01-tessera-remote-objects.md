@@ -2698,11 +2698,11 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     between processes, further ranges keyed by number, and the façade's retry without backoff.
     The edition's hash goes into the conformance report of the run that uses it, so that the
     profile need not change with each correction of the edition's text.
-  - **To come.** The history format's version 2 and its checker (responses `closedSession`,
-    `retiredRequest`, `sessionRetired`; entries of retirement, session control, ticks, checkpoint
-    control and further ranges), written as one change of the writer, the format and the checker,
-    the checker's part from the specification and the format alone (T27); the decisive test across
-    processes with retirement in it; 0a's conformance report from that run.
+  - **Then** (below): the history format's version 2 and its checker (responses
+    `closedSession`, `retiredRequest`, `sessionRetired`; entries of retirement, session control,
+    ticks, checkpoint control and further ranges), the checker's part from the specification and
+    the format alone (T27); the decisive test across processes with retirement in it; 0a's
+    conformance report from that run.
   - **Retirement across processes** (2026-12-03 17:0x to 18:xx). A node takes a gate run's scaled
     intervals as its start's last argument (`runNode:…scaled:`, `{ tickMicros. retireMicros.
     inclusionLagMicros }`), which the harness passes and the run reports; the caller keeps the
@@ -2717,7 +2717,27 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     covers it on three loops in one image (T_retire 3.2 s, a unit test's scale), and
     `a_key_retires_across_processes` across processes at T_retire 60 s.
   - **The conformance report** is drafted as `tessera/docs/conformance-0a.md` (§7's list), its
-    measured values left to the decisive run with retirement.
+    measured values left to the decisive run with retirement. The simulated retirement cases'
+    inclusion lags are in it (2026-12-04 00:2x): 6.8 s against the scaled bound of 12.8 s, and
+    with checkpoint storage withheld for 80 s inclusion within the bound of its return, which
+    `TesseraRetirementTest` now asserts (§7.3, "Checkpoints withheld").
+  - **The history format's version 2 and its checker** (2026-12-04 00:2x to 00:5x). A workstream
+    agent wrote the checker's part on the branch `tessera-history-v2` from the specification,
+    the format's draft and edition MT-1 alone (T27), never reading the implementation: the reader
+    takes versions 1 and 2; the oracle checks §1.5's retirement conditions 1 to 4 and the
+    disposition, a retired key never run again, a compaction's conditions 1, 2 and 4, the
+    ledger's ticks, inclusions on a qualifying set of voters, the home's reservations (§1.1.1)
+    and the header's scaled `T_retire` (Appendix A, no less than 60 s). Where the draft and the
+    specification differed the specification was followed: answers 8 and 9 are MT-1's (edition
+    16's R8 knows 0 to 7, its 4 without a disposition), the draft's response checks lacked
+    retirement conditions 2 and 3 and compaction's 4, an inclusion needs a qualifying set of
+    voters, a tick's committed position never runs back within a term, and a range number named
+    again must name the same range. The retirement run across processes is a fixture it accepts
+    unchanged. The writer then writes version 2 by default (`TesseraHistoryWriter`,
+    `TesseraNodeCaller`), and `a_key_retires_across_processes` has its history judged.
+  - **Not yet.** The disposition period (the header names neither it nor the disposition
+    bound); range closes and retired ranges (0c); the evidence for a close; the inclusion lag
+    itself (no wall time in the history).
 - **The turn's work bound** (H3's use, both parts; 2026-12-03 07:5x to 13:xx; edition 16 §1.3,
   R5.4, R5.5; Appendix A, Turn work; G item 3; T47). The preconditions and the operation of a
   request run under `Transaction stepLimit: TesseraProfile turnWork key: turn workKey during:`
