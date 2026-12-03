@@ -211,28 +211,71 @@ class JitPairingTests(unittest.TestCase):
             rest = self.write(root, "rest", tests[1:])
             self.assertEqual(run("results", "--complete-pair", str(oracle), f"{part},{rest}")[0], 0)
 
-    def test_the_jit_stats_must_count_compiled_methods(self):
+    def test_the_jit_stats_must_count_compiled_code_run(self):
+        # The review of ee8c30a9, finding 1: compiled methods alone prove nothing; a run must enter
+        # compiled code (entries), and a setting it claims must move its count (--jit-count).
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             oracle = self.write(root, "oracle", ["P.C>>testA"])
-            good, idle, empty = root / "good.stats", root / "idle.stats", root / "empty.stats"
-            good.write_text("jit-stats: test --jit on: compiled=18910 refused=0 code_bytes=1\n", encoding="utf-8")
-            idle.write_text("jit-stats: test --jit on: compiled=0 refused=0\n", encoding="utf-8")
-            empty.write_text("", encoding="utf-8")
-            code, out, _ = run("results", "--pair", str(oracle), str(oracle), "--jit-stats", str(good))
+            stats = {name: root / f"{name}.stats" for name in ("good", "idle", "interp", "empty", "stress", "lost")}
+            prefix = "jit-stats: test --image k --jit on --eval 3 + 4: "
+            stats["good"].write_text(prefix + "compiled=18910 refused=0 entries=6467208 flushes=1\n", encoding="utf-8")
+            stats["idle"].write_text(prefix + "compiled=0 refused=0 entries=0\n", encoding="utf-8")
+            stats["interp"].write_text(prefix + "compiled=4108 refused=0 entries=0 entered=0\n", encoding="utf-8")
+            stats["empty"].write_text("", encoding="utf-8")
+            stats["stress"].write_text(prefix + "compiled=5249896 entries=3742154659 flushes=28033 exit_stress=3739287577\n",
+                                       encoding="utf-8")
+            stats["lost"].write_text(prefix + "compiled=18705 entries=6467208 flushes=2 exit_stress=0\n", encoding="utf-8")
+            code, out, _ = run("results", "--pair", str(oracle), str(oracle), "--jit-stats", str(stats["good"]),
+                               "--jit-stats", str(stats["stress"]), "--jit-count", str(stats["stress"]), "flushes", "1000",
+                               "--jit-count", str(stats["stress"]), "exit_stress", "1")
             self.assertEqual(code, 0, out)
-            self.assertIn("the JIT compiled 18910 method(s) and block(s)", out)
+            self.assertIn("compiled=18 910 (at least 1)", out)
+            self.assertIn("flushes=28 033 (at least 1000)", out)
             code, out, _ = run("results", "--pair", str(oracle), str(oracle), "--jit-stats",
-                               f"{good},{idle}", "--jit-stats", str(empty), "--jit-stats", str(root / "absent.stats"))
+                               f"{stats['good']},{stats['idle']}", "--jit-stats", str(stats["interp"]),
+                               "--jit-stats", str(stats["empty"]), "--jit-stats", str(root / "absent.stats"),
+                               "--jit-count", str(stats["lost"]), "flushes", "1000",
+                               "--jit-count", str(stats["lost"]), "exit_stress", "1")
             self.assertEqual(code, 1, out)
             found = disagreements(out)
-            self.assertEqual(len(found), 3, out)
-            self.assertIn("compiled nothing (compiled=0)", found[0])
-            self.assertIn("no jit-stats line", found[1])
-            self.assertIn("no JIT counts to read", found[2])
-        self.assertEqual(level0_diff.jit_compiled("noise\njit-stats: a: compiled=3 b\njit-stats: c\n"), [3, 0])
-        # Neither --pair nor --complete-pair: invalid input.
+            self.assertEqual(len(found), 7, out)
+            self.assertIn("idle.stats: compiled=0, under the 1 the run claims: it ran no compiled code", found[0])
+            self.assertIn("idle.stats: entries=0", found[1])
+            self.assertIn("interp.stats: entries=0, under the 1 the run claims", found[2])
+            self.assertIn("no jit-stats line", found[3])
+            self.assertIn("no JIT counts to read", found[4])
+            self.assertIn("lost.stats: flushes=2, under the 1000 the run claims: a setting it claims did not take effect",
+                          found[5])
+            self.assertIn("lost.stats: exit_stress=0", found[6])
+            self.assertEqual(run("results", "--pair", str(oracle), str(oracle), "--jit-count", str(stats["good"]),
+                                 "flushes", "0")[0], 2)
+        self.assertEqual(level0_diff.jit_counts("noise\njit-stats: run a=9: compiled=3 entries=2\njit-stats: c\n"),
+                         [{"compiled": 3, "entries": 2}, {}])
+        self.assertEqual(level0_diff.ignored_settings("x\nmanytalk: MANYTALK_JIT_CODE_BUDGET ignored: `1MB`\n"),
+                         ["MANYTALK_JIT_CODE_BUDGET"])
+        # None of --pair, --complete-pair and --selected-pair: invalid input.
         self.assertEqual(run("results", "--jit-stats", "x")[0], 2)
+
+    def test_a_selected_pair_names_the_selected_tests_the_flagged_run_never_ran(self):
+        # The review of ee8c30a9: the soak's completeness, over the oracle's tests its selection
+        # selects as manytalk test --filter does.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            oracle = self.write(root, "oracle", ["A.Soak>>testOne", "A.Soak>>testTwo", "B.Other>>testThree"])
+            soak = self.write(root, "soak", ["A.Soak>>testOne"])
+            code, out, _ = run("results", "--selected-pair", str(oracle), str(soak), "--selection", "Soak")
+            self.assertEqual(code, 1, out)
+            found = disagreements(out)
+            self.assertEqual(len(found), 1, out)
+            self.assertIn("1 test(s) of the oracle", found[0])
+            self.assertIn("A.Soak>>testTwo", found[0])
+            whole = self.write(root, "whole", ["A.Soak>>testOne", "A.Soak>>testTwo"])
+            self.assertEqual(run("results", "--selected-pair", str(oracle), str(whole), "--selection", "Soak")[0], 0)
+            code, out, _ = run("results", "--selected-pair", str(oracle), str(whole), "--selection", "Nothing")
+            self.assertEqual(code, 1, out)
+            self.assertIn("names no test of the oracle", out)
+            self.assertEqual(run("results", "--selected-pair", str(oracle), str(whole))[0], 2)
 
 
 class JitInputsTests(unittest.TestCase):
@@ -300,8 +343,11 @@ WORKLOAD_STANDIN = textwrap.dedent('''\
         if "--reference" in args or ("--parallel" not in args and "--workers" not in args):
             sys.exit(2)
         compiled = 0 if "INTERPRETED" in program else 7
+        entries = 0 if "INTERPRETED" in program or "NOENTRY" in program else 3
+        if "IGNORED" in program:
+            print("manytalk: MANYTALK_JIT_CODE_BUDGET ignored: `1MB` is no size", file=sys.stderr)
         with open(os.environ["MANYTALK_JIT_STATS"], "a") as f:
-            f.write(f"jit-stats: run: compiled={compiled} refused=0\\n")
+            f.write(f"jit-stats: run: compiled={compiled} refused=0 entries={entries}\\n")
         if seed == "5" and "--workers" in args and "AGREE" not in program:
             digest = f"#(#numeric {seed} 'z')"
     text = f"{candidates} {attempted} {segments} {digest}"
@@ -309,8 +355,8 @@ WORKLOAD_STANDIN = textwrap.dedent('''\
 ''')
 
 # A stand-in manytalk for the rows command (slice WS-J1c): `run ... --eval DOIT` answers a final
-# state taken from the doit's text; with the JIT on it writes its counts (nothing compiled under
-# NOJIT_ROWS) and, under the exit stress, answers Plain's state one element longer, the seeded
+# state taken from the doit's text; with the JIT on it writes its counts (nothing entered under
+# NOJIT_ROWS, no flush under NOFLUSH_ROWS) and, under the exit stress, answers Plain's state one element longer, the seeded
 # disagreement; a run whose MANYTALK_ settings are not its configuration's alone exits 3, so that a
 # run inheriting another's settings shows.
 ROWS_STANDIN = textwrap.dedent('''\
@@ -333,9 +379,14 @@ ROWS_STANDIN = textwrap.dedent('''\
     if settings != allowed or (jit and "--reference" in args):
         sys.exit(3)
     if jit:
-        compiled = 0 if os.environ.get("NOJIT_ROWS") else 11
+        # NOJIT_ROWS: methods compiled and never entered (the review's seed "interp"); the exit
+        # stress counts its exits; under a budget the rows with sends flush, unless NOFLUSH_ROWS.
+        entries = 0 if os.environ.get("NOJIT_ROWS") else 5
+        stress = 4 if settings.get("MANYTALK_JIT_STRESS") == "exit" else 0
+        sends = any(word in doit for word in ("yourself", "addLast:", "value:", "basicNew", "new:"))
+        flushes = 2 if "MANYTALK_JIT_CODE_BUDGET" in settings and sends and not os.environ.get("NOFLUSH_ROWS") else 0
         with open(os.environ["MANYTALK_JIT_STATS"], "a") as f:
-            f.write(f"jit-stats: run: compiled={compiled}\\n")
+            f.write(f"jit-stats: run: compiled=11 entries={entries} exit_stress={stress} flushes={flushes}\\n")
     state = "#(" + doit.split("[ :i | ")[1][:20] + ")"
     if jit and settings.get("MANYTALK_JIT_STRESS") == "exit" and "oc addLast:" in doit:
         state = state.replace(")", " 1)")
@@ -464,13 +515,20 @@ class StandInTests(unittest.TestCase):
                                "--expression", "(Level0Workload seed: {seed}) digest \"INTERPRETED\"")
             self.assertEqual(code, 1, out)
             self.assertEqual(len(disagreements(out)), 2, out)
-            self.assertTrue(all("the JIT compiled nothing" in d for d in disagreements(out)), out)
+            self.assertTrue(all("compiled, entries not above 0" in d for d in disagreements(out)), out)
+            # The review of ee8c30a9: methods compiled and never entered, and a setting ignored.
+            code, out, _ = run("workloads", "--manytalk", str(manytalk), "--seeds", "1..1", "--form", "jit",
+                               "--expression", "(Level0Workload seed: {seed}) digest \"NOENTRY IGNORED\"")
+            self.assertEqual(code, 1, out)
+            found = disagreements(out)
+            self.assertEqual(len([d for d in found if "entries not above 0" in d]), 2, out)
+            self.assertEqual(len([d for d in found if "the binary ignored MANYTALK_JIT_CODE_BUDGET" in d]), 2, out)
 
     def test_the_rows_compare_each_configuration_with_the_oracle(self):
         # Slice WS-J1c: every row under --reference and the five configurations, each with its
         # own settings alone whatever the environment holds; the seeded difference (Plain under the
-        # exit stress) is the one disagreement; a configuration whose JIT compiled nothing is
-        # reported.
+        # exit stress) is the one disagreement; a run that entered no compiled code (the review's
+        # seed "interp") and a budget that flushed in no row are reported.
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
                 os.environ, {"MANYTALK_JIT_STRESS": "exit", "MANYTALK_GC_STRESS": "7", "MANYTALK_JIT": "on"}):
             manytalk = self.standin(Path(tmp), ROWS_STANDIN)
@@ -484,11 +542,21 @@ class StandInTests(unittest.TestCase):
             code, out, _ = run("rows", "--manytalk", str(manytalk), "--row", "loop", "--row", "block")
             self.assertEqual(code, 0, out)
             self.assertIn("row block at 20000 iterations: 5 configuration(s), every final state the oracle's", out)
+            self.assertIn("the rows under --workers 1 --jit on, MANYTALK_JIT_CODE_BUDGET=16K: flushes=2 over the rows",
+                          out)
             with mock.patch.dict(os.environ, {"NOJIT_ROWS": "1"}):
                 code, out, _ = run("rows", "--manytalk", str(manytalk), "--row", "send")
             self.assertEqual(code, 1, out)
             self.assertEqual(len(disagreements(out)), 5, out)
-            self.assertTrue(all("the JIT compiled nothing" in d for d in disagreements(out)), out)
+            self.assertTrue(all("entries not above 0" in d for d in disagreements(out)), out)
+            # Under 16K only the rows with sends flush: loop alone flushes nowhere; and with the
+            # flush lost in every row, the configuration is reported once.
+            code, out, _ = run("rows", "--manytalk", str(manytalk), "--row", "loop")
+            self.assertEqual(code, 1, out)
+            self.assertIn("MANYTALK_JIT_CODE_BUDGET=16K: flushes=0 over every row run", disagreements(out)[0])
+            with mock.patch.dict(os.environ, {"NOFLUSH_ROWS": "1"}):
+                code, out, _ = run("rows", "--manytalk", str(manytalk))
+            self.assertEqual(len([d for d in disagreements(out) if "flushes=0 over every row run" in d]), 1, out)
             self.assertEqual(run("rows", "--manytalk", str(manytalk), "--row", "nothing")[0], 2)
             self.assertEqual(run("rows", "--manytalk", str(manytalk), "--iterations", "99")[0], 2)
 

@@ -555,7 +555,7 @@ ADR-003's and ADR-007's amendments).
 | Roots | no reference in code; the JIT's tables a `Roots` implementor; no oop in a register across a GC point | in `scripts/check.sh` since J1c: GC stress with the region off (methods moving) under the exit stress; GC stress, `--gc-compact always` and `heap-verify` in the verifying binary | J1 |
 | Polls and masking | the interpreter's poll points and `accept`'s order; the steps exact at exits | counts equal; cancellation masked and unmasked (`mt-interp`'s `tests/jit.rs`, J1a) | J1 |
 | The access barrier | ADR-002's fast path inline, misses re-executed; no removal but by construction | the differential (J1 compiles every check); barrier counts and a seeded removal with a removal's slice (B.4) | J1 |
-| The store site | `emit_ref_store`, empty today | `barrier-verify`, `frozen-verify` with the JIT on: the verifying binary's lane of `scripts/check.sh` since J1c, a seeded bypass caught | J1 |
+| The store site | `emit_ref_store`, empty today | `barrier-verify`, `frozen-verify` with the JIT on: the verifying binary's lane of `scripts/check.sh` since J1c, a seeded bypass caught. That build emits no compiled reference store (`emit_ref_store` exits to the interpreter's `set_slot` there, ADR-033's amendment), so the lane proves that no compiled path stores outside `emit_ref_store`; the shipped store path, the plain store, is judged by the outcomes the differential compares | J1 |
 | The epoch and invalidation | write-once code; inline caches stamped with the epoch; H11's publication | a method replaced under a compiled loop (`manytalk`'s `tests/jit.rs`, J1b) | J1 |
 | Stable addresses, moves in a stop | moves only at exits; `locate`'s computation and checks | as for roots | J1 |
 | The reference executor and oracle | `--reference` never compiles | B.8's usage error (the command line's tests) and no JIT on a reference worker (`mt-interp`'s `tests/jit.rs`); the differential in `scripts/check.sh` since J1c | J1 |
@@ -1793,12 +1793,16 @@ of the JIT or the collector inherited, its results file and its JIT counts (`MAN
 |---|---|---|---|
 | differential | the image suite, `--parallel --jit on`; the stage-6 soak's selection verbatim, `--seeds 1..20 --test-budget 100`; `tools/level0_diff.py workloads --form jit` over seeds 1..50, the stage-7 gate's workload and the stage-8 gate's chain kinds; `tools/level0_diff.py rows` | B.8's differential, `Plain`'s final state | 49 s, 31 s, about 12 s each, 4 s |
 | stress | the image suite, `--parallel --jit on --gc-frozen-code off --timeout 60` under `MANYTALK_JIT_STRESS=exit`, `MANYTALK_JIT_CODE_BUDGET=1M`, `MANYTALK_GC_STRESS=10000` | B.1's exit stress, A.4's flush (28 033 flushes, 5.25 M compilations), B.2's collections moving methods | 199 s |
-| verify | the image suite on the verifying binary (`barrier-verify`, `heap-verify`, `frozen-verify`), `--parallel --jit on --gc-compact always --gc-frozen-code on --timeout 60` under `MANYTALK_GC_STRESS=10000` | B.5's bypass test and the region's write guard (ADR-033 B.8, G.8), B.2's GC stress, both compaction visits' records, the heap verifier after every collection | 84 s |
+| verify | the image suite on the verifying binary (`barrier-verify`, `heap-verify`, `frozen-verify`), `--parallel --jit on --gc-compact always --gc-frozen-code on --timeout 60` under `MANYTALK_GC_STRESS=10000` | B.5's bypass test and the region's write guard (ADR-033 B.8, G.8) — that build emits no compiled reference store (`emit_ref_store` exits to `set_slot`, some 54 M exits a run), so the lane proves that no compiled path stores outside `emit_ref_store`, the shipped plain store being judged by the outcomes —, B.2's GC stress, both compaction visits' records, the heap verifier after every collection | 84 s |
 
 Then `tools/level0_diff.py results` pairs the three whole-suite runs with the oracle as
 `--complete-pair`s (every outcome and message equal once the seed prefix is dropped, ADR-022 F.2,
-and every test of the oracle run) and the soak as a `--pair`, and `--jit-stats` asks each run's
-counts for methods compiled (the first reading: 18 705, 5 249 896, 18 703 and 11 813). Each lane
+and every test of the oracle run) and the soak as a `--selected-pair` (every test of the oracle its
+selection selects run); `--jit-stats` asks each run's counts for methods compiled and entries into
+compiled code (the first reading: 18 705, 5 249 896, 18 703 and 11 813 compiled; 6.5 M, 3.7 G,
+68 M and 6.7 M entries), and `--jit-count` the stress lane's for at least 1 000 flushes (28 033 at
+`1M`, one or two at the 64M default) and one stress exit; a run whose standard error says the
+binary ignored a setting (`manytalk: MANYTALK_… ignored`) fails its lane. Each lane
 runs every one of its runs whatever another answered, and the pairing runs whatever a lane answered,
 so a failure names every disagreement. **The step took 199 s** (the stress lane the longest; the
 differential lane about 105 s, the verify lane 84 s).
@@ -1818,10 +1822,11 @@ differential lane about 105 s, the verify lane 84 s).
   default is 10 s): their settings slow every test by design (the slowest 5.6 s under the stress,
   2.7 s in the verifying binary, side by side), and the gate judges outcomes, not time; the
   differential's suite keeps the default.
-- *Where the JIT is off* (anywhere but macOS on arm64 until J2): `--jit on` runs interpreted with
-  C.1's notice, so the step runs one `manytalk run --parallel --jit on`, prints the notice and
-  skips — its runs would be the parallel executor's again; J2 turns them on where its templates
-  come. `--jit-stats` keeps a lost flag from passing where the JIT is on.
+- *Where the JIT is off*: the system decides, not the binary (`uname -sm`). On macOS on arm64 the
+  step never skips, and C.1's notice from its probe (`manytalk run --parallel --jit on`, with the
+  settings cleared as every run's are) fails it; anywhere else `--jit on` runs interpreted until
+  J2, so the step prints the system and the notice and skips — its runs would be the parallel
+  executor's again; J2 turns them on where its templates come.
 
 **`Plain`'s final state** (WS-J0C's review's caution). The timed doits stay as they are —
 `tx_costs`' loop verbatim, the rows comparable across slices —, and the differential checks the
@@ -1831,8 +1836,12 @@ rows and WS-J0A's `block`) at 20 000 iterations, each checking its result as the
 closed forms — and answering its final state (`Plain`'s all three, `object`'s class and slots,
 `Array`'s and `garbage`'s contents, the sums), under `--reference` and five configurations: one
 worker and the default count with the JIT on, and on one worker the exit stress, the `16K` budget
-and GC stress with the region off; every answer must be the oracle's and every flagged run's JIT
-must compile. `tools/tests/test_level0_diff.py` keeps the rows' loops `platform_costs`' (a changed
+and GC stress with the region off; every answer must be the oracle's, every flagged run must
+compile and enter compiled code, every exit-stress run must count stress exits, the `16K` runs
+together must flush — only the rows with sends flush there (`Plain` 44 736 times; `loop` and
+`SmallInteger` compile too little to fill 16K), so the rows test the flush with a narrow working
+set and the suites with a wide one —, and no run's binary may ignore a setting. The workloads and
+the rows run, their oracle included, without the settings `check.sh`'s runs clear. `tools/tests/test_level0_diff.py` keeps the rows' loops `platform_costs`' (a changed
 body or check fails it).
 
 **The seeded failures** (in the scratch folder, never committed: a `git archive` of the branch with
@@ -1859,6 +1868,28 @@ defect against the same oracle):
   default 64M budget) and the rows under `16K` crashed or answered wrong (`Array`'s final state
   read "an Array"); the soak, which never flushed, and the verify lane passed. Three lanes and the
   pairing failed.
+
+**The independent review of ee8c30a9** (2026-12-03, 09:20; its block runs reproduced the seeds
+above: `store` caught by the verify lane alone, `mod100` by `Plain`'s row alone). Its findings and
+what became of them:
+
+1. *Must fix, fixed*: `--jit-stats` asked for methods compiled alone. Its seed `interp` — the top
+   frame's method compiled, every quantum then run by the interpreter — passed the whole step
+   (`entries=0` in every run, the stress lane at `flushes=0 exit_stress=0`), and a budget or stress
+   variable the binary refuses is reported "ignored" and the run goes on. Now every run must count
+   entries into compiled code, a run that claims a budget must flush (the stress lane at least
+   1 000 times, the rows' `16K` runs together at least once), a run that claims the exit stress
+   must count stress exits, and the binary's "ignored" notice fails the run (`check.sh`'s
+   `jit_suite`, the rows and workloads in `tools/level0_diff.py`). SEEDSAFTER
+2. *Fixed*: the skip followed the binary's notice, with the environment not cleared; now
+   `uname -sm` decides, and the notice fails the step on macOS on arm64.
+3. *Fixed in the records*: the verify lane runs no compiled reference store; B.11 and the table
+   above say what it proves (ADR-033's amendment said so).
+4. *Fixed*: the soak's completeness (`--selected-pair` with its selection), the workloads' and the
+   rows' runs without the cleared settings, the rows' `16K` note above. Its other seed, a wrong
+   `+` only in code compiled after the region's first flush, was caught by the three suites (the
+   64M default flushes once in the suite) and passed the soak (no flush), the workloads and the
+   rows (whose `16K` flushes come in rows whose values stay small).
 
 **Defects the gates found**: none; every run of the slice agreed with the oracle.
 

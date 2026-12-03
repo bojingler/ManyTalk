@@ -42,16 +42,21 @@ Since slice WS-J1c the same oracle judges the JIT (ADR-036 B.8: the reference ex
 interpreter and the oracle, so a difference under ``--jit on`` is the JIT's defect), the
 differential ``scripts/check.sh`` runs::
 
-    tools/level0_diff.py results --complete-pair ORACLE FLAGGED [--jit-stats FILE]...
+    tools/level0_diff.py results --complete-pair ORACLE FLAGGED [--selected-pair ORACLE FLAGGED
+        --selection TEXT...] [--jit-stats FILE]... [--jit-count FILE COUNT MIN]...
                      as --pair, and the flagged files ran every test the oracle's did (a whole
-                     suite against a whole suite); --jit-stats names a MANYTALK_JIT_STATS file of a
-                     flagged run with the JIT on, each of whose lines must count methods compiled,
-                     so that a run that ran interpreted is no vacuous agreement
+                     suite against a whole suite), or every one the run's selection selects (the
+                     soak's); --jit-stats names a MANYTALK_JIT_STATS file of a flagged run with the
+                     JIT on, each of whose lines must count methods compiled and entries into
+                     compiled code, so that a run that ran interpreted is no vacuous agreement, and
+                     --jit-count asks a line for at least MIN of a count a setting moves (flushes,
+                     exit_stress), so that a setting dropped or refused is none either
     tools/level0_diff.py workloads --form jit ...
                      the workload under --workers N --jit on (each --workers count; 1 and the
                      default by default) against the oracle; no form under --reference, which
                      runs no compiled code (B.8), and no attempt asked of a flagged run, which
-                     runs no Level 0 (D.4 (b)): instead each flagged run's JIT compiled methods
+                     runs no Level 0 (D.4 (b)): instead each flagged run compiled and entered
+                     compiled code; every run starts without JIT_SETTINGS
     tools/level0_diff.py rows [--manytalk PATH] [--image PATH] [--iterations N] [--row NAME]...
                      ADR-036 E.5's rows — platform_costs' interp rows and WS-J0A's block row —
                      as untimed doits at N iterations (default 20 000) that check their result
@@ -59,8 +64,10 @@ differential ``scripts/check.sh`` runs::
                      (its Array, its maximum, its OrderedCollection) among them: each row under
                      --reference and under every configuration of JIT_ROW_CONFIGURATIONS (one
                      worker and the default, the exit stress, a 16K code budget, GC stress
-                     without the frozen code region), every answer the oracle's and every
-                     flagged run's JIT compiling methods
+                     without the frozen code region), every answer the oracle's, every flagged
+                     run compiling and entering compiled code, each setting moving its count
+                     (the exit stress's exits in every run, the budget's flushes over the rows),
+                     and no setting reported ignored (`manytalk: MANYTALK_… ignored`)
 
 The rules of a comparison (F.2, K.4):
 
@@ -162,10 +169,17 @@ TRACE_ENV = "MANYTALK_LEVEL0_TRACE"
 TRACE_HEADER = "# level0-trace: "
 TRACE_KINDS = ("init", "read", "write", "final")
 # The JIT's form (ADR-036 B.8, D.4 (b); slice WS-J1c): flagged runs under --jit on and the parallel
-# executor alone, never under --reference; its counts (MANYTALK_JIT_STATS) prove a run compiled.
+# executor alone, never under --reference; its counts (MANYTALK_JIT_STATS) prove that a run compiled
+# methods and ran them (the counts `compiled` and `entries`, both above 0), and a setting it claims
+# the counts it moves (the review of ee8c30a9, finding 1: a quantum run interpreted after compiling
+# passed on `compiled` alone).
 JIT_FLAGS = ["--jit", "on"]
 JIT_STATS_ENV = "MANYTALK_JIT_STATS"
-JIT_STATS_COMPILED = re.compile(r"\bcompiled=(\d+)\b")
+JIT_STATS_COUNT = re.compile(r"\b([a-z_]+)=(\d+)\b")
+JIT_RAN = ("compiled", "entries")
+# The binary's notice for a setting it reports and ignores (`manytalk: MANYTALK_JIT_CODE_BUDGET
+# ignored: …`): a run that claims a setting it did not get fails.
+IGNORED_SETTING = re.compile(r"^manytalk: (MANYTALK_[A-Z0-9_]+) ignored", re.MULTILINE)
 # The settings a run inherits that would change what it compares: each run of the rows and the JIT's
 # workloads starts without them and sets only its configuration's.
 JIT_SETTINGS = ("MANYTALK_JIT", "MANYTALK_JIT_STRESS", "MANYTALK_JIT_CODE_BUDGET", JIT_STATS_ENV,
@@ -205,19 +219,22 @@ JIT_ROWS = {
                       "{ n. m. a. oc asArray }"),
     "block": row_doit("b var x", "x := 0. b := [ :k | k ].", "{n}", "x := b value: i", "x = n", "{ n. x }"),
 }
-# The flagged configurations of the rows: (name, options, environment), each against the oracle
-# under --reference — one worker and the default count, then B.1's exit stress, A.4's flush under
-# the smallest code budget, and B.2's collections moving methods (the frozen code region off) under
-# GC stress, each on one worker.
+# The flagged configurations of the rows: (name, options, environment, per run, per configuration),
+# each against the oracle under --reference — one worker and the default count, then B.1's exit
+# stress, A.4's flush under the smallest code budget, and B.2's collections moving methods (the
+# frozen code region off) under GC stress, each on one worker. Beside JIT_RAN, "per run" names the
+# counts each run's line must have above 0 (the exit stress exits at every entry point, so in every
+# row) and "per configuration" those that the configuration's runs together must (under `16K` only
+# the rows with sends flush: `loop` and `SmallInteger` compile too little).
 JIT_ROW_CONFIGURATIONS = (
-    ("--workers 1 --jit on", ["--workers", "1"] + JIT_FLAGS, {}),
-    ("--parallel --jit on", ["--parallel"] + JIT_FLAGS, {}),
+    ("--workers 1 --jit on", ["--workers", "1"] + JIT_FLAGS, {}, (), ()),
+    ("--parallel --jit on", ["--parallel"] + JIT_FLAGS, {}, (), ()),
     ("--workers 1 --jit on, MANYTALK_JIT_STRESS=exit", ["--workers", "1"] + JIT_FLAGS,
-     {"MANYTALK_JIT_STRESS": "exit"}),
+     {"MANYTALK_JIT_STRESS": "exit"}, ("exit_stress",), ()),
     ("--workers 1 --jit on, MANYTALK_JIT_CODE_BUDGET=16K", ["--workers", "1"] + JIT_FLAGS,
-     {"MANYTALK_JIT_CODE_BUDGET": "16K"}),
+     {"MANYTALK_JIT_CODE_BUDGET": "16K"}, (), ("flushes",)),
     ("--workers 1 --jit on --gc-frozen-code off, MANYTALK_GC_STRESS=1000",
-     ["--workers", "1"] + JIT_FLAGS + ["--gc-frozen-code", "off"], {"MANYTALK_GC_STRESS": "1000"}),
+     ["--workers", "1"] + JIT_FLAGS + ["--gc-frozen-code", "off"], {"MANYTALK_GC_STRESS": "1000"}, (), ()),
 )
 
 
@@ -465,11 +482,16 @@ def paths_of(text: str) -> list[Path]:
     return paths
 
 
-def compare_completeness(oracle: Results, flagged: Results) -> Report:
+def compare_completeness(oracle: Results, flagged: Results, selection: list[str] | None = None) -> Report:
     """``--complete-pair``: every test of the oracle's files ran in the flagged files, so that a
-    whole-suite run that stopped early, or ran a part, is no agreement (slice WS-J1c)."""
+    whole-suite run that stopped early, or ran a part, is no agreement (slice WS-J1c); with
+    ``selection`` (``--selected-pair``), every test of the oracle's whose name contains one of its
+    texts, as ``manytalk test --filter`` selects (the review of ee8c30a9: the soak's selection)."""
     report = Report()
-    missing = sorted(set(oracle.entries) - set(flagged.entries))
+    expected = {t for t in oracle.entries if selection is None or any(text in t for text in selection)}
+    if selection is not None and not expected:
+        report.disagree(f"the selection {selection!r} names no test of the oracle ({oracle.label()})")
+    missing = sorted(expected - set(flagged.entries))
     if missing:
         shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
         report.disagree(f"{len(missing)} test(s) of the oracle ({oracle.label()}) never ran in "
@@ -477,50 +499,81 @@ def compare_completeness(oracle: Results, flagged: Results) -> Report:
     return report
 
 
-def jit_compiled(text: str) -> list[int]:
-    """The methods compiled on each ``jit-stats:`` line of a MANYTALK_JIT_STATS file."""
-    return [int(m.group(1)) if (m := JIT_STATS_COMPILED.search(line)) else 0
+def jit_counts(text: str) -> list[dict[str, int]]:
+    """The counts of each ``jit-stats:`` line of a MANYTALK_JIT_STATS file, by name (``compiled``,
+    ``entries``, ``flushes``, ``exit_stress`` …; docs/cli.md, "The JIT")."""
+    return [{name: int(value) for name, value in JIT_STATS_COUNT.findall(line.rpartition(": ")[2])}
             for line in text.splitlines() if line.startswith("jit-stats:")]
 
 
-def check_jit_stats(paths: list[Path]) -> Report:
-    """``--jit-stats``: each file's every line counts methods compiled (ADR-036 E.5's counts), so
-    that a run with the JIT on that ran interpreted — a flag lost, a system without executable
-    memory — agrees vacuously with no gate passing it (slice WS-J1c)."""
+def short(counts: list[int]) -> str:
+    return ", ".join(f"{n:,}".replace(",", " ") for n in counts)
+
+
+def check_jit_stats(paths: list[Path], minimums: list[tuple[Path, str, int]]) -> Report:
+    """``--jit-stats``: each file's every line counts methods compiled and entries into compiled
+    code (JIT_RAN, both above 0), so that a run with the JIT on that ran interpreted — a flag lost,
+    a system without executable memory, a quantum that compiled and then stepped the interpreter —
+    agrees vacuously with no gate passing it; ``--jit-count FILE COUNT MIN``: each line of the file
+    counts at least MIN of COUNT, the count a setting the run claims moves (``flushes`` for a code
+    budget, ``exit_stress`` for the exit stress), so that a setting dropped or refused is no
+    agreement either (slice WS-J1c; the review of ee8c30a9, finding 1)."""
     report = Report()
-    for path in paths:
-        try:
-            counts = jit_compiled(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError) as exc:
-            report.disagree(f"{display(path)}: no JIT counts to read ({exc}): did the run set {JIT_STATS_ENV}?")
+    wanted = [(path, name, 1) for path in paths for name in JIT_RAN] + list(minimums)
+    read: dict[Path, list[dict[str, int]] | None] = {}
+    for path, name, least in wanted:
+        if path not in read:
+            try:
+                read[path] = jit_counts(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError) as exc:
+                read[path] = None
+                report.disagree(f"{display(path)}: no JIT counts to read ({exc}): did the run set {JIT_STATS_ENV}?")
+                continue
+            if not read[path]:
+                report.disagree(f"{display(path)}: no jit-stats line: the run with the JIT on wrote no counts")
+        lines = read[path]
+        if not lines:
             continue
-        if not counts:
-            report.disagree(f"{display(path)}: no jit-stats line: the run with the JIT on wrote no counts")
-        elif min(counts) <= 0:
-            report.disagree(f"{display(path)}: a run with the JIT on compiled nothing (compiled=0), so its "
-                            f"agreement is vacuous (ADR-036 C.1: the JIT off, or the flag lost)")
+        counts = [line.get(name, 0) for line in lines]
+        if min(counts) < least:
+            report.disagree(f"{display(path)}: {name}={short(counts)}, under the {least} the run claims: "
+                            + ("it ran no compiled code, so its agreement is vacuous (ADR-036 C.1: the JIT off, "
+                               "the flag lost, or the interpreter stepping compiled methods)" if name in JIT_RAN
+                               else "a setting it claims did not take effect (dropped, or refused and ignored)"))
         else:
-            print(f"level0_diff: {display(path)}: the JIT compiled {', '.join(map(str, counts))} method(s) "
-                  f"and block(s)")
+            print(f"level0_diff: {display(path)}: {name}={short(counts)} (at least {least})")
     return report
+
+
+def ignored_settings(stderr: str) -> list[str]:
+    """The settings a run's standard error says the binary ignored (IGNORED_SETTING)."""
+    return IGNORED_SETTING.findall(stderr)
 
 
 def cmd_results(args: argparse.Namespace) -> int:
     traces = load_trace_tests(args.trace_tests) if args.traces else None
     report = Report()
     flagged_files = []
-    pairs = [(o, f, False) for o, f in args.pair or []] + [(o, f, True) for o, f in args.complete_pair or []]
+    pairs = ([(o, f, "pair") for o, f in args.pair or []] + [(o, f, "complete") for o, f in args.complete_pair or []]
+             + [(o, f, "selected") for o, f in args.selected_pair or []])
     if not pairs:
-        raise InputError("results needs --pair or --complete-pair")
-    for oracle_text, flagged_text, complete in pairs:
+        raise InputError("results needs --pair, --complete-pair or --selected-pair")
+    if args.selected_pair and not args.selection:
+        raise InputError("--selected-pair needs the run's selection: --selection TEXT, as its --filter")
+    for oracle_text, flagged_text, kind in pairs:
         flagged = load_results(paths_of(flagged_text))
         flagged_files.append(flagged)
         oracle = load_results(paths_of(oracle_text))
         report.merge(compare_pair(oracle, flagged, traces))
-        if complete:
-            report.merge(compare_completeness(oracle, flagged))
+        if kind != "pair":
+            report.merge(compare_completeness(oracle, flagged, args.selection if kind == "selected" else None))
     report.merge(require_passing(flagged_files, args.require_passing))
-    report.merge(check_jit_stats([path for text in args.jit_stats for path in paths_of(text)]))
+    minimums = []
+    for path, name, least in args.jit_count:
+        if not re.fullmatch(r"[a-z_]+", name) or not least.isdigit() or int(least) < 1:
+            raise InputError(f"--jit-count {path} {name} {least}: a count's name and a minimum of 1 or more")
+        minimums.append((Path(path), name, int(least)))
+    report.merge(check_jit_stats([path for text in args.jit_stats for path in paths_of(text)], minimums))
     return finish(report)
 
 
@@ -599,23 +652,28 @@ def parse_workload_line(stdout: str) -> tuple[int, int, int, str] | None:
 
 
 def run_with_jit_stats(argv: list[str], timeout: float, stats: Path,
-                       settings: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess, list[int]]:
-    """Run one command with the JIT's counts written to ``stats`` (emptied first) and answer it with
-    the methods compiled on each line written; ``settings`` given, the run starts without
-    JIT_SETTINGS and with ``settings`` alone (the rows' configurations)."""
-    env = dict(os.environ)
-    if settings is not None:
-        for name in JIT_SETTINGS:
-            env.pop(name, None)
-        env.update(settings)
+                       settings: dict[str, str]) -> tuple[subprocess.CompletedProcess, dict[str, int]]:
+    """Run one command without JIT_SETTINGS, with ``settings`` alone and the JIT's counts written to
+    ``stats`` (emptied first), and answer it with its counts summed over the lines written (one per
+    command)."""
+    env = {name: value for name, value in os.environ.items() if name not in JIT_SETTINGS}
+    env.update(settings)
     stats.write_text("", encoding="utf-8")
     env[JIT_STATS_ENV] = str(stats)
     done = run_command(argv, timeout, env)
+    totals: dict[str, int] = {}
     try:
-        counts = jit_compiled(stats.read_text(encoding="utf-8"))
+        for line in jit_counts(stats.read_text(encoding="utf-8")):
+            for name, value in line.items():
+                totals[name] = totals.get(name, 0) + value
     except (OSError, UnicodeDecodeError):
-        counts = []
-    return done, counts
+        pass
+    return done, totals
+
+
+def unproven(totals: dict[str, int], names: tuple[str, ...]) -> list[str]:
+    """The names among ``names`` whose count is not above 0 in ``totals``."""
+    return [name for name in names if totals.get(name, 0) <= 0]
 
 
 def cmd_workloads(args: argparse.Namespace) -> int:
@@ -629,7 +687,8 @@ def cmd_workloads(args: argparse.Namespace) -> int:
     stats = Path(scratch.name) / "jit-stats.txt"
     for seed in range(args.seeds[0], args.seeds[1] + 1):
         program = WORKLOAD_PROGRAM.replace("{expression}", args.expression.replace("{seed}", str(seed)))
-        configurations = [("oracle", ["--reference", "--seed", str(seed)], None)]
+        # The JIT's form alone: its oracle starts without JIT_SETTINGS too, as every flagged run of it.
+        configurations = [("oracle", ["--reference", "--seed", str(seed)], "oracle-jit" if forms == ["jit"] else None)]
         for form in forms:
             if form == "jit":
                 # ADR-036 B.8, D.4 (b): never under --reference, never with Level 0.
@@ -645,11 +704,15 @@ def cmd_workloads(args: argparse.Namespace) -> int:
         answers = {}
         for name, flags, form in configurations:
             argv = common + flags + ["--eval", program]
-            if form == "jit":
-                done, compiled = run_with_jit_stats(argv, args.timeout, stats)
-                if done.returncode == 0 and (not compiled or min(compiled) <= 0) and not args.allow_vacuous:
-                    report.disagree(f"workload seed {seed} under {name}: the JIT compiled nothing, so the "
-                                    f"comparison is vacuous (ADR-036 C.1: the JIT off, or the flag lost)")
+            if form in ("jit", "oracle-jit"):
+                done, totals = run_with_jit_stats(argv, args.timeout, stats, {})
+                missing = unproven(totals, JIT_RAN) if form == "jit" else []
+                if done.returncode == 0 and missing and not args.allow_vacuous:
+                    report.disagree(f"workload seed {seed} under {name}: {', '.join(missing)} not above 0: it ran "
+                                    f"no compiled code, so the comparison is vacuous (ADR-036 C.1: the JIT off, the "
+                                    f"flag lost, or the interpreter stepping compiled methods)")
+                for setting in ignored_settings(done.stderr):
+                    report.disagree(f"workload seed {seed} under {name}: the binary ignored {setting}")
             else:
                 done = run_command(argv, args.timeout)
             parsed = parse_workload_line(done.stdout) if done.returncode == 0 else None
@@ -699,22 +762,31 @@ def cmd_rows(args: argparse.Namespace) -> int:
         raise InputError("--iterations takes 100 or more: Plain's check reads every slot of its Array")
     common = [str(args.manytalk), "run"] + (["--image", str(args.image)] if args.image else [])
     report = Report()
+    together: dict[str, dict[str, int]] = {}
     with tempfile.TemporaryDirectory(prefix="level0-diff-") as scratch:
         stats = Path(scratch) / "jit-stats.txt"
         for row in args.row or list(JIT_ROWS):
             doit = JIT_ROWS[row].replace("{n}", str(args.iterations))
             answers = {}
-            runs = [("oracle", ["--reference"], {}, False)] + [(n, f, e, True) for n, f, e in JIT_ROW_CONFIGURATIONS]
-            for name, flags, settings, flagged in runs:
-                done, compiled = run_with_jit_stats(common + flags + ["--eval", doit], args.timeout, stats, settings)
+            runs = [("oracle", ["--reference"], {}, False, ())] + [
+                (n, f, e, True, JIT_RAN + each) for n, f, e, each, _ in JIT_ROW_CONFIGURATIONS]
+            for name, flags, settings, flagged, wanted in runs:
+                done, totals = run_with_jit_stats(common + flags + ["--eval", doit], args.timeout, stats, settings)
+                for setting in ignored_settings(done.stderr):
+                    report.disagree(f"row {row} under {name}: the binary ignored {setting}")
                 lines = [line for line in done.stdout.splitlines() if line.strip()]
                 if done.returncode != 0 or not lines:
                     report.disagree(f"row {row} under {name}: no answer (exit {done.returncode}: "
                                     f"{(done.stderr or done.stdout).strip()[:300]})")
                     continue
-                if flagged and (not compiled or min(compiled) <= 0) and not args.allow_vacuous:
-                    report.disagree(f"row {row} under {name}: the JIT compiled nothing, so the comparison is "
-                                    f"vacuous (ADR-036 C.1: the JIT off, or the flag lost)")
+                missing = unproven(totals, wanted)
+                if missing and not args.allow_vacuous:
+                    report.disagree(f"row {row} under {name}: {', '.join(missing)} not above 0, so the run is not "
+                                    f"what it claims (ADR-036 C.1: the JIT off, the flag lost, the interpreter "
+                                    f"stepping compiled methods, or a setting dropped)")
+                for key, value in totals.items():
+                    together.setdefault(name, {}).setdefault(key, 0)
+                    together[name][key] += value
                 answers[name] = lines[-1]
                 report.workloads += flagged
             oracle = answers.get("oracle")
@@ -732,6 +804,15 @@ def cmd_rows(args: argparse.Namespace) -> int:
             if not differing and len(answers) == len(runs):
                 print(f"level0_diff: row {row} at {args.iterations} iterations: {len(answers) - 1} configuration(s), "
                       f"every final state the oracle's ({oracle[:60]}{'…' if len(oracle) > 60 else ''})")
+    # The counts a configuration's runs move together: under 16K only the rows with sends flush.
+    for name, _, _, _, together_wanted in JIT_ROW_CONFIGURATIONS:
+        for key in together_wanted:
+            value = together.get(name, {}).get(key, 0)
+            if value <= 0 and not args.allow_vacuous:
+                report.disagree(f"the rows under {name}: {key}=0 over every row run, so the setting it claims did "
+                                f"not take effect (dropped, or refused and ignored)")
+            else:
+                print(f"level0_diff: the rows under {name}: {key}={value} over the rows")
     return finish(report)
 
 
@@ -918,9 +999,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     results.add_argument("--complete-pair", nargs=2, action="append", metavar=("ORACLE", "FLAGGED"),
                          help="as --pair, and the flagged files ran every test the oracle's did: a whole suite "
                               "against a whole suite (repeatable; slice WS-J1c)")
+    results.add_argument("--selected-pair", nargs=2, action="append", metavar=("ORACLE", "FLAGGED"),
+                         help="as --pair, and the flagged files ran every test of the oracle's that --selection "
+                              "selects (repeatable; slice WS-J1c)")
+    results.add_argument("--selection", action="append", default=[], metavar="TEXT",
+                         help="the --selected-pair runs' selection, each text a manytalk test --filter (repeatable)")
     results.add_argument("--jit-stats", action="append", default=[], metavar="FILE",
                          help="a MANYTALK_JIT_STATS file (comma list) of a flagged run with the JIT on: each line "
-                              "must count methods compiled (repeatable; slice WS-J1c)")
+                              "must count methods compiled and entries into compiled code (repeatable; slice WS-J1c)")
+    results.add_argument("--jit-count", nargs=3, action="append", default=[], metavar=("FILE", "COUNT", "MIN"),
+                         help="each line of a MANYTALK_JIT_STATS file counts at least MIN of COUNT (flushes, "
+                              "exit_stress …): a setting the run claims took effect (repeatable)")
     manytalk = argparse.ArgumentParser(add_help=False)
     manytalk.add_argument("--manytalk", type=Path, default=REPO / "target" / "release" / "manytalk", metavar="PATH",
                           help="the binary (default: target/release/manytalk)")

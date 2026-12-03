@@ -96,9 +96,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   off); and the verifying binary with the JIT on, so that the bypass test, the region's write guard,
   `--gc-compact always` and the heap verifier see compiled code. `tools/level0_diff.py` pairs each
   run with the oracle — every outcome and message equal, the whole suite run, each run's JIT having
-  compiled — and gains `results --complete-pair` and `--jit-stats`, `workloads --form jit` and
-  `rows`. The step adds about 200 s; where `--jit on` runs interpreted (anything but macOS on arm64
-  until slice J2) it prints the notice and skips. Seeded for the slice and never committed, a wrong
+  compiled and entered compiled code, the stress lane's budget and exit stress having moved their
+  counts, no setting reported ignored — and gains `results --complete-pair`, `--selected-pair`,
+  `--jit-stats` and `--jit-count`, `workloads --form jit` and `rows`. The step adds about 200 s; on
+  macOS on arm64 it never skips, and elsewhere, where `--jit on` runs interpreted until slice J2, it
+  prints the notice and skips. Seeded for the slice and never committed, a wrong
   answer under the JIT, a store past the store site's recorder and a flush that kept the inline
   caches were each caught; a wrong `\\ 100` on large integers passed every suite and was caught by
   `Plain`'s final state alone. No compilation changed: the flag-off path is as J1b left it.

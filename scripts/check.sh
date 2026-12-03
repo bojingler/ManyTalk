@@ -337,7 +337,8 @@ MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
 # (E.5's rows' final states, Plain's whole state among them) under --parallel --jit on against the
 # reference executor's run above, the oracle (B.8), through tools/level0_diff.py's pairing: every
 # outcome and message equal once the seed prefix is dropped (ADR-022 F.2), every test of the whole
-# suite run, each run's JIT counting methods compiled. Beside it each mechanism once, not every
+# suite and of the soak's selection run, each run's JIT counting methods compiled and entries into
+# compiled code, each setting a run claims moving its count. Beside it each mechanism once, not every
 # product: B.1's exit stress with A.4's flush under a 1M code budget and B.2's collections moving
 # methods (the frozen code region off, MANYTALK_GC_STRESS) in one run of the release binary; and
 # the verifying binary with the JIT on — B.5's bypass test (barrier-verify: compiled code's stores
@@ -372,13 +373,23 @@ jit_image=target/check-level0/kernel.mtimage
 jit_release=./target/release/manytalk
 rm -rf "$jit_dir"
 mkdir -p "$jit_dir"
-jit_off=$("$jit_release" run --image "$jit_image" --parallel --jit on --eval nil 2>&1 > /dev/null \
+# The settings no run of the JIT's gates inherits: each run sets its own alone.
+jit_clean=(env -u MANYTALK_JIT -u MANYTALK_JIT_STRESS -u MANYTALK_JIT_CODE_BUDGET -u MANYTALK_JIT_STATS
+    -u MANYTALK_GC_STRESS -u MANYTALK_GC_FROZEN_CODE)
+# Where the JIT runs is the system's, not the binary's word (the review of ee8c30a9, finding 2): on
+# macOS on arm64 the gates never skip, and C.1's notice there fails the step; elsewhere they skip.
+jit_system=$(uname -sm)
+jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$jit_image" --parallel --jit on --eval nil 2>&1 > /dev/null \
     | grep 'the JIT is off' || true)
-if [[ -n $jit_off ]]; then
-    echo "check.sh: the JIT's gates skip on this system, where --jit on runs interpreted: $jit_off"
+if [[ $jit_system != "Darwin arm64" ]]; then
+    echo "check.sh: the JIT's gates skip on this system ($jit_system), where --jit on runs interpreted until slice J2: ${jit_off:-no notice}"
+elif [[ -n $jit_off ]]; then
+    echo "check.sh: the JIT's gates FAILED: on $jit_system the JIT must run, and --jit on said: $jit_off"
+    exit 1
 else
     # jit_suite NAME BINARY [VARIABLE=VALUE...] -- OPTIONS...: the image suite with the JIT on, its
-    # results file and its JIT counts in $jit_dir, no setting of the JIT or the collector inherited.
+    # results file, its JIT counts and its standard error in $jit_dir, no setting of the JIT or the
+    # collector inherited; a setting the binary reports and ignores fails the run.
     jit_suite() {
         local name=$1 binary=$2 settings=()
         shift 2
@@ -388,9 +399,16 @@ else
         done
         shift
         printf '%s %s: %s %s test --jit on %s\n' "$(date +%H:%M:%S)" "$name" "${settings[*]-}" "$binary" "$*"
-        env -u MANYTALK_JIT -u MANYTALK_JIT_STRESS -u MANYTALK_JIT_CODE_BUDGET -u MANYTALK_GC_STRESS \
-            -u MANYTALK_GC_FROZEN_CODE MANYTALK_JIT_STATS="$jit_dir/$name.stats" ${settings[@]+"${settings[@]}"} \
-            "$binary" test --image "$jit_image" --jit on "$@" --coverage -o "$jit_dir/$name.json"
+        local status=0
+        "${jit_clean[@]}" MANYTALK_JIT_STATS="$jit_dir/$name.stats" ${settings[@]+"${settings[@]}"} \
+            "$binary" test --image "$jit_image" --jit on "$@" --coverage -o "$jit_dir/$name.json" \
+            2> "$jit_dir/$name.err" || status=$?
+        cat "$jit_dir/$name.err"
+        if grep -E '^manytalk: MANYTALK_[A-Z0-9_]+ ignored' "$jit_dir/$name.err"; then
+            echo "check.sh: $name: the binary ignored a setting the run claims"
+            status=1
+        fi
+        return $status
     }
     jit_lane_stress() {
         jit_suite stress "$jit_release" MANYTALK_JIT_STRESS=exit MANYTALK_JIT_CODE_BUDGET=1M \
@@ -432,13 +450,17 @@ else
         fi
     done
     # The pairing, whatever a lane answered, so that a failure names every disagreement.
+    # Each run compiled and entered compiled code; the stress lane's settings moved their counts —
+    # at 1M its flushes number in the tens of thousands, at the 64M default one or two, so 1 000
+    # tells a lost budget (the review of ee8c30a9, finding 1); the soak ran its whole selection.
     status=0
     python3 -B tools/level0_diff.py results \
         --complete-pair "$check_dir/reference.json" "$jit_dir/parallel.json" \
         --complete-pair "$check_dir/reference.json" "$jit_dir/stress.json" \
         --complete-pair "$check_dir/reference.json" "$jit_dir/verify.json" \
-        --pair "$check_dir/reference.json" "$jit_dir/soak.json" \
+        --selected-pair "$check_dir/reference.json" "$jit_dir/soak.json" "${jit_soak_filters[@]/#--filter/--selection}" \
         --jit-stats "$jit_dir/parallel.stats,$jit_dir/stress.stats,$jit_dir/verify.stats,$jit_dir/soak.stats" \
+        --jit-count "$jit_dir/stress.stats" flushes 1000 --jit-count "$jit_dir/stress.stats" exit_stress 1 \
         || status=$?
     if [[ $status -ne 0 ]]; then
         jit_failed+=(pairing)
