@@ -49,6 +49,11 @@ series (D45).
 
   With the JIT off, no guard row is above 1.03 at both layouts. With it on, on one worker, `Plain`
   takes 0.29 of its time, `send` 0.08, and the compiler and json programs 0.52 and 0.41.
+- **The JIT's gates, J1c's first half** (WS-J1c): `scripts/check.sh` runs the image suite, the
+  stage-6 soak selection, the Level 0 workloads and the timed rows' final state with the JIT on
+  against the reference executor, beside the exit stress, a small code budget, GC stress and the
+  verifying build. Each run must show compiled code entered and its settings in force. It adds
+  about 3 minutes to the check.
 - **Fixes:**
   - the MCP walkthrough's problems found at 0.7.0 (WS-MC5);
   - a macOS network read (WS-K55);
@@ -65,7 +70,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J1c: the oracle, the exit and GC stresses, the gates with the JIT on, the readings | ADR-036 F, B.8 | next (D167: the JIT's slices in D164's order) | — |
+| 1 | J1c's second half: the readings with the JIT on, at one and 15 workers, with the exits by cause, the compile time and the code's size | ADR-036 F, E.5 | next: one hold at night (the gates are on `main`) | — |
 | 2 | J2: x86-64 and Windows (templates, the region by dual mapping, the gates on Windows) | ADR-036 F, C.3 | open since J1b (ADR-036's order) | the administrator's Windows visits, each told a day ahead |
 | 3 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | after J1c | — |
 | 4 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
