@@ -8,19 +8,8 @@ Class {
 
 { #category : #running }
 TesseraNodeLoopTest class >> runLoopsAt: someAddresses homes: someHomes group: aGroup [
-	"Run one loop per address in this process, each over a file store on a memory disk and listening on a port the system chooses, until each is stopped; answer how many passes ran."
-	| loops ports |
-	loops := ((1 to: someAddresses size) collect: [ :i |
-		TesseraNodeLoop
-			address: (someAddresses at: i)
-			peers: ((1 to: someAddresses size) reject: [ :each | each = i ])
-			group: aGroup
-			store: (TesseraFileStore node: i disk: TesseraMemoryDisk empty quota: 64 * 1024 * 1024)
-			home: (someHomes at: i)
-			timing: TesseraNodeLoop defaultTiming ]) asArray.
-	ports := (loops collect: [ :each | each listenOn: 0 ]) asArray.
-	loops do: [ :each | each peerPorts: ports ].
-	^ TesseraNodeLoop run: loops
+	"Run one loop per address in this process (loopsAt:homes:group:) until each is stopped; answer how many passes ran."
+	^ TesseraNodeLoop run: (self loopsAt: someAddresses homes: someHomes group: aGroup)
 ]
 
 { #category : #helpers }
@@ -106,7 +95,7 @@ TesseraNodeLoopTest >> testThreeLoopsElectCommitAndApply [
 	self assert: (self waitUntil: [ (leader := self leader) notNil ] millis: self patience) description: 'one leader'.
 	root := ((homes at: leader) request: #open) observation value.
 	target := RemoteStandIn for: TesseraStock oid: root oid timeline: 1.
-	alice := TesseraSession issuedBy: authority to: 'alice' utf8Encoded.
+	alice := self sessionFor: 'alice'.
 	response := ((homes at: leader) request: #submit: with: (Tessera attemptOn: target requestId: (alice requestId: 'deploy') send: #replenish: withArguments: #(2) attempt: 1)) observation value.
 	self assert: response isCommitted.
 	self assert: response result equals: 2.
@@ -202,4 +191,39 @@ TesseraNodeLoopTest >> testTheLeadersVoterTicksWhileItsHomeWaits [
 			(ledgers collect: [ :each | each first ]) asSet size = 1 and: [ ledgers first first > 0 ] ]
 		millis: self patience) description: 'every replica credits the same'.
 	self assert: ledgers first first <= ((SystemClock monotonicMillis - start) * 1000) description: 'never more than the real time that passed'
+]
+
+{ #category : #running }
+TesseraNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group: aGroup [
+	"One loop per address, each over a file store on a memory disk, listening on a port the system chooses and told its peers' ports; not yet started."
+	| loops ports |
+	loops := ((1 to: someAddresses size) collect: [ :i |
+		TesseraNodeLoop
+			address: (someAddresses at: i)
+			peers: ((1 to: someAddresses size) reject: [ :each | each = i ])
+			group: aGroup
+			store: (TesseraFileStore node: i disk: TesseraMemoryDisk empty quota: 64 * 1024 * 1024)
+			home: (someHomes at: i)
+			timing: TesseraNodeLoop defaultTiming ]) asArray.
+	ports := (loops collect: [ :each | each listenOn: 0 ]) asArray.
+	loops do: [ :each | each peerPorts: ports ].
+	^ loops
+]
+
+{ #category : #helpers }
+TesseraNodeLoopTest >> sessionFor: aCallerName [
+	"A new session of aCallerName from the identity authority that set the test up."
+	^ TesseraSession issuedBy: authority to: aCallerName utf8Encoded
+]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testTheAuthoritysFactsBuildTheConfigurationEveryNodeBuilt [
+	"TM4's slice 4f4: the configuration built from the facts the identity authority's process answers (configurationFromFacts:root:classes:) is the one every node built from a fresh authority of its own (configurationFrom:…), on which a caller's history header relies (TesseraNodeCaller)."
+	| authorityOfItsOwn facts fromFacts fromAuthority |
+	authorityOfItsOwn := TesseraAuthority new setDeployment: 'tm3' utf8Encoded.
+	authorityOfItsOwn ensureGenesisHome.
+	facts := authorityOfItsOwn factsOfHome: 1.
+	fromFacts := TesseraNodeMain configurationFromFacts: facts root: #TesseraStock classes: #(#TesseraStock).
+	fromAuthority := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'tm3' utf8Encoded) deployment: 'tm3' utf8Encoded root: #TesseraStock classes: #(#TesseraStock).
+	self assert: ({ fromFacts. fromAuthority } collect: [ :each | { each home. each timeline. each group. each manifest. each credential. each floor. each lowSerial. each highSerial. each lowEffect. each highEffect. each rootClass. each classNames } ]) asSet size equals: 1
 ]

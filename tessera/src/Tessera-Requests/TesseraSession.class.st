@@ -9,9 +9,7 @@ Class {
 { #category : #'instance creation' }
 TesseraSession class >> issuedBy: anAuthority to: aCallerIdentity [
 	"A new session of aCallerIdentity, issued by the identity authority's actor."
-	| statement |
-	statement := (anAuthority request: #issueSessionTo: with: aCallerIdentity) observation value.
-	^ self new setCaller: aCallerIdentity session: (TesseraStatement fromSigned: statement) body first statement: statement
+	^ self caller: aCallerIdentity statement: (anAuthority request: #issueSessionTo: with: aCallerIdentity) observation value
 ]
 
 { #category : #accessing }
@@ -41,4 +39,10 @@ TesseraSession >> setCaller: aCallerIdentity session: aSession statement: someBy
 TesseraSession >> closeRequest [
 	"A request to close this session at a home, by its caller, with its statement of issuance as evidence (§1.5)."
 	^ TesseraSessionClose session: session requester: caller statement: statement
+]
+
+{ #category : #'instance creation' }
+TesseraSession class >> caller: aCallerIdentity statement: someStatementBytes [
+	"The session of aCallerIdentity that the identity authority's statement of issuance (type 1) names, however it came: from the authority's actor (issuedBy:to:), or over the wire from the authority's process (TesseraAuthorityClient sessionFor:; TM4's slice 4f4)."
+	^ self new setCaller: aCallerIdentity session: (TesseraStatement fromSigned: someStatementBytes) body first statement: someStatementBytes
 ]

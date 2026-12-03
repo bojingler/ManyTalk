@@ -69,3 +69,32 @@ TesseraNodeMain class >> serve: aHome authority: anAuthority facts: someFacts po
 	[ (aHome request: #openIfLeading) observation value isNil ] whileTrue: [ SystemClock sleepMillis: 200 ].
 	server serveUntilStopped
 ]
+
+{ #category : #configuration }
+TesseraNodeMain class >> configurationFromFacts: someFacts root: aRootName classes: someNames [
+	"The home's configuration as every node of the deployment builds it from the facts the identity authority's process answers (TM4's slice 4f4; TesseraAuthority factsOfHome:): its home and timeline, its first reservations, the authority's credential and floor, the deployment's bytes as the manifest's source and, with 'group ', as the group — what configurationFrom:… builds from a fresh authority of its own."
+	^ TesseraHomeConfiguration
+		home: (someFacts at: 3)
+		timeline: (someFacts at: 2)
+		group: 'group ' utf8Encoded , someFacts first
+		root: aRootName
+		classes: someNames
+		serials: (someFacts at: 4)
+		effects: (someFacts at: 5)
+		manifest: (TesseraSha384 digestOf: someFacts first)
+		credential: (someFacts at: 6)
+		floor: (someFacts at: 7)
+]
+
+{ #category : #configuration }
+TesseraNodeMain class >> holderFor: anId facts: someFacts [
+	"The lease holder of node anId's voter (TM4's slice 4f4): its machine ID the facts' anId-th voter, the group, serving epoch, credential and floor theirs, verifying with TS-0's open suite, its request IDs drawn from the process's wall clock at its start (4f's Q1)."
+	^ TesseraLeaseHolder
+		machine: ((someFacts at: 10) at: anId)
+		group: (someFacts at: 8)
+		servingEpoch: (someFacts at: 9)
+		suite: TesseraOpenSuite open
+		credential: (someFacts at: 6)
+		floor: (someFacts at: 7)
+		bootNonce: SystemClock wallMillis
+]
