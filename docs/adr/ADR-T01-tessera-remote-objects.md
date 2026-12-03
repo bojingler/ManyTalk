@@ -410,6 +410,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H10 | A clean block described as its home method, its index and its captured values, and a closure rebuilt from them, for the block form of a request (TESSERA §1.2; edition 16 R2's block value, R6); the branch's decision T18 | TM1 | S–M |
 | H11 | Bulk byte copies as kernel primitives, so that the encoding (E) copies a byte string in one primitive instead of an image loop: `ByteBuffer >> replaceFrom:to:with:startingAt:` over the row `byteBufferReplaceFrom`, a managed write through the access mode whose range an attempt undo-logs once per 64-bit unit, the inherited loop's result for every input, overlapping ranges of one buffer included; `ByteArray >> copyFrom:to:` over the pure row `byteArrayCopyFrom`; both transactional and in Level 0's third column; built by slice tessera-hood-bytes | TM1, at the administrator's go-ahead (2026-11-26): a transition at the profile's bound took about 6 s to commit, most of it copying bytes | S |
 | H12 | A node process (the branch's decision T28): `manytalk run --no-step-limit`, the evaluation without the step budget of 200 million steps of its own, until it answers or the process is stopped by `SIGTERM` or `SIGINT` (their default action), its Transcript not kept in the host's memory; and `run --project … --build-dir <dir>`, the project's image built into `<dir>/<name>.mtimage`, so that the nodes started together on one project each write and load their own and nothing lands in the project's `build/`; built by slice tessera-hood-run | TM3 | S |
+| H13 | A clock that keeps counting while the machine sleeps, for a lease holder's timer (TESSERA's Appendix A L3307: "on a timer that keeps counting while its machine is suspended"; §6.4.3; the branch's decisions T43 and T46): `SystemClock class >> continuousMicros` in Web-Server over the row `clockContinuousMicros` (an external effect, as `clockMonotonicMillis` is), microseconds since the machine's boot, never decreasing, the same clock for every process of the machine; `mt_platform::continuous_micros` — `clock_gettime` with `CLOCK_MONOTONIC` on macOS and with `CLOCK_BOOTTIME` on 64-bit Linux, `QueryInterruptTime` on Windows (ADR-007 amended) —, `mt-net` depending on `mt-platform` on every platform; where there is none the primitive fails and no lease is granted; built by slice tessera-hood-clock | TM4 (slice 4f: fencing mechanism 3's lease) | S |
 
 Optional, only on evidence: a strict gate refusing diagnostics in a turn's transaction; bit H0.7
 marking residents, so that the boundary engine substitutes their stand-ins (D.7). (The callable
@@ -2449,3 +2450,129 @@ home's use of it is the session's, not the slice's.
   `Kernel-Tests/TransactionStepLimitTest`, thirteen tests, under both executors and both forms of
   Level 0. The Rust tests live in `transactions.rs`, which already runs both executors with the
   transaction rows registered; `tests/executor.rs` registers no transaction rows.
+
+## Implementation notes of slice tessera-hood-clock (H13, a clock that counts through sleep; 2026-12-02 23:42 to 2026-12-03 00:35)
+
+TM4's slice 4f needs it: the holder of fencing mechanism 3's lease must stop acting before its
+lease ends by a timer "that keeps counting while its machine is suspended" (Appendix A L3307;
+§6.4.3 L1696–1697), and a process restarted on the machine must read the same clock as its
+predecessor. Before the slice the kernel had `clockMonotonicMillis` — Rust's `Instant`
+(`clock_gettime(CLOCK_UPTIME_RAW)` on macOS, `CLOCK_MONOTONIC` on Linux, `QueryPerformanceCounter`
+on Windows, by the documentation of the pinned 1.99.1), which stops while a Mac or a Linux machine
+sleeps and counts from the process's first reading — and the wall clock, which jumps. The
+administrator chose a hood item over a stated difference (T43, "Hood clock now", 2026-12-02) and
+approved its three foreign functions (T46, "Approve all three (Recommended)", 2026-12-02 22:21).
+Built on the slice's branch from `TESSERA` b38533f4; `mt-platform`, `mt-net`, the CLI's host and
+Web-Server are main's areas, so it stays on the branch until the merge (T4, T29).
+
+- **Where the calls live** (ADR-007's paragraph of 2026-12-03; main's requests, for a clean merge
+  with WS-J1b): `crates/mt-platform/src/clock.rs`, a module of its own beside J1a's
+  `code_region.rs`, which the slice does not touch; `lib.rs` declares it in a group of its own and
+  documents it in a bullet of its own. One safe wrapper, `continuous_micros() -> Option<u64>`.
+- **The three functions.**
+  - macOS: `clock_gettime` with `CLOCK_MONOTONIC` (6); Apple's manual: it "will continue to
+    increment while the system is asleep". It is the wall clock less the boot time, which the
+    kernel moves when the wall clock is set: on the release machine at 23:4x it read
+    139 758.48 s, `date` less `kern.boottime` to the microsecond, while `CLOCK_UPTIME_RAW`,
+    `Instant`'s clock, read 132 336.84 s — the 7 421 s between are the time the machine had slept
+    since its boot, which the old clock does not count. Its nanoseconds are whole microseconds,
+    and it runs at the wall clock's rate, which the time service slews by at most 500 ppm.
+    `CLOCK_MONOTONIC_RAW` (4) counts sleep too, at the hardware's rate; it is not the approved
+    constant, and stood 7 s apart after 39 hours up.
+  - Linux: the same declaration with `CLOCK_BOOTTIME` (7): `CLOCK_MONOTONIC` and the time
+    suspended, zero at the boot, in nanoseconds. Declared for 64-bit Linux alone, whose
+    `timespec` is two 64-bit fields (glibc's and musl's alike; `clockid_t` an `int`); 32-bit
+    Linux answers `None`. Nothing ships for Linux.
+  - Windows: `QueryInterruptTime` (Windows 10 and later, the supported Windows 11 among them,
+    ADR-024): the interrupt-time count in 100 ns units since the boot, "biased" by the time spent
+    in sleep or hibernation, which `QueryUnbiasedInterruptTime` leaves out (Microsoft's page
+    "Interrupt Time"). It moves at each clock tick (0.5 to 15.625 ms) and is accurate within one;
+    `QueryInterruptTimePrecise` reads the timer itself, but was not approved, and a lease's
+    seconds do not need it. **The DLL** for `raw-dylib`: `kernel32`. Microsoft's reference page
+    names `Kernel32.dll` in its requirements, and its export list names `kernel32.dll` beside
+    `KernelBase.dll` and the api sets `api-ms-win-core-realtime-l1-1-0` to `-1-2`; `kernel32` is
+    what the crate's other functions name, so the import table gains no DLL. The api set
+    `api-ms-win-core-realtime-l1-1-1`, which the brief named first, would serve as well (the
+    standard library links one, `api-ms-win-core-synch-l1-2-0`, for `WaitOnAddress`).
+- **Units and zero point.** Microseconds, the brief's unit and macOS's resolution; a
+  `SmallInteger` holds 146 000 years of them. Zero at the boot on all three systems, the same
+  clock for every process of the machine, so that a process's readings and its successor's
+  compare (L1697); never decreasing within a boot.
+- **No fallback but failure.** Where the call fails (`clock_gettime`'s -1), on 32-bit Linux and on
+  every other system the wrapper answers `None`; `mt_net::clock::continuous_micros` fails with
+  `Unsupported`, the host fails the primitive, and `SystemClock class >> continuousMicros` signals
+  `Error` — T46's safe direction: the lease holder then grants no lease. `QueryInterruptTime`
+  cannot fail; an export missing would stop the executable from loading, as for every `raw-dylib`
+  import. `GetTickCount64` (`kernel32`, milliseconds, sleep counted), the fallback the brief
+  considered, stays undeclared: not approved, and never taken while `QueryInterruptTime` is there.
+- **Within a process** `mt_net::clock::continuous_micros` answers no less than the highest reading
+  it answered before (one `fetch_max`), so the primitive never decreases inside a process even
+  should the system's clock step back; across processes the system's own monotonicity holds.
+- **The rows.** `mt_net::PRIMITIVES` names `clockContinuousMicros`, an external effect, not
+  suspending (`Operation::ContinuousMicros`, `Outcome::ContinuousMicros`,
+  `SyncNet::continuous_micros`); the interpreter's row is `external`, `host_operation`, beside
+  `clockMonotonicMillis` in alphabetical order (the indices after it move; images are build
+  artefacts), forbidden inside a transaction — the effect gate signals `TransactionEffectError`
+  before it runs — and a guard in Level 0's speculative attempts, as the monotonic clock's row is;
+  `mt-tx`'s registry counts 309 entries (diagnostic 42, forbidden 97, transactional 170). The host
+  answers a `SmallInteger`. `mt-net` depends on `mt-platform` on every platform, its manifest's one
+  line (no cycle: `mt-platform` depends on nothing internal), and holds no `unsafe`; `Cargo.lock`
+  is unchanged.
+- **`unsafe`.** The slice adds two blocks, both in `clock.rs`, one per arm — the call with a
+  `timespec`, the call with a `u64`, each on the caller's frame and lent for the call alone —,
+  each with its `// SAFETY:` comment; `code_region.rs`'s five are J1a's (ADR-036's notes).
+- **The class side.** `SystemClock class >> continuousMicros` in Web-Server, its class comment and
+  the package's; `corpus/Web-Server/PRIMITIVES.md`'s row, which also says now that the monotonic
+  clock stops while the machine sleeps on macOS and Linux.
+- **Tests.** `mt-platform`'s unit tests (a `timespec` and an interrupt time as microseconds, a
+  negative or out-of-range field refused) and `tests/clock.rs`: 100 000 readings that never go
+  back, and 40 ms of sleep advancing it by at least 40 ms less a tick; its pace against
+  `Instant`'s over 200 ms, each reading bracketed by two of `Instant`'s, within a tick and 0.1 %; a
+  second process — the test binary started again — reading between two readings of the first,
+  which a clock of the process's own could not; on macOS and Linux its zero point the boot, within
+  2 s of the wall clock less `kern.boottime`, or of `/proc/uptime`'s first field. `mt-net`: the
+  clock's own test, `effect.rs`'s and `pool.rs`' tables, `sync_net.rs`'s
+  `the_continuous_clock_advances_through_the_pool` (synchronous and submitted); the host's pool
+  test reads it too. Web-Server's `SystemClockTest`: two readings that never go back; across 30 ms
+  of the monotonic clock, busy-waited (the reference executor's sleep is virtual), an advance of
+  at least 13 ms and at most the outer brackets' time and a tick — microseconds, neither
+  milliseconds nor nanoseconds.
+- **Sleep itself is not tested**: no test may suspend the machine. The manual check, for the
+  administrator, with the slice's binary and an image built from its corpus:
+  1. `date +%s; manytalk run --image <image> --eval 'SystemClock continuousMicros'`: the seconds
+     D1, the answer A.
+  2. `pmset sleepnow` (Linux: `systemctl suspend`; Windows: Start, Power, Sleep); leave the
+     machine asleep for at least two minutes, then wake it.
+  3. The first step again: D2 and B.
+  4. Passed when (B − A) / 1 000 000 is within 2 s of D2 − D1, the time asleep included; failed
+     when it falls short by about the time asleep. On macOS B / 1 000 000 is also within 2 s of
+     `date +%s` less the `sec` of `sysctl -n kern.boottime`.
+
+  The contrast with the monotonic clock, in one process: `manytalk run --image <image> --eval '|
+  c m | c := SystemClock continuousMicros. m := SystemClock monotonicMillis. SystemClock
+  sleepMillis: 180000. Array with: (SystemClock continuousMicros - c) // 1000 with: SystemClock
+  monotonicMillis - m'`, the machine asleep for a minute or more of those three: on macOS and
+  Linux the first number exceeds the second by about the time asleep (and the scheduler's sleep
+  ends as much later, since it counts on `Instant`).
+- **Not verified.** The Linux arm was never compiled for Linux: the release machine has no Linux
+  target, and installing one is the administrator's to approve. It was type-checked and linted
+  (`clippy-driver -D warnings`) in a copy of the module with the `cfg`s of macOS and Linux
+  swapped, and that copy, run on macOS, answered `None` for clock 7 — the failure path. The
+  Windows arm was linted for both Windows targets, never linked nor run; its first check on
+  Windows is `cargo test -p mt-platform --test clock`.
+- **Checks** (targeted, D137; 2026-12-02 23:55 to 2026-12-03 00:30): rustfmt; `cargo test` for
+  `mt-platform` (51: 47 unit tests and `tests/clock.rs`' 4, that binary also 30 times over),
+  `mt-net` (62), `mt-tx` (9), `mt-interp` (every binary: 242 passed, and `jit`'s
+  `the_jit_answers_as_the_interpreter` failing as on the base, where it compares an oop's address,
+  already reported to main) and `manytalk` (every binary: 390 passed, 2 ignored as before;
+  `run`'s `the_session_counts_its_copy_threads_up_at_its_start` failed once under the suite's
+  load — the count-up under `--heap-limit 32M` read `#budget` where it expects `#memory` — and
+  passed alone; nothing of the slice is on its path); `-p mt-syntax --test corpus_syntax`; clippy
+  (`--all-targets`, `-D warnings`) for the five crates natively, for `x86_64-pc-windows-msvc` and
+  with `--all-features` for `aarch64-pc-windows-msvc`, and rustdoc (`-D warnings`) natively and
+  for `x86_64-pc-windows-msvc`; the Linux arm in its swapped copy (above); the image built (0
+  errors, 0 warnings) and `manytalk lint corpus` at 0; Web-Server's 119 tests with the release
+  binary under the reference executor, `--parallel`, `--level0` and `--level0=broad`, and
+  `SystemClockTest` over seeds 1..30 under both executors; the manual check's two expressions
+  under `manytalk run`, the machine awake (the second with a sleep of 1 s: `#(1001 1001)`);
+  `docs_check` and `cli_doc_check` — all green.

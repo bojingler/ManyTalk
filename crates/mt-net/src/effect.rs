@@ -80,6 +80,10 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     ("netShutdown", PrimitiveEffect::ExternalEffect),
     ("netClose", PrimitiveEffect::ExternalEffect),
     ("clockMonotonicMillis", PrimitiveEffect::ExternalEffect),
+    // ADR-T01 F row H13 (slice tessera-hood-clock, branch TESSERA; T43, T46): microseconds since
+    // the machine's boot on a clock that counts through sleep — an external input, as the
+    // monotonic clock is.
+    ("clockContinuousMicros", PrimitiveEffect::ExternalEffect),
     ("clockWallMillis", PrimitiveEffect::ExternalEffect),
     ("clockSleepMillis", PrimitiveEffect::Suspension),
     ("entropyBytes", PrimitiveEffect::ExternalEffect),
@@ -168,6 +172,11 @@ mod tests {
             Some(PrimitiveEffect::ExternalEffect)
         );
         assert!(primitive_may_suspend("netConnect"));
+        assert_eq!(
+            primitive_effect("clockContinuousMicros"),
+            Some(PrimitiveEffect::ExternalEffect)
+        );
+        assert!(!primitive_may_suspend("clockContinuousMicros"));
         // ADR-T01 F row H5: the data directory's seven, external effects run on the pool that
         // never park the process for an unbounded time, as `fileRead` and `fileWrite`.
         for name in [

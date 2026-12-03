@@ -305,6 +305,28 @@ fn clocks_advance_and_sleep_suspends() {
 }
 
 #[test]
+fn the_continuous_clock_advances_through_the_pool() {
+    // ADR-T01 F row H13 (on the branch TESSERA): `clockContinuousMicros` delivered by the pool
+    // as the monotonic clock is, synchronously and submitted. Windows' interrupt time moves at
+    // each clock tick, at most 15.625 ms.
+    let tick = if cfg!(windows) { 16_000 } else { 1_000 };
+    let net = SyncNet::new(1);
+    let before = net.continuous_micros().unwrap();
+    net.sleep(Duration::from_millis(40)).unwrap();
+    let after = net.continuous_micros().unwrap();
+    assert!(after >= before + 40_000 - tick, "{before} -> {after}");
+    let id = net
+        .pool()
+        .submit_without_waker(Operation::ContinuousMicros)
+        .unwrap();
+    let completion = net.pool().completions().wait_for(id, PATIENT).unwrap();
+    match completion.result {
+        Ok(Outcome::ContinuousMicros(micros)) => assert!(micros >= after, "{after} -> {micros}"),
+        other => panic!("clockContinuousMicros answered {other:?}"),
+    }
+}
+
+#[test]
 fn wrong_handles_and_arguments_are_refused() {
     let net = SyncNet::new(1);
     assert_eq!(

@@ -12,8 +12,7 @@ workspace = true
 
 [dependencies]
 mt-core = { path = "../mt-core" }
-
 # ADR-024 B.1 and B.12 (the owner's decision D52): Windows' entropy and a socket's readability
-# through the platform crate's safe wrappers; nothing of it on other platforms.
-[target.'cfg(windows)'.dependencies]
+# through the platform crate's safe wrappers; on every platform since the branch TESSERA's H13
+# (its decision T46): the clock that counts through sleep, `clockContinuousMicros`.
 mt-platform = { path = "../mt-platform" }

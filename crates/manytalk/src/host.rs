@@ -22,6 +22,7 @@
 //! | `netShutdown` | connection | `shutdown` | `nil` |
 //! | `netClose` | handle | `close` | `nil` |
 //! | `clockMonotonicMillis`, `clockWallMillis` | — | `monotonic_millis` / `wall_millis` | SmallInteger |
+//! | `clockContinuousMicros` | — | `continuous_micros`: microseconds since the machine's boot on a clock that counts through sleep (ADR-T01 F row H13; `mt_platform::continuous_micros`) | SmallInteger |
 //! | `clockSleepMillis` | ms | the scheduler's clock (`mt-interp`; virtual under `test`, monotonic under `run`, `serve`, `--parallel`), not the host | `nil` |
 //! | `entropyBytes` | count | `entropy(count)` | `ByteArray` |
 //! | `fileRead` (submitted) | path (String) | `Operation::ReadFile` | `ByteArray` |
@@ -858,6 +859,7 @@ impl CliHost {
             Outcome::Listening { listener, .. } => small(u64::from(listener.0)),
             Outcome::LocalPort(port) => small(u64::from(port)),
             Outcome::MonotonicMillis(ms) | Outcome::WallMillis(ms) => small(ms),
+            Outcome::ContinuousMicros(micros) => small(micros),
             Outcome::ShutDown | Outcome::Closed | Outcome::Slept => Ok(nil),
             // ADR-T01 F row H5: the data directory's answers.
             Outcome::DataWritten(size) | Outcome::DataSize(Some(size)) => small(size),
@@ -1515,6 +1517,9 @@ impl Host for CliHost {
                 }
             }
             "clockMonotonicMillis" => small(self.net().monotonic_millis().map_err(io)?),
+            // ADR-T01 F row H13 (on the branch TESSERA; T43, T46): the clock that counts through
+            // sleep, from the machine's boot; none on the platform fails the primitive.
+            "clockContinuousMicros" => small(self.net().continuous_micros().map_err(io)?),
             "clockWallMillis" => small(self.net().wall_millis().map_err(io)?),
             "clockSleepMillis" => {
                 let duration = Duration::from_millis(millis(arg(1)?)?);
@@ -1874,6 +1879,7 @@ mod tests {
             net.close(connection).unwrap();
             net.close(listener).unwrap();
             net.monotonic_millis().unwrap();
+            net.continuous_micros().unwrap();
             net.wall_millis().unwrap();
             net.entropy(16).unwrap();
             net.close(client).unwrap();
