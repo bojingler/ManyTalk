@@ -196,3 +196,9 @@ TesseraLeaseHolder >> hasValidations [
 	"Whether my voter told me of a validation since my owner last took them."
 	^ validations notEmpty
 ]
+
+{ #category : #testing }
+TesseraLeaseHolder >> adoptLease: aLease [
+	"A broken variant for the tests (§7.6 L2385, against L1697): take over aLease, { request. firstSending. durationMicros. statement }, which another incarnation's holder held, as if mine; its first sending read on a timer I do not share, the run's oracle must catch every validation under it."
+	lease := aLease
+]

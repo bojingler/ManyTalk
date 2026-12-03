@@ -245,3 +245,98 @@ TesseraLeaseTest >> testAWithheldVoterStopsAtItsExpiry [
 	self deny: (self leased includes: 3).
 	self assert: (self commits: 'r1' at: self leader)
 ]
+
+{ #category : #tests }
+TesseraLeaseTest >> testSlowHoldersAFastAuthorityAndASuspensionWriteNothingAfterActivation [
+	"§7.6 L2694: the holders' timers slow by ε (99/100), the authority's clock fast by ε (101/100), and voter 2's machine suspended from 29 minutes to 62, across its lease's end and the renewals: no acknowledged write after activation — the oracle finds no validation after a grant's guard — since its holder's timer counted through the suspension, and the group goes on and renews."
+	#(1 2 3) do: [ :each | self timerRate: 99/100 at: each ].
+	self fault: { #authorityRate. 101/100 } asReadOnlyCopy.
+	self runUntil: (self minutes: 29).
+	self fault: { #suspend. 2. self minutes: 33 } asReadOnlyCopy.
+	self runUntil: (self minutes: 45).
+	self assert: (self commits: 'r1' at: self leader).
+	self runUntil: (self minutes: 66).
+	self assert: self leased size equals: 3.
+	self assert: (self commits: 'r2' at: self leader)
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testALeaseKeptAcrossARestartIsCaught [
+	"§7.2 L2385's broken variant (keepLeaseAcrossRestart): a restarted voter that takes over the lease of its last incarnation, measured on a timer started again (L1697 says no lease survives a restart), writes under it, and the run's oracle catches it (#fromEarlierIncarnation)."
+	| found |
+	self fault: { #keepLeaseAcrossRestart. 3 } asReadOnlyCopy.
+	self fault: { #crash. 3 } asReadOnlyCopy.
+	self fault: { #restart. 3 } asReadOnlyCopy.
+	self runFor: 20000.
+	found := self ask: #takeFenceViolations.
+	self assert: (found anySatisfy: [ :each | (each at: 2) = 3 and: [ (each at: 3) = #fromEarlierIncarnation ] ]) description: 'the kept lease is caught'.
+	self fault: { #crash. 3 } asReadOnlyCopy.
+	self runFor: 10.
+	self ask: #takeFenceViolations
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testMeasuringFromTheLastSendingIsCaught [
+	"§7.6 L2701's second broken variant (measureFromLastSending), on L2699's schedule: voter 3 restarts and asks, its grant is committed but withheld for five minutes while it repeats its request, and the repeat answered with the recorded grant reaches it; measured from the last sending, its lease outlives the grant's guard. With the authority stopped before the renewals, voter 3 validates after the guard has ended, and the oracle catches it (#afterGuard)."
+	| found |
+	self fault: { #measureFromLastSending. 3 } asReadOnlyCopy.
+	self fault: { #withholdGrant. 3. true } asReadOnlyCopy.
+	self fault: { #crash. 3 } asReadOnlyCopy.
+	self fault: { #restart. 3 } asReadOnlyCopy.
+	self runFor: (self minutes: 5).
+	self fault: { #withholdGrant. 3. false } asReadOnlyCopy.
+	self runFor: 30000.
+	self assert: (self leased includes: 3).
+	self runUntil: (self minutes: 25).
+	self fault: { #authority. #stop } asReadOnlyCopy.
+	self runUntil: (self minutes: 70).
+	found := self ask: #takeFenceViolations.
+	self assert: (found anySatisfy: [ :each | (each at: 2) = 3 and: [ (each at: 3) = #afterGuard ] ]) description: 'a validation after the guard is caught'.
+	self deny: (self leased includes: 3).
+	self ask: #takeFenceViolations
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testTheFirstSendingCountsUnderADelayedGrant [
+	"§7.6 L2699, the same schedule as the broken variant's with the holder as it is: the lease is measured from the request's first sending, so it ends one lease duration after it on the holder's timer, before the grant's guard, and the oracle finds nothing."
+	self fault: { #withholdGrant. 3. true } asReadOnlyCopy.
+	self fault: { #crash. 3 } asReadOnlyCopy.
+	self fault: { #restart. 3 } asReadOnlyCopy.
+	self runFor: (self minutes: 5).
+	self fault: { #withholdGrant. 3. false } asReadOnlyCopy.
+	self runFor: 30000.
+	self assert: (self leased includes: 3).
+	self runUntil: (self minutes: 25).
+	self fault: { #authority. #stop } asReadOnlyCopy.
+	self runUntil: (self minutes: 70).
+	self deny: (self leased includes: 3).
+	self assert: (self ask: #fenceViolations) isEmpty
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testARefusedSignerEndsTheLease [
+	"L2394's rule, through TS-0's refusal (T38): once voter 3's holder refuses the authority's key, the lease it holds no longer verifies and ends at once, and no later grant verifies, also after a restart; the other two go on and the group commits."
+	self fault: { #refuseSigner. 3 } asReadOnlyCopy.
+	self runFor: 10.
+	self deny: (self leased includes: 3).
+	self assert: (self commits: 'r1' at: self leader).
+	self fault: { #crash. 3 } asReadOnlyCopy.
+	self fault: { #restart. 3 } asReadOnlyCopy.
+	self runFor: (self minutes: 1).
+	self deny: (self leased includes: 3).
+	self assert: (self leased includes: 1).
+	self assert: (self leased includes: 2)
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testAStalledValidationIsNotAcknowledged [
+	"§6.4.3 L2681–L2683, beyond Phase 0a's gate (4f's Q10): the followers' validation stalled for 20 seconds, a request's entry is written but not acknowledged, so the leader does not commit it and nothing is reported beyond what was eligible; once their validation resumes, the entry commits, and the request's retry is answered with its receipt."
+	| leader first retry |
+	leader := self leader.
+	(#(1 2 3) reject: [ :each | each = leader ]) do: [ :each | self fault: { #stallValidation. each. 20000 } asReadOnlyCopy ].
+	first := self submit: (self attempt: #replenish: with: #(1) token: 'r1' session: alice attempt: 1) at: leader.
+	self assert: first isNil description: 'not committed while the followers cannot validate'.
+	self runFor: 30000.
+	retry := self submit: (self attempt: #replenish: with: #(1) token: 'r1' session: alice attempt: 2) at: self leader.
+	self assert: retry isCommitted
+]

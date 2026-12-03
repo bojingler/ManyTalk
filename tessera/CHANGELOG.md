@@ -176,6 +176,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   by a leased voter; a group restarted while it is away writes nothing until it returns; new
   sessions and ranges are refused meanwhile; a stop in the middle of a transition gives nothing
   out of it; and a voter whose grants are withheld stops while the others go on.
+- **Suspended machines, stalled validations and broken lease holders** (TM4's slice 4f3, seventh
+  step; §7.6 L2694, L2699, L2701, §7.2 L2385): a simulated voter's machine can be suspended
+  (its timer counting on), its validation stalled, and its lease holder made to refuse the
+  authority's key; two broken holders — one keeping its lease across a restart, one measuring a
+  lease from its request's last sending — are caught by the run's oracle, while the holder as it
+  is passes the same schedules.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),

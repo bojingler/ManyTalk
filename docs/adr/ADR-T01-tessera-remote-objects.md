@@ -2537,6 +2537,27 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     transition's proposal and its record giving nothing out, and a later transition granting the
     voter (L2697); a withheld voter stopping at its lease's end while the others renew and commit
     (L2700's first half). All pass under the oracle.
+  - **The voters' faults and the broken variants** (seventh step, 11:4x; §7.6 L2694, L2699,
+    L2701, §7.2 L2385, L2394's rule, L2681–L2683). The world suspends a voter's machine
+    (`{ #suspend. node. ticks }`: every event for the voter, its home or its holder that falls
+    due meanwhile is put off to the resume, in order, while its timer counts on, as one that
+    counts through sleep does — H13's clock in a process) and stalls its validation
+    (`{ #stallValidation. node. ticks }`, then `#validate`); the leases take, per voter and
+    across its boots, `{ #refuseSigner. node }` (a TS-0 suite refusing the authority's key: the
+    lease it holds ends, no later grant verifies) and two broken variants for the oracle,
+    `{ #keepLeaseAcrossRestart. node }` (the next incarnation takes over the last one's lease,
+    measured on a timer started again — `TesseraLeaseHolder adoptLease:`) and
+    `{ #measureFromLastSending. node }`. Tested (`TesseraLeaseTest`): holders slow by ε, the
+    authority fast by ε and a voter suspended across its lease's end and the renewals — no
+    validation after any guard, the group renewing (L2694); a kept lease caught as
+    `#fromEarlierIncarnation` (L2385); on L2699's schedule — a grant committed, withheld five
+    minutes while the holder repeats, then answered — the broken measure from the last sending
+    caught as `#afterGuard` once the authority stops before the renewals (L2701's second
+    variant), and the holder as it is measuring from the first sending and finding nothing
+    (L2699); a refused signer ending the lease, also after a restart, the others committing
+    (L2394's rule); the followers' validation stalled, an entry written but not acknowledged
+    or committed until it resumes, its retry then answered with its receipt (L2681–L2683, beyond
+    0a). L2686–L2687 show nothing with expiry as the revocation and stay with restoration (T44).
 
 ## Implementation notes of slice tessera-hood-steplimit (H3, a step limit inside an attempt; 2026-12-02 23:42 to 2026-12-03 00:24)
 

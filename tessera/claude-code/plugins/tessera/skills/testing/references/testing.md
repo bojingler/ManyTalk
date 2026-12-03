@@ -99,7 +99,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   world's `authorityTiming:` slows the authority mid-run; the authority's faults are
   `{ #authority. #stop }` and `{ #authority. #start }` (its process ends, and restarts on its
   journal), `{ #authorityRate. aRate }` (its clock) and `{ #withholdGrant. node. aBoolean }`
-  (one voter's grants lost); `TesseraLeaseTest` holds the outage cases;
+  (one voter's grants lost); a voter's are `{ #suspend. node. ticks }` (its machine suspended,
+  its timer counting on), `{ #stallValidation. node. ticks }`, `{ #refuseSigner. node }` and
+  the broken holders `{ #keepLeaseAcrossRestart. node }` and `{ #measureFromLastSending. node }`,
+  which the oracle must catch; `TesseraLeaseTest` holds the lease cases;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history (a run that compacts
   gives it the log after the base only, so a run for the checker takes no checkpoint).

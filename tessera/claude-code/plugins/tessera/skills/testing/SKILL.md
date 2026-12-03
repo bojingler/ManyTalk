@@ -122,7 +122,9 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   `#fenceViolations`; every case's `tearDown` asserts the oracle found none, so a case that
   provokes violations takes them (`ask: #takeFenceViolations`). The authority's faults:
   `{ #authority. #stop }`, `{ #authority. #start }`, `{ #authorityRate. aRate }`,
-  `{ #withholdGrant. node. aBoolean }`.
+  `{ #withholdGrant. node. aBoolean }`; a voter's: `{ #suspend. node. ticks }`,
+  `{ #stallValidation. node. ticks }`, `{ #refuseSigner. node }`, and the broken holders
+  `{ #keepLeaseAcrossRestart. node }`, `{ #measureFromLastSending. node }`.
 - **Faults**: `fault:` with `{ #crash. node }`, `{ #restart. node }`,
   `{ #partition. groups }`, `{ #heal }`, `{ #corrupt. node. index }`, `{ #rebuild. node }`,
   `{ #withhold. node. aBoolean }` (checkpoint storage taken away or given back),

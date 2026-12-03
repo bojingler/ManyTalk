@@ -1,10 +1,12 @@
 "I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, corrupt, rebuild, a reply dropped, a crash point armed, checkpoint storage withheld or a copy damaged), and the homes: one TesseraHome actor per voter (openHome:replyTo:), which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a home — deliveries (invoke:operation:node:at:replyTo:), a notice to apply through an index, the answer to its proposal, its voter's election (#led), a wake it asked for, a test's probe or checkpoint — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one home works at a time and a run is a pure function of its script and seed under both executors. A delivery reaches a free home at once; one that arrives while the home's turn waits for its proposal waits in the home's inbox and is received with the others after that turn, so that §6.2's waiting groups form (TesseraHome worldServe:); a home is served again while groups wait in its queue. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first; a home replica whose incarnation is gone is answered #crashed, so that no turn waits for an answer that never comes (a reply cell is polled). Each voter has a timer for the ledger of elapsed time (§1.5; clocks: { origin. base. rate }): its reading in whole microseconds, one simulated tick a millisecond, started again at each boot, its rate an exact number a script sets (timerRate:node:at:). A home's tick (proposeTick:node:incarnation:) and inclusion record (proposeInclusion:node:incarnation:) are appended by its voter as leader, which takes its commit index and then its timer's reading; nobody waits for their commit. A home asks to be woken after a delay (wake:incarnation:after:token:). Full checkpoints (TM4's slice 4b): a home's voter's store keeps its copy (storeCheckpoint:home:cut:node:incarnation:replyTo:), the voter says who holds which (holdersOf:incarnation:replyTo:), a fresh replica loads its copy (storedCheckpointOf:incarnation:replyTo:, noted #restored); after an inclusion record the store drops its log's prefix through the cut (compactThrough:node:incarnation:, noted #compacted; TM4's slice 4b2), a replica whose entries were dropped is answered #compacted and goes on from its copy, and a voter that takes a leader's checkpoint in place of entries is noted #installed; bases lists every store's base and bytes. The inclusion lag (§1.5; TM4's slice 4c) is measured as entries first commit (seen): each completion waits (unincluded) from its commit until an inclusion record whose cut covers it commits, and the time it waited is kept (lags; inclusionLags answers the largest, how many were measured and how many still wait) — a bound from above, since verified inclusion is the record's tick, read before it commits. history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults; committedLog, the committed entries after the base of the voter that committed most.
 
-Under fencing mechanism 3 (TM4's slice 4f3): told before it starts to use an identity authority actor (useAuthority:seed:timing:), a world holds its voters' leases through a TesseraWorldLeases (leases), which gives each voter incarnation a lease holder as its fence at boot, keeps the holders' timers up to date before each call of a voter (deliveries, timers, proposals, ticks, inclusion records) and services them after it, and carries the authority's traffic as events of their own (#leaseRequest, #leasePropose, #leaseGrants, #leaseGrant, #leaseDue), timed by the authority's clock (the #authority timer, from time 0 at rate 1) and by delays from a generator of its own, so that a run without an authority draws and schedules exactly what it did before. Inspectors: leases, leaseTraffic, fenceViolations (the oracle's), validationCount, authorityLog; eventsHandled counts every event taken, for the cost of simulated time (4f's Q4). spawnSeed:voters:timing:delays: spawns a world with Raft timing and delays of a test's choosing (the lease cases' Raft × 100)."
+Under fencing mechanism 3 (TM4's slice 4f3): told before it starts to use an identity authority actor (useAuthority:seed:timing:), a world holds its voters' leases through a TesseraWorldLeases (leases), which gives each voter incarnation a lease holder as its fence at boot, keeps the holders' timers up to date before each call of a voter (deliveries, timers, proposals, ticks, inclusion records) and services them after it, and carries the authority's traffic as events of their own (#leaseRequest, #leasePropose, #leaseGrants, #leaseGrant, #leaseDue), timed by the authority's clock (the #authority timer, from time 0 at rate 1) and by delays from a generator of its own, so that a run without an authority draws and schedules exactly what it did before. Inspectors: leases, leaseTraffic, fenceViolations (the oracle's), validationCount, authorityLog; eventsHandled counts every event taken, for the cost of simulated time (4f's Q4). spawnSeed:voters:timing:delays: spawns a world with Raft timing and delays of a test's choosing (the lease cases' Raft × 100).
+
+A voter's machine may be suspended ({ #suspend. node. ticks }; §7.6 L2694, L1696): every event for the voter or its home — a message to it, its timers, its home's deliveries, notices and wakes, its holder's grants and wakes — that falls due before the resume is put off to the resume, in order (suspended), while its timer counts on, as a timer that counts through sleep does; on resuming, its holder reads the time that passed. The node faults of the lease cases (TM4's slice 4f3): { #stallValidation. node. ticks } defers the voter's validation for a while (TesseraRaftNode deferValidation:, then revalidate at { #validate. node. incarnation }; 4f's Q10, L2681–L2683); { #refuseSigner. node } has the voter's holder refuse the authority's key from now on and at every boot (L2394's rule through TS-0); and two broken variants that the oracle must catch, { #keepLeaseAcrossRestart. node } (the voter's next incarnation takes over its lease, L2385) and { #measureFromLastSending. node } (its holders measure a lease from its request's last sending, L2701)."
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'group', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'group', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -92,6 +94,7 @@ TesseraWorld >> fire: anEvent [
 
 { #category : #events }
 TesseraWorld >> handle: anEvent [
+	(self putOffForSuspension: anEvent) ifTrue: [ ^ self ].
 	anEvent first = #net ifTrue: [ ^ self deliver: anEvent ].
 	anEvent first = #timer ifTrue: [ ^ self fire: anEvent ].
 	anEvent first = #fault ifTrue: [ ^ self inject: anEvent last ].
@@ -106,13 +109,14 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #probe ifTrue: [ ^ self probe: (anEvent at: 3) at: (anEvent at: 2) ].
 	anEvent first = #rate ifTrue: [ ^ self setRate: (anEvent at: 3) of: (anEvent at: 2) ].
 	anEvent first = #checkpoint ifTrue: [ ^ self checkpointAt: (anEvent at: 2) ].
+	anEvent first = #validate ifTrue: [ ^ self endStall: anEvent ].
 	(leases notNil and: [ #(#leaseRequest #leasePropose #leaseGrants #leaseGrant #leaseDue) includes: anEvent first ]) ifTrue: [ ^ leases handle: anEvent ].
 	^ log add: { time. #unknownEvent. anEvent }
 ]
 
 { #category : #faults }
 TesseraWorld >> inject: aFault [
-	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the home replica's applied version of an object no longer matches, as a diverged replica's would), { #withhold. node. aBoolean } (§7.3: the node's checkpoint storage taken away, or given back), { #damageCheckpoint. node } (storage hands back other bytes for the checkpoint it holds). Under leases (TM4's slice 4f3; TesseraWorldLeases): { #authority. #stop } and { #authority. #start } (the identity authority's process ends, and starts again on its journal), { #authorityRate. aRate } (the authority's clock runs at aRate from now, §7.6 L2694), { #withholdGrant. node. aBoolean } (the grants given out to the node lost from now on, or no longer)."
+	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the home replica's applied version of an object no longer matches, as a diverged replica's would), { #withhold. node. aBoolean } (§7.3: the node's checkpoint storage taken away, or given back), { #damageCheckpoint. node } (storage hands back other bytes for the checkpoint it holds), { #suspend. node. ticks } (the voter's machine suspended: its events put off to the resume, its timer counting on; §7.6 L2694), { #stallValidation. node. ticks } (its validation deferred for a while; 4f's Q10). Under leases (TM4's slice 4f3; TesseraWorldLeases): { #authority. #stop } and { #authority. #start } (the identity authority's process ends, and starts again on its journal), { #authorityRate. aRate } (the authority's clock runs at aRate from now, §7.6 L2694), { #withholdGrant. node. aBoolean } (the grants given out to the node lost from now on, or no longer), { #refuseSigner. node } (its holders refuse the authority's key, L2394), and the broken variants { #keepLeaseAcrossRestart. node } (L2385) and { #measureFromLastSending. node } (L2701)."
 	log add: { time. #fault } , aFault.
 	aFault first = #crash ifTrue: [ ^ self crash: (aFault at: 2) ].
 	aFault first = #restart ifTrue: [ ^ self boot: (aFault at: 2) ].
@@ -129,10 +133,17 @@ TesseraWorld >> inject: aFault [
 		self crash: (aFault at: 2).
 		(stores at: (aFault at: 2)) rebuild.
 		^ self boot: (aFault at: 2) ].
+	aFault first = #suspend ifTrue: [ ^ suspended at: (aFault at: 2) put: time + (aFault at: 3) ].
+	aFault first = #stallValidation ifTrue: [
+		(nodes at: (aFault at: 2) ifAbsent: [ ^ self ]) deferValidation: true.
+		^ self schedule: { #validate. aFault at: 2. incarnations at: (aFault at: 2) } after: (aFault at: 3) ].
 	leases isNil ifTrue: [ ^ self ].
 	aFault first = #authority ifTrue: [ ^ leases authority: (aFault at: 2) ].
 	aFault first = #authorityRate ifTrue: [ ^ clocks at: #authority put: { time. self authorityReading. aFault at: 2 } ].
-	aFault first = #withholdGrant ifTrue: [ ^ leases withhold: (aFault at: 2) grants: (aFault at: 3) ]
+	aFault first = #withholdGrant ifTrue: [ ^ leases withhold: (aFault at: 2) grants: (aFault at: 3) ].
+	aFault first = #refuseSigner ifTrue: [ ^ leases refuseSigner: (aFault at: 2) ].
+	aFault first = #keepLeaseAcrossRestart ifTrue: [ ^ leases broken: #keepLease at: (aFault at: 2) ].
+	aFault first = #measureFromLastSending ifTrue: [ ^ leases broken: #fromLastSending at: (aFault at: 2) ]
 ]
 
 { #category : #network }
@@ -241,7 +252,8 @@ TesseraWorld >> setSeed: aSeed voters: aCount timing: aTiming delays: someDelays
 	unincluded := OrderedCollection new.
 	lags := OrderedCollection new.
 	leases := nil.
-	handled := 0
+	handled := 0.
+	suspended := Dictionary new
 ]
 
 { #category : #running }
@@ -856,4 +868,39 @@ TesseraWorld >> authorityTiming: someTiming [
 	"Time the authority's traffic from now by someTiming { delayMin. delayMax. writeTicks. batchTicks } (TesseraWorldLeases timing:); nothing without an authority."
 	leases ifNotNil: [ leases timing: someTiming ].
 	^ true
+]
+
+{ #category : #faults }
+TesseraWorld >> putOffForSuspension: anEvent [
+	"Whether anEvent is for a voter whose machine is suspended (or its home, or its holder), and so is put off to the resume, in order (§7.6 L2694); the voter's timer counts on meanwhile. A suspension that has ended is forgotten."
+	| node resume |
+	suspended isEmpty ifTrue: [ ^ false ].
+	node := self nodeOfEvent: anEvent.
+	node isNil ifTrue: [ ^ false ].
+	resume := suspended at: node ifAbsent: [ ^ false ].
+	time < resume ifFalse: [
+		suspended removeKey: node.
+		^ false ].
+	events add: anEvent at: resume.
+	^ true
+]
+
+{ #category : #faults }
+TesseraWorld >> nodeOfEvent: anEvent [
+	"The voter an event is for — a message's destination, or the voter named by a timer, a home's event or a holder's — or nil for the world's own (faults, callers' replies, the authority's traffic)."
+	anEvent first = #net ifTrue: [ ^ anEvent at: 3 ].
+	(#(#timer #deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #leaseGrant #leaseDue #validate) includes: anEvent first) ifTrue: [ ^ anEvent at: 2 ].
+	^ nil
+]
+
+{ #category : #faults }
+TesseraWorld >> endStall: anEvent [
+	"{ #validate. node. incarnation }: the stall of the voter's validation ends (#stallValidation), and it validates what is durable (revalidate), for the incarnation that was stalled."
+	| node |
+	node := nodes at: (anEvent at: 2) ifAbsent: [ ^ self ].
+	(incarnations at: (anEvent at: 2)) = (anEvent at: 3) ifFalse: [ ^ self ].
+	leases ifNotNil: [ leases advance: (anEvent at: 2) ].
+	node deferValidation: false.
+	node revalidate.
+	leases ifNotNil: [ leases service: (anEvent at: 2) ]
 ]
