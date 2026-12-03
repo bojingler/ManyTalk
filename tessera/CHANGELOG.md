@@ -217,6 +217,27 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   without `TIS-1`, and the port's edition MT-1 ([docs/edition.md](docs/edition.md): the float
   type, a retired request's dispositions, a block's code identity and the port's own records) —
   and the 23 differences from TESSERA as written.
+- **Retirement across node processes** (TM4's slice 4g, second part; §1.5, §1.4 rule 2): a
+  node started with a gate run's scaled intervals (`TesseraNodeMain runNode:…scaled:`) cuts a
+  checkpoint after a completion, its voters report their copies, the leader commits the
+  inclusion record, and once T_retire is credited the key is retired: a retry is answered
+  `retiredRequest` with the completion's disposition and does not run again. Three real loops in
+  one image show it (`TesseraLeasedNodeLoopTest`), and so does a gate run across three node
+  processes and the identity authority's (`a_key_retires_across_processes`, T_retire 60 s, the
+  inclusion lag bound 12.8 s). Its caller keeps the committed log as the run goes
+  (`TesseraNodeCaller collectEntriesFrom:`), merged by index, so that the history holds the
+  entries the nodes' compactions drop, and writes it in the history format's version 2.
+- **Fixed: a voter's copy read from a peer could not cross to the home** (found by 4g's first
+  run across loops): an append's answer carries the peer's verified checkpoint, and the copy the
+  wire decoded was a mutable array; the leader's list of holders, put in the home's reply cell,
+  then ended every loop of the process with a `BoundaryViolation`. `TesseraPeerWire` now answers
+  the copy read-only, as the voter's own is (`TesseraPeerWireTest`). Until 4g no node had cut a
+  checkpoint: the profile's intervals put the first one half an hour after a completion.
+- **The conformance report for Phase 0a, a draft** (TM4's slice 4g; §7):
+  [docs/conformance-0a.md](docs/conformance-0a.md) states the claim, the profile and its hashes,
+  the fault budget and each trusted dependency with its own, the clock-rate and fencing
+  assumptions, the models and checkers, what was tested, what is disabled and the limitations;
+  the measured values come with 4g's last gate runs.
 - **The turn's work bound** (Appendix A, Turn work; edition 16 §1.3, R5.5; G item 3; T47): a
   request's preconditions and operation, and a query's evaluation, run under the profile's
   1,000,000 steps; a turn that goes past them is `NotAdmitted(LimitExceeded(turnWork))` (a query

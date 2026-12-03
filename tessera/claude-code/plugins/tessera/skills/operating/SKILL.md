@@ -97,6 +97,11 @@ b := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'shop' ut
   deployment, keeps it from starting.
 
 - **`--no-step-limit`**: a node runs until it is stopped, without the evaluation's step budget.
+- **Scaled intervals, for a gate run only**: `… classes: #(#Shop) scaled: #(6400000 60000000
+  12800000)` gives every node of the group a tick interval, `T_retire` and an inclusion lag bound
+  of its own, in microseconds, so that a completion retires within the run; report them, and keep
+  `T_retire` at 60 s or more. Under the profile's values (60 s, 1 hour, 1 hour) a node cuts its
+  first checkpoint half an hour after a completion.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; `SIGKILL` is a crash, which it survives.
 - **One process per data directory**, always. Two nodes over one directory corrupt each other's
   log; nothing on this branch locks the directory yet.

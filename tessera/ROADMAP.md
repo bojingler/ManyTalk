@@ -25,9 +25,11 @@ Appendix B are beyond this plan's horizon.
   and compaction, retirement, session lifetime and compaction, the bounds with the turn's work
   bound, and fencing mechanism 3 with the identity authority as a process of its own, nodes
   under its leases and a home's further ranges. Of 4g the profile MT-P0-1 and the port's
-  edition are published ([docs/profile.md](docs/profile.md), [docs/edition.md](docs/edition.md));
-  the history format's next version with its checker, the decisive test with retirement across
-  processes, and 0a's conformance report remain.
+  edition are published ([docs/profile.md](docs/profile.md), [docs/edition.md](docs/edition.md)),
+  a key retires across node processes, and 0a's conformance report is drafted
+  ([docs/conformance-0a.md](docs/conformance-0a.md)); the history format's next version with its
+  checker, the decisive test's history with retirement checked by it, and the report's measured
+  values remain.
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

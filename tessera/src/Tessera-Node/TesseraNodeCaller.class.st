@@ -1,8 +1,8 @@
-"I am a caller of a group of TESSERA nodes, in a process of its own granted their client ports (ports, by node id), and I keep what I send and receive as the checker's history (the branch's decision T27; tessera/docs/history-format.md). Every delivery goes over a connection of its own (deliver:operation:request:to:): once a connection is made it is recorded as an invocation at that node, and the answer, when one comes, as its reply; a delivery that finds no node listening is not recorded, since nothing reached the group. factsWithin: and sessionFor: ask for the home's facts and a caller's session (not recorded; sessions holds one statement per caller's name). submit:with:token:as:within: delivers a keyed request to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it; leader is the node that answered last with authority. submitWithoutReply:with:token:as: sends a request there and closes its connection without reading the answer: §8's lost reply, recorded as an invocation and a dropped reply. waitUntilGone:within: and waitUntilBack:within: note, for the reader, the end and the return of a node they see. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration (every node builds the same, TesseraNodeMain), my events in the order I saw them, then the committed entries a node gave (entriesFrom:). decisiveCaseWithPorts:deployment:root:classes: is TM3's gate, the caller's side."
+"I am a caller of a group of TESSERA nodes, in a process of its own granted their client ports (ports, by node id), and I keep what I send and receive as the checker's history (the branch's decision T27; tessera/docs/history-format.md). Every delivery goes over a connection of its own (deliver:operation:request:to:): once a connection is made it is recorded as an invocation at that node, and the answer, when one comes, as its reply; a delivery that finds no node listening is not recorded, since nothing reached the group. factsWithin: and sessionFor: ask for the home's facts and a caller's session (not recorded; sessions holds one statement per caller's name). submit:with:token:as:within: delivers a keyed request to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it; leader is the node that answered last with authority. submitWithoutReply:with:token:as: sends a request there and closes its connection without reading the answer: §8's lost reply, recorded as an invocation and a dropped reply. waitUntilGone:within: and waitUntilBack:within: note, for the reader, the end and the return of a node they see. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration (every node builds the same, TesseraNodeMain), my events in the order I saw them, then the committed entries a node gave (entriesFrom:). A run whose nodes compact their logs collects the committed entries while it runs (collectEntriesFrom:, collected, merged by index), so that the history holds the whole log although a node's log begins after its base (TM4's slice 4g). decisiveCaseWithPorts:deployment:root:classes: is TM3's gate, the caller's side; retirementCaseWithPorts:deployment:root:classes:scaled: is TM4's: a key that completes, retires and is answered retiredRequest across processes."
 Class {
 	#name : #TesseraNodeCaller,
 	#superclass : #IdentityObject,
-	#instVars : [ 'ports', 'facts', 'sessions', 'leader', 'history', 'faults', 'deliveries', 'attempts', 'origin' ],
+	#instVars : [ 'ports', 'facts', 'sessions', 'leader', 'history', 'faults', 'deliveries', 'attempts', 'origin', 'collected' ],
 	#category : 'Tessera-Node'
 }
 
@@ -79,8 +79,8 @@ TesseraNodeCaller >> history [
 
 { #category : #history }
 TesseraNodeCaller >> historyLinesFor: aConfiguration entries: someEntries [
-	"The run as the checker's history (TesseraHistoryWriter): the header from aConfiguration, my events and the faults I saw in the order I saw them, then someEntries, the group's committed log."
-	^ TesseraHistoryWriter new linesFor: history asArray log: faults asArray entries: someEntries configuration: aConfiguration voters: ports size
+	"The run as the checker's history (TesseraHistoryWriter), in the format's version 1: the header from aConfiguration, my events and the faults I saw in the order I saw them, then someEntries, the group's committed log."
+	^ self historyLinesFor: aConfiguration entries: someEntries version: 1
 ]
 
 { #category : #delivering }
@@ -132,7 +132,8 @@ TesseraNodeCaller >> setPorts: someClientPorts [
 	faults := OrderedCollection new.
 	deliveries := 0.
 	attempts := 0.
-	origin := SystemClock monotonicMillis
+	origin := SystemClock monotonicMillis.
+	collected := Dictionary new
 ]
 
 { #category : #delivering }
@@ -152,10 +153,8 @@ TesseraNodeCaller >> waitUntilGone: aNode within: someMillis [
 
 { #category : #history }
 TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: someEntries [
-	"Write the run's history on the Transcript between a line '>>> tessera-history aName' and a line '<<< tessera-history', for a harness to hand to the checker (T27)."
-	Transcript show: '>>> tessera-history ' , aName; cr.
-	(self historyLinesFor: aConfiguration entries: someEntries) do: [ :line | Transcript show: line; cr ].
-	Transcript show: '<<< tessera-history'; cr
+	"Write the run's history in the format's version 1 (writeHistory:configuration:entries:version:)."
+	^ self writeHistory: aName configuration: aConfiguration entries: someEntries version: 1
 ]
 
 { #category : #'the gate' }
@@ -286,4 +285,112 @@ TesseraNodeCaller class >> commitsWithPorts: someClientPorts deployment: aName r
 TesseraNodeCaller >> sessionNumberOf: aCallerName [
 	"The number of aCallerName's last session (sessionFor:), as its statement of issuance names it."
 	^ (TesseraStatement fromSigned: (sessions at: aCallerName)) body first
+]
+
+{ #category : #history }
+TesseraNodeCaller >> collectEntriesFrom: aNode [
+	"Keep the committed entries node aNode gives after those kept unbroken from the first (entriesFrom:after:), merged by index, so that entries a compaction later drops stay in the history (TM4's slice 4g); answers how many are kept."
+	| var kept entries |
+	kept := 0.
+	[ collected includesKey: kept + 1 ] whileTrue: [ kept := kept + 1 ].
+	entries := self entriesFrom: aNode after: kept.
+	entries isNil ifFalse: [ entries do: [ :each | collected at: each index ifAbsentPut: [ each ] ] ].
+	^ collected size
+]
+
+{ #category : #history }
+TesseraNodeCaller >> collectedEntries [
+	"Every committed entry kept so far (collectEntriesFrom:), in index order; nil when the kept entries do not run unbroken from the first, a compaction having dropped some before they were fetched."
+	| indexes |
+	indexes := collected keys asArray sorted: [ :a :b | a <= b ].
+	(indexes isEmpty or: [ indexes first = 1 and: [ indexes last = indexes size ] ]) ifFalse: [ ^ nil ].
+	^ (indexes collect: [ :each | collected at: each ]) asArray
+]
+
+{ #category : #history }
+TesseraNodeCaller >> historyLinesFor: aConfiguration entries: someEntries version: anInteger [
+	"The run as the checker's history in the format's version anInteger (TesseraHistoryWriter version:)."
+	^ (TesseraHistoryWriter new version: anInteger; yourself) linesFor: history asArray log: faults asArray entries: someEntries configuration: aConfiguration voters: ports size
+]
+
+{ #category : #history }
+TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: someEntries version: anInteger [
+	"Write the run's history on the Transcript between a line '>>> tessera-history aName' and a line '<<< tessera-history', in the format's version anInteger, for a harness to hand to the checker (T27)."
+	Transcript show: '>>> tessera-history ' , aName; cr.
+	(self historyLinesFor: aConfiguration entries: someEntries version: anInteger) do: [ :line | Transcript show: line; cr ].
+	Transcript show: '<<< tessera-history'; cr
+]
+
+{ #category : #'the retirement' }
+TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts deployment: aName root: aRootName classes: someNames scaled: someIntervals [
+	"TM4's slice 4g, the caller's side of a retirement across processes (§1.5 'Retirement', §1.4 rule 2), the nodes running a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }: replenish the stock by two under one key ('committed at node N'); then, every 2 s, keep the committed log every node gives (collectEntriesFrom:) and retry the key, which is answered by its recorded completion until it retires and then retiredRequest, without running, for at most four times T_retire; retry it once more; read the count; write the run as the checker's history in the format's version 2, from the log kept; answer the line 'retirement: …', with how long after the commit the caller first saw an inclusion record cover it. A key that does not retire is answered with what the log kept holds, for the reader."
+	| caller first committedAt deadline var retired var includedAt var last again read configuration entries |
+	caller := self ports: someClientPorts.
+	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
+	(caller sessionFor: 'alice') ifFalse: [ ^ 'no node issued the session' ].
+	first := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 60000.
+	first isNil ifTrue: [ ^ 'no node committed the request' ].
+	(first at: 2) isCommitted ifFalse: [ ^ 'unexpected: ' , (first at: 2) kind ].
+	committedAt := caller now.
+	Transcript show: 'committed at node ' , first first printString; cr.
+	deadline := SystemClock monotonicMillis + ((someIntervals at: 2) // 1000 * 4).
+	retired := nil.
+	includedAt := nil.
+	last := nil.
+	[ retired isNil and: [ SystemClock monotonicMillis < deadline ] ] whileTrue: [ | response |
+		SystemClock sleepMillis: 2000.
+		1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
+		(includedAt isNil and: [ caller includesInclusionOf: 'tm4-retire' ]) ifTrue: [ includedAt := caller now ].
+		response := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 10000.
+		response isNil ifFalse: [ last := (response at: 2) kind ].
+		(response notNil and: [ (response at: 2) kind = #retiredRequest ]) ifTrue: [ retired := response ] ].
+	retired isNil ifTrue: [
+		^ 'the key did not retire within four times T_retire: inclusion seen ' , (includedAt isNil ifTrue: [ 'never' ] ifFalse: [ (includedAt - committedAt) printString , ' ms after the commit' ])
+			, '; the last answer ' , last printString , '; the log kept: ' , caller collectedSummary ].
+	again := caller submit: #replenish: with: #(5) token: 'tm4-retire' as: 'alice' within: 30000.
+	again isNil ifTrue: [ ^ 'no node answered the retry under another binding' ].
+	read := caller query: #count within: 30000.
+	read isNil ifTrue: [ ^ 'no node answered the read' ].
+	1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
+	entries := caller collectedEntries.
+	entries isNil ifTrue: [ ^ 'the log kept has a gap: a compaction dropped entries before they were fetched' ].
+	configuration := (((TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames)
+		withTicksOf: someIntervals first rateBound: TesseraProfile timerRateBound)
+		withRetirementAfter: (someIntervals at: 2) inclusionLag: (someIntervals at: 3)).
+	caller writeHistory: 'tm4-retirement' configuration: configuration entries: entries version: 2.
+	^ 'retirement: retried at node ' , retired first printString , ': ' , (retired at: 2) kind , ' ' , (retired at: 2) disposition printString
+		, '; under another binding: ' , (again at: 2) kind , ' ' , (again at: 2) disposition printString
+		, '; read ' , (read at: 2) result printString
+		, '; inclusion seen ' , (includedAt isNil ifTrue: [ 'never' ] ifFalse: [ (includedAt - committedAt) printString , ' ms' ]) , ' after the commit'
+		, '; T_retire ' , ((someIntervals at: 2) // 1000000) printString , ' s, inclusion lag bound ' , ((someIntervals at: 3) // 1000) printString , ' ms'
+]
+
+{ #category : #history }
+TesseraNodeCaller >> includesInclusionOf: aToken [
+	"Whether the entries kept so far hold the completion of the key whose token is aToken and an inclusion record (INC, 73) whose cut covers it."
+	| completion |
+	completion := collected values detect: [ :each |
+		each type = #mutationCompletion and: [ ((TesseraTce decode: each payload) at: 2) last = aToken utf8Encoded ] ] ifNone: [ nil ].
+	completion isNil ifTrue: [ ^ false ].
+	^ collected values anySatisfy: [ :each |
+		each type = #checkpointControl and: [ | record |
+			record := TesseraTce decode: each payload.
+			record first = 73 and: [ (record at: 3) >= completion index ] ] ]
+]
+
+{ #category : #history }
+TesseraNodeCaller >> collectedSummary [
+	"For a reader: how many entries of each type the log kept so far holds, and its last index, as 'type count, …; last index'."
+	| counts |
+	counts := Dictionary new.
+	collected do: [ :each | counts at: each type put: (counts at: each type ifAbsent: [ 0 ]) + 1 ].
+	^ (((counts keys asArray sorted: [ :a :b | a <= b ]) collect: [ :each | each asString , ' ' , (counts at: each) printString ])
+		inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all , ', ' , each ] ])
+		, '; last index ' , (collected isEmpty ifTrue: [ 0 ] ifFalse: [ collected keys inject: 0 into: [ :most :each | most max: each ] ]) printString
+]
+
+{ #category : #history }
+TesseraNodeCaller >> entriesFrom: aNode after: anIndex [
+	"The committed entries after index anIndex as node aNode's replica has them (TesseraNodeClient entriesFrom:); nil when it gives none."
+	^ self ask: [ :client | client entriesFrom: anIndex + 1 ] at: aNode
 ]

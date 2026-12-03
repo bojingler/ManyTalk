@@ -206,6 +206,13 @@ checker's history; the checker written apart from the implementation must accept
 process builds its own image, so a run takes about three minutes; a failure prints every node's
 standard error, where a node that ended says why.
 
+A case of retirement starts the nodes with scaled intervals (`runNode:…scaled: #(6400000
+60000000 12800000)`: ticks, `T_retire`, the inclusion lag bound, in microseconds; report them),
+retries a committed key every 2 s until it is answered `retiredRequest` with its disposition,
+and reads that it ran once. Nodes drop the log's prefix a qualifying checkpoint covers, so its
+caller keeps the log during the run (`collectEntriesFrom:`) and writes no history with a gap; a
+caller that waits minutes runs with `--no-step-limit`.
+
 ## What to assert
 
 - A retry under the same key answers the **same receipt** (§1.4), wherever it is sent; the

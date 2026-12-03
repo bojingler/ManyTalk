@@ -155,8 +155,17 @@ again from the facts they keep (nothing commits until it is back). A process sta
 there loads the image its first start built (`run --image`), so that the outage stays shorter
 than the margin.
 
+Its fourth case retires a key (§1.5, §1.4 rule 2): the nodes start with scaled intervals
+(`scaled:`, [deploying.md](deploying.md): ticks every 6.4 s, `T_retire` 60 s, an inclusion lag
+bound of 12.8 s); the caller commits a request and retries it every 2 s until it is answered
+`retiredRequest` with the completion's disposition, retries it under another binding, which a
+retired key answers the same way, and reads that the request ran once. Because a node drops the
+log's prefix that a qualifying checkpoint covers, the caller keeps the committed log as the run
+goes (`collectEntriesFrom:`), merged by index, and refuses to write a history with a gap. It
+runs without the step budget (`--no-step-limit`), as a caller waiting minutes must.
+
 Run them with `cargo test -p manytalk --test tessera_nodes`. Their processes build their own
-images, so a run takes about three minutes.
+images, so a run takes about three minutes, and the retirement case five.
 
 ## What to assert
 

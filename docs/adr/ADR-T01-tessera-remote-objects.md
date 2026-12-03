@@ -2702,6 +2702,21 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     control and further ranges), written as one change of the writer, the format and the checker,
     the checker's part from the specification and the format alone (T27); the decisive test across
     processes with retirement in it; 0a's conformance report from that run.
+  - **Retirement across processes** (2026-12-03 17:0x to 18:xx). A node takes a gate run's scaled
+    intervals as its start's last argument (`runNode:…scaled:`, `{ tickMicros. retireMicros.
+    inclusionLagMicros }`), which the harness passes and the run reports; the caller keeps the
+    committed log during the run (`collectEntriesFrom:`, merged by index) because a node's
+    compaction drops the prefix an INC covers, and refuses to write a history with a gap. The
+    first run found that no node had ever cut a checkpoint: under the profile's intervals the
+    first comes half an hour after a completion, and every run so far was shorter. The leader's
+    list of holders carried peers' copies as the wire decoded them, mutable arrays, and its reply
+    to the home's actor ended the process's loops with a `BoundaryViolation` (a loop's pass has no
+    handler: an error in it ends the node, as a crash would). `TesseraPeerWire messageOf:` now
+    answers an answer's copy read-only. `TesseraLeasedNodeLoopTest testAKeyRetiresOnRealLoops`
+    covers it on three loops in one image (T_retire 3.2 s, a unit test's scale), and
+    `a_key_retires_across_processes` across processes at T_retire 60 s.
+  - **The conformance report** is drafted as `tessera/docs/conformance-0a.md` (§7's list), its
+    measured values left to the decisive run with retirement.
 - **The turn's work bound** (H3's use, both parts; 2026-12-03 07:5x to 13:xx; edition 16 §1.3,
   R5.4, R5.5; Appendix A, Turn work; G item 3; T47). The preconditions and the operation of a
   request run under `Transaction stepLimit: TesseraProfile turnWork key: turn workKey during:`

@@ -75,6 +75,12 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
   that is damaged or of another deployment, and an authority of another deployment, are
   refused: the node does not start.
 - **`--no-step-limit`** lets the node run without the evaluation's step budget.
+- **Scaled intervals** for a gate run: `runNode:…classes: #(#TesseraStock) scaled:
+  #(6400000 60000000 12800000)` starts the node with a tick interval, `T_retire` and an inclusion
+  lag bound of its own, in microseconds, in place of the profile's (60 s, 1 hour, 1 hour), so
+  that a completion is included and retired within the run. Every node of a group takes the same;
+  a run that scales them reports them (Appendix A: `T_retire` no less than 60 s). Under the
+  profile's intervals a node cuts its first checkpoint half an hour after a completion.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
 - **One process per data directory**, always: two nodes over one directory corrupt each other's
   log, and nothing on this branch locks the directory yet.

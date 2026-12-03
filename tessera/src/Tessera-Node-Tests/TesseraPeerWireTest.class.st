@@ -84,3 +84,13 @@ TesseraPeerWireTest >> testWhatIsNoMessageIsRefused [
 	self assert: (TesseraPeerWire messageOf: #[255 0]) isNil description: 'bytes that do not decode'.
 	self should: [ TesseraPeerWire bytesOf: #(#gossip 1) ] raise: TesseraFrameError
 ]
+
+{ #category : #tests }
+TesseraPeerWireTest >> testAnAnswersCopyCrossesToAnotherActor [
+	"An append's answer carries the voter's checkpoint { home. cut. C }; the copy read from the wire is read-only, as the voter's own is, so that the leader's list of holders can be put in a reply cell for the home's actor (TM4's slice 4g: a mutable copy ended the node's loops with a BoundaryViolation)."
+	| back cell |
+	back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: { #appended. 3. 2. true. 6. { #[1 2 3]. 5. #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] } }).
+	cell := SharedQueue new: 1.
+	cell nextPut: { 2. back last } asReadOnlyCopy.
+	self assert: (cell next last = back last) description: 'the copy crosses as it came'
+]

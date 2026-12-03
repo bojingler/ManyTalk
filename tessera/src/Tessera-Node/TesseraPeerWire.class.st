@@ -49,7 +49,7 @@ TesseraPeerWire class >> is: aField a: aKind [
 
 { #category : #messages }
 TesseraPeerWire class >> messageOf: someBytes [
-	"The voter's message a payload carries, or nil when it carries none: bytes that do not decode, a code or a shape no message has, an entry that fails its checksum (§7.3)."
+	"The voter's message a payload carries, or nil when it carries none: bytes that do not decode, a code or a shape no message has, an entry that fails its checksum (§7.3). An answer's copy (a voter's verified checkpoint, { home. cut. C }) is a read-only copy, as the voter's own is, so that the leader's list of holders crosses to the home's actor (TM4's slice 4g)."
 	| fields code shape message |
 	fields := [ TesseraTce decode: someBytes ] on: Error do: [ :e | e return: nil ].
 	((fields isKindOf: Array) and: [ fields notEmpty ]) ifFalse: [ ^ nil ].
@@ -60,7 +60,10 @@ TesseraPeerWire class >> messageOf: someBytes [
 	2 to: shape size do: [ :i | (self is: (fields at: i) a: (shape at: i)) ifFalse: [ ^ nil ] ].
 	message := Array new: fields size.
 	message at: 1 put: (self names at: code).
-	2 to: fields size do: [ :i | message at: i put: (fields at: i) ].
+	2 to: fields size do: [ :i |
+		message at: i put: (((shape at: i) = #copy and: [ (fields at: i) isArray ])
+			ifTrue: [ (fields at: i) asReadOnlyCopy ]
+			ifFalse: [ fields at: i ]) ].
 	code = 3 ifTrue: [ | entries |
 		entries := ((fields at: 6) collect: [ :each | TesseraLogEntry fromFields: each ]) asArray.
 		(entries includes: nil) ifTrue: [ ^ nil ].

@@ -155,7 +155,8 @@ TesseraLeasedNodeLoopTest >> testEveryVoterHoldsALease [
 
 { #category : #running }
 TesseraLeasedNodeLoopTest >> shrink: aConfiguration [
-	"aConfiguration as the test wants it: for the further range's case, blocks of 2^18 OIDs and 2^14 effect IDs, a quarter of the authority's ranges, so that the leader holds fewer than four blocks unused once it holds its first, and asks for the next range at once (TM4's slice 4f5); as it is for every other."
+	"aConfiguration as the test wants it: for the further range's case, blocks of 2^18 OIDs and 2^14 effect IDs, a quarter of the authority's ranges, so that the leader holds fewer than four blocks unused once it holds its first, and asks for the next range at once (TM4's slice 4f5); for the retirement's case, T_retire of 3.2 s and an inclusion lag bound of 1.28 s, a unit test's scale far below Appendix A's (TM4's slice 4g); as it is for every other."
+	self selector = #testAKeyRetiresOnRealLoops ifTrue: [ ^ aConfiguration withRetirementAfter: 3200000 inclusionLag: 1280000 ].
 	self selector = #testAHomeAsksTheAuthoritysProcessForAFurtherRange ifFalse: [ ^ aConfiguration ].
 	^ aConfiguration withBlocksOf: 262144 effects: 16384 reserving: 1 and: 1
 ]
@@ -175,4 +176,45 @@ TesseraLeasedNodeLoopTest >> testAHomeAsksTheAuthoritysProcessForAFurtherRange [
 		millis: self patience) description: 'the leader commits a further range of OIDs'.
 	rsv := reservations detect: [ :each | (each at: 3) = 1 ].
 	self assert: (rsv copyFrom: 4 to: 7) asArray equals: { 1. 2. 1048577. 2097152 }
+]
+
+{ #category : #tests }
+TesseraLeasedNodeLoopTest >> testAKeyRetiresOnRealLoops [
+	"TM4's slice 4g on real loops (§1.5 'Retirement', §1.4 rule 2): after a key's completion the leader cuts a checkpoint within half the inclusion lag bound, every voter keeps its copy, the leader's voter learns the copies from its peers' answers and commits the inclusion record (INC), and once T_retire is credited since then the leader retires the key (RET); a retry under the key is then answered retiredRequest with its disposition, and does not run again."
+	| leader session first var types included var answer retired root query read |
+	leader := self openOnLeader.
+	session := self sessionFor: 'alice'.
+	first := self submit: #replenish: with: #(2) token: 'retire-1' as: session to: leader.
+	self assert: first isCommitted description: 'the request commits'.
+	types := #().
+	included := self waitUntil: [ | entries |
+			entries := self ask: #entriesFrom with: #(1) at: leader.
+			(entries isKindOf: Array) ifTrue: [
+				types := (entries collect: [ :each |
+					each type = #checkpointControl
+						ifTrue: [ (TesseraTce decode: each payload) first ]
+						ifFalse: [ each type ] ]) asArray ].
+			entries = #compacted or: [ types includes: 73 ] ]
+		millis: self patience.
+	included ifFalse: [ self assert: false description: 'the leader commits an inclusion record: ' , types printString , '; ' , self loopsReport ].
+	answer := nil.
+	retired := self waitUntil: [
+			answer := self submit: #replenish: with: #(2) token: 'retire-1' as: session to: leader.
+			answer kind = #retiredRequest ]
+		millis: self patience * 2.
+	retired ifFalse: [ self assert: false description: 'the retry is answered retiredRequest: ' , answer printString , '; ' , self loopsReport ].
+	self assert: answer disposition = #WasCommitted description: 'with the completion''s disposition'.
+	root := ((homes at: leader) request: #rootReference) observation value.
+	query := TesseraTce encode: (TesseraRecords queryReceiver: (TesseraQualifiedReference timeline: 1 oid: root oid) operation: (TesseraRecords sendOperation: #count) arguments: #() declared: #()).
+	read := ((homes at: leader) request: #query: with: query) observation value.
+	self assert: (read kind = #read and: [ read result = 2 ]) description: 'the request ran once: ' , read printString
+]
+
+{ #category : #helpers }
+TesseraLeasedNodeLoopTest >> loopsReport [
+	"For a failure's text: each loop's life (2 once it has stopped) and, when all have stopped, how the loops' task ended."
+	| lives |
+	lives := (addresses collect: [ :each | each life at: 1 ]) asArray.
+	(lives allSatisfy: [ :each | each = 2 ]) ifFalse: [ ^ 'lives ' , lives printString ].
+	^ 'lives ' , lives printString , ', the loops'' task: ' , ([ task value printString ] on: Error do: [ :e | e class name , ': ' , e messageText printString ])
 ]

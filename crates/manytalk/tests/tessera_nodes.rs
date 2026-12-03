@@ -304,6 +304,21 @@ fn wait_for_line(
 /// authority's port.
 type Ports<'a> = (&'a [u16], &'a [u16], u16);
 
+/// How a node starts: built from the project or from the image its first start built (`launch`),
+/// and with a gate run's scaled intervals (`{ tickMicros. retireMicros. inclusionLagMicros }` as
+/// a literal array) or the profile's.
+#[derive(Clone, Copy)]
+struct Start<'a> {
+    built: bool,
+    scaled: Option<&'a str>,
+}
+
+/// A first start with the profile's intervals.
+const FIRST: Start<'static> = Start {
+    built: false,
+    scaled: None,
+};
+
 /// Starts the identity authority's process (TM4's slice 4f4) as a deployment starts it: a build
 /// directory and a data directory of its own under `dir`, listening on `port`, its lines tagged
 /// `AUTHORITY`. Its journal is in its data directory, so that a restart replays it; `built`
@@ -339,18 +354,19 @@ fn start_authority(
 
 /// Starts node `id` (1 to 3) of the group, as a deployment starts it: a build directory and a data
 /// directory of its own under `dir`, granted the other nodes' peer ports and the identity
-/// authority's port (T32); `built` starts it again from the image its first start built
-/// (`launch`).
+/// authority's port (T32); `start` says whether it starts again from the image its first start
+/// built (`launch`) and with which intervals.
 fn start_node(
     tessera: &Path,
     corpus: &Path,
     dir: &Path,
     id: usize,
     ports: Ports,
-    built: bool,
+    start: Start,
     lines: &Sender<(usize, String)>,
 ) -> Child {
     let (peers, clients, authority) = ports;
+    let Start { built, scaled } = start;
     let data = dir.join(format!("node{id}-data"));
     let mut more = vec![
         "--no-step-limit".to_string(),
@@ -368,9 +384,12 @@ fn start_node(
     more.push("--eval".to_string());
     more.push(format!(
         "TesseraNodeMain runNode: {id} peerPorts: {} clientPorts: {} authorityPort: {authority} \
-         deployment: 'tessera-tm3' root: #TesseraStock classes: #(#TesseraStock)",
+         deployment: 'tessera-tm3' root: #TesseraStock classes: #(#TesseraStock){}",
         literal(peers),
-        literal(clients)
+        literal(clients),
+        scaled
+            .map(|intervals| format!(" scaled: {intervals}"))
+            .unwrap_or_default()
     ));
     let more: Vec<&str> = more.iter().map(String::as_str).collect();
     let mut child = launch(tessera, corpus, dir, &format!("node{id}"), built, &more)
@@ -465,7 +484,7 @@ fn restart_node(
     seen: &mut Vec<String>,
 ) {
     let (tessera, corpus, dir) = run;
-    let child = start_node(tessera, corpus, dir, id, ports, false, lines);
+    let child = start_node(tessera, corpus, dir, id, ports, FIRST, lines);
     processes.0[id - 1] = Some(child);
     assert!(
         wait_until_ready(received, seen, id),
@@ -495,7 +514,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     let mut seen = Vec::new();
     let mut processes = Processes(Vec::new());
     for id in 1..=3 {
-        let child = start_node(&tessera, &corpus, &dir, id, ports, false, &lines);
+        let child = start_node(&tessera, &corpus, &dir, id, ports, FIRST, &lines);
         processes.0.push(Some(child));
     }
     let child = start_authority(&tessera, &corpus, &dir, authority[0], false, &lines);
@@ -788,7 +807,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
     };
     let mut processes = Processes(Vec::new());
     for id in 1..=3 {
-        let child = start_node(&tessera, &corpus, &dir, id, ports, false, &lines);
+        let child = start_node(&tessera, &corpus, &dir, id, ports, FIRST, &lines);
         processes.0.push(Some(child));
     }
     let child = start_authority(&tessera, &corpus, &dir, authority, false, &lines);
@@ -957,7 +976,18 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
         kill_node(&mut processes, id);
     }
     for id in 1..=3 {
-        let child = start_node(&tessera, &corpus, &dir, id, ports, true, &lines);
+        let child = start_node(
+            &tessera,
+            &corpus,
+            &dir,
+            id,
+            ports,
+            Start {
+                built: true,
+                scaled: None,
+            },
+            &lines,
+        );
         processes.0[id - 1] = Some(child);
     }
     let mut again = BTreeSet::new();
@@ -1001,6 +1031,104 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
          commits again {:?} after its return",
         resumed.saturating_duration_since(back)
     );
+    drop(processes);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A gate run's scaled intervals for the retirement case (Appendix A: `T_retire` no less than 60
+/// seconds, the tick interval scaled with it; reported): ticks every 6.4 s, `T_retire` 60 s, an
+/// inclusion lag bound of 12.8 s, in microseconds.
+const RETIREMENT_SCALE: &str = "#(6400000 60000000 12800000)";
+
+/// TM4's slice 4g: a key retires across processes (§1.5 'Retirement', §1.4 rule 2). The nodes run
+/// with a gate run's scaled intervals; the caller commits a request, keeps the committed log as
+/// it runs (the nodes compact theirs once a checkpoint qualifies), retries the key until it is
+/// answered `retiredRequest`, retries it under another binding, which a retired key answers the
+/// same way without running, and reads the count, which shows the request ran once. It reports
+/// how soon after the commit it saw an inclusion record cover the completion.
+#[test]
+fn a_key_retires_across_processes() {
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let dir = scratch("retirement");
+    let ports = free_ports(7);
+    let (peers, rest) = ports.split_at(3);
+    let (clients, authority) = rest.split_at(3);
+    let ports: Ports = (peers, clients, authority[0]);
+    let (lines, received) = std::sync::mpsc::channel();
+    let mut seen = Vec::new();
+    let mut processes = Processes(Vec::new());
+    let scaled = Start {
+        built: false,
+        scaled: Some(RETIREMENT_SCALE),
+    };
+    for id in 1..=3 {
+        let child = start_node(&tessera, &corpus, &dir, id, ports, scaled, &lines);
+        processes.0.push(Some(child));
+    }
+    let child = start_authority(&tessera, &corpus, &dir, authority[0], false, &lines);
+    processes.0.push(Some(child));
+    let mut ready = BTreeSet::new();
+    while ready.len() < 4 {
+        let said = wait_for_line(
+            &received,
+            Duration::from_secs(300),
+            &mut seen,
+            |tag, line| {
+                let line = line.trim();
+                (tag == AUTHORITY && line == "tessera authority ready")
+                    || line == format!("tessera node {tag} ready")
+            },
+        );
+        let Some((id, _)) = said else {
+            panic!(
+                "the processes did not all start: {seen:#?}\n{}",
+                errors(&dir)
+            );
+        };
+        ready.insert(id);
+    }
+    let mut more = Vec::new();
+    for port in clients {
+        more.push("--connect".to_string());
+        more.push(port.to_string());
+    }
+    // The caller waits for T_retire and more: a long-running process, without the step budget.
+    more.push("--no-step-limit".to_string());
+    more.push("--eval".to_string());
+    more.push(format!(
+        "TesseraNodeCaller retirementCaseWithPorts: {} deployment: 'tessera-tm3' \
+         root: #TesseraStock classes: #(#TesseraStock) scaled: {RETIREMENT_SCALE}",
+        literal(clients)
+    ));
+    let more: Vec<&str> = more.iter().map(String::as_str).collect();
+    let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
+        .stdout(Stdio::piped())
+        .stderr(error_file(&dir, "caller"))
+        .spawn()
+        .expect("the manytalk binary runs");
+    forward_lines(&mut caller, 0, &lines);
+    processes.0.push(Some(caller));
+    let Some((_, answer)) = wait_for_line(
+        &received,
+        Duration::from_secs(600),
+        &mut seen,
+        |tag, line| {
+            tag == 0
+                && (line.contains("'retirement: ")
+                    || line.contains("'no ")
+                    || line.contains("'the "))
+        },
+    ) else {
+        panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
+    };
+    assert!(
+        answer.contains("retiredRequest #WasCommitted; under another binding: retiredRequest #WasCommitted; read 2;"),
+        "the caller's line: {answer}\n{seen:#?}\n{}",
+        errors(&dir)
+    );
+    println!("the caller, {}", answer.trim().trim_matches('\''));
     drop(processes);
     let _ = std::fs::remove_dir_all(&dir);
 }
