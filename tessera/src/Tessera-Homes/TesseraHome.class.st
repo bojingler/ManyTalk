@@ -1882,7 +1882,24 @@ TesseraHome >> askForFurtherRanges [
 
 { #category : #allocating }
 TesseraHome >> rangeGranted: aGrant [
-	"The identity authority's answer to a request for a further range (askForFurtherRanges), { kind. number. { low. high } }: committed as RSV in the leader's term when this replica leads and the number is still its kind's next (TM4's slice 4f5); otherwise dropped — a replica that does not lead needs nothing, a range already held needs nothing, and the next leader asks for it again by its number, the authority answering the same range. Answers the RSV's position, or nil."
+	"The identity authority's answer to a request for a further range, as a node's loop sends it (commitRange:); nothing when the node's loop is gone (TesseraCrash), as for an answer that comes after the process stopped serving."
+	^ [ self commitRange: aGrant ]
+		on: TesseraCrash
+		do: [ :e | e return: nil ]
+]
+
+{ #category : #world }
+TesseraHome >> worldRangeGranted: aGrant [
+	"The identity authority's answer to a request for a further range, as a simulated world delivers it (commitRange:), then the baton given back; a crash point, or an entry proposed by an incarnation that is gone, ends the turn."
+	[ self commitRange: aGrant.
+		log yield ]
+		on: TesseraCrash
+		do: [ :e | e return: log crashed ]
+]
+
+{ #category : #allocating }
+TesseraHome >> commitRange: aGrant [
+	"The identity authority's answer to a request for a further range (askForFurtherRanges), { kind. number. { low. high } }: committed as RSV in the leader's term when this replica leads and the number is still its kind's next (TM4's slice 4f5); otherwise dropped — a replica that does not lead needs nothing, a range already held needs nothing, and the next leader asks for it again by its number, the authority answering the same range. Answers the RSV's position, or nil; TesseraCrash when the replica's incarnation is gone."
 	| kind number |
 	kind := aGrant first.
 	number := aGrant at: 2.
@@ -1895,13 +1912,4 @@ TesseraHome >> rangeGranted: aGrant [
 					ifFalse: [ nil ] ] ]
 		on: TesseraLeadershipLost, TesseraLogExhausted
 		do: [ :e | e return: nil ]
-]
-
-{ #category : #world }
-TesseraHome >> worldRangeGranted: aGrant [
-	"The identity authority's answer to a request for a further range, as a simulated world delivers it (rangeGranted:), then the baton given back; a crash point, or an entry proposed by an incarnation that is gone, ends the turn."
-	[ self rangeGranted: aGrant.
-		log yield ]
-		on: TesseraCrash
-		do: [ :e | e return: log crashed ]
 ]
