@@ -116,6 +116,7 @@ TesseraGroupCase >> seed [
 TesseraGroupCase >> setUp [
 	| homeId opened |
 	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'tessera-group' utf8Encoded ])) reference.
+	self prepare: authority.
 	homeId := (authority request: #createHome) observation value.
 	configuration := self configure: (TesseraHomeConfiguration
 		home: homeId
@@ -282,4 +283,10 @@ TesseraGroupCase >> tearDown [
 		ifFalse: [ [ self ask: #fenceViolations ] on: Error do: [ :e | e return: #() ] ].
 	super tearDown.
 	self assert: found isEmpty description: 'the oracle found fence violations: ' , found printString
+]
+
+{ #category : #running }
+TesseraGroupCase >> prepare: anAuthority [
+	"The case's identity authority before it reserves the home's ranges: as it starts (a subclass may shrink its ranges, rangeSizes:, as a gate run may, and report them)."
+	^ anAuthority
 ]

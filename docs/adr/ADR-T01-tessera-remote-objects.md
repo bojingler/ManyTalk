@@ -2643,6 +2643,33 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     they keep (no commit until it was back, then within 60 s).
   - **Not yet.** A session's close and certification across processes (records 3 and 4), Q13's
     record once a pass.
+- **Further ranges** (slice 4f5, from 2026-12-03 15:4x; §1.1.1, Appendix A L3310; §7.2
+  L2411–L2421; 4f's Q12).
+  - **Keyed at the authority.** `TesseraAuthority range:of:for:incarnation:` answers the range of
+    a kind with that number among those reserved to the home's incarnation, in the order they
+    were reserved, the configuration's first: the recorded one to a repeat, a new one, recorded
+    (ARNG, the number its request key) before it is answered, when the number is the next, and a
+    refusal past the next or for another incarnation. So a lost answer, or a second leader that
+    asks for the range its predecessor obtained, reserves nothing more. `rangeSizes:` records a
+    gate run's smaller sizes (ARSZ [89, oids, effects]); the authority's ranges of one home are
+    contiguous, as before.
+  - **At the home.** The home's reservations of a kind are its configuration's range and every
+    range a committed RSV [79, homeId, kind, incarnation, number, low, high] added
+    (`furtherRanges`, applied state, element 24 of a checkpoint's content); a block is taken from
+    the next unused part of them, within one range (`nextBlockAbove:`). A leader whose unused
+    reservation of a kind is less than four blocks (`TesseraProfile furtherRangeBlocks`:
+    Appendix A's 2^16 OIDs and 2^10 effect IDs at its block sizes, a gate run's shrunk blocks
+    shrinking it) asks its port for the kind's next range by its number, outside the slot, once
+    ready and before every turn (`askForFurtherRanges`, `wantRange:`); the answer
+    (`rangeGranted:`) has the leader commit the RSV, log type `rangeReservation` (the port's
+    21st), in the readiness class (§2.4). An RSV of a number already held changes nothing. The
+    incarnation is 1: a clone or a restore, which would abandon it, is Phase 1's.
+  - **Carried.** On a simulated group the request and its answer are the leases' traffic
+    (`#rangeRequest`, `#rangeGrant`; the fault `#withholdRanges` has the authority answer no
+    range while it grants leases); across processes the node's loop sends [8, home,
+    incarnation, kind, number] on its connection to the authority and hands the answer [8, kind,
+    number, low, high] to the home; TM1's one-replica log asks nothing. A request lost with the
+    authority's absence is asked again before the next turn.
 - **The turn's work bound** (H3's use, both parts; 2026-12-03 07:5x to 13:xx; edition 16 §1.3,
   R5.4, R5.5; Appendix A, Turn work; G item 3; T47). The preconditions and the operation of a
   request run under `Transaction stepLimit: TesseraProfile turnWork key: turn workKey during:`

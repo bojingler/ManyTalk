@@ -80,3 +80,18 @@ TesseraAuthorityWireTest >> testWhatTheWireDoesNotKnowIsRefused [
 	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 7. 3. #[1] }) ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 2. nil }) ] raise: TesseraFrameError
 ]
+
+{ #category : #tests }
+TesseraAuthorityWireTest >> testAFurtherRangeCrossesTheWire [
+	"TM4's slice 4f5: a home's request for a further range, [8, home, incarnation, kind, number], and the authority's answer, [8, kind, number, low, high], cross unchanged; a kind that is neither OIDs nor effect IDs, or a range whose low is above its high, is refused."
+	| var request var answer |
+	request := TesseraAuthorityWire requestFrom: (TesseraAuthorityWire rangeRequest: { 1. 1. #effectIds. 2 }).
+	self assert: request first equals: #range:.
+	self assert: (request at: 2) first equals: { 1. 1. #effectIds. 2 }.
+	self assert: (self isDeeplyReadOnly: request).
+	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire rangeBytes: #oids number: 2 range: #(1048577 2097152)).
+	self assert: answer equals: { #range. #oids. 2. #(1048577 2097152) }.
+	self assert: (self isDeeplyReadOnly: answer).
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: #(8 1 1 3 2)) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: #(8 1 2 9 3)) ] raise: TesseraFrameError
+]

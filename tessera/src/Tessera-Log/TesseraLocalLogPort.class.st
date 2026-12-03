@@ -107,3 +107,9 @@ TesseraLocalLogPort >> blocksOf: aHome after: anIndex [
 	"None: the one replica's log commits each entry as it appends it, so every block is committed, and the home applies through the committed index before it takes a block (TesseraHome ensureReady)."
 	^ #()
 ]
+
+{ #category : #reservations }
+TesseraLocalLogPort >> wantRange: aRequest [
+	"Nothing: TM1's one-replica log asks no identity authority for a further range (TM4's slice 4f5), so its home holds its configuration's reservations alone."
+	^ self
+]

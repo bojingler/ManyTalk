@@ -1,4 +1,4 @@
-"I am the wire form of what a node says to the identity authority's process and what it answers (TM4's slice 4f4; Phase 0's single authority, §6.4.1, reached across processes), class side only: canonical encodings (TCE-1) of the port's own arrays, each a frame's payload (TesseraFrames). A request is [1] for the deployment's facts, [2, caller] for a session issued to a caller (its name's UTF-8 bytes), or [5, holder, group, request] for a voter's lease (§6.4.3; holder a machine ID, request its 16-byte request ID). An answer is [1, deployment, timeline, home, [oidLow, oidHigh], [effectLow, effectHigh], credential, floor, groupNumber, servingEpoch, machines, leaseMillis] for the facts every node of the deployment builds its home's configuration and its lease holder from; [2, statement] for a session (type 1); [6, request, statement] for a lease the authority granted (type 13), which may come on the connection long after its request, since a request waits for a transition; or [7, request or null, text] for a refusal, the lease request it refuses or null, and the authority's reason as UTF-8 bytes. Records 3 and 4 (a session's close and its certification) and 8 (ranges a leader asks for, TM4's slice 4f5) are kept free. What is decoded is read-only at every level (readOnly:), so that it crosses to an actor; a payload that is none of these, or whose fields are not of their kinds, is a TesseraFrameError."
+"I am the wire form of what a node says to the identity authority's process and what it answers (TM4's slice 4f4; Phase 0's single authority, §6.4.1, reached across processes), class side only: canonical encodings (TCE-1) of the port's own arrays, each a frame's payload (TesseraFrames). A request is [1] for the deployment's facts, [2, caller] for a session issued to a caller (its name's UTF-8 bytes), [5, holder, group, request] for a voter's lease (§6.4.3; holder a machine ID, request its 16-byte request ID), or [8, home, incarnation, kind, number] for a further range of a home's reservations by its number (kind 1 OIDs, 2 effect IDs; TM4's slice 4f5, §1.1.1). An answer is [1, deployment, timeline, home, [oidLow, oidHigh], [effectLow, effectHigh], credential, floor, groupNumber, servingEpoch, machines, leaseMillis] for the facts every node of the deployment builds its home's configuration and its lease holder from; [2, statement] for a session (type 1); [6, request, statement] for a lease the authority granted (type 13), which may come on the connection long after its request, since a request waits for a transition; [8, kind, number, low, high] for a further range; or [7, request or null, text] for a refusal, the lease request it refuses or null, and the authority's reason as UTF-8 bytes. Records 3 and 4 (a session's close and its certification) are kept free. What is decoded is read-only at every level (readOnly:), so that it crosses to an actor; a payload that is none of these, or whose fields are not of their kinds, is a TesseraFrameError."
 Class {
 	#name : #TesseraAuthorityWire,
 	#superclass : #IdentityObject,
@@ -7,12 +7,14 @@ Class {
 
 { #category : #answers }
 TesseraAuthorityWire class >> answerFrom: someBytes [
-	"What an answer says, read-only at every level: { #facts. facts } (the eleven fields factsBytes: takes), { #session. statement }, { #grant. request. statement } or { #refused. request or nil. text (a String) }."
+	"What an answer says, read-only at every level: { #facts. facts } (the eleven fields factsBytes: takes), { #session. statement }, { #grant. request. statement }, { #range. kind. number. { low. high } } or { #refused. request or nil. text (a String) }."
 	| structure |
 	structure := self structureOf: someBytes.
 	(structure first = 1 and: [ structure size = 12 ]) ifTrue: [ ^ self readOnly: { #facts. self factsFrom: structure allButFirst } ].
 	(structure first = 2 and: [ structure size = 2 and: [ (structure at: 2) class == ByteArray ] ]) ifTrue: [ ^ self readOnly: { #session. structure at: 2 } ].
 	(structure first = 6 and: [ structure size = 3 and: [ (structure at: 2) class == ByteArray and: [ (structure at: 3) class == ByteArray ] ] ]) ifTrue: [ ^ self readOnly: { #grant. structure at: 2. structure at: 3 } ].
+	(structure first = 8 and: [ structure size = 5 and: [ (#(1 2) includes: (structure at: 2)) and: [ (structure at: 3) isInteger and: [ self isRange: { structure at: 4. structure at: 5 } ] ] ] ]) ifTrue: [
+		^ self readOnly: { #range. #(#oids #effectIds) at: (structure at: 2). structure at: 3. { structure at: 4. structure at: 5 } } ].
 	(structure first = 7 and: [ structure size = 3 and: [ ((structure at: 2) isNil or: [ (structure at: 2) class == ByteArray ]) and: [ (structure at: 3) class == ByteArray ] ] ]) ifTrue: [ ^ self readOnly: { #refused. structure at: 2. (structure at: 3) utf8Decoded } ].
 	^ self refuse: 'no answer of the authority''s wire'
 ]
@@ -91,13 +93,15 @@ TesseraAuthorityWire class >> refusedBytes: aRequestOrNil text: aString [
 
 { #category : #requests }
 TesseraAuthorityWire class >> requestFrom: someBytes [
-	"{ selector. its arguments } of a request, read-only: #deployment with none, #session: with the caller's bytes, #lease: with { holder. group. request }."
+	"{ selector. its arguments } of a request, read-only: #deployment with none, #session: with the caller's bytes, #lease: with { holder. group. request }, #range: with { home. incarnation. kind. number } (kind #oids or #effectIds)."
 	| structure |
 	structure := self structureOf: someBytes.
 	(structure first = 1 and: [ structure size = 1 ]) ifTrue: [ ^ #(#deployment #()) ].
 	(structure first = 2 and: [ structure size = 2 and: [ (structure at: 2) class == ByteArray ] ]) ifTrue: [ ^ self readOnly: { #session:. { structure at: 2 } } ].
 	(structure first = 5 and: [ structure size = 4 and: [ (structure at: 2) class == ByteArray and: [ (structure at: 3) isInteger and: [ (structure at: 4) class == ByteArray ] ] ] ]) ifTrue: [
 		^ self readOnly: { #lease:. { structure allButFirst } } ].
+	(structure first = 8 and: [ structure size = 5 and: [ (structure allButFirst allSatisfy: [ :each | each isInteger ]) and: [ #(1 2) includes: (structure at: 4) ] ] ]) ifTrue: [
+		^ self readOnly: { #range:. { { structure at: 2. structure at: 3. #(#oids #effectIds) at: (structure at: 4). structure at: 5 } } } ].
 	^ self refuse: 'no request of the authority''s wire'
 ]
 
@@ -119,4 +123,16 @@ TesseraAuthorityWire class >> structureOf: someBytes [
 	structure := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
 	(structure isArray and: [ structure notEmpty and: [ structure first isInteger ] ]) ifFalse: [ ^ self refuse: 'not a form of the authority''s wire' ].
 	^ structure
+]
+
+{ #category : #requests }
+TesseraAuthorityWire class >> rangeRequest: aRequest [
+	"A home's request for a further range, { home. incarnation. kind. number } (kind #oids or #effectIds; TM4's slice 4f5)."
+	^ TesseraTce encode: { 8. aRequest first. aRequest at: 2. #(#oids #effectIds) indexOf: (aRequest at: 3). aRequest at: 4 }
+]
+
+{ #category : #answers }
+TesseraAuthorityWire class >> rangeBytes: aKind number: aNumber range: aRange [
+	"A further range the authority answered: [8, kind, number, low, high]."
+	^ TesseraTce encode: { 8. #(#oids #effectIds) indexOf: aKind. aNumber. aRange first. aRange last }
 ]

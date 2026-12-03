@@ -1,6 +1,6 @@
 "I am one TESSERA node's loop (the TESSERA session's TM3 design, slice 3c): I own everything of the node that blocks — its voter (TesseraRaftNode) over its store (a TesseraFileStore over the process's data directory), the listener its peers connect to, its connections to them and its deadlines — and I run in the one process that holds them (a connection is its process's, WS-MV3b), never in an actor, whose waiting turn would block its mailbox. Each pass (pass) answers the questions on my inbox — the home replica's port (TesseraNodeLogPort) and a controller put them there —, takes the connections peers made, reads every whole frame their connections hold (TesseraFrameReader; never waiting for one) and steps the voter on each message, fires the voter's deadlines, performs what the voter asks — a message written as a frame (TesseraPeerWire) on my connection to that peer, the home's waiting proposal answered on its reply cell once the voter committed it ({ index. term }) or left leadership first (#lost), the home told when the voter is elected (led) —, connects to every peer I hold no connection to once its backoff has passed, wakes the home where it asked to be woken (wake:), and tells the home to apply what the voter committed (applyThrough:, §2.2). A message to a peer I hold no connection to is lost, as Raft allows: the voter sends again; so is one beyond the frame bound, such as a checkpoint larger than a frame, which I note (#unsent). The home's ticks and inclusion records (§1.5) are appended by the voter as leader, which takes its commit index and then my monotonic clock's reading in microseconds (proposeTick:into:, proposeInclusion:into:); nobody waits for them. The home's full checkpoints (TM4's slice 4b) go to the voter's store on its question; after an inclusion record the store drops its log's prefix through the cut (#compactThrough, TM4's slice 4b2), committed entries some of which are gone are answered #compacted, and a leader's checkpoint the voter installs in place of entries is noted (#installed). Time is milliseconds since I started; timing is the voter's { electionMin. electionMax. heartbeat. batch } in milliseconds, the batch small enough that an append of entries at the entry bound fits a frame. stop answers the waiting proposal #lost, sets the life cell to 2 — so that the home's port answers its questions itself from then on and never waits on a loop that is gone —, answers what is still on the inbox, detaches the voter from its store and closes every connection. run: runs loops pass after pass, passMillis apart at least, until each is stopped: one in a node's process, three in one process for a test in one image.
 
-Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I start, my voter's lease holder and the identity authority's port (lease:authorityPort:): the holder becomes my voter's fence and reads the clock that counts through sleep afresh whenever it is asked (TesseraLeaseHolder timer:, hood item H13; L2694). Each pass, after my peers' frames and before the voter's deadlines, I read what the authority sent on my connection to it (readAuthority): a grant the holder takes (take:) makes the voter validate what it holds durably (revalidate), so that a voter whose lease had lapsed reports again at once; a refusal is noted. After the voter's actions I take the holder's validations, which no oracle reads in a process (counted for status), and, once its due time has come, send the request the holder has due (serviceLease) — a new one, or a repeat under the same ID on Appendix A's backoff — on my connection to the authority, which I make after a backoff when I hold none; a request is asked of the holder only while I hold a connection, and one lost with its connection is repeated on the holder's backoff. Without a holder I am TM3's plain loop. status's ninth element is { live. milliseconds remaining. validations } under a holder, nil without one."
+Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I start, my voter's lease holder and the identity authority's port (lease:authorityPort:): the holder becomes my voter's fence and reads the clock that counts through sleep afresh whenever it is asked (TesseraLeaseHolder timer:, hood item H13; L2694). Each pass, after my peers' frames and before the voter's deadlines, I read what the authority sent on my connection to it (readAuthority): a grant the holder takes (take:) makes the voter validate what it holds durably (revalidate), so that a voter whose lease had lapsed reports again at once; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5), the answer to a request the home put on my inbox (#wantRange) that I sent on the same connection (askRange:), or lost with it; a refusal is noted. After the voter's actions I take the holder's validations, which no oracle reads in a process (counted for status), and, once its due time has come, send the request the holder has due (serviceLease) — a new one, or a repeat under the same ID on Appendix A's backoff — on my connection to the authority, which I make after a backoff when I hold none; a request is asked of the holder only while I hold a connection, and one lost with its connection is repeated on the holder's backoff. Without a holder I am TM3's plain loop. status's ninth element is { live. milliseconds remaining. validations } under a holder, nil without one."
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
@@ -65,7 +65,7 @@ TesseraNodeLoop >> acceptPeers [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it; a tick, an inclusion record, a wake and a compaction have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:)."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it; a tick, an inclusion record, a wake, a compaction and a request for a further range have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:)."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -75,6 +75,7 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 	selector = #tick ifTrue: [ ^ self proposeTick: arguments first into: someActions ].
 	selector = #inclusion ifTrue: [ ^ self proposeInclusion: arguments first into: someActions ].
 	selector = #wake ifTrue: [ ^ self wakeAfter: arguments first token: (arguments at: 2) ].
+	selector = #wantRange ifTrue: [ ^ self askRange: arguments first ].
 	selector = #compactThrough ifTrue: [
 		^ [ raft store compactThrough: arguments first by: 1 ]
 			on: TesseraStoreRefused, TesseraLogFault
@@ -458,7 +459,7 @@ TesseraNodeLoop >> lease: aHolder authorityPort: aPort [
 
 { #category : #lease }
 TesseraNodeLoop >> readAuthority [
-	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a refusal is noted. A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
+	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5); a refusal is noted. A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
 	authorityReader isNil ifTrue: [ ^ self ].
 	[ 16 timesRepeat: [ | payload answer |
 		payload := authorityReader nextPayload.
@@ -469,7 +470,8 @@ TesseraNodeLoop >> readAuthority [
 				self guarded: [ raft revalidate ] otherwise: false.
 				leaseDueAt := 0.
 				self note: { #leased. holder remaining // 1000 } ] ].
-		answer first = #refused ifTrue: [ self note: { #leaseRefused. answer at: 3 } ] ] ]
+		answer first = #range ifTrue: [ self tellHome: #rangeGranted: arguments: { answer allButFirst asArray asReadOnlyCopy } ].
+		answer first = #refused ifTrue: [ self note: { #authorityRefused. answer at: 3 } ] ] ]
 		on: NetError, TesseraFrameError
 		do: [ :e | e return: self disconnectAuthority ]
 ]
@@ -518,4 +520,13 @@ TesseraNodeLoop >> disconnectAuthority [
 TesseraNodeLoop >> holder [
 	"My voter's lease holder, or nil without one."
 	^ holder
+]
+
+{ #category : #lease }
+TesseraNodeLoop >> askRange: aRequest [
+	"The home's request for a further range of its reservations, { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5), sent to the identity authority on my connection to it for the home's first incarnation; its answer comes back on that connection (readAuthority). Without a connection, or with one that fails, the request is lost, and the home asks again before its next turn."
+	authority isNil ifTrue: [ ^ self ].
+	[ TesseraFrames write: (TesseraAuthorityWire rangeRequest: { aRequest first. 1. aRequest at: 2. aRequest at: 3 }) on: authority ]
+		on: NetError
+		do: [ :e | e return: self disconnectAuthority ]
 ]

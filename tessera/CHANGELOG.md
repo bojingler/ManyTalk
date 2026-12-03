@@ -201,6 +201,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   whose nodes all start again while it is away commits once it is back. A node's elections now
   wait 2 to 4 s: under leases each durable write is followed by a synced record of eligibility,
   and a group starting again at once spent passes of more than a second catching up.
+- **Further ranges of a home's reservations** (TM4's slice 4f5; §1.1.1, Appendix A, Identity
+  reservations; §7.2 L2411–L2421): a leader whose unused OIDs or effect IDs fall below four
+  blocks asks the identity authority for the kind's next range by its number, outside the slot,
+  and commits the answer as an RSV entry; the home's blocks then come from every range it holds.
+  The authority answers each number with one range, recorded, so a lost answer or a second
+  leader never reserves another. On a simulated group the request travels with the leases'
+  traffic, across processes on the node's connection to the authority. While the authority
+  cannot be reached a home allocates from what is left, then refuses only work that allocates,
+  with `AllocationExhausted`, until the authority answers again; a gate run may shrink the
+  ranges (`TesseraAuthority rangeSizes:`) and reports them.
 - **The turn's work bound** (Appendix A, Turn work; edition 16 §1.3, R5.5; G item 3; T47): a
   request's preconditions and operation, and a query's evaluation, run under the profile's
   1,000,000 steps; a turn that goes past them is `NotAdmitted(LimitExceeded(turnWork))` (a query

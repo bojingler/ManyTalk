@@ -246,3 +246,20 @@ TesseraAuthorityLoopTest >> testTheDeploymentsFactsAreCachedForANodesRestart [
 	disk damage: TesseraNodeMain factsPath at: 30.
 	self should: [ TesseraNodeMain deploymentFactsAt: self port deployment: 'tessera-loop' utf8Encoded disk: disk ] raise: TesseraAuthorityRefused
 ]
+
+{ #category : #tests }
+TesseraAuthorityLoopTest >> testAFurtherRangeIsAnsweredByItsNumber [
+	"TM4's slice 4f5: the deployment's home asks the authority's process for its next range of OIDs by its number; the answer is the range that follows the first, and asking again for that number answers the same range; a number past the next is refused, and the connection goes on."
+	| socket var answer facts |
+	facts := self client facts.
+	socket := NetSocket connectToPort: self port timeoutMillis: 2000.
+	TesseraFrames write: (TesseraAuthorityWire rangeRequest: { 1. 1. #oids. 2 }) on: socket.
+	answer := TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000).
+	self assert: answer first equals: #range.
+	self assert: (answer at: 4) equals: { (facts at: 4) last + 1. (facts at: 4) last * 2 }.
+	TesseraFrames write: (TesseraAuthorityWire rangeRequest: { 1. 1. #oids. 2 }) on: socket.
+	self assert: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) = answer description: 'the same range again'.
+	TesseraFrames write: (TesseraAuthorityWire rangeRequest: { 1. 1. #oids. 9 }) on: socket.
+	self assert: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) first equals: #refused.
+	socket close
+]
