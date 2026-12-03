@@ -1732,8 +1732,25 @@ ways. A SmallInteger keys by its one tag bit since a14a0d93, in compiled code an
 `immediate_key` alike (`every_small_integer_has_one_inline_cache_key`); the row's 4 M fills fell
 to 44. The measuring arms were built from that commit.
 
-**The flag-off path changed** in one place: `send.rs`'s `send_at` reads its prelude and its
-method's activation through two functions (`send_prelude`, `send_found`), each
-`#[inline(always)]`, so that the JIT's send helper goes through the same prelude; the frame, the
-method cache, `run_for`'s dispatch and the return are as J1a left them. The flag-off rows are read
-in the slice's holds (B.9), the rule written before any number in the slice's notes.
+**The flag-off path changed** in one place: `send.rs`'s `send_at` reads its prelude and its method's
+activation through two functions (`send_prelude`, `send_found`), each `#[inline(always)]`, so that
+the JIT's send helper goes through the same prelude; the frame, the method cache, `run_for`'s
+dispatch and the return are as J1a left them; the re-review of def8e510 found `send_at::<Plain>`
+compiled to the same instructions as 038eee19's. The flag-off rows were read in the slice's holds
+(B.9), the rule written before any number in the slice's notes.
+
+**The flag-off guard rows and the JIT on** (B.9; `crates/mt-conformance/benches/RESULTS.md`, "J1b:
+the guard rows and the JIT on (WS-J1b)"; the rule written before any number: J1a's rows, the slice's
+binary with the JIT off against main's release build of its base, `3b1c0109`, at L0 and L1, medians
+of five, the arms alternating; a row above 1.03 at both layouts flagged). Two holds the night of
+2026-12-03, H1 03:13 to 03:32 under the reference executor and H2 04:13 to 04:38 on one worker, both
+in D150's form after 30 minutes without D55's quiet, the load a median of 7.0 % and 6.0 %, the
+slice's arm `a14a0d93`: **no row flagged**. With the JIT off the forty readings are 0.967 to 1.031
+of the base's — the highest, `loop` under the reference executor (1.030) and `SmallInteger` on one
+worker (1.031), both at L0, read 1.011 and 1.009 at L1 —, `Plain` 0.996 to 1.012, the programs 1.000
+to 1.016. Beside, the JIT on (one worker): `send` 0.08 of the base's time (J1a: 0.77), `loop` 0.095,
+`SmallInteger` 0.10, `Plain` 0.29 (J1a: 0.92), json 0.41 and the compiler 0.52 (J1a: 1.07 and 1.05,
+slower than the interpreter), `Array` 0.46, `object` 0.54, `Float` 0.85 to 0.88, `garbage` 0.88 to
+0.90 — the rows whose time is in primitives (`at:put:`, `basicNew`, Float arithmetic), which still
+go through the interpreter's own send, gain least; J1c reads the rows again with the oracle and the
+gates.

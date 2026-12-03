@@ -78,7 +78,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   budget or the table is full, the region is flushed whole in a world stop
   (`MANYTALK_JIT_CODE_BUDGET`, 16K to 1G, `64M` by default). `MANYTALK_JIT_STATS` writes the JIT's
   counts, exits by cause among them, as a command returns. The answers, exceptions and step counts
-  stay the interpreter's; `--jit off` is still the default.
+  stay the interpreter's; `--jit off` is still the default. With the JIT off its guard rows read
+  0.97 to 1.03 of main's at two layouts, no row above 1.03 at both; with it on, one worker, `send`
+  takes 0.08 of main's time, `Plain` 0.29, json 0.41 and the compiler 0.52, where J1a read 0.77,
+  0.92, 1.07 and 1.05 (`RESULTS.md`, "J1b: the guard rows and the JIT on (WS-J1b)"; readings under
+  the night's light load).
 
 ### Changed
 
