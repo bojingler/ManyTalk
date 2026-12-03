@@ -62,7 +62,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   JIT off, its guard rows read 0.96 to 1.04 of main's at two layouts, no row above 1.03 at both
   (`Plain` 1.00 to 1.01); with it on, `loop` takes 0.09 of main's time, `Plain` 0.92, and the
   send-heavy programs 1.05 to 1.08, every send two exits until J1b (`RESULTS.md`, "J1a: the
-  flag-off guard rows (WS-J1a)").
+  flag-off guard rows (WS-J1a)"). On the administrator's Windows machine (x86-64; slice WS-W4) the
+  JIT stays off with its one notice, the image suite under `--jit on` agrees with the reference
+  executor, and the guard rows read 0.97 to 1.04 of main's before J1a, none above 1.03 at both
+  layouts (`RESULTS.md`, "J1a on the administrator's Windows machine (WS-W4)").
 - **The JIT's second part: compiled sends and returns, behind `--jit on`** (ADR-036 F's J1b; the
   administrator's decisions D164 and D167; slice WS-J1b). A send in compiled code tries its
   worker's inline cache — the receiver's class index and the code-modification epoch it was filled
