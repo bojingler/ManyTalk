@@ -135,6 +135,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   takes its block above every block of the home in the voter's log, committed or not, through a
   new question of every log port, `blocksOf:after:`. `TesseraGroupAllocationTest` forces that
   order on a simulated group.
+- **An identity authority that stops and starts again** (TM4's slice 4f3, first step; §7.2
+  L2386, §7.6 L2697): the authority can be stopped in place and restarted on its journal, as the
+  simulated group's outages of the authority will need. While it is down, every act is refused
+  with `TesseraAuthorityUnavailable` and nothing is recorded; after its restart it knows every act
+  it recorded, has forgotten the requests that waited and a transition that was proposed but not
+  committed, and never reuses a transition's token. `leaseFacts` answers the group, the serving
+  epoch, the voters, the lease and Δ_guard. `TesseraAuthorityTest` covers the refusals, the
+  replay, the tokens and the actor's restart.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),

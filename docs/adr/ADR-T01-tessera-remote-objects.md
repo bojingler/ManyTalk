@@ -2409,6 +2409,30 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     unleased; after a restart only the record is eligible, and a later live lease validates
     what was durable, an acknowledgment then naming it; a vote is granted only as the eligible
     vote, and an unleased voter answers no vote request.
+- **The simulated group under leases** (slice 4f3, from 2026-12-03 10:3x; §6.4.3, §7.2 L2380–2386,
+  §7.6 L2693–2701; T39, T41, T45). The plan of its steps is the session's (from the code at
+  ed62ba5d): the voter's and the holder's hooks, an authority that stops, the world's lease
+  traffic, every group case under leases, the run's oracle, the authority's faults, the nodes'.
+  - **An authority that stops** (first step, 10:4x). The world stops and restarts the authority
+    actor in place, so that the references the tests, the homes and the world hold stay good:
+    `crash` detaches its journal, what the journal holds staying, forgets the waiting requests
+    and an outstanding proposal (which no record holds, L2697), and from then on every act —
+    homes, incarnations, ranges, sessions, certifications, expiries, the scaled `T_session`,
+    lease requests, proposals and commits — is refused by `TesseraAuthorityUnavailable`, a
+    `TesseraAuthorityRefused` of its own that says nothing of the request (L2386: new sessions
+    and ranges are refused while the authority is away), nothing recorded. `restart` replays
+    the journal's store under its writer's next incarnation (`TesseraAuthorityJournal
+    reopened`). The transitions' tokens go on counting across the restart, so that a commit of
+    a transition proposed before the crash is refused as no outstanding one — the 4f3 plan's
+    risk 3, where the world's event for that commit would otherwise meet a new transition of
+    the same token. What only inspects the authority (its clock, journal and counts, the trust
+    and lease values) stays answered while it is down. `leaseFacts` answers what the world
+    needs of the genesis to hold leases: `{ groupNumber. servingEpoch. machines. leaseDuration.
+    leaseGuard }`. Tested (`TesseraAuthorityTest`): every act refused while stopped and the
+    journal unchanged; after the restart the home, its range, the session and the grant (its
+    repeat answered with the recorded statement, L1707) known, nothing waiting, the old token
+    refused and never given again, a second crash and restart; the facts across a restart; the
+    actor refusing through a request and serving again after its restart.
 
 ## Implementation notes of slice tessera-hood-steplimit (H3, a step limit inside an attempt; 2026-12-02 23:42 to 2026-12-03 00:24)
 
