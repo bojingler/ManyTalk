@@ -49938,6 +49938,99 @@ under the exit stress, and `MANYTALK_JIT_CODE_BUDGET` at `4M` and `1M` on one wo
 exit stress and on 15 workers (1 083 to 24 406 flushes a run): each 2 009 passed, 0 failed, 130
 skipped, every outcome the oracle's.
 
+## J1b and J1c on the administrator's Windows machine (WS-W5)
+
+**The JIT off on x86-64 again, after J1b and J1c** (2026-12-03 from 22:14, the administrator's
+Windows machine, offered for the night at 22:04). J1b (compiled sends and returns, main `a7221c79`)
+changed code every build runs, the JIT off included — `mt-process`'s frame, `mt-platform`'s code
+region, the interpreter's send and return —, and J1c (the gates in `check.sh`, main `e1a21fcc`)
+added Rust as well: `manytalk`'s session (a setting reported and ignored, GC stress proved in
+force), `mt-heap`, `mt-interp`'s `jit.rs`. On Windows both had been checked by clippy for
+`x86_64-pc-windows-msvc` alone. There the JIT stays off: `--jit on` gives one notice and the session
+runs interpreted (ADR-036 C.1, D164 (5)). Every x86-64 build below is the toolchain the repository
+names (`stable`, rustc 1.99.1 `58cf8f9c3`, the Mac's).
+
+**Correctness** (untimed; a clone of main `e1a21fcc` built with the repository's flags):
+
+- `cargo test --release -p mt-core -p mt-platform -p mt-jit -p mt-process -p mt-interp -p mt-heap`:
+  679 passed, 0 failed, 2 ignored (`mt-heap`'s ephemeron pause reading, a release measurement for a
+  quiet machine, and `mt-platform`'s owner-only test that needs a token able to give a file another
+  owner); in debug the same and four `should_panic` tests of debug builds, 683 passed. On x86-64
+  `mt-jit` runs 8 of its tests, those that run compiled code (its module `arm64`) being macOS on
+  arm64's, and `mt-interp`'s `tests/jit.rs` (8, WS-K60's fix in their helper) return at once where
+  no region is given, as they say.
+- `cargo test --release -p manytalk --test jit` (J1b's two tests, J1c's third): the three pass, in
+  debug too, and none skips here: the doits of compiled sends and returns answer under `--workers 1
+  --jit on`, the exit stress, a 16K code budget, both, and four workers as under the reference
+  executor — here interpreted, the test's reading of the JIT's counts being macOS on arm64's alone
+  —; the epoch test's future ends on four workers with `--jit on`; and a malformed
+  `MANYTALK_GC_STRESS` is reported ignored while a valid one is counted (`gc_stress=`), which the
+  test asks of any platform.
+- The image suite (2 139 tests, the clone's release binary and its image), each run against
+  `--reference` through `tools/level0_diff.py results`: the default settings, `--workers 1 --jit on`
+  and, beside, `--parallel --jit on` (63 workers): each 2 009 passed, 0 failed, 130 skipped, every
+  outcome the oracle's (101 s under the reference executor, 96 s under the default, 103 s on one
+  worker, 106 s on 63). Under `--jit on` the suite's standard error held one line, the notice.
+- **The notice**, as WS-W4 read it: `manytalk: the JIT is off: Windows' executable memory comes with
+  slice J2 (ADR-036 C.1)` on standard error, once a session — `run --workers 1 --jit on`, the same
+  through `MANYTALK_JIT=on` and with the options before the command, `--parallel --jit on` on 63
+  workers, `verify --fixpoint --package Kernel-Objects --parallel --jit on`, the suite's two runs —,
+  and none with `--jit off`, without the flag, or under the reference executor with
+  `MANYTALK_JIT=on`. The exit status is the JIT off's: 0 with the answer `7`, 1 for an unhandled
+  `Error`, 1 for a syntax error, 0 for the fixpoint; `--jit on` under the reference executor is the
+  usage error, exit status 2, as on the Mac.
+- **`MANYTALK_JIT_STATS` where the JIT is off**: the session writes its one line as the command
+  returns, `jit-stats: <the command line>: compiled=0 refused=0 … entered=0 ic_fills=0 … flushes=0
+  exit_…=0 … gc_stress=0`, every count 0, beside the notice under `--jit on` (one worker and 63) and
+  alone without the flag and under the reference executor; with `MANYTALK_GC_STRESS=50` it counts
+  the collections forced (`gc_stress=318`), the JIT's counts 0; with `MANYTALK_JIT_STRESS=exit` and
+  `MANYTALK_JIT_CODE_BUDGET=1M` no setting is reported ignored, the counts 0; to a file it appends
+  the same line.
+- **`check.sh`'s JIT block** is not run on Windows, but its detection was, by hand: the clone's
+  lines from `jit_clean=(` to the failure's `exit 1`, verbatim, in the machine's Git Bash with the
+  clone's release binary (`./target/release/manytalk`, which Git Bash finds as `manytalk.exe`) and
+  the image at `target/check-level0/kernel.mtimage`, the JIT's settings set outside and cleared by
+  `jit_clean`. `uname -sm` answers `MINGW64_NT-10.0-26300 x86_64`, not `Darwin arm64`, so the step
+  prints its skip line, with the notice it got from `--parallel --jit on --eval nil`: `check.sh: the
+  JIT's gates skip on this system (MINGW64_NT-10.0-26300 x86_64), where --jit on runs interpreted
+  until slice J2: manytalk: the JIT is off: Windows' executable memory comes with slice J2 (ADR-036
+  C.1)`.
+- `cargo build --target aarch64-pc-windows-msvc -p manytalk` builds (debug, 13 s; the target is
+  installed for the toolchain `1.99.1`, the same rustc, so the build ran as `cargo +1.99.1`), and
+  `tools/pe_imports.py --machine arm64` reads an arm64 executable with the 8 MiB stack.
+
+**The flag-off guard rows** (B.9's rule as WS-J1a and WS-W4 applied it, written into the slice's
+records at 22:09, before any timed number): the rows — `platform_costs`' eight `interp` rows,
+`Plain` among them, and WS-J0A's two programs, the compiler and json, as WS-W4 ran them, each doit's
+own clock —; the arms — main `3b1c0109` (J1a, WS-W4's second arm) against main `e1a21fcc`, the JIT
+off (no flag) —, at L0 and L1; medians of five, the arms alternating run by run, a warm-up of each
+first, a whole row inside one hold; the reference executor and one worker of the parallel executor,
+as WS-W4's holds; **a row above 1.03 at both layouts is flagged** to the integrator, who takes it to
+the administrator before J2 builds on it (no merge criterion: both are merged). Between the arms the
+code changed by J1b, WS-K60 and J1c alone: `git diff --stat 3b1c0109 e1a21fcc -- crates` names 17
+files (3 967 lines added, 553 removed), changed by WS-J1b's eight commits, WS-K60's test fix
+(`mt-interp`'s `tests/jit.rs`), WS-J1c's `00c32ef4` and two commits of records to this file (`git
+log --full-history --no-merges 3b1c0109..e1a21fcc -- crates Cargo.lock`); outside `crates/`
+documents, `scripts/check.sh` and `tools/level0_diff.py` with its tests; `corpus/`, `web/`,
+`Cargo.lock` and the build's settings are unchanged, so every arm built the same image.
+
+**The builds**: each a release build of a `git archive` of its commit in a tree of its own,
+`RUSTFLAGS` the repository's flags for the target (the static C runtime, the 8 MiB main stack) with
+the linker's map, L1 with `-C metadata=placement-1` besides (ADR-026 C.1), as WS-W4 built its arms
+(`3b1c0109`'s builds differ from WS-W4's by the work directory's path in them); every arm ran one
+image, `3b1c0109`'s L0 build's, which all four built byte for byte, as WS-W4's arms and the release
+machine's did.
+
+| build | SHA-256 |
+|---|---|
+| `3b1c0109` L0 (base) | `1d6a39f3487f9058be89942b260fafd29a5072f2d67fe7e7ff49064a9d7ecebc` |
+| `3b1c0109` L1 (base) | `fff438ffda8fb3eaa76e6fa0b96417c851818cce68c0315a8d3162e82836d8db` |
+| `e1a21fcc` L0 | `90ece08f370540c9ad254c0e146c356775e04aa799e62ce04bc786de1815f7e8` |
+| `e1a21fcc` L1 | `d4b9b430620d60caf67fe5fbba88bd4255c671e45b10c7efdf83f20dbac7bb52` |
+| the image | `ace79b38dda6eebe08353e268c2bddc54b0f9ec0116cc039f38df0d821d1d04d` |
+
+(Work in progress: the holds run tonight under the machine's floor rule; the readings follow.)
+
 ## Commands
 
 ```
