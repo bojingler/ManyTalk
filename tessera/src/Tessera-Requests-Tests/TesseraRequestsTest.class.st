@@ -326,3 +326,14 @@ TesseraRequestsTest >> testTheFacadeSignalsASessionsAnswers [
 	dropped := [ Tessera answerOf: (TesseraResponse sessionRetired: nil revision: 9) ] on: TesseraSessionRetired do: [ :e | e return: e messageText ].
 	self assert: dropped equals: 'NoDisposition'
 ]
+
+{ #category : #tests }
+TesseraRequestsTest >> testAPreconditionPastTheWorkBoundIsNotAdmitted [
+	"A precondition is part of the turn's work (TesseraProfile turnWork; hood item H3): one that never ends is stopped at the bound, the request is NotAdmitted(LimitExceeded(turnWork)) at each of the façade's attempts (TesseraUnavailable), and the operation never runs."
+	| shop text |
+	shop := root.
+	self on: shop request: 'p0' stock: 'widget' count: 2.
+	text := [ Tessera atomicOn: shop requestId: (session requestId: 'p1') provided: { [ shop spin > 0 ] } do: [ shop reserve: 1 of: 'widget' ] ] on: TesseraUnavailable do: [ :e | e return: e messageText ].
+	self assert: text = 'not admitted: LimitExceeded(turnWork)' description: 'NotAdmitted at each attempt'.
+	self assert: (shop countOf: 'widget') equals: 2
+]

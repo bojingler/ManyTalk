@@ -75,6 +75,8 @@ browser tools.
 | A result is a value or a live reference to a remote object; anything else is recorded as a rejection (`#resultNotAValue`) | Only values and remote objects cross (T16) |
 | A precondition (`atomicOn:requestId:provided:do:`) that does not answer `true` records a rejection | §1.2, REJ reason 2 |
 | `publishDeeplyImmutable`, `deeplyImmutableCopy`, `isDeeplyImmutable` | Deep immutability (§1.1.3, T23) |
+| A turn's code runs under a work bound of 1,000,000 steps; past it the request is `NotAdmitted(LimitExceeded(turnWork))` (a query `Unavailable`), recorded nowhere, and no handler or `ensure:` block inside outlives it | Edition 16 §1.3, R5.5: the home's own work for the three primitives above and for `enqueue:` is charged one step per object frozen or copied, or an instruction's encoded bytes / 64 (T47) |
+| A remote object's class (and its superclasses below `TesseraObject`) may not define `identityHash`, `==`, `isRemote`, `instVarAt:`, `instVarAt:put:`, or `basicNew` on its class side: a home with such a class does not open | The home sends them to a turn's objects with the work bound paused, where no method of yours may run (T47) |
 
 ## Keys, sessions and retries
 
@@ -101,7 +103,9 @@ browser tools.
 
 The profile P0-default-22's bounds hold (`TesseraProfile`), and a turn that passes one is
 `NotAdmitted` and records nothing: at most sixteen effects or 64 KiB of encoded instructions, a
-result of 64 KiB, a transition charged 960 KiB (R5.5), an entry of 1 MiB. A turn with effects is
+result of 64 KiB, a transition charged 960 KiB (R5.5), an entry of 1 MiB, 1,000,000 steps of
+work (`LimitExceeded(turnWork)`; the port's steps, not edition 16's bytecodes, so the numbers are
+not identical under both executors). A turn with effects is
 also refused, `NotAdmitted(OutboxBacklogExceeded)`, when its outbox items do not fit what is left
 of the home's outbox quota (32 MiB of pending items, §2.4); a turn without effects is not. The
 group's storage is shared out by class (§2.4): requests and reads may fill an eighth of each

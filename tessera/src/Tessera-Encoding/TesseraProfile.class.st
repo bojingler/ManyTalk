@@ -62,7 +62,7 @@ TesseraProfile class >> transitionBound [
 
 { #category : #turns }
 TesseraProfile class >> turnWork [
-	"Appendix A, Turn work: at most 1,000,000 bytecodes (on ManyTalk: steps, ADR-T01 G item 3)."
+	"Appendix A, Turn work: at most 1,000,000 bytecodes (on ManyTalk: steps, ADR-T01 G item 3), enforced by TesseraHome on a request's preconditions and operation and on a query's evaluation (Transaction stepLimit:key:during:, hood item H3), the home's own work for TESSERA §1.1.3's primitives and enqueue: charged by edition 16's R5.5 column (T47); past it NotAdmitted(LimitExceeded(turnWork))."
 	^ 1000000
 ]
 

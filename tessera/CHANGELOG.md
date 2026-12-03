@@ -182,10 +182,21 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   authority's key; two broken holders — one keeping its lease across a restart, one measuring a
   lease from its request's last sending — are caught by the run's oracle, while the holder as it
   is passes the same schedules.
+- **The turn's work bound** (Appendix A, Turn work; edition 16 §1.3, R5.5; G item 3; T47): a
+  request's preconditions and operation, and a query's evaluation, run under the profile's
+  1,000,000 steps; a turn that goes past them is `NotAdmitted(LimitExceeded(turnWork))` (a query
+  `Unavailable`), recorded nowhere, and no handler or cleanup inside it outlives the bound. The
+  home's own work for `publishDeeplyImmutable`, `deeplyImmutableCopy` and `enqueue:` is charged
+  by edition 16's column — one step per object frozen or copied, an instruction's encoded bytes /
+  64 — instead of its own steps, so §7.2's 2,000-object price list fits the bound. A class of a
+  home may not define `identityHash`, `==`, `isRemote`, `instVarAt:`, `instVarAt:put:` or a
+  class-side `basicNew`, which the home sends to a turn's objects with the bound paused; a home
+  whose class does is refused when it opens.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),
-  T44 (restoration after TM7), T45 (the lease cases as Phase 0a runs them).
+  T44 (restoration after TM7), T45 (the lease cases as Phase 0a runs them), T47 (the home's work
+  counted by edition 16's column, through a pause and a charge of the step limit).
 
 ### Under the hood
 

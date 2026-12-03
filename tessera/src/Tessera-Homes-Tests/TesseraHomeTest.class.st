@@ -807,3 +807,62 @@ TesseraHomeTest >> testTheConfigurationCarriesTheBoundsOfAGateRun [
 	self assert: scaled manifest equals: configuration manifest.
 	self should: [ configuration withMaxBatch: 2 ] raise: Error
 ]
+
+{ #category : #tests }
+TesseraHomeTest >> testATurnPastTheWorkBoundIsNotAdmittedAndRecordsNothing [
+	"Appendix A, Turn work; edition 16 §1.3: an operation that never ends is stopped at the bound (TesseraProfile turnWork; hood item H3, ADR-T01 G item 3), NotAdmitted(LimitExceeded(turnWork)); nothing is recorded, its retry is stopped the same, and the home goes on."
+	| before refused again |
+	before := self entries.
+	refused := self submit: #spin with: #() token: 't1'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(turnWork)'.
+	self assert: self entries equals: before.
+	self assert: (self lookUp: #spin with: #() token: 't1') kind equals: #unrecorded.
+	again := self submit: #spin with: #() token: 't1'.
+	self assert: again text equals: #'LimitExceeded(turnWork)'.
+	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't2') isCommitted
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAHandlerInsideTheTurnDoesNotOutliveTheWorkBound [
+	"The bound ends the whole attempt: a handler of every exception and an ensure: block around the loop do not run (hood item H3), so the turn is NotAdmitted(LimitExceeded(turnWork)) as without them, and the store it made before the loop is gone."
+	| refused |
+	refused := self submit: #spinGuarded with: #() token: 't1'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(turnWork)'.
+	self assert: (self query: #sold with: #()) result equals: 0
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAQueryPastTheWorkBoundIsUnavailable [
+	"A strict query is bounded as a turn is: one that never ends is stopped at the bound and answered Unavailable(LimitExceeded(turnWork)), as the home answers a query any refusal."
+	| answer |
+	answer := self query: #spin with: #().
+	self assert: answer kind equals: #unavailable.
+	self assert: answer text equals: #'LimitExceeded(turnWork)'.
+	self assert: (self query: #sold with: #()) result equals: 0
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAHomeWhoseClassDefinesWhatTheWalkSendsDoesNotOpen [
+	"T47, main's review of the pause: the home walks a turn's objects with its work bound paused, so no method of the application may run there. A class of the home that defines what the walk sends its objects (TesseraObjectCodec walkSelectors) — here instVarAt:, a loop that never ends — is refused when the home opens, and the home publishes nothing."
+	| other configuration replica refused |
+	other := self ask: authority to: #createHome.
+	configuration := TesseraHomeConfiguration
+		home: other
+		timeline: 1
+		group: 'group-1' utf8Encoded
+		root: #TesseraShopFixture
+		classes: #(#TesseraShopFixture #TesseraOverridingFixture)
+		serials: (authority request: #reserveOidsFor:incarnation: with: other with: 1) observation value
+		effects: (authority request: #reserveEffectIdsFor:incarnation: with: other with: 1) observation value
+		manifest: (TesseraSha384 digestOf: 'tessera-homes-test' utf8Encoded)
+		credential: (self ask: authority to: #credentialBytes)
+		floor: (self ask: authority to: #floorBytes).
+	self assert: (TesseraObjectCodec overridesOf: TesseraOverridingFixture) equals: #(#instVarAt:).
+	self assert: (TesseraObjectCodec overridesOf: TesseraShopFixture) isEmpty.
+	replica := TesseraHome spawnWith: configuration log: (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-2' utf8Encoded ])) reference.
+	refused := [ self ask: replica to: #open. nil ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
+	self assert: refused notNil description: 'the home is refused'.
+	self assert: (refused includesSubstring: 'instVarAt:') description: refused
+]

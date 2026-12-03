@@ -34,9 +34,10 @@ TesseraObjectCodec >> applyAll: someVersions [
 
 { #category : #publishing }
 TesseraObjectCodec >> childrenOf: anObject [
-	(anObject isKindOf: TesseraObject) ifTrue: [ ^ (1 to: anObject class allInstanceVariableNames size) collect: [ :i | anObject instVarAt: i ] ].
-	(anObject isKindOf: ByteBuffer) ifTrue: [ ^ #() ].
-	(anObject isKindOf: Dictionary) ifTrue: [ ^ anObject keys asArray , anObject values asArray ].
+	"The objects a persistent object holds: a resident's slots (read by instVarAt:, which a class of a home may not define — walkSelectors — and counted by Behavior allInstanceVariableNamesOf:, without a message to its class), none of a ByteBuffer's, a Dictionary's keys and values, a sequence's elements."
+	(self is: anObject kindOf: TesseraObject) ifTrue: [ ^ (1 to: (Behavior allInstanceVariableNamesOf: (Behavior classOf: anObject)) size) collect: [ :i | anObject instVarAt: i ] ].
+	(self is: anObject kindOf: ByteBuffer) ifTrue: [ ^ #() ].
+	(self is: anObject kindOf: Dictionary) ifTrue: [ ^ anObject keys asArray , anObject values asArray ].
 	^ anObject asArray
 ]
 
@@ -131,10 +132,13 @@ TesseraObjectCodec >> indexedOfDictionary: aDictionary [
 
 { #category : #testing }
 TesseraObjectCodec >> isPersistent: anObject [
-	"Whether anObject is one of the home's own persistent objects: a resident or a kernel collection — never a stand-in, which names an object of its home by its OID (ADR-T01 D.1)."
-	anObject isValue ifTrue: [ ^ false ].
+	"Whether anObject is one of the home's own persistent objects: a resident or a kernel collection — never a stand-in, which names an object of its home by its OID (ADR-T01 D.1). Told by its class, read without a message to it (is:kindOf:, isValue:)."
+	| class |
+	(self isValue: anObject) ifTrue: [ ^ false ].
 	(self isStandIn: anObject) ifTrue: [ ^ false ].
-	^ (anObject isKindOf: TesseraObject) or: [ self class kernelCollectionClasses includes: anObject class ]
+	(self is: anObject kindOf: TesseraObject) ifTrue: [ ^ true ].
+	class := Behavior classOf: anObject.
+	^ self class kernelCollectionClasses anySatisfy: [ :each | each == class ]
 ]
 
 { #category : #encoding }
@@ -147,9 +151,10 @@ TesseraObjectCodec >> namedVersionOf: anObject oid: anOid [
 
 { #category : #applying }
 TesseraObjectCodec >> newInstanceOf: aClass size: aSize [
-	aClass == Array ifTrue: [ ^ Array new: aSize ].
-	aClass == ByteBuffer ifTrue: [ ^ ByteBuffer new: aSize ].
-	(aClass == OrderedCollection or: [ aClass == Set or: [ aClass == Dictionary ] ]) ifTrue: [ ^ aClass new ].
+	"A new object of aClass: a kernel collection of aSize, or a resident by basicNew, which a class of a home may not define on its class side (walkClassSelectors). Compared by the kernel's classes' ==, never aClass's."
+	Array == aClass ifTrue: [ ^ Array new: aSize ].
+	ByteBuffer == aClass ifTrue: [ ^ ByteBuffer new: aSize ].
+	(OrderedCollection == aClass or: [ Set == aClass or: [ Dictionary == aClass ] ]) ifTrue: [ ^ aClass new ].
 	^ aClass basicNew
 ]
 
@@ -230,8 +235,8 @@ TesseraObjectCodec >> versionOf: anObject [
 
 { #category : #testing }
 TesseraObjectCodec >> isStandIn: anObject [
-	"A stand-in answers isKindOf: and isRemote itself (ADR-T01 D.3); a resident answers isRemote false."
-	^ (anObject isKindOf: RemoteObject) and: [ anObject isRemote ]
+	"A stand-in answers isRemote itself, from RemoteStandIn's own methods (ADR-T01 D.3); a resident answers isRemote false — and a class of a home may not define isRemote (walkSelectors), so that the send runs no application method."
+	^ (self is: anObject kindOf: RemoteObject) and: [ anObject isRemote ]
 ]
 
 { #category : #copying }
@@ -257,24 +262,24 @@ TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock [
 
 { #category : #copying }
 TesseraObjectCodec >> emptyCopyOf: anObject [
-	"A new, empty object of anObject's class, of its size where the class is indexed."
-	(anObject isKindOf: TesseraObject) ifTrue: [ ^ self newInstanceOf: anObject class size: 0 ].
-	^ self newInstanceOf: anObject class size: anObject size
+	"A new, empty object of anObject's class (read without a message to it), of its size where the class is indexed."
+	(self is: anObject kindOf: TesseraObject) ifTrue: [ ^ self newInstanceOf: (Behavior classOf: anObject) size: 0 ].
+	^ self newInstanceOf: (Behavior classOf: anObject) size: anObject size
 ]
 
 { #category : #copying }
 TesseraObjectCodec >> fillCopy: aCopy of: anOriginal from: someCopies [
-	"Fill aCopy with anOriginal's children, each its copy in someCopies or, if it has none, itself."
+	"Fill aCopy with anOriginal's children, each its copy in someCopies or, if it has none, itself; told by anOriginal's class, read without a message to it."
 	| mapped |
 	mapped := [ :each | someCopies at: each ifAbsent: [ each ] ].
-	(anOriginal isKindOf: TesseraObject) ifTrue: [
-		1 to: anOriginal class allInstanceVariableNames size do: [ :i | aCopy instVarAt: i put: (mapped value: (anOriginal instVarAt: i)) ].
+	(self is: anOriginal kindOf: TesseraObject) ifTrue: [
+		1 to: (Behavior allInstanceVariableNamesOf: (Behavior classOf: anOriginal)) size do: [ :i | aCopy instVarAt: i put: (mapped value: (anOriginal instVarAt: i)) ].
 		^ aCopy ].
-	(anOriginal isKindOf: ByteBuffer) ifTrue: [ ^ self fillBytes: aCopy from: anOriginal asByteArray ].
-	(anOriginal isKindOf: Dictionary) ifTrue: [
+	(self is: anOriginal kindOf: ByteBuffer) ifTrue: [ ^ self fillBytes: aCopy from: anOriginal asByteArray ].
+	(self is: anOriginal kindOf: Dictionary) ifTrue: [
 		anOriginal keysAndValuesDo: [ :key :value | aCopy at: (mapped value: key) put: (mapped value: value) ].
 		^ aCopy ].
-	anOriginal class == Array ifTrue: [
+	Array == (Behavior classOf: anOriginal) ifTrue: [
 		1 to: anOriginal size do: [ :i | aCopy at: i put: (mapped value: (anOriginal at: i)) ].
 		^ aCopy ].
 	anOriginal do: [ :each | aCopy add: (mapped value: each) ].
@@ -304,4 +309,46 @@ TesseraObjectCodec >> slotsOf: anObject [
 	(anObject isKindOf: ByteBuffer) ifTrue: [ ^ #() ].
 	named := (1 to: anObject class allInstanceVariableNames size) collect: [ :i | anObject instVarAt: i ].
 	^ named asArray , ((1 to: anObject basicSize) collect: [ :i | anObject basicAt: i ]) asArray
+]
+
+{ #category : #testing }
+TesseraObjectCodec >> is: anObject kindOf: aClass [
+	"Whether anObject's class is aClass or inherits from it, read without a message to anObject or to its class (Behavior classOf:, superclassOf:): the home walks a turn's objects with its step limit paused, where no method of an application's class may run (T47; main's review of the pause)."
+	| var class |
+	class := Behavior classOf: anObject.
+	[ nil == class ] whileFalse: [
+		aClass == class ifTrue: [ ^ true ].
+		class := Behavior superclassOf: class ].
+	^ false
+]
+
+{ #category : #testing }
+TesseraObjectCodec >> isValue: anObject [
+	"Whether anObject is a value, told by its class (Behavior isValueClass: of Behavior classOf:), without a message to it."
+	^ Behavior isValueClass: (Behavior classOf: anObject)
+]
+
+{ #category : #walking }
+TesseraObjectCodec class >> walkSelectors [
+	"What the home's walk over a turn's objects — publication, freezing, copying, their snapshots — sends to a resident, an object of a class of the home, where no send-free form exists: the identity tables' identityHash and ==, isRemote (a stand-in answers it from the kernel), and the slots' instVarAt: and instVarAt:put:. The walk runs with the turn's step limit paused (T47), so a class of a home may not define them (overridesOf:; TesseraHome open refuses such a class): no method of an application then runs uncounted. Everything else the walk asks of an object's class it reads without a message (Behavior classOf:, superclassOf:, allInstanceVariableNamesOf:, isValueClass:)."
+	^ #(#identityHash #== #isRemote #instVarAt: #instVarAt:put:)
+]
+
+{ #category : #walking }
+TesseraObjectCodec class >> walkClassSelectors [
+	"What the walk sends to a class of the home itself: basicNew, for a copy (deeplyImmutableCopy)."
+	^ #(#basicNew)
+]
+
+{ #category : #walking }
+TesseraObjectCodec class >> overridesOf: aClass [
+	"The selectors of walkSelectors (instance side) and walkClassSelectors (class side) that aClass, or a superclass of it below RemoteObject, defines; read without a message to the classes (Behavior includesSelector:in:, superclassOf:, classSideOf:)."
+	| found var class |
+	found := OrderedCollection new.
+	class := aClass.
+	[ nil == class or: [ RemoteObject == class ] ] whileFalse: [
+		self walkSelectors do: [ :each | (Behavior includesSelector: each in: class) ifTrue: [ found add: each ] ].
+		self walkClassSelectors do: [ :each | (Behavior includesSelector: each in: (Behavior classSideOf: class)) ifTrue: [ found add: each ] ].
+		class := Behavior superclassOf: class ].
+	^ found asArray
 ]

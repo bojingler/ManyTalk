@@ -324,3 +324,19 @@ TesseraShopFixture >> replace: aLabel count: anInteger [
 	items at: aLabel put: (TesseraItemFixture label: aLabel count: anInteger).
 	^ anInteger
 ]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> spin [
+	"A turn that never ends, for the work bound (TesseraProfile turnWork; hood item H3): the home stops it at the bound."
+	| var n |
+	n := 0.
+	[ n >= 0 ] whileTrue: [ n := n + 1 ].
+	^ n
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> spinGuarded [
+	"spin after a store, inside a handler of every exception and an ensure: block: the bound ends the turn all the same, neither runs, and the store is rolled back (hood item H3: no handler inside the attempt sees it)."
+	sold := 7.
+	^ [ [ self spin ] on: Exception do: [ :e | e return: -1 ] ] ensure: [ sold := -1 ]
+]

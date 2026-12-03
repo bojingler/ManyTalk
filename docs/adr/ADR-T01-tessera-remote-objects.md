@@ -2569,6 +2569,50 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     (L2394's rule); the followers' validation stalled, an entry written but not acknowledged
     or committed until it resumes, its retry then answered with its receipt (L2681–L2683, beyond
     0a). L2686–L2687 show nothing with expiry as the revocation and stay with restoration (T44).
+- **The turn's work bound** (H3's use, both parts; 2026-12-03 07:5x to 13:xx; edition 16 §1.3,
+  R5.4, R5.5; Appendix A, Turn work; G item 3; T47). The preconditions and the operation of a
+  request run under `Transaction stepLimit: TesseraProfile turnWork key: turn workKey during:`
+  (`leaveFromRequest:arguments:blocks:key:`, `evaluateRequest:operation:in:`), a strict query's
+  and a stale read's evaluation under `stepLimit:during:` (`leaveFromQuery:arguments:`); at the
+  bound the kernel ends the whole attempt, no handler or `ensure:` block inside it running, and
+  `evaluateLeaving:` maps the `TransactionFailure` (`isStepLimit`) to
+  `NotAdmitted(LimitExceeded(turnWork))`, a query's to `Unavailable(LimitExceeded(turnWork))`;
+  nothing is recorded and no ID is lost (IDs are taken after the evaluation). What the home does
+  after the evaluation — publishing, encoding, charging the transition — is not counted.
+  - **The home's own work for a primitive.** Wired with H3's first part alone, the bound counted
+    the home's Smalltalk implementation of §1.1.3's primitives — about 3,500 steps per object a
+    `publishDeeplyImmutable` froze (`isKindOf:` alone about 136 a call), so that no more than
+    about 300 objects could be published in a turn, where §7.2's case publishes 2,000 "within
+    the turn-work bound". With the second part (T47) the home does that work with the bound
+    paused (`Transaction uncounted:key:` under the turn's `workKey`, a fresh `IdentityObject`)
+    and charges R5.4's extra-work column (`chargeSteps:key:`): the objects frozen for
+    `publishDeeplyImmutable` and for `deeplyImmutableCopy` (each copy is frozen), whether it then
+    succeeds or fails (an `ensure:`); none for `isDeeplyImmutable`; an outbox instruction's
+    encoded bytes / 64, rounded up (`chargeOfInstruction:`). Every other step of the turn's code
+    counts one, the port's step (a primitive one step, the executors' counts not identical;
+    difference 3).
+  - **Nothing of the application inside the pause** (main's review of the amendment): the walk
+    over a turn's objects asks an object's class without a message to it — `Behavior classOf:`,
+    a superclass walk (`TesseraObjectCodec is:kindOf:`), `Behavior isValueClass:`
+    (`isValue:`), `Behavior allInstanceVariableNamesOf:` — and compares classes by the kernel's
+    classes' `==`; what it must still send to a resident has no send-free form: the identity
+    tables' `identityHash` and `==`, `isRemote` (a stand-in answers it from RemoteStandIn's own
+    methods), `instVarAt:` and `instVarAt:put:`, and on the class side `basicNew`
+    (`TesseraObjectCodec walkSelectors`, `walkClassSelectors`). A home whose classes define one of
+    those, themselves or in a superclass below RemoteObject (`overridesOf:`), does not open
+    (`TesseraHome open`, `refusedClasses`): the rule for an application's classes, which the
+    guide states. The same rule makes the commit's encoding of a turn's objects, outside any
+    bound, safe from such a class.
+  - **Tested.** `TesseraHomeTest`: a turn that never ends is `NotAdmitted(LimitExceeded(
+    turnWork))`, recorded nowhere, its retry stopped the same, the home going on; a handler of
+    every exception and an `ensure:` block inside do not outlive the bound and the store before
+    the loop is gone; a query that never ends is `Unavailable(LimitExceeded(turnWork))`; the
+    price-list cases of §7.2 — 2,000 objects of 1 KiB published, refused only at the transition
+    bound; the list at the bound; three turns publishing one list — pass again under the bound;
+    a home whose class defines `instVarAt:` as a loop that never ends does not open.
+    `TesseraRequestsTest`: a precondition that never ends is not admitted at each of the
+    façade's attempts and the operation never runs. The reflection gap of the key is H's (G item
+    3, ADR-019 B.12's known limit).
 
 ## Implementation notes of slice tessera-hood-steplimit (H3, a step limit inside an attempt; 2026-12-02 23:42 to 2026-12-03 00:24)
 

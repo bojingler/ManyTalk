@@ -62,6 +62,8 @@ Tessera atomicOn: stock requestId: id do: [
 | A clean block: no `self`, `super`, instance or class-side variable, `thisContext`, outer `var` cell or non-local return (`isClean`); otherwise `CleanBlockError` before sending | it is rebuilt at the home from its code and captured values |
 | Answer a value or a remote object; anything else is recorded as a rejection | only values and remote objects leave a home |
 | `publishDeeplyImmutable`, `deeplyImmutableCopy`, `isDeeplyImmutable` for immutable graphs | TESSERA §1.1.3 |
+| At most 1,000,000 steps of work; past them `NotAdmitted(LimitExceeded(turnWork))`, recorded nowhere | Edition 16 §1.3, R5.5; the three primitives and `enqueue:` charged by R5.5's column (T47) |
+| A `TesseraObject` subclass may not define `identityHash`, `==`, `isRemote`, `instVarAt:`, `instVarAt:put:` or a class-side `basicNew`; its home does not open | The home sends them to a turn's objects with the work bound paused (T47) |
 | Stay within the profile's bounds (`TesseraProfile`: 16 effects, a 64 KiB result, a 960 KiB transition, a 1 MiB entry); past one the request is `NotAdmitted`, nothing recorded. A request with effects is also `NotAdmitted(OutboxBacklogExceeded)` while the home's outbox (32 MiB of pending items) has no room for them, and any request `NotAdmitted(ResourceExhausted)` while the group's storage for requests is full | Appendix A, §2.4 |
 
 ## Reading the answers
