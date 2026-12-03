@@ -80,6 +80,11 @@ struct Session {
 
 /// A session under `mode` with the JIT `setting` (`JIT_OFF`, `JIT_ON`, `JIT_STRESS`).
 fn open(mode: Mode, setting: u8) -> Session {
+    open_with_budget(mode, setting, mt_jit::REGION_BYTES)
+}
+
+/// [`open`] with the region's code budget (A.4).
+fn open_with_budget(mode: Mode, setting: u8, budget: usize) -> Session {
     let opened =
         open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
     let persisted = opened.roots.clone();
@@ -97,7 +102,7 @@ fn open(mode: Mode, setting: u8) -> Session {
     if setting != JIT_OFF {
         interp
             .world
-            .enable_jit(setting == JIT_STRESS)
+            .enable_jit(setting == JIT_STRESS, budget)
             .expect("a code region on this machine");
     }
     Session {
@@ -133,11 +138,23 @@ impl Session {
             .expect("spawn")
     }
 
-    /// The answer's `printString`, or the run's outcome when it does not end with one.
+    /// The answer's `printString`, or the run's outcome when it does not end with one — an
+    /// unhandled exception by its class's name ([`unhandled`](Self::unhandled)), since its address
+    /// depends on what was allocated (the JIT's table allocates too).
     fn answer(&self, run: &Run) -> String {
         match run {
             Run::Done(v) if v.is_reference() => String::from_utf8_lossy(self.heap.bytes(*v)).into(),
             Run::Terminated(Termination::Unhandled(e)) => self.unhandled(*e),
+            other => format!("{other:?}"),
+        }
+    }
+
+    /// A step's outcome as [`answer`](Self::answer) gives a run's, an unhandled exception through
+    /// [`unhandled`](Self::unhandled).
+    fn outcome(&self, step: Step) -> String {
+        match step {
+            Step::Done(v) if v.is_reference() => String::from_utf8_lossy(self.heap.bytes(v)).into(),
+            Step::Terminated(Termination::Unhandled(e)) => self.unhandled(e),
             other => format!("{other:?}"),
         }
     }
@@ -181,16 +198,7 @@ impl Session {
         loop {
             match self.interp.run_for(&mut self.heap, &mut process, quantum) {
                 Step::Continue | Step::Yield => {}
-                Step::Done(v) if v.is_reference() => {
-                    return (
-                        String::from_utf8_lossy(self.heap.bytes(v)).into(),
-                        process.steps,
-                    );
-                }
-                Step::Terminated(Termination::Unhandled(e)) => {
-                    return (self.unhandled(e), process.steps);
-                }
-                other => return (format!("{other:?}"), process.steps),
+                other => return (self.outcome(other), process.steps),
             }
         }
     }
@@ -244,7 +252,7 @@ fn answers(setting: u8) -> Vec<String> {
 /// Skips a test where the system gives no executable region (off macOS on arm64: slice J2); on
 /// macOS on arm64 the region must be given.
 fn region_available() -> bool {
-    let given = mt_jit::Region::new().is_ok();
+    let given = mt_jit::Region::new(mt_jit::REGION_BYTES, false).is_ok();
     assert!(
         given || !cfg!(all(target_os = "macos", target_arch = "aarch64")),
         "macOS on arm64 gives the JIT its region (ADR-036 C.2)"
@@ -269,8 +277,8 @@ fn the_jit_answers_as_the_interpreter() {
     let on = answers(JIT_ON);
     let t = mt_interp::jit::take_totals();
     assert!(
-        t.compiled > 50 && t.entries > 100 && t.exits[mt_jit::EXIT_STEP_INSTR as usize] > 100,
-        "the JIT compiled, ran and exited at sends: {t:?}"
+        t.compiled > 50 && t.entries > 100 && t.helper_sends > 100 && t.ic_fills > 20,
+        "the JIT compiled, ran, sent through its helper and filled inline caches: {t:?}"
     );
     for ((doit, a), b) in DOITS.iter().zip(&off).zip(&on) {
         assert_eq!(a, b, "JIT on: {doit}");
@@ -423,5 +431,135 @@ fn the_reference_executor_runs_no_compiled_code() {
     );
     let t = mt_interp::jit::take_totals();
     assert_eq!((t.compiled, t.entries), (0, 0), "{t:?}");
+    mt_interp::jit::collect_stats(false);
+}
+
+/// A.4: the doits under the smallest code budget, the region flushed many times (in a world stop,
+/// at a turn of `run_jit`), answer as the interpreter.
+#[test]
+fn the_doits_answer_as_the_interpreter_under_a_small_code_budget() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doits: Vec<String> = DOITS.iter().map(|d| d.to_string()).collect();
+    let run = |setting, budget| {
+        let mut session = open_with_budget(Mode::Parallel { workers: 1 }, setting, budget);
+        doits.iter().map(|d| session.eval(d)).collect::<Vec<_>>()
+    };
+    let off = run(JIT_OFF, mt_jit::REGION_BYTES);
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let small = run(JIT_ON, mt_jit::MIN_BUDGET);
+    let t = mt_interp::jit::take_totals();
+    assert_eq!(small, off, "a small budget");
+    assert!(t.flushes > 5, "the region flushed: {t:?}");
+    let stressed = run(JIT_STRESS, mt_jit::MIN_BUDGET);
+    assert_eq!(stressed, off, "a small budget under the exit stress");
+    mt_interp::jit::collect_stats(false);
+}
+
+/// A process whose compiled frames another worker takes over (its mirror, caches and
+/// continuations its own, empty): stepped in quanta with the worker's JIT forgotten between them,
+/// it answers and counts as the interpreter does.
+#[test]
+fn a_process_moving_workers_mid_chain_answers_as_the_interpreter() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    // Chains of compiled frames: a block's recursion, and the kernel's sort and printing.
+    let doits = [
+        "| var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f value: n - 1) + (f \
+         value: n - 2) ] ]. f value: 14",
+        "(((1 to: 300) asArray collect: [ :i | i * 7 \\\\ 101 ]) asSortedCollection: [ :a :b | a \
+         >= b ]) asArray",
+        "(2 raisedTo: 200) printString size + (100 factorial printString size)",
+    ];
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    let want: Vec<(String, u64)> = doits.iter().map(|d| session.steps(d, 997)).collect();
+    for setting in [JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        for quantum in [13, 997] {
+            for (doit, want) in doits.iter().zip(&want) {
+                let mut process = session.process(doit);
+                let got = loop {
+                    session.interp.jit_forget();
+                    match session
+                        .interp
+                        .run_for(&mut session.heap, &mut process, quantum)
+                    {
+                        Step::Continue | Step::Yield => {}
+                        other => break (session.outcome(other), process.steps),
+                    }
+                };
+                assert_eq!(&got, want, "setting {setting}, quantum {quantum}: {doit}");
+            }
+        }
+    }
+}
+
+/// Every frame compiled code pushes — a compiled send's callee at an inline cache's hit, a callee
+/// the send helper activates — is stamped from the process's generation counter beside the frame
+/// stack's header as `Process::push_frame` stamps it: advanced once a push, never reset, so that
+/// a `FrameRef` of a frame gone never names a live one (ADR-036 B.10; the integrator's note of
+/// 2026-12-03 for TESSERA's meters keyed on `FrameRef`). The counter ends where the interpreter's
+/// ends — the same pushes, each advancing it once —, and at every quantum's end the frames'
+/// stamps rise strictly from the bottom to the top, the top's at most the counter.
+#[test]
+fn a_compiled_push_advances_the_generation_as_an_interpreted_one() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doits = [
+        "(((1 to: 300) asArray collect: [ :i | i * 7 \\\\ 101 ]) asSortedCollection: [ :a :b | a \
+         >= b ]) asArray",
+        "(2 raisedTo: 200) printString size + (100 factorial printString size)",
+        "| var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f value: n - 1) + (f \
+         value: n - 2) ] ]. f value: 12",
+    ];
+    // The answer, the steps and the generation counter at the end, the stamps checked at every
+    // quantum's end.
+    let run = |session: &mut Session, doit: &str, quantum: u32| -> (String, u64, u64) {
+        let mut process = session.process(doit);
+        loop {
+            let step = session
+                .interp
+                .run_for(&mut session.heap, &mut process, quantum);
+            let counter = process.frames.generation();
+            let stamps: Vec<u64> = process.frames.iter().map(|f| f.generation).collect();
+            assert!(
+                stamps.windows(2).all(|w| w[0] < w[1])
+                    && stamps.last().is_none_or(|&top| top <= counter),
+                "stamps {stamps:?} under the counter {counter}: {doit}"
+            );
+            match step {
+                Step::Continue | Step::Yield => {}
+                other => return (session.outcome(other), process.steps, counter),
+            }
+        }
+    };
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    let want: Vec<(String, u64, u64)> = doits.iter().map(|d| run(&mut session, d, 997)).collect();
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    for setting in [JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        for quantum in [13, 997] {
+            for (doit, want) in doits.iter().zip(&want) {
+                assert_eq!(
+                    &run(&mut session, doit, quantum),
+                    want,
+                    "setting {setting}, quantum {quantum}: {doit}"
+                );
+            }
+        }
+    }
+    let t = mt_interp::jit::take_totals();
+    assert!(
+        t.ic_fills > 10 && t.entered > 10,
+        "compiled code pushed frames (the caches filled, callees entered): {t:?}"
+    );
     mt_interp::jit::collect_stats(false);
 }

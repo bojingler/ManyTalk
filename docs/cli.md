@@ -588,19 +588,22 @@ then no longer carries —; the rule step at the stop's end holds it within the 
 ### The JIT
 
 **`--jit on|off`** ([ADR-036](adr/ADR-036-jit.md); the administrator's decisions D164 and D167;
-slice WS-J1a) says whether the session runs compiled code. Without it `MANYTALK_JIT=on|off`, then
-`off`; another word is a usage error, exit status 2. `run`, `test`, `serve`, `verify --fixpoint`
-and `mcp` take it, before the command or after it.
+slices WS-J1a and WS-J1b) says whether the session runs compiled code. Without it
+`MANYTALK_JIT=on|off`, then `off`; another word is a usage error, exit status 2. `run`, `test`,
+`serve`, `verify --fixpoint` and `mcp` take it, before the command or after it.
 
 - **`off`**, the default until slice J5's go/no-go (D164 (2)): the interpreter alone.
 - **`on`**: a process outside transactions and Level 0 (the `Plain` mode, ADR-036 D.1) runs each
   method and block, at its first activation, as arm64 code compiled from its bytecodes, on the
   interpreter's own frames, so that every exit leaves an interpreter frame and the interpreter
-  takes over there (B.1). In this first part (slice J1a) compiled code runs the straight-line
-  stretches between sends — temporaries, instance variables through the access check, literals,
-  sealed globals, the special selectors' SmallInteger and identity cases, jumps, closures'
-  creation —, and every send and every return exits to the interpreter, which executes it, compiled
-  code going on at the next instruction; slice J1b adds compiled sends and returns. **`on` needs
+  takes over there (B.1). Compiled code runs temporaries, instance variables through the access
+  check, literals, sealed globals, the outer temporaries, the special selectors' SmallInteger and
+  identity cases, jumps and closures' creation (slice J1a), and since slice J1b sends and returns:
+  a send goes through its inline cache — a compiled method's frame pushed and its code entered —
+  or through the interpreter's own send (a primitive, a marker method such as `ensure:`,
+  `doesNotUnderstand:`), the code of a method or block it activates entered at once; a return
+  pops its frame and goes on in its caller's code. `thisContext`, a non-local return and the global
+  stores stay the interpreter's (A.5). **`on` needs
   the parallel executor** (`--parallel` or `--workers N`): with the reference executor, the default
   or `--reference`, it is a usage error ("`--jit on` needs the parallel executor …"), since the
   reference executor stays the interpreter and the oracle (B.8); there `MANYTALK_JIT=on` is
@@ -611,10 +614,18 @@ counts are the interpreter's (B.3) — but its speed. Where the system gives no 
 anywhere but macOS on arm64 in this release (Windows' comes with slice J2), or a binary re-signed
 with the hardened runtime and no `allow-jit` entitlement (C.5 item 6) — the session runs
 interpreted, with one notice on standard error (`manytalk: the JIT is off: …`; C.1). The code
-lives in one region of 64 MiB of address space per process (C.1), each worker compiling its own;
-once it is full, methods not yet compiled run interpreted (the region's flush comes with slice
-J1b). `MANYTALK_JIT_STRESS=exit`, a test setting, makes every entry point of compiled code exit
-once before it runs (B.1's exit stress).
+lives in one region per process (C.1), shared by the workers — a method is compiled once, by the
+first worker that runs it (A.3) —, under a code budget: **`MANYTALK_JIT_CODE_BUDGET`**, a size
+with `K`, `M` or `G` (powers of 1024) from `16K` to `1G`, `64M` by default (A.4; another value is
+reported on standard error and ignored). Once the budget or the region's table is full, the region
+is flushed whole in a world stop and methods compile afresh as they run; a small budget is the
+flush's test. `MANYTALK_JIT_STRESS=exit`, a test setting, makes every entry point of compiled code
+— every poll and every continuation after a send among them — exit once before it runs (B.1's
+exit stress). `MANYTALK_JIT_STATS` names a file (or `1` or `stderr`) to which the command appends,
+as it returns, one line of the JIT's counts — methods compiled and refused, entries, the sends
+made through the interpreter, inline caches filled, flushes, exits by cause (`jit-stats: <the
+command line>: compiled=… exit_step_return=…`) —, a reading beside the measurements (ADR-036 E.5),
+nothing a program observes.
 
 ## 3. Each command's own options
 
@@ -1282,6 +1293,8 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_GC_FROZEN_CODE` | `--gc-frozen-code` | all four sessions and `mcp` | Reported and ignored | ADR-033 H.3 |
 | `MANYTALK_JIT` | `--jit` | all four sessions and `mcp`, under the parallel executor | Reported and ignored | ADR-036 B.1, B.8 |
 | `MANYTALK_JIT_STRESS=exit` | — | all four sessions and `mcp` with the JIT on | Any other value is reported and ignored | ADR-036 B.1 |
+| `MANYTALK_JIT_CODE_BUDGET` | — | all four sessions and `mcp` with the JIT on | Reported and ignored (the default, `64M`) | ADR-036 A.4 |
+| `MANYTALK_JIT_STATS` | — | every command | A file it cannot append to is reported on standard error; unset, nothing is collected | ADR-036 E.5 |
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Ignored unless a whole number | [development.md](development.md#debugging-and-fault-injection) |
 | `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
@@ -1289,9 +1302,9 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_SUPERVISOR_LIMITS` | — | `mcp`, `serve --project --mcp` (the supervisor) | `name=seconds` pairs, separated by commas, over the defaults ([`mcp`](#mcp), "Supervision"); a malformed value is reported on standard error and the defaults kept | ADR-035 J.6, J.11 |
 | `SystemRoot` | — | `serve --open` and `mcp --open` on Windows | Unset: `C:\Windows` | ADR-024 B.3 |
 
-The option wins over its variable. `MANYTALK_JIT_STRESS`, `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER`
-and `MANYTALK_LEDGER_WATCH` are debugging aids and test knobs the shipped binary reads too
-(`MANYTALK_JIT_STRESS`: [the JIT](#the-jit)):
+The option wins over its variable. `MANYTALK_JIT_STRESS`, `MANYTALK_JIT_CODE_BUDGET`,
+`MANYTALK_JIT_STATS`, `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER` and `MANYTALK_LEDGER_WATCH` are
+debugging aids and test knobs the shipped binary reads too (the first three: [the JIT](#the-jit)):
 `MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker, in either executor, with a
 full world stop each time (`N=1`: at every allocation), turning a missed root into a prompt failure;
 `MANYTALK_GC_EAGER=1` creates the copy threads with the heap instead of after the first collection

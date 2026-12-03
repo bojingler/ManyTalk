@@ -48,18 +48,27 @@ carries the kernel written in ManyTalk, built from `corpus/` (§8): among it the
 (`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
 web tools with their server (§9).
 
-The JIT (ADR-036; slice WS-J1a; `--jit on`, off by default). `mt-jit` compiles a method's or
-block's bytecodes into arm64 code by templates that run on the interpreter's own frame records
-and value stack, so that every exit leaves an interpreter frame at a `pc` and the interpreter takes
-over there (B.1); `mt-interp`'s `run_jit`, which `run_for` chooses for a `Plain` quantum while the
-session's JIT is on, enters compiled code at the frame's entry point and steps the interpreter
-between. Its first part compiles the straight-line stretches between sends — every send and return
-exits — under the invariants of ADR-036 B: no oop in machine code, ADR-002's check inline with
-its misses re-executed by the interpreter, every reference store through the store site's helper,
-the interpreter's polls and step counts, `locate`'s checks. The code lives in one `MAP_JIT` region
-of `mt-platform`'s (`CodeRegion`, W^X per thread), each worker compiling its own; the process's two
-stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the frame record `#[repr(C)]` with a code
-field (ADR-003's amendment), for every build. The reference executor never compiles (B.8).
+The JIT (ADR-036; slices WS-J1a and WS-J1b; `--jit on`, off by default). `mt-jit` compiles a
+method's or block's bytecodes into arm64 code by templates that run on the interpreter's own frame
+records and value stack, so that every exit leaves an interpreter frame at a `pc` and the
+interpreter takes over there (B.1); `mt-interp`'s `run_jit`, which `run_for` chooses for a `Plain`
+quantum while the session's JIT is on, enters compiled code at the frame's entry point and steps the
+interpreter between, under the invariants of ADR-036 B: no oop in machine code, ADR-002's check
+inline with its misses re-executed by the interpreter, every reference store through the store
+site's helper, the interpreter's polls and step counts, `locate`'s checks. Since slice J1b sends and
+returns are compiled: a send tries its worker's inline cache — the receiver's class index and the
+code-modification epoch it was filled under, held as data, no oop — and pushes the callee's frame
+record and jumps into its code; on a miss it calls the interpreter's own send (`send_prelude`, the
+one function the interpreter's send and the caches' fill go through), entering the code of a frame
+the send pushed; a return pops its frame and jumps to its caller's continuation, which the worker
+finds in its own table by the send site the caller's record names. The code lives in one `MAP_JIT`
+region of `mt-platform`'s (`CodeRegion`, W^X per thread) with one code table shared by the workers
+(compiled once, published under the table's lock, an `isb` before a worker's first jump into code of
+a newer generation: ADR-015's H11); the table holds its methods weakly (the world's weak array), and
+once the code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full the region is flushed whole
+in a world stop. The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the
+frame record `#[repr(C)]` with a code field (ADR-003's amendments), for every build. The reference
+executor never compiles (B.8).
 
 The platform layer (ADR-024 B). ManyTalk runs on macOS and, from 0.2.0 on, Windows 11; every
 difference between them is an item or an arm under `cfg(windows)` beside the macOS code, so macOS

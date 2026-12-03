@@ -466,6 +466,27 @@ JIT off included:
 What the larger record and the stack type cost the interpreter is read by the flag-off guard rows
 (ADR-036 B.9; `crates/mt-conformance/benches/RESULTS.md`, "J1a: the flag-off guard rows (WS-J1a)").
 
+## Amendment (ADR-036 B.10: the code field as compiled sends use it; slice WS-J1b, 2026-12-02)
+
+The record's layout is unchanged; what its code field holds is J1b's (ADR-036 B.10 as built):
+
+- **`jit_index` and `jit_flush`** name an entry of the session's one code table (A.3's P2: code is
+  shared by the workers since slice J1b) under the region's flush count, which every flush
+  advances to a number no earlier table or flush used: a frame another worker ran last finds its
+  code where it left it, a frame from before a flush finds it gone.
+- **`jit_cont` is not an address**: it holds the send site's ordinal in its method plus one, 0 for
+  none, beside `jit_cont_pc`, the `pc` after that send. A compiled return looks the continuation up
+  in the returning worker's own table of the caller's code by that ordinal and jumps there only
+  when its `pc` is the caller's `pc` and `jit_cont_pc`, the caller's code field current: a frame
+  record is the runtime's to write, so compiled code jumps only to addresses of its own tables
+  (memory safety does not rest on the runtime, ADR-036 B.10). B.10's "the native continuation"
+  is this ordinal; the lookup costs a bounds check and two loads over the address's one.
+- **Who writes it**: compiled code, at every send (the frame's `pc`, `jit_cont_pc` and `jit_cont`)
+  and in every frame record it pushes (the callee's index and the flush count, no continuation);
+  `run_jit`'s look, when it stamps a frame with its code found afresh (the continuation cleared
+  then, since it belonged to the code the field named before). The interpreter still never reads or
+  writes it.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

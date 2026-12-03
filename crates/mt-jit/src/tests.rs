@@ -20,14 +20,39 @@ fn bytecodes(instrs: &[Instruction]) -> Vec<u8> {
 }
 
 fn helpers() -> Helpers {
-    Helpers { create_block: 0 }
+    Helpers {
+        create_block: 0,
+        send: 0,
+    }
+}
+
+/// An immediate's key in the inline caches is its class's (slice WS-J1b): every SmallInteger one
+/// key, whatever its value's low bits (the suite's `send` row refilled its cache at every send
+/// while the key was the word's three low bits).
+#[test]
+fn every_small_integer_has_one_inline_cache_key() {
+    let keys: Vec<Option<u32>> = [0i64, 1, 2, 3, -1, -2, 1 << 40]
+        .into_iter()
+        .map(|v| super::immediate_key(Oop::small_integer(v).unwrap()))
+        .collect();
+    assert!(
+        keys.iter().all(|&k| k == keys[0] && k.is_some()),
+        "{keys:?}"
+    );
+    assert_ne!(
+        super::immediate_key(Oop::character(65).unwrap()),
+        keys[0],
+        "a Character's key is its own"
+    );
+    assert_eq!(super::immediate_key(Oop::NULL), None);
 }
 
 #[test]
-fn the_trampoline_assembles() {
-    let (code, exit) = compile::trampoline();
-    assert!(exit > 0 && exit < code.len());
-    assert_eq!(code.len() % 4, 0);
+fn the_trampolines_assemble() {
+    let prefix = compile::prefix();
+    assert!(prefix.exit > 0 && prefix.exit < prefix.helper && prefix.helper < prefix.bytes.len());
+    assert_eq!(prefix.bytes.len() % 4, 0);
+    assert!(prefix.bytes.len() <= super::PREFIX);
 }
 
 /// The tag bytes compiled code tests are the records' first bytes (ADR-036 B.10).
@@ -69,9 +94,10 @@ fn the_entry_points_are_b1s_with_their_depths() {
     let info = MethodInfo {
         bytecodes: &code,
         num_temps: 2,
+        num_args: 0,
         literals: 1,
     };
-    let out = compile::compile(&info, false, 0x1000, helpers()).unwrap();
+    let out = compile::compile(&info, false, 0x1000, 0x2000, helpers(), 0).unwrap();
     let pcs: Vec<(u32, u32)> = out.entries.iter().map(|e| (e.pc, e.depth)).collect();
     let decoded: Vec<u32> = {
         let mut pcs = Vec::new();
@@ -82,12 +108,14 @@ fn the_entry_points_are_b1s_with_their_depths() {
         }
         pcs
     };
-    // pc 0 (depth 0); the sendSpecial's own pc (depth 2) and the pc after it (depth 1, the send);
-    // the pc after the send (depth 1, the return).
+    // pc 0 (depth 0); the pc after the first push, whose check can miss (depth 1, finding 4 of
+    // the review of slice WS-J1a); the sendSpecial's own pc (depth 2) and the pc after it, the
+    // send's own (depth 1); the pc after the send (depth 1, the return).
     assert_eq!(
         pcs,
         vec![
             (decoded[0], 0),
+            (decoded[1], 1),
             (decoded[2], 2),
             (decoded[3], 1),
             (decoded[4], 1)
@@ -95,8 +123,15 @@ fn the_entry_points_are_b1s_with_their_depths() {
     );
     assert_eq!(out.max_depth, 2);
     assert!(out.entries.iter().all(|e| e.entry == e.resume));
+    // Two send sites, each continuing at the entry point after it (slice WS-J1b).
+    let conts: Vec<(u32, u32)> = out.conts.iter().map(|c| (c.pc, c.depth)).collect();
+    assert_eq!(conts, vec![(decoded[3], 1), (decoded[4], 1)]);
+    for c in &out.conts {
+        let e = out.entries.iter().find(|e| e.pc == c.pc).unwrap();
+        assert_eq!(c.entry, e.entry);
+    }
     // Under the stress each entry's resumption lies past its stress exit.
-    let stressed = compile::compile(&info, true, 0x1000, helpers()).unwrap();
+    let stressed = compile::compile(&info, true, 0x1000, 0x2000, helpers(), 0).unwrap();
     assert!(stressed.entries.iter().all(|e| e.resume == e.entry + 4));
 }
 
@@ -107,13 +142,14 @@ fn unverified_and_unresolved_code_is_refused() {
         MethodInfo {
             bytecodes: code,
             num_temps: 0,
+            num_args: 0,
             literals: 0,
         }
     }
     // A pop of nothing.
     let code = bytecodes(&[I::Pop, I::ReturnMethod]);
     assert_eq!(
-        compile::compile(&info(&code), false, 0, helpers()).err(),
+        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
         Some(CompileError::Unverified)
     );
     // Depths that disagree where two paths meet: true jumps over a push.
@@ -125,17 +161,17 @@ fn unverified_and_unresolved_code_is_refused() {
         I::ReturnMethod,
     ]);
     assert_eq!(
-        compile::compile(&info(&code), false, 0, helpers()).err(),
+        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
         Some(CompileError::Unverified)
     );
     // A jump past the end.
     let code = bytecodes(&[I::Jump(200), I::PushNil, I::ReturnMethod]);
     assert_eq!(
-        compile::compile(&info(&code), false, 0, helpers()).err(),
+        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
         Some(CompileError::Unresolved)
     );
     assert_eq!(
-        compile::compile(&info(&[]), false, 0, helpers()).err(),
+        compile::compile(&info(&[]), false, 0, 0, helpers(), 0).err(),
         Some(CompileError::Undecodable)
     );
 }
@@ -149,14 +185,17 @@ mod arm64 {
     use mt_platform::CodeRegion;
     use mt_process::{Frame, FrameKind, Process};
 
+    use std::sync::atomic::AtomicU64;
+
     use crate::a64::{Asm, R};
-    use crate::{EXIT_RESULT, EXIT_STEP_INSTR, Jit, MethodInfo, Region, Runtime, View};
+    use crate::{EXIT_RESULT, EXIT_STEP_CONTEXT, Jit, Lookup, MethodInfo, Region, Runtime, View};
 
     /// A safe runtime as a careless one might be (the review of slice WS-J1a): its `create_block`
     /// keeps the frame and the operand count the shim checks, but may replace the value stack's
     /// storage by a clone (capacity = length), and may give no view after its first.
     struct Careless {
         heap: Heap,
+        epoch: AtomicU64,
         clone_stack: bool,
         views: u32,
         views_given: u32,
@@ -174,6 +213,8 @@ mod arm64 {
                 nil: int(0),
                 true_object: int(1),
                 false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
             })
         }
 
@@ -186,11 +227,19 @@ mod arm64 {
         }
     }
 
-    /// `createBlock` then `pushes` pushes and a send (an exit), run on a frame of no method: the
-    /// exit's cause and the value stack's length.
+    /// A table entry of `hash` (no runtime half compares it).
+    fn add(jit: &mut Jit, hash: u32) -> u32 {
+        match jit.find_or_add(hash, |_| false, |_| true) {
+            Lookup::Found(idx) => idx,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `createBlock` then `pushes` pushes and `pushThisContext` (an exit), run on a frame of no
+    /// method: the exit's cause and the value stack's length.
     fn careless_run(clone_stack: bool, views: u32, pushes: usize) -> (u32, usize) {
-        let region = Region::new().expect("a MAP_JIT region");
-        let mut jit = Jit::new(region, false);
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut jit = Jit::new(region);
         let mut code = Vec::new();
         Instruction::CreateBlock {
             block: 0,
@@ -200,17 +249,14 @@ mod arm64 {
         for _ in 0..pushes {
             Instruction::PushNil.encode(&mut code);
         }
-        Instruction::Send {
-            selector: 0,
-            arity: 0,
-        }
-        .encode(&mut code);
+        Instruction::PushThisContext.encode(&mut code);
         let info = MethodInfo {
             bytecodes: &code,
             num_temps: 0,
+            num_args: 0,
             literals: 1,
         };
-        let idx = jit.add(1234).unwrap();
+        let idx = add(&mut jit, 1234);
         jit.compile(idx, &info).unwrap();
         let at = jit.entry(idx, 0, false).expect("an entry at pc 0");
         let receiver = Oop::small_integer(1).unwrap();
@@ -225,6 +271,7 @@ mod arm64 {
             .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
         let mut rt = Careless {
             heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
             clone_stack,
             views,
             views_given: 0,
@@ -270,8 +317,8 @@ mod arm64 {
         for k in 0..100 {
             heap.set_slot(next, k, sentinel);
         }
-        let region = Region::new().expect("a MAP_JIT region");
-        let mut jit = Jit::new(region, false);
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut jit = Jit::new(region);
         let mut code = Vec::new();
         // Slot 11 + 29 = 40, below the byte object's SIZE (80, in bytes).
         Instruction::PushLiteral(29).encode(&mut code);
@@ -279,9 +326,10 @@ mod arm64 {
         let info = MethodInfo {
             bytecodes: &code,
             num_temps: 0,
+            num_args: 0,
             literals: 100,
         };
-        let idx = jit.add(99).unwrap();
+        let idx = add(&mut jit, 99);
         jit.compile(idx, &info).unwrap();
         let at = jit.entry(idx, 0, false).unwrap();
         let receiver = Oop::small_integer(1).unwrap();
@@ -296,6 +344,7 @@ mod arm64 {
             .push(Frame::new(FrameKind::Method, bytes, 1, 0, receiver));
         let mut rt = Careless {
             heap,
+            epoch: AtomicU64::new(0),
             clone_stack: false,
             views: 1,
             views_given: 0,
@@ -311,9 +360,488 @@ mod arm64 {
     /// after the call ends the run at once.
     #[test]
     fn a_careless_runtime_cannot_make_compiled_code_write_past_the_stack() {
-        assert_eq!(careless_run(false, 2, 64), (EXIT_STEP_INSTR, 1 + 1 + 64));
-        assert_eq!(careless_run(true, 2, 64), (EXIT_STEP_INSTR, 1 + 1 + 64));
+        assert_eq!(careless_run(false, 2, 64), (EXIT_STEP_CONTEXT, 1 + 1 + 64));
+        assert_eq!(careless_run(true, 2, 64), (EXIT_STEP_CONTEXT, 1 + 1 + 64));
         assert_eq!(careless_run(true, 1, 64), (EXIT_RESULT, 1 + 1));
+    }
+
+    /// A safe runtime whose send leaves the frames otherwise than any send does (slice WS-J1b): it
+    /// pushes `pushes` operands and, with `frame`, a method activation whose base lies far past
+    /// the value stack, then answers that the send went.
+    struct CarelessSender {
+        heap: Heap,
+        epoch: AtomicU64,
+        pushes: usize,
+        frame: bool,
+    }
+
+    impl Runtime for CarelessSender {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _process: &mut Process, _literal: u32) -> bool {
+            false
+        }
+
+        fn send(
+            &mut self,
+            process: &mut Process,
+            _kind: crate::SendKind,
+            _arity: u32,
+        ) -> crate::SendOutcome {
+            for _ in 0..self.pushes {
+                process.stack.push(Oop::small_integer(5).unwrap());
+            }
+            if self.frame {
+                process.frames.push(Frame::new(
+                    FrameKind::Method,
+                    Oop::NULL,
+                    1 << 30,
+                    3,
+                    Oop::NULL,
+                ));
+            }
+            crate::SendOutcome::Went(None)
+        }
+    }
+
+    /// `send` of literal 0 with no argument, then `pushThisContext` (an exit), on a frame of no
+    /// method: the exit's cause, the value stack's length and the frames' count.
+    fn careless_send(pushes: usize, frame: bool) -> (u32, usize, usize) {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut jit = Jit::new(region);
+        let mut code = Vec::new();
+        Instruction::PushSelf.encode(&mut code);
+        Instruction::Send {
+            selector: 0,
+            arity: 0,
+        }
+        .encode(&mut code);
+        Instruction::PushThisContext.encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let idx = add(&mut jit, 77);
+        jit.compile(idx, &info).unwrap();
+        let at = jit.entry(idx, 0, false).unwrap();
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        let mut rt = CarelessSender {
+            heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
+            pushes,
+            frame,
+        };
+        let (cause, _) = jit.run(&mut process, &mut rt, at, 1_000_000).unwrap();
+        assert!(process.stack.len() <= process.stack.capacity());
+        (cause, process.stack.len(), process.frames.len())
+    }
+
+    /// The send helper's checks (slice WS-J1b): a send that leaves the caller's operands as the
+    /// instruction does goes on in compiled code (here to the exit after it); one that leaves
+    /// more, or pushes a frame whose code the worker does not hold (its base far past the stack),
+    /// hands the frames to `run_jit` (`reenter`), compiled code entering nothing.
+    #[test]
+    fn a_careless_runtimes_send_cannot_make_compiled_code_run_on_its_frames() {
+        // The receiver's slot left holding a word: the operands as the instruction leaves them.
+        assert_eq!(careless_send(0, false), (EXIT_STEP_CONTEXT, 1 + 1, 1));
+        // More operands than the send leaves.
+        assert_eq!(careless_send(1, false).0, crate::EXIT_REENTER);
+        assert_eq!(careless_send(5, false).0, crate::EXIT_REENTER);
+        // A frame the worker holds no code for.
+        assert_eq!(careless_send(0, true), (crate::EXIT_REENTER, 1 + 1, 2));
+    }
+
+    /// The flush's rewind (A.4; slice WS-J1b) waits while a worker executes compiled code: the
+    /// table is emptied and the flush count advanced at once, but no compilation succeeds — the
+    /// code's space is not taken back — until the worker's flag is clear.
+    #[test]
+    fn the_flush_takes_the_code_back_only_when_no_worker_executes_it() {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut a = Jit::new(std::sync::Arc::clone(&region));
+        let mut b = Jit::new(std::sync::Arc::clone(&region));
+        let mut code = Vec::new();
+        Instruction::PushNil.encode(&mut code);
+        Instruction::ReturnMethod.encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 0,
+        };
+        let idx = add(&mut a, 1);
+        a.compile(idx, &info).unwrap();
+        let used = region.used();
+        let before = region.flush_count();
+        // Worker `b` in compiled code (its entry's flag), `a` flushing.
+        assert!(b.enter_code(before));
+        a.flush();
+        assert_ne!(region.flush_count(), before, "the count advanced");
+        assert_eq!(region.entries(), 0, "the table emptied");
+        assert_eq!(
+            a.find_or_add(2, |_| false, |_| true),
+            Lookup::Full,
+            "no entry, no compilation, while a worker may run the old code"
+        );
+        assert_eq!(region.used(), used, "nothing taken back");
+        // `b` comes back from a helper: the count moved, so it leaves compiled code.
+        assert!(
+            !b.enter_code(before),
+            "no return into code of the old count"
+        );
+        b.leave_code();
+        let idx = add(&mut a, 2);
+        a.compile(idx, &info).unwrap();
+        assert!(
+            region.used() < used + 16,
+            "the space taken back: {}",
+            region.used()
+        );
+        b.sync();
+        assert_eq!(b.flush_count(), region.flush_count());
+    }
+
+    /// A send that ends the run (the review of 038eee19, its test ported): the runtime keeps the
+    /// step, and another worker's flush happens while this one waits inside the helper.
+    struct EndingSender {
+        heap: Heap,
+        epoch: AtomicU64,
+        flush_during: Option<std::sync::Arc<Region>>,
+    }
+
+    impl Runtime for EndingSender {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _: &mut Process, _: u32) -> bool {
+            false
+        }
+
+        fn send(&mut self, _: &mut Process, _: crate::SendKind, _: u32) -> crate::SendOutcome {
+            if let Some(region) = &self.flush_during {
+                region.flush();
+            }
+            crate::SendOutcome::Ended
+        }
+    }
+
+    /// `pushSelf`, `send` of literal 0, `returnMethod`, entered on a frame of no method with
+    /// `rt`: the exit's cause.
+    fn send_then_return(region: &std::sync::Arc<Region>, rt: &mut dyn Runtime) -> u32 {
+        let mut jit = Jit::new(std::sync::Arc::clone(region));
+        let mut code = Vec::new();
+        Instruction::PushSelf.encode(&mut code);
+        Instruction::Send {
+            selector: 0,
+            arity: 0,
+        }
+        .encode(&mut code);
+        Instruction::ReturnMethod.encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let idx = add(&mut jit, 77);
+        jit.compile(idx, &info).unwrap();
+        let at = jit.entry(idx, 0, false).unwrap();
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        jit.run(&mut process, rt, at, 1_000_000).unwrap().0
+    }
+
+    /// The review's must-fix: a send that ends the run answers `result` whether or not the region
+    /// was flushed while the helper ran (it answered `flushed`, which `run_jit` continued past,
+    /// losing the step: `atomic:`'s mode switch, a park, an error).
+    #[test]
+    fn a_send_that_ends_the_run_during_a_flush_still_answers_result() {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut rt = EndingSender {
+            heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
+            flush_during: None,
+        };
+        assert_eq!(send_then_return(&region, &mut rt), EXIT_RESULT);
+        rt.flush_during = Some(std::sync::Arc::clone(&region));
+        assert_eq!(
+            send_then_return(&region, &mut rt),
+            EXIT_RESULT,
+            "a flush meanwhile"
+        );
+    }
+
+    /// A safe runtime that swaps the JIT it is lent (the review of 038eee19, its test ported).
+    struct Swapper {
+        heap: Heap,
+        epoch: AtomicU64,
+        stale: Jit,
+        stale_idx: u32,
+    }
+
+    impl Runtime for Swapper {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _: &mut Process, _: u32) -> bool {
+            false
+        }
+
+        /// A send that activates a method of no temporaries, as `activate_method` pushes it.
+        fn send(
+            &mut self,
+            process: &mut Process,
+            _: crate::SendKind,
+            _: u32,
+        ) -> crate::SendOutcome {
+            let base = process.stack.len();
+            let receiver = process.stack[base - 1];
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, Oop::NULL, base, 0, receiver));
+            crate::SendOutcome::Went(None)
+        }
+
+        /// Safe code: the lent JIT swapped with one that never followed the flush.
+        fn top_entry(&mut self, jit: &mut Jit, _: &mut Process) -> Option<crate::EntryPoint> {
+            std::mem::swap(jit, &mut self.stale);
+            jit.entry(self.stale_idx, 0, false)
+        }
+    }
+
+    /// The review's should-fix: a runtime that swaps in a JIT of the same region that never
+    /// followed a flush cannot make compiled code jump into the code the flush took back — the
+    /// helper leaves compiled code (`flushed`) when the JIT it was lent is no longer of the
+    /// context's flush count; the callee's frame stays at `pc` 0, nothing run in it.
+    #[test]
+    fn a_swapped_jit_cannot_make_compiled_code_run_code_the_flush_took_back() {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut a = Jit::new(std::sync::Arc::clone(&region));
+        let mut stale = Jit::new(std::sync::Arc::clone(&region));
+        let compile = |jit: &mut Jit, hash: u32, code: &[u8]| -> u32 {
+            let idx = add(jit, hash);
+            let info = MethodInfo {
+                bytecodes: code,
+                num_temps: 0,
+                num_args: 0,
+                literals: 1,
+            };
+            jit.compile(idx, &info).unwrap();
+            idx
+        };
+        // Before the flush `stale` compiles a filler, then P: two pushes and an exit.
+        let mut filler = Vec::new();
+        for _ in 0..400 {
+            Instruction::PushNil.encode(&mut filler);
+        }
+        Instruction::ReturnMethod.encode(&mut filler);
+        compile(&mut stale, 1, &filler);
+        let mut p = Vec::new();
+        Instruction::PushNil.encode(&mut p);
+        Instruction::PushNil.encode(&mut p);
+        Instruction::PushThisContext.encode(&mut p);
+        let p_idx = compile(&mut stale, 2, &p);
+        a.flush();
+        // After it `a` compiles C (a send, then an exit) into the space taken back.
+        let mut c = Vec::new();
+        Instruction::PushSelf.encode(&mut c);
+        Instruction::Send {
+            selector: 0,
+            arity: 0,
+        }
+        .encode(&mut c);
+        Instruction::PushThisContext.encode(&mut c);
+        let c_idx = compile(&mut a, 3, &c);
+        let at = a.entry(c_idx, 0, false).unwrap();
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        let mut rt = Swapper {
+            heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
+            stale,
+            stale_idx: p_idx,
+        };
+        let (cause, _) = a.run(&mut process, &mut rt, at, 1_000_000).unwrap();
+        let top = process.frames.last().unwrap();
+        assert_eq!(
+            (cause, process.frames.len(), top.pc, process.stack.len()),
+            (crate::EXIT_FLUSHED, 2, 0, 2),
+            "compiled code ran P's code from before the flush"
+        );
+    }
+
+    /// B.6 per thread (the review of 038eee19): a JIT moved to another thread owes that thread an
+    /// `isb` before its next entry, whatever it synchronised on the thread it came from.
+    #[test]
+    fn a_jit_moved_to_another_thread_synchronises_it_afresh() {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut jit = Jit::new(region);
+        jit.on_this_thread();
+        jit.isb = false;
+        jit.on_this_thread();
+        assert!(!jit.isb, "the same thread owes nothing");
+        let jit = std::thread::spawn(move || {
+            jit.on_this_thread();
+            jit
+        })
+        .join()
+        .unwrap();
+        assert!(jit.isb, "another thread owes an isb");
+    }
+
+    /// A runtime that runs the JIT it is lent on another thread inside a helper (the re-review of
+    /// def8e510): its send activates a method of no temporaries, its `top_entry` claims the JIT
+    /// for a thread of its own and answers no entry.
+    struct ThreadHopper {
+        heap: Heap,
+        epoch: AtomicU64,
+    }
+
+    impl Runtime for ThreadHopper {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _: &mut Process, _: u32) -> bool {
+            false
+        }
+
+        fn send(
+            &mut self,
+            process: &mut Process,
+            _: crate::SendKind,
+            _: u32,
+        ) -> crate::SendOutcome {
+            let base = process.stack.len();
+            let receiver = process.stack[base - 1];
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, Oop::NULL, base, 0, receiver));
+            crate::SendOutcome::Went(None)
+        }
+
+        fn top_entry(&mut self, jit: &mut Jit, _: &mut Process) -> Option<crate::EntryPoint> {
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    jit.on_this_thread();
+                    jit.isb = false;
+                });
+            });
+            None
+        }
+    }
+
+    /// B.6 per thread in the helpers (the re-review of def8e510): a helper returning into
+    /// compiled code claims the JIT for its thread again, owing it an `isb`, whatever another
+    /// thread did with the JIT meanwhile.
+    #[test]
+    fn a_helper_returning_into_code_synchronises_its_own_thread() {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut rt = ThreadHopper {
+            heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
+        };
+        let mut jit = Jit::new(std::sync::Arc::clone(&region));
+        let mut code = Vec::new();
+        Instruction::PushSelf.encode(&mut code);
+        Instruction::Send {
+            selector: 0,
+            arity: 0,
+        }
+        .encode(&mut code);
+        Instruction::PushThisContext.encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let idx = add(&mut jit, 5);
+        jit.compile(idx, &info).unwrap();
+        let at = jit.entry(idx, 0, false).unwrap();
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        let (cause, _) = jit.run(&mut process, &mut rt, at, 1_000_000).unwrap();
+        assert_eq!(
+            cause,
+            crate::EXIT_REENTER,
+            "no entry: the callee left to run_jit"
+        );
+        assert_eq!(
+            jit.thread,
+            crate::thread_token(),
+            "the helper claimed the JIT for this thread again"
+        );
     }
 
     /// `mov w0, #42; ret` written and published, called (C.5 item 2).

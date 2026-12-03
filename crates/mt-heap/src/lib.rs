@@ -2533,6 +2533,33 @@ impl Heap {
         }
     }
 
+    /// The body words of the pointer object `oop` (a format whose body holds oops), as the JIT's
+    /// compiled code reads them (ADR-036 B.2; slice WS-J1b: the code table's methods, held by a
+    /// weak object): a shared borrow of the heap's own words, so that compiled code given its
+    /// address and length reads only words the object holds; `None` for anything else, and on
+    /// Windows' reservation arm (slice J2's, as [`Heap::jit_view`]). Valid until the next
+    /// collection, which may move the object: compiled code takes it again after every point at
+    /// which one may run.
+    pub fn jit_body(&self, oop: Oop) -> Option<&[AtomicU64]> {
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        {
+            let _ = oop;
+            None
+        }
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        {
+            if !self.shared.contains(oop) {
+                return None;
+            }
+            let (space, i, shape) = self.shared.object(oop);
+            if !shape.format.holds_oops() {
+                return None;
+            }
+            let start = i + shape.body_offset;
+            space.words.get(start..start.checked_add(shape.len)?)
+        }
+    }
+
     /// Adds a worker slot and answers its id (an attach point for another thread;
     /// [`SharedHeap::ensure_workers`]). Quiescent: call it before the workers start.
     pub fn add_worker(&self) -> WorkerId {

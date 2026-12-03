@@ -13,7 +13,10 @@
 //! `remoteForward:arguments:to:` to the stand-in's own class with the selector, a fresh `Array`
 //! of the arguments and the stand-in (`Interpreter::remote_forward`): no `Message`, no
 //! `doesNotUnderstand:`. A lookup whose cache key is `RemoteStandIn`'s index is the protocol's
-//! own whatever path fills it, so no other entry can stand for it.
+//! own whatever path fills it, so no other entry can stand for it. Since the merge of WS-J1b the
+//! check is `send_prelude`'s, which the JIT's send helper goes through too, and no compiled inline
+//! cache serves a stand-in: `REMOTE` is `Header0::SEND_PRELUDE_MASK` (ADR-036's notes of slice
+//! WS-J1b, as amended for TESSERA).
 
 use mt_bytecode::layout::method;
 use mt_core::Oop;
@@ -30,6 +33,21 @@ use crate::primitives::{PrimCall, PrimResult, PrimitiveEntry, TxClass};
 use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot};
 use crate::transactions::{InAttempt, Level0, Level0Chain, Mode, Speculative};
 use crate::{Interpreter, Step, VmError};
+
+/// What [`Interpreter::send_prelude`] answers: the class a send looks its method up in, and
+/// whether an inline cache may record the resolution under the receiver's key (ADR-036 B.6; slice
+/// WS-J1b).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SendTarget {
+    /// The lookup class.
+    pub(crate) class: Oop,
+    /// Whether the receiver needed nothing before the lookup.
+    pub(crate) cacheable: bool,
+    /// Whether the receiver is a stand-in (ADR-T01 D.2; H0's `REMOTE`, a bit of
+    /// `Header0::SEND_PRELUDE_MASK`): its class is then the stand-ins' protocol, and a miss
+    /// forwards ([`Interpreter::remote_forward`]) instead of `doesNotUnderstand:`.
+    pub(crate) remote: bool,
+}
 
 /// What a method's `PRIMITIVE` header resolved to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -737,15 +755,11 @@ impl Interpreter {
             return self.retry_attempt(heap, process, RetryWait::None);
         }
         let base = process.stack.len() - arity;
-        let receiver = process.stack[base - 1];
-        // ADR-T01 D.2 (T10): the receiver's H0 is read once, for its class and for `REMOTE`; a
-        // stand-in's lookup is the stand-ins' protocol's, a super send's (a lookup class) never.
-        let (class, remote) = match lookup_class {
-            Some(c) => (c, false),
-            None => match self.receiver_class(heap, receiver) {
-                Ok(found) => found,
-                Err(e) => return Step::Error(e),
-            },
+        // ADR-T01 D.2 (T10): the prelude reads the receiver's H0 once, for its class and for
+        // `REMOTE`; a stand-in's lookup is the stand-ins' protocol's, a super send's never.
+        let (class, remote) = match self.send_prelude(heap, process, arity, lookup_class) {
+            Ok(target) => (target.class, target.remote),
+            Err(e) => return Step::Error(e),
         };
         let (method, resolved) = if M::LEVEL0 {
             let found = match self.lookup_cached_at(heap, class, selector) {
@@ -800,6 +814,126 @@ impl Interpreter {
             };
             (method, resolved)
         };
+        self.send_found::<M>(
+            heap,
+            process,
+            selector,
+            arity,
+            lookup_class,
+            base,
+            method,
+            resolved,
+        )
+    }
+
+    /// What a send does before its lookup (ADR-036's note "For slice J1b"; slice WS-J1b): the
+    /// class the method is looked up in — a super send's lookup class, else the receiver's class,
+    /// or the stand-ins' protocol for a stand-in (ADR-T01 D.2: `remote`, whose miss forwards) —
+    /// and whether an inline cache may record the resolution under the receiver's key. One
+    /// function, which the interpreter's send ([`send_at`](Self::send_at)) and the JIT's send
+    /// helper ([`send_for_jit`](Self::send_for_jit)), whose answer fills the inline caches, both
+    /// go through: whatever a send must do with its receiver before the lookup lands here once,
+    /// and a receiver it acts on answers `cacheable: false`, so that no cache's resolution
+    /// bypasses it.
+    #[inline(always)]
+    pub(crate) fn send_prelude(
+        &mut self,
+        heap: &Heap,
+        process: &mut Process,
+        arity: usize,
+        lookup_class: Option<Oop>,
+    ) -> Result<SendTarget, VmError> {
+        let base = process.stack.len() - arity;
+        let receiver = process.stack[base - 1];
+        // ADR-T01 D.2 (T10): a stand-in — H0's `REMOTE`, read with its class index from one word
+        // ([`receiver_class`](Self::receiver_class)) — is looked up in the stand-ins' protocol; a
+        // super send (a lookup class) never is.
+        let (class, remote) = match lookup_class {
+            Some(c) => (c, false),
+            None => self.receiver_class(heap, receiver)?,
+        };
+        // A receiver whose header carries a bit this prelude acts on is never cached
+        // (`Header0::SEND_PRELUDE_MASK`: on `TESSERA` the stand-in's `REMOTE`, ADR-T01 D.2), a
+        // super send's receiver included, so that no inline cache's resolution bypasses the
+        // stand-ins' protocol or their forwarding.
+        #[allow(clippy::bad_bit_mask)]
+        let cacheable = mt_core::Header0::SEND_PRELUDE_MASK == 0
+            || !receiver.is_reference()
+            || heap.header0(receiver).raw() & mt_core::Header0::SEND_PRELUDE_MASK == 0;
+        Ok(SendTarget {
+            class,
+            cacheable,
+            remote,
+        })
+    }
+
+    /// The JIT's send (ADR-036 A.5, B.6; slice WS-J1b): `send_at::<Plain>`'s, through the same
+    /// prelude, lookup and activation, answering beside its step whether an inline cache may
+    /// record the resolution — a compiled method without a primitive or a marker
+    /// (`Resolved::Body`), its receiver one the prelude did nothing to.
+    pub(crate) fn send_for_jit(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+    ) -> (Step, bool) {
+        // The measuring build `interp-stats` (slice WS-J0A): every send.
+        #[cfg(feature = "interp-stats")]
+        crate::interp_stats::count(crate::interp_stats::Counter::Sends);
+        let base = process.stack.len() - arity;
+        let target = match self.send_prelude(heap, process, arity, lookup_class) {
+            Ok(target) => target,
+            Err(e) => return (Step::Error(e), false),
+        };
+        let found = match self.lookup_cached(heap, target.class, selector) {
+            Ok(f) => f,
+            Err(e) => return (Step::Error(e), false),
+        };
+        let Some((method, resolved)) = found else {
+            // ADR-T01 D.2: a stand-in's miss forwards, as the interpreter's send does.
+            if target.remote {
+                return (
+                    self.remote_forward::<Plain>(heap, process, selector, arity),
+                    false,
+                );
+            }
+            return (
+                self.does_not_understand::<Plain>(heap, process, selector, arity),
+                false,
+            );
+        };
+        let cacheable = target.cacheable && resolved == Resolved::Body;
+        let step = self.send_found::<Plain>(
+            heap,
+            process,
+            selector,
+            arity,
+            lookup_class,
+            base,
+            method,
+            resolved,
+        );
+        (step, cacheable)
+    }
+
+    /// The send once its method is found (`send_at`'s rest): a marker method's activation stamped,
+    /// a primitive run in mode `M` — or its method activated where it fails —, else the method
+    /// activated.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn send_found<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+        base: usize,
+        method: Oop,
+        resolved: Resolved,
+    ) -> Step {
         let marker = match resolved {
             Resolved::Body | Resolved::Unknown => Marker::None,
             Resolved::Marker(m) => m,
