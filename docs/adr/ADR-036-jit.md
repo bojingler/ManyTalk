@@ -1752,7 +1752,9 @@ flushes). Its findings and what became of them:
    the helper, which forwards, and a stand-in passing first fills nothing a resident then hits;
    with the mask at 0 it fails (the stand-in ran the resident's method). A super send to a
    stand-in has no source in the image — only the protocol's own methods run with a stand-in as
-   receiver, and none sends to `super` —, so the super path's test is emitted but not reached.
+   receiver, none of them sends to `super`, and no primitive runs a method on an arbitrary
+   receiver —, so the super path's test is emitted but not reached (the integrator's review of
+   1100e694: the rule's intent).
 4. *Notes, fixed*: `CodeRegion::rewind`'s contract named a world stop alone (a deferred rewind runs
    at a lookup or a compilation); the development guide's row of `mt-interp`; two lines over 100
    characters.
