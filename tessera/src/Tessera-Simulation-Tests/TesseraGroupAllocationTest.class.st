@@ -1,4 +1,4 @@
-"TESSERA §7.2's leader-change cases of allocation by term (§1.1.1) for one home on a simulated group of three (TesseraGroupCase), the home's root the shop fixture of Tessera-Homes-Tests: a leader cut off while it evaluates a request that publishes, kept alive and proposing, is replaced; the new leader commits a block of its own, above every committed block, before it allocates, and publishes from it alone, so no ID it gives can equal one the old leader handed out; the old leader commits nothing and its caller is answered OutcomeUnknown or not at all; an evaluation that burned OIDs and was refused, recording nothing, and then a crash of its leader: the next leader allocates from a block of its own term, above the burned ones."
+"TESSERA §7.2's leader-change cases of allocation by term (§1.1.1) for one home on a simulated group of three (TesseraGroupCase), the home's root the shop fixture of Tessera-Homes-Tests: a leader cut off while it evaluates a request that publishes, kept alive and proposing, is replaced; the new leader commits a block of its own, above every committed block, before it allocates, and publishes from it alone, so no ID it gives can equal one the old leader handed out; the old leader commits nothing and its caller is answered OutcomeUnknown or not at all; an evaluation that burned OIDs and was refused, recording nothing, and then a crash of its leader: the next leader allocates from a block of its own term, above the burned ones; and a leader that crashes between its block's commit and its apply, before the next leader learns that the block committed: the next leader's block lies above it all the same (§1.1.1: disjoint by the committed order of the blocks)."
 Class {
 	#name : #TesseraGroupAllocationTest,
 	#superclass : #TesseraGroupCase,
@@ -77,4 +77,27 @@ TesseraGroupAllocationTest >> testAnAbortWithNoRecordThenACrashLeavesTheBurnedId
 	self assert: ((blocks allButLast) allSatisfy: [ :each | (newBlock at: 4) > (each at: 5) ]) description: 'above every earlier block, the burned IDs among them'.
 	serials := self serialsOfLastTransition.
 	self assert: (serials allSatisfy: [ :each | each between: (newBlock at: 4) and: (newBlock at: 5) ])
+]
+
+{ #category : #tests }
+TesseraGroupAllocationTest >> testANewLeadersBlockLiesAboveAnEarlierBlockItHoldsUncommitted [
+	"§1.1.1, 'Allocation by term': a new leader's block is disjoint from every earlier one by the committed order of the blocks. The first leader crashes; the second commits its block and crashes before it applies it (crash point #beforeApply), before the third voter learns that the block committed; the first restarts, and the third, whose log holds that block not known to be committed, leads: the block commits together with the third leader's own, which must lie above it. A run of tessera_nodes.rs under load found two blocks of one range this way (2026-12-03)."
+	| first second third committed blocks |
+	first := self leader.
+	self fault: { #crash. first } asReadOnlyCopy.
+	self runFor: 2000.
+	second := self leader.
+	third := (#(1 2 3) detect: [ :each | each ~= first and: [ each ~= second ] ]).
+	self arm: #beforeApply at: second.
+	self assert: (self submit: (self attempt: #publishNew:count: with: #('a' 1) token: 't1' session: alice attempt: 1) at: second) isNil description: 'the second leader crashed before it answered'.
+	self deny: (self isUp: second).
+	self fault: { #restart. first } asReadOnlyCopy.
+	self runFor: 3000.
+	self assert: self leader equals: third.
+	committed := self submit: (self attempt: #publishNew:count: with: #('b' 1) token: 't2' session: alice attempt: 1) at: third.
+	self assert: committed isCommitted.
+	blocks := self committedBlocks.
+	self assert: blocks size >= 3.
+	2 to: blocks size do: [ :i |
+		self assert: ((blocks at: i) at: 4) > ((blocks at: i - 1) at: 5) description: 'block ' , i printString , ' lies above the one before it' ]
 ]

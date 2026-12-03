@@ -127,6 +127,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   acknowledgment, a vote, a leader's own count toward a quorum. `TesseraLeaseHolderTest` and
   `TesseraLeasedRaftNodeTest` cover both. The simulated group and the node processes do not
   run under leases yet (4f3, 4f4).
+- **Fixed: a new leader's block lies above every block in its voter's log** (§1.1.1; found by
+  TESSERA's full check on 2026-12-03, in `tessera_nodes.rs`). A new leader took its allocation
+  block above the blocks its replica had applied. Its log could still hold an earlier term's
+  block that it did not know to be committed, which then committed together with its own: two
+  blocks of one range. A new leader now first applies what its voter knows committed. It then
+  takes its block above every block of the home in the voter's log, committed or not, through a
+  new question of every log port, `blocksOf:after:`. `TesseraGroupAllocationTest` forces that
+  order on a simulated group.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),

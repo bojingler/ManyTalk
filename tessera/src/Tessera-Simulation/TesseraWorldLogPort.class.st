@@ -1,4 +1,4 @@
-"I am a home replica's port to its voter in a simulated world (the TESSERA session's TM2 world design), an object of the home's actor. A question to the voter is a message to the world with a reply cell, a SharedQueue the home then waits on: propose:home:payload: (the home yields the baton while its entry waits; answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint, committedIndex, entriesFrom: (the committed entries, verified, or #compacted when the voter's log dropped some of them with a compacted prefix), and for full checkpoints (TM4's slice 4b) storeCheckpoint:home:cut:, holders and storedCheckpoint. reply:delivery:, yield and crashed tell the world without waiting, and so do the ledger's proposeTickFor: and wakeAfter:token: (§1.5), proposeInclusion: and compactThrough: (the voter's store drops its log's prefix through an inclusion record's cut, TM4's slice 4b2). Crash points are armed in me (arm:) and checked here (crashPoint:), so that the home asks nothing of the world from inside a transaction, where an actor's send is refused."
+"I am a home replica's port to its voter in a simulated world (the TESSERA session's TM2 world design), an object of the home's actor. A question to the voter is a message to the world with a reply cell, a SharedQueue the home then waits on: propose:home:payload: (the home yields the baton while its entry waits; answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint, committedIndex, entriesFrom: (the committed entries, verified, or #compacted when the voter's log dropped some of them with a compacted prefix), blocksOf:after: (the payloads of a home's allocation blocks in the voter's log after an index, committed or not, or #compacted: a new leader takes its block above them, TesseraHome ensureReady), and for full checkpoints (TM4's slice 4b) storeCheckpoint:home:cut:, holders and storedCheckpoint. reply:delivery:, yield and crashed tell the world without waiting, and so do the ledger's proposeTickFor: and wakeAfter:token: (§1.5), proposeInclusion: and compactThrough: (the voter's store drops its log's prefix through an inclusion record's cut, TM4's slice 4b2). Crash points are armed in me (arm:) and checked here (crashPoint:), so that the home asks nothing of the world from inside a transaction, where an actor's send is refused."
 Class {
 	#name : #TesseraWorldLogPort,
 	#superclass : #IdentityObject,
@@ -138,4 +138,10 @@ TesseraWorldLogPort >> proposeInclusion: someFields [
 TesseraWorldLogPort >> compactThrough: aCut [
 	"Have the voter's store drop its log's prefix through aCut, an inclusion record's cut, as far as its own verified copy covers it (§2.4, §5.1); nobody waits."
 	world send: #compactThrough:node:incarnation: withArguments: { aCut. node. incarnation } asReadOnlyCopy
+]
+
+{ #category : #reading }
+TesseraWorldLogPort >> blocksOf: aHome after: anIndex [
+	"The payloads of aHome's allocation blocks in the voter's log after anIndex, committed or not, or #compacted (TesseraHome ensureReady: a new leader's block lies above them)."
+	^ self ask: #blocksOf:after:node:incarnation:replyTo: with: { aHome. anIndex. node. incarnation }
 ]

@@ -1086,6 +1086,23 @@ back, so the next turn took the same OIDs again.
   (`ensureReady`); recovery replays and begins nothing. A reservation that is spent gives an empty
   block, a readiness entry all the same, after which work that allocates is AllocationExhausted
   and all other work goes on (§1.1.1, step 3).
+  - *Amended 2026-12-03 (a finding of TESSERA's full check of 8b090c31):* on a replicated group
+    `nextBlock` counted only the blocks the replica had applied. A new leader's log may hold a
+    block of an earlier term that it does not know to be committed — Raft learns that an earlier
+    term's entry committed only through an entry of the leader's own term —, and that block
+    commits together with the new leader's own: two blocks of one range. `tessera_nodes.rs`'s
+    checker refused such a history after 181 elections under the check's load
+    (`a_request_runs_once_across_the_end_of_its_leader`: the blocks of terms 18 and 199, both
+    serials 1 to 16384). `ensureReady` now first applies what its voter knows committed, then
+    takes its block above every block of the home in the voter's log after that, committed or
+    not (`nextBlockAbove:`; `blocksOf:after:`, a question of every log port, answered by the
+    voter's `TesseraRaftNode >> blocksOf:after:` and with none by TM1's one-replica log), which
+    is §1.1.1's "disjoint from every earlier one by the committed order of the blocks". A voter
+    whose log dropped those entries meanwhile (`#compacted`) leaves the replica unready that
+    time. `TesseraGroupAllocationTest >> testANewLeadersBlockLiesAboveAnEarlierBlockItHoldsUncommitted`
+    forces the order: a new leader crashes between its block's commit and its apply (crash
+    point `#beforeApply`) before the third voter learns of the commit, and the third leads. The
+    test failed before the change and fails again when the voter's question answers none.
 - **Further blocks.** Before a turn, while the blocks held cannot supply the most one turn may take
   and the reservation holds more, a further block (`ensureBlocks`). The sizes and the reserves are
   the configuration's (`TesseraHomeConfiguration`, P0-default-22's 2^14 and 2^8 a block, 10,000

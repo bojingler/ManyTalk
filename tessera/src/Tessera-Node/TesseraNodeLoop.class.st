@@ -63,7 +63,7 @@ TesseraNodeLoop >> acceptPeers [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it; a tick, an inclusion record, a wake and a compaction have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2)."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it; a tick, an inclusion record, a wake and a compaction have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:)."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -85,6 +85,10 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 		^ self reply: ([ (raft committedEntriesFrom: arguments first) asReadOnlyCopy ]
 			on: TesseraLogFault
 			do: [ :e | e return: ((e isKindOf: TesseraLogCompacted) ifTrue: [ #compacted ] ifFalse: [ #() ]) ]) to: cell ].
+	selector = #blocksAfter ifTrue: [
+		^ self reply: ([ (raft blocksOf: arguments first after: (arguments at: 2)) asReadOnlyCopy ]
+			on: TesseraLogFault
+			do: [ :e | e return: ((e isKindOf: TesseraLogCompacted) ifTrue: [ #compacted ] ifFalse: [ #() ]) ]) to: cell ].
 	selector = #storeCheckpoint ifTrue: [
 		^ self reply: ([ raft store putCheckpoint: (arguments at: 1) home: (arguments at: 2) cut: (arguments at: 3) by: 1 ]
 			on: TesseraStoreRefused, TesseraLogFault
@@ -103,6 +107,7 @@ TesseraNodeLoop >> answerGone: aQuestion [
 	selector = #leaderTerm ifTrue: [ ^ self reply: #notLeader to: (aQuestion at: 3) ].
 	selector = #committedIndex ifTrue: [ ^ self reply: 0 to: (aQuestion at: 3) ].
 	selector = #entriesFrom ifTrue: [ ^ self reply: #() to: (aQuestion at: 3) ].
+	selector = #blocksAfter ifTrue: [ ^ self reply: #() to: (aQuestion at: 3) ].
 	selector = #status ifTrue: [ ^ self reply: self status to: (aQuestion at: 3) ].
 	self reply: nil to: (aQuestion at: 3)
 ]

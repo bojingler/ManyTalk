@@ -451,3 +451,11 @@ TesseraRaftNode >> holdsEligibleVote: aTermAndVote [
 	fence isNil ifTrue: [ ^ true ].
 	^ eligibleVote = aTermAndVote
 ]
+
+{ #category : #reading }
+TesseraRaftNode >> blocksOf: aHome after: anIndex [
+	"The payloads of aHome's allocation blocks in my log after anIndex, committed or not, each verified as it is read; from at or below my base they are gone (TesseraLogCompacted). A new leader's log holds every committed entry, and the entries of earlier terms after its commit index commit with the first entry of its own term (Raft's log matching), so a block taken above all of these is disjoint from every earlier one by the committed order of the blocks (§1.1.1; TesseraHome ensureReady)."
+	^ ((((anIndex + 1 to: store lastIndex) collect: [ :i | store entryAt: i ]) asArray
+		select: [ :each | each home = aHome and: [ each type = #allocationBlock ] ])
+		collect: [ :each | each payload ]) asArray
+]

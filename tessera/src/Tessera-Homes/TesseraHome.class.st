@@ -730,27 +730,20 @@ TesseraHome >> applyBlock: anEntry [
 
 { #category : #allocating }
 TesseraHome >> nextBlock [
-	"The next block of the reservations: { serials. effects }, each { low. high } and empty when low > high, from the first serial and effect ID that no committed block has taken (§1.1.1: 'the next unused part of the home's reservation')."
-	| lowSerial lowEffect |
-	lowSerial := blocks inject: configuration lowSerial into: [ :low :each | low max: (each at: 3) + 1 ].
-	lowEffect := blocks inject: configuration lowEffect into: [ :low :each | low max: (each at: 5) + 1 ].
-	^ {
-		{ lowSerial. lowSerial + configuration blockSerials - 1 min: configuration highSerial }.
-		{ lowEffect. lowEffect + configuration blockEffects - 1 min: configuration highEffect } }
+	"The next block of the reservations above every committed block this replica applied (nextBlockAbove:); within a leader's term, after its first block, that is every block of the home."
+	^ self nextBlockAbove: blocks
 ]
 
 { #category : #allocating }
 TesseraHome >> commitBlock [
-	"Commit the next block of the reservations in the leader's term; it may be empty, when the reservations are spent: a readiness entry all the same, after which work that allocates is refused (AllocationExhausted) and all other work goes on (§1.1.1, step 3)."
-	| next |
-	next := self nextBlock.
-	^ self commit: (TesseraTce encode: (TesseraHomeEntries blockHome: configuration home term: leaderTerm serials: next first effects: next last)) type: #allocationBlock
+	"Commit a further block of the leader's term, above every block this replica applied (commitBlockAbove:); ensureBlocks' block, once the term's first block, and with it every entry before it, is applied."
+	^ self commitBlockAbove: blocks
 ]
 
 { #category : #allocating }
 TesseraHome >> ensureReady [
-	"Leader readiness (§2.1) before state-dependent admission: the term this replica leads in, from its port, or nil when it leads none. A term it holds no block of yet gets one, its readiness entry (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything; where something waits on elapsed time then, waiting begins (§1.5). A block the voter's store has no room for in the readiness reserve (TesseraLogExhausted, §2.4) leaves the replica unready, and the refusal goes on."
-	| term |
+	"Leader readiness (§2.1) before state-dependent admission: the term this replica leads in, from its port, or nil when it leads none. A term it holds no block of yet gets one, its readiness entry (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything; where something waits on elapsed time then, waiting begins (§1.5). The block lies above every block of the home in the voter's log: the replica first applies what its voter knows committed, then asks it for the blocks after that (blocksOf:after:), entries of earlier terms that commit with its own first entry although the new leader does not know it yet, so that the block is disjoint from every earlier one by the committed order of the blocks (§1.1.1; tessera_nodes.rs found two blocks of one range under load, 2026-12-03). A voter whose log dropped those entries meanwhile (#compacted) leaves the replica unready this time. A block the voter's store has no room for in the readiness reserve (TesseraLogExhausted, §2.4) leaves the replica unready, and the refusal goes on."
+	| term pending |
 	quarantined ifNotNil: [ ^ nil ].
 	term := log leaderTermFor: leaderTerm.
 	term = #notLeader ifTrue: [
@@ -758,9 +751,14 @@ TesseraHome >> ensureReady [
 		waiting := false.
 		^ nil ].
 	term = leaderTerm ifTrue: [ ^ term ].
-	leaderTerm := term.
+	leaderTerm := nil.
 	waiting := false.
-	[ self commitBlock ]
+	self applyThrough: log committedIndex.
+	quarantined ifNotNil: [ ^ nil ].
+	pending := log blocksOf: configuration home after: appliedIndex.
+	pending = #compacted ifTrue: [ ^ nil ].
+	leaderTerm := term.
+	[ self commitBlockAbove: blocks asArray , (pending collect: [ :each | ((TesseraTce decode: each) copyFrom: 3 to: 7) asArray ]) asArray ]
 		on: TesseraLogExhausted
 		do: [ :e |
 			leaderTerm := nil.
@@ -1772,4 +1770,23 @@ TesseraHome >> burnCountersOf: someBytes [
 	entry := TesseraTce decode: someBytes.
 	table advanceSerialTo: (entry at: 7).
 	nextEffect := nextEffect max: (entry at: 8)
+]
+
+{ #category : #allocating }
+TesseraHome >> nextBlockAbove: someBlocks [
+	"The next block of the reservations above someBlocks, each { term. lowSerial. highSerial. lowEffect. highEffect } as blocks holds them: { serials. effects }, each { low. high } and empty when low > high, from the first serial and effect ID that none of them has taken (§1.1.1: 'the next unused part of the home's reservation')."
+	| lowSerial lowEffect |
+	lowSerial := someBlocks inject: configuration lowSerial into: [ :low :each | low max: (each at: 3) + 1 ].
+	lowEffect := someBlocks inject: configuration lowEffect into: [ :low :each | low max: (each at: 5) + 1 ].
+	^ {
+		{ lowSerial. lowSerial + configuration blockSerials - 1 min: configuration highSerial }.
+		{ lowEffect. lowEffect + configuration blockEffects - 1 min: configuration highEffect } }
+]
+
+{ #category : #allocating }
+TesseraHome >> commitBlockAbove: someBlocks [
+	"Commit the next block of the reservations above someBlocks (nextBlockAbove:) in the leader's term; it may be empty, when the reservations are spent: a readiness entry all the same, after which work that allocates is refused (AllocationExhausted) and all other work goes on (§1.1.1, step 3)."
+	| next |
+	next := self nextBlockAbove: someBlocks.
+	^ self commit: (TesseraTce encode: (TesseraHomeEntries blockHome: configuration home term: leaderTerm serials: next first effects: next last)) type: #allocationBlock
 ]

@@ -722,3 +722,14 @@ TesseraWorld >> storage [
 				do: [ :e | e return: #(nil nil nil) ] ].
 		({ each } , counts , { store used. store quota }) asReadOnlyCopy ]) asArray asReadOnlyCopy
 ]
+
+{ #category : #ports }
+TesseraWorld >> blocksOf: aHome after: anIndex node: aNode incarnation: anIncarnation replyTo: aQueue [
+	"The payloads of aHome's allocation blocks in the voter's log after anIndex, committed or not (TesseraRaftNode blocksOf:after:), read-only; answered at once. #compacted when some of them were dropped with a compacted prefix; a voter whose store fails a checksum answers none, and is silent from then on (§2.1)."
+	(SharedQueue on: aQueue) nextPut: ((nodes at: aNode ifAbsent: [ nil ])
+		ifNil: [ #() ]
+		ifNotNil: [ :node |
+			[ (node blocksOf: aHome after: anIndex) asReadOnlyCopy ]
+				on: TesseraLogFault
+				do: [ :e | e return: ((e isKindOf: TesseraLogCompacted) ifTrue: [ #compacted ] ifFalse: [ #() ]) ] ])
+]
