@@ -1129,6 +1129,34 @@ fn a_key_retires_across_processes() {
         errors(&dir)
     );
     println!("the caller, {}", answer.trim().trim_matches('\''));
+    // The run's history, in the format's version 2 (TM4's slice 4g): the checker reads version 1
+    // alone until its version 2 lands, so its shape is checked here and the checker's verdict
+    // comes with that change. `TESSERA_KEEP_HISTORIES`, a directory, keeps a copy.
+    let Some((name, history)) = caller_history(&seen) else {
+        panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
+    };
+    assert!(
+        history
+            .first()
+            .is_some_and(|header| header.contains("\"version\":2")),
+        "the history's header: {:?}",
+        history.first()
+    );
+    assert!(
+        history
+            .iter()
+            .any(|line| line.contains("\"type\":\"retirement\"")),
+        "the history holds no retirement: {}",
+        history.join("\n")
+    );
+    let file = dir.join(format!("{name}.jsonl"));
+    std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
+    if let Some(keep) = std::env::var_os("TESSERA_KEEP_HISTORIES") {
+        let keep = PathBuf::from(keep);
+        std::fs::create_dir_all(&keep).expect("the directory for histories");
+        std::fs::copy(&file, keep.join(format!("{name}.jsonl"))).expect("the history is kept");
+    }
+    println!("the history: {} lines", history.len());
     drop(processes);
     let _ = std::fs::remove_dir_all(&dir);
 }
