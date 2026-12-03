@@ -2569,6 +2569,69 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     (L2394's rule); the followers' validation stalled, an entry written but not acknowledged
     or committed until it resumes, its retry then answered with its receipt (L2681–L2683, beyond
     0a). L2686–L2687 show nothing with expiry as the revocation and stay with restoration (T44).
+- **The authority as a process of its own** (slice 4f4, from 2026-12-03 14:5x; §6.4.1, §6.4.3,
+  §7.2 L2382–L2386; T39, T41, H13). The plan of its steps is the session's (from the code at
+  5423be97, checked against the code at 574d2286).
+  - **The wire.** `TesseraAuthorityWire`, TCE-1 payloads in `TesseraFrames`: the requests [1]
+    (the deployment's facts), [2, caller] (a session) and [5, holder, group, request] (a lease);
+    the answers [1, the eleven facts: deployment, timeline, home, its first OID and effect-ID
+    ranges, credential, floor, group number, serving epoch, machines, lease in ms], [2,
+    statement], [6, request, statement] and [7, request or null, text]. Numbers 3 and 4 are kept
+    for a session's close and its certification, 8 for 4f5's keyed ranges. What is decoded is
+    read-only at every level.
+  - **The authority's process.** `TesseraAuthorityMain runAuthority:deployment:voters:leaseMillis:`
+    runs the authority over its journal in the data directory (`authority/`, a
+    `TesseraFileStore`); `ensureGenesisHome` makes the deployment's home and its first
+    reservations, each only while missing, so that a process killed between the genesis record
+    and the reservations completes them at its next start. `TesseraAuthorityLoop`, which
+    `TesseraNodeLoop run:` runs as it runs a node's loop, takes at most four connections and reads
+    at most 16 requests a connection a pass (`TesseraFrameReader`, never waiting), answers each on
+    its connection, and notes the connection of a lease request that waits; in the same pass it
+    proposes and commits the transition (`proposeGrantsAt:`, `commitGrants:at:`: recorded before
+    anything is given out) and sends each grant on its request's connection if that is still
+    open — otherwise the voter repeats the request and the recorded grant answers it (L1707).
+    Once a second it closes the sessions whose lifetime ended (`closeExpiredAt:`, which also
+    writes ACLK); their certifications go nowhere yet. Its clock is the reading the journal's
+    replay leaves plus what the clock that counts through sleep has counted since (H13), read
+    afresh for every act (L2694), standing still while the process is down (L3309).
+  - **A node under it.** `runNode:…authorityPort:…` asks the authority for the facts until it
+    answers and keeps them in its data directory, the answer's bytes as one record of the store's
+    form (length, body, C), so that a node starts again while the authority is down (L2385); a
+    damaged copy, or facts of another deployment, keep the node from starting.
+    `configurationFromFacts:root:classes:` builds the configuration `configurationFrom:` builds
+    from a fresh authority of the deployment (tested; `TesseraNodeCaller`'s history header relies
+    on it). The loop (`lease:authorityPort:`) makes the voter's holder its fence; the holder reads
+    its timer afresh whenever it is asked or told of a validation (`timer:`), since a reading
+    taken at the start of a pass would let a validation late in the pass count from an earlier
+    time, the unsafe direction. A pass reads the authority's answers after the peers' frames and
+    before the voter's deadlines (a grant taken makes the voter `revalidate`), and after the
+    voter's actions drains the holder's validations (counted; no oracle reads them in a process)
+    and sends the request due, only while connected, connecting on the peers' backoff. A node's
+    server relays each session through a connection of its own (`TesseraNodeServer
+    home:authorityPort:facts:port:`) and answers 'the identity authority is unavailable' while
+    none is made.
+  - **Decided on the way.** A transition is proposed and committed in the pass that finds
+    requests waiting, with no window to gather more: requests that arrive together are one
+    transition. The old `runNode:…deployment:…`, each process with its own copy of the
+    authority, is gone: TM3's gate starts the authority as a fourth process, with leases of 20 s
+    (T39). The record of eligibility stays one replace per validation that changes it (Q13 not
+    taken up).
+  - **Tested.** `TesseraAuthorityWireTest` (every form round trip, read-only; malformed forms
+    refused). `TesseraAuthorityTest`: a genesis killed between its reservations completed once.
+    `TesseraAuthorityLoopTest` (real time, skipped on the reference executor's virtual clock):
+    every client told the same facts; sessions distinct; a grant verifying as the voter's live
+    lease; a repeat answered with the same statement; a machine that is no voter refused, the
+    connection going on; three requests in one write granted in one transition; a request the
+    wire does not read ending its connection alone; a frame half sent stalling nobody; a crash
+    keeping what was recorded, the port listened on again; a session relayed by a node's server,
+    and refused as unavailable while the authority is down; the facts cached and served while it
+    is down, another deployment's and a damaged copy refused. `TesseraLeasedNodeLoopTest`: every
+    test of `TesseraNodeLoopTest` again under leases; every voter leased and validating; with 4 s
+    leases, an outage of 0.5 s stopping no commit, and one past every lease's end stopping
+    commits until grants resume (§7.2 L2382, L2386).
+  - **Not yet.** The phased run of the authority's outages across processes (L2382–L2386), a
+    session's close and certification across processes (records 3 and 4), Q13's record once a
+    pass.
 - **The turn's work bound** (H3's use, both parts; 2026-12-03 07:5x to 13:xx; edition 16 §1.3,
   R5.4, R5.5; Appendix A, Turn work; G item 3; T47). The preconditions and the operation of a
   request run under `Transaction stepLimit: TesseraProfile turnWork key: turn workKey during:`

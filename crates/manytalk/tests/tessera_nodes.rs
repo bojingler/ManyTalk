@@ -12,7 +12,11 @@
 //!
 //! The second case is TM3's gate, TESSERA §8's decisive case across processes. Three node
 //! processes (`TesseraNodeMain`, slice 3c), each over a data directory of its own (H5), elect a
-//! leader over loopback and open the example's home on it; a caller in a fourth process
+//! leader over loopback and open the example's home on it, under the leases of fencing mechanism
+//! 3 (§6.4.3; TM4's slice 4f4) that a fourth process, the identity authority's
+//! (`TesseraAuthorityMain`), grants them: every node builds its home's configuration from the
+//! deployment's facts the authority answers, holds its voter's lease from it (20 s, the branch's
+//! decision T39) and relays its callers' sessions to it. A caller in a fifth process
 //! (`TesseraNodeCaller`) runs two phases, and the harness kills and restarts nodes on its lines:
 //! - phase 1: a request under one key commits at the leader, whose process is killed
 //!   (`SIGKILL`: a crash); the caller's retry of the key at the nodes that remain is answered from
@@ -43,6 +47,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
+
+/// The tag of the identity authority's lines (the nodes' are 1 to 3, the caller's 0).
+const AUTHORITY: usize = 4;
+
+/// A gate run's scaled lease in milliseconds (the branch's decision T39): 20 s, a margin of 10 s.
+const LEASE_MILLIS: u64 = 20_000;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -263,17 +273,53 @@ fn wait_for_line(
     }
 }
 
+/// The ports of a run: the nodes' peer ports and client ports, by node id, and the identity
+/// authority's port.
+type Ports<'a> = (&'a [u16], &'a [u16], u16);
+
+/// Starts the identity authority's process (TM4's slice 4f4) as a deployment starts it: a build
+/// directory and a data directory of its own under `dir`, listening on `port`, its lines tagged
+/// `AUTHORITY`. Its journal is in its data directory, so that a restart replays it.
+fn start_authority(
+    tessera: &Path,
+    corpus: &Path,
+    dir: &Path,
+    port: u16,
+    lines: &Sender<(usize, String)>,
+) -> Child {
+    let data = dir.join("authority-data");
+    let eval = format!(
+        "TesseraAuthorityMain runAuthority: {port} deployment: 'tessera-tm3' voters: 3 \
+         leaseMillis: {LEASE_MILLIS}"
+    );
+    let more = [
+        "--no-step-limit",
+        "--data-dir",
+        data.to_str().unwrap(),
+        "--eval",
+        &eval,
+    ];
+    let mut child = node(tessera, corpus, &dir.join("authority"), &more)
+        .stdout(Stdio::piped())
+        .stderr(error_file(dir, "authority"))
+        .spawn()
+        .expect("the manytalk binary runs");
+    forward_lines(&mut child, AUTHORITY, lines);
+    child
+}
+
 /// Starts node `id` (1 to 3) of the group, as a deployment starts it: a build directory and a data
-/// directory of its own under `dir`, granted the other nodes' peer ports (T32).
+/// directory of its own under `dir`, granted the other nodes' peer ports and the identity
+/// authority's port (T32).
 fn start_node(
     tessera: &Path,
     corpus: &Path,
     dir: &Path,
     id: usize,
-    ports: (&[u16], &[u16]),
+    ports: Ports,
     lines: &Sender<(usize, String)>,
 ) -> Child {
-    let (peers, clients) = ports;
+    let (peers, clients, authority) = ports;
     let data = dir.join(format!("node{id}-data"));
     let mut more = vec![
         "--no-step-limit".to_string(),
@@ -286,10 +332,12 @@ fn start_node(
             more.push(port.to_string());
         }
     }
+    more.push("--connect".to_string());
+    more.push(authority.to_string());
     more.push("--eval".to_string());
     more.push(format!(
-        "TesseraNodeMain runNode: {id} peerPorts: {} clientPorts: {} deployment: 'tessera-tm3' \
-         root: #TesseraStock classes: #(#TesseraStock)",
+        "TesseraNodeMain runNode: {id} peerPorts: {} clientPorts: {} authorityPort: {authority} \
+         deployment: 'tessera-tm3' root: #TesseraStock classes: #(#TesseraStock)",
         literal(peers),
         literal(clients)
     ));
@@ -373,7 +421,7 @@ fn kill_node(processes: &mut Processes, id: usize) {
 fn restart_node(
     run: (&Path, &Path, &Path),
     id: usize,
-    ports: (&[u16], &[u16]),
+    ports: Ports,
     processes: &mut Processes,
     lines: &Sender<(usize, String)>,
     received: &Receiver<(usize, String)>,
@@ -402,28 +450,46 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         return;
     };
     let dir = scratch("group");
-    let ports = free_ports(6);
-    let (peers, clients) = ports.split_at(3);
+    let ports = free_ports(7);
+    let (peers, rest) = ports.split_at(3);
+    let (clients, authority) = rest.split_at(3);
+    let ports: Ports = (peers, clients, authority[0]);
     let (lines, received) = std::sync::mpsc::channel();
     let mut seen = Vec::new();
     let mut processes = Processes(Vec::new());
     for id in 1..=3 {
-        let child = start_node(&tessera, &corpus, &dir, id, (peers, clients), &lines);
+        let child = start_node(&tessera, &corpus, &dir, id, ports, &lines);
         processes.0.push(Some(child));
     }
-    // The nodes build their images side by side and say they are ready in any order.
+    let child = start_authority(&tessera, &corpus, &dir, authority[0], &lines);
+    processes.0.push(Some(child));
+    // The authority and the nodes build their images side by side and say they are ready in any
+    // order; a node asks the authority for the deployment's facts until it answers.
     let mut ready = BTreeSet::new();
-    while ready.len() < 3 {
+    while ready.len() < 4 {
         let said = wait_for_line(
             &received,
             Duration::from_secs(300),
             &mut seen,
-            |tag, line| line.trim() == format!("tessera node {tag} ready"),
+            |tag, line| {
+                let line = line.trim();
+                (tag == AUTHORITY && line == "tessera authority ready")
+                    || line == format!("tessera node {tag} ready")
+            },
         );
         let Some((id, _)) = said else {
-            panic!("the nodes did not all start: {seen:#?}\n{}", errors(&dir));
+            panic!(
+                "the processes did not all start: {seen:#?}\n{}",
+                errors(&dir)
+            );
         };
         ready.insert(id);
+    }
+    if let Some(lease) = seen
+        .iter()
+        .find_map(|entry| entry.strip_prefix(&format!("{AUTHORITY}: tessera authority lease ")))
+    {
+        println!("the authority's lease {lease}");
     }
     // The caller, tagged 0, granted the three client ports.
     let mut more = Vec::new();
@@ -479,7 +545,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     restart_node(
         run,
         first,
-        (peers, clients),
+        ports,
         &mut processes,
         &lines,
         &received,
@@ -541,7 +607,7 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     restart_node(
         run,
         second,
-        (peers, clients),
+        ports,
         &mut processes,
         &lines,
         &received,

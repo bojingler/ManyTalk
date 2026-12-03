@@ -2,9 +2,10 @@
 name: operating
 description: >-
   Running a TESSERA group as node processes on one machine: what a node is (TesseraNodeMain,
-  TesseraNodeLoop, TesseraFileStore over run --data-dir), starting three nodes with manytalk run
-  (peer ports, client ports, --connect grants, --build-dir, --data-dir, --no-step-limit, the
-  deployment name, the 'tessera node <n> ready' line), stopping and killing them, a caller in
+  TesseraNodeLoop, TesseraFileStore over run --data-dir, its voter's lease), starting the
+  identity authority (TesseraAuthorityMain) and three nodes with manytalk run (peer ports, client
+  ports, the authority's port, --connect grants, --build-dir, --data-dir, --no-step-limit, the
+  deployment name, the ready lines), stopping and killing them, the authority's outages, a caller in
   another process (TesseraNodeClient: hello, sessionFor:, submit:, lookUp:, query:references:,
   following redirects, retrying under the same key), what survives a node's end (an acknowledged
   log, a torn tail cut, replay on restart, the majority going on), damage that stops a node, and
@@ -28,42 +29,72 @@ group is `tessera:testing`; what each answer means is `tessera:requests`.
 - **Its replica of the home**, which applies every committed entry in order (§2.2).
 - **Two loopback ports**: a *peer port* the other nodes connect to, a *client port* callers
   connect to.
+- **Its voter's lease** from the identity authority: without a live one the voter writes nothing
+  durably and answers nothing (fencing mechanism 3, §6.4.3).
 
-One loop (`TesseraNodeLoop`) runs the voter, the peer connections and the deadlines; callers are
-served beside it. The home is opened on whichever node leads first; every node answers callers
-once its replica holds the root.
+One loop (`TesseraNodeLoop`) runs the voter, the peer connections, the deadlines and the lease;
+callers are served beside it. The home is opened on whichever node leads first; every node
+answers callers once its replica holds the root.
+
+## The identity authority
+
+Phase 0's one identity authority (§6.4.1) is a process of its own, with its own build directory,
+data directory and port, started before the nodes:
+
+```sh
+manytalk run --project . \
+    --build-dir authority/build --data-dir authority/data --no-step-limit \
+    --eval "TesseraAuthorityMain runAuthority: 7400 deployment: 'shop' \
+            voters: 3 leaseMillis: 3600000"
+```
+
+It writes `tessera authority lease <L> ms, margin <M> ms, guard <G> ms`, then
+`tessera authority ready`. It records every act in a journal in its data directory before it
+answers, and a restart replays it. It answers the deployment's facts (every node builds its home's
+configuration from them), sessions (the nodes relay them for their callers) and the voters'
+leases, which each voter renews once no more than the margin is left (Appendix A: 60-minute
+leases, a 30-minute margin).
 
 ## Starting a group of three
 
-Choose six free loopback ports: three peer ports and three client ports, listed by node id. Each
-node gets its own build directory and data directory, and is granted the other nodes' peer ports:
-a process connects only to its own listeners and to ports named when it starts.
+Choose seven free loopback ports: the authority's, three peer ports and three client ports,
+listed by node id. Each node gets its own build directory and data directory, and is granted the
+other nodes' peer ports and the authority's port: a process connects only to its own listeners
+and to ports named when it starts.
 
 ```sh
 manytalk run --project . \
     --build-dir nodes/1/build --data-dir nodes/1/data --no-step-limit \
-    --connect 7402 --connect 7403 \
+    --connect 7402 --connect 7403 --connect 7400 \
     --eval "TesseraNodeMain runNode: 1 peerPorts: #(7401 7402 7403) \
-            clientPorts: #(7411 7412 7413) deployment: 'shop' \
+            clientPorts: #(7411 7412 7413) authorityPort: 7400 deployment: 'shop' \
             root: #Shop classes: #(#Shop)"
 ```
 
 The same for nodes 2 and 3, with their own id, directories and grants. A node writes
 `tessera node <n> ready` once its loop listens, and runs until its process ends.
 
-- **One deployment, one group.** Every node of a group gets the same `deployment:`, root class
-  and classes. Phase 0's authority is deterministic, so each process builds the same home
-  configuration from them:
+- **One deployment, one group.** The authority and every node of a group get the same
+  `deployment:`, the nodes the same root class and classes. Each node asks the authority for the
+  deployment's facts and builds the home's configuration from them — the configuration any
+  process builds from a fresh authority of the deployment, since Phase 0's authority is
+  deterministic:
 
 ```smalltalk run
-| a b |
-a := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'shop' utf8Encoded)
-    deployment: 'shop' utf8Encoded root: #TesseraStock classes: #(#TesseraStock).
+| authority a b |
+authority := TesseraAuthority new setDeployment: 'shop' utf8Encoded.
+authority ensureGenesisHome.
+a := TesseraNodeMain configurationFromFacts: (authority factsOfHome: 1)
+    root: #TesseraStock classes: #(#TesseraStock).
 b := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'shop' utf8Encoded)
     deployment: 'shop' utf8Encoded root: #TesseraStock classes: #(#TesseraStock).
 { a home = b home. a group = b group. a manifest = b manifest. a lowSerial = b lowSerial }
 "=> #(true true true true)"
 ```
+
+- **The facts are kept**: a node caches them in its data directory (the file `deployment`) and
+  starts again from that copy while the authority is down; a damaged copy, or one of another
+  deployment, keeps it from starting.
 
 - **`--no-step-limit`**: a node runs until it is stopped, without the evaluation's step budget.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; `SIGKILL` is a crash, which it survives.
@@ -98,8 +129,8 @@ response kind
   wherever they are sent: the new leader answers from the record, never by running it again.
   `TesseraNodeCaller` is a caller that does both, and keeps what it sends and receives as the
   checker's history (`tessera:testing`).
-- **Sessions come from one node**: every process holds its own copy of Phase 0's authority,
-  whose statements verify at every node but whose session numbers are its own.
+- **Sessions come from the authority**: a node relays the request, and answers that the
+  identity authority is unavailable while it is down.
 - **Bound every wait**: a connection, an answer, the loop over nodes; a caller with no answer
   retries later under the same key.
 
@@ -111,6 +142,9 @@ response kind
 - **The group goes on** while a majority runs: with one node of three down, the other two elect a
   leader and commit. A request whose leader ended before answering is retried by its caller
   under the same key (§1.4, §8).
+- **The authority's end** stops nothing at once: the leases held run on, and its restart replays
+  its journal. An outage shorter than the margin stops no commit; once every lease has ended,
+  nothing commits until the authority is back and grants again (§7.2).
 - **Damage stops a node** (§2.1, §7.3): a record that fails its checksum, anywhere but a half
   written tail, leaves the node silent; it is never skipped or repaired by guessing. The group
   goes on without it.
@@ -119,8 +153,10 @@ response kind
 
 ## Limits on this branch
 
-- Loopback only, and no security layer until TM7: anyone on the machine may ask a node for a
-  session.
+- Loopback only, and no security layer until TM7: anyone on the machine may ask for a session
+  or a lease; the authority's statements are TS-0's, signed by nothing.
+- A session's close and the authority's certification of it do not travel between processes
+  yet.
 - One home per group, of the root class given at start.
 - No checkpoints: a restarted node replays its whole log.
 - Fixed ports and membership: the ports are named when the nodes start.

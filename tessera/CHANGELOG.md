@@ -182,6 +182,20 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   authority's key; two broken holders — one keeping its lease across a restart, one measuring a
   lease from its request's last sending — are caught by the run's oracle, while the holder as it
   is passes the same schedules.
+- **The identity authority as a process of its own** (TM4's slice 4f4, first steps; §6.4.1,
+  §6.4.3; T41): `TesseraAuthorityMain` runs Phase 0's authority in a `manytalk run` process over
+  its journal in the process's data directory, its clock the replayed reading plus the clock
+  that counts through sleep; at its first start it makes the deployment's home and first
+  reservations, completing a genesis a kill interrupted. `TesseraAuthorityLoop` answers the
+  deployment's facts, sessions and lease requests on many connections without waiting, and
+  grants each transition in the pass it proposes it (`TesseraAuthorityWire`,
+  `TesseraAuthorityClient`). A node (`runNode:…authorityPort:…`) builds its home's configuration
+  from the facts, keeps them in its data directory so that it starts again while the authority
+  is down, holds its voter's lease from the authority (`TesseraNodeLoop lease:authorityPort:`,
+  the holder reading its timer afresh), and relays its callers' sessions, refused as unavailable
+  while the authority is down. In one image three leased node loops elect, commit and tick; an
+  outage shorter than the margin stops no commit, and a longer one stops commits until grants
+  resume (§7.2 L2382, L2386). TM3's gate runs under the authority's 20-second leases.
 - **The turn's work bound** (Appendix A, Turn work; edition 16 §1.3, R5.5; G item 3; T47): a
   request's preconditions and operation, and a query's evaluation, run under the profile's
   1,000,000 steps; a turn that goes past them is `NotAdmitted(LimitExceeded(turnWork))` (a query
