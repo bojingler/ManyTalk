@@ -50029,7 +50029,80 @@ machine's did.
 | `e1a21fcc` L1 | `d4b9b430620d60caf67fe5fbba88bd4255c671e45b10c7efdf83f20dbac7bb52` |
 | the image | `ace79b38dda6eebe08353e268c2bddc54b0f9ec0116cc039f38df0d821d1d04d` |
 
-(Work in progress: the holds run tonight under the machine's floor rule; the readings follow.)
+**The rule on this machine** (D55 as the coordinator's ruling of 2026-11-27 applies it, as WS-W4's
+holds did): ProBalance off, no `cargo`, `rustc` or `manytalk` process running, then the floor rule
+— ten readings of `tools/machine.py`'s total CPU over 2 s each, their median below 1 % —, the work
+directory's `MEASURING` through the hold, at most 55 minutes; a settle guard before each run (up to
+60 s for a reading below 1 %) and a reading after it; a run read at 1 % or more marked and run once
+more, the second kept; two failed settle guards in a row void the hold. As in WS-W4's third series
+the rows ran whole, in a fixed order — `Plain` and `send` first under both executors, then the two
+programs, then the other rows —, a row taken only if nine minutes of the hold were left. The machine
+was quieter than the night before (its readings' median 0.33 %, WS-W4's 0.97 %): the floor rule came
+after four minutes, and one hold ran every row, no settle guard failing:
+
+| hold | taken – released | the start | what ran | runs (repeated after a mark, kept marked) | readings around the runs |
+|---|---|---|---|---|---|
+| H1 | 22:38:45 – 23:09:02 (30.3 min) | the floor rule met after 243 s (0.56 %) | the twenty rows: ten under the reference executor, ten on one worker | 400 timed runs and 80 warm-ups (11, 8) | 0.20 to 7.71 %, median 0.33 % |
+
+Every command answered status 0 and every doit its check.
+
+**The readings** (milliseconds, the doit's own clock; σ the base's relative standard deviation over
+its five runs; the ratio `e1a21fcc`'s median over `3b1c0109`'s):
+
+| executor | row | layout | `3b1c0109` | σ | `e1a21fcc` | ratio |
+|---|---|---|---:|---:|---:|---:|
+| reference | `loop` | L0 | 356 | 2.6 % | 353 | 0.992 |
+| reference | `loop` | L1 | 365 | 2.9 % | 354 | 0.970 |
+| reference | `send` | L0 | 670 | 1.7 % | 667 | 0.996 |
+| reference | `send` | L1 | 671 | 0.8 % | 660 | 0.984 |
+| reference | `SmallInteger` | L0 | 422 | 2.8 % | 420 | 0.995 |
+| reference | `SmallInteger` | L1 | 440 | 1.3 % | 417 | 0.948 |
+| reference | `Float` | L0 | 938 | 1.1 % | 926 | 0.987 |
+| reference | `Float` | L1 | 954 | 1.3 % | 952 | 0.998 |
+| reference | `object` | L0 | 356 | 0.4 % | 355 | 0.997 |
+| reference | `object` | L1 | 366 | 1.2 % | 355 | 0.970 |
+| reference | `Array` | L0 | 563 | 1.3 % | 565 | 1.004 |
+| reference | `Array` | L1 | 565 | 0.9 % | 557 | 0.986 |
+| reference | `garbage` | L0 | 72 | 1.0 % | 73 | 1.014 |
+| reference | `garbage` | L1 | 73 | 1.1 % | 72 | 0.986 |
+| reference | `Plain` | L0 | 2 570 | 1.7 % | 2 623 | 1.021 |
+| reference | `Plain` | L1 | 2 606 | 0.5 % | 2 596 | 0.996 |
+| reference | compiler | L0 | 1 458 | 0.5 % | 1 465 | 1.005 |
+| reference | compiler | L1 | 1 481 | 0.4 % | 1 473 | 0.995 |
+| reference | json | L0 | 2 657 | 0.3 % | 2 699 | 1.016 |
+| reference | json | L1 | 2 704 | 1.5 % | 2 690 | 0.995 |
+| one worker | `loop` | L0 | 348 | 1.0 % | 348 | 1.000 |
+| one worker | `loop` | L1 | 359 | 1.8 % | 346 | 0.964 |
+| one worker | `send` | L0 | 646 | 1.3 % | 658 | 1.019 |
+| one worker | `send` | L1 | 678 | 1.5 % | 648 | 0.956 |
+| one worker | `SmallInteger` | L0 | 410 | 0.6 % | 408 | 0.995 |
+| one worker | `SmallInteger` | L1 | 422 | 2.0 % | 411 | 0.974 |
+| one worker | `Float` | L0 | 942 | 0.1 % | 920 | 0.977 |
+| one worker | `Float` | L1 | 948 | 1.4 % | 938 | 0.989 |
+| one worker | `object` | L0 | 353 | 0.8 % | 351 | 0.994 |
+| one worker | `object` | L1 | 361 | 0.5 % | 352 | 0.975 |
+| one worker | `Array` | L0 | 567 | 2.2 % | 557 | 0.982 |
+| one worker | `Array` | L1 | 559 | 0.8 % | 554 | 0.991 |
+| one worker | `garbage` | L0 | 69 | 4.4 % | 69 | 1.000 |
+| one worker | `garbage` | L1 | 68 | 5.4 % | 70 | 1.029 |
+| one worker | `Plain` | L0 | 2 538 | 0.9 % | 2 595 | 1.022 |
+| one worker | `Plain` | L1 | 2 602 | 0.9 % | 2 579 | 0.991 |
+| one worker | compiler | L0 | 1 442 | 1.2 % | 1 451 | 1.006 |
+| one worker | compiler | L1 | 1 475 | 1.7 % | 1 460 | 0.990 |
+| one worker | json | L0 | 2 622 | 0.4 % | 2 682 | 1.023 |
+| one worker | json | L1 | 2 684 | 0.4 % | 2 662 | 0.992 |
+
+**The rule: no row flagged.** With the JIT off the forty rows and layouts read 0.948 to 1.029 of
+J1a's, none above 1.03 at either layout. The highest, `garbage` on one worker at L1 (1.029: 70 ms
+against 68, the base's σ 5.4 %), reads 1.000 at L0. `Plain` reads 1.021 and 0.996 under the
+reference executor and 1.022 and 0.991 on one worker, json 1.016 and 0.995, 1.023 and 0.992, the
+compiler 1.005 and 0.995, 1.006 and 0.990, `send` 0.996 and 0.984, 1.019 and 0.956. The layouts
+disagree in sign rather than share a shift: at L0 the rows read 0.977 to 1.023, at L1 0.948 to
+1.029, every row at L1 but that `garbage` at or below J1a's, J1a's L1 build being the slower of its
+two in 18 of the 20 rows. So on x86-64 the one change J1b made to the flag-off path — `send_at`'s
+prelude and activation through two `#[inline(always)]` functions (ADR-036's WS-J1b notes) — and
+J1c's session settings show in no row beyond the layouts' spread, and `send`, which J1a's frame
+record had raised by about 2 % on this machine (WS-W4), is not raised again.
 
 ## Commands
 
