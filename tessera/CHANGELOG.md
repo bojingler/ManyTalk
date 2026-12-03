@@ -168,6 +168,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   voter validated — and the run records when a majority first holds an index eligible beside
   the leader's commit. `TesseraLeaseTest` shows the oracle catching an authority that adds a
   late request to an outstanding transition, and the correct authority making it wait.
+- **Outages of the identity authority** (TM4's slice 4f3, sixth step; §7.2 L2384–L2386, §7.6
+  L2693–L2697, L2700): a simulated group's authority can be stopped and started again, its
+  clock run fast, and one voter's grants withheld. With 60-minute leases, an outage shorter
+  than the margin stops nothing; a longer one stops every voter at its lease's end and the group
+  commits again soon after the authority returns; a leader replaced while it is away is followed
+  by a leased voter; a group restarted while it is away writes nothing until it returns; new
+  sessions and ranges are refused meanwhile; a stop in the middle of a transition gives nothing
+  out of it; and a voter whose grants are withheld stops while the others go on.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),

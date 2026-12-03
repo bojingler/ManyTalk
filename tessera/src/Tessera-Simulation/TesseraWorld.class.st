@@ -112,7 +112,7 @@ TesseraWorld >> handle: anEvent [
 
 { #category : #faults }
 TesseraWorld >> inject: aFault [
-	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the home replica's applied version of an object no longer matches, as a diverged replica's would), { #withhold. node. aBoolean } (§7.3: the node's checkpoint storage taken away, or given back), { #damageCheckpoint. node } (storage hands back other bytes for the checkpoint it holds)."
+	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the home replica's applied version of an object no longer matches, as a diverged replica's would), { #withhold. node. aBoolean } (§7.3: the node's checkpoint storage taken away, or given back), { #damageCheckpoint. node } (storage hands back other bytes for the checkpoint it holds). Under leases (TM4's slice 4f3; TesseraWorldLeases): { #authority. #stop } and { #authority. #start } (the identity authority's process ends, and starts again on its journal), { #authorityRate. aRate } (the authority's clock runs at aRate from now, §7.6 L2694), { #withholdGrant. node. aBoolean } (the grants given out to the node lost from now on, or no longer)."
 	log add: { time. #fault } , aFault.
 	aFault first = #crash ifTrue: [ ^ self crash: (aFault at: 2) ].
 	aFault first = #restart ifTrue: [ ^ self boot: (aFault at: 2) ].
@@ -128,7 +128,11 @@ TesseraWorld >> inject: aFault [
 	aFault first = #rebuild ifTrue: [
 		self crash: (aFault at: 2).
 		(stores at: (aFault at: 2)) rebuild.
-		^ self boot: (aFault at: 2) ]
+		^ self boot: (aFault at: 2) ].
+	leases isNil ifTrue: [ ^ self ].
+	aFault first = #authority ifTrue: [ ^ leases authority: (aFault at: 2) ].
+	aFault first = #authorityRate ifTrue: [ ^ clocks at: #authority put: { time. self authorityReading. aFault at: 2 } ].
+	aFault first = #withholdGrant ifTrue: [ ^ leases withhold: (aFault at: 2) grants: (aFault at: 3) ]
 ]
 
 { #category : #network }

@@ -2519,6 +2519,24 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     `#addedAfterProposal` (L2701); the correct authority making the late request wait for a
     second transition, both voters leased, nothing found (L2697). All 101 group and simulation
     cases pass under the oracle.
+  - **The authority's faults** (sixth step, 11:3x; §7.2 L2382–L2386, §7.6 L2693, L2695, L2697,
+    L2700). The world injects `{ #authority. #stop }` — the authority actor crashes in place,
+    the world's events of its own traffic in flight (a proposal, a transition's record) carry
+    the epoch before and are dropped, requests that reach it are refused and lost, and the
+    holders ask again on their backoff — and `{ #authority. #start }` (a restart on its
+    journal); `{ #authorityRate. r }` (its clock at rate r from now, for L2694); and
+    `{ #withholdGrant. node. aBoolean }` (the grants given out to one voter lost). Tested
+    (`TesseraLeaseTest`, the profile's 60-minute leases): an outage of 21 minutes from just
+    before the renewals at 30, with the lease precondition of L2382 checked, stops nothing and
+    the renewals are granted when it returns (L2693, L2695); one from 29 to 61 minutes stops
+    every voter at its lease's end — no lease, no leader, no commit — and the group commits again
+    within two minutes of the return (L2693, L2695); the leader replaced while the authority is
+    away and the group committing without a grant (L2384); the whole group restarted while it is
+    away — no lease, no term and no entry written, no leader — until it returns (L2385); new
+    sessions and ranges refused while a known session keeps working (L2386); a stop between a
+    transition's proposal and its record giving nothing out, and a later transition granting the
+    voter (L2697); a withheld voter stopping at its lease's end while the others renew and commit
+    (L2700's first half). All pass under the oracle.
 
 ## Implementation notes of slice tessera-hood-steplimit (H3, a step limit inside an attempt; 2026-12-02 23:42 to 2026-12-03 00:24)
 

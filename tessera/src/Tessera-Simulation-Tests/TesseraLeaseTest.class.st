@@ -112,3 +112,136 @@ TesseraLeaseTest >> testARequestDuringAnOutstandingTransitionWaitsForTheNext [
 	self assert: ((self ask: #leaseStates) allSatisfy: [ :each | each at: 2 ]).
 	self assert: (self ask: #fenceViolations) isEmpty
 ]
+
+{ #category : #helpers }
+TesseraLeaseTest >> runUntil: someTicks [
+	"Run the world until the simulated time someTicks."
+	self runFor: someTicks - self now
+]
+
+{ #category : #helpers }
+TesseraLeaseTest >> leased [
+	"The voters whose holders hold a live lease now."
+	^ ((self ask: #leaseStates) select: [ :each | each at: 2 ]) collect: [ :each | each first ]
+]
+
+{ #category : #helpers }
+TesseraLeaseTest >> leasePreconditionFor: someTicks [
+	"§7.2 L2382: before a case isolates the authority, a quorum of the voters holds a lease with more of its duration left, on its holder's timer read with the profile's ε against it, than the case takes and one round of renewal."
+	| round |
+	round := 1000 * (((self authorityTiming at: 2) * 2) + (self authorityTiming at: 3) + (self authorityTiming at: 4)).
+	^ ((self ask: #leaseStates) select: [ :each | (each at: 2) and: [ (each at: 3) / (1 + TesseraProfile leaseEpsilon) > ((someTicks * 1000) + round) ] ]) size >= 2
+]
+
+{ #category : #helpers }
+TesseraLeaseTest >> commits: aToken at: aNode [
+	"Whether a replenishment under aToken, alice's, delivered to aNode commits there."
+	| answer |
+	answer := self submit: (self attempt: #replenish: with: #(1) token: aToken session: alice attempt: 1) at: aNode.
+	^ answer notNil and: [ answer isCommitted ]
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testAnOutageShorterThanTheMarginStopsNothing [
+	"§7.6 L2693, L2695 (Phase 0: stopping the one authority): stopped for 21 minutes from just before the holders ask again at 30, less than the margin divided by 1 + ε less one round, with every voter up: no home stops. The leases outlast the outage, and the renewals are granted once it returns, before the first leases end at 60."
+	self runUntil: (self minutes: 29).
+	self assert: (self leasePreconditionFor: (self minutes: 21)).
+	self fault: { #authority. #stop } asReadOnlyCopy.
+	self runUntil: (self minutes: 39).
+	self assert: (self commits: 'r1' at: self leader).
+	self runUntil: (self minutes: 50).
+	self assert: (self commits: 'r2' at: self leader).
+	self fault: { #authority. #start } asReadOnlyCopy.
+	self runUntil: (self minutes: 65).
+	self assert: self leased size equals: 3.
+	self assert: (self commits: 'r3' at: self leader)
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testALongerOutageStopsCommitsUntilGrantsResume [
+	"§7.6 L2693, L2695: stopped from 29 minutes to 61, past the first leases' end at 60: every voter stops writing once its lease runs out — no leader, no commit — and the group commits again within two minutes of the authority's return (renewal on the holders' backoff, then an election at Raft × 100)."
+	self runUntil: (self minutes: 29).
+	self fault: { #authority. #stop } asReadOnlyCopy.
+	self runUntil: (self minutes: 61).
+	self assert: self leased isEmpty.
+	self assert: (self ask: #leaders) isEmpty.
+	self deny: (self commits: 'r1' at: 1).
+	self fault: { #authority. #start } asReadOnlyCopy.
+	self runFor: (self minutes: 2).
+	self assert: self leased size equals: 3.
+	self assert: (self commits: 'r2' at: self leader)
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testALeaderIsReplacedWhileTheAuthorityIsAway [
+	"§7.2 L2384, one leader replaced: with the lease precondition checked and the authority away, the leader stops; a voter whose lease was checked takes the lead, and the group commits without a grant."
+	| first second |
+	self assert: (self leasePreconditionFor: (self minutes: 2)).
+	self fault: { #authority. #stop } asReadOnlyCopy.
+	first := self leader.
+	self fault: { #crash. first } asReadOnlyCopy.
+	self runFor: (self minutes: 1).
+	second := self leader.
+	self deny: second = first.
+	self assert: (self commits: 'r1' at: second)
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testTheWholeGroupRestartedWhileTheAuthorityIsAway [
+	"§7.2 L2385, the whole group restarted: with the authority away, every voter restarts; none can show a live lease (no lease survives a restart), so the group makes no durable write — no term, no entry — and elects no leader, however much of the leases was left, until the authority returns and grants anew; it then commits again."
+	| before after |
+	self fault: { #authority. #stop } asReadOnlyCopy.
+	before := (self ask: #roles) collect: [ :each | { each first. each at: 3. each at: 5 } ].
+	#(1 2 3) do: [ :each |
+		self fault: { #crash. each } asReadOnlyCopy.
+		self fault: { #restart. each } asReadOnlyCopy ].
+	self runFor: (self minutes: 2).
+	self assert: self leased isEmpty.
+	self assert: (self ask: #leaders) isEmpty.
+	after := (self ask: #roles) collect: [ :each | { each first. each at: 3. each at: 5 } ].
+	self assert: after asArray = before asArray description: 'no term and no entry was written'.
+	self fault: { #authority. #start } asReadOnlyCopy.
+	self runFor: (self minutes: 2).
+	self assert: self leased size equals: 3.
+	self assert: (self commits: 'r1' at: self leader)
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testAnAbsentAuthorityRefusesNewSessionsAndRanges [
+	"§7.2 L2386: with the authority unavailable, new sessions and ranges are refused (TesseraAuthorityUnavailable), and a session the home already knows by its statement of issuance keeps working."
+	self fault: { #authority. #stop } asReadOnlyCopy.
+	self runFor: 10.
+	self should: [ TesseraSession issuedBy: authority to: 'carol' utf8Encoded ] raise: TesseraAuthorityUnavailable.
+	self should: [ (authority request: #reserveOidsFor:incarnation: with: configuration home with: 1) observation value ] raise: TesseraAuthorityUnavailable.
+	self assert: (self commits: 'r1' at: self leader)
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testAStopBetweenProposalAndCommitGrantsNothing [
+	"§7.6 L2697: the authority stopped after a transition is proposed and before its record is written gives nothing out of it — the voter it was for holds no lease — and once it returns the voter asks again and a later transition grants it."
+	| before |
+	(world request: #authorityTiming: with: #(1 10 5000 10)) observation value.
+	before := (self ask: #leaseTraffic) at: 2.
+	self fault: { #crash. 3 } asReadOnlyCopy.
+	self fault: { #restart. 3 } asReadOnlyCopy.
+	self runFor: 100.
+	self fault: { #authority. #stop } asReadOnlyCopy.
+	self runFor: 6000.
+	self deny: (self leased includes: 3).
+	self assert: ((self ask: #leaseTraffic) at: 2) equals: before.
+	self fault: { #authority. #start } asReadOnlyCopy.
+	self runFor: 20000.
+	self assert: (self leased includes: 3).
+	self assert: ((self ask: #leaseTraffic) at: 2) equals: before + 1
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testAWithheldVoterStopsAtItsExpiry [
+	"§7.6 L2700's first half (Phase 0 has one group): the grants of voter 3 withheld, it runs out of lease at 60 minutes and stops writing, while the other two renew and the group commits."
+	self fault: { #withholdGrant. 3. true } asReadOnlyCopy.
+	self runUntil: (self minutes: 61).
+	self assert: (self leased includes: 1).
+	self assert: (self leased includes: 2).
+	self deny: (self leased includes: 3).
+	self assert: (self commits: 'r1' at: self leader)
+]

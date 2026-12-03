@@ -1,10 +1,12 @@
 "I carry a simulated group's leases of fencing mechanism 3 (§6.4.3; TM4's slice 4f3, T41): a plain object a TesseraWorld owns once it is told to use an identity authority (useAuthority:seed:timing:), which talks to the authority actor as a home talks to its log, by a request answered within the world's turn — the authority never calls the world. Each voter incarnation gets a TesseraLeaseHolder at its boot, which becomes its voter's fence before the voter starts, so that the fence holds from its first durable write (L1649); its timer is the voter's (the world's readingOf:), brought up to date before the world calls the voter (advance:). After every call the world makes of a voter I service its holder (service:): the validations it was told of go to the oracle, and once the holder's next due time has come (dues; at boot, and after each full service its nextDueReading, with a wake set then, #leaseDue) a request it has due goes to the authority — so that the many events between cost only the drain. The authority's traffic is the world's events — { #leaseRequest. node. incarnation. request } arriving after a network delay, { #leasePropose. epoch } after the batch ticks, { #leaseGrants. epoch. token } once the transition's record is written, { #leaseGrant. node. statement } arriving back, { #leaseDue. node. incarnation. tick } — on the authority's own clock (the world's #authority timer) and with delays drawn from a seeded generator of my own, so that a group's schedule draws nothing more from the world's. timing is { delayMin. delayMax. writeTicks. batchTicks }: a waiting request is proposed after the batch ticks, with every request that arrived meanwhile in one transition (L3307: at most three), and its grants are given out writeTicks after the proposal; an answer the authority refuses is noted in my log and lost.
 
+The authority's faults (the world's inject:): authority: #stop ends the authority's process — its actor crashes in place (TesseraAuthority crash), what waited and what was outstanding is lost, and the events of its traffic then in flight that belong to the authority itself (a proposal, a transition's record) carry the epoch before and are dropped; the requests that reach it while it is down are refused and lost, and the holders ask again on their backoff. authority: #start restarts it on its journal (§7.2 L2384–L2386, §7.6 L2693, L2695, L2697). withhold:grants: withholds the grants given out to one voter, so that it runs out of lease while the others renew (§7.6 L2700's first half, the one group of Phase 0).
+
 The oracle (the run's clock, which no voter sees; L2694, L2701, L2544): every validation is checked as it is drained, in the event that made it, against its request's grant — one the authority committed (else #unrecorded), sent by the voter's present incarnation (else #fromEarlierIncarnation: a lease kept across a restart, L2385), and before that grant's guard ends on the authority's clock, the grant's reading plus Δ_guard (else #afterGuard); the grant last found for each voter is kept (checked), since its validations come under one lease at a time. Every grant a transition gives out must answer a request that arrived before its proposal (else #addedAfterProposal; L2697: what arrives meanwhile waits for the next; arrivals are numbered in order, sequence, proposedAt). Every report a voter sends after a call (audit:from:) names no more than its last validation made eligible (records): an append's acknowledgment or hint no index beyond it, or beyond the log's base (else #reportBeyondEligible), and a vote is granted only as the validated vote (else #voteNotValidated; L1685). And beside the leader's commit index the run records when a majority's validated records first agree on an index (#eligibleMajority in the world's log, majority; §7.3 L2519: the run records both). Inspectors: leases ({ node. live. remaining. request } of every holder), traffic ({ requests. transitions. grants }), violations (takeViolations clears them, for a case that provokes some), validationCount, log."
 Class {
 	#name : #TesseraWorldLeases,
 	#superclass : #IdentityObject,
-	#instVars : [ 'world', 'authority', 'facts', 'credential', 'floor', 'holders', 'timing', 'random', 'epoch', 'proposal', 'dues', 'traffic', 'granted', 'validations', 'violations', 'log', 'checked', 'arrivals', 'sequence', 'proposedAt', 'senders', 'records', 'majority' ],
+	#instVars : [ 'world', 'authority', 'facts', 'credential', 'floor', 'holders', 'timing', 'random', 'epoch', 'proposal', 'dues', 'traffic', 'granted', 'validations', 'violations', 'log', 'checked', 'arrivals', 'sequence', 'proposedAt', 'senders', 'records', 'majority', 'withheld' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -119,9 +121,10 @@ TesseraWorldLeases >> dueAt: anEvent [
 
 { #category : #events }
 TesseraWorldLeases >> grantArrives: anEvent [
-	"{ #leaseGrant. node. statement } at the voter: its holder takes it if it is a lease of its own, and the voter validates what is durable (revalidate)."
+	"{ #leaseGrant. node. statement } at the voter: its holder takes it if it is a lease of its own, and the voter validates what is durable (revalidate); a grant withheld from the voter (withhold:grants:) is noted and lost."
 	| node holder |
 	node := anEvent at: 2.
+	(withheld includes: node) ifTrue: [ ^ log add: { world now. #withheld. node } asReadOnlyCopy ].
 	holder := holders at: node ifAbsent: [ ^ self ].
 	holder now: (world readingOf: node).
 	(holder take: (anEvent at: 3)) ifTrue: [ (world nodeAt: node) revalidate ].
@@ -240,7 +243,8 @@ TesseraWorldLeases >> setWorld: aWorld authority: anAuthority seed: aSeed timing
 	proposedAt := 0.
 	senders := Dictionary new.
 	records := Dictionary new.
-	majority := 0
+	majority := 0.
+	withheld := Set new
 ]
 
 { #category : #inspecting }
@@ -310,4 +314,25 @@ TesseraWorldLeases >> takeViolations [
 TesseraWorldLeases >> timing: someTiming [
 	"Time the authority's traffic from now by someTiming { delayMin. delayMax. writeTicks. batchTicks }."
 	timing := someTiming asArray
+]
+
+{ #category : #faults }
+TesseraWorldLeases >> authority: aSymbol [
+	"#stop: the authority's process ends — its actor crashes in place, what waited and what was outstanding is lost, and its own events then in flight (a proposal, a transition's record) are dropped, since they carry the epoch before; #start: it restarts on its journal (§7.2 L2384–L2386, §7.6 L2693, L2695, L2697)."
+	aSymbol = #stop ifTrue: [
+		self ask: #crash with: #().
+		epoch := epoch + 1.
+		proposal := nil.
+		^ log add: { world now. #authorityStopped } asReadOnlyCopy ].
+	aSymbol = #start ifTrue: [
+		self ask: #restart with: #().
+		^ log add: { world now. #authorityStarted } asReadOnlyCopy ]
+]
+
+{ #category : #faults }
+TesseraWorldLeases >> withhold: aNode grants: aBoolean [
+	"Withhold the grants given out to aNode from now on (true), or no longer (false): it runs out of lease while the others renew (§7.6 L2700's first half)."
+	aBoolean
+		ifTrue: [ withheld add: aNode ]
+		ifFalse: [ withheld remove: aNode ifAbsent: [ nil ] ]
 ]
