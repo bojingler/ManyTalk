@@ -69,6 +69,15 @@
 //! [`export::reconstruct`] as F.6's exhaustion is; outside a transaction's attempt the row fails
 //! into its body (`mt_interp::transactions::prim_transaction_step_limit`).
 //!
+//! # TESSERA's slice tessera-hood-stepcharge (ADR-T01 F row H3, second part; T47)
+//!
+//! `transactionStepLimit` also serves `stepLimit: aCount key: aKey during: aBlock`, a meter only
+//! the key's holder pauses or charges, and [`PRIMITIVES`] registers `transactionStepPause` and
+//! `transactionStepResume` (`uncounted: aBlock key: aKey`'s bracket: the live meters carrying the
+//! key count none of the block's steps) and `transactionStepCharge` (`chargeSteps: aCount key:
+//! aKey`: a count of further steps, which ends the attempt at the charge when it reaches a limit),
+//! process state and transactional (ADR-019 B.12 as amended again).
+//!
 //! The acceptor loop, witnesses and closed children are built by M6's round-1 streams (§20,
 //! ADR-006 "Closed children", ADR-020): the families in `mt_interp::families`, the layers in
 //! `mt_interp::transactions`.
@@ -145,6 +154,25 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         transactions::prim_transaction_step_limit,
     ),
+    // ADR-T01 F row H3, ADR-019 B.12 as amended again (T47; slice tessera-hood-stepcharge): the
+    // pause's beginning and end — `uncounted:key:`'s bracket — and the charge of a keyed meter;
+    // process state, so transactional and guards inside a speculative attempt. Outside a
+    // transaction's attempt they answer nil and change nothing.
+    PrimitiveEntry::new(
+        "transactionStepPause",
+        E::ProcessState,
+        transactions::prim_transaction_step_pause,
+    ),
+    PrimitiveEntry::new(
+        "transactionStepResume",
+        E::ProcessState,
+        transactions::prim_transaction_step_resume,
+    ),
+    PrimitiveEntry::new(
+        "transactionStepCharge",
+        E::ProcessState,
+        transactions::prim_transaction_step_charge,
+    ),
 ];
 
 #[cfg(test)]
@@ -183,7 +211,8 @@ mod tests {
         // ADR-019 A.6-A.7: without a block, outside an attempt, without hooks, the rows fail into
         // their method bodies — atomicRun takes a block of no argument; afterCommit: outside an
         // attempt is its body's, which evaluates the block at once (H.4); stepLimit:during:
-        // outside an attempt is its body's, which signals (B.12 as amended for ADR-T01 H3) —;
+        // outside an attempt is its body's, which signals (B.12 as amended for ADR-T01 H3), and
+        // the pause's bracket and the charge fail for a call of the wrong arity (T47) —;
         // isActive answers false outside an attempt (B.1, WS-T1.3). attemptsSnapshot is checked
         // over an image.
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
@@ -204,6 +233,9 @@ mod tests {
                 "afterCommit",
                 "atomicNestedRun",
                 "transactionStepLimit",
+                "transactionStepPause",
+                "transactionStepResume",
+                "transactionStepCharge",
             ]
             .contains(&e.name)
         }) {
@@ -337,12 +369,14 @@ mod tests {
         // tessera-hood-steplimit (ADR-T01 F row H3): `transactionStepLimit`, process state
         // (transactional); slice tessera-hood-clock (ADR-T01 F row H13): `clockContinuousMicros`,
         // a clock that counts through sleep, an external effect (forbidden) as
-        // `clockMonotonicMillis` is.
+        // `clockMonotonicMillis` is; slice tessera-hood-stepcharge (H3's second part, T47):
+        // `transactionStepPause`, `transactionStepResume` and `transactionStepCharge`, process
+        // state (transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 310);
+        assert_eq!(entries.len(), 313);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -352,7 +386,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 97),
-                ("transactional", 171),
+                ("transactional", 174),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -413,6 +447,9 @@ mod tests {
             "atomicNestedRun",
             "transactionWrittenObjects",
             "transactionStepLimit",
+            "transactionStepPause",
+            "transactionStepResume",
+            "transactionStepCharge",
         ] {
             assert_eq!(class(name), T, "{name}");
         }

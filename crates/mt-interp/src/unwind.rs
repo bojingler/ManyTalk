@@ -45,6 +45,17 @@ use crate::send::activate_method;
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
+/// The step of a handler search that `ended` pauses of step meters (ADR-019 B.12 as amended
+/// again for ADR-T01 H3, T47, TESSERA) answers `Step::ModeSwitch` where it would have answered
+/// `Continue`, so that `Interpreter::run_for` reads the least limit in force again.
+fn paused_end(ended: bool, step: Step) -> Step {
+    if ended {
+        crate::transactions::switched(step)
+    } else {
+        step
+    }
+}
+
 /// The value on top of frame `index`'s operand area, if any.
 fn pop_operand(process: &mut Process, index: usize) -> Option<Oop> {
     if process.stack.len() > process.frames[index].operand_base() {
@@ -458,6 +469,12 @@ impl Interpreter {
         }
         let mut candidate = None;
         let mut i = cursor;
+        // On the branch TESSERA (ADR-019 B.12 as amended again for ADR-T01 H3, T47): the search
+        // ends every pause of a step meter whose activation it moves below — to ask a handler, to
+        // end at a boundary or at the bottom —, as an unwinding through it would, so that nothing
+        // outside the pause runs uncounted; the step then answers `Step::ModeSwitch`, so that the
+        // clamp is read again. One load without a pause.
+        let mut ended = false;
         while i > 0 {
             i -= 1;
             match process.frames[i].marker {
@@ -471,21 +488,27 @@ impl Interpreter {
                 // and every other exception crosses the boundary, intercepted before any handler
                 // or predicate below runs, and the attempt aborts.
                 Marker::AbortBoundary => {
+                    ended |= process.end_pauses_above(i);
                     if self.stays_inside_attempt(heap, process, exception, i) {
                         break;
                     }
-                    return self.abort_boundary_crossing(heap, process, exception);
+                    let step = self.abort_boundary_crossing(heap, process, exception);
+                    return paused_end(ended, step);
                 }
                 // ADR-018 E.6: an `Error` no handler inside a scope's body accepted does not
                 // reach the handlers below the scope; the scope settles and signals its failure.
                 Marker::ScopeBoundary if self.is_error(heap, exception) => {
-                    return self.scope_body_failure(heap, process, i, exception);
+                    ended |= process.end_pauses_above(i);
+                    let step = self.scope_body_failure(heap, process, i, exception);
+                    return paused_end(ended, step);
                 }
                 _ => {}
             }
         }
+        ended |= process.end_pauses_above(i);
         let Some(i) = candidate else {
-            return self.native_fail_into_body(heap, process, index);
+            let step = self.native_fail_into_body(heap, process, index);
+            return paused_end(ended, step);
         };
         if let FrameKind::Native(NativeKind::HandlerSearch { cursor, .. }) =
             &mut process.frames[index].kind
@@ -502,7 +525,8 @@ impl Interpreter {
         };
         process.stack.push(selector_object);
         process.stack.push(exception);
-        self.send_in::<M>(heap, process, handles, 1, None)
+        let step = self.send_in::<M>(heap, process, handles, 1, None);
+        paused_end(ended, step)
     }
 
     /// An exception signalled inside a transaction's attempt found no handler above the

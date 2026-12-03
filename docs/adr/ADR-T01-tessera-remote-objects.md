@@ -408,7 +408,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 |---|---|---|---|
 | H1 | The third root and the stand-in (B.1, D.1 to D.4; T10). `RemoteObject` under `Object`: the Foundation §1 and the glossary, the boot planner's name test, `isAbstract` and the refusal's text, the receiver kind of both compilers, `PackageManager`'s text, row R-1-01 with its test and documents. The stand-in: H0.6 named `REMOTE` (ADR-001 amended), the test and the protocol's lookup with the forward in `send_at`, a primitive that makes a stand-in, `identityEqual` and `identityHash` by OID (and a resident's identity hash from its OID at allocation), the boundary engine's admission by the bit, runtime layout version 11 | early in TM1, after a spike in a hood worktree | M |
 | H2 | `Transaction class >> writtenObjects`: the distinct objects of the current attempt's undo log and redo targets, kept already for rollback (ADR-006) | TM1 | S |
-| H3 | A work budget on an attempt that ends it at the boundary with a typed failure: `Transaction class >> stepLimit: aCount during: aBlock` in Kernel-Transactions over the row `transactionStepLimit` (process state, transactional), `aBlock` run with at most `aCount` further interpreter steps of the attempt's process; at the limit the whole attempt ends on ADR-020 F.6's path — its frames dropped without their cleanups, rolled back, no retry — and the reserved `TransactionFailure` is delivered at the `atomic:` send with the reason `#stepLimit` (`mt_ledger::Reason::StepLimit`, code 7), the tag `#StepLimitExceeded`; an inner limit only lowers an outer one; a cancellation already unwinding wins; inside the limit `parallelCollect:` and its kin are refused (`TransactionEffectError`), and so is the message outside a transaction and inside a member (ADR-019 B.12 as amended); built by slice tessera-hood-steplimit | TM4 | S–M |
+| H3 | A work budget on an attempt that ends it at the boundary with a typed failure: `Transaction class >> stepLimit: aCount during: aBlock` in Kernel-Transactions over the row `transactionStepLimit` (process state, transactional), `aBlock` run with at most `aCount` further interpreter steps of the attempt's process; at the limit the whole attempt ends on ADR-020 F.6's path — its frames dropped without their cleanups, rolled back, no retry — and the reserved `TransactionFailure` is delivered at the `atomic:` send with the reason `#stepLimit` (`mt_ledger::Reason::StepLimit`, code 7), the tag `#StepLimitExceeded`; an inner limit only lowers an outer one; a cancellation already unwinding wins; inside the limit `parallelCollect:` and its kin are refused (`TransactionEffectError`), and so is the message outside a transaction and inside a member (ADR-019 B.12 as amended); built by slice tessera-hood-steplimit. Its second part (T47; ADR-019 B.12 as amended again; slice tessera-hood-stepcharge): `stepLimit: aCount key: aKey during: aBlock` opens a limit only the holder of `aKey` can pause, `uncounted: aBlock key: aKey` running `aBlock` without the limits of the key counting its steps (rows `transactionStepPause`, `transactionStepResume`), or charge, `chargeSteps: aCount key: aKey` counting further steps against them (row `transactionStepCharge`), which ends the attempt at the charge when it reaches a limit | TM4 | S–M |
 | H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect. Since the branch's decision T32 only to a granted port — one the process's own open listeners are bound to, or one `manytalk run --connect <port>` names —, every other refused with `NetError` before any attempt; built by slice tessera-hood-grant | TM3 | S |
 | H5 | A data directory for a process: `manytalk run --data-dir <dir>` — at most once, made when it is missing, its canonical path fixed at the start — and under `manytalk test` a scratch directory of each run's own, removed at its end; every other command grants none. `SystemData`'s class side in Web-Server over seven rows, external effects submitted to the blocking pool as `fileRead` is: `append:bytes:sync:` (`dataAppend`, `sync_data` when asked), `read:from:count:` (`dataRead`, at most 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (`dataReplace`: a temporary file beside it, `sync_all`, a rename, the directory synced) and `truncate:to:` (`dataTruncate`, synced; never lengthens). Paths relative, at most four names of `[A-Za-z0-9._-]`, never `.` or `..`, refused with `SystemDataError` before any I/O; no symbolic link followed. Beside main's journal primitives, which it does not touch; built by slice tessera-hood-data | TM3 | M |
 | H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
@@ -442,7 +442,12 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
    their own and are not counted — such an operation is refused inside the bound, a gap for TM4 —;
    the activation depth stays the global 4,096. The abort comes at the limit under the
    interpreter, which runs every step of a transaction, and would come at the first poll past it
-   under compiled code (ADR-036 D.3).
+   under compiled code (ADR-036 D.3). The home counts its own work by R5.5's column through the
+   pause and the charge (`Transaction uncounted:key:`, `chargeSteps:key:`; T47), the limit opened
+   under a key of its own. A recorded gap until the security layer (H): the turn runs in the
+   home's process, where reflection on the home's activations and objects (`thisContext`,
+   `signalContext`, `instVarAt:`) can find the key and lift the turn's own limit (ADR-019 B.12's
+   known limit).
 4. An entry records the objects it wrote with their expected versions and what its binding names;
    the runtime keeps no read set for actor-owned storage.
 5. Determinism is bounded, not enforced: inside the transaction every effect is refused, while
@@ -486,6 +491,12 @@ supplier's statement in staging, a lease, a code publisher's statement, the conf
 messages by role. The open suite `TS-0` checks structure and identities and signs nothing, and can
 be told to refuse a signer, so that every path on which a floor refuses a credential runs long
 before real keys exist. TM7 replaces the suite, not its callers.
+
+The work bound's key (G item 3; ADR-019 B.12 as amended again for H3, T47) is the layer's to
+close too: a turn runs in its home's process, so reflection — `thisContext` and its senders'
+receivers and temporaries, an exception's `signalContext`, `instVarAt:` on an object it reaches —
+can find the key of the home's limit and pause or charge it. Closing it needs a rule of reflection
+across a limited block (§28.1), recorded until then.
 
 ### I. The order of the work
 
@@ -2624,6 +2635,79 @@ home's use of it is the session's, not the slice's.
   `Kernel-Tests/TransactionStepLimitTest`, thirteen tests, under both executors and both forms of
   Level 0. The Rust tests live in `transactions.rs`, which already runs both executors with the
   transaction rows registered; `tests/executor.rs` registers no transaction rows.
+
+## Implementation notes of slice tessera-hood-stepcharge (H3, second part; 2026-12-03 10:40 to 12:17)
+
+Wiring H3 into the home showed that the limit counted the home's own work: its Smalltalk
+implementation of TESSERA §1.1.3's primitives (`publishDeeplyImmutable`'s walk, about 3,500 steps
+per object frozen) ran inside the turn's limit. Edition 16 counts each bytecode of the application
+as one and charges such a primitive by R5.5's "extra work" column. The administrator's decision T47:
+the kernel runs a block with a limit paused and charges a count; the home's side is the session's.
+Built on the slice's branch from `TESSERA` ed62ba5d in main's areas (mt-interp, mt-process, mt-tx,
+Kernel-Transactions), so it stays on the branch until the merge (T4, T29). Main reviewed the
+ADR-019 text before the build had gone far (its four points, then three more), and accepted it.
+
+- **The surface** is the session's proposal, unchanged in its names: `stepLimit: aCount key: aKey
+  during: aBlock` (the row `transactionStepLimit`, by its arity), `uncounted: aBlock key: aKey`
+  and `chargeSteps: aCount key: aKey`. `stepLimit:during:` keeps a meter without a key, which
+  nothing pauses or charges.
+- **The key** is compared by identity and traced with the record. Main asked that a key be a
+  capability: every row that takes one refuses, with `InvalidArgument` at the send, an immediate,
+  `nil`, a Boolean, an object of the value branch, an object of tag 0 or 1 (runtime-protected,
+  read-only: a literal Array, a stand-in) and a recorded behavior; the intended key is a fresh
+  `IdentityObject new` (`Object` is abstract here). A pause or a charge with a key no live meter
+  carries does nothing, so the owner needs no test outside a metered region. Reflection stays a
+  known limit (main accepted the wording): the turn runs in the home's process, and `thisContext`,
+  `signalContext` and `instVarAt:` can reach the key; closing it needs a rule of reflection
+  (§28.1), recorded in G item 3 and H.
+- **The pause's end** is the method body's: `privatePauseSteps:` (row `transactionStepPause`)
+  pauses the live meters carrying the key and answers a token, and `aBlock ensure: [ self
+  privateResumeSteps: token ]` (row `transactionStepResume`) ends it on every exit, so the pause
+  knows the exact step count of its end without a frame kind of its own. A native frame with a
+  drop hook (`Level0Without`'s precedent) would have ended it during an unwinding too, but could
+  not answer `Step::ModeSwitch` there, and the clamp would have stayed loose until the next
+  dispatch; the bracket's cost is a constant few uncounted steps of its own. A step-limit abort
+  or a retry drops the frames without the `ensure:` block, and the record and its pauses with
+  them. Each meter that counts again moves its limit by the steps the pause took; pauses nest; a
+  forged or stale token, or `nil`, does nothing.
+- **A handler outside the pause** was a hole the bracket alone left: the handler of an exception
+  signalled inside the pause runs above it while its frames are still live. The handler search
+  now ends every pause whose activation it moves below — to ask an `on:do:` frame, to end at a
+  boundary or at the bottom — at that step (`Process::end_pauses_above`), and answers
+  `Step::ModeSwitch`; so no handler, `handles:` predicate or default action outside runs
+  uncounted, and a resumption finds the meter counting. Main added the owner's obligation for the
+  other way in: inside the pause the owner sends nothing an application class could override, and
+  uses the send-free reads where they exist (`SystemChange class >> classOf:`, `Behavior class >>
+  superclassOf:`); there is none for an object's slots or size.
+- **The charge** lowers the limits of the live meters carrying its key, paused or not, saturating;
+  when one is reached — the steps taken, or the count a paused meter stopped at — the attempt ends
+  at the charge by H3's `abort_step_limit`. A charge inside a pause of its key counts all the
+  same.
+- **The clamp.** A meter now keeps its own limit (H3 recorded the minimum with the outer one,
+  which would have let a keyless inner meter keep counting a paused outer key's limit) and
+  `floor`, the least limit of the counting meters at or below it, recomputed over the few meters
+  when a meter opens, a pause begins or ends, or a charge lands. `Process::step_limit` stays one
+  load and one compare, the innermost live meter's `floor`. Every change that can lower the limit
+  answers `Step::ModeSwitch`, so that `run_for` reads it again — the one rule J3's compiled attempt
+  mode inherits (main's point 4). The family refusal asks `Process::has_live_meter`, paused or not.
+- **Tracing.** `Process`'s tracing first drops the dead meters and pauses, so that the key of a
+  meter opened inside a discarded `atomicNested:` layer, which lies in the layer's discarded
+  chunks, is never traced (the collector would clear it, and B.7's check would fail).
+- **Tests.** Rust (`crates/mt-interp/tests/transactions.rs`): a pause moves the limit by exactly
+  its steps on a return, a non-local return, a handler outside and a handler inside, and nested;
+  a 2,000-iteration pause under a limit of 300 completes and the loop after it ends at the moved
+  limit with quanta of 1, 7, 997 and one call, and under the one-step API, with one total of
+  steps; another key, an inner keyless limit and an outer limit of another key still count; a
+  handler outside and a resumed block run counted; the charge ends the attempt at once (no
+  handler, `ensure:` or `ifCurtailed:` inside, no retry), counts inside a pause, lowers the limit
+  by exactly its count, and does nothing for another key or outside an attempt; every quantum is
+  spent whole through two hundred pauses and charges under the reference executor's quanta;
+  both executors; the refused keys at each of the three messages; keys traced under collector
+  stress, and no reference cleared after a layer's discard. The handler-search rule and the
+  resume's `ModeSwitch` were checked to fail their tests when taken out. `mt-process` tests the
+  floors, pauses, charges and pruning; `mt-tx` the rows' classes and counts. Corpus:
+  `Kernel-Tests/TransactionStepChargeTest`, a sibling of `TransactionStepLimitTest`, under both
+  executors.
 
 ## Implementation notes of slice tessera-hood-clock (H13, a clock that counts through sleep; 2026-12-02 23:42 to 2026-12-03 00:35)
 

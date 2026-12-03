@@ -204,6 +204,21 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   transaction-compatible collection, and `parallelCollect:`, `parallelDo:`,
   `parallelReduce:initial:` and `parallelReduceFixed:initial:` inside a limit, whose members' steps
   it would not count.
+- **A key, a pause and a charge on a step limit** (ADR-T01 F row H3, second part; the branch's
+  decision T47; slice tessera-hood-stepcharge; ADR-019 B.3, B.12 and O amended again), in
+  Kernel-Transactions: `Transaction stepLimit: aCount key: aKey during: aBlock` opens a limit that
+  only the holder of `aKey`, a fresh object, can pause or charge (a key anyone can name — `nil`, a
+  number, a Symbol, a String, a literal, a class — is refused with `InvalidArgument`);
+  `uncounted: aBlock key: aKey` runs `aBlock` while the limits carrying the key count none of its
+  steps, and they count again from where they stood when it ends — by a return, a non-local return,
+  an unwinding, or a handler search that leaves the block, so no handler outside runs uncounted —;
+  `chargeSteps: aCount key: aKey` counts `aCount` further steps against them and ends the
+  transaction as at the limit when that reaches one. So the owner of a turn's limit counts its own
+  work by a table of its own, as edition 16's R5.5 counts a primitive by its extra work. Limits
+  without the key count throughout; collections stay refused under a paused limit; the dispatch's
+  clamp stays one compare (each meter keeps the least limit below it). Code inside the limit cannot
+  lift it without a reference to the key; reflection on its owner's activations can find one, a
+  recorded limit, and inside the pause the owner runs nothing an application class can override.
 - **`SystemClock class >> continuousMicros`, a clock that keeps counting while the machine
   sleeps** (ADR-T01 F row H13; the branch's decisions T43 and T46; slice tessera-hood-clock), in
   Web-Server over the primitive `clockContinuousMicros`: microseconds since the machine's boot,

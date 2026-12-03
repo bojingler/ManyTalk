@@ -210,8 +210,9 @@ pub fn prim_collection_run_in_attempt(
     if process.attempt.is_none() {
         return crate::structured::prim_collection_run(interp, heap, process, call);
     }
-    // ADR-019 B.12 as amended for ADR-T01 H3 (TESSERA): no family starts under a step limit.
-    if process.step_limit().is_some() {
+    // ADR-019 B.12 as amended for ADR-T01 H3 (TESSERA): no family starts under a step limit,
+    // paused or not (B.12 as amended again, T47).
+    if process.has_live_meter() {
         return refuse_family_under_step_limit(
             interp,
             heap,
@@ -240,7 +241,7 @@ pub fn prim_reduction_run_in_attempt(
     if process.attempt.is_none() {
         return crate::structured::prim_reduction_run(interp, heap, process, call);
     }
-    if process.step_limit().is_some() {
+    if process.has_live_meter() {
         return refuse_family_under_step_limit(
             interp,
             heap,

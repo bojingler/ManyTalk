@@ -70,9 +70,17 @@
 //!
 //! **TESSERA's slice tessera-hood-steplimit** (branch `TESSERA`; ADR-T01 F row H3, ADR-019 B.3
 //! and B.12 as amended) adds [`Attempt::meters`], the live step limits of `Transaction
-//! stepLimit:during:` ([`StepMeter`]): no oop, nothing to trace, dropped with the record by a
-//! retry or an abort, so every attempt starts without one. `crate::Process::step_limit` reads
+//! stepLimit:during:` ([`StepMeter`]), dropped with the record by a retry or an abort, so every
+//! attempt starts without one. `crate::Process::step_limit` reads
 //! the innermost live one.
+//!
+//! **TESSERA's slice tessera-hood-stepcharge** (ADR-T01 F row H3, second part; the decision T47;
+//! ADR-019 B.3 and B.12 as amended again) gives a meter a key, compared by identity and traced
+//! with the record, and adds [`Attempt::pauses`] ([`StepPause`]): `Transaction uncounted:key:`
+//! pauses the live meters carrying its key ([`Attempt::pause_meters`]) and moves their limits by
+//! the steps it took when it ends ([`Attempt::resume_pauses`]); `Transaction chargeSteps:key:`
+//! lowers them ([`Attempt::charge_meters`]). Each meter keeps the least limit of the counting
+//! meters at or below it (`StepMeter::floor`), so the least limit in force is still one load.
 //!
 //! **Allocation-free rollback** (B.7, §27.6.8): everything a rollback calls here —
 //! [`UndoLog::entries`], [`EntryCheckpoint::restore_into`], [`QuotaCharges::charges`] and the
@@ -90,17 +98,76 @@ use crate::frame::FrameRef;
 
 /// A step limit of an attempt (ADR-019 B.12 as amended for ADR-T01 H3, TESSERA; `Transaction
 /// stepLimit: aCount during: aBlock`): the attempt ends when the process's step count reaches
-/// `limit` while `frame`, the activation of the limited block, is live. Kept in
-/// [`Attempt::meters`], innermost last; an inner limit is never above an outer one (the
-/// primitive records the minimum), and a meter whose frame is gone is dropped where the limit is
-/// read (`crate::Process::step_limit`). No oop.
+/// `limit` while `frame`, the activation of the limited block, is live and the meter counts.
+/// Kept in [`Attempt::meters`], innermost last; a meter whose frame is gone is dropped where the
+/// limit is read (`crate::Process::step_limit`).
+///
+/// Since slice tessera-hood-stepcharge (B.3 and B.12 as amended again for H3, the decision T47)
+/// a meter may carry a `key`, an object compared by identity, so that only the key's holder can
+/// pause it ([`StepPause`]) or charge it ([`Attempt::charge_meters`]); `limit` is the meter's own
+/// end, lowered by charges and moved by pauses, and `floor` the least `limit` of the meters at
+/// or below it that count, which [`Attempt`]'s methods keep, so that the least limit in force is
+/// the innermost live meter's `floor` (one load). Change the meters through those methods only.
+/// The key is the meter's one oop, traced with the record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StepMeter {
     /// The limited block's activation: the limit applies while it is live (`Process::live_index`:
     /// its index and its generation, which no reused slot carries; ADR-036 B.10).
     pub frame: FrameRef,
-    /// The absolute `Process.steps` value at which the attempt ends.
+    /// The absolute `Process.steps` value at which the attempt ends while the meter counts.
     pub limit: u64,
+    /// The key the meter was opened with (`stepLimit:key:during:`), or `Oop::NULL` for a meter
+    /// `stepLimit:during:` opened, which nothing pauses or charges.
+    pub key: Oop,
+    /// How many pauses are in force over the meter: it counts while this is zero.
+    pub paused: u32,
+    /// `Process.steps` when the first pause in force over the meter began (read while `paused`).
+    pub paused_at: u64,
+    /// The least `limit` of this meter and the meters before it that count, `None` when none
+    /// does: what `crate::Process::step_limit` answers while this meter is the innermost live one.
+    pub floor: Option<u64>,
+}
+
+impl StepMeter {
+    /// A counting meter over `frame` that ends the attempt at `limit`, carrying `key`
+    /// (`Oop::NULL` for none); [`Attempt::push_meter`] sets its `floor`.
+    pub fn new(frame: FrameRef, limit: u64, key: Oop) -> StepMeter {
+        StepMeter {
+            frame,
+            limit,
+            key,
+            paused: 0,
+            paused_at: 0,
+            floor: Some(limit),
+        }
+    }
+
+    /// Whether the meter counts the steps taken now (no pause in force over it).
+    pub fn counts(&self) -> bool {
+        self.paused == 0
+    }
+
+    /// Whether `key`, which is never `Oop::NULL` here, is the meter's key.
+    fn carries(&self, key: Oop) -> bool {
+        !self.key.is_null() && self.key == key
+    }
+}
+
+/// A pause of the meters carrying `key` (ADR-019 B.12 as amended again for ADR-T01 H3, T47,
+/// TESSERA; `Transaction uncounted: aBlock key: aKey`): it pauses those of the first `meters`
+/// meters of the record — the ones live when it began — that carry `key`, from its beginning
+/// ([`Attempt::pause_meters`]) to its end ([`Attempt::resume_pauses`]), the `ensure:` block of
+/// `uncounted:key:`, or a handler search moving below `frame` (`crate::Process::end_pauses_above`).
+/// Kept in [`Attempt::pauses`], innermost last. The key is traced with the record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepPause {
+    /// The activation of `uncounted:key:` that began the pause; its generation is the token the
+    /// bracket's end hands back.
+    pub frame: FrameRef,
+    /// The key of the meters it pauses.
+    pub key: Oop,
+    /// How many meters were live when it began.
+    pub meters: u32,
 }
 
 /// What the boundary frame waits for at the retry point (ADR-019 B.6 step 3), after the rollback
@@ -960,7 +1027,11 @@ pub struct Attempt {
     /// The live step limits of `Transaction stepLimit:during:`, innermost last (ADR-019 B.3, B.12
     /// as amended for ADR-T01 H3, TESSERA): shared by the attempt's flattened `atomic:` blocks
     /// and its `atomicNested:` layers, dropped with the record, so a retry starts with none.
+    /// Opened with [`push_meter`](Self::push_meter), which keeps their floors.
     pub meters: Vec<StepMeter>,
+    /// The pauses in force over the meters, innermost last (B.3 and B.12 as amended again for
+    /// H3, T47; `Transaction uncounted:key:`): dropped with the record as the meters are.
+    pub pauses: Vec<StepPause>,
 }
 
 impl Attempt {
@@ -1005,6 +1076,7 @@ impl Attempt {
             temporaries: Vec::new(),
             chain: ChainMarks::default(),
             meters: Vec::new(),
+            pauses: Vec::new(),
         }
     }
 
@@ -1015,6 +1087,108 @@ impl Attempt {
         self.age = age;
         self.retries = retries;
         self
+    }
+
+    /// Opens `meter` above the live ones (ADR-019 B.12 as amended for ADR-T01 H3, TESSERA;
+    /// `stepLimit:during:` and `stepLimit:key:during:`): a counting meter, whose `floor` is the
+    /// least of its own limit and the floor below it. The caller dropped the dead meters first
+    /// (`crate::Process::prune_step_records`), so the live meters stay a prefix.
+    pub fn push_meter(&mut self, mut meter: StepMeter) {
+        let below = self.meters.last().and_then(|m| m.floor);
+        meter.floor = Some(below.map_or(meter.limit, |floor| floor.min(meter.limit)));
+        self.meters.push(meter);
+    }
+
+    /// Begins a pause of the live meters carrying `key` at step `steps` (B.12 as amended again
+    /// for H3, T47; `transactionStepPause`), `frame` the activation of `uncounted:key:`: answers
+    /// `false` and records nothing when no meter carries `key`. Each meter it pauses counts no
+    /// more; the first pause over a meter notes `steps` in its `paused_at`. All meters are live
+    /// (the caller dropped the dead ones).
+    pub fn pause_meters(&mut self, key: Oop, frame: FrameRef, steps: u64) -> bool {
+        if key.is_null() || !self.meters.iter().any(|m| m.carries(key)) {
+            return false;
+        }
+        for meter in self.meters.iter_mut().filter(|m| m.carries(key)) {
+            if meter.paused == 0 {
+                meter.paused_at = steps;
+            }
+            meter.paused += 1;
+        }
+        self.pauses.push(StepPause {
+            frame,
+            key,
+            meters: u32::try_from(self.meters.len()).unwrap_or(u32::MAX),
+        });
+        self.refloor();
+        true
+    }
+
+    /// Ends the pauses from the innermost down to the one at `index` at step `steps` (B.12 as
+    /// amended again for H3, T47): each meter whose last pause ends counts again from where it
+    /// stood, its `limit` moved by the steps the pause took (`steps - paused_at`, saturating).
+    /// Answers whether any pause ended. A meter a pause counted that is gone already (a pause
+    /// whose own frame died without its end) is skipped.
+    pub fn resume_pauses(&mut self, index: usize, steps: u64) -> bool {
+        if index >= self.pauses.len() {
+            return false;
+        }
+        while self.pauses.len() > index {
+            let Some(pause) = self.pauses.pop() else {
+                break;
+            };
+            let live = (pause.meters as usize).min(self.meters.len());
+            for meter in self.meters[..live]
+                .iter_mut()
+                .filter(|m| m.carries(pause.key))
+            {
+                meter.paused = meter.paused.saturating_sub(1);
+                if meter.paused == 0 {
+                    let took = steps.saturating_sub(meter.paused_at);
+                    meter.limit = meter.limit.saturating_add(took);
+                }
+            }
+        }
+        self.refloor();
+        true
+    }
+
+    /// Charges `count` steps to every live meter carrying `key` at step `steps`, paused or not
+    /// (B.12 as amended again for H3, T47; `transactionStepCharge`): its `limit` falls by `count`,
+    /// saturating. Answers whether a charged meter reached its limit — `limit` at or below
+    /// `steps`, or at or below `paused_at` for a paused meter, whose count stands still —, where
+    /// the attempt ends at the charge. All meters are live (the caller dropped the dead ones).
+    pub fn charge_meters(&mut self, key: Oop, count: u64, steps: u64) -> bool {
+        if key.is_null() {
+            return false;
+        }
+        let mut reached = false;
+        let mut charged = false;
+        for meter in self.meters.iter_mut().filter(|m| m.carries(key)) {
+            meter.limit = meter.limit.saturating_sub(count);
+            let now = if meter.counts() {
+                steps
+            } else {
+                meter.paused_at
+            };
+            reached |= meter.limit <= now;
+            charged = true;
+        }
+        if charged {
+            self.refloor();
+        }
+        reached
+    }
+
+    /// Recomputes every meter's `floor`, the least limit of the counting meters at or below it,
+    /// over the record's few meters: after a pause began or ended and after a charge.
+    fn refloor(&mut self) {
+        let mut floor: Option<u64> = None;
+        for meter in &mut self.meters {
+            if meter.counts() {
+                floor = Some(floor.map_or(meter.limit, |f| f.min(meter.limit)));
+            }
+            meter.floor = floor;
+        }
     }
 
     /// The counts of C.10 and N ([`Census`]).
@@ -1209,7 +1383,8 @@ impl Attempt {
     /// handed-in members' records among them — and, for an outer attempt, its transaction
     /// root's wait. A member's link to its family is not traced: the family is its parent's
     /// to trace, once. Stripe entries and the chunks' ranges hold none; the undo filter is
-    /// cleared.
+    /// cleared. On the branch TESSERA (slice tessera-hood-stepcharge) the step meters' and
+    /// pauses' keys too.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         self.undo.trace(visitor);
         self.reads.trace(visitor);
@@ -1230,6 +1405,16 @@ impl Attempt {
             && let Some(root) = &self.root
         {
             root.trace(visitor);
+        }
+        // B.3 as amended again for ADR-T01 H3 (T47, TESSERA): the meters' and pauses' keys.
+        // `crate::Process`'s tracing drops the dead ones first.
+        for meter in &mut self.meters {
+            if !meter.key.is_null() {
+                visitor(&mut meter.key);
+            }
+        }
+        for pause in &mut self.pauses {
+            visitor(&mut pause.key);
         }
     }
 }

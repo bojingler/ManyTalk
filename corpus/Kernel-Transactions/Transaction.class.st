@@ -126,7 +126,15 @@ is one step whatever its length, and a wait costs none. A transaction-compatible
 reduction inside a limit is refused with TransactionEffectError, since its members run in
 processes of their own whose steps the limit would not count; so is the message inside such a
 member, and outside a transaction, where it has no attempt to end. It is the work bound of
-TESSERA's turns (ADR-T01 G item 3).
+TESSERA's turns (ADR-T01 G item 3). stepLimit: aCount key: aKey during: aBlock opens a limit that
+only the holder of aKey — a fresh object nobody else can name — can pause or charge:
+uncounted: aBlock key: aKey runs aBlock without those limits counting its steps, and
+chargeSteps: aCount key: aKey counts aCount further steps against them, ending the transaction
+when that reaches a limit; so the owner of a turn's limit counts its own work by a table of its
+own, as TESSERA's home counts edition 16's primitives (R5.5; T47). Code inside the limit cannot
+lift it without a reference to the key — reflection on the owner's activations and objects can
+find one, a recorded limit (ADR-019 B.12) —, and inside uncounted:key: the owner runs nothing an
+application's class can override.
 
 Shared state (ADR-019 D, J). SharedStorage cells, a shared region's objects and region 0's var
 slots — a var class variable, a class-side var slot, a slot of an object the boot process
@@ -275,6 +283,97 @@ Transaction class >> stepLimit: aCount during: aBlock [
 	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
 		ifFalse: [ ^ InvalidArgument signal: 'Transaction stepLimit:during: takes a block of no argument' ].
 	^ TransactionEffectError signal: 'Transaction stepLimit:during: outside a transaction: a step limit ends a transaction''s attempt, so it is only available inside one (primitive transactionStepLimit; ADR-019 B.12)'
+]
+
+{ #category : #running }
+Transaction class >> stepLimit: aCount key: aKey during: aBlock [
+	"As stepLimit:during:, the limit carrying aKey: only code holding aKey can pause it
+	(uncounted:key:) or charge it (chargeSteps:key:), so the code inside aBlock cannot lift its
+	own limit without a reference to the key (ADR-019 B.12 as amended again for ADR-T01 H3, the
+	decision T47; a corpus choice for TESSERA's turns). aKey is compared by identity and must be
+	an object nobody else can name — a fresh IdentityObject new its owner never hands out —: nil, a
+	Boolean, a SmallInteger, a Character, any value (a Symbol, a String, a number), a read-only or
+	runtime-protected object and a class are refused with InvalidArgument.
+
+		key := IdentityObject new.
+		Transaction atomic: [
+			Transaction stepLimit: 1000000 key: key during: [ ledger apply: request ] ].
+
+	The primitive fails into this body for a count that is not a positive SmallInteger, a block
+	with arguments, and outside a transaction; it signals InvalidArgument itself for a refused
+	key."
+	<primitive: #transactionStepLimit>
+	((aCount isKindOf: SmallInteger) and: [ aCount > 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction stepLimit:key:during: takes a positive SmallInteger count of steps' ].
+	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction stepLimit:key:during: takes a block of no argument' ].
+	^ TransactionEffectError signal: 'Transaction stepLimit:key:during: outside a transaction: a step limit ends a transaction''s attempt, so it is only available inside one (primitive transactionStepLimit; ADR-019 B.12)'
+]
+
+{ #category : #running }
+Transaction class >> uncounted: aBlock key: aKey [
+	"Evaluate aBlock, a block of no argument, and answer its value; while it runs, the live step
+	limits carrying aKey count none of its steps and none of them ends the transaction, and when
+	it ends — by a return, a non-local return or an unwinding — they count again from where they
+	stood (ADR-019 B.12 as amended again for ADR-T01 H3, T47). Limits without the key — one the
+	code inside opened itself, one of another key — count as before, and pauses nest. A handler
+	search that leaves aBlock for a handler, a boundary or the bottom of the stack ends the pause
+	there, so no handler outside runs uncounted; the owner handles inside aBlock what it signals.
+	The owner's obligation: inside aBlock run only code you control — no message that may reach
+	an application's method (class, =, hash, size, do:, ...), which would run uncounted — and
+	count your work afterwards with chargeSteps:key:. Outside a transaction, or with no live
+	limit carrying aKey, aBlock is just evaluated. A refused key signals InvalidArgument.
+
+		Transaction uncounted: [ self freezeGraphOf: anObject ] key: key.
+		Transaction chargeSteps: frozenCount * 80 key: key.
+
+	The pause begins at privatePauseSteps: and ends at privateResumeSteps:, which the ensure:
+	block runs on every exit; between them lie aBlock's steps and a constant few of this
+	method's own."
+	| pause |
+	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction uncounted:key: takes a block of no argument' ].
+	pause := self privatePauseSteps: aKey.
+	pause isNil ifTrue: [ ^ aBlock value ].
+	^ aBlock ensure: [ self privateResumeSteps: pause ]
+]
+
+{ #category : #private }
+Transaction class >> privatePauseSteps: aKey [
+	"The transactionStepPause primitive (ADR-019 B.12 as amended again for ADR-T01 H3, T47): pauses
+	the live step limits carrying aKey and answers a token for privateResumeSteps:, or nil —
+	pausing nothing — outside a transaction, in a member of a transaction-compatible operation
+	and when no live limit carries aKey. Signals InvalidArgument for a refused key. In a runtime
+	without the transaction primitives, where no limit can exist, nil."
+	<primitive: #transactionStepPause>
+	^ nil
+]
+
+{ #category : #private }
+Transaction class >> privateResumeSteps: aToken [
+	"The transactionStepResume primitive (ADR-019 B.12 as amended again for ADR-T01 H3, T47): ends
+	the pause aToken names, and every pause still in force inside it; the limits it paused count
+	again, moved by the steps it took. A token that names no pause in force, and nil, do nothing:
+	the end can only make a limit count again."
+	<primitive: #transactionStepResume>
+	^ nil
+]
+
+{ #category : #running }
+Transaction class >> chargeSteps: aCount key: aKey [
+	"Count aCount, a non-negative SmallInteger, as further steps of every live step limit carrying
+	aKey, paused or not, and answer nil (ADR-019 B.12 as amended again for ADR-T01 H3, T47): when
+	that reaches a limit the transaction ends at once, exactly as at the limit — reason
+	#stepLimit, no handler, ensure: or ifCurtailed: block inside run, everything rolled back.
+	Outside a transaction, or with no live limit carrying aKey, nothing happens. The way the
+	holder of a key counts work it did uncounted, such as TESSERA's home counting a primitive of
+	TESSERA §1.1.3 by its row's extra work (edition 16, R5.5). The primitive fails into this body
+	for a count that is not a non-negative SmallInteger, and signals InvalidArgument itself for a
+	refused key; in a runtime without the transaction primitives this body answers nil."
+	<primitive: #transactionStepCharge>
+	((aCount isKindOf: SmallInteger) and: [ aCount >= 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction chargeSteps:key: takes a non-negative SmallInteger count of steps' ].
+	^ nil
 ]
 
 { #category : #effects }

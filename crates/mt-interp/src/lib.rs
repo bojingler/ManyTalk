@@ -1797,6 +1797,10 @@ impl Interpreter {
     /// H3) the `InAttempt` arm first reads the step limit in force (`Process::step_limit`: one
     /// load and one compare without a meter) and, under one, runs the attempt's steps clamped to
     /// it (`run_metered`), the abort coming at the limit and the rest of the quantum after it.
+    /// Since slice tessera-hood-stepcharge (B.12 as amended again, T47) the limit is the least of
+    /// the live meters that count — a pause stops the meters carrying its key, a charge lowers
+    /// them —, still one load and one compare (the innermost live meter's `floor`), and every
+    /// change that can lower it answers `Step::ModeSwitch`, so that this loop reads it again.
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         // The measuring build `interp-stats` (slice WS-J0A): a quantum.
         #[cfg(feature = "interp-stats")]

@@ -2450,3 +2450,571 @@ fn reduction_run_is_refused_inside_a_step_limit() {
         "reductionRun",
     );
 }
+
+// -------------------------------------------------------------------------------------------------
+// A key, a pause and a charge on a step limit (ADR-019 B.12 as amended again for ADR-T01 H3, the
+// decision T47; TESSERA's slice tessera-hood-stepcharge)
+// -------------------------------------------------------------------------------------------------
+
+/// One change of a stepped process's pauses: the step count after the step that made it, how
+/// many pauses were in force before and after it, and the first meter's limit before and after.
+#[derive(Clone, Copy, Debug)]
+struct PauseChange {
+    steps: u64,
+    before: usize,
+    after: usize,
+    limit_before: Option<u64>,
+    limit_after: Option<u64>,
+}
+
+/// The pauses in force and the first meter's limit, if `process` runs an attempt.
+fn pause_state(process: &Process) -> (usize, Option<u64>) {
+    process.attempt.as_ref().map_or((0, None), |attempt| {
+        (
+            attempt.pauses.len(),
+            attempt.meters.first().map(|meter| meter.limit),
+        )
+    })
+}
+
+/// Steps the doIt `source` with `Interpreter::step` to its end and answers its value with every
+/// change of its pauses.
+fn pause_changes(s: &mut Session, source: &str) -> (Oop, Vec<PauseChange>) {
+    let mut process = s.spawn(source);
+    let mut changes = Vec::new();
+    for _ in 0..10_000_000 {
+        let (before, limit_before) = pause_state(&process);
+        let step = s.interp.step(&mut s.heap, &mut process);
+        let (after, limit_after) = pause_state(&process);
+        if before != after {
+            changes.push(PauseChange {
+                steps: process.steps,
+                before,
+                after,
+                limit_before,
+                limit_after,
+            });
+        }
+        match step {
+            Step::Continue | Step::Yield => {}
+            Step::Done(value) => return (value, changes),
+            other => panic!("{source}: {other:?}\n{}", s.transcript.lock().unwrap()),
+        }
+    }
+    panic!("{source}: never finished")
+}
+
+/// The meter's limit at its end equals its limit at its beginning moved by the pause's steps.
+fn assert_one_pause_moves_the_limit(changes: &[PauseChange], what: &str) {
+    assert_eq!(changes.len(), 2, "{what}: {changes:?}");
+    let (begin, end) = (changes[0], changes[1]);
+    assert_eq!(
+        (begin.before, begin.after, end.before, end.after),
+        (0, 1, 1, 0)
+    );
+    assert_eq!(
+        begin.limit_before, begin.limit_after,
+        "{what}: a pause moves no limit"
+    );
+    let (Some(limit), Some(moved)) = (begin.limit_after, end.limit_after) else {
+        panic!("{what}: no meter: {changes:?}");
+    };
+    assert_eq!(
+        moved,
+        limit + (end.steps - begin.steps),
+        "{what}: moved by exactly the pause's steps {changes:?}"
+    );
+}
+
+#[test]
+fn a_pause_ends_at_the_right_count_on_every_exit() {
+    // B.12 as amended again (T47): a pause of key K moves the meters carrying K by exactly the
+    // steps between its beginning and its end, whatever ends it — a return, a non-local return
+    // through its `ensure:` end, an exception whose handler lies outside it (the handler search
+    // ends the pause as it moves below the pause's activation, and the bracket's end then does
+    // nothing), an exception handled inside it (no end until the block returns).
+    let cases = [
+        (
+            "a return",
+            "| key | key := IdentityObject new. Transaction atomic: [ \
+               Transaction stepLimit: 300 key: key during: [ \
+                 Transaction uncounted: [ 1 to: 2000 do: [ :i | i ] ] key: key. 7 ] ]",
+        ),
+        (
+            "a non-local return",
+            "| key | key := IdentityObject new. Transaction atomic: [ \
+               Transaction stepLimit: 300 key: key during: [ \
+                 Transaction uncounted: [ 1 to: 2000 do: [ :i | i ]. ^ 7 ] key: key. 8 ] ]",
+        ),
+        (
+            "a handler outside",
+            "| key | key := IdentityObject new. Transaction atomic: [ \
+               Transaction stepLimit: 300 key: key during: [ \
+                 [ Transaction uncounted: [ 1 to: 2000 do: [ :i | i ]. Error signal. 9 ] \
+                     key: key ] \
+                   on: Error do: [ :e | e return: 7 ] ] ]",
+        ),
+        (
+            "a handler inside",
+            "| key | key := IdentityObject new. Transaction atomic: [ \
+               Transaction stepLimit: 300 key: key during: [ \
+                 Transaction uncounted: [ \
+                   [ 1 to: 2000 do: [ :i | i ]. Error signal ] \
+                     on: Error do: [ :e | e return: 7 ] ] \
+                   key: key ] ]",
+        ),
+    ];
+    for (what, source) in cases {
+        let mut s = Session::open(1);
+        let (answer, changes) = pause_changes(&mut s, source);
+        assert_eq!(answer, int(7), "{what}");
+        assert_one_pause_moves_the_limit(&changes, what);
+        assert_eq!(s.heap.open_attempt(), None);
+    }
+    // Nested pauses of one key: the meter counts again at the outer end, moved once by the
+    // outer pause's whole span; the inner end moves nothing.
+    let mut s = Session::open(1);
+    let (answer, changes) = pause_changes(
+        &mut s,
+        "| key | key := IdentityObject new. Transaction atomic: [ \
+           Transaction stepLimit: 300 key: key during: [ \
+             Transaction uncounted: [ \
+               Transaction uncounted: [ 1 to: 500 do: [ :i | i ] ] key: key. \
+               1 to: 500 do: [ :i | i ]. 7 ] key: key ] ]",
+    );
+    assert_eq!(answer, int(7));
+    let shape: Vec<(usize, usize)> = changes.iter().map(|c| (c.before, c.after)).collect();
+    assert_eq!(shape, [(0, 1), (1, 2), (2, 1), (1, 0)], "{changes:?}");
+    let limit = changes[0].limit_after.unwrap();
+    assert_eq!(
+        changes[2].limit_after,
+        Some(limit),
+        "the inner end moves nothing"
+    );
+    assert_eq!(
+        changes[3].limit_after,
+        Some(limit + changes[3].steps - changes[0].steps)
+    );
+}
+
+/// A pause of 2,000 iterations under a limit of 300 steps, then a loop the limit ends.
+const PAUSED_REGION: &str = "| key var n failure | key := IdentityObject new. n := 0. \
+     failure := [ Transaction atomic: [ \
+         Transaction stepLimit: 300 key: key during: [ \
+           Transaction uncounted: [ 1 to: 2000 do: [ :i | n := n + 1 ] ] key: key. \
+           Checkpoint reach: #stepchargeAfterPause. \
+           [ true ] whileTrue: [ n := n + 1 ] ] ] ] \
+       on: TransactionFailure do: [ :e | e return: e reason ]. \
+     { failure. n. RuntimeDiagnostics checkpointTrace count: [ :x | x == #stepchargeAfterPause ] }";
+
+#[test]
+fn a_pause_runs_past_the_limit_and_the_steps_after_it_count_exactly() {
+    // B.12 as amended again (T47): a block of far more steps than the limit runs inside a pause
+    // of the meter's key, and the steps after it are counted from where the meter stood: with
+    // quanta of 1, 7 and 997 steps, one call for the whole run and the one-step API the process
+    // ends after the same number of steps, and under a quantum of one the call that aborts begins
+    // exactly at the moved limit.
+    let mut totals = Vec::new();
+    for quantum in [1u32, 7, 997, u32::MAX] {
+        let mut s = Session::open(1);
+        let mut process = s.spawn(PAUSED_REGION);
+        let mut aborted_at = None;
+        let answer = run_for_quanta(
+            &mut s,
+            &mut process,
+            || quantum,
+            |before, _, _, after| {
+                if let Some(limit) = before.limit {
+                    assert!(before.steps <= limit, "never past the limit: {before:?}");
+                }
+                if before.attempt && after.attempt.is_none() {
+                    aborted_at = Some(before);
+                }
+            },
+        );
+        assert_eq!(text_of(&s, s.heap.slot(answer, 0)), "stepLimit");
+        assert_eq!(s.heap.slot(answer, 1), int(0), "rolled back");
+        assert_eq!(s.heap.slot(answer, 2), int(1), "the pause ran to its end");
+        if quantum == 1 {
+            let before = aborted_at.expect("the attempt ended in a call");
+            assert_eq!(
+                Some(before.steps),
+                before.limit,
+                "the abort at the moved limit"
+            );
+        }
+        totals.push(process.steps);
+    }
+    let mut s = Session::open(1);
+    let (answer, changes) = pause_changes(&mut s, PAUSED_REGION);
+    assert_eq!(text_of(&s, s.heap.slot(answer, 0)), "stepLimit");
+    assert_one_pause_moves_the_limit(&changes, "the paused region");
+    let mut s = Session::open(1);
+    let mut process = s.spawn(PAUSED_REGION);
+    for _ in 0..10_000_000 {
+        match s.interp.step(&mut s.heap, &mut process) {
+            Step::Continue | Step::Yield => {}
+            Step::Done(_) => break,
+            other => panic!("the stepped process ended: {other:?}"),
+        }
+    }
+    totals.push(process.steps);
+    assert!(
+        totals.windows(2).all(|w| w[0] == w[1]),
+        "one total whatever the quantum: {totals:?}"
+    );
+}
+
+/// The reason, as text, that `source` — a doIt answering a TransactionFailure's reason or a
+/// marker Symbol — answers.
+fn reason_of(source: &str) -> String {
+    let mut s = Session::open(1);
+    let pid = s.admit(source);
+    let answer = match s.run(pid) {
+        Run::Done(answer) => answer,
+        other => panic!("{source}: {other:?}\n{}", s.transcript.lock().unwrap()),
+    };
+    assert_eq!(s.heap.open_attempt(), None);
+    text_of(&s, answer)
+}
+
+#[test]
+fn a_pause_of_another_key_and_an_inner_keyless_limit_still_count() {
+    // B.12 as amended again (T47): a pause lifts only the meters carrying its key — under another
+    // key the limit ends the loop inside the pause —; a limit opened inside the pause without a
+    // key counts as before; a pause outside an attempt, or with no meter, just runs its block.
+    let wrap = |body: &str| {
+        format!(
+            "| key other | key := IdentityObject new. other := IdentityObject new. \
+             [ Transaction atomic: [ Transaction stepLimit: 300 key: key during: [ {body} ] ] ] \
+               on: TransactionFailure do: [ :e | e return: e reason ]"
+        )
+    };
+    assert_eq!(
+        reason_of(&wrap(
+            "Transaction uncounted: [ 1 to: 2000 do: [ :i | i ] ] key: other. #completed"
+        )),
+        "stepLimit"
+    );
+    assert_eq!(
+        reason_of(&wrap(
+            "Transaction uncounted: [ \
+               Transaction stepLimit: 100 during: [ [ true ] whileTrue: [ ] ] ] \
+               key: key. #completed"
+        )),
+        "stepLimit"
+    );
+    assert_eq!(
+        reason_of(&wrap(
+            "Transaction uncounted: [ 1 to: 2000 do: [ :i | i ] ] key: key. #completed"
+        )),
+        "completed"
+    );
+    // A second meter under another key keeps counting inside the pause of the first key.
+    assert_eq!(
+        reason_of(
+            "| key other | key := IdentityObject new. other := IdentityObject new. \
+             [ Transaction atomic: [ Transaction stepLimit: 400 key: other during: [ \
+                 Transaction stepLimit: 100000 key: key during: [ \
+                   Transaction uncounted: [ 1 to: 2000 do: [ :i | i ] ] key: key. \
+                   #completed ] ] ] ] \
+               on: TransactionFailure do: [ :e | e return: e reason ]"
+        ),
+        "stepLimit"
+    );
+    assert_eq!(
+        reason_of(
+            "| key | key := IdentityObject new. \
+             (Transaction uncounted: [ 3 + 4 ] key: key) = 7 \
+               ifTrue: [ (Transaction atomic: [ Transaction uncounted: [ #inside ] key: key ]) ] \
+               ifFalse: [ #wrong ]"
+        ),
+        "inside"
+    );
+}
+
+#[test]
+fn a_charge_reaching_the_limit_ends_the_attempt_at_the_charge() {
+    // B.12 as amended again (T47): a charge that reaches the limit ends the attempt at once with
+    // `#stepLimit` — no handler, `ensure:` or `ifCurtailed:` block inside runs, never retried —,
+    // inside a pause of its key too; a charge of another key, outside an attempt or with no meter
+    // does nothing; a charge below the limit lowers it by exactly its count.
+    let source = "| key owned failure | key := IdentityObject new. owned := Array with: #entry. \
+         failure := [ Transaction atomic: [ owned at: 1 put: #tentative. \
+             Transaction stepLimit: 1000 key: key during: [ \
+               [ [ [ Transaction chargeSteps: 5000 key: key. #charged ] \
+                   on: Error do: [ :e | Checkpoint reach: #stepchargeHandler ] ] \
+                 ensure: [ Checkpoint reach: #stepchargeCleanup ] ] \
+                 ifCurtailed: [ Checkpoint reach: #stepchargeCleanup ] ] ] ] \
+           on: TransactionFailure do: [ :e | e return: e ]. \
+         { failure reason. owned at: 1. \
+           RuntimeDiagnostics checkpointTrace count: [ :x | \
+             x == #stepchargeHandler or: [ x == #stepchargeCleanup ] ]. \
+           RuntimeDiagnostics checkpointTrace count: [ :x | x == #atomicRetrying ] }";
+    let mut s = Session::open(1);
+    let pid = s.admit(source);
+    let answer = match s.run(pid) {
+        Run::Done(answer) => answer,
+        other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
+    };
+    assert_eq!(text_of(&s, s.heap.slot(answer, 0)), "stepLimit");
+    assert_eq!(text_of(&s, s.heap.slot(answer, 1)), "entry", "rolled back");
+    assert_eq!(
+        s.heap.slot(answer, 2),
+        int(0),
+        "no handler and no cleanup inside ran"
+    );
+    assert_eq!(s.heap.slot(answer, 3), int(0), "never retried");
+    assert_eq!(s.heap.open_attempt(), None);
+    let wrap = |body: &str| {
+        format!(
+            "| key other | key := IdentityObject new. other := IdentityObject new. \
+             [ Transaction atomic: [ Transaction stepLimit: 1000 key: key during: [ {body} ] ] ] \
+               on: TransactionFailure do: [ :e | e return: e reason ]"
+        )
+    };
+    assert_eq!(
+        reason_of(&wrap(
+            "Transaction uncounted: [ Transaction chargeSteps: 1000 key: key. #charged ] key: key"
+        )),
+        "stepLimit",
+        "inside a pause of its key"
+    );
+    assert_eq!(
+        reason_of(&wrap(
+            "(Transaction chargeSteps: 5000 key: other) isNil ifTrue: [ #uncharged ]"
+        )),
+        "uncharged"
+    );
+    assert_eq!(
+        reason_of(
+            "| key | key := IdentityObject new. \
+             ((Transaction chargeSteps: 5000 key: key) isNil \
+               and: [ (Transaction atomic: [ Transaction chargeSteps: 5000 key: key ]) isNil ]) \
+               ifTrue: [ #nothing ] ifFalse: [ #wrong ]"
+        ),
+        "nothing"
+    );
+    // A charge of 100 below the limit: the meter's limit falls by exactly 100 at the charge.
+    let mut s = Session::open(1);
+    let mut process = s.spawn(
+        "| key | key := IdentityObject new. Transaction atomic: [ \
+           Transaction stepLimit: 1000 key: key during: [ \
+             Transaction chargeSteps: 100 key: key. 7 ] ]",
+    );
+    step_until(&mut s, &mut process, |p| {
+        p.attempt.as_ref().is_some_and(|a| !a.meters.is_empty())
+    });
+    let limit = process.attempt.as_ref().unwrap().meters[0].limit;
+    step_until(&mut s, &mut process, |p| {
+        p.attempt
+            .as_ref()
+            .is_none_or(|a| a.meters.first().is_none_or(|m| m.limit != limit))
+    });
+    assert_eq!(
+        process.attempt.as_ref().unwrap().meters[0].limit,
+        limit - 100
+    );
+}
+
+#[test]
+fn pauses_and_charges_never_move_a_quantum_boundary() {
+    // B.12 as amended again (T47): each pause, each end and each charge re-reads the clamp
+    // through `Step::ModeSwitch` without ending the quantum: driven through `run_for` with quanta
+    // drawn as the reference executor draws them, through two hundred pauses and charges that
+    // reach no limit and then a charge that does, every call that answers `Step::Yield` spends
+    // exactly its budget. The same program under the reference executor answers the same.
+    const SOURCE: &str = "| key first second | key := IdentityObject new. \
+         first := Transaction atomic: [ | var sum | sum := 0. \
+             Transaction stepLimit: 100000 key: key during: [ \
+               1 to: 200 do: [ :i | \
+                 sum := sum + (Transaction uncounted: [ 1 to: 30 do: [ :j | j ]. i ] key: key). \
+                 Transaction chargeSteps: 1 key: key ] ]. \
+             sum ]. \
+         second := [ Transaction atomic: [ \
+             Transaction stepLimit: 500 key: key during: [ \
+               Transaction uncounted: [ 1 to: 1000 do: [ :j | j ] ] key: key. \
+               Transaction chargeSteps: 600 key: key. 0 ] ] ] \
+           on: TransactionFailure do: [ :e | e return: 7 ]. \
+         first + second";
+    for seed in 1..=4u64 {
+        let mut s = Session::open(seed);
+        let mut process = s.spawn(SOURCE);
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut quantum = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            1 + (state % 1024) as u32
+        };
+        let answer = run_for_quanta(
+            &mut s,
+            &mut process,
+            &mut quantum,
+            |before, budget, step, after| {
+                if *step == Step::Yield {
+                    assert_eq!(
+                        after.steps - before.steps,
+                        u64::from(budget),
+                        "seed {seed}: the quantum spent whole"
+                    );
+                }
+            },
+        );
+        assert_eq!(answer, int(200 * 201 / 2 + 7), "seed {seed}");
+        let mut s = Session::open(seed);
+        assert_eq!(s.int(SOURCE), 200 * 201 / 2 + 7, "seed {seed}");
+    }
+}
+
+/// A pause and a charge in a loop that yields, so that the parallel executor's workers take the
+/// process in turn with its meters and pauses: the pause completes past the limit, and the
+/// charge then ends the attempt, rolled back.
+fn pause_and_charge_roll_back(s: &mut Session) {
+    assert_eq!(
+        s.int(
+            "| key owned var n result | key := IdentityObject new. \
+             owned := Array with: #entry. n := 0. \
+             result := [ Transaction atomic: [ owned at: 1 put: #tentative. \
+                 Transaction stepLimit: 3000 key: key during: [ \
+                   Transaction uncounted: [ 1 to: 400 do: [ :i | n := n + 1. Processor yield ] ] \
+                     key: key. \
+                   owned at: 1 put: n. \
+                   Transaction chargeSteps: 3000 key: key. #charged ] ] ] \
+               on: TransactionFailure do: [ :e | e return: e reason ]. \
+             (result == #stepLimit and: [ (owned at: 1) == #entry and: [ n = 0 ] ]) \
+               ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ),
+        1,
+        "{}",
+        s.transcript.lock().unwrap()
+    );
+    assert_eq!(s.heap.open_attempt(), None);
+}
+
+#[test]
+fn pauses_and_charges_under_both_executors() {
+    // B.12 as amended again, B.8 (T47): the meters, their keys and the pauses live in the
+    // attempt's record and move with the process between workers.
+    let mut s = Session::open(1);
+    pause_and_charge_roll_back(&mut s);
+    assert_eq!(s.collect(), 0);
+    let (mut s, pool) = open_parallel(4);
+    pause_and_charge_roll_back(&mut s);
+    drop(pool);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn keys_anyone_can_name_are_refused() {
+    // B.12 as amended again (T47): a key is a capability — every row that takes one refuses an
+    // immediate, nil, a Boolean, a value (a Symbol, a String, a Float), a read-only identity
+    // object (a literal Array) and a class with InvalidArgument at the send, inside a transaction
+    // and outside one; a fresh object is accepted.
+    for key in [
+        "nil", "true", "3", "$a", "#sym", "'text'", "1.5", "#(1 2)", "Object",
+    ] {
+        let source = format!(
+            "| var refused | refused := 0. \
+             [ Transaction atomic: [ Transaction stepLimit: 10 key: {key} during: [ 1 ] ] ] \
+               on: InvalidArgument do: [ :e | refused := refused + 1 ]. \
+             [ Transaction uncounted: [ 1 ] key: {key} ] \
+               on: InvalidArgument do: [ :e | refused := refused + 1 ]. \
+             [ Transaction atomic: [ Transaction uncounted: [ 1 ] key: {key} ] ] \
+               on: InvalidArgument do: [ :e | refused := refused + 1 ]. \
+             [ Transaction chargeSteps: 1 key: {key} ] \
+               on: InvalidArgument do: [ :e | refused := refused + 1 ]. \
+             refused"
+        );
+        let mut s = Session::open(1);
+        assert_eq!(s.int(&source), 4, "{key}");
+    }
+    let mut s = Session::open(1);
+    assert_eq!(
+        s.int(
+            "| key | key := IdentityObject new. \
+             Transaction atomic: [ Transaction stepLimit: 10 key: key during: [ 1 ] ]"
+        ),
+        1
+    );
+}
+
+#[test]
+fn the_keys_survive_collections_and_a_discarded_layers_key_is_never_traced() {
+    // B.3 as amended again (T47): a key the attempt allocated is traced with the record, so a
+    // pause and a charge still find their meter after collections move it (under collector
+    // stress); a meter opened inside an `atomicNested:` layer that is discarded leaves no
+    // reference into the layer's discarded chunks for a collection to clear.
+    for stress in [false, true] {
+        let mut s = Session::open(1);
+        s.heap.set_gc_stress(stress);
+        assert_eq!(
+            s.int(
+                "| failure | failure := [ Transaction atomic: [ | key var junk | \
+                   key := IdentityObject new. \
+                   Transaction stepLimit: 2000 key: key during: [ \
+                     junk := (1 to: 50) collect: [ :i | Array new: 40 ]. \
+                     Transaction uncounted: [ 1 to: 3000 do: [ :i | i ] ] key: key. \
+                     Transaction chargeSteps: 5000 key: key. 0 ] ] ] \
+                   on: TransactionFailure do: [ :e | e return: e reason ]. \
+                 failure == #stepLimit ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "stress {stress}"
+        );
+        assert_eq!(
+            s.int(
+                "Transaction atomic: [ | r | \
+                   r := [ Transaction atomicNested: [ | k | k := IdentityObject new. \
+                       Transaction stepLimit: 1000 key: k during: [ Error signal. 0 ] ] ] \
+                     on: Error do: [ :e | e return: 5 ]. \
+                   (1 to: 20) collect: [ :i | Array new: 100 ]. \
+                   r ]"
+            ),
+            5,
+            "stress {stress}"
+        );
+        s.heap.set_gc_stress(false);
+        assert_eq!(s.collect(), 0, "stress {stress}");
+        assert_eq!(s.heap.open_attempt(), None);
+    }
+}
+
+#[test]
+fn a_handler_outside_the_pause_runs_counted() {
+    // B.12 as amended again (T47): the handler search for an exception signalled inside a pause
+    // ends the pause as it moves below the pause's activation, so a handler outside runs counted
+    // — its loop meets the limit —, and a resumption back into the block finds the meter counting;
+    // a handler inside the pause leaves it in force.
+    let wrap = |body: &str| {
+        format!(
+            "| key | key := IdentityObject new. \
+             [ Transaction atomic: [ Transaction stepLimit: 300 key: key during: [ {body} ] ] ] \
+               on: TransactionFailure do: [ :e | e return: e reason ]"
+        )
+    };
+    assert_eq!(
+        reason_of(&wrap(
+            "[ Transaction uncounted: [ Error signal. #notReturned ] key: key ] \
+               on: Error do: [ :e | 1 to: 2000 do: [ :i | i ]. e return: #handled ]"
+        )),
+        "stepLimit",
+        "the handler outside is counted"
+    );
+    assert_eq!(
+        reason_of(&wrap(
+            "[ Transaction uncounted: [ Warning signal: 'w'. 1 to: 2000 do: [ :i | i ]. #resumed ] \
+               key: key ] on: Warning do: [ :e | e resume: nil ]"
+        )),
+        "stepLimit",
+        "the resumed block is counted"
+    );
+    assert_eq!(
+        reason_of(&wrap(
+            "Transaction uncounted: [ \
+               [ Error signal ] on: Error do: [ :e | 1 to: 2000 do: [ :i | i ]. e return: nil ]. \
+               #handledInside ] key: key"
+        )),
+        "handledInside"
+    );
+}
