@@ -209,3 +209,40 @@ TesseraAuthorityLoopTest >> waitUntil: aBlock millis: milliseconds [
 		SystemClock sleepMillis: 20 ].
 	^ true
 ]
+
+{ #category : #tests }
+TesseraAuthorityLoopTest >> testASessionIsRelayedToTheAuthority [
+	"A node's server relays a caller's session to the authority's process (TesseraNodeServer home:authorityPort:facts:port:), and refuses it as unavailable while the authority is down (§7.2 L2386)."
+	| authorityPort cell cellRef served client statement refusal |
+	authorityPort := self port.
+	cell := SharedQueue new: 2.
+	cellRef := cell reference.
+	served := Task execute: [ | server |
+		server := TesseraNodeServer home: nil authorityPort: authorityPort facts: #(1 1 nil) port: 0.
+		(SharedQueue on: cellRef) nextPut: server port.
+		server serveConnections: 1 ].
+	client := TesseraNodeClient connectToPort: cell next.
+	statement := client sessionFor: 'alice'.
+	self assert: (TesseraStatement fromSigned: statement) body last equals: 'alice' utf8Encoded.
+	self assert: (self ask: #crash) equals: true.
+	refusal := [ client sessionFor: 'bob'. nil ] on: TesseraFrameError do: [ :e | e return: e messageText ].
+	self assert: (refusal notNil and: [ refusal includesSubstring: 'the identity authority is unavailable' ]) description: 'refused while the authority is down'.
+	client close.
+	self assert: served value equals: 2
+]
+
+{ #category : #tests }
+TesseraAuthorityLoopTest >> testTheDeploymentsFactsAreCachedForANodesRestart [
+	"A node asks the authority's process for the deployment's facts once and caches them in its data directory (TesseraNodeMain deploymentFactsAt:deployment:disk:), so that it starts again while the authority is down (§7.2 L2385); facts of another deployment, from the authority or the cache, and a damaged cache are refused."
+	| disk facts |
+	disk := TesseraMemoryDisk empty.
+	facts := TesseraNodeMain deploymentFactsAt: self port deployment: 'tessera-loop' utf8Encoded disk: disk.
+	self assert: facts = self client facts.
+	self assert: (disk sizeOf: TesseraNodeMain factsPath) notNil.
+	self should: [ TesseraNodeMain deploymentFactsAt: self port deployment: 'another' utf8Encoded disk: TesseraMemoryDisk empty ] raise: TesseraAuthorityRefused.
+	self assert: (self ask: #crash) equals: true.
+	self assert: (TesseraNodeMain deploymentFactsAt: self port deployment: 'tessera-loop' utf8Encoded disk: disk) = facts description: 'the cache serves while the authority is down'.
+	self should: [ TesseraNodeMain deploymentFactsAt: self port deployment: 'another' utf8Encoded disk: disk ] raise: TesseraAuthorityRefused.
+	disk damage: TesseraNodeMain factsPath at: 30.
+	self should: [ TesseraNodeMain deploymentFactsAt: self port deployment: 'tessera-loop' utf8Encoded disk: disk ] raise: TesseraAuthorityRefused
+]

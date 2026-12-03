@@ -98,3 +98,87 @@ TesseraNodeMain class >> holderFor: anId facts: someFacts [
 		floor: (someFacts at: 7)
 		bootNonce: SystemClock wallMillis
 ]
+
+{ #category : #'deployment facts' }
+TesseraNodeMain class >> deploymentFactsAt: aPort deployment: someBytes disk: aDisk [
+	"The deployment's facts (TM4's slice 4f4): those cached in aDisk's file deployment when it holds them, else asked of the identity authority's process on aPort until it answers (askFactsAt:) and then cached, the record written whole and synced, so that a node starts again while the authority is down (§7.2 L2385). A cache that is damaged or does not read, and facts of another deployment than someBytes, are refused (TesseraAuthorityRefused): the node does not start."
+	| cached facts |
+	cached := self cachedFactsIn: aDisk.
+	cached notNil ifTrue: [ ^ self facts: cached ofDeployment: someBytes ].
+	facts := self facts: (self askFactsAt: aPort) ofDeployment: someBytes.
+	aDisk replace: self factsPath bytes: (TesseraFileStore recordOf: (TesseraAuthorityWire factsBytes: facts)).
+	^ facts
+]
+
+{ #category : #'deployment facts' }
+TesseraNodeMain class >> cachedFactsIn: aDisk [
+	"The facts cached in aDisk, or nil when there are none; a cache whose record fails its checksum or whose body is not the authority's answer of facts is refused."
+	| size body answer |
+	size := aDisk sizeOf: self factsPath.
+	size isNil ifTrue: [ ^ nil ].
+	body := TesseraFileStore bodyOfRecord: (aDisk read: self factsPath from: 0 count: size).
+	body isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'the cached deployment facts are damaged' ].
+	answer := [ TesseraAuthorityWire answerFrom: body ] on: TesseraFrameError do: [ :e | e return: nil ].
+	(answer notNil and: [ answer first = #facts ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'the cached deployment facts do not read' ].
+	^ answer at: 2
+]
+
+{ #category : #'deployment facts' }
+TesseraNodeMain class >> facts: someFacts ofDeployment: someBytes [
+	"someFacts when they are the deployment someBytes's, refused otherwise."
+	someFacts first = someBytes ifFalse: [ ^ TesseraAuthorityRefused new signal: 'the facts are of deployment ' , someFacts first utf8Decoded printString , ', not of ' , someBytes utf8Decoded printString ].
+	^ someFacts
+]
+
+{ #category : #'deployment facts' }
+TesseraNodeMain class >> askFactsAt: aPort [
+	"The deployment's facts, asked of the identity authority's process on aPort every 200 ms until it answers."
+	[ true ] whileTrue: [ | client facts |
+		client := TesseraAuthorityClient connectToPort: aPort.
+		facts := client isNil ifTrue: [ nil ] ifFalse: [ [ [ client facts ] on: NetError, TesseraFrameError do: [ :e | e return: nil ] ] ensure: [ client close ] ].
+		facts notNil ifTrue: [ ^ facts ].
+		SystemClock sleepMillis: 200 ]
+]
+
+{ #category : #'deployment facts' }
+TesseraNodeMain class >> factsPath [
+	"The file of a node's data directory that caches the deployment's facts."
+	^ 'deployment'
+]
+
+{ #category : #running }
+TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName root: aRootName classes: someNames [
+	"Run node anId of the group whose nodes listen for their peers on somePorts and for callers on someClientPorts, by node id, under the identity authority's process on anAuthorityPort (TM4's slice 4f4), until the process ends; answer how many passes its loop ran. The home's configuration and the voter's lease holder are built from the deployment's facts (deploymentFactsAt:deployment:disk:, cached in the data directory); the loop holds the voter's lease from the authority (TesseraNodeLoop lease:authorityPort:); callers' sessions are relayed to the authority. A process where the continuous clock fails (H13) does not start."
+	| deployment facts configuration address home loop serverFacts clientPort runner |
+	SystemClock continuousMicros.
+	deployment := aName utf8Encoded.
+	facts := self deploymentFactsAt: anAuthorityPort deployment: deployment disk: SystemData.
+	configuration := self configurationFromFacts: facts root: aRootName classes: someNames.
+	address := TesseraNodeAddress node: anId inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife.
+	home := TesseraHome spawnWith: configuration log: address.
+	loop := TesseraNodeLoop
+		address: address
+		peers: ((1 to: somePorts size) reject: [ :each | each = anId ])
+		group: configuration group
+		store: (TesseraFileStore node: anId disk: SystemData quota: self quota)
+		home: home
+		timing: TesseraNodeLoop defaultTiming.
+	loop lease: (self holderFor: anId facts: facts) authorityPort: anAuthorityPort.
+	loop listenOn: (somePorts at: anId).
+	loop peerPorts: somePorts.
+	serverFacts := { configuration timeline. configuration home. nil } asReadOnlyCopy.
+	clientPort := someClientPorts at: anId.
+	runner := self.
+	Task execute: [ runner serve: home authorityPort: anAuthorityPort facts: serverFacts port: clientPort ].
+	Transcript show: 'tessera node ' , anId printString , ' ready'; cr.
+	^ TesseraNodeLoop run: { loop }
+]
+
+{ #category : #running }
+TesseraNodeMain class >> serve: aHome authorityPort: anAuthorityPort facts: someFacts port: aPort [
+	"A node's callers, in a Task of their own, as serve:authority:facts:port: serves them, their sessions relayed to the identity authority's process on anAuthorityPort."
+	| server |
+	server := TesseraNodeServer home: aHome authorityPort: anAuthorityPort facts: someFacts port: aPort.
+	[ (aHome request: #openIfLeading) observation value isNil ] whileTrue: [ SystemClock sleepMillis: 200 ].
+	server serveUntilStopped
+]
