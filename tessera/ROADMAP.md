@@ -56,7 +56,8 @@ with TM7, and `CodeControl` with resident code in a later step of its own. Its s
 - **4d Sessions** (§1.4, §1.5): `T_session`, closure on its evidence, `ClosedSession`,
   compaction to markers with dispositions, their period and their bound.
 - **4e Bounds** (§2.4, §1.3): budgets, quotas and reserves; the outbox quota; the work budget
-  over H3's `Transaction stepLimit:during:` (built); `maxBatch` as a parameter.
+  over H3's `Transaction stepLimit:during:` and its key, pause and charge, by which the home
+  counts its own work by R5.5's column (built; T47); `maxBatch` as a parameter.
 - **4f Fencing mechanism 3** (§6.4.3, T26): one durable identity authority granting leases on
   stub statements, an actor of its own on the simulated group and a process of its own across
   processes (T41); the fence check bound to each durable write; eligibility records. With it
