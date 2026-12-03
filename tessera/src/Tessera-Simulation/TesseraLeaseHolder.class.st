@@ -1,10 +1,12 @@
 "I hold a voter's lease of fencing mechanism 3 (§6.4.3; Appendix A, Leases; TM4's slice 4f2): a plain object, one per voter incarnation, which a simulated world or a node's loop owns and hands to the voter as its fence (TesseraRaftNode). I know my machine ID (TS-STMT-04's form, node-<n>), my group's number (1), my lineage's serving epoch, the trust suite and the authority's credential and floor, by which I verify a grant; and my timer's reading in microseconds, which my owner gives me (now:): the world's per-node timer, or in a process the clock that counts through sleep (hood item H13, T43), so that a suspension counts as elapsed time (L1696, L3307). A restart of my process keeps no lease (L1697's 'need not'): my owner makes a new holder.
 
-requestDue answers the request to send now, { machine. group. request }, or nil: a new one when I hold no live lease or when no more than the margin M remains of it (L3307), and the same request again, its ID unchanged, on Appendix A's client backoff (50 ms doubling to 5 s, L3284) while it is unanswered. A request's ID is the first 16 bytes of C over [machine, group, bootNonce, counter], unique for my life (the TESSERA session's decision on 4f's Q1: the boot nonce is the world's incarnation number, or a process's wall clock at its start); its first sending's reading is taken once, and a repeat never moves it (L1694, L1707). take: verifies a statement the authority answered (type 13, signed by its credential as role 2 and not refused by its floor, subject group mine, body holder mine, its request one I sent, fence [7, servingEpoch]), and keeps the grant whose end — the first sending plus its duration — is the latest; an answer to a request I do not know, or one that fails verification, is ignored. isLive is true while I hold a lease and my timer shows less than its duration since the request's first sending (L1710: on a timer that has counted without a break since then); remaining answers how much is left. A suite or a floor I am given anew re-verifies the lease I hold and drops it when refused (L2394's rule, through TS-0's refusal; T38). measureFromLastSending: is a broken variant for the tests (§7.6 L2701): it measures from the last sending instead, which the run's oracle must catch."
+requestDue answers the request to send now, { machine. group. request }, or nil: a new one when I hold no live lease or when no more than the margin M remains of it (L3307), and the same request again, its ID unchanged, on Appendix A's client backoff (50 ms doubling to 5 s, L3284) while it is unanswered — until it has been outstanding for a whole lease since its first sending, when a grant of it could never be live and a new request takes its place (TM4's slice 4f3). nextDueReading answers the reading at which requestDue will next answer one, so that my owner can wake me then. A request's ID is the first 16 bytes of C over [machine, group, bootNonce, counter], unique for my life (the TESSERA session's decision on 4f's Q1: the boot nonce is the world's incarnation number, or a process's wall clock at its start); its first sending's reading is taken once, and a repeat never moves it (L1694, L1707). take: verifies a statement the authority answered (type 13, signed by its credential as role 2 and not refused by its floor, subject group mine, body holder mine, its request one I sent, fence [7, servingEpoch]), and keeps the grant whose end — the first sending plus its duration — is the latest; an answer to a request I do not know, or one that fails verification, is ignored. isLive is true while I hold a lease and my timer shows less than its duration since the request's first sending (L1710: on a timer that has counted without a break since then); remaining answers how much is left. A suite or a floor I am given anew re-verifies the lease I hold and drops it when refused (L2394's rule, through TS-0's refusal; T38). measureFromLastSending: is a broken variant for the tests (§7.6 L2701): it measures from the last sending instead, which the run's oracle must catch.
+
+My voter tells me of every validation (validated:, with what it made eligible), which I keep with my timer's reading and my lease's request until my owner takes them (takeValidations), for a world's oracle (TM4's slice 4f3): every validation must fall before its grant's guard ends on the authority's clock (L2694, L2701)."
 Class {
 	#name : #TesseraLeaseHolder,
 	#superclass : #IdentityObject,
-	#instVars : [ 'machine', 'group', 'servingEpoch', 'suite', 'credential', 'floor', 'bootNonce', 'counter', 'reading', 'requests', 'lease', 'fromLastSending' ],
+	#instVars : [ 'machine', 'group', 'servingEpoch', 'suite', 'credential', 'floor', 'bootNonce', 'counter', 'reading', 'requests', 'lease', 'fromLastSending', 'validations' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -78,9 +80,10 @@ TesseraLeaseHolder >> remaining [
 
 { #category : #requests }
 TesseraLeaseHolder >> requestDue [
-	"The lease request to send now, { machine. group. request }, or nil: none while my lease is live with more than the margin left; a repeat of the outstanding request once its backoff has passed; otherwise a new request, its first sending now."
+	"The lease request to send now, { machine. group. request }, or nil: none while my lease is live with more than the margin left; a repeat of the outstanding request once its backoff has passed; otherwise a new request, its first sending now. A request outstanding for a whole lease since its first sending, whose grant could never be live, is replaced by a new one (TM4's slice 4f3), so that an authority back after a long outage grants a lease that is live when it arrives."
 	| outstanding |
 	(self isLive and: [ self remaining > self margin ]) ifTrue: [ ^ nil ].
+	(requests notEmpty and: [ reading - (requests last at: 2) >= self duration ]) ifTrue: [ requests removeLast ].
 	requests isEmpty ifTrue: [
 		counter := counter + 1.
 		requests add: { self requestIdOf: counter. reading. reading. 1 } asReadOnlyCopy.
@@ -117,7 +120,8 @@ TesseraLeaseHolder >> setMachine: aMachineId group: aGroupNumber servingEpoch: a
 	reading := 0.
 	requests := OrderedCollection new.
 	lease := nil.
-	fromLastSending := false
+	fromLastSending := false.
+	validations := OrderedCollection new
 ]
 
 { #category : #trust }
@@ -154,4 +158,35 @@ TesseraLeaseHolder >> verifies: aStatement [
 	[ aStatement verifiedWith: suite signer: credential floor: floor roleKind: 2 ] on: TesseraTrustRefused do: [ :e | ^ false ].
 	((aStatement subject at: 3) = group and: [ (aStatement body at: 1) = machine ]) ifFalse: [ ^ false ].
 	^ aStatement fence = { 7. servingEpoch }
+]
+
+{ #category : #grants }
+TesseraLeaseHolder >> duration [
+	"How long a lease lasts, in microseconds: the one I hold, or Appendix A's 60 minutes before any (as margin)."
+	^ lease isNil ifTrue: [ TesseraProfile leaseDurationMicros ] ifFalse: [ lease at: 3 ]
+]
+
+{ #category : #requests }
+TesseraLeaseHolder >> nextDueReading [
+	"The reading at which requestDue next answers a request if nothing changes meanwhile, for my owner's wake (TM4's slice 4f3): the margin before my live lease ends; the end of the outstanding request's backoff, or of its lease-long life if that comes first; now when a new one is due."
+	| outstanding |
+	(self isLive and: [ self remaining > self margin ]) ifTrue: [ ^ (lease at: 2) + (lease at: 3) - self margin ].
+	requests isEmpty ifTrue: [ ^ reading ].
+	outstanding := requests last.
+	^ ((outstanding at: 3) + (self class backoffMicrosAfter: (outstanding at: 4))) min: (outstanding at: 2) + self duration
+]
+
+{ #category : #validations }
+TesseraLeaseHolder >> validated: aRecord [
+	"My voter validated, making aRecord { logIndex. logTerm. term. vote } eligible (TesseraRaftNode validate): kept with my timer's reading and my lease's request for a world's oracle (takeValidations; TM4's slice 4f3)."
+	validations add: { reading. lease isNil ifTrue: [ nil ] ifFalse: [ lease first ]. aRecord } asReadOnlyCopy
+]
+
+{ #category : #validations }
+TesseraLeaseHolder >> takeValidations [
+	"The validations my voter told me of since the last time, { reading. request. record } each, in order; I keep none of them."
+	| taken |
+	taken := validations asArray.
+	validations := OrderedCollection new.
+	^ taken
 ]

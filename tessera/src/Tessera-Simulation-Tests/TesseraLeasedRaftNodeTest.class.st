@@ -119,3 +119,69 @@ TesseraLeasedRaftNodeTest >> testTheRecordOfEligibilityFollowsTheValidation [
 	self assert: second store eligibility equals: record.
 	self assert: second store lastIndex equals: 1
 ]
+
+{ #category : #tests }
+TesseraLeasedRaftNodeTest >> testEveryValidationIsToldToTheFence [
+	"TM4's slice 4f3: a voter tells its fence of every validation with what it made eligible, for a world's oracle; without a live lease it validates nothing and tells nothing."
+	| second told |
+	self elect: 1.
+	self propose: #[1] at: 1.
+	self deliverAll.
+	second := nodes at: 2.
+	self assert: (fences at: 2) validations notEmpty.
+	self assert: (fences at: 2) validations last equals: second store eligibility.
+	told := (fences at: 2) validations size.
+	self lapse: 2.
+	self propose: #[2] at: 1.
+	self deliverAll.
+	self assert: (fences at: 2) validations size equals: told
+]
+
+{ #category : #tests }
+TesseraLeasedRaftNodeTest >> testATruncationLowersTheEligibleIndex [
+	"L1686: a truncation lowers what is eligible, so that the entry written in place of a truncated one is not reported before it is validated, also when the validation after the write fails (a deferred one, 4f's Q10)."
+	| second extra replacement acks |
+	self elect: 1.
+	self propose: #[1] at: 1.
+	self deliverAll.
+	second := nodes at: 2.
+	extra := TesseraLogEntry group: 'group-r' utf8Encoded term: second term index: 2 home: 2 type: #mutationCompletion payload: #[2].
+	second store append: extra by: 1.
+	self assert: second revalidate.
+	self assert: second eligibleIndex equals: 2.
+	second deferValidation: true.
+	replacement := TesseraLogEntry group: 'group-r' utf8Encoded term: second term + 1 index: 2 home: 2 type: #mutationCompletion payload: #[3].
+	acks := OrderedCollection new.
+	second receive: { #append. second term + 1. 3. 1. second term. { replacement }. 1 } from: 3 at: time random: random into: acks.
+	self assert: (second store termAt: 2) equals: replacement term.
+	self assert: second eligibleIndex equals: 1.
+	self assert: (((acks detect: [ :each | each first = #send ]) at: 3) at: 5) equals: 1
+]
+
+{ #category : #tests }
+TesseraLeasedRaftNodeTest >> testADeferredValidationReportsNothingBeyondTheEligible [
+	"4f's Q10; L2681–L2683: while a voter's validation is deferred it still writes, but reports nothing beyond what was eligible before: the append is not acknowledged, so the leader does not commit by it, a heartbeat finds nothing more to report, and a vote is not granted; once it validates again, the next acknowledgment names the entry."
+	| second third var acks votes |
+	self elect: 1.
+	second := nodes at: 2.
+	third := nodes at: 3.
+	second deferValidation: true.
+	third deferValidation: true.
+	self propose: #[1] at: 1.
+	self deliverAll.
+	self assert: second store lastIndex equals: 1.
+	self assert: second eligibleIndex equals: 0.
+	self assert: (nodes at: 1) commitIndex equals: 0.
+	acks := OrderedCollection new.
+	second receive: { #append. second term. 1. 1. second term. #(). 0 } from: 1 at: time random: random into: acks.
+	self assert: (((acks detect: [ :each | each first = #send ]) at: 3) at: 5) equals: 0.
+	votes := OrderedCollection new.
+	third receive: { #requestVote. third term + 1. 2. 1. second term } from: 2 at: time random: random into: votes.
+	self deny: (((votes detect: [ :each | each first = #send ]) at: 3) at: 4) description: 'no vote is granted while it cannot be validated'.
+	second deferValidation: false.
+	self assert: second revalidate.
+	self assert: second eligibleIndex equals: 1.
+	acks := OrderedCollection new.
+	second receive: { #append. second term. 1. 1. second term. #(). 0 } from: 1 at: time random: random into: acks.
+	self assert: (((acks detect: [ :each | each first = #send ]) at: 3) at: 5) equals: 1
+]

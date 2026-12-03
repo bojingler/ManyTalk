@@ -143,6 +143,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   committed, and never reuses a transition's token. `leaseFacts` answers the group, the serving
   epoch, the voters, the lease and Δ_guard. `TesseraAuthorityTest` covers the refusals, the
   replay, the tokens and the actor's restart.
+- **A voter's validations, told and stalled** (TM4's slice 4f3, second step; §6.4.3 L1685–L1687,
+  L2681–L2683): a voter tells its lease holder of every validation and what it made eligible,
+  for the simulated group's oracle; a world can stall a voter's validation, which then writes
+  on but reports nothing beyond what was eligible before; a truncation lowers what is eligible.
+  A lease holder replaces a request unanswered for a whole lease and says when it next needs to
+  be woken. `TesseraLeasedRaftNodeTest` and `TesseraLeaseHolderTest` cover them.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),

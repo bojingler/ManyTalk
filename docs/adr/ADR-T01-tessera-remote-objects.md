@@ -2433,6 +2433,27 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     repeat answered with the recorded statement, L1707) known, nothing waiting, the old token
     refused and never given again, a second crash and restart; the facts across a restart; the
     actor refusing through a request and serving again after its restart.
+  - **The voter's and the holder's hooks** (second step, 11:1x). The voter tells its fence of
+    every validation, with the record it made eligible (`validated:`), and the holder keeps each
+    with its timer's reading and its lease's request until its owner takes them
+    (`takeValidations`): the data of the world's oracle (every validation before its grant's
+    guard ends on the authority's clock, L2694, L2701). `deferValidation:` makes the voter's
+    validations fail while set, the world's `#stallValidation` (Q10): it writes on, but reports
+    nothing beyond what was eligible before — an append not acknowledged, a vote not granted, a
+    leader's own entry not counted (L2681–L2683) — until its owner ends the stall and calls
+    `revalidate`. Since a validation may now fail after a write, a truncation lowers what is
+    eligible in memory as the store lowers its record (`lowerEligibleTo:`); before, the
+    validation that always followed in the same event hid that the in-memory value could name an
+    index whose entry had changed. An installed snapshot needs no lowering: what it covers is
+    committed. The holder replaces a request outstanding for a whole lease since its first
+    sending, whose grant could never be live (the plan's risk 5: after a long outage of the
+    authority the first grant would otherwise arrive expired and cost a round), and says when
+    its owner should wake it (`nextDueReading`: now, the end of the backoff, or the margin
+    before its lease ends). Tested: `TesseraLeasedRaftNodeTest` (every validation told, none
+    while unleased; a deferred validation reporting nothing beyond the eligible, then the
+    acknowledgment after `revalidate`; a truncation lowering the eligible index under a deferred
+    validation) and `TesseraLeaseHolderTest` (the replaced request, the next due reading, the
+    validations kept).
 
 ## Implementation notes of slice tessera-hood-steplimit (H3, a step limit inside an attempt; 2026-12-02 23:42 to 2026-12-03 00:24)
 

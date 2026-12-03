@@ -129,3 +129,61 @@ TesseraLeaseHolderTest >> testWhatDoesNotVerifyAsMyLeaseIsIgnored [
 	self deny: (holder take: #[1 2 3]).
 	self deny: holder isLive
 ]
+
+{ #category : #tests }
+TesseraLeaseHolderTest >> testAnOutstandingRequestOlderThanALeaseIsReplaced [
+	"TM4's slice 4f3: a request unanswered for a whole lease since its first sending could never give a live lease, so the holder asks anew; a late grant of the old request is not taken, the new one's is, and it is live."
+	| holder first repeat second |
+	holder := self holder: 1.
+	first := holder requestDue.
+	holder now: TesseraProfile leaseDurationMicros - 1.
+	repeat := holder requestDue.
+	self assert: (repeat isNil or: [ (repeat at: 3) = (first at: 3) ]) description: 'before a whole lease, the request keeps its ID'.
+	holder now: TesseraProfile leaseDurationMicros.
+	second := holder requestDue.
+	self deny: (second at: 3) = (first at: 3).
+	self deny: (holder take: (self grant: first at: TesseraProfile leaseDurationMicros)) description: 'the replaced request is not taken'.
+	self assert: (holder take: (self grant: second at: TesseraProfile leaseDurationMicros)).
+	self assert: holder isLive
+]
+
+{ #category : #tests }
+TesseraLeaseHolderTest >> testTheNextDueReadingIsWhenARequestIsDue [
+	"TM4's slice 4f3: the holder says when its owner should wake it: now for a first request, at the end of each backoff while it is unanswered, and at the margin before a live lease ends."
+	| holder request |
+	holder := self holder: 1.
+	self assert: holder nextDueReading equals: 0.
+	request := holder requestDue.
+	self assert: holder nextDueReading equals: 50000.
+	holder now: 50000.
+	self assert: (holder requestDue at: 3) = (request at: 3) description: 'the repeat keeps the ID'.
+	self assert: holder nextDueReading equals: 150000.
+	holder take: (self grant: request at: 60000).
+	self assert: holder nextDueReading equals: TesseraProfile leaseDurationMicros - TesseraProfile leaseMarginMicros.
+	holder now: holder nextDueReading - 1.
+	self assert: holder requestDue isNil.
+	holder now: holder nextDueReading.
+	self assert: holder requestDue notNil
+]
+
+{ #category : #tests }
+TesseraLeaseHolderTest >> testValidationsAreKeptWithTheReadingAndTheRequest [
+	"TM4's slice 4f3: the holder keeps each validation its voter tells it of with its timer's reading and its lease's request, until its owner takes them for the oracle."
+	| holder request first second taken |
+	holder := self holder: 1.
+	request := holder requestDue.
+	holder take: (self grant: request at: 0).
+	first := { 1. 1. 1. 2 }.
+	second := { 2. 1. 1. 2 }.
+	holder now: 1000.
+	holder validated: first.
+	holder now: 2000.
+	holder validated: second.
+	taken := holder takeValidations.
+	self assert: taken size equals: 2.
+	self assert: (taken first at: 1) equals: 1000.
+	self assert: (taken first at: 2) = (request at: 3) description: 'the lease''s request'.
+	self assert: ((taken at: 2) at: 1) equals: 2000.
+	self assert: ((taken at: 2) at: 3) == second.
+	self assert: holder takeValidations isEmpty
+]
