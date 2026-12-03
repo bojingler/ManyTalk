@@ -346,7 +346,8 @@ MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
 # verifier after every collection. Each suite runs its tests one at a time, a core or two, so the
 # three lanes run side by side with nothing else beside them. Where the system gives no executable
 # memory — anything but macOS on arm64 until slice J2 — `--jit on` runs interpreted with one notice
-# (C.1): the step prints it and skips, its runs being the parallel executor's again.
+# (C.1): the step prints it and skips, its runs being the parallel executor's again. The soak's
+# selection is the stage-6 gate's verbatim (tools/tests/test_level0_diff.py keeps the two equal).
 jit_soak_filters=(
     --filter Conformance- --filter Examples-ProgrammingModel --filter SchedulerTest
     --filter ConcurrencyFacilitiesTest --filter HandOverTest --filter SharedCellLitmusTest
