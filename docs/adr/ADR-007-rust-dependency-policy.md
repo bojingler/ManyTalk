@@ -336,21 +336,23 @@ would write ourselves.
   whose `timespec` is two 64-bit fields, as macOS's is; on Windows `QueryInterruptTime` from the
   api set `api-ms-win-core-realtime-l1-1-1`, linked with `kind = "raw-dylib"` as the others are —
   not from `kernel32`, which Microsoft's page names but whose Windows 11 build does not export it
-  (the integrator's run of 2026-12-03: every binary linking it failed to load,
+  (on the administrator's Windows machine, 2026-12-03, every binary linking it failed to load,
   `STATUS_ENTRYPOINT_NOT_FOUND`; `KernelBase.dll` and the api sets `-l1-1-1` and `-l1-1-2` export
-  it). The slice adds
-  two `unsafe` blocks, both in `clock.rs`, one per arm, each with its `// SAFETY:` comment — the
-  call with a `timespec`, the call with a `u64`, each on the caller's frame and lent for the call
-  alone —, apart from `code_region.rs`'s five (ADR-036's notes of slice WS-J1a). A failed call
-  (`clock_gettime`'s -1), 32-bit Linux and every other system answer `None`, and the primitive
-  `clockContinuousMicros` fails: T46's safe direction, no lease granted on a clock that is not
-  there. `QueryInterruptTime` cannot fail; `GetTickCount64`, which counts sleep too, stays
-  undeclared. "A dependency of `mt-net` and `mt-sched` on Windows alone" (the runtime crates'
-  item above) no longer holds for `mt-net`: it depends on `mt-platform` on every platform — no
-  cycle, `mt-platform` depending on nothing internal — and still holds no `unsafe`; `mt-sched`
-  alone depends on it for Windows alone. The Linux arm was type-checked and linted on the release
-  machine in a copy with the `cfg`s swapped (no Linux target is installed there) and has not run
-  on Linux. No slice is lent; no `Send` or `Sync` and no dependency is added.*
+  it). The slice adds two `unsafe` blocks, both in `clock.rs`, one per arm, each with its
+  `// SAFETY:` comment — the call with a `timespec`, the call with a `u64`, each on the caller's
+  frame and lent for the call alone —, apart from `code_region.rs`'s five (ADR-036's notes of slice
+  WS-J1a). A failed call (`clock_gettime`'s -1), 32-bit Linux and every other system answer
+  `None`, and the primitive `clockContinuousMicros` fails: T46's safe direction, no lease granted
+  on a clock that is not there. `QueryInterruptTime` cannot fail; `GetTickCount64`, which counts
+  sleep too, stays undeclared. "A dependency of `mt-net` and `mt-sched` on Windows alone" (the
+  runtime crates' item above) no longer holds for `mt-net`: it depends on `mt-platform` on every
+  platform — no cycle, `mt-platform` depending on nothing internal — and still holds no `unsafe`;
+  `mt-sched` alone depends on it for Windows alone. Both foreign arms have run: on the
+  administrator's Linux machine (2026-12-03 00:37, the slice's d95fb647, whose Linux arm is
+  unchanged since) and on the administrator's Windows machine (02:07, 9266fdb9, linking the api
+  set), the clock's tests in `mt-platform` and `mt-net`, `mt-net`'s `sync_net`, clippy and
+  `SystemClockTest` under both executors passed (ADR-T01's notes of slice tessera-hood-clock). No
+  slice is lent; no `Send` or `Sync` and no dependency is added.*
 
   *Note 2026-12-02 (ADR-036 B.10, C.4; the administrator's decision D164, questions 1 and 5; slice
   WS-J1a):* the JIT adds `unsafe` in three places, and no dependency:
