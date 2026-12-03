@@ -273,13 +273,14 @@ impl Header0 {
     /// Bit 15: the element count lives in a length word after the header.
     pub const OVERFLOW_LENGTH: u64 = 1 << 15;
     /// The receiver's header bits a send acts on before its lookup (`mt-interp`'s
-    /// `send_prelude`; ADR-036's notes of slice WS-J1b): none on main. A receiver with any of them
-    /// set is never served by an inline cache — every compiled hit tests its receiver's H0
-    /// against this mask (a test emitted only while the mask is not 0), and the cache's fill
-    /// records no such receiver —, so that whatever `send_prelude` does with it (a stand-in's
-    /// forwarding) is never bypassed. Any receiver property `send_prelude` acts on must be a bit
-    /// of this mask.
-    pub const SEND_PRELUDE_MASK: u64 = 0;
+    /// `send_prelude`; ADR-036's notes of slice WS-J1b): on `TESSERA` the stand-in's
+    /// [`REMOTE`](Self::REMOTE) (ADR-T01 D.2), none on main before the branch's merge. A receiver
+    /// with any of them set is never served by an inline cache — every compiled hit tests its
+    /// receiver's H0 against this mask (a test emitted only while the mask is not 0), and the
+    /// cache's fill records no such receiver —, so that whatever `send_prelude` does with it (a
+    /// stand-in's lookup in the stand-ins' protocol, its forwarding) is never bypassed. Any
+    /// receiver property `send_prelude` acts on must be a bit of this mask.
+    pub const SEND_PRELUDE_MASK: u64 = Self::REMOTE;
     /// The bits the collector owns and clears in every copy.
     pub const GC_BITS: u64 = Self::GC_MARK | Self::FORWARDED;
     /// Largest element count the SIZE field holds.

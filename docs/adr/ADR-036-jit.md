@@ -1739,6 +1739,20 @@ flushes). Its findings and what became of them:
    reading no header on the flag-off path). **The rule: any receiver property `send_prelude` acts on
    must be a bit of `Header0::SEND_PRELUDE_MASK`**; TESSERA sets it to its stand-in bit at its
    merge.
+
+   *Amended 2026-12-03 (TESSERA, at its merge of main a7221c79; ADR-T01 D.2, T10):* on `TESSERA`
+   the mask is `Header0::REMOTE` (bit 6, a single-bit logical immediate, so the hit's test is one
+   `tst` and a branch), and `send_prelude` holds the stand-in's check that the interpreter's send
+   held: a receiver without a lookup class whose H0 has `REMOTE` gets the stand-ins' protocol
+   (`RemoteStandIn`'s own methods) as its class and `remote` in `SendTarget`, so that a miss
+   forwards (`remote_forward`) in `send_at` and in `send_for_jit` alike, never
+   `doesNotUnderstand:`; a super send's receiver keeps its lookup class and is uncacheable all the
+   same. `mt-interp`'s `a_stand_in_never_takes_a_compiled_inline_cache_hit` (`tests/jit.rs`, the
+   JIT on and under its stress): a site a resident filled sends a stand-in of its class through
+   the helper, which forwards, and a stand-in passing first fills nothing a resident then hits;
+   with the mask at 0 it fails (the stand-in ran the resident's method). A super send to a
+   stand-in has no source in the image — only the protocol's own methods run with a stand-in as
+   receiver, and none sends to `super` —, so the super path's test is emitted but not reached.
 4. *Notes, fixed*: `CodeRegion::rewind`'s contract named a world stop alone (a deferred rewind runs
    at a lookup or a compilation); the development guide's row of `mt-interp`; two lines over 100
    characters.

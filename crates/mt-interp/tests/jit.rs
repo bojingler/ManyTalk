@@ -563,3 +563,71 @@ fn a_compiled_push_advances_the_generation_as_an_interpreted_one() {
     );
     mt_interp::jit::collect_stats(false);
 }
+
+/// ADR-T01 D.2 with ADR-036's send prelude (`Header0::SEND_PRELUDE_MASK`, on `TESSERA` the
+/// stand-in's `REMOTE`): a stand-in carries its remote object's class in its header, so a compiled
+/// site whose inline cache a resident of that class filled would run the resident's method on it.
+/// It never does: every compiled hit tests the receiver's header against the mask and sends a
+/// stand-in through the send helper, whose prelude looks it up in the stand-ins' protocol and
+/// forwards a miss; and a stand-in that passes first fills no cache that a resident then hits.
+/// The answers are the interpreter's, with the JIT on and under its exit stress. A super send to
+/// a stand-in has no source in the image — only the protocol's own methods run with a stand-in as
+/// receiver, and none sends to `super` —, so the super path's test (`prelude_test` after
+/// `SUPER_KEY`) is emitted but not reached here.
+#[test]
+fn a_stand_in_never_takes_a_compiled_inline_cache_hit() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let setup = "| r s get print var out | \
+                 r := RemoteStandInFixture basicNew balance: 3; yourself. \
+                 s := RemoteStandIn for: RemoteStandInFixture \
+                 oid: #[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15] timeline: 7. \
+                 get := [ :x | x balance ]. print := [ :x | x printString ]. out := nil. ";
+    let doits = [
+        // A resident fills the site; the stand-in then forwards, and the resident still hits.
+        format!(
+            "{setup}1 to: 500 do: [ :i | get value: r ]. out := get value: s. \
+             {{ out first. get value: r }}"
+        ),
+        // The stand-in passes 500 times first, each a forward; the resident then runs its method.
+        format!("{setup}1 to: 500 do: [ :i | out := get value: s ]. {{ out first. get value: r }}"),
+        // One site, the stand-ins' protocol (a hit in `RemoteStandIn`) and the resident's
+        // printing, in each order.
+        format!(
+            "{setup}1 to: 500 do: [ :i | print value: s ]. {{ print value: r. print value: s }}"
+        ),
+        format!(
+            "{setup}1 to: 500 do: [ :i | print value: r ]. {{ print value: s. print value: r }}"
+        ),
+    ];
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    let off: Vec<String> = doits.iter().map(|d| session.eval(d)).collect();
+    assert_eq!(off[0], "#(#balance 3)", "the stand-in forwarded");
+    assert_eq!(off[1], "#(#balance 3)", "the resident ran its own method");
+    for answer in &off[2..] {
+        assert_eq!(
+            answer
+                .matches("(remote 000102030405060708090a0b0c0d0e0f)")
+                .count(),
+            1,
+            "one stand-in's printing, one resident's: {answer}"
+        );
+    }
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    for setting in [JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        for (doit, want) in doits.iter().zip(&off) {
+            assert_eq!(&session.eval(doit), want, "setting {setting}: {doit}");
+        }
+        let t = mt_interp::jit::take_totals();
+        assert!(
+            t.entries > 0 && t.ic_fills > 0 && t.helper_sends >= 1000,
+            "setting {setting}: compiled code ran, a resident filled caches, and each of the \
+             1,000 sends to the stand-in in the loops went through the send helper: {t:?}"
+        );
+    }
+    mt_interp::jit::collect_stats(false);
+}

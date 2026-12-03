@@ -267,7 +267,15 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    refuses by default (`RemoteRouteMissing`) and a remote class overrides with its route: no
    `Message` built for `doesNotUnderstand:`, no exception. A receiver without the bit costs one bit
    test on a word already loaded. (Amended 2026-11-24 as built by slice tessera-hood-standin; the
-   proposal named a protocol method `forward:arguments:`.)
+   proposal named a protocol method `forward:arguments:`.) *Amended 2026-12-03 (the merge of main
+   a7221c79, WS-J1b's compiled sends):* the check lives in `send_prelude`, the one function the
+   interpreter's send and the JIT's send helper both go through (ADR-036's notes of slice WS-J1b),
+   which answers the protocol as the class and `remote` beside it, so that a miss forwards on
+   either path. A compiled inline cache keys a reference by its header's class index, which a
+   stand-in shares with its remote object's residents; so `Header0::SEND_PRELUDE_MASK` is
+   `REMOTE` on this branch: every compiled hit tests the receiver's H0 against it and sends a
+   stand-in through the helper, and the helper fills no cache for one (`mt-interp`'s
+   `a_stand_in_never_takes_a_compiled_inline_cache_hit`).
 3. **What a stand-in answers itself** is that protocol's, declared explicitly and kept small:
    `==` and `~~`, `hash` and `identityHash` (from the OID), `class` (the real class, from its
    header, so that `isKindOf: Stock` and `respondsTo: #reserve` answer truthfully), `isNil` and

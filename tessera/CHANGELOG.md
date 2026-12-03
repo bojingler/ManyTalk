@@ -149,9 +149,6 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   transaction-compatible collection, and `parallelCollect:`, `parallelDo:`,
   `parallelReduce:initial:` and `parallelReduceFixed:initial:` inside a limit, whose members' steps
   it would not count.
-
-### Under the hood
-
 - **`SystemClock class >> continuousMicros`, a clock that keeps counting while the machine
   sleeps** (ADR-T01 F row H13; the branch's decisions T43 and T46; slice tessera-hood-clock), in
   Web-Server over the primitive `clockContinuousMicros`: microseconds since the machine's boot,
@@ -163,6 +160,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   `CLOCK_MONOTONIC` on macOS, with `CLOCK_BOOTTIME` on Linux, `QueryInterruptTime` on Windows
   (which moves at each clock tick, at most 15.625 ms); where there is none the primitive fails.
   `mt-net` depends on `mt-platform` on every platform.
+- **Stand-ins and the JIT's compiled sends** (ADR-T01 D.2; ADR-036's notes of slice WS-J1b
+  amended; the merge of main's batch AB): the stand-in's check lives in `send_prelude`, which the
+  interpreter's send and the JIT's send helper both go through, so a stand-in's miss forwards on
+  either path; and `Header0::SEND_PRELUDE_MASK` is the stand-in's bit `REMOTE`, so that no
+  compiled inline cache a resident filled serves a stand-in of its class, nor one a stand-in
+  passed through a resident (`mt-interp`'s `a_stand_in_never_takes_a_compiled_inline_cache_hit`).
 
 ## TM3 — three processes on one machine (2026-12-02)
 
