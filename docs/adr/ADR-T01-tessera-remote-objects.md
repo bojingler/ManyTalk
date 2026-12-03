@@ -2685,6 +2685,23 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     quarter range, a leader asking at once and committing RSV 2 over the connections.
   - **Not yet.** The checker's history format knows no RSV (4g); a gate run's report of its
     range sizes is 4g's report.
+- **The profile and the claim** (slice 4g, from 2026-12-03 16:4x; §1.3, §7, Appendix A.1).
+  - **Published.** `tessera/docs/profile.md` is MT-P0-1, version 1: every item of §1.3's list
+    with the port's value and the `TesseraProfile` method that holds it; the reproducibility part,
+    edition 16's three artifacts under the hashes Appendix A.1 names (the edition's text is the
+    repository's `.md`, the same bytes as A.1's `.txt`) without `TIS-1`, and the port's edition
+    MT-1, `tessera/docs/edition.md` (the float type with FLT-01 to FLT-05, a retired request's
+    dispositions with OBS-MT-01 and OBS-MT-02, a block's code identity, record 67, and the port's
+    own records); and 23 differences, section G's 17 brought up to date and T38's two (the trust
+    layer's part of 0a, `CodeControl`), T39's lease across processes, sessions not yet carried
+    between processes, further ranges keyed by number, and the façade's retry without backoff.
+    The edition's hash goes into the conformance report of the run that uses it, so that the
+    profile need not change with each correction of the edition's text.
+  - **To come.** The history format's version 2 and its checker (responses `closedSession`,
+    `retiredRequest`, `sessionRetired`; entries of retirement, session control, ticks, checkpoint
+    control and further ranges), written as one change of the writer, the format and the checker,
+    the checker's part from the specification and the format alone (T27); the decisive test across
+    processes with retirement in it; 0a's conformance report from that run.
 - **The turn's work bound** (H3's use, both parts; 2026-12-03 07:5x to 13:xx; edition 16 §1.3,
   R5.4, R5.5; Appendix A, Turn work; G item 3; T47). The preconditions and the operation of a
   request run under `Transaction stepLimit: TesseraProfile turnWork key: turn workKey during:`

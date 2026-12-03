@@ -21,8 +21,13 @@ Appendix B are beyond this plan's horizon.
   nodes come back over their files, and the checker written apart accepts the run's history.
   The plugin teaches testing and running nodes, and its examples are checked in the project's
   image.
-- TM4 is under way: the ledger of elapsed time runs on a simulated group and on node loops
-  (slice 4a).
+- TM4 is under way: slices 4a to 4f are built — the ledger of elapsed time, full checkpoints
+  and compaction, retirement, session lifetime and compaction, the bounds with the turn's work
+  bound, and fencing mechanism 3 with the identity authority as a process of its own, nodes
+  under its leases and a home's further ranges. Of 4g the profile MT-P0-1 and the port's
+  edition are published ([docs/profile.md](docs/profile.md), [docs/edition.md](docs/edition.md));
+  the history format's next version with its checker, the decisive test with retirement across
+  processes, and 0a's conformance report remain.
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -132,7 +137,7 @@ describe.
 |---|---|---|
 | done | [guide.md](docs/guide.md), [answers.md](docs/answers.md) | the skill `requests`; the case `rule-retry-under-the-same-key` |
 | TM3, done | [testing.md](docs/testing.md), [deploying.md](docs/deploying.md) | the skills `testing` and `operating`; the check `tessera/tools/plugin_check.py`, which runs the skills' examples in the project's image |
-| TM4 | `modelling.md`, `profile.md` | the skill `modelling` |
+| TM4 | [profile.md](docs/profile.md) and [edition.md](docs/edition.md) done; `modelling.md` | the skill `modelling` |
 | TM5, TM7 | updated for staging and for the security layer | updated |
 | TM8 | — | the plugin beside `manytalk`; `manytalk`'s language and concurrency skills told of the third root and the turn |
 

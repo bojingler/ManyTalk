@@ -211,6 +211,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   cannot be reached a home allocates from what is left, then refuses only work that allocates,
   with `AllocationExhausted`, until the authority answers again; a gate run may shrink the
   ranges (`TesseraAuthority rangeSizes:`) and reports them.
+- **The profile MT-P0-1 published** (TM4's slice 4g, first part; §1.3, Appendix A.1):
+  [docs/profile.md](docs/profile.md) gives every item §1.3 asks of a profile with the port's
+  value, the reproducibility part — edition 16's three artifacts under Appendix A.1's hashes,
+  without `TIS-1`, and the port's edition MT-1 ([docs/edition.md](docs/edition.md): the float
+  type, a retired request's dispositions, a block's code identity and the port's own records) —
+  and the 23 differences from TESSERA as written.
 - **The turn's work bound** (Appendix A, Turn work; edition 16 §1.3, R5.5; G item 3; T47): a
   request's preconditions and operation, and a query's evaluation, run under the profile's
   1,000,000 steps; a turn that goes past them is `NotAdmitted(LimitExceeded(turnWork))` (a query
