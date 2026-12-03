@@ -167,8 +167,12 @@ pub(crate) const NO_SITE: u64 = u64::MAX;
 pub(crate) const ABORT: u64 = u64::MAX;
 
 /// The receiver's key of an immediate `oop` in the inline caches, `None` for a reference, the
-/// null word or a deferred one (the runtime keys a reference by its class index).
+/// null word or a deferred one (the runtime keys a reference by its class index): its class's
+/// tag with [`IMMEDIATE_KEY`] — a SmallInteger's one bit, whatever its value's low bits.
 pub fn immediate_key(oop: Oop) -> Option<u32> {
+    if oop.is_small_integer() {
+        return Some(IMMEDIATE_KEY | Oop::TAG_SMALL_INTEGER as u32);
+    }
     let tag = oop.tag();
     (tag != Oop::TAG_REFERENCE && tag != Oop::TAG_DEFERRED).then_some(IMMEDIATE_KEY | tag as u32)
 }

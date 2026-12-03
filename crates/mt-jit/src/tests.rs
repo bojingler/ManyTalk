@@ -26,6 +26,27 @@ fn helpers() -> Helpers {
     }
 }
 
+/// An immediate's key in the inline caches is its class's (slice WS-J1b): every SmallInteger one
+/// key, whatever its value's low bits (the suite's `send` row refilled its cache at every send
+/// while the key was the word's three low bits).
+#[test]
+fn every_small_integer_has_one_inline_cache_key() {
+    let keys: Vec<Option<u32>> = [0i64, 1, 2, 3, -1, -2, 1 << 40]
+        .into_iter()
+        .map(|v| super::immediate_key(Oop::small_integer(v).unwrap()))
+        .collect();
+    assert!(
+        keys.iter().all(|&k| k == keys[0] && k.is_some()),
+        "{keys:?}"
+    );
+    assert_ne!(
+        super::immediate_key(Oop::character(65).unwrap()),
+        keys[0],
+        "a Character's key is its own"
+    );
+    assert_eq!(super::immediate_key(Oop::NULL), None);
+}
+
 #[test]
 fn the_trampolines_assemble() {
     let prefix = compile::prefix();

@@ -812,6 +812,13 @@ impl Cx {
             a.ubfx(R(4), R(4), CLASS_SHIFT, CLASS_WIDTH);
             a.b(have);
             a.bind(imm);
+            // A SmallInteger's key is its one tag bit, whatever its value's (`immediate_key`).
+            let other = a.label();
+            a.tst_imm(R(0), Oop::TAG_SMALL_INTEGER);
+            a.b_cond(Cond::Eq, other);
+            a.mov_imm(R(4), u64::from(IMMEDIATE_KEY) | Oop::TAG_SMALL_INTEGER);
+            a.b(have);
+            a.bind(other);
             a.and_imm(R(4), R(0), Oop::TAG_MASK);
             a.cmp_imm(R(4), Oop::TAG_DEFERRED as u32);
             a.b_cond(Cond::Eq, slow);
