@@ -161,6 +161,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   tests of a home on the simulated group run under fencing mechanism 3 from the first entry,
   with the authority answering at once, so that their schedules are the ones they had; all of
   them pass unchanged.
+- **The run's oracle under leases** (TM4's slice 4f3, fifth step; §7.6 L2697, L2701, §7.3
+  L2519): every simulated group case now ends by asserting that the oracle found no fence
+  violation — no validation outside a committed grant's guard or under a lease of an earlier
+  incarnation, no grant added to a transition after its proposal, no report beyond what the
+  voter validated — and the run records when a majority first holds an index eligible beside
+  the leader's commit. `TesseraLeaseTest` shows the oracle catching an authority that adds a
+  late request to an outstanding transition, and the correct authority making it wait.
 - **Decided:** T38 (the claim's two differences), T39 (the leases' length), T40 (a retired
   request's disposition in the port's own edition), T41 (the authority as a process of its own),
   T42 (bytes eligible under a later lease), T43 and T46 (a clock that counts through sleep, H13),

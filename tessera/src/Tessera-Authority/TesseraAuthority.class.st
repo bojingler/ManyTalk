@@ -4,11 +4,11 @@ I grant the leases of fencing mechanism 3 (§6.4.3; Appendix A, Leases; TM4's sl
 
 Every act that changes my state is one record of my journal (TesseraAuthorityJournal), appended and made durable before I answer it (L1570, L1572, L3309), and my state is what replaying the journal rebuilds (start): the genesis AGEN [80, deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis], written at my first start, then AHOM [81, home], AINC [82, home, incarnation], ARNG [83, kind (1 OIDs, 2 effect IDs), home, incarnation, low, high, requestKey], ASES [84, session, caller, reading], ACLS [85, session, reading], AGRT [86, reading, servingEpoch, grants], each grant [holder, group, request, leaseMillis], ACLK [87, reading], written when my clock has gone a minute past its last recorded reading, and ALIF [88, sessionLifetimeMicros]. Waiting requests and an outstanding proposal are not recorded: a crash forgets them, and the voters ask again. My clock is a monotonic reading in microseconds that only grows, the readings I am given (on a simulated group the world's time; across processes the authority process's timer), and after a restart it starts from the largest reading my journal holds: time stands still while I am down, so Δ_guard then waits longer in real time, which is safe, and sessions expire later by the downtime, during which no session expiry is certified anyway (L3309). setDeployment: keeps a journal in memory of my own; setDeployment:machines:lease:journal: takes one a world or a process keeps. My lineage and timeline are 1, the production timeline of Phase 0, and my serving epoch is 1.
 
-A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2386, §7.6 L2693, L2697): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }."
+A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2386, §7.6 L2693, L2697): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }. addToOutstanding: is a broken variant for the tests (§7.6 L2701, its first): a request that arrives while a transition is outstanding is added to it, which the run's oracle must catch."
 Class {
 	#name : #TesseraAuthority,
 	#superclass : #IdentityObject,
-	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'sessions', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped' ],
+	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'sessions', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -335,7 +335,7 @@ TesseraAuthority >> clock [
 
 { #category : #leases }
 TesseraAuthority >> requestLease: aRequest at: aReading [
-	"A voter's lease request { holder. group. request } (§6.4.3, L1704–1708, L1720), my clock reading aReading: #waiting while it waits for a transition, in one queue in arrival order, a repeat keeping its place; the recorded grant's statement for a request already granted (L1707), unless the grant is older than Δ_guard on my clock (Q1); refused for a holder that is not a voter of my group, another group, or a request ID of another length than 16 bytes (R9.3)."
+	"A voter's lease request { holder. group. request } (§6.4.3, L1704–1708, L1720), my clock reading aReading: #waiting while it waits for a transition, in one queue in arrival order, a repeat keeping its place; the recorded grant's statement for a request already granted (L1707), unless the grant is older than Δ_guard on my clock (Q1); refused for a holder that is not a voter of my group, another group, or a request ID of another length than 16 bytes (R9.3). Under the broken variant addToOutstanding: a new request that arrives while a transition is outstanding joins it, if its scope is not in it and it has room (L2701's first; L2697 forbids it)."
 	| holder group request grant |
 	self checkAvailable.
 	holder := aRequest at: 1.
@@ -350,6 +350,10 @@ TesseraAuthority >> requestLease: aRequest at: aReading [
 		((grant at: 1) = holder and: [ (grant at: 2) = group ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'request ' , request printString , ' was granted to another scope' ].
 		clock - (grant at: 5) > self leaseGuard ifTrue: [ ^ TesseraAuthorityRefused new signal: 'request ' , request printString , ' was granted more than Δ_guard ago' ].
 		^ self statementOfGrant: grant ].
+	(addsToOutstanding == true and: [ outstanding notNil and: [ ((outstanding at: 2) anySatisfy: [ :each | (each at: 1) = holder and: [ (each at: 2) = group ] ]) not and: [ (outstanding at: 2) size < TesseraProfile grantsPerTransition ] ] ])
+		ifTrue: [
+			outstanding := { outstanding first. ((outstanding at: 2) , { { holder. group. request } asReadOnlyCopy }) asReadOnlyCopy } asReadOnlyCopy.
+			^ #waiting ].
 	(waiting anySatisfy: [ :each | (each at: 3) = request ]) ifFalse: [ waiting add: { holder. group. request } asReadOnlyCopy ].
 	^ #waiting
 ]
@@ -476,4 +480,10 @@ TesseraAuthority >> checkAvailable [
 TesseraAuthority >> leaseFacts [
 	"What a simulated world needs of my genesis to hold my leases (TM4's slice 4f3): { groupNumber. servingEpoch. machines. leaseDuration (microseconds). leaseGuard (microseconds) }."
 	^ { groupNumber. servingEpoch. machines. leaseDuration. self leaseGuard } asReadOnlyCopy
+]
+
+{ #category : #testing }
+TesseraAuthority >> addToOutstanding: aBoolean [
+	"The broken variant of §7.6 L2701, its first (tests only): a request that arrives while a transition is outstanding joins it, instead of waiting for the next (L2697), which the run's oracle must catch."
+	addsToOutstanding := aBoolean
 ]

@@ -155,7 +155,7 @@ TesseraWorld >> now [
 
 { #category : #events }
 TesseraWorld >> perform: someActions from: aNode [
-	"What a voter asks for: messages on the network, timers, and notices — a commit answers the voter's waiting proposal and tells its home to apply, a lost leadership answers the proposal #lost, an election tells its home (#led), a leader's checkpoint installed in place of entries is noted (#installed). When the world holds leases, the voter's holder is serviced last (TesseraWorldLeases service:)."
+	"What a voter asks for: messages on the network, timers, and notices — a commit answers the voter's waiting proposal and tells its home to apply, a lost leadership answers the proposal #lost, an election tells its home (#led), a leader's checkpoint installed in place of entries is noted (#installed). When the world holds leases, the voter's holder is serviced last (TesseraWorldLeases service:) and the voter's reports are audited against what it validated (audit:from:)."
 	someActions do: [ :each |
 		each first = #send ifTrue: [ self schedule: { #net. aNode. each at: 2. each at: 3 } after: (delays first + (random nextBelow: delays last - delays first + 1)) ].
 		each first = #timer ifTrue: [ events add: { #timer. aNode. incarnations at: aNode } at: (each at: 2) ].
@@ -163,7 +163,9 @@ TesseraWorld >> perform: someActions from: aNode [
 		each first = #committed ifTrue: [ self committed: (each at: 2) on: aNode ].
 		each first = #leader ifTrue: [ (homes includesKey: aNode) ifTrue: [ self schedule: { #led. aNode. incarnations at: aNode } after: 0 ] ].
 		each first = #follower ifTrue: [ self answerProposalOf: aNode with: #lost ] ].
-	leases ifNotNil: [ leases service: aNode ]
+	leases ifNotNil: [
+		leases service: aNode.
+		leases audit: someActions from: aNode ]
 ]
 
 { #category : #running }
@@ -825,4 +827,29 @@ TesseraWorld class >> spawnSeed: aSeed voters: aCount timing: aTiming delays: so
 		spec
 			name: 'tessera world';
 			arguments: { aSeed. aCount. aTiming asArray asReadOnlyCopy. someDelays asArray asReadOnlyCopy } asReadOnlyCopy ])) reference
+]
+
+{ #category : #leases }
+TesseraWorld >> storeOf: aNode [
+	"The voter's store, which a crash keeps."
+	^ stores at: aNode
+]
+
+{ #category : #leases }
+TesseraWorld >> note: aNotice [
+	"Add aNotice { time. kind ... } to my log (the oracle's #eligibleMajority)."
+	log add: aNotice
+]
+
+{ #category : #inspecting }
+TesseraWorld >> takeFenceViolations [
+	"What the oracle found so far, which it then forgets (TesseraWorldLeases takeViolations): for a case that provokes violations and asserts them."
+	^ leases isNil ifTrue: [ #() ] ifFalse: [ leases takeViolations ]
+]
+
+{ #category : #leases }
+TesseraWorld >> authorityTiming: someTiming [
+	"Time the authority's traffic from now by someTiming { delayMin. delayMax. writeTicks. batchTicks } (TesseraWorldLeases timing:); nothing without an authority."
+	leases ifNotNil: [ leases timing: someTiming ].
+	^ true
 ]

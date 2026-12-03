@@ -119,7 +119,8 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   authority from each voter's boot and answered at once, so schedules are unchanged; a lease
   case slows the authority (`authorityTiming`) and takes Raft timing × 100 (`timing`,
   `electionTicks`, `openTicks`), and reads `ask: #leaseStates`, `#leaseTraffic` and
-  `#fenceViolations` (none in a correct run).
+  `#fenceViolations`; every case's `tearDown` asserts the oracle found none, so a case that
+  provokes violations takes them (`ask: #takeFenceViolations`).
 - **Faults**: `fault:` with `{ #crash. node }`, `{ #restart. node }`,
   `{ #partition. groups }`, `{ #heal }`, `{ #corrupt. node. index }`, `{ #rebuild. node }`,
   `{ #withhold. node. aBoolean }` (checkpoint storage taken away or given back),

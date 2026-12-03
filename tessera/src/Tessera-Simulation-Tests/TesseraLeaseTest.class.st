@@ -66,3 +66,49 @@ TesseraLeaseTest >> timing [
 TesseraLeaseTest >> usesLeases [
 	^ true
 ]
+
+{ #category : #tests }
+TesseraLeaseTest >> testTheRunRecordsTheEligibleMajorityBesideTheCommit [
+	"§7.3 L2519: the run records when a majority first holds an entry eligible beside the leader's commit index; under mechanism 3 an entry commits only once a majority holds it eligible, so a majority held the committed index eligible no later than the leader committed it."
+	| leader log committed majorities |
+	leader := self leader.
+	self assert: (self submit: (self attempt: #replenish: with: #(3) token: 'r1' session: alice attempt: 1) at: leader) isCommitted.
+	log := self ask: #log.
+	committed := (log select: [ :each | each size = 4 and: [ (each at: 2) = leader and: [ (each at: 3) = #committed ] ] ]) last.
+	majorities := log select: [ :each | each size = 3 and: [ (each at: 2) = #eligibleMajority ] ].
+	self assert: majorities notEmpty.
+	self assert: (majorities anySatisfy: [ :each | (each at: 3) >= (committed at: 4) and: [ each first <= committed first ] ]) description: 'a majority held the committed index eligible no later than its commit'
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testAnAuthorityThatAddsToAnOutstandingTransitionIsCaught [
+	"§7.6 L2701, its first broken variant: an authority that adds a request to a transition already proposed, where L2697 makes it wait for the next, is caught by the run's oracle (#addedAfterProposal). Voter 2 restarts and asks; while its transition's record is written (5,000 ticks), voter 3 restarts and asks."
+	| found |
+	(authority request: #addToOutstanding: with: true) observation value.
+	(world request: #authorityTiming: with: #(1 10 5000 10)) observation value.
+	self fault: { #crash. 2 } asReadOnlyCopy.
+	self fault: { #restart. 2 } asReadOnlyCopy.
+	self runFor: 100.
+	self fault: { #crash. 3 } asReadOnlyCopy.
+	self fault: { #restart. 3 } asReadOnlyCopy.
+	self runFor: 20000.
+	found := self ask: #takeFenceViolations.
+	self assert: (found anySatisfy: [ :each | (each at: 3) = #addedAfterProposal and: [ (each at: 2) = 3 ] ]) description: 'the grant added to the outstanding transition is caught'
+]
+
+{ #category : #tests }
+TesseraLeaseTest >> testARequestDuringAnOutstandingTransitionWaitsForTheNext [
+	"§7.6 L2697: a request that arrives while a transition is outstanding waits for the next one: the same schedule as the broken variant's, with the authority as it is, gives two transitions after the restarts, both voters leased, and the oracle finds nothing."
+	| before |
+	before := (self ask: #leaseTraffic) at: 2.
+	(world request: #authorityTiming: with: #(1 10 5000 10)) observation value.
+	self fault: { #crash. 2 } asReadOnlyCopy.
+	self fault: { #restart. 2 } asReadOnlyCopy.
+	self runFor: 100.
+	self fault: { #crash. 3 } asReadOnlyCopy.
+	self fault: { #restart. 3 } asReadOnlyCopy.
+	self runFor: 20000.
+	self assert: ((self ask: #leaseTraffic) at: 2) - before equals: 2.
+	self assert: ((self ask: #leaseStates) allSatisfy: [ :each | each at: 2 ]).
+	self assert: (self ask: #fenceViolations) isEmpty
+]

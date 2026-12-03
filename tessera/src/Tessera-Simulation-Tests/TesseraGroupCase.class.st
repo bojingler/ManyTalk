@@ -272,3 +272,14 @@ TesseraGroupCase >> openTicks [
 	"How long setUp runs the group while the home opens."
 	^ 1000
 ]
+
+{ #category : #running }
+TesseraGroupCase >> tearDown [
+	"Every group case runs under the oracle of fencing mechanism 3 (TM4's slice 4f3; L2544, L2694, L2701, L1685): no validation outside a committed grant's guard, none under a lease of an earlier incarnation, no grant added to a transition after its proposal, no report beyond what was validated. A case that provokes violations takes them first (takeFenceViolations)."
+	| found |
+	found := world isNil
+		ifTrue: [ #() ]
+		ifFalse: [ [ self ask: #fenceViolations ] on: Error do: [ :e | e return: #() ] ].
+	super tearDown.
+	self assert: found isEmpty description: 'the oracle found fence violations: ' , found printString
+]

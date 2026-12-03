@@ -2499,6 +2499,26 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     fully only once its next due time has come, drains validations only when there are some,
     and the oracle keeps each voter's last grant, its request compared by identity. The package
     now runs in about 50 s from the files under either executor, and both cases pass.
+  - **The run's oracle** (fifth step, 11:2x; L2544, L2694, L2697, L2701, L1685, L2519). Beside
+    `#unrecorded` and `#afterGuard`, the oracle finds a validation under a lease whose request an
+    earlier incarnation of the voter sent (`#fromEarlierIncarnation`, L2385: a lease kept across
+    a restart; the world notes who sent each request first), a grant answering a request that
+    reached the authority after its transition was proposed (`#addedAfterProposal`, L2697; the
+    world numbers the requests' first arrivals and notes the count at each proposal), and a
+    report beyond what the voter last validated (`audit:from:` after each call of a voter): an
+    append's answer naming an index beyond its last validated record or its log's base
+    (`#reportBeyondEligible`), a vote granted that is not the validated vote
+    (`#voteNotValidated`). And it notes in the world's log when a majority's validated records
+    first agree on an index, a majority of the stores holding one term there
+    (`{ time. #eligibleMajority. index }`), beside the leader's `#committed` (L2519: "the run
+    records both"). Every group case's `tearDown` asserts that the oracle found nothing; a case
+    that provokes violations takes them first (`takeFenceViolations`). The authority gains
+    L2701's first broken variant, `addToOutstanding:`, and the world `authorityTiming:` to slow
+    the authority mid-run. Tested (`TesseraLeaseTest`): the eligible majority no later than the
+    commit (L2519); the broken authority caught, the grant it added found as
+    `#addedAfterProposal` (L2701); the correct authority making the late request wait for a
+    second transition, both voters leased, nothing found (L2697). All 101 group and simulation
+    cases pass under the oracle.
 
 ## Implementation notes of slice tessera-hood-steplimit (H3, a step limit inside an attempt; 2026-12-02 23:42 to 2026-12-03 00:24)
 
