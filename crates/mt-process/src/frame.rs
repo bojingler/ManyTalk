@@ -527,10 +527,10 @@ pub enum ExitTransfer {
 /// **The code field** — [`jit_index`](Self::jit_index), [`jit_flush`](Self::jit_flush),
 /// [`jit_cont_pc`](Self::jit_cont_pc), [`jit_cont`](Self::jit_cont) — names the compiled code the
 /// frame runs: its index in the code table with the flush count under which it was written, so
-/// that a frame from before a flush, or from another table, finds its code gone; and the native
-/// continuation of its last compiled send with the `pc` it belongs to (B.10: a compiled return
-/// jumps to it only while both match). Zero is "not looked up". The interpreter never reads or
-/// clears it; `Frame::new` zeroes it.
+/// that a frame from before a flush finds its code gone; and the continuation of its last compiled
+/// send — the site's ordinal, not an address (slice WS-J1b) — with the `pc` it belongs to (B.10: a
+/// compiled return goes there only while both match). Zero is "not looked up". The interpreter
+/// never reads or clears it; `Frame::new` zeroes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct Frame {
@@ -564,19 +564,23 @@ pub struct Frame {
     pub num_temps: u16,
     /// The marker.
     pub marker: Marker,
-    /// The `pc` the native continuation [`jit_cont`](Self::jit_cont) belongs to (ADR-036 B.10;
-    /// written by compiled sends from slice J1b on).
+    /// The `pc` the continuation [`jit_cont`](Self::jit_cont) belongs to, the `pc` after the
+    /// frame's last compiled send (ADR-036 B.10; written by compiled sends since slice J1b).
     pub jit_cont_pc: u32,
-    /// The compiled code's index in the code table (ADR-036 B.10), valid while
-    /// [`jit_flush`](Self::jit_flush) is the table's flush count.
+    /// The compiled code's index in the session's code table (ADR-036 B.10), valid while
+    /// [`jit_flush`](Self::jit_flush) is the region's flush count.
     pub jit_index: u32,
-    /// The code table's flush count under which [`jit_index`](Self::jit_index) was written, 0 for
-    /// none (ADR-036 A.4, B.10): a flush advances the count, so that every frame's index goes
-    /// stale. Each worker's table counts its flushes from a number no other table uses (slice
-    /// WS-J1a: code per worker), so that a frame another worker ran last finds its index stale too.
+    /// The region's flush count under which [`jit_index`](Self::jit_index) was written, 0 for
+    /// none (ADR-036 A.4, B.10): a flush advances the count to a number no earlier table or flush
+    /// used, so that every frame's index goes stale. The table is shared by the workers since
+    /// slice WS-J1b, so a frame another worker ran last finds its code where it left it.
     pub jit_flush: u32,
-    /// The native continuation of the frame's last compiled send, the entry of the `pc` after it,
-    /// 0 for none (ADR-036 B.10; from slice J1b on). The interpreter never clears it.
+    /// The continuation of the frame's last compiled send: its site's ordinal in the frame's code
+    /// plus one, 0 for none (ADR-036 B.10; slice WS-J1b). Not an address: a compiled return looks
+    /// the continuation up in its worker's own table of the frame's code by this ordinal, and goes
+    /// there only while its `pc` is the frame's `pc` and [`jit_cont_pc`](Self::jit_cont_pc), so
+    /// that compiled code never jumps to an address read from a frame record. The interpreter never
+    /// clears it.
     pub jit_cont: u64,
 }
 

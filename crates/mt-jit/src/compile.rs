@@ -1,13 +1,15 @@
-//! The templates (ADR-036 A.5 as slice J1a builds it): one method's or block's bytecodes to arm64
-//! code over the interpreter's frame record and value stack.
+//! The templates (ADR-036 A.5 as slices J1a and J1b build them): one method's or block's bytecodes
+//! to arm64 code over the interpreter's frame record and value stack.
 //!
 //! **Registers.** `x19` the context ([`Ctx`]), `x20` the value stack's base, `x21` its top (the
 //! next free slot), `x23` the top frame record, `x24` its temporaries (`&stack[frame.base]`),
 //! `x26` the quantum's budget left, `x27` the worker's attention word's address. `x0`–`x17` are
-//! scratch; `x18` is the platform's and never touched; `x22`, `x25` and `x28` are saved and left
-//! for slice J1b. A helper call writes the value stack's length and the budget back first and
-//! reloads every pinned register after (the stacks may have moved, B.10); no oop lives in a
-//! register across a helper call or an exit (B.2).
+//! scratch; `x18` is the platform's and never touched; `x22`, `x25` and `x28` are saved and
+//! unused; `x29` keeps the entry trampoline's frame, which the helper trampoline's abort restores
+//! the stack pointer from; `x30` is clobbered by the helper calls. A helper call writes the value
+//! stack's length, the budget and the code's reserve back first and reloads every pinned register
+//! after (the stacks may have moved, B.10); no oop lives in a register across a helper call or an
+//! exit (B.2).
 //!
 //! **Steps** (B.3). Each straight-line run's instructions are charged to `x26` at its end — before
 //! a label, a branch, a helper call or a poll —, an exit's stub charging what ran before its
@@ -15,11 +17,22 @@
 //! charge back (the interpreter executes the instruction, or yields before it). So at every exit
 //! `Process.steps` counts what compiled code executed, as the interpreter counts.
 //!
-//! **Entry points** (B.1): `pc` 0, every backward jump's target, every poll's own `pc`
-//! (`jumpBackward`, `sendSpecial`), and the `pc` after every send, after every instruction left to
-//! the interpreter and after every conditional jump (where `mustBeBoolean`'s send comes back),
-//! each with the operand depth the code's analysis gives there; [`super::Jit::run`] enters only
-//! where the frame's stack holds exactly that depth.
+//! **Entry points** (B.1): `pc` 0, every backward jump's target, every poll's own `pc` (`send`,
+//! `superSend`, `sendSpecial`, `jumpBackward`), and the `pc` after every send (its continuation),
+//! after every instruction left to the interpreter, after every conditional jump (where
+//! `mustBeBoolean`'s send comes back) and after every instruction whose check can miss (the
+//! review's finding 4 of slice WS-J1a), each with the operand depth the code's analysis gives
+//! there; [`super::Jit::run`] enters only where the frame's stack holds exactly that depth.
+//!
+//! **Sends and returns** (slice WS-J1b). Every send site has an ordinal in its method, its
+//! inline cache's number (the method's first site's number plus the ordinal) and a continuation
+//! record (the entry point after it). A send writes the frame's `pc`, its continuation's `pc` and
+//! the site's ordinal into the frame (`jit_cont_pc`, `jit_cont`), then tries its inline cache —
+//! the receiver's key, the epoch, the method held by the code table, room for the frame record
+//! and the callee's operands —, pushes the callee's frame record and jumps to its code; on a miss
+//! it calls the send helper. A return links when the frame and its caller allow it (no marker, no
+//! handler list, the caller's code current) and the caller's continuation is in this worker's
+//! table, checked against the caller's `pc`, its length and its room; otherwise it exits.
 
 use std::mem::offset_of;
 
@@ -27,12 +40,14 @@ use mt_bytecode::layout::method;
 use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::layout::{IMAGE_SHARED_TAG, context, global_binding};
 use mt_core::{Format, Header0, Header1, Oop, Stack, Tag};
-use mt_process::Frame;
+use mt_process::{Frame, FrameKind, FrameStack, Marker};
 
 use crate::a64::{Asm, Cond, Label, R, SP, bitmask_imm};
 use crate::{
-    Ctx, EXIT_BUDGET, EXIT_FATAL, EXIT_STEP_BOOL, EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_POLL,
-    EXIT_STEP_SEND, EXIT_STRESS, Helpers,
+    ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_STEP_BOOL, EXIT_STEP_CONTEXT,
+    EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_NONLOCAL, EXIT_STEP_POLL, EXIT_STEP_RETURN,
+    EXIT_STEP_SEND, EXIT_STEP_STORE, EXIT_STRESS, Helpers, IMMEDIATE_KEY, IcEntry, NO_SITE,
+    SUPER_KEY, SendKind,
 };
 
 const CTX: R = R(19);
@@ -49,6 +64,11 @@ const T17: R = R(17);
 /// the word in hand (`checked_object`, `literal`).
 const ROOM: R = R(11);
 
+/// Whether an entry point follows every instruction whose check can miss (the review's finding 4
+/// of slice WS-J1a): after the miss the interpreter executes the instruction and compiled code
+/// takes the next one over at once, instead of the interpreter running to the next entry point.
+const ENTRY_AFTER_MISS: bool = true;
+
 /// Bytes of header before an object's body (H0, H1; ADR-001).
 const BODY: u32 = (mt_heap::HEADER_WORDS * 8) as u32;
 /// `locate`'s shift and span (`mt-heap`'s): the space is `offset >> SPACE_SHIFT`, below
@@ -57,10 +77,12 @@ const SPACE_SHIFT: u32 = mt_heap::SPACE_SHIFT;
 const SPACES_IN_SPAN: u32 = (mt_heap::LOCATE_SPAN >> mt_heap::SPACE_SHIFT) as u32;
 /// A word's byte offset within its space.
 const OFFSET_MASK: u64 = mt_heap::SPACE_STRIDE - 1;
-/// H0's format kind and SIZE fields, from `mt-core`'s constants (the integrator's note: a header
-/// change on either side changes the compiled check with it).
+/// H0's format kind, class index and SIZE fields, from `mt-core`'s constants (the integrator's
+/// note: a header change on either side changes the compiled check with it).
 const FORMAT_SHIFT: u32 = Header0::FORMAT_SHIFT;
 const FORMAT_WIDTH: u32 = Header0::FORMAT_MASK.count_ones();
+const CLASS_SHIFT: u32 = Header0::CLASS_SHIFT;
+const CLASS_WIDTH: u32 = Header0::CLASS_MASK.count_ones();
 const SIZE_SHIFT: u32 = Header0::SIZE_SHIFT;
 const SIZE_WIDTH: u32 = Header0::SIZE_MASK.count_ones();
 /// The format kinds whose body words are oops, as bits by kind (`Format::holds_oops`).
@@ -82,10 +104,46 @@ const _: () = assert!(
     Header0::FORMAT_MASK >> FORMAT_SHIFT == (1 << FORMAT_WIDTH) - 1,
     "the format kind is one contiguous field"
 );
+const _: () = assert!(
+    Header0::CLASS_MASK >> CLASS_SHIFT == (1 << CLASS_WIDTH) - 1,
+    "the class index is one contiguous field"
+);
 
 /// The value stack's header offsets (`mt_core::Stack<Oop>`).
 const STACK_BASE: u32 = Stack::<Oop>::BASE_OFFSET as u32;
 const STACK_LEN: u32 = Stack::<Oop>::LEN_OFFSET as u32;
+const STACK_CAP: u32 = Stack::<Oop>::CAP_OFFSET as u32;
+/// The frame stack's header offsets (`mt_process::FrameStack`: the records' `Stack<Frame>`
+/// first, then the generation counter).
+const FRAMES_BASE: u32 = Stack::<Frame>::BASE_OFFSET as u32;
+const FRAMES_LEN: u32 = Stack::<Frame>::LEN_OFFSET as u32;
+const FRAMES_CAP: u32 = Stack::<Frame>::CAP_OFFSET as u32;
+const FRAMES_GENERATION: u32 = FrameStack::GENERATION_OFFSET as u32;
+/// A frame record's size.
+const FRAME_SIZE: u64 = std::mem::size_of::<Frame>() as u64;
+
+// The frame record's fields compiled sends and returns write and read together (B.10; ADR-003's
+// amendment of slice WS-J1a): checked here, so that a change of the record's layout changes the
+// templates or fails the build.
+const _: () = {
+    assert!(
+        FrameStack::GENERATION_OFFSET == std::mem::size_of::<Stack<Frame>>(),
+        "the records' header first"
+    );
+    assert!(offset_of!(Frame, outer) == offset_of!(Frame, closure) + 8);
+    assert!(offset_of!(Frame, context) == offset_of!(Frame, home) + 8);
+    assert!(offset_of!(Frame, pc).is_multiple_of(8));
+    assert!(offset_of!(Frame, base) == offset_of!(Frame, pc) + 4);
+    assert!(offset_of!(Frame, num_temps).is_multiple_of(8));
+    assert!(offset_of!(Frame, marker) == offset_of!(Frame, num_temps) + 2);
+    assert!(std::mem::size_of::<Marker>() == 2);
+    assert!(offset_of!(Frame, jit_cont_pc) == offset_of!(Frame, num_temps) + 4);
+    assert!(offset_of!(Frame, jit_index).is_multiple_of(8));
+    assert!(offset_of!(Frame, jit_flush) == offset_of!(Frame, jit_index) + 4);
+    assert!(FrameKind::METHOD_TAG == 0 && FrameKind::BLOCK_TAG == 1);
+    assert!(FrameKind::NATIVE_TAG > FrameKind::BLOCK_TAG);
+    assert!(Marker::NONE_TAG == 0);
+};
 
 macro_rules! ctx {
     ($f:ident) => {
@@ -99,6 +157,12 @@ macro_rules! frame {
     };
 }
 
+macro_rules! ic {
+    ($f:ident) => {
+        offset_of!(IcEntry, $f) as u32
+    };
+}
+
 /// What a method or block is, for its compilation.
 #[derive(Clone, Copy, Debug)]
 pub struct MethodInfo<'a> {
@@ -106,6 +170,8 @@ pub struct MethodInfo<'a> {
     pub bytecodes: &'a [u8],
     /// Temporaries, arguments included (the frame's `num_temps`).
     pub num_temps: u16,
+    /// Arguments (`NUM_ARGS`), which an inline cache's activation checks against its site's.
+    pub num_args: u16,
     /// Literals: the method's slots from `LITERALS_START` on.
     pub literals: usize,
 }
@@ -115,12 +181,13 @@ pub struct MethodInfo<'a> {
 pub enum CompileError {
     /// The bytecodes did not decode.
     Undecodable,
-    /// A branch's target is no instruction.
+    /// A branch's target is no instruction, or out of a branch's reach.
     Unresolved,
     /// The operand depths do not agree where paths meet, or an instruction takes more operands
     /// than there are: no verified method does this.
     Unverified,
-    /// The region is full (A.4's flush is slice J1b's).
+    /// The region or its table is full, or still flushing (A.4): the method stays uncompiled and
+    /// a flush is asked for.
     RegionFull,
 }
 
@@ -128,6 +195,8 @@ pub enum CompileError {
 pub(crate) struct Output {
     pub(crate) bytes: Vec<u8>,
     pub(crate) entries: Vec<OutEntry>,
+    /// The send sites' continuations, by ordinal.
+    pub(crate) conts: Vec<OutCont>,
     pub(crate) max_depth: u32,
 }
 
@@ -140,11 +209,38 @@ pub(crate) struct OutEntry {
     pub(crate) depth: u32,
 }
 
-/// The trampoline: the C entry `enter(ctx, target)`, which saves the callee-saved registers,
-/// loads the pinned ones and branches to `target`; and the exit compiled code branches to with
-/// the cause in `x0`, which writes the value stack's length and the budget back and returns the
-/// cause. Answers the code and the exit's byte offset.
-pub(crate) fn trampoline() -> (Vec<u8>, usize) {
+/// A send site's continuation in [`Output`]: the entry point after the send (its byte offset, or
+/// `u32::MAX` where the send is never reached), its `pc` and operand depth.
+pub(crate) struct OutCont {
+    pub(crate) entry: u32,
+    pub(crate) pc: u32,
+    pub(crate) depth: u32,
+}
+
+/// The trampolines (B.1, B.6), the region's first bytes, never flushed: the entry, the exit and
+/// the helper trampoline, as byte offsets.
+pub(crate) struct Prefix {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) exit: usize,
+    pub(crate) helper: usize,
+}
+
+/// The trampolines:
+///
+/// - **the entry** `enter(ctx, target)`, which saves the callee-saved registers, loads the pinned
+///   ones, executes an `isb` when the context asks (B.6) and branches to `target`;
+/// - **the exit**, which compiled code branches to with the cause in `x0`: it writes the value
+///   stack's length and the budget back, restores the callee-saved registers and returns the
+///   cause;
+/// - **the helper trampoline**, which compiled code calls (`blr`) with the helper's address in
+///   `x17` and its arguments in `x0`–`x4`: it calls the helper and returns its answer `x0` into
+///   compiled code, after an `isb` when the helper's `x1` asks — unless the answer is `ABORT`
+///   (the region was flushed while the helper ran, so the code it would return into may be taken
+///   back): then it restores the entry's stack pointer from `x29` and leaves through the exit's
+///   restoring half with the cause in `x1` — [`EXIT_FLUSHED`](crate::EXIT_FLUSHED), or
+///   [`EXIT_RESULT`](crate::EXIT_RESULT) when the helper's call ended the run —, never returning
+///   into compiled code (the helper wrote the process's state and the budget already).
+pub(crate) fn prefix() -> Prefix {
     let mut a = Asm::new();
     a.stp_pre(R(29), R(30), SP, -96);
     a.mov_sp(R(29), SP);
@@ -155,9 +251,16 @@ pub(crate) fn trampoline() -> (Vec<u8>, usize) {
     a.stp(R(27), R(28), SP, 80);
     a.mov(CTX, R(0));
     reload(&mut a);
+    let go = a.label();
+    a.ldr(R(9), CTX, ctx!(isb));
+    a.cbz(R(9), go);
+    a.isb();
+    a.bind(go);
     a.br(R(1));
     let exit = a.pos() as usize * 4;
     write_back(&mut a);
+    let restore = a.label();
+    a.bind(restore);
     a.ldp(R(19), R(20), SP, 16);
     a.ldp(R(21), R(22), SP, 32);
     a.ldp(R(23), R(24), SP, 48);
@@ -165,8 +268,30 @@ pub(crate) fn trampoline() -> (Vec<u8>, usize) {
     a.ldp(R(27), R(28), SP, 80);
     a.ldp_post(R(29), R(30), SP, 96);
     a.ret();
-    a.finish().expect("the trampoline resolves");
-    (a.bytes(), exit)
+    let helper = a.pos() as usize * 4;
+    let abort = a.label();
+    let done = a.label();
+    a.stp_pre(R(29), R(30), SP, -16);
+    a.blr(T17);
+    a.ldp_post(R(29), R(30), SP, 16);
+    // `cmn x0, #1`: the answer is `ABORT` (all ones).
+    a.adds_imm(SP, R(0), 1);
+    a.b_cond(Cond::Eq, abort);
+    a.cbz(R(1), done);
+    a.isb();
+    a.bind(done);
+    a.ret();
+    a.bind(abort);
+    a.mov_sp(SP, R(29));
+    // The exit's cause, the helper's `x1` (`flushed`, or `result` when the run ended).
+    a.mov(R(0), R(1));
+    a.b(restore);
+    a.finish().expect("the trampolines resolve");
+    Prefix {
+        bytes: a.bytes(),
+        exit,
+        helper,
+    }
 }
 
 /// The pinned registers loaded from the context and the value stack's header (at entry, after
@@ -184,7 +309,7 @@ fn reload(a: &mut Asm) {
 }
 
 /// The value stack's length and the budget written back (at an exit, before a helper call);
-/// clobbers `x9` and `x10`, never `x0`.
+/// clobbers `x9` and `x10`, never `x0` to `x8`.
 fn write_back(a: &mut Asm) {
     a.ldr(R(9), CTX, ctx!(stack));
     a.sub(R(10), ST, SB);
@@ -250,6 +375,15 @@ fn successors(ins: &Instruction, next: u32) -> (Option<u32>, Option<u32>) {
     }
 }
 
+/// Whether the instruction is a send site: it has an ordinal, an inline cache's number and a
+/// continuation.
+fn is_site(ins: &Instruction) -> bool {
+    matches!(
+        ins,
+        Instruction::Send { .. } | Instruction::SuperSend { .. } | Instruction::SendSpecial(_)
+    )
+}
+
 /// The operand depth before each instruction (its index), `None` where no path from `pc` 0
 /// reaches it; `Unverified` where depths disagree or an instruction would take operands that are
 /// not there, `Unresolved` where a jump leaves the instructions.
@@ -297,8 +431,11 @@ struct Cx {
     a: Asm,
     helpers: Helpers,
     exit: usize,
+    helper: usize,
     stress: bool,
     pending: u32,
+    /// The code's reserve: its deepest point plus one, which helper calls write into the context.
+    reserve: u32,
     stubs: Vec<Stub>,
     method_exit: Label,
     fatal: Label,
@@ -372,6 +509,18 @@ impl Cx {
 
     fn push(&mut self, r: R) {
         self.a.str_post(r, ST, 8);
+    }
+
+    /// The operand `k` places below the top (`k` 1 the top) into `t`.
+    fn operand(&mut self, t: R, k: u32) {
+        let offset = 8 * k;
+        if offset <= 256 {
+            self.a.ldur(t, ST, -(offset as i32));
+        } else {
+            self.a.mov_imm(T17, u64::from(offset));
+            self.a.sub(T17, ST, T17);
+            self.a.ldr(t, T17, 0);
+        }
     }
 
     /// `locate` (B.7): `out := the address of the H0 of the reference in `oop``, the two checks of
@@ -502,11 +651,34 @@ impl Cx {
         self.ldr_any(R(0), R(1), BODY + 8 * index);
     }
 
-    /// A helper call: `x1`, `x2` hold its arguments; its answer in `x0`.
+    /// The outer context `level` scopes out (`outer_context`'s walk, `rt_slot`'s check at each
+    /// step) into `x0`, checked for slot `slot` (its H0's address in `x1`, H0 in `x2`), anything
+    /// else to `miss`.
+    fn outer(&mut self, level: u16, slot: u32, miss: Label) {
+        self.a.ldr(R(0), FP, frame!(outer));
+        for k in 0..level {
+            self.a.cbz(R(0), miss);
+            self.a.ldr(R(5), CTX, ctx!(nil));
+            self.a.cmp(R(0), R(5));
+            self.a.b_cond(Cond::Eq, miss);
+            if k + 1 < level {
+                self.checked_object(context::OUTER as u32, miss);
+                self.ldr_any(R(0), R(1), BODY + 8 * context::OUTER as u32);
+            }
+        }
+        self.checked_object(slot, miss);
+    }
+
+    /// A helper call through the helper trampoline: `x1` to `x4` hold its arguments; its answer
+    /// in `x0`. The value stack's length, the budget and the code's reserve written back first,
+    /// the pinned registers reloaded after.
     fn call(&mut self, helper: usize) {
         write_back(&mut self.a);
+        self.a.mov_imm(R(9), u64::from(self.reserve));
+        self.a.str(R(9), CTX, ctx!(reserve));
         self.a.mov(R(0), CTX);
-        self.a.mov_imm(T16, helper as u64);
+        self.a.mov_imm(T17, helper as u64);
+        self.a.mov_imm(T16, self.helper as u64);
         self.a.blr(T16);
         reload(&mut self.a);
     }
@@ -539,15 +711,340 @@ impl Cx {
         a.bind(ok);
     }
 
+    /// The receiver's H0 in `h0` against `Header0::SEND_PRELUDE_MASK` (the review of 038eee19):
+    /// any bit set takes the miss path, the interpreter's send, whose prelude acts on it. Emitted
+    /// only while the mask is not 0 (none on main); clobbers `x17`.
+    fn prelude_test(&mut self, h0: R, slow: Label) {
+        let mask = Header0::SEND_PRELUDE_MASK;
+        if mask == 0 {
+            return;
+        }
+        if bitmask_imm(mask).is_some() {
+            self.a.tst_imm(h0, mask);
+            self.a.b_cond(Cond::Ne, slow);
+        } else {
+            self.a.mov_imm(T17, mask);
+            self.a.and(T17, h0, T17);
+            self.a.cbnz(T17, slow);
+        }
+    }
+
+    /// A send site's frame fields (B.10): the frame's `pc` past the send (the interpreter's fetch
+    /// advanced it before the instruction ran), and its continuation — the `pc` and the site's
+    /// ordinal plus one —, which a compiled return of the callee looks up in the worker's table.
+    fn send_frame(&mut self, next: u32, ordinal: u32) {
+        let a = &mut self.a;
+        a.mov_imm(R(9), u64::from(next));
+        a.str_w(R(9), FP, frame!(pc));
+        a.str_w(R(9), FP, frame!(jit_cont_pc));
+        a.mov_imm(R(9), u64::from(ordinal) + 1);
+        a.str(R(9), FP, frame!(jit_cont));
+    }
+
+    /// The send helper's call and its answer's dispatch: 0 goes on at `done` (the continuation),
+    /// an exit's cause exits, anything else is a callee's code, jumped to.
+    fn send_helper(
+        &mut self,
+        kind: SendKind,
+        arity: u32,
+        site: u64,
+        depth_after: u32,
+        done: Label,
+    ) {
+        let a = &mut self.a;
+        a.mov_imm(R(1), kind.encode());
+        a.mov_imm(R(2), u64::from(arity));
+        a.mov_imm(R(3), site);
+        a.mov_imm(R(4), u64::from(depth_after));
+        let helper = self.helpers.send;
+        self.call(helper);
+        let exit = self.method_exit;
+        let a = &mut self.a;
+        a.cbz(R(0), done);
+        a.cmp_imm(R(0), EXIT_CAUSES as u32);
+        a.b_cond(Cond::Lo, exit);
+        a.br(R(0));
+    }
+
+    /// A `send` or `superSend` of `arity` arguments (A.5, B.6), the poll passed: the frame's send
+    /// fields, the inline cache of site `site` — the receiver's key ([`IMMEDIATE_KEY`] with an
+    /// immediate's tag, a reference's class index, [`SUPER_KEY`]), the epoch, the method and its
+    /// bytecodes held by the code table, room for the frame record and the callee's operands —,
+    /// the callee's frame record pushed and a jump to its code; else the send helper.
+    fn send(&mut self, next: u32, ordinal: u32, site: u32, kind: SendKind, arity: u32, depth: u32) {
+        self.send_frame(next, ordinal);
+        let slow = self.a.label();
+        let done = self.a.label();
+        let sup = matches!(kind, SendKind::Super(_));
+        // The cache's slot.
+        let a = &mut self.a;
+        a.mov_imm(R(2), u64::from(site));
+        a.ldr(R(3), CTX, ctx!(ic_len));
+        a.cmp(R(2), R(3));
+        a.b_cond(Cond::Hs, slow);
+        a.ldr(R(3), CTX, ctx!(ic));
+        a.add_lsl(R(3), R(3), R(2), 5);
+        // The receiver and its key.
+        self.operand(R(0), arity + 1);
+        if sup {
+            self.a.mov_imm(R(4), u64::from(SUPER_KEY));
+            if Header0::SEND_PRELUDE_MASK != 0 {
+                // A reference receiver's header against the prelude's bits (no key from it).
+                let imm = self.a.label();
+                self.a.tst_imm(R(0), Oop::TAG_MASK);
+                self.a.b_cond(Cond::Ne, imm);
+                self.a.cbz(R(0), slow);
+                self.locate(R(0), R(1), R(5), R(6));
+                self.a.ldr(R(5), R(1), 0);
+                self.prelude_test(R(5), slow);
+                self.a.bind(imm);
+            }
+        } else {
+            let imm = self.a.label();
+            let have = self.a.label();
+            self.a.tst_imm(R(0), Oop::TAG_MASK);
+            self.a.b_cond(Cond::Ne, imm);
+            self.a.cbz(R(0), slow);
+            self.locate(R(0), R(1), R(5), R(6));
+            self.a.ldr(R(4), R(1), 0);
+            self.prelude_test(R(4), slow);
+            let a = &mut self.a;
+            a.ubfx(R(4), R(4), CLASS_SHIFT, CLASS_WIDTH);
+            a.b(have);
+            a.bind(imm);
+            // A SmallInteger's key is its one tag bit, whatever its value's (`immediate_key`).
+            let other = a.label();
+            a.tst_imm(R(0), Oop::TAG_SMALL_INTEGER);
+            a.b_cond(Cond::Eq, other);
+            a.mov_imm(R(4), u64::from(IMMEDIATE_KEY) | Oop::TAG_SMALL_INTEGER);
+            a.b(have);
+            a.bind(other);
+            a.and_imm(R(4), R(0), Oop::TAG_MASK);
+            a.cmp_imm(R(4), Oop::TAG_DEFERRED as u32);
+            a.b_cond(Cond::Eq, slow);
+            a.orr_imm(R(4), R(4), u64::from(IMMEDIATE_KEY));
+            a.bind(have);
+        }
+        let a = &mut self.a;
+        a.ldr_w(R(5), R(3), ic!(key));
+        a.cmp_w(R(5), R(4));
+        a.b_cond(Cond::Ne, slow);
+        a.ldr(R(5), R(3), ic!(epoch));
+        a.ldr(R(6), CTX, ctx!(code_epoch));
+        a.ldar(R(6), R(6));
+        a.cmp(R(5), R(6));
+        a.b_cond(Cond::Ne, slow);
+        // The method and its bytecodes, two words of the code table's weak array, not cleared.
+        a.ldr_w(R(7), R(3), ic!(index));
+        a.ldr(R(8), CTX, ctx!(methods_len));
+        a.lsl_imm(R(9), R(7), 1);
+        a.add_imm(R(9), R(9), 1);
+        a.cmp(R(9), R(8));
+        a.b_cond(Cond::Hs, slow);
+        a.ldr(R(8), CTX, ctx!(methods));
+        a.add_lsl(R(8), R(8), R(7), 4);
+        a.ldp(R(10), R(11), R(8), 0);
+        a.ldr(R(12), CTX, ctx!(nil));
+        a.cmp(R(10), R(12));
+        a.b_cond(Cond::Eq, slow);
+        a.cmp(R(11), R(12));
+        a.b_cond(Cond::Eq, slow);
+        // Room for the frame record (the frame stack grows in Rust: the helper).
+        a.ldr(R(13), CTX, ctx!(frames));
+        a.ldr(R(14), R(13), FRAMES_LEN);
+        a.ldr(R(15), R(13), FRAMES_CAP);
+        a.cmp(R(14), R(15));
+        a.b_cond(Cond::Hs, slow);
+        // Room for the callee's temporaries and its deepest point.
+        a.ldr_w(R(15), R(3), ic!(extra));
+        a.ldr(R(9), CTX, ctx!(stack));
+        a.ldr(R(9), R(9), STACK_CAP);
+        a.sub(R(12), ST, SB);
+        a.lsr_imm(R(12), R(12), 3);
+        a.sub(R(9), R(9), R(12));
+        a.cmp(R(9), R(15));
+        a.b_cond(Cond::Lo, slow);
+        // The record: `push_frame`'s stamps (the generation counter beside the header, the
+        // process's attempt epoch), then `activate_method`'s fields.
+        a.ldr(R(15), R(13), FRAMES_BASE);
+        a.mov_imm(R(9), FRAME_SIZE);
+        a.madd(R(15), R(14), R(9), R(15));
+        a.add_imm(R(14), R(14), 1);
+        a.str(R(14), R(13), FRAMES_LEN);
+        a.ldr(R(9), R(13), FRAMES_GENERATION);
+        a.add_imm(R(9), R(9), 1);
+        a.str(R(9), R(13), FRAMES_GENERATION);
+        a.str(R(9), R(15), frame!(generation));
+        a.ldr(R(9), CTX, ctx!(epoch));
+        a.ldr(R(9), R(9), 0);
+        a.str(R(9), R(15), frame!(epoch));
+        a.mov_imm(R(9), u64::from(FrameKind::METHOD_TAG));
+        a.strb(R(9), R(15), frame!(kind));
+        a.str(R(10), R(15), frame!(code));
+        a.str(R(11), R(15), frame!(bytecodes));
+        a.str(R(0), R(15), frame!(receiver));
+        a.stp(SP, SP, R(15), frame!(closure) as i32);
+        a.stp(SP, SP, R(15), frame!(home) as i32);
+        // `pc` 0 and `base` (the first argument), one word.
+        a.sub_imm(R(12), R(12), arity);
+        a.lsl_imm(R(9), R(12), 32);
+        a.str(R(9), R(15), frame!(pc));
+        // `num_temps`, the marker `None` (its tag and payload 0) and `jit_cont_pc` none, one
+        // word.
+        a.ldrh(R(9), R(3), ic!(temps));
+        a.orr_imm(R(9), R(9), 0xFFFF_FFFF_0000_0000);
+        a.str(R(9), R(15), frame!(num_temps));
+        // The code field: the callee's index under the worker's flush count; no continuation.
+        a.ldr(R(9), CTX, ctx!(flush));
+        a.lsl_imm(R(9), R(9), 32);
+        a.orr(R(9), R(9), R(7));
+        a.str(R(9), R(15), frame!(jit_index));
+        a.str(SP, R(15), frame!(jit_cont));
+        // `nil` for the temporaries beyond the arguments.
+        a.ldrh(R(9), R(3), ic!(temps));
+        a.sub_imm(R(9), R(9), arity);
+        a.ldr(R(10), CTX, ctx!(nil));
+        let fill = a.label();
+        let filled = a.label();
+        a.bind(fill);
+        a.cbz(R(9), filled);
+        a.str_post(R(10), ST, 8);
+        a.sub_imm(R(9), R(9), 1);
+        a.b(fill);
+        a.bind(filled);
+        a.mov(FP, R(15));
+        a.add_lsl(TB, SB, R(12), 3);
+        a.ldr(T16, R(3), ic!(entry));
+        a.br(T16);
+        a.bind(slow);
+        let depth_after = depth - arity;
+        self.send_helper(kind, arity, u64::from(site), depth_after, done);
+        self.a.bind(done);
+    }
+
+    /// `returnMethod` or `returnBlock` at `pc` (A.5, B.1): linked when the frame carries no marker,
+    /// the process's handler list is empty and the caller is a method or block activation without
+    /// a marker whose code field is current and whose continuation this worker's table holds for
+    /// its `pc`, with the caller's operands and room as that continuation expects them; a
+    /// materialised frame's `pc` stored into its `Context` first, as `return_from_top` does. Else
+    /// the interpreter returns.
+    fn ret(&mut self, pc: u32, next: u32) {
+        let stub = self.step_stub(pc, EXIT_STEP_RETURN);
+        let linked = self.pending + 1;
+        self.pending = 0;
+        let plain = self.a.label();
+        let a = &mut self.a;
+        a.ldr(R(9), CTX, ctx!(handlers_empty));
+        a.cbz(R(9), stub);
+        a.ldrb(R(9), FP, frame!(marker));
+        a.cbnz_w(R(9), stub);
+        a.ldr(R(0), FP, frame!(context));
+        a.cbz(R(0), plain);
+        // `return_from_top`'s store of the `pc` into the materialised context (`rt_set_slot`: the
+        // slot's check, a completed value refused), a SmallInteger.
+        self.checked_object(context::PC as u32, stub);
+        self.tag();
+        self.a.cmp_imm(R(5), Tag::VALUE.0);
+        self.a.b_cond(Cond::Eq, stub);
+        let pc_value = Oop::small_integer(i64::from(next)).map_or(0, Oop::raw);
+        self.a.mov_imm(R(10), pc_value);
+        self.emit_ref_store(R(10), R(1), BODY + 8 * context::PC as u32, stub);
+        let a = &mut self.a;
+        a.bind(plain);
+        // The caller: the record below the top.
+        a.ldr(R(13), CTX, ctx!(frames));
+        a.ldr(R(14), R(13), FRAMES_LEN);
+        a.cmp_imm(R(14), 2);
+        a.b_cond(Cond::Lo, stub);
+        a.ldr(R(15), R(13), FRAMES_BASE);
+        a.sub_imm(R(12), R(14), 2);
+        a.mov_imm(R(9), FRAME_SIZE);
+        a.madd(R(12), R(12), R(9), R(15));
+        a.ldrb(R(9), R(12), frame!(kind));
+        a.cmp_imm(R(9), u32::from(FrameKind::BLOCK_TAG));
+        a.b_cond(Cond::Hi, stub);
+        a.ldrb(R(9), R(12), frame!(marker));
+        a.cbnz_w(R(9), stub);
+        // Its code field current, its continuation's ordinal and `pc`.
+        a.ldr_w(R(9), R(12), frame!(jit_flush));
+        a.ldr(R(10), CTX, ctx!(flush));
+        a.cmp_w(R(9), R(10));
+        a.b_cond(Cond::Ne, stub);
+        a.ldr(R(9), R(12), frame!(jit_cont));
+        a.cbz(R(9), stub);
+        a.sub_imm(R(9), R(9), 1);
+        a.ldr_w(R(6), R(12), frame!(pc));
+        a.ldr_w(R(7), R(12), frame!(jit_cont_pc));
+        a.cmp_w(R(6), R(7));
+        a.b_cond(Cond::Ne, stub);
+        // The continuation in this worker's table: entry `jit_index`'s records, the ordinal below
+        // their count, its `pc` the caller's, its address set.
+        a.ldr_w(R(10), R(12), frame!(jit_index));
+        a.ldr(R(11), CTX, ctx!(conts_len));
+        a.cmp(R(10), R(11));
+        a.b_cond(Cond::Hs, stub);
+        a.ldr(R(11), CTX, ctx!(conts));
+        a.add_lsl(R(11), R(11), R(10), 4);
+        a.ldp(R(10), R(11), R(11), offset_of!(ContTable, records) as i32);
+        a.cmp(R(9), R(11));
+        a.b_cond(Cond::Hs, stub);
+        a.add_lsl(R(10), R(10), R(9), 5);
+        a.ldr_w(R(7), R(10), offset_of!(crate::Cont, pc) as u32);
+        a.cmp_w(R(7), R(6));
+        a.b_cond(Cond::Ne, stub);
+        a.ldr(T16, R(10), offset_of!(crate::Cont, address) as u32);
+        a.cbz(T16, stub);
+        // The returning frame's receiver slot, below the value stack's length.
+        a.ldr_w(R(9), FP, frame!(base));
+        a.cbz(R(9), stub);
+        a.sub_imm(R(9), R(9), 1);
+        a.sub(R(8), ST, SB);
+        a.lsr_imm(R(8), R(8), 3);
+        a.cmp(R(9), R(8));
+        a.b_cond(Cond::Hs, stub);
+        // The caller's operands as the continuation expects them: its length after the return,
+        // and room for its deepest point.
+        a.ldr_w(R(8), R(12), frame!(base));
+        a.ldr_w(R(7), R(10), offset_of!(crate::Cont, temps) as u32);
+        a.add(R(8), R(8), R(7));
+        a.ldr_w(R(7), R(10), offset_of!(crate::Cont, depth) as u32);
+        a.add(R(8), R(8), R(7));
+        a.add_imm(R(7), R(9), 1);
+        a.cmp(R(7), R(8));
+        a.b_cond(Cond::Ne, stub);
+        a.ldr(R(7), CTX, ctx!(stack));
+        a.ldr(R(7), R(7), STACK_CAP);
+        a.sub(R(7), R(7), R(8));
+        a.ldr_w(R(6), R(10), offset_of!(crate::Cont, room) as u32);
+        a.cmp(R(7), R(6));
+        a.b_cond(Cond::Lo, stub);
+        // `return_value`: the value into the receiver's slot, the frame popped (no drop hook for a
+        // method or block activation, no handler to prune), the caller on top.
+        a.ldur(R(0), ST, -8);
+        a.str_idx(R(0), SB, R(9));
+        a.add_lsl(ST, SB, R(8), 3);
+        a.sub_imm(R(14), R(14), 1);
+        a.str(R(14), R(13), FRAMES_LEN);
+        a.mov(FP, R(12));
+        a.ldr_w(R(9), FP, frame!(base));
+        a.add_lsl(TB, SB, R(9), 3);
+        charge(a, linked);
+        a.br(T16);
+    }
+
     /// A SmallInteger or identity fast path of `sendSpecial` (A.5) on `x0` (the receiver) and
     /// `x1` (the argument), as the interpreter's `special_fast_path` computes it: the result in
     /// `x2`, every other case to `slow`.
     fn special_fast(&mut self, s: SpecialSelector, slow: Label) {
         use SpecialSelector as S;
         let a = &mut self.a;
+        // `tst` and `b.cond` rather than `tbz` (the review's finding 3 of slice WS-J1a): `slow`
+        // may lie beyond `tbz`'s 32 KiB in a large method.
         let ints = |a: &mut Asm| {
-            a.tbz(R(0), 0, slow);
-            a.tbz(R(1), 0, slow);
+            a.tst_imm(R(0), 1);
+            a.b_cond(Cond::Eq, slow);
+            a.tst_imm(R(1), 1);
+            a.b_cond(Cond::Eq, slow);
         };
         let boolean = |a: &mut Asm, c: Cond| {
             a.ldp(R(3), R(4), CTX, ctx!(true_object) as i32);
@@ -680,12 +1177,15 @@ fn give_back(a: &mut Asm, give: u32) {
 }
 
 /// Compiles `info`'s bytecodes; `stress` compiles B.1's exit stress (every entry point exits once
-/// before it runs), `exit` is the trampoline's exit.
+/// before it runs), `exit` is the trampoline's exit, `helper` the helper trampoline, `sites` the
+/// first send site's number in the inline caches.
 pub(crate) fn compile(
     info: &MethodInfo<'_>,
     stress: bool,
     exit: usize,
+    helper: usize,
     helpers: Helpers,
+    sites: u32,
 ) -> Result<Output, CompileError> {
     use Instruction as I;
     debug_assert!(bitmask_imm(OFFSET_MASK).is_some());
@@ -707,29 +1207,57 @@ pub(crate) fn compile(
     let (depth, max_depth) = depths(&instrs, &index_of)?;
     let temps = usize::from(info.num_temps);
     let literals = info.literals;
-    let is_poll = |ins: &Instruction| matches!(ins, I::SendSpecial(_) | I::JumpBackward(_));
-    // The instructions left to the interpreter: sends and returns (slice J1a), A.5's "always" row,
-    // and the ones J1a does not compile — the outer stores, `createBlock` with copied values —,
-    // and an index the method does not have.
-    let exit_only = |ins: &Instruction| match *ins {
-        I::Send { .. }
-        | I::SuperSend { .. }
-        | I::ReturnMethod
-        | I::ReturnBlock
-        | I::ReturnNonLocal
-        | I::PushThisContext
-        | I::StoreOuterTemporary { .. }
-        | I::PopStoreOuterTemporary { .. }
-        | I::StoreGlobal(_)
-        | I::PopStoreGlobal(_) => true,
-        I::CreateBlock { block, copied } => copied != 0 || usize::from(block) >= literals,
-        I::PushLiteral(n) | I::PushGlobal(n) => usize::from(n) >= literals,
-        I::PushTemporary(n)
-        | I::StoreTemporary(n)
-        | I::PopStoreTemporary(n)
-        | I::PopBindTemporary(n) => usize::from(n) >= temps,
-        I::PushOuterTemporary { level, .. } => level == 0,
-        _ => false,
+    let is_poll = |ins: &Instruction| {
+        matches!(
+            ins,
+            I::SendSpecial(_) | I::JumpBackward(_) | I::Send { .. } | I::SuperSend { .. }
+        )
+    };
+    // The instructions left to the interpreter, with their exit's cause: A.5's "always" row, the
+    // ones the templates do not compile — `createBlock` with copied values, which the interpreter
+    // refuses too —, and an index the method does not have.
+    let exit_cause = |ins: &Instruction| -> Option<u32> {
+        match *ins {
+            I::ReturnNonLocal => Some(EXIT_STEP_NONLOCAL),
+            I::PushThisContext => Some(EXIT_STEP_CONTEXT),
+            I::StoreGlobal(_) | I::PopStoreGlobal(_) => Some(EXIT_STEP_STORE),
+            I::Send { selector, .. } | I::SuperSend { selector, .. } => {
+                (usize::from(selector) >= literals).then_some(EXIT_STEP_SEND)
+            }
+            I::CreateBlock { block, copied } => {
+                (copied != 0 || usize::from(block) >= literals).then_some(EXIT_STEP_INSTR)
+            }
+            I::PushLiteral(n) | I::PushGlobal(n) => {
+                (usize::from(n) >= literals).then_some(EXIT_STEP_INSTR)
+            }
+            I::PushTemporary(n)
+            | I::StoreTemporary(n)
+            | I::PopStoreTemporary(n)
+            | I::PopBindTemporary(n) => (usize::from(n) >= temps).then_some(EXIT_STEP_INSTR),
+            I::PushOuterTemporary { level, .. }
+            | I::StoreOuterTemporary { level, .. }
+            | I::PopStoreOuterTemporary { level, .. } => (level == 0).then_some(EXIT_STEP_INSTR),
+            _ => None,
+        }
+    };
+    // The instructions whose check can miss (an exit at the instruction, executed by the
+    // interpreter), after which an entry point lets compiled code take over at once.
+    let can_miss = |ins: &Instruction| {
+        matches!(
+            ins,
+            I::PushTemporary(_)
+                | I::StoreTemporary(_)
+                | I::PopStoreTemporary(_)
+                | I::PopBindTemporary(_)
+                | I::PushReceiverVariable(_)
+                | I::StoreReceiverVariable(_)
+                | I::PopStoreReceiverVariable(_)
+                | I::PushLiteral(_)
+                | I::PushGlobal(_)
+                | I::PushOuterTemporary { .. }
+                | I::StoreOuterTemporary { .. }
+                | I::PopStoreOuterTemporary { .. }
+        )
     };
     // Entry points (B.1), at reached instructions alone.
     let mut is_entry = vec![false; code.len() + 1];
@@ -739,10 +1267,10 @@ pub(crate) fn compile(
         if is_poll(&ins) {
             is_entry[pc as usize] = true;
         }
-        if matches!(
-            ins,
-            I::SendSpecial(_) | I::JumpIfTrue(_) | I::JumpIfFalse(_)
-        ) || exit_only(&ins)
+        if is_site(&ins)
+            || matches!(ins, I::JumpIfTrue(_) | I::JumpIfFalse(_))
+            || exit_cause(&ins).is_some()
+            || (ENTRY_AFTER_MISS && can_miss(&ins))
         {
             is_entry[next as usize] = true;
         }
@@ -765,8 +1293,10 @@ pub(crate) fn compile(
         a: Asm::new(),
         helpers,
         exit,
+        helper,
         stress,
         pending: 0,
+        reserve: max_depth + 1,
         stubs: Vec::new(),
         method_exit: Label(0),
         fatal: Label(0),
@@ -775,6 +1305,8 @@ pub(crate) fn compile(
     };
     cx.method_exit = cx.a.label();
     cx.fatal = cx.a.label();
+    // The send sites' continuations: the `pc` after each site, by ordinal.
+    let mut site_nexts: Vec<u32> = Vec::new();
     for (k, &(pc, ins, next)) in instrs.iter().enumerate() {
         let entry = is_entry[pc as usize];
         if entry || is_target[pc as usize] {
@@ -782,6 +1314,12 @@ pub(crate) fn compile(
             let l = cx.label_at(pc);
             cx.a.bind(l);
         }
+        let ordinal = if is_site(&ins) {
+            site_nexts.push(next);
+            Some(site_nexts.len() as u32 - 1)
+        } else {
+            None
+        };
         let Some(d) = depth[k] else {
             // Unreached: nothing jumps here and no entry is made; left to the interpreter.
             let s = cx.step_stub(pc, EXIT_STEP_INSTR);
@@ -797,8 +1335,8 @@ pub(crate) fn compile(
             cx.a.bind(r);
             cx.resume[pc as usize] = Some(r);
         }
-        if exit_only(&ins) {
-            let s = cx.step_stub(pc, EXIT_STEP_INSTR);
+        if let Some(cause) = exit_cause(&ins) {
+            let s = cx.step_stub(pc, cause);
             cx.a.b(s);
             cx.pending = 0;
             continue;
@@ -878,23 +1416,29 @@ pub(crate) fn compile(
                 cx.pending += 1;
             }
             I::PushOuterTemporary { level, index } => {
-                // `outer_context`'s walk and `rt_slot`'s check at each step.
                 let miss = cx.step_stub(pc, EXIT_STEP_MISS);
-                cx.a.ldr(R(0), FP, frame!(outer));
-                for k in 0..level {
-                    cx.a.cbz(R(0), miss);
-                    cx.a.ldr(R(5), CTX, ctx!(nil));
-                    cx.a.cmp(R(0), R(5));
-                    cx.a.b_cond(Cond::Eq, miss);
-                    if k + 1 < level {
-                        cx.checked_object(context::OUTER as u32, miss);
-                        cx.ldr_any(R(0), R(1), BODY + 8 * context::OUTER as u32);
-                    }
-                }
                 let slot = context::NAMED_SLOTS as u32 + u32::from(index);
-                cx.checked_object(slot, miss);
+                cx.outer(level, slot, miss);
                 cx.ldr_any(R(8), R(1), BODY + 8 * slot);
                 cx.push(R(8));
+                cx.pending += 1;
+            }
+            I::StoreOuterTemporary { level, index }
+            | I::PopStoreOuterTemporary { level, index } => {
+                // Slice WS-J1b (A.5): the outer context's slot through `rt_set_owned_slot`'s
+                // `Plain` form, the trusted store (the slot's check, a completed value refused),
+                // the store site's helper.
+                let miss = cx.step_stub(pc, EXIT_STEP_MISS);
+                let slot = context::NAMED_SLOTS as u32 + u32::from(index);
+                cx.outer(level, slot, miss);
+                cx.tag();
+                cx.a.cmp_imm(R(5), Tag::VALUE.0);
+                cx.a.b_cond(Cond::Eq, miss);
+                cx.a.ldur(R(10), ST, -8);
+                cx.emit_ref_store(R(10), R(1), BODY + 8 * slot, miss);
+                if matches!(ins, I::PopStoreOuterTemporary { .. }) {
+                    cx.a.sub_imm(ST, ST, 8);
+                }
                 cx.pending += 1;
             }
             I::PushSelf => {
@@ -962,13 +1506,35 @@ pub(crate) fn compile(
                 let t = cx.label_at(next - u32::from(dd));
                 cx.a.b(t);
             }
+            I::Send { selector, arity } | I::SuperSend { selector, arity } => {
+                cx.poll(pc);
+                let ordinal = ordinal.expect("a site");
+                let kind = if matches!(ins, I::SuperSend { .. }) {
+                    SendKind::Super(u32::from(selector))
+                } else {
+                    SendKind::Literal(u32::from(selector))
+                };
+                cx.send(next, ordinal, sites + ordinal, kind, u32::from(arity), d);
+            }
             I::SendSpecial(s) => {
                 cx.poll(pc);
-                let slow = cx.stub(pc, EXIT_STEP_SEND, -1);
+                let ordinal = ordinal.expect("a site");
+                let slow = cx.a.label();
+                let done = cx.a.label();
                 cx.a.ldp(R(0), R(1), ST, -16);
                 cx.special_fast(s, slow);
                 cx.a.stur(R(2), ST, -16);
                 cx.a.sub_imm(ST, ST, 8);
+                cx.a.b(done);
+                cx.a.bind(slow);
+                // Slice WS-J1b: the case without a fast path sent by the helper, as the
+                // interpreter's instruction sends the special selector (no inline cache).
+                cx.send_frame(next, ordinal);
+                cx.send_helper(SendKind::Special(s.index()), 1, NO_SITE, d - 1, done);
+                cx.a.bind(done);
+            }
+            I::ReturnMethod | I::ReturnBlock => {
+                cx.ret(pc, next);
             }
             I::CreateBlock { block, .. } => {
                 cx.pending += 1;
@@ -983,7 +1549,7 @@ pub(crate) fn compile(
                 let exit = cx.method_exit;
                 cx.a.cbnz(R(0), exit);
             }
-            // The rest is `exit_only`.
+            // The rest is `exit_cause`'s.
             _ => {
                 let s = cx.step_stub(pc, EXIT_STEP_INSTR);
                 cx.a.b(s);
@@ -1034,9 +1600,29 @@ pub(crate) fn compile(
             depth: d,
         });
     }
+    // Each site's continuation: the entry point at the `pc` after it (bound where the site is
+    // reached), else none.
+    let conts = site_nexts
+        .iter()
+        .map(|&next| {
+            entries.binary_search_by_key(&next, |e| e.pc).ok().map_or(
+                OutCont {
+                    entry: u32::MAX,
+                    pc: next,
+                    depth: 0,
+                },
+                |k| OutCont {
+                    entry: entries[k].entry,
+                    pc: next,
+                    depth: entries[k].depth,
+                },
+            )
+        })
+        .collect();
     Ok(Output {
         bytes: cx.a.bytes(),
         entries,
+        conts,
         max_depth,
     })
 }
@@ -1111,10 +1697,15 @@ mod tests {
     fn template(region: &mut mt_platform::CodeRegion, at: usize, s: SpecialSelector) -> usize {
         let mut cx = Cx {
             a: Asm::new(),
-            helpers: Helpers { create_block: 0 },
+            helpers: Helpers {
+                create_block: 0,
+                send: 0,
+            },
             exit: 0,
+            helper: 0,
             stress: false,
             pending: 0,
+            reserve: 1,
             stubs: Vec::new(),
             method_exit: Label(0),
             fatal: Label(0),

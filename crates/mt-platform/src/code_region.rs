@@ -118,6 +118,23 @@ impl CodeRegion {
         Ok(())
     }
 
+    /// Takes the published part back to its first `keep` bytes (ADR-036 A.4, the region's flush;
+    /// slice WS-J1b): the bytes above may be written and published again. Nothing changes where
+    /// `keep` is not below the published part.
+    ///
+    /// # Safety
+    ///
+    /// No thread executes, or executes again, any byte at or above offset `keep` until it has been
+    /// written and published anew: the write-once contract holds for the bytes that may run. The
+    /// JIT calls it once every worker's flag "executing compiled code" reads clear after the flush
+    /// count advanced — at the flush itself, which `mt-interp` makes in a world stop, or, where a
+    /// worker was still in compiled code then, at the next lookup or compilation that finds none
+    /// there —, a worker coming back reading the new count and entering no code of the old one,
+    /// nor returning into it from a helper (ADR-036's notes of slice WS-J1b).
+    pub unsafe fn rewind(&mut self, keep: usize) {
+        self.published = self.published.min(keep);
+    }
+
     /// Publishes the bytes from the published part's end up to offset `end`: their instructions
     /// made coherent (the contract's coherence), the published part grown to `end`.
     pub fn publish(&mut self, end: usize) -> Result<(), RegionError> {
@@ -288,6 +305,16 @@ mod tests {
         assert_eq!(region.publish((1 << 16) + 1), Err(RegionError::Full));
         region.write(16, &code).unwrap();
         region.publish(24).unwrap();
+        assert_eq!(region.published(), 24);
+        // The flush (slice WS-J1b): the part above `keep` is written and published again.
+        // SAFETY: no thread runs the region's code in this test.
+        unsafe { region.rewind(16) };
+        assert_eq!(region.published(), 16);
+        assert_eq!(region.write(8, &code), Err(RegionError::Published));
+        region.write(16, &code).unwrap();
+        region.publish(24).unwrap();
+        // SAFETY: as above; a rewind above the published part changes nothing.
+        unsafe { region.rewind(1 << 12) };
         assert_eq!(region.published(), 24);
     }
 

@@ -89,6 +89,9 @@ fn main() -> ExitCode {
     // command runs, finished as it returns.
     #[cfg(feature = "level0-trace")]
     mt_interp::level0_trace::begin(&args.join(" "));
+    // ADR-036 E.5's "read beside" (slice WS-J1b): `MANYTALK_JIT_STATS` collects the JIT's counts
+    // from the start.
+    mt_interp::jit::stats_from_env();
     let code = match cli::parse(&args) {
         Ok(command) => cli::run(command),
         Err(message) => {
@@ -123,6 +126,9 @@ fn main() -> ExitCode {
     // ADR-033 stage C, H.2 (the measuring build `frozen-knobs`): the frozen region's report.
     #[cfg(feature = "frozen-knobs")]
     mt_heap::frozen_report_from_env(&args.join(" "));
+    // ADR-036 E.5 (slice WS-J1b): the JIT's counts, exits by cause among them, where
+    // `MANYTALK_JIT_STATS` asks.
+    mt_interp::jit::report_from_env(&args.join(" "));
     // ADR-033 B.8 (test build `barrier-verify`): what the bypass test verified, on standard error
     // (a failure aborted the process at the collection that found it).
     #[cfg(feature = "barrier-verify")]

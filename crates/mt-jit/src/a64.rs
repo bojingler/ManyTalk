@@ -417,6 +417,11 @@ impl Asm {
         self.emit(0x9B00_8000 | (reg(m) << 16) | (reg(a) << 10) | (reg(n) << 5) | reg(d));
     }
 
+    /// `madd xd, xn, xm, xa`: `xa + xn * xm` (slice WS-J1b: a frame record's address).
+    pub fn madd(&mut self, d: R, n: R, m: R, a: R) {
+        self.emit(0x9B00_0000 | (reg(m) << 16) | (reg(a) << 10) | (reg(n) << 5) | reg(d));
+    }
+
     /// `sdiv xd, xn, xm`.
     pub fn sdiv(&mut self, d: R, n: R, m: R) {
         self.emit(0x9AC0_0C00 | (reg(m) << 16) | (reg(n) << 5) | reg(d));
@@ -696,6 +701,18 @@ impl Asm {
         self.emit(0xD65F_03C0);
     }
 
+    /// `ldar xt, [xn]`: a load-acquire (slice WS-J1b: the code-modification epoch an inline
+    /// cache's hit compares, read as the interpreter's `Acquire` load reads it).
+    pub fn ldar(&mut self, t: R, n: R) {
+        self.emit(0xC8DF_FC00 | (reg(n) << 5) | reg(t));
+    }
+
+    /// `isb`: the instruction synchronisation barrier (ADR-036 B.6: before a worker's first jump
+    /// into code of a generation it has not run).
+    pub fn isb(&mut self) {
+        self.emit(0xD503_3FDF);
+    }
+
     /// `brk #imm`.
     pub fn brk(&mut self, imm: u16) {
         self.emit(0xD420_0000 | (u32::from(imm) << 5));
@@ -847,6 +864,32 @@ mod tests {
         g("br x10", 0xD61F_0140, |a| a.br(x(10)));
         g("blr x16", 0xD63F_0200, |a| a.blr(x(16)));
         g("brk #0", 0xD420_0000, |a| a.brk(0));
+        // Slice WS-J1b.
+        g("madd x15, x14, x9, x15", 0x9B09_3DCF, |a| {
+            a.madd(x(15), x(14), x(9), x(15))
+        });
+        g("ldar x6, [x6]", 0xC8DF_FCC6, |a| a.ldar(x(6), x(6)));
+        g("isb", 0xD503_3FDF, |a| a.isb());
+        g("cmn x0, #1", 0xB100_041F, |a| a.adds_imm(SP, x(0), 1));
+        g("mov sp, x29", 0x9100_03BF, |a| a.mov_sp(SP, x(29)));
+        g("str xzr, [x15, #152]", 0xF900_4DFF, |a| {
+            a.str(SP, x(15), 152)
+        });
+        g("stp xzr, xzr, [x15, #80]", 0xA905_7DFF, |a| {
+            a.stp(SP, SP, x(15), 80)
+        });
+        g("strb wzr, [x15, #138]", 0x3902_29FF, |a| {
+            a.strb(SP, x(15), 138)
+        });
+        g("orr x9, x9, #0xffffffff00000000", 0xB260_7D29, |a| {
+            a.orr_imm(x(9), x(9), 0xFFFF_FFFF_0000_0000)
+        });
+        g("orr x4, x4, #0x80000000", 0xB261_0084, |a| {
+            a.orr_imm(x(4), x(4), 0x8000_0000)
+        });
+        g("str x0, [x20, x9, lsl #3]", 0xF829_7A80, |a| {
+            a.str_idx(x(0), x(20), x(9))
+        });
     }
 
     #[test]

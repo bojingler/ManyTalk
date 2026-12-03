@@ -359,6 +359,28 @@ would write ourselves.
   `mt-heap` adds no `unsafe`: its `JitView` takes the addresses compiled code reads by safe code,
   as `mt-interp` and `mt-process` do. No other `Send` or `Sync` and no normal dependency is
   added.*
+  *Note 2026-12-02 (ADR-036 B.6, B.10, A.4; slice WS-J1b):* compiled sends and returns, the code
+  table shared by the workers and the region's flush add `unsafe` in the two places J1a opened,
+  and no dependency:
+  - **`mt-jit`**: the entry (`Jit::run`, the same two blocks); the shims' common part (`parts`, an
+    `unsafe fn` whose contract compiled code keeps: the context's raw pointer, then the process's,
+    the runtime's and the worker's JIT's, turned back into references, two blocks) and the two
+    shims compiled code calls through the helper trampoline, `helper_create_block` and
+    `helper_send` (`unsafe extern "C" fn`s, one block each); the flush's rewind of the region
+    (`Region::try_rewind`, one block, taken only when every worker's flag "executing compiled
+    code" reads clear after the flush count advanced, both sides sequentially consistent, so that no
+    thread runs or will run the bytes it takes back). Seven blocks and three `unsafe fn`s where J1a
+    had four and one; its tests keep their five. The entry stays sound whatever the runtime does:
+    compiled code jumps only to addresses of the crate's own tables (the code table's records,
+    the worker's inline caches, its continuations — a frame record names a continuation by the
+    send site's ordinal, never by an address), pushes a frame record only within the capacity it
+    checks, returns only after checking the caller's length and room against its continuation's,
+    and reads the code table's methods through a borrow of the weak array's words
+    (`mt_heap::Heap::jit_body`, safe code);
+  - **`mt-platform`**: `CodeRegion::rewind`, an `unsafe fn` without a block (its contract: no
+    thread executes the bytes it takes back until they are written and published anew), two blocks
+    in its test.
+  `mt-core`, `mt-heap`, `mt-process`, `mt-interp` and `manytalk` add none.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 
