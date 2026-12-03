@@ -115,6 +115,7 @@ use mt_heap::{Roots, Visit};
 
 pub use attempt::{
     Attempt, AttemptKind, ChainMarks, Labels, Layer, MemberLink, MemberMode, RetryWait, StepMeter,
+    StepPause,
 };
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, FrameStack,
@@ -768,13 +769,15 @@ impl Process {
             .map(|_| index)
     }
 
-    /// The step limit in force (ADR-019 B.12 as amended for ADR-T01 H3, TESSERA): the `limit` of
-    /// the innermost meter of the attempt's record whose frame is live, after dropping the meters
-    /// above it whose frames are gone; `None` without a record or a live meter. The frames die
-    /// innermost first and a meter's frame lies above the frames of the meters recorded before
-    /// it, so the live meters are a prefix of [`Attempt::meters`] and the innermost live one is
-    /// the lowest limit. One load and one compare when the record has no meter: `run_for`'s
-    /// dispatch asks it while `Process.txn` is set.
+    /// The step limit in force (ADR-019 B.12 as amended for ADR-T01 H3, TESSERA): the least
+    /// limit of the live meters of the attempt's record that count, after dropping the meters
+    /// above the innermost live one whose frames are gone; `None` without a record, without a
+    /// live meter, or when every live meter is paused. The frames die innermost first and a
+    /// meter's frame lies above the frames of the meters recorded before it, so the live meters
+    /// are a prefix of [`Attempt::meters`], and the innermost live one's `floor` is the least
+    /// limit among them (slice tessera-hood-stepcharge, T47: a pause or a charge can make an outer
+    /// limit the least, so the meters keep their floors). One load and one compare when the record
+    /// has no meter: `run_for`'s dispatch asks it while `Process.txn` is set.
     #[inline]
     pub fn step_limit(&mut self) -> Option<u64> {
         let attempt = self.attempt.as_deref_mut()?;
@@ -784,11 +787,90 @@ impl Process {
                 .get(meter.frame.index as usize)
                 .is_some_and(|f| f.generation == meter.frame.generation);
             if live {
-                return Some(meter.limit);
+                return meter.floor;
             }
             attempt.meters.pop();
         }
         None
+    }
+
+    /// Whether a meter of the attempt's record is live, paused or not (ADR-019 B.12 as amended;
+    /// the refusal of the family-starting rows, which stays as H3 built it whatever is paused).
+    pub fn has_live_meter(&mut self) -> bool {
+        self.prune_step_records();
+        self.attempt
+            .as_deref()
+            .is_some_and(|a| !a.meters.is_empty())
+    }
+
+    /// Drops what of the attempt's step records is gone (ADR-019 B.12 as amended again for
+    /// ADR-T01 H3, T47, TESSERA): first the pauses whose activation is gone, innermost first,
+    /// each ended at the current step count as its end would have ended it — a pause's activation
+    /// dies without its `ensure:` end only where the record dies too (a step-limit abort, a
+    /// retry), so this is a guard —, then the meters above the innermost live one whose frames
+    /// are gone. Before a meter or a pause is recorded, so that the live ones stay a prefix, and
+    /// before the record's keys are traced, so that no dead meter's key is (one opened inside an
+    /// `atomicNested:` layer may lie in the layer's discarded chunks).
+    pub fn prune_step_records(&mut self) {
+        let steps = self.steps;
+        let Some(attempt) = self.attempt.as_deref_mut() else {
+            return;
+        };
+        let live = |r: FrameRef| {
+            self.frames
+                .get(r.index as usize)
+                .is_some_and(|f| f.generation == r.generation)
+        };
+        let dead_pauses = attempt
+            .pauses
+            .iter()
+            .rposition(|p| live(p.frame))
+            .map_or(0, |i| i + 1);
+        attempt.resume_pauses(dead_pauses, steps);
+        while attempt.meters.last().is_some_and(|m| !live(m.frame)) {
+            attempt.meters.pop();
+        }
+    }
+
+    /// Ends the pauses of the attempt's record whose activations lie above frame `index`, at the
+    /// current step count (ADR-019 B.12 as amended again for ADR-T01 H3, T47, TESSERA): a handler
+    /// search moving below a pause's activation — to ask an `on:do:` frame below it, or to end at
+    /// a boundary or the bottom of the stack — ends it as an unwinding through it would, so that
+    /// no handler, predicate or default action outside the pause runs uncounted. Answers whether
+    /// one ended (the caller then answers `Step::ModeSwitch`, so that the clamp is read again).
+    /// One load without a pause.
+    pub fn end_pauses_above(&mut self, index: usize) -> bool {
+        let steps = self.steps;
+        let Some(attempt) = self.attempt.as_deref_mut() else {
+            return false;
+        };
+        let Some(first) = attempt
+            .pauses
+            .iter()
+            .position(|p| p.frame.index as usize > index)
+        else {
+            return false;
+        };
+        attempt.resume_pauses(first, steps)
+    }
+
+    /// Ends the pause of the attempt's record whose activation's generation is `token`, and every
+    /// pause inside it, at the current step count (ADR-019 B.12 as amended again for ADR-T01 H3,
+    /// T47, TESSERA; `transactionStepResume`, the end of `uncounted:key:`): answers whether one
+    /// ended — none when a handler search ended it already, or outside the attempt that began it.
+    pub fn resume_pause(&mut self, token: u64) -> bool {
+        let steps = self.steps;
+        let Some(attempt) = self.attempt.as_deref_mut() else {
+            return false;
+        };
+        let Some(index) = attempt
+            .pauses
+            .iter()
+            .rposition(|p| p.frame.generation == token)
+        else {
+            return false;
+        };
+        attempt.resume_pauses(index, steps)
     }
 
     /// Index of the top frame, if any.
@@ -1185,7 +1267,10 @@ impl Roots for Process {
         if !self.reserved_exhaustion.is_null() {
             visitor(&mut self.reserved_exhaustion);
         }
-        // ADR-019 M: the attempt record with its logs and copies, and the reserved failure.
+        // ADR-019 M: the attempt record with its logs and copies, and the reserved failure. On the
+        // branch TESSERA (B.3 as amended again for ADR-T01 H3, T47) the dead step meters and
+        // pauses go first, so that only live keys are traced.
+        self.prune_step_records();
         if let Some(attempt) = &mut self.attempt {
             attempt.trace(visitor);
         }
@@ -1673,15 +1758,9 @@ mod tests {
         let outer = method_frame(&mut p, 0, 0);
         p.stack.push(int(2));
         let inner = method_frame(&mut p, 0, 0);
-        let meters = &mut p.attempt.as_deref_mut().unwrap().meters;
-        meters.push(StepMeter {
-            frame: outer,
-            limit: 900,
-        });
-        meters.push(StepMeter {
-            frame: inner,
-            limit: 300,
-        });
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.push_meter(StepMeter::new(outer, 900, Oop::NULL));
+        record.push_meter(StepMeter::new(inner, 300, Oop::NULL));
         assert_eq!(p.step_limit(), Some(300));
         p.return_value(int(3));
         assert_eq!(p.step_limit(), Some(900), "the inner frame returned");
@@ -1694,6 +1773,195 @@ mod tests {
         assert_ne!(again.generation, outer.generation);
         assert_eq!(p.step_limit(), None);
         assert!(p.attempt.as_ref().unwrap().meters.is_empty());
+    }
+
+    /// A process inside an attempt with `n` nested method frames above its boundary, as a
+    /// metered region's activations would be; answers their references, outermost first.
+    fn metered_process(n: usize) -> (Process, Vec<FrameRef>) {
+        let mut p = process();
+        p.stack.push(int(0));
+        let boundary = method_frame(&mut p, 0, 0);
+        p.attempt = Some(Box::new(Attempt::new(
+            AttemptId(1),
+            boundary,
+            1,
+            0,
+            0,
+            attempt::EntryCheckpoint::default(),
+        )));
+        p.txn = Some(AttemptId(1));
+        let frames = (0..n)
+            .map(|i| {
+                p.stack.push(int(i as i64 + 1));
+                method_frame(&mut p, 0, 0)
+            })
+            .collect();
+        (p, frames)
+    }
+
+    #[test]
+    fn a_pause_freezes_the_meters_carrying_its_key_and_moves_them_at_its_end() {
+        // ADR-019 B.12 as amended again for ADR-T01 H3 (T47, TESSERA): a pause of key K stops the
+        // live meters carrying K — the least limit in force is then the least of the others, or
+        // none — and its end moves each by the steps the pause took, so it counts again from where
+        // it stood; a keyless meter and one of another key count throughout.
+        let key = Oop::from_address(0x4_0000);
+        let other = Oop::from_address(0x4_0040);
+        let (mut p, f) = metered_process(4);
+        p.steps = 100;
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.push_meter(StepMeter::new(f[0], 5_000, other));
+        record.push_meter(StepMeter::new(f[1], 400, key));
+        assert_eq!(p.step_limit(), Some(400));
+        p.steps = 150;
+        assert!(!p.attempt.as_deref_mut().unwrap().pause_meters(
+            Oop::from_address(0x4_0080),
+            f[2],
+            150
+        ));
+        assert!(
+            p.attempt.as_ref().unwrap().pauses.is_empty(),
+            "no meter carries it"
+        );
+        assert!(
+            p.attempt
+                .as_deref_mut()
+                .unwrap()
+                .pause_meters(key, f[2], 150)
+        );
+        assert_eq!(p.step_limit(), Some(5_000), "the other key's meter counts");
+        p.steps = 4_000;
+        assert!(p.resume_pause(f[2].generation));
+        let record = p.attempt.as_ref().unwrap();
+        assert_eq!(
+            record.meters[1].limit,
+            400 + 3_850,
+            "moved by the pause's steps"
+        );
+        assert_eq!(p.step_limit(), Some(4_250));
+        assert!(!p.resume_pause(f[2].generation), "ended once");
+        // Every live meter paused: no limit in force, the meters still live for the refusal.
+        let (mut p, f) = metered_process(3);
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.push_meter(StepMeter::new(f[0], 300, key));
+        assert!(record.pause_meters(key, f[1], 0));
+        assert_eq!(p.step_limit(), None);
+        assert!(p.has_live_meter());
+    }
+
+    #[test]
+    fn nested_pauses_and_a_meter_opened_inside_one() {
+        // B.12 as amended again (T47): a meter paused by two pauses counts again when the outer
+        // one ends, moved once by the outer one's whole span; a meter of the same key opened
+        // inside a pause is not paused by it; ending an outer pause ends the inner ones too.
+        let key = Oop::from_address(0x4_0000);
+        let (mut p, f) = metered_process(5);
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.push_meter(StepMeter::new(f[0], 1_000, key));
+        assert!(record.pause_meters(key, f[1], 10));
+        record.push_meter(StepMeter::new(f[2], 60, key));
+        assert!(record.pause_meters(key, f[3], 20));
+        assert_eq!(
+            (record.meters[0].paused, record.meters[1].paused),
+            (2, 1),
+            "the inner pause pauses both, the outer only the first"
+        );
+        p.steps = 50;
+        assert!(p.resume_pause(f[3].generation));
+        let record = p.attempt.as_ref().unwrap();
+        assert_eq!(
+            (record.meters[0].limit, record.meters[1].limit),
+            (1_000, 90)
+        );
+        assert_eq!(p.step_limit(), Some(90));
+        p.steps = 70;
+        // The inner meter's frame is gone; the outer pause ends at 70.
+        p.return_value(int(0));
+        p.return_value(int(0));
+        p.return_value(int(0));
+        assert!(p.end_pauses_above(f[0].index as usize));
+        assert_eq!(p.step_limit(), Some(1_060), "moved by 70 - 10");
+        // An outer pause's end ends an inner one still in force.
+        let (mut p, f) = metered_process(3);
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.push_meter(StepMeter::new(f[0], 100, key));
+        assert!(record.pause_meters(key, f[1], 0));
+        assert!(record.pause_meters(key, f[2], 5));
+        p.steps = 30;
+        assert!(p.resume_pause(f[1].generation));
+        let record = p.attempt.as_ref().unwrap();
+        assert!(record.pauses.is_empty());
+        assert_eq!((record.meters[0].paused, record.meters[0].limit), (0, 130));
+    }
+
+    #[test]
+    fn a_charge_lowers_the_meters_carrying_its_key_and_reports_the_limit_reached() {
+        // B.12 as amended again (T47): a charge lowers every live meter carrying its key, paused
+        // or not, saturating; it reports the limit reached when a meter's limit falls to its
+        // count — the steps taken, or `paused_at` for a paused meter —; a keyless meter and a
+        // meter of another key are untouched.
+        let key = Oop::from_address(0x4_0000);
+        let other = Oop::from_address(0x4_0040);
+        let (mut p, f) = metered_process(4);
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.push_meter(StepMeter::new(f[0], 10_000, Oop::NULL));
+        record.push_meter(StepMeter::new(f[1], 500, key));
+        record.push_meter(StepMeter::new(f[2], 450, other));
+        assert!(!record.charge_meters(key, 100, 200));
+        assert_eq!(record.meters[1].limit, 400);
+        assert_eq!(
+            p.step_limit(),
+            Some(400),
+            "the charged meter is the least now"
+        );
+        let record = p.attempt.as_deref_mut().unwrap();
+        assert!(!record.charge_meters(key, 0, 200));
+        assert!(
+            record.charge_meters(key, 200, 200),
+            "400 - 200 reaches 200 steps"
+        );
+        assert_eq!(record.meters[0].limit, 10_000);
+        assert_eq!(record.meters[2].limit, 450);
+        assert!(record.charge_meters(key, u64::MAX, 0), "saturating at zero");
+        assert_eq!(record.meters[1].limit, 0);
+        // Inside a pause: the frozen count is `paused_at`.
+        let (mut p, f) = metered_process(2);
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.push_meter(StepMeter::new(f[0], 300, key));
+        assert!(record.pause_meters(key, f[1], 100));
+        assert!(
+            !record.charge_meters(key, 150, 9_000),
+            "300 - 150 is above 100"
+        );
+        assert!(record.charge_meters(key, 50, 9_000), "100 reaches 100");
+        assert!(!record.charge_meters(Oop::NULL, 50, 0), "no key, no meter");
+        p.steps = 9_000;
+        assert!(p.resume_pause(f[1].generation));
+        assert_eq!(p.attempt.as_ref().unwrap().meters[0].limit, 9_000);
+    }
+
+    #[test]
+    fn dead_pauses_end_and_dead_keys_are_not_traced() {
+        // B.3 and B.12 as amended again (T47): a pause whose activation is gone without its end
+        // ends where the records are pruned, and the tracing prunes first, so a dead meter's key
+        // is never visited; the live meters' and pauses' keys are.
+        let key = Oop::from_address(0x4_0000);
+        let inner_key = Oop::from_address(0x4_0040);
+        let (mut p, f) = metered_process(3);
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.push_meter(StepMeter::new(f[0], 100, key));
+        assert!(record.pause_meters(key, f[1], 10));
+        record.push_meter(StepMeter::new(f[2], 50, inner_key));
+        p.steps = 40;
+        p.return_value(int(0));
+        p.return_value(int(0));
+        let mut seen = Vec::new();
+        p.trace(Visit::Read, &mut |o: &mut Oop| seen.push(*o));
+        assert!(seen.contains(&key));
+        assert!(!seen.contains(&inner_key), "the dead meter's key");
+        let record = p.attempt.as_ref().unwrap();
+        assert!(record.pauses.is_empty());
+        assert_eq!((record.meters.len(), record.meters[0].limit), (1, 130));
     }
 
     #[test]

@@ -265,6 +265,24 @@
 //! limit is live the family-starting rows' attempt functions (`crate::families`) refuse with
 //! `TransactionEffectError` before effect. The interpreter's hot path inside an attempt is
 //! otherwise unchanged; ordinary execution reads nothing new.
+//!
+//! # TESSERA's slice tessera-hood-stepcharge: a key, a pause and a charge (ADR-T01 H3; T47)
+//!
+//! `transactionStepLimit` also answers `Transaction stepLimit: aCount key: aKey during: aBlock`
+//! (ADR-019 B.12 as amended again): the meter carries `aKey`, compared by identity, so that only
+//! the key's holder reaches it; [`step_key_refused`] refuses a key anyone can name, before effect.
+//! [`prim_transaction_step_pause`] and [`prim_transaction_step_resume`] bracket the block of
+//! `uncounted: aBlock key: aKey` (its method body runs the end in an `ensure:` block): the live
+//! meters carrying the key count none of its steps and end no attempt, and at its end they count
+//! again, their limits moved by the steps it took (`mt_process::Attempt::pause_meters`,
+//! `resume_pauses`). A handler search that moves below a pause's activation ends it there
+//! (`Process::end_pauses_above`, from `crate::unwind`'s search step), so that nothing outside the
+//! pause runs uncounted. [`prim_transaction_step_charge`] lowers the limits of the meters carrying
+//! its key and, when one is reached, ends the attempt at the charge by
+//! `Interpreter::abort_step_limit`. Each meter keeps the least limit of the counting meters at or
+//! below it (`mt_process::StepMeter::floor`), so `Process::step_limit` is still one load and one
+//! compare; every change that can lower it answers `Step::ModeSwitch`, so that `run_for` reads it
+//! again before the next step. The family refusal asks `Process::has_live_meter`, paused or not.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -1185,7 +1203,7 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
 /// The step that began or ended an attempt answers [`Step::ModeSwitch`] where it would have
 /// answered `Continue`, so `run_for` re-dispatches before the next instruction (C.1); every other
 /// end of the step leaves `run_for`, whose next call reads `Process.txn` again.
-fn switched(step: Step) -> Step {
+pub(crate) fn switched(step: Step) -> Step {
     match step {
         Step::Continue => Step::ModeSwitch,
         other => other,
@@ -1510,11 +1528,19 @@ pub fn prim_transaction_written_objects(
 /// as amended for ADR-T01 H3, TESSERA; slice tessera-hood-steplimit): evaluates `aBlock` with at
 /// most `aCount` further steps of this process and answers its value. Records a
 /// `mt_process::StepMeter` in the attempt's record — the block's activation, the first frame its
-/// evaluation pushes, and `min(steps + aCount, the innermost live limit)`, `steps + aCount`
-/// saturating, so an inner limit only lowers an outer one — and answers through
-/// `Step::ModeSwitch`, so that `Interpreter::run_for`'s dispatch clamps the attempt's steps at
-/// once; at the limit `Interpreter::abort_step_limit` ends the attempt. The limit applies while
-/// the block's frame is live: a return, a non-local return and an unwinding end it.
+/// evaluation pushes, and `steps + aCount`, saturating, the meter's own limit; the least limit of
+/// the live meters that count is what applies (`Process::step_limit`), so an inner limit only
+/// lowers an outer one — and answers through `Step::ModeSwitch`, so that `Interpreter::run_for`'s
+/// dispatch clamps the attempt's steps at once; at the limit `Interpreter::abort_step_limit` ends
+/// the attempt. The limit applies while the block's frame is live: a return, a non-local return
+/// and an unwinding end it.
+///
+/// Since slice tessera-hood-stepcharge (B.12 as amended again, the decision T47) the row also
+/// serves `Transaction class >> stepLimit: aCount key: aKey during: aBlock`, its arity telling
+/// which: the meter carries `aKey`, so that [`prim_transaction_step_pause`] and
+/// [`prim_transaction_step_charge`] reach it for the key's holder alone; `stepLimit:during:`'s
+/// meter carries none. A key anyone can name ([`step_key_refused`]) signals `InvalidArgument`
+/// before effect.
 ///
 /// Fails into the method body for a count that is not a positive SmallInteger or a block with
 /// arguments (`InvalidArgument` there), and outside a transaction's attempt — no record, broader
@@ -1530,10 +1556,11 @@ pub fn prim_transaction_step_limit(
     process: &mut Process,
     call: &PrimCall,
 ) -> Result<PrimResult, VmError> {
-    if call.arity != 2 {
-        return Ok(PrimResult::Fail);
-    }
-    let block = call.arg(process, 1);
+    let (key, block) = match call.arity {
+        2 => (Oop::NULL, call.arg(process, 1)),
+        3 => (call.arg(process, 1), call.arg(process, 2)),
+        _ => return Ok(PrimResult::Fail),
+    };
     let Some(count) = call
         .arg(process, 0)
         .small_integer_value()
@@ -1544,6 +1571,9 @@ pub fn prim_transaction_step_limit(
     };
     if interp.block_arity(heap, block) != Some(0) {
         return Ok(PrimResult::Fail);
+    }
+    if call.arity == 3 && step_key_refused(interp, heap, key) {
+        return refuse_step_key(interp, heap, process, call, "stepLimit:key:during:");
     }
     let member = match process.attempt.as_deref() {
         Some(attempt)
@@ -1562,20 +1592,214 @@ pub fn prim_transaction_step_limit(
             "Transaction stepLimit:during: inside a member of a transaction-compatible operation: a member's steps are not counted (ADR-019 B.12, ADR-T01 G item 3)",
         );
     }
+    // The dead meters go first, so that the live ones stay a prefix (B.12 as amended again).
+    process.prune_step_records();
     let limit = process.steps.saturating_add(count);
-    let limit = process.step_limit().map_or(limit, |outer| outer.min(limit));
     // As a flattened `atomic:` evaluates its block (B.2): the block's activation replaces the
-    // send's receiver slot, and its value answers the send.
+    // send's receiver slot, and its value answers the send. The key is rooted in the scratch
+    // holder across the activation, which may allocate.
+    let mark = interp.scratch.len();
+    interp.scratch.push(key);
     process.stack.truncate(call.base - 1);
     let depth = process.frames.len();
     let step = interp.invoke_block(heap, process, block, &[]);
+    let key = interp.scratch[mark];
+    interp.scratch.truncate(mark);
     if process.frames.len() > depth {
         let frame = process.frame_ref(depth);
         if let Some(attempt) = process.attempt.as_deref_mut() {
-            attempt.meters.push(mt_process::StepMeter { frame, limit });
+            attempt.push_meter(mt_process::StepMeter::new(frame, limit, key));
         }
     }
     Ok(PrimResult::Control(switched(step)))
+}
+
+/// Whether `key` cannot carry a step limit (ADR-019 B.12 as amended again for ADR-T01 H3, T47,
+/// TESSERA): a key is a capability, compared by identity, so it must be an object nobody else can
+/// name. Refused: an immediate (a SmallInteger, a Character, an immediate Float); `nil`, `true`,
+/// `false`; an object of the value branch (a value, completed or not — a Symbol, a String, a
+/// number —, which equal values replace); an identity object of runtime-protected or immutable
+/// contents (tag 0, a capability the runtime made; tag 1, a literal Array, a stand-in); and a
+/// behavior the class table records (a class or a metaclass, named by anyone). The intended key is
+/// a fresh `IdentityObject new` its owner never hands out.
+pub fn step_key_refused(interp: &Interpreter, heap: &Heap, key: Oop) -> bool {
+    !key.is_reference()
+        || key == interp.nil
+        || key == interp.true_object
+        || key == interp.false_object
+        || heap.branch(key) == mt_core::Branch::Value
+        || heap.tag(key).subdivision_index().is_none()
+        || interp.is_recorded_behavior(heap, key)
+}
+
+/// Signals `InvalidArgument` before effect for a key [`step_key_refused`] refuses.
+fn refuse_step_key(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    selector: &str,
+) -> Result<PrimResult, VmError> {
+    let message = format!(
+        "Transaction {selector} takes a key nobody else can name: a fresh identity object, never nil, a Boolean, an immediate, a value, a read-only or runtime-protected object or a class (ADR-019 B.12)"
+    );
+    interp.signal_from_primitive(
+        heap,
+        process,
+        call,
+        global_names::INVALID_ARGUMENT,
+        &message,
+    )
+}
+
+/// Whether `process` runs a transaction's attempt: `Process.txn` set and the record of kind
+/// `AttemptKind::Transaction` (never broader Level 0's chain record).
+fn in_transaction_attempt(process: &Process) -> bool {
+    process.txn.is_some()
+        && process
+            .attempt
+            .as_deref()
+            .is_some_and(|attempt| attempt.kind == mt_process::AttemptKind::Transaction)
+}
+
+/// Answers `value` and ends the dispatch (`Step::ModeSwitch`), so that `Interpreter::run_for`
+/// reads the least limit in force again before the next step (B.12 as amended again for ADR-T01
+/// H3, T47: every change of the meters that can lower it does so).
+fn answer_switched(process: &mut Process, call: &PrimCall, value: Oop) -> PrimResult {
+    process.stack.truncate(call.base - 1);
+    process.stack.push(value);
+    PrimResult::Control(Step::ModeSwitch)
+}
+
+/// `Transaction class >> privatePauseSteps: aKey` (`transactionStepPause`; ADR-019 B.12 as
+/// amended again for ADR-T01 H3, T47, TESSERA; slice tessera-hood-stepcharge), the beginning of
+/// `Transaction uncounted: aBlock key: aKey`: pauses the live meters carrying `aKey`
+/// (`mt_process::Attempt::pause_meters`; the first pause over a meter notes the step count),
+/// records the pause with the activation of `uncounted:key:` — the frame on top — and answers a
+/// token, that activation's generation, through `Step::ModeSwitch`, so that the clamp is read
+/// again. The
+/// method's `ensure:` block hands the token to [`prim_transaction_step_resume`]. Answers `nil` and
+/// changes nothing outside a transaction's attempt, in a family member (whose record has no
+/// meter) and when no live meter carries the key: the body then evaluates the block as it is.
+/// Signals `InvalidArgument` before effect for a refused key ([`step_key_refused`]). Process state,
+/// transactional.
+pub fn prim_transaction_step_pause(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    if call.arity != 1 {
+        return Ok(PrimResult::Fail);
+    }
+    let key = call.arg(process, 0);
+    if step_key_refused(interp, heap, key) {
+        return refuse_step_key(interp, heap, process, call, "uncounted:key:");
+    }
+    let nil = interp.nil;
+    if !in_transaction_attempt(process) {
+        return Ok(PrimResult::Return(nil));
+    }
+    let Some(top) = process.top_index() else {
+        return Ok(PrimResult::Return(nil));
+    };
+    let frame = process.frame_ref(top);
+    let Some(token) = i64::try_from(frame.generation)
+        .ok()
+        .and_then(Oop::small_integer)
+    else {
+        return Ok(PrimResult::Return(nil));
+    };
+    process.prune_step_records();
+    let steps = process.steps;
+    let paused = process
+        .attempt
+        .as_deref_mut()
+        .is_some_and(|attempt| attempt.pause_meters(key, frame, steps));
+    if !paused {
+        return Ok(PrimResult::Return(nil));
+    }
+    Ok(answer_switched(process, call, token))
+}
+
+/// `Transaction class >> privateResumeSteps: aToken` (`transactionStepResume`; ADR-019 B.12 as
+/// amended again for ADR-T01 H3, T47, TESSERA; slice tessera-hood-stepcharge), the end of
+/// `uncounted:key:`, run by its `ensure:` block on every exit: ends the pause whose token is
+/// `aToken`, and every pause still in force inside it (`Process::resume_pause`): each meter whose
+/// last pause ends counts again from where it stood, its limit moved by the steps the pause took,
+/// and the answer `nil` comes through `Step::ModeSwitch`, so that the clamp is read again. A token
+/// that names no pause in force — forged, stale, one a handler search ended
+/// (`Process::end_pauses_above`) — and `nil` do nothing: the end can only make a meter count
+/// again. Never fails for its argument. Process state, transactional.
+pub fn prim_transaction_step_resume(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    if call.arity != 1 {
+        return Ok(PrimResult::Fail);
+    }
+    let nil = interp.nil;
+    let ended = call
+        .arg(process, 0)
+        .small_integer_value()
+        .and_then(|token| u64::try_from(token).ok())
+        .is_some_and(|token| process.resume_pause(token));
+    if !ended {
+        return Ok(PrimResult::Return(nil));
+    }
+    Ok(answer_switched(process, call, nil))
+}
+
+/// `Transaction class >> chargeSteps: aCount key: aKey` (`transactionStepCharge`; ADR-019 B.12 as
+/// amended again for ADR-T01 H3, T47, TESSERA; slice tessera-hood-stepcharge): counts `aCount`, a
+/// non-negative SmallInteger, as further steps of every live meter carrying `aKey`, paused or
+/// not (`mt_process::Attempt::charge_meters`: the limit falls, saturating). When that reaches a
+/// meter's limit — the steps taken, or for a paused meter the count it stopped at — the attempt
+/// ends at the charge by `Interpreter::abort_step_limit`, as at the limit (reason `#stepLimit`, no
+/// handler or cleanup inside run); otherwise it answers `nil` through `Step::ModeSwitch`, so that
+/// the lowered limit clamps the next dispatch. Outside a transaction's attempt, or with no live
+/// meter carrying the key, it answers `nil` and changes nothing. Fails into the method body for a
+/// count that is not a non-negative SmallInteger (`InvalidArgument` there); signals
+/// `InvalidArgument` before effect for a refused key ([`step_key_refused`]). Process state,
+/// transactional. The way TESSERA's home counts a primitive of TESSERA §1.1.3 by R5.5's column.
+pub fn prim_transaction_step_charge(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    if call.arity != 2 {
+        return Ok(PrimResult::Fail);
+    }
+    let Some(count) = call
+        .arg(process, 0)
+        .small_integer_value()
+        .and_then(|count| u64::try_from(count).ok())
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let key = call.arg(process, 1);
+    if step_key_refused(interp, heap, key) {
+        return refuse_step_key(interp, heap, process, call, "chargeSteps:key:");
+    }
+    let nil = interp.nil;
+    if !in_transaction_attempt(process) {
+        return Ok(PrimResult::Return(nil));
+    }
+    process.prune_step_records();
+    let steps = process.steps;
+    let Some(attempt) = process.attempt.as_deref_mut() else {
+        return Ok(PrimResult::Return(nil));
+    };
+    if !attempt.meters.iter().any(|meter| meter.key == key) {
+        return Ok(PrimResult::Return(nil));
+    }
+    if attempt.charge_meters(key, count, steps) {
+        return Ok(PrimResult::Control(interp.abort_step_limit(heap, process)));
+    }
+    Ok(answer_switched(process, call, nil))
 }
 
 /// `Transaction class >> afterCommit: aBlock` outside an attempt (ADR-019 H.4; §30.3; WS-T1.3):

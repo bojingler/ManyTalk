@@ -13,7 +13,8 @@ and while a limit is live, parallelCollect:, parallelDo:, parallelReduce:initial
 parallelReduceFixed:initial: are refused with TransactionEffectError before effect. The tests run
 under both executors. The exactness of the abort at the limit whatever the quantum, the quantum
 boundaries an unreached limit keeps and the reservation the abort spends are checked in Rust
-(crates/mt-interp/tests/transactions.rs)."
+(crates/mt-interp/tests/transactions.rs). A limit's key, its pause and its charge (T47) are
+TransactionStepChargeTest's."
 Class {
 	#name : #TransactionStepLimitTest,
 	#superclass : #TestCase,
