@@ -19,13 +19,24 @@
 //! `NotAdmitted` and `OutcomeUnknown` stand outside the order and are checked against rules 5 and
 //! 6 of §1.4 (L2133): a refused delivery never runs, and a refusal never carries a reason that
 //! §1.4 requires recorded.
+//!
+//! **What version 2 of the format lets it check besides** (§1.5, §1.1.1, Appendix A): that each
+//! retirement meets §1.5's four conditions — the completion committed before it, a verified
+//! inclusion of the completion in a qualifying manifest, `T_retire` elapsed since that inclusion
+//! by the ledger of elapsed time, the retirement naming the key (its digest, `H(TCE(KEY))`) — with
+//! the completion's disposition, and that a retired key never runs again; that each compaction
+//! meets conditions 1, 2 and 4 with the disposition the home's admissions give; that each tick
+//! carries a committed position below its own index, and that one term's ticks read a timer that
+//! does not run back; that each inclusion names a cut entry and a qualifying set of voters; and
+//! that the home's reservations are numbered in order, never given out again, disjoint, and hold
+//! every allocation block.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use super::history::{
     Binding, Body, Disposition, EffectRecord, Entry, History, Key, Observation, Oid, Op, Outcome,
-    Query, QueryRef, Record, Response, Retired, Value,
+    Query, QueryRef, RangeKind, Record, Response, Retired, RetiredKey, Value, hex,
 };
 use super::sha384::sha384;
 use super::tce::{self, Tce};
@@ -77,6 +88,18 @@ pub enum Check {
     Read,
     /// A disposition that does not match the completion or the session's admissions.
     Disposition,
+    /// A retirement that §1.5's four conditions do not allow, or a retired key that runs again.
+    Retirement,
+    /// A compaction that conditions 1, 2 and 4 of §1.5 do not allow.
+    Compaction,
+    /// A tick that the ledger of elapsed time does not allow (§1.5 'Ticks').
+    Ledger,
+    /// A checkpoint's inclusion that names no cut entry, or a set of voters that does not qualify
+    /// (§1.5 'Inclusion lag', Appendix A).
+    Checkpoint,
+    /// A reservation out of order, given out again or overlapping another, or a block outside
+    /// every reservation of the home (§1.1.1).
+    Reservation,
     /// Outside what the oracle can decide (an operation `stock-1` does not define).
     Unsupported,
 }
@@ -104,6 +127,11 @@ impl Check {
             Check::Observation => "observation",
             Check::Read => "read",
             Check::Disposition => "disposition",
+            Check::Retirement => "retirement",
+            Check::Compaction => "compaction",
+            Check::Ledger => "ledger",
+            Check::Checkpoint => "checkpoint",
+            Check::Reservation => "reservation",
             Check::Unsupported => "unsupported",
         }
     }
@@ -235,6 +263,7 @@ struct Block {
 
 struct Completion {
     seq: u64,
+    index: u64,
     revision: u64,
     binding: Binding,
     /// The outcome `stock-1` gives (where the oracle could compute one), else the recorded one.
@@ -265,14 +294,17 @@ impl Status {
     }
 
     /// R8's `OBS` answers this status may be logged as: a compaction's record may since have
-    /// been dropped, so `SessionRetired` may also be logged with no disposition.
+    /// been dropped, so `SessionRetired` may also be logged with no disposition; `RetiredRequest`
+    /// as edition 16's 4, which carries no disposition, or as the port's edition MT-1's 8 or 9,
+    /// which carry it (decision T40).
     fn codes(&self) -> &'static [u8] {
         match self {
             Status::Unrecorded => &[0],
             Status::Completed { committed: true } => &[1],
             Status::Completed { committed: false } => &[2],
             Status::ClosedSession => &[3],
-            Status::RetiredRequest(_) => &[4],
+            Status::RetiredRequest(Retired::WasCommitted) => &[8, 4],
+            Status::RetiredRequest(Retired::WasRejected) => &[9, 4],
             Status::SessionRetired(Disposition::NoAdmissions) => &[6, 5],
             Status::SessionRetired(Disposition::HadAdmissions) => &[7, 5],
         }
@@ -377,6 +409,69 @@ impl Reports {
     }
 }
 
+/// The timer's rate bound of Appendix A, 1.01, as a fraction: a credited span is a difference of
+/// readings divided by it (§1.5 'Credited time').
+const RATE_BOUND: (u128, u128) = (101, 100);
+
+/// The least `T_retire` a gate run may scale to (Appendix A): 60 seconds.
+const LEAST_RETIRE_MICROS: u64 = 60_000_000;
+
+/// Appendix A's inclusion lag bound, 1 hour, which a gate run may shorten.
+const INCLUSION_LAG_MICROS: u64 = 3_600_000_000;
+
+/// Appendix A: up to 256 records per control entry.
+const CONTROL_RECORDS: usize = 256;
+
+/// The last tick in the log (§1.5): its term, index, committed position and reading.
+#[derive(Clone, Copy)]
+struct TickAt {
+    term: u64,
+    index: u64,
+    committed: u64,
+    reading: u64,
+}
+
+/// A verified inclusion in a qualifying manifest, which anchors the delays that run from it
+/// (§1.5): the last index the checkpoint holds, and the credited time once its tick is applied.
+#[derive(Clone, Copy)]
+struct Inclusion {
+    index: u64,
+    cut: u64,
+    baseline: u128,
+}
+
+/// Whether `delay` microseconds have passed in `credited` microseconds of the timer: the credited
+/// time is the timer's span divided by the rate bound (§1.5 'A delay').
+fn passed(credited: u128, delay: u64) -> bool {
+    credited * RATE_BOUND.1 >= u128::from(delay) * RATE_BOUND.0
+}
+
+/// Whether the ranges hold every serial of `[lo, hi]`.
+fn covered(ranges: &[(u64, u64)], lo: u64, hi: u64) -> bool {
+    let mut sorted = ranges.to_vec();
+    sorted.sort_unstable();
+    let mut next = lo;
+    for (a, b) in sorted {
+        if a > next {
+            return false;
+        }
+        if b >= next {
+            if b >= hi {
+                return true;
+            }
+            next = b + 1;
+        }
+    }
+    false
+}
+
+fn kind_name(kind: RangeKind) -> &'static str {
+    match kind {
+        RangeKind::Oids => "oids",
+        RangeKind::EffectIds => "effectIds",
+    }
+}
+
 /// What raised the real-time bound: a placed response, or an entry the harness saw committed.
 #[derive(Clone, Copy)]
 enum Setter {
@@ -398,9 +493,23 @@ struct Oracle<'h> {
     blocks: Vec<Block>,
     effect_ids: HashMap<Oid, u64>,
     completions: HashMap<Key, Completion>,
+    /// `H(TCE(KEY))` of every key completed so far, for the retirements that name a digest alone.
+    digests: HashMap<Vec<u8>, Key>,
     retired: HashMap<Key, u64>,
-    closed: HashMap<u64, u64>,
+    /// The revision and the index of the `SessionClose` that first closed each session.
+    closed: HashMap<u64, (u64, u64)>,
     compacted: HashMap<u64, (u64, Disposition)>,
+    /// The ledger of elapsed time (§1.5): the last tick, and the timer's span credited so far,
+    /// before division by the rate bound.
+    last_tick: Option<TickAt>,
+    credited: u128,
+    /// The indices of the checkpoint cut entries so far.
+    cuts: HashSet<u64>,
+    /// The verified inclusions in qualifying manifests so far, in log order.
+    inclusions: Vec<Inclusion>,
+    /// The home's reservations so far, by kind, in order of number from 1 (version 2).
+    oid_ranges: Vec<(u64, u64)>,
+    effect_ranges: Vec<(u64, u64)>,
     status_obs: HashMap<Key, Vec<u64>>,
     read_obs: HashMap<u64, (QueryRef, Value)>,
     noops: Vec<u64>,
@@ -421,9 +530,16 @@ impl<'h> Oracle<'h> {
             blocks: Vec::new(),
             effect_ids: HashMap::new(),
             completions: HashMap::new(),
+            digests: HashMap::new(),
             retired: HashMap::new(),
             closed: HashMap::new(),
             compacted: HashMap::new(),
+            last_tick: None,
+            credited: 0,
+            cuts: HashSet::new(),
+            inclusions: Vec::new(),
+            oid_ranges: h.header.profile.oids.into_iter().collect(),
+            effect_ranges: h.header.profile.effect_ids.into_iter().collect(),
             status_obs: HashMap::new(),
             read_obs: HashMap::new(),
             noops: Vec::new(),
@@ -464,6 +580,22 @@ impl<'h> Oracle<'h> {
                 "\"voters\" and \"maxBatch\" are at least 1".into(),
             );
             return false;
+        }
+        if let Some(t) = hd.profile.retire_micros
+            && t < LEAST_RETIRE_MICROS
+        {
+            let msg = format!(
+                "T_retire of {t} µs, below the 60 seconds a gate run may scale it to (Appendix A)"
+            );
+            self.reject(Check::Header, None, msg);
+        }
+        if let Some(l) = hd.profile.inclusion_lag_micros
+            && l > INCLUSION_LAG_MICROS
+        {
+            let msg = format!(
+                "an inclusion lag bound of {l} µs, above Appendix A's 1 hour, which a gate run may only shorten"
+            );
+            self.reject(Check::Header, None, msg);
         }
         true
     }
@@ -614,7 +746,11 @@ impl<'h> Oracle<'h> {
                 committed: matches!(c.outcome, Outcome::Committed { .. }),
             };
         }
-        if self.closed.get(&key.session).is_some_and(|r| *r < position) {
+        if self
+            .closed
+            .get(&key.session)
+            .is_some_and(|(r, _)| *r < position)
+        {
             return Status::ClosedSession;
         }
         Status::Unrecorded
@@ -715,6 +851,10 @@ impl<'h> Oracle<'h> {
                             self.reject(Check::Allocation, seq, msg);
                         }
                     }
+                    if hd.version >= 2 {
+                        self.block_reserved(raw, "serials", *serials, RangeKind::Oids);
+                        self.block_reserved(raw, "effects", *effects, RangeKind::EffectIds);
+                    }
                     self.blocks.push(Block {
                         revision: r,
                         term: *term,
@@ -756,63 +896,367 @@ impl<'h> Oracle<'h> {
                     self.read_obs.insert(r, (query.clone(), result.clone()));
                 }
                 Record::NoOp => self.noops.push(r),
-                Record::Retirement { key } => {
-                    if !self.completions.contains_key(key) {
-                        self.reject(
-                            Check::StatusOrder,
-                            seq,
-                            format!("a retirement of key {key}, which has no completion (§1.5)"),
+                Record::Retirement { keys } => {
+                    if keys.len() > CONTROL_RECORDS {
+                        let msg = format!(
+                            "a retirement of {} keys, above Appendix A's {CONTROL_RECORDS} records per control entry",
+                            keys.len()
                         );
-                    } else if self.retired.contains_key(key) {
-                        self.reject(Check::StatusOrder, seq, format!("key {key} retired twice"));
-                    } else {
-                        self.retired.insert(key.clone(), r);
+                        self.reject(Check::LogOrder, seq, msg);
+                    }
+                    for rk in keys {
+                        self.retirement(raw, e, rk);
                     }
                 }
                 Record::SessionClose { session } => {
                     // A later close that covers the session again changes nothing (§1.5).
-                    self.closed.entry(*session).or_insert(r);
+                    self.closed.entry(*session).or_insert((r, e.index));
                 }
                 Record::SessionCompact {
                     session,
                     disposition,
-                } => {
-                    if !self.closed.contains_key(session) {
-                        self.reject(
-                            Check::StatusOrder,
-                            seq,
-                            format!("session {session} compacted before it was closed (§1.5)"),
-                        );
-                    }
-                    let unretired: Vec<String> = self
-                        .completions
-                        .keys()
-                        .filter(|k| k.session == *session && !self.retired.contains_key(*k))
-                        .map(ToString::to_string)
-                        .collect();
-                    if !unretired.is_empty() {
-                        let msg = format!(
-                            "session {session} compacted with completions not retired: {} (§1.5, condition 2)",
-                            unretired.join(", ")
-                        );
-                        self.reject(Check::StatusOrder, seq, msg);
-                    }
-                    let had = self.admitted_below(*session, r);
-                    let truth = if had {
-                        Disposition::HadAdmissions
-                    } else {
-                        Disposition::NoAdmissions
-                    };
-                    if *disposition != truth {
-                        let msg = format!(
-                            "session {session} compacted as {disposition:?}, but it had {truth:?} at the home (§1.5)"
-                        );
-                        self.reject(Check::Disposition, seq, msg);
-                    }
-                    self.compacted.entry(*session).or_insert((r, truth));
+                } => self.compaction(raw, e, *session, *disposition),
+                Record::Tick { committed, reading } => self.tick(raw, e, *committed, *reading),
+                Record::CheckpointCut => {
+                    self.cuts.insert(e.index);
                 }
+                Record::CheckpointInclusion {
+                    cut,
+                    holders,
+                    committed,
+                    reading,
+                } => self.inclusion(raw, e, *cut, holders, *committed, *reading),
+                Record::RangeReservation {
+                    kind,
+                    number,
+                    range,
+                } => self.reservation(raw, *kind, *number, *range),
             }
             prev = Some(e);
+        }
+    }
+
+    /// `H(TCE(KEY))` of a key at the header's timeline and home (R0, R6).
+    fn key_digest(&self, k: &Key) -> Option<Vec<u8>> {
+        let hd = &self.h.header;
+        tce::key(k, hd.timeline, hd.home).map(|t| sha384(&tce::encode(&t)).to_vec())
+    }
+
+    /// The earliest verified inclusion so far in a qualifying manifest that holds the entry at
+    /// `index`: the anchor of a delay that runs from that entry's inclusion (§1.5 'Anchors').
+    fn inclusion_of(&self, index: u64) -> Option<Inclusion> {
+        self.inclusions.iter().find(|i| i.cut >= index).copied()
+    }
+
+    /// Why `T_retire` has not elapsed since the inclusion of the entry at `index`, if it has not:
+    /// no inclusion holds it yet (a delay whose anchor has not committed has not begun), or the
+    /// time credited since the anchor's baseline is below `T_retire` (§1.5 'A delay').
+    fn retire_delay_unmet(&self, index: u64) -> Option<String> {
+        let t = self.h.header.profile.retire_micros?;
+        let Some(inc) = self.inclusion_of(index) else {
+            return Some(format!(
+                "no verified inclusion of the entry at index {index} in a qualifying manifest precedes it"
+            ));
+        };
+        let span = self.credited - inc.baseline;
+        (!passed(span, t)).then(|| {
+            format!(
+                "since the verified inclusion at index {} the ledger credits {span} µs of the timer, {} µs after the \
+                 rate bound 1.01, below T_retire of {t} µs",
+                inc.index,
+                span * RATE_BOUND.1 / RATE_BOUND.0
+            )
+        })
+    }
+
+    /// One key of a retirement (§1.5 'Retirement'): (1) its completion is committed before it,
+    /// (2) a verified checkpoint manifest includes the completion, (3) `T_retire` has elapsed
+    /// since that verified inclusion, by the ledger, (4) the retirement names the key, by
+    /// `H(TCE(KEY))`; and the disposition it records is the completion's (§1.4: `WasCommitted`
+    /// or `WasRejected`).
+    fn retirement(&mut self, seq: u64, e: &Entry, rk: &RetiredKey) {
+        let s = Some(seq);
+        let r = e.revision;
+        let key = match &rk.key {
+            Some(k) => {
+                if self.key_digest(k).as_deref() != Some(rk.digest.as_slice()) {
+                    let msg = format!(
+                        "the retirement names key {k} with the digest {}, which is not H(TCE(KEY)) of that key (R0, R6)",
+                        hex(&rk.digest)
+                    );
+                    self.reject(Check::Retirement, s, msg);
+                }
+                k.clone()
+            }
+            None => match self.digests.get(&rk.digest) {
+                Some(k) => k.clone(),
+                None => {
+                    let msg = format!(
+                        "a retirement of the key whose digest is {}, the digest of no key completed before it (§1.5, \
+                         condition 1: the completion is committed and present at the home)",
+                        hex(&rk.digest)
+                    );
+                    self.reject(Check::Retirement, s, msg);
+                    return;
+                }
+            },
+        };
+        let Some(c) = self.completions.get(&key) else {
+            let msg = format!(
+                "a retirement of key {key}, which has no completion before it (§1.5, condition 1)"
+            );
+            self.reject(Check::Retirement, s, msg);
+            return;
+        };
+        let (cindex, crev) = (c.index, c.revision);
+        let truth = match c.outcome {
+            Outcome::Committed { .. } => Retired::WasCommitted,
+            Outcome::Rejected { .. } => Retired::WasRejected,
+        };
+        if let Some(first) = self.retired.get(&key) {
+            let msg = format!(
+                "key {key} retired at revision {first} and again at revision {r}: its completion is no longer \
+                 present (§1.5, condition 1)"
+            );
+            self.reject(Check::Retirement, s, msg);
+            return;
+        }
+        if rk.disposition != truth {
+            let msg = format!(
+                "the retirement records key {key} as {:?}, whose completion at revision {crev} is {truth:?} (§1.4, \
+                 §1.5: the per-key evidence distinguishes retired-committed from retired-rejected)",
+                rk.disposition
+            );
+            self.reject(Check::Disposition, s, msg);
+        }
+        if let Some(why) = self.retire_delay_unmet(cindex) {
+            let msg = format!(
+                "key {key}, completed at index {cindex}, retired at revision {r}: {why} (§1.5, conditions 2 and 3)"
+            );
+            self.reject(Check::Retirement, s, msg);
+        }
+        self.retired.insert(key, r);
+    }
+
+    /// A compaction (§1.5 'Compacting a closed session'): (1) the session's `SessionClose` is
+    /// committed, (2) every completion under it is retired, (4) `T_retire` has elapsed since the
+    /// verified inclusion of the `SessionClose` that first closed it; and the disposition is the
+    /// one the home's admissions give. Condition 3 concerns merges (disabled, Appendix A) and
+    /// condition 5 a restored home, which the format does not have.
+    fn compaction(&mut self, seq: u64, e: &Entry, session: u64, disposition: Disposition) {
+        let s = Some(seq);
+        let r = e.revision;
+        match self.closed.get(&session).copied() {
+            None => {
+                let msg =
+                    format!("session {session} compacted before it was closed (§1.5, condition 1)");
+                self.reject(Check::Compaction, s, msg);
+            }
+            Some((_, close_index)) => {
+                if let Some(why) = self.retire_delay_unmet(close_index) {
+                    let msg = format!(
+                        "session {session}, first closed at index {close_index}, compacted at revision {r}: {why} (§1.5, \
+                         condition 4)"
+                    );
+                    self.reject(Check::Compaction, s, msg);
+                }
+            }
+        }
+        let mut unretired: Vec<String> = self
+            .completions
+            .keys()
+            .filter(|k| k.session == session && !self.retired.contains_key(*k))
+            .map(ToString::to_string)
+            .collect();
+        unretired.sort();
+        if !unretired.is_empty() {
+            let msg = format!(
+                "session {session} compacted with completions not retired: {} (§1.5, condition 2)",
+                unretired.join(", ")
+            );
+            self.reject(Check::Compaction, s, msg);
+        }
+        let truth = if self.admitted_below(session, r) {
+            Disposition::HadAdmissions
+        } else {
+            Disposition::NoAdmissions
+        };
+        if disposition != truth {
+            let msg = format!(
+                "session {session} compacted as {disposition:?}, but it had {truth:?} at the home (§1.5)"
+            );
+            self.reject(Check::Disposition, s, msg);
+        }
+        self.compacted.entry(session).or_insert((r, truth));
+    }
+
+    /// A tick of the ledger (§1.5 'Ticks', 'Credited time'): its leader takes its committed
+    /// position as it proposes it, before the tick itself can be known committed, so the position
+    /// is below the tick's index; one leader's timer cannot be set or stepped (Appendix A), and
+    /// what it knows committed does not shrink, so within one term neither the readings nor the
+    /// committed positions decrease in log order. A tick that follows a tick of its own term
+    /// credits the difference of their readings; the first of a term credits nothing.
+    fn tick(&mut self, seq: u64, e: &Entry, committed: u64, reading: u64) {
+        let s = Some(seq);
+        if committed >= e.index {
+            let msg = format!(
+                "a tick at index {} carries the committed position {committed}: its leader takes it as it proposes the \
+                 tick, which is not then known committed (§1.5 'Ticks')",
+                e.index
+            );
+            self.reject(Check::Ledger, s, msg);
+        }
+        if let Some(last) = self.last_tick
+            && last.term == e.term
+        {
+            if reading < last.reading {
+                let msg = format!(
+                    "the reading {reading} after the reading {} of the tick at index {} of term {}: one leader's timer, \
+                     which cannot be set or stepped (§1.5 'Ticks', Appendix A)",
+                    last.reading, last.index, last.term
+                );
+                self.reject(Check::Ledger, s, msg);
+            } else {
+                self.credited += u128::from(reading - last.reading);
+            }
+            if committed < last.committed {
+                let msg = format!(
+                    "the committed position {committed} after {} of the tick at index {} of term {}: what its leader \
+                     knows committed does not shrink (§1.5 'Ticks')",
+                    last.committed, last.index, last.term
+                );
+                self.reject(Check::Ledger, s, msg);
+            }
+        }
+        self.last_tick = Some(TickAt {
+            term: e.term,
+            index: e.index,
+            committed,
+            reading,
+        });
+    }
+
+    /// A verified inclusion (§1.5): it names the checkpoint by its cut, the last index the
+    /// checkpoint holds, whose cut entry is at the next index and precedes it; the leader records
+    /// it only once the manifest qualifies, on at least two voters (Appendix A, 'Checkpoints');
+    /// and it carries a tick, which is the anchor of the delays that run from the inclusion.
+    fn inclusion(
+        &mut self,
+        seq: u64,
+        e: &Entry,
+        cut: u64,
+        holders: &[u64],
+        committed: u64,
+        reading: u64,
+    ) {
+        let s = Some(seq);
+        let mut ok = true;
+        if cut >= e.index {
+            let msg = format!(
+                "an inclusion at index {} of a checkpoint cut at {cut}, not below it",
+                e.index
+            );
+            self.reject(Check::Checkpoint, s, msg);
+            ok = false;
+        } else if !self.cuts.contains(&(cut + 1)) {
+            let msg = format!(
+                "an inclusion of a checkpoint cut at {cut}, with no checkpoint cut entry at index {} before it",
+                cut + 1
+            );
+            self.reject(Check::Checkpoint, s, msg);
+            ok = false;
+        }
+        let distinct: BTreeSet<u64> = holders.iter().copied().collect();
+        let voters = self.h.header.voters;
+        if distinct.len() != holders.len()
+            || (distinct.len() as u64) < voters.min(2)
+            || distinct.len() as u64 > voters
+        {
+            let msg = format!(
+                "an inclusion on the voters {holders:?} of {voters}: a manifest qualifies on verified copies on at least \
+                 two voters, and the leader records an inclusion only once it qualifies (§1.5, Appendix A)"
+            );
+            self.reject(Check::Checkpoint, s, msg);
+            ok = false;
+        }
+        self.tick(seq, e, committed, reading);
+        if ok {
+            self.inclusions.push(Inclusion {
+                index: e.index,
+                cut,
+                baseline: self.credited,
+            });
+        }
+    }
+
+    /// A further range of the home's reservations (§1.1.1: reservations are monotone, disjoint,
+    /// never withdrawn, moved or given out again). The format numbers them per kind from 2, the
+    /// header's first range being 1; a repeat of a held number changes nothing and names the
+    /// same range.
+    fn reservation(&mut self, seq: u64, kind: RangeKind, number: u64, range: (u64, u64)) {
+        let s = Some(seq);
+        let held = match kind {
+            RangeKind::Oids => &self.oid_ranges,
+            RangeKind::EffectIds => &self.effect_ranges,
+        };
+        let n = held.len() as u64;
+        let name = kind_name(kind);
+        let finding = if (1..=n).contains(&number) {
+            let existing = held[(number - 1) as usize];
+            (existing != range).then(|| {
+                format!(
+                    "reservation {number} of {name} as {range:?}, held as {existing:?}: a reservation is never withdrawn, \
+                     shrunk, moved or given out again (§1.1.1)"
+                )
+            })
+        } else if number == n + 1 {
+            let overlapping = held
+                .iter()
+                .position(|&(lo, hi)| range.0 <= hi && lo <= range.1);
+            match overlapping {
+                Some(m) => Some(format!(
+                    "reservation {number} of {name}, {range:?}, overlaps reservation {}, {:?}: the identity authority \
+                     reserves disjoint ranges (§1.1.1)",
+                    m + 1,
+                    held[m]
+                )),
+                None => {
+                    match kind {
+                        RangeKind::Oids => self.oid_ranges.push(range),
+                        RangeKind::EffectIds => self.effect_ranges.push(range),
+                    }
+                    None
+                }
+            }
+        } else {
+            Some(format!(
+                "reservation {number} of {name} where {n} are held: the format numbers them 2, 3, … in order, the \
+                 header's first range being 1"
+            ))
+        };
+        if let Some(msg) = finding {
+            self.reject(Check::Reservation, s, msg);
+        }
+    }
+
+    /// Whether an allocation block's part of one kind lies inside the home's reservations held
+    /// when it commits: the header's first range and those reserved before it (§1.1.1: a block
+    /// takes the next unused part of the home's reservation; the authority records a reservation
+    /// before the home allocates from it).
+    fn block_reserved(&mut self, seq: u64, what: &str, part: Option<(u64, u64)>, kind: RangeKind) {
+        let held = match kind {
+            RangeKind::Oids => &self.oid_ranges,
+            RangeKind::EffectIds => &self.effect_ranges,
+        };
+        if let Some((lo, hi)) = part
+            && !covered(held, lo, hi)
+        {
+            let msg = format!(
+                "a block's {what} [{lo}, {hi}] outside the home's reservations of {} held when it commits, {held:?} \
+                 (§1.1.1: a block takes the next unused part of the home's reservation)",
+                kind_name(kind)
+            );
+            self.reject(Check::Reservation, Some(seq), msg);
         }
     }
 
@@ -856,9 +1300,16 @@ impl<'h> Oracle<'h> {
                 c.revision
             );
             self.reject(Check::DuplicateApplication, s, msg);
+            if let Some(rr) = self.retired.get(key) {
+                let msg = format!(
+                    "key {key} completes again at revision {r} after its retirement at revision {rr}: a retired key is \
+                     never executed as new (§1.5)"
+                );
+                self.reject(Check::Retirement, s, msg);
+            }
             return count;
         }
-        if let Some(rc) = self.closed.get(&key.session) {
+        if let Some((rc, _)) = self.closed.get(&key.session) {
             let msg = format!(
                 "key {key} admitted at revision {r} under session {}, closed at revision {rc} (§1.5)",
                 key.session
@@ -1009,10 +1460,14 @@ impl<'h> Oracle<'h> {
         if let Outcome::Committed { effects: ins, .. } = &outcome {
             self.outbox.extend(ins.iter().map(|i| (r, i.clone())));
         }
+        if let Some(d) = self.key_digest(key) {
+            self.digests.insert(d, key.clone());
+        }
         self.completions.insert(
             key.clone(),
             Completion {
                 seq,
+                index: e.index,
                 revision: r,
                 binding: binding.clone(),
                 outcome,
@@ -1233,7 +1688,7 @@ impl<'h> Oracle<'h> {
                     let status = self.status_at(key, r);
                     if !status.codes().contains(&answer.0) {
                         let msg = format!(
-                            "a status observation of key {key} at revision {r} logs answer {}, where the status is {} (R8)",
+                            "a status observation of key {key} at revision {r} logs answer {}, where the status is {} (R8; the port's edition MT-1 for 8 and 9)",
                             answer.0,
                             status.name()
                         );
@@ -1251,7 +1706,7 @@ impl<'h> Oracle<'h> {
                         (QueryRef::Digest(d), None) => {
                             let msg = format!(
                                 "a read observation at revision {r} of the query {}, which no delivery invoked",
-                                super::history::hex(d)
+                                hex(d)
                             );
                             self.reject(Check::Observation, Some(seq), msg);
                             continue;
@@ -1737,9 +2192,10 @@ impl<'h> Oracle<'h> {
     }
 
     /// R7's `RCPT = [22, KEY, H(TCE(BIND)), homeRevision, manifestIdentity, outcome, effects]`:
-    /// the key's timeline, home, session and token (a String as its UTF-8 bytes), the
-    /// completion's revision, the outcome `stock-1` gives, and the completion's effect IDs in
-    /// order. The binding's digest and the manifest identity are checked for their length only.
+    /// the key's timeline, home, session and token (a String as its UTF-8 bytes), in version 2
+    /// its caller identity (the UTF-8 of `caller`), the binding's digest, the completion's
+    /// revision, the outcome `stock-1` gives, and the completion's effect IDs in order. The
+    /// manifest identity is checked for its length only.
     fn receipt_holds(&self, key: &Key, c: &Completion, bytes: &[u8]) -> Result<(), String> {
         let t = tce::decode(bytes).map_err(|e| format!("not canonical TCE-1 ({e})"))?;
         let Tce::Array(parts) = t else {
@@ -1759,10 +2215,16 @@ impl<'h> Oracle<'h> {
                     Value::Bytes(b) => Some(b.clone()),
                     _ => None,
                 };
+                // Version 2 fixes the caller identity as the UTF-8 of the key's `caller`.
+                let caller_ok = if hd.version >= 2 {
+                    kp[3] == Tce::Bytes(key.caller.as_bytes().to_vec())
+                } else {
+                    matches!(kp[3], Tce::Bytes(_))
+                };
                 if kp[0] != Tce::Int(10)
                     || kp[1] != Tce::Int(i128::from(hd.timeline))
                     || kp[2] != Tce::Int(i128::from(hd.home))
-                    || !matches!(kp[3], Tce::Bytes(_))
+                    || !caller_ok
                     || kp[4] != Tce::Int(i128::from(key.session))
                     || token.is_some_and(|tk| kp[5] != Tce::Bytes(tk))
                 {

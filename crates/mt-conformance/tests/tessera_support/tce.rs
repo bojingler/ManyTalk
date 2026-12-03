@@ -1,8 +1,8 @@
 //! Edition 16's canonical encoding `TCE-1` (R1), as far as the checker reads receipts (R7's
-//! `RCPT`) and the model writes them: a decoder that refuses every non-canonical form, an
-//! encoder, and R2's values from the format's.
+//! `RCPT`), computes the digests of keys, bindings and queries (R6), and the model writes them: a
+//! decoder that refuses every non-canonical form, an encoder, and R2's values from the format's.
 
-use super::history::{Binding, Oid, Query, Value};
+use super::history::{Binding, Key, Oid, Query, Value};
 
 /// A `TCE-1` item.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -306,6 +306,25 @@ fn operation(selector: &str, block: Option<&str>) -> Tce {
         }
         None => Tce::Array(vec![Tce::Int(1), Tce::Bytes(selector.as_bytes().to_vec())]),
     }
+}
+
+/// R6's `KEY = [10, timelineId, homeId, callerIdentity, sessionId, token]`, the caller identity the
+/// UTF-8 of the format's `caller` and a String token its UTF-8 (version 2 of the format fixes both);
+/// `None` for a token that is neither a String nor a ByteArray, which no `KEY` holds.
+pub fn key(k: &Key, timeline: u64, home: u64) -> Option<Tce> {
+    let token = match &k.token {
+        Value::Str(s) => s.as_bytes().to_vec(),
+        Value::Bytes(b) => b.clone(),
+        _ => return None,
+    };
+    Some(Tce::Array(vec![
+        Tce::Int(10),
+        Tce::Int(i128::from(timeline)),
+        Tce::Int(i128::from(home)),
+        Tce::Bytes(k.caller.as_bytes().to_vec()),
+        Tce::Int(i128::from(k.session)),
+        Tce::Bytes(token),
+    ]))
 }
 
 /// R6's `BIND = [11, receiver, operation, arguments, preconditions, declared]`: the format's

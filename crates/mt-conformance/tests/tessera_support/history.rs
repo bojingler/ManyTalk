@@ -1,15 +1,19 @@
-//! The history reader: `tessera/docs/history-format.md` (version 1) into Rust values. Malformed
-//! input is an error naming its line.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 and 2, into Rust values.
+//! Malformed input is an error naming its line, and so is what the history's version does not
+//! know: an entry type, a status answer or a header field of another version.
 //!
-//! Beside version 1 the reader takes what the format does not yet name and the oracle needs for
-//! the orders of TESSERA §7.2 (L2136–L2141, L2143–L2144), as `tessera/docs/checker.md` proposes
-//! them for its next version: the responses `closedSession`, `retiredRequest` (with
-//! `disposition` `"wasCommitted"` or `"wasRejected"`) and `sessionRetired` (with `disposition`
-//! `"noAdmissions"`, `"hadAdmissions"` or `null`), and the entries `retirement` (`key`),
-//! `sessionClose` (`session`) and `sessionCompact` (`session`, `disposition`). Nothing of version
-//! 1 changes meaning by them.
+//! Version 2 adds, for what TESSERA §1.5 records (retirement, session closure and compaction, the
+//! ledger of elapsed time, checkpoints, further reservations): the header's first reservations
+//! (`profile.oids`, `profile.effectIds`) and its scaled `retireMicros` and `inclusionLagMicros`
+//! (Appendix A); the entries `retirement` (`keys`: each a `keyDigest`, the key where the log holds
+//! its completion, and a `disposition`), `sessionControl` (`close`, `compact`), `tick`,
+//! `checkpointControl` (`cut`, `inclusion`) and `rangeReservation`; and the status answers 8 and
+//! 9, `RetiredRequest` with its disposition (the port's edition MT-1, beside edition 16's R8). The
+//! responses `closedSession`, `retiredRequest` and `sessionRetired` are read in both versions, as
+//! the version 1 reader read them before version 2 adopted them. Nothing of version 1 changes
+//! meaning in version 2.
 //!
-//! Where version 1 leaves a form open, the reader takes each that the specification allows: a
+//! Where the format leaves a form open, the reader takes each that the specification allows: a
 //! committed reply and a committed outcome may leave out their instructions (the entry's
 //! `effects` hold them); a read observation names its query as the query or as the hex of
 //! `H(TCE(QUERY))`, R8's subject, and its result as a value or as `{"kind": "committed",
@@ -209,13 +213,13 @@ pub enum Response {
     MutationRequiresRequest,
     /// A follower's redirect (§2.3): the delivery proposed nothing.
     Redirect,
-    /// Proposed for the format's next version.
+    /// §1.4 rule 4 (read in version 1 already; adopted by version 2).
     ClosedSession,
-    /// Proposed for the format's next version.
+    /// §1.4 rule 2 (read in version 1 already; adopted by version 2).
     RetiredRequest {
         disposition: Retired,
     },
-    /// Proposed for the format's next version.
+    /// §1.4 rule 1 (read in version 1 already; adopted by version 2).
     SessionRetired {
         disposition: Option<Disposition>,
     },
@@ -263,7 +267,9 @@ pub struct EffectRecord {
 
 /// The durable status a logged status observation records, as R8's `OBS` answer: 0
 /// `Unrecorded`, 1 `Committed`, 2 `Rejected`, 3 `ClosedSession`, 4 `RetiredRequest`, 5
-/// `SessionRetired` with no disposition, 6 with `NoAdmissions`, 7 with `HadAdmissions`.
+/// `SessionRetired` with no disposition, 6 with `NoAdmissions`, 7 with `HadAdmissions`; and in
+/// version 2 the port's edition MT-1's 8, `RetiredRequest` with `WasCommitted`, and 9, with
+/// `WasRejected` (decision T40: edition 16's answer 4 carries no disposition).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatusCode(pub u8);
 
@@ -279,6 +285,22 @@ pub enum QueryRef {
 pub enum Observation {
     Status { key: Key, answer: StatusCode },
     Read { query: QueryRef, result: Value },
+}
+
+/// One key a retirement names (version 2): the digest the retirement carries, `H(TCE(KEY))` (R0,
+/// R6), the key where the history's log holds its completion, and the disposition it records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetiredKey {
+    pub digest: Vec<u8>,
+    pub key: Option<Key>,
+    pub disposition: Retired,
+}
+
+/// The kind of identifier a range of the home's reservations holds (§1.1.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RangeKind {
+    Oids,
+    EffectIds,
 }
 
 /// An entry's record, by the entry's `type`.
@@ -303,18 +325,42 @@ pub enum Record {
     },
     StrictObservation(Observation),
     NoOp,
-    /// Proposed for the format's next version.
+    /// Version 2: a retirement (§1.5) naming one key or more.
     Retirement {
-        key: Key,
+        keys: Vec<RetiredKey>,
     },
-    /// Proposed for the format's next version.
+    /// Version 2: `sessionControl` `close` (§1.5 'Closing a session').
     SessionClose {
         session: u64,
     },
-    /// Proposed for the format's next version.
+    /// Version 2: `sessionControl` `compact` (§1.5 'Compacting a closed session').
     SessionCompact {
         session: u64,
         disposition: Disposition,
+    },
+    /// Version 2: a tick of the ledger of elapsed time (§1.5): the committed position its leader
+    /// knew, then its timer's reading in microseconds.
+    Tick {
+        committed: u64,
+        reading: u64,
+    },
+    /// Version 2: `checkpointControl` `cut`, a checkpoint's cut; the checkpoint holds the log
+    /// through the index before this entry's.
+    CheckpointCut,
+    /// Version 2: `checkpointControl` `inclusion`, the verified inclusion of the checkpoint whose
+    /// cut is at `cut` (the last index it holds) on the voters `holders`, carrying a tick (§1.5).
+    CheckpointInclusion {
+        cut: u64,
+        holders: Vec<u64>,
+        committed: u64,
+        reading: u64,
+    },
+    /// Version 2: a further range of the home's reservations of one kind, numbered from 2 (the
+    /// header's first range is number 1).
+    RangeReservation {
+        kind: RangeKind,
+        number: u64,
+        range: (u64, u64),
     },
 }
 
@@ -358,18 +404,29 @@ pub struct Event {
     pub body: Body,
 }
 
-/// The header's allocation values.
+/// The header's allocation values, and in version 2 the home's first reservations and the
+/// intervals a gate run scaled (Appendix A), which version 1 does not give.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
     pub block_serials: u64,
     pub block_effects: u64,
     pub reserve_serials: u64,
     pub reserve_effects: u64,
+    /// The first range of OIDs reserved to the home, by serial, `[low, high]`.
+    pub oids: Option<(u64, u64)>,
+    /// The first range of effect IDs reserved to the home, by serial, `[low, high]`.
+    pub effect_ids: Option<(u64, u64)>,
+    /// `T_retire` in microseconds.
+    pub retire_micros: Option<u64>,
+    /// The inclusion lag bound in microseconds.
+    pub inclusion_lag_micros: Option<u64>,
 }
 
 /// The header.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
+    /// The format's version, 1 or 2.
+    pub version: u64,
     pub operations: String,
     pub timeline: u64,
     pub home: u64,
@@ -646,22 +703,34 @@ fn reason_number(j: &Json, name: &str) -> R<u32> {
     }
 }
 
-fn status_code(j: &Json) -> R<StatusCode> {
+/// A status observation's answer: R8's code, or a name. Version 1 knows the codes 0 to 7 of
+/// edition 16; version 2 also 8 and 9, the port's edition MT-1's `RetiredRequest` with
+/// `WasCommitted` and with `WasRejected`.
+fn status_code(j: &Json, version: u64) -> R<StatusCode> {
     let named = |s: &str, disposition: Option<&Json>| -> R<u8> {
         Ok(match (s, disposition) {
             ("unrecorded", None) => 0,
             ("committed", None) => 1,
             ("rejected", None) => 2,
             ("closedSession", None) => 3,
-            ("retiredRequest", _) => 4,
+            ("retiredRequest", None | Some(Json::Null)) => 4,
+            ("retiredRequest", Some(Json::Str(d))) if version >= 2 && d == "wasCommitted" => 8,
+            ("retiredRequest", Some(Json::Str(d))) if version >= 2 && d == "wasRejected" => 9,
+            ("retiredRequest", Some(_)) if version == 1 => 4,
             ("sessionRetired", None | Some(Json::Null)) => 5,
             ("sessionRetired", Some(Json::Str(d))) if d == "noAdmissions" => 6,
             ("sessionRetired", Some(Json::Str(d))) if d == "hadAdmissions" => 7,
             _ => return Err(format!("an answer that names no durable status: {s:?}")),
         })
     };
+    let highest = if version >= 2 { 9 } else { 7 };
     Ok(StatusCode(match j {
-        Json::Num(n) if (0..=7).contains(n) => *n as u8,
+        Json::Num(n) if (0..=highest).contains(n) => *n as u8,
+        Json::Num(n) => {
+            return Err(format!(
+                "\"answer\" {n} is no status answer of version {version} (0 to {highest})"
+            ));
+        }
         Json::Str(s) => named(s, None)?,
         Json::Obj(_) => named(&string(j, "kind")?, j.get("disposition"))?,
         other => return Err(format!("\"answer\" is {}", other.kind())),
@@ -731,11 +800,7 @@ fn response(r: &Json) -> R<Response> {
         "mutationRequiresRequest" => Response::MutationRequiresRequest,
         "closedSession" => Response::ClosedSession,
         "retiredRequest" => Response::RetiredRequest {
-            disposition: match string(r, "disposition")?.as_str() {
-                "wasCommitted" => Retired::WasCommitted,
-                "wasRejected" => Retired::WasRejected,
-                other => return Err(format!("a retired disposition {other:?}")),
-            },
+            disposition: retired(r)?,
         },
         "sessionRetired" => Response::SessionRetired {
             disposition: disposition(r)?,
@@ -763,7 +828,65 @@ fn outcome(j: &Json) -> R<Outcome> {
     }
 }
 
-fn record(kind: &str, r: &Json) -> R<Record> {
+fn retired(j: &Json) -> R<Retired> {
+    match string(j, "disposition")?.as_str() {
+        "wasCommitted" => Ok(Retired::WasCommitted),
+        "wasRejected" => Ok(Retired::WasRejected),
+        other => Err(format!("a retired disposition {other:?}")),
+    }
+}
+
+fn digest(j: &Json, name: &str) -> R<Vec<u8>> {
+    let d = bytes_of_hex(&string(j, name)?)?;
+    if d.len() != 48 {
+        return Err(format!("\"{name}\" is not the hex of 48 bytes (H, R0)"));
+    }
+    Ok(d)
+}
+
+fn uints(j: &Json, name: &str) -> R<Vec<u64>> {
+    match field(j, name)? {
+        Json::Arr(items) => items
+            .iter()
+            .map(|i| match i {
+                Json::Num(n) if *n >= 0 => Ok(*n as u64),
+                other => Err(format!(
+                    "\"{name}\" holds {}, not an unsigned integer",
+                    other.kind()
+                )),
+            })
+            .collect(),
+        other => Err(format!("\"{name}\" is {}, not an array", other.kind())),
+    }
+}
+
+/// The entry types of version 1; version 2 knows these and [`V2_TYPES`].
+const V1_TYPES: &[&str] = &[
+    "allocationBlock",
+    "installation",
+    "mutationCompletion",
+    "strictObservation",
+    "noOp",
+];
+
+/// The entry types version 2 adds.
+const V2_TYPES: &[&str] = &[
+    "retirement",
+    "sessionControl",
+    "tick",
+    "checkpointControl",
+    "rangeReservation",
+];
+
+fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
+    if V2_TYPES.contains(&kind) && version < 2 {
+        return Err(format!(
+            "an entry of type {kind:?}, which version {version} of the format does not know"
+        ));
+    }
+    if !V1_TYPES.contains(&kind) && !V2_TYPES.contains(&kind) {
+        return Err(format!("an entry of an unknown type {kind:?}"));
+    }
     Ok(match kind {
         "allocationBlock" => Record::AllocationBlock {
             term: uint(r, "term")?,
@@ -808,7 +931,7 @@ fn record(kind: &str, r: &Json) -> R<Record> {
             Record::StrictObservation(match string(r, "observation")?.as_str() {
                 "status" => Observation::Status {
                     key: key(r)?,
-                    answer: status_code(field(r, "answer")?)?,
+                    answer: status_code(field(r, "answer")?, version)?,
                 },
                 "read" => Observation::Read {
                     query: match field(r, "query")? {
@@ -833,17 +956,60 @@ fn record(kind: &str, r: &Json) -> R<Record> {
             })
         }
         "noOp" => Record::NoOp,
-        "retirement" => Record::Retirement { key: key(r)? },
-        "sessionClose" => Record::SessionClose {
-            session: uint(r, "session")?,
+        "retirement" => Record::Retirement {
+            keys: match field(r, "keys")? {
+                Json::Arr(items) if !items.is_empty() => items
+                    .iter()
+                    .map(|k| {
+                        Ok(RetiredKey {
+                            digest: digest(k, "keyDigest")?,
+                            key: match k.get("key") {
+                                None | Some(Json::Null) => None,
+                                Some(_) => Some(key(k)?),
+                            },
+                            disposition: retired(k)?,
+                        })
+                    })
+                    .collect::<R<_>>()?,
+                _ => return Err("\"keys\" is not an array of one key or more".into()),
+            },
         },
-        "sessionCompact" => Record::SessionCompact {
-            session: uint(r, "session")?,
-            disposition: disposition(r)?.ok_or(
-                "a compaction records a disposition, \"noAdmissions\" or \"hadAdmissions\"",
-            )?,
+        "sessionControl" => match string(r, "control")?.as_str() {
+            "close" => Record::SessionClose {
+                session: uint(r, "session")?,
+            },
+            "compact" => Record::SessionCompact {
+                session: uint(r, "session")?,
+                disposition: disposition(r)?.ok_or(
+                    "a compaction records a disposition, \"noAdmissions\" or \"hadAdmissions\"",
+                )?,
+            },
+            other => return Err(format!("a session control of an unknown kind {other:?}")),
         },
-        other => return Err(format!("an entry of an unknown type {other:?}")),
+        "tick" => Record::Tick {
+            committed: uint(r, "committed")?,
+            reading: uint(r, "reading")?,
+        },
+        "checkpointControl" => match string(r, "control")?.as_str() {
+            "cut" => Record::CheckpointCut,
+            "inclusion" => Record::CheckpointInclusion {
+                cut: uint(r, "cut")?,
+                holders: uints(r, "holders")?,
+                committed: uint(r, "committed")?,
+                reading: uint(r, "reading")?,
+            },
+            other => return Err(format!("a checkpoint control of an unknown kind {other:?}")),
+        },
+        "rangeReservation" => Record::RangeReservation {
+            kind: match string(r, "kind")?.as_str() {
+                "oids" => RangeKind::Oids,
+                "effectIds" => RangeKind::EffectIds,
+                other => return Err(format!("a reservation of an unknown kind {other:?}")),
+            },
+            number: uint(r, "number")?,
+            range: range(r, "range")?.ok_or("a reservation is a range [low, high], low <= high")?,
+        },
+        other => unreachable!("an entry type checked above: {other}"),
     })
 }
 
@@ -851,8 +1017,9 @@ fn header(j: &Json) -> R<Header> {
     if string(j, "format")? != "tessera-history" {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
-    if uint(j, "version")? != 1 {
-        return Err("the header's \"version\" is not 1".into());
+    let version = uint(j, "version")?;
+    if !(1..=2).contains(&version) {
+        return Err(format!("the header's \"version\" is {version}, not 1 or 2"));
     }
     let initial = field(j, "initial")?;
     let count = match value(field(initial, "count")?)? {
@@ -860,7 +1027,25 @@ fn header(j: &Json) -> R<Header> {
         _ => return Err("\"initial\": \"count\" is not an Integer".into()),
     };
     let p = field(j, "profile")?;
+    // Version 2's fields of the profile; version 1 has none of them, and they are not read there.
+    let v2 = |name: &str, read: &dyn Fn(&Json, &str) -> R<u64>| -> R<Option<u64>> {
+        if version >= 2 {
+            Ok(Some(read(p, name).map_err(|e| format!("profile: {e}"))?))
+        } else {
+            Ok(None)
+        }
+    };
+    let first = |name: &str| -> R<Option<(u64, u64)>> {
+        if version >= 2 {
+            Ok(Some(range(p, name).map_err(|e| format!("profile: {e}"))?.ok_or(
+                format!("profile: \"{name}\", the first reservation, is not [low, high], low <= high"),
+            )?))
+        } else {
+            Ok(None)
+        }
+    };
     Ok(Header {
+        version,
         operations: string(j, "operations")?,
         timeline: uint(j, "timeline")?,
         home: uint(j, "home")?,
@@ -872,11 +1057,15 @@ fn header(j: &Json) -> R<Header> {
             block_effects: uint(p, "blockEffects")?,
             reserve_serials: uint(p, "reserveSerials")?,
             reserve_effects: uint(p, "reserveEffects")?,
+            oids: first("oids")?,
+            effect_ids: first("effectIds")?,
+            retire_micros: v2("retireMicros", &uint)?,
+            inclusion_lag_micros: v2("inclusionLagMicros", &uint)?,
         },
     })
 }
 
-fn event(j: &Json) -> R<(u64, Body)> {
+fn event(j: &Json, version: u64) -> R<(u64, Body)> {
     let seq = uint(j, "seq")?;
     let body = match string(j, "kind")?.as_str() {
         "invoke" => {
@@ -916,7 +1105,8 @@ fn event(j: &Json) -> R<(u64, Body)> {
                 term: uint(j, "term")?,
                 home: uint(j, "home")?,
                 revision: uint(j, "revision")?,
-                record: record(&kind, field(j, "record")?).map_err(|e| format!("{kind}: {e}"))?,
+                record: record(&kind, field(j, "record")?, version)
+                    .map_err(|e| format!("{kind}: {e}"))?,
             })
         }
         other => return Err(format!("an event of an unknown kind {other:?}")),
@@ -940,10 +1130,10 @@ impl History {
             if !matches!(j, Json::Obj(_)) {
                 return Err(err(format!("a line holds {}, not an object", j.kind())));
             }
-            match header_line {
+            match &header_line {
                 None => header_line = Some(header(&j).map_err(err)?),
-                Some(_) => {
-                    let (seq, body) = event(&j).map_err(err)?;
+                Some(h) => {
+                    let (seq, body) = event(&j, h.version).map_err(err)?;
                     let expected = events.len() as u64 + 1;
                     if seq != expected {
                         return Err(err(format!("\"seq\" is {seq}, expected {expected}")));

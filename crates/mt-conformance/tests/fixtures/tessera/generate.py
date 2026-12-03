@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """Writes the fixtures of `tests/tessera_oracle.rs` (slice tessera-checker): small histories in the
 format of `tessera/docs/history-format.md`, one per case of TESSERA §7.2's oracle paragraph
-(L2133-L2149) and per broken variant of L2450-L2477 that one home in Phase 0a can show.
+(L2133-L2149) and per broken variant of L2450-L2477 that one home in Phase 0a can show, and for
+version 2 of the format (slice tessera-history-v2) one per check of §1.5 and §1.1.1 that it adds.
+
+A history is written in version 1 unless it holds an entry that only version 2 knows (`V2_TYPES`),
+or asks for version 2: then its header is version 2's, with the home's first reservations and the
+scaled intervals (`V2_PROFILE`). Retirements and compactions are written as §1.5 allows them: after
+a checkpoint's cut and its verified inclusion on two voters or more, and a tick that credits
+`T_retire` (60 s, scaled as Appendix A allows) and the rate bound 1.01 since the inclusion's tick.
 
 A fixture's file name says what the oracle must do with it: `a-*` accept, `r-*` reject. Receipts are
 edition 16's `RCPT` (R7) in `TCE-1` (R1), which is why the fixtures are generated and not written by
@@ -77,6 +84,14 @@ def detail_tce(reason: int, detail):
 
 MANIFEST = h384(tce([3, []]))
 
+# Version 2 (slice tessera-history-v2).
+V2_TYPES = {"retirement", "sessionControl", "tick", "checkpointControl", "rangeReservation"}
+RETIRE_MICROS = 60_000_000
+V2_PROFILE = {"oids": [1, 1 << 20], "effectIds": [1, 1 << 16], "retireMicros": RETIRE_MICROS,
+              "inclusionLagMicros": 12_800_000}
+# A tick's span that credits T_retire after the rate bound 1.01 (§1.5 'Credited time').
+RETIRE_SPAN = RETIRE_MICROS * 101 // 100 + 400_000
+
 
 def oid(serial: int) -> str:
     return f"{HOME:016x}{serial:016x}"
@@ -125,6 +140,11 @@ def kid(k: dict) -> tuple:
     return (k["caller"], k["session"], k["token"])
 
 
+def key_digest(k: dict) -> str:
+    """H(TCE(KEY)) (R0, R6), the caller identity and a String token as their UTF-8."""
+    return h384(tce([10, TIMELINE, HOME, k["caller"].encode(), k["session"], k["token"].encode()])).hex()
+
+
 class Hist:
     """A history being written: its header, its events, and the home's revision, index and term."""
 
@@ -142,6 +162,9 @@ class Hist:
         self.next_effect = {}
         self.done = {}
         self.marks = {}
+        self.version = 1
+        self.profile_v2 = dict(V2_PROFILE)
+        self.reading = 1_000_000
 
     def ev(self, d: dict) -> int:
         seq = len(self.events) + 1
@@ -183,12 +206,65 @@ class Hist:
         self.entry("installation", {"root": ROOT, "published": []})
         self.block()
 
-    def block(self):
+    def block(self, serials=None, effects=None):
         n = self.term
-        serials = [(n - 1) * 16384 + 1, n * 16384]
-        effects = [(n - 1) * 256 + 1, n * 256]
+        serials = serials or [(n - 1) * 16384 + 1, n * 16384]
+        effects = effects or [(n - 1) * 256 + 1, n * 256]
         self.next_effect[n] = effects[0]
         return self.entry("allocationBlock", {"term": n, "serials": serials, "effects": effects})
+
+    # ----- version 2 ---------------------------------------------------------------------------
+
+    def tick(self, advance: int, committed=None) -> tuple[int, int]:
+        """A tick (§1.5): the committed position (by default the last entry's index), then the
+        timer's reading, `advance` microseconds after the last."""
+        self.reading += advance
+        return self.entry("tick", {"committed": self.index if committed is None else committed,
+                                   "reading": self.reading})
+
+    def include(self, holders=(1, 2, 3)) -> tuple[int, int]:
+        """A checkpoint's cut entry, then its verified inclusion (cut the index before the cut entry),
+        which carries a tick."""
+        seq, _ = self.entry("checkpointControl", {"control": "cut"})
+        cut_index = self.index
+        self.reading += 100_000
+        return self.entry("checkpointControl", {"control": "inclusion", "cut": cut_index - 1,
+                                                "holders": list(holders), "committed": cut_index,
+                                                "reading": self.reading})
+
+    def retirement(self, *keys, digest_only=(), disposition=None) -> tuple[int, int]:
+        """A retirement naming `keys` with their completions' dispositions."""
+        recs = []
+        for k in keys:
+            outcome = self.done[kid(k)][1]
+            d = disposition or ("wasCommitted" if outcome[0] == "committed" else "wasRejected")
+            rec = {"keyDigest": key_digest(k), "key": k, "disposition": d}
+            if kid(k) in [kid(x) for x in digest_only]:
+                del rec["key"]
+            recs.append(rec)
+        return self.entry("retirement", {"keys": recs})
+
+    def retire(self, *keys, **kw) -> tuple[int, int]:
+        """A retirement as §1.5 allows it: a checkpoint holding the completions, its verified
+        inclusion, and T_retire credited since."""
+        self.include()
+        self.tick(RETIRE_SPAN)
+        return self.retirement(*keys, **kw)
+
+    def close(self, session: int) -> tuple[int, int]:
+        return self.entry("sessionControl", {"control": "close", "session": session})
+
+    def compact(self, session: int, disposition: str, wait: bool = True) -> tuple[int, int]:
+        """A compaction as §1.5 allows it: after the verified inclusion of the session's close and
+        T_retire credited since."""
+        if wait:
+            self.include()
+            self.tick(RETIRE_SPAN)
+        return self.entry("sessionControl", {"control": "compact", "session": session,
+                                             "disposition": disposition})
+
+    def reserve(self, kind: str, number: int, rng: list) -> tuple[int, int]:
+        return self.entry("rangeReservation", {"kind": kind, "number": number, "range": rng})
 
     def new_term(self, with_block: bool = True):
         self.term += 1
@@ -234,8 +310,12 @@ class Hist:
         return self.entry("strictObservation", {"observation": "read", "query": query or COUNT, "result": result})
 
     def write(self, name: str):
+        header = dict(self.header)
+        if self.version == 2 or any(e["kind"] == "entry" and e["type"] in V2_TYPES for e in self.events):
+            header["version"] = 2
+            header["profile"] = {**header["profile"], **self.profile_v2}
         with open(os.path.join(HERE, name), "w", encoding="utf-8") as f:
-            f.write(json.dumps(self.header, separators=(", ", ": ")) + "\n")
+            f.write(json.dumps(header, separators=(", ", ": ")) + "\n")
             for e in self.events:
                 f.write(json.dumps(e, separators=(", ", ": ")) + "\n")
 
@@ -370,9 +450,9 @@ def a_l2137_had_admissions_of_another_key(h: Hist):
     h.invoke("bob", 2, "b-1", "request", k1, b1)
     h.reply(2, "b-1", {"kind": "outcomeUnknown"})
     k2 = replenish(h, 1, 1, caller="bob", session=7, token="restock-b", conn=2)
-    h.entry("retirement", {"key": k2})
-    h.entry("sessionClose", {"session": 7})
-    h.entry("sessionCompact", {"session": 7, "disposition": "hadAdmissions"})
+    h.retire(k2)
+    h.close(7)
+    h.compact(7, "hadAdmissions")
     h.invoke("bob", 2, "b-2", "lookup", k1, b1)
     h.status(k1, {"kind": "sessionRetired", "disposition": "hadAdmissions"})
     h.reply(2, "b-2", {"kind": "sessionRetired", "disposition": "hadAdmissions"})
@@ -383,7 +463,7 @@ def a_l2136_unknown_after_statuses(h: Hist):
     """L2136: OutcomeUnknown after ClosedSession, after RetiredRequest, and after SessionRetired."""
     h.preamble()
     k1, b1 = sale("alice", 5, "order-x")
-    h.entry("sessionClose", {"session": 5})
+    h.close(5)
     h.invoke("alice", 1, "a-1", "lookup", k1, b1)
     h.status(k1, "closedSession")
     h.reply(1, "a-1", {"kind": "closedSession"})
@@ -391,14 +471,14 @@ def a_l2136_unknown_after_statuses(h: Hist):
     h.reply(1, "a-2", {"kind": "outcomeUnknown"})
     k2 = replenish(h, 1, 1, caller="bob", session=7, token="restock-b", conn=2)
     b2 = binding("replenish:", [1])
-    h.entry("retirement", {"key": k2})
+    h.retire(k2)
     h.invoke("bob", 2, "b-1", "lookup", k2, b2)
     h.status(k2, "retiredRequest")
     h.reply(2, "b-1", {"kind": "retiredRequest", "disposition": "wasCommitted"})
     h.invoke("bob", 2, "b-2", "request", k2, b2)
     h.reply(2, "b-2", {"kind": "outcomeUnknown"})
-    h.entry("sessionClose", {"session": 7})
-    h.entry("sessionCompact", {"session": 7, "disposition": "hadAdmissions"})
+    h.close(7)
+    h.compact(7, "hadAdmissions")
     h.invoke("bob", 2, "b-3", "lookup", k2, b2)
     h.status(k2, 7)
     h.reply(2, "b-3", {"kind": "sessionRetired", "disposition": "hadAdmissions"})
@@ -412,11 +492,11 @@ def a_l2141_closed_then_session_retired(h: Hist):
     and a later lookup observes SessionRetired."""
     h.preamble()
     k, b = sale("alice", 9, "order-x")
-    h.entry("sessionClose", {"session": 9})
+    h.close(9)
     h.invoke("alice", 1, "a-1", "lookup", k, b)
     h.status(k, 3)
     h.reply(1, "a-1", {"kind": "closedSession"})
-    h.entry("sessionCompact", {"session": 9, "disposition": "noAdmissions"})
+    h.compact(9, "noAdmissions")
     h.invoke("alice", 1, "a-2", "lookup", k, b)
     h.status(k, 6)
     h.reply(1, "a-2", {"kind": "sessionRetired", "disposition": "noAdmissions"})
@@ -436,16 +516,16 @@ def a_l2141_only_session_retired(h: Hist):
     h.reply(1, "a-2", {"kind": "outcomeUnknown"})
     h.invoke("alice", 1, "a-3", "request", k, b)
     h.dropped(1, "a-3")
-    h.entry("sessionClose", {"session": 9})
-    h.entry("sessionCompact", {"session": 9, "disposition": "noAdmissions"})
+    h.close(9)
+    h.compact(9, "noAdmissions")
     h.invoke("alice", 1, "a-4", "request", k, b)
     h.status(k, "sessionRetired")
     h.reply(1, "a-4", {"kind": "sessionRetired", "disposition": None})
     k2 = replenish(h, 1, 1, caller="bob", session=11, token="restock-b", conn=2, reply=False)
     h.dropped(2, "restock-b")
-    h.entry("retirement", {"key": k2})
-    h.entry("sessionClose", {"session": 11})
-    h.entry("sessionCompact", {"session": 11, "disposition": "hadAdmissions"})
+    h.retire(k2)
+    h.close(11)
+    h.compact(11, "hadAdmissions")
     h.invoke("bob", 2, "b-2", "lookup", k2, binding("replenish:", [1]))
     h.status(k2, 5)
     h.reply(2, "b-2", {"kind": "sessionRetired", "disposition": None})
@@ -464,7 +544,7 @@ def a_l2143_overlapping_lookups(h: Hist):
     h.reply(2, "b-1", h.resp(k))
     h.invoke("bob", 3, "b-2", "lookup", k, b)
     h.status(k, "committed")
-    h.entry("retirement", {"key": k})
+    h.retire(k)
     h.invoke("bob", 4, "b-3", "lookup", k, b)
     h.status(k, "retiredRequest")
     h.reply(4, "b-3", {"kind": "retiredRequest", "disposition": "wasCommitted"})
@@ -586,7 +666,7 @@ def r_l2138_closed_after_committed(h: Hist):
     """L2138: ClosedSession after Committed."""
     h.preamble()
     k = replenish(h, 1, 1)
-    h.entry("sessionClose", {"session": 5})
+    h.close(5)
     h.invoke("alice", 1, "a-2", "lookup", k, binding("replenish:", [1]))
     h.status(k, "closedSession")
     h.mark("reject", h.reply(1, "a-2", {"kind": "closedSession"}))
@@ -597,7 +677,7 @@ def r_l2138_committed_after_closed(h: Hist):
     """L2138: Committed after ClosedSession: a key admitted under its closed session."""
     h.preamble()
     k, b = key("alice", 5, "restock-1"), binding("replenish:", [1])
-    h.entry("sessionClose", {"session": 5})
+    h.close(5)
     h.invoke("alice", 1, "a-1", "lookup", k, b)
     h.status(k, "closedSession")
     h.reply(1, "a-1", {"kind": "closedSession"})
@@ -612,7 +692,7 @@ def r_l2139_committed_after_retired(h: Hist):
     """L2139: Committed after RetiredRequest."""
     h.preamble()
     k = replenish(h, 1, 1)
-    h.entry("retirement", {"key": k})
+    h.retire(k)
     h.invoke("alice", 1, "a-2", "lookup", k, binding("replenish:", [1]))
     h.status(k, "committed")
     h.mark("reject", h.reply(1, "a-2", h.resp(k)))
@@ -653,7 +733,7 @@ def r_l2139_wrong_disposition(h: Hist):
     """L2139: a disposition that does not match the completion."""
     h.preamble()
     k = replenish(h, 1, 1)
-    h.entry("retirement", {"key": k})
+    h.retire(k)
     h.invoke("alice", 1, "a-2", "lookup", k, binding("replenish:", [1]))
     h.status(k, "retiredRequest")
     h.mark("reject", h.reply(1, "a-2", {"kind": "retiredRequest", "disposition": "wasRejected"}))
@@ -664,8 +744,8 @@ def r_l2140_closed_after_session_retired(h: Hist):
     """L2140: an authoritative response other than SessionRetired after SessionRetired."""
     h.preamble()
     k, b = sale("alice", 9, "order-x")
-    h.entry("sessionClose", {"session": 9})
-    h.entry("sessionCompact", {"session": 9, "disposition": "noAdmissions"})
+    h.close(9)
+    h.compact(9, "noAdmissions")
     h.invoke("alice", 1, "a-1", "lookup", k, b)
     h.status(k, 6)
     h.reply(1, "a-1", {"kind": "sessionRetired", "disposition": "noAdmissions"})
@@ -680,9 +760,9 @@ def r_l2140_no_admissions_answered(h: Hist):
     h.preamble()
     k1, b1 = sale("bob", 7, "order-lost")
     k2 = replenish(h, 1, 1, caller="bob", session=7, token="restock-b", conn=2)
-    h.entry("retirement", {"key": k2})
-    h.entry("sessionClose", {"session": 7})
-    h.entry("sessionCompact", {"session": 7, "disposition": "hadAdmissions"})
+    h.retire(k2)
+    h.close(7)
+    h.compact(7, "hadAdmissions")
     h.invoke("bob", 2, "b-2", "lookup", k1, b1)
     h.status(k1, 7)
     h.mark("reject", h.reply(2, "b-2", {"kind": "sessionRetired", "disposition": "noAdmissions"}))
@@ -693,9 +773,9 @@ def r_l2140_no_admissions_recorded(h: Hist):
     """L2140: a compaction that records NoAdmissions for a session under which a key was admitted."""
     h.preamble()
     k2 = replenish(h, 1, 1, caller="bob", session=7, token="restock-b", conn=2)
-    h.entry("retirement", {"key": k2})
-    h.entry("sessionClose", {"session": 7})
-    seq, _ = h.entry("sessionCompact", {"session": 7, "disposition": "noAdmissions"})
+    h.retire(k2)
+    h.close(7)
+    seq, _ = h.compact(7, "noAdmissions")
     h.mark("reject", seq)
 
 
@@ -704,8 +784,8 @@ def r_l2140_disposition_after_none(h: Hist):
     """L2140, §1.5: a disposition once dropped is not given again (none, then a disposition)."""
     h.preamble()
     k, b = sale("alice", 9, "order-x")
-    h.entry("sessionClose", {"session": 9})
-    h.entry("sessionCompact", {"session": 9, "disposition": "noAdmissions"})
+    h.close(9)
+    h.compact(9, "noAdmissions")
     h.invoke("alice", 1, "a-1", "lookup", k, b)
     h.status(k, 5)
     h.reply(1, "a-1", {"kind": "sessionRetired", "disposition": None})
@@ -735,7 +815,7 @@ def r_l2144_committed_after_retired_received(h: Hist):
     b = binding("replenish:", [1])
     h.invoke("alice", 1, "a-2", "lookup", k, b)
     h.status(k, "committed")
-    h.entry("retirement", {"key": k})
+    h.retire(k)
     h.invoke("alice", 2, "a-3", "lookup", k, b)
     h.status(k, "retiredRequest")
     h.reply(2, "a-3", {"kind": "retiredRequest", "disposition": "wasCommitted"})
@@ -916,7 +996,7 @@ def r_v_reread_completion(h: Hist):
     k = replenish(h, 1, 1)
     h.invoke("alice", 1, "a-2", "lookup", k, binding("replenish:", [1]))
     h.status(k, "committed")
-    h.entry("retirement", {"key": k})
+    h.retire(k)
     h.mark("reject", h.reply(1, "a-2", {"kind": "retiredRequest", "disposition": "wasCommitted"}))
 
 
@@ -1050,6 +1130,231 @@ def r_rejection_enqueues(h: Hist):
     seq, _ = h.complete(k, b, ("rejected", 1, SOLD_OUT), effects=eff)
     h.mark("reject", seq)
     h.reply(3, "c-1", h.resp(k))
+
+
+# ----- version 2: retirement, sessions, the ledger, checkpoints, reservations (§1.5, §1.1.1) -------
+
+
+@fixture
+def a_v2_retirement_across_terms(h: Hist):
+    """§1.5 'Retirement', 'Elapsed time across a change of leader', §1.4 rule 2: a committed and a
+    rejected key are included in a qualifying manifest; term 1 credits half of T_retire after the
+    inclusion's tick, term 2's first tick (another leader's timer, read lower) credits nothing, its
+    next tick the rest; both keys retire in one retirement, one named by its digest alone. Lookups
+    observe RetiredRequest with each disposition (answers 8 and 9 of the port's edition MT-1), and a
+    retry under another binding is answered RetiredRequest (rule 2 before rule 3)."""
+    h.preamble()
+    replenish(h, 1, 1)
+    kb, bb = sale("bob", 6, "order-b")
+    h.invoke("bob", 2, "b-1", "request", kb, bb)
+    h.complete(kb, bb, ("committed", 0, [ship("order-b")]))
+    h.reply(2, "b-1", h.resp(kb))
+    kc, bc = sale("carol", 7, "order-c")
+    h.invoke("carol", 3, "c-1", "request", kc, bc)
+    h.complete(kc, bc, ("rejected", 1, SOLD_OUT))
+    h.reply(3, "c-1", h.resp(kc))
+    h.include()
+    h.tick(RETIRE_SPAN // 2)
+    h.fault("crash")
+    h.new_term()
+    h.reading = 2_000
+    h.tick(0)
+    h.tick(RETIRE_SPAN - RETIRE_SPAN // 2)
+    h.retirement(kb, kc, digest_only=[kc])
+    h.invoke("bob", 2, "b-2", "lookup", kb, bb)
+    h.status(kb, 8)
+    h.reply(2, "b-2", {"kind": "retiredRequest", "disposition": "wasCommitted"})
+    h.invoke("carol", 3, "c-2", "request", kc, bc)
+    h.status(kc, 9)
+    h.reply(3, "c-2", {"kind": "retiredRequest", "disposition": "wasRejected"})
+    other = binding("sellOneFor:", ["order-b2"])
+    h.invoke("bob", 2, "b-3", "request", kb, other)
+    h.status(kb, 8)
+    h.reply(2, "b-3", {"kind": "retiredRequest", "disposition": "wasCommitted"})
+
+
+@fixture
+def a_v2_reservations(h: Hist):
+    """§1.1.1: the header's first ranges hold two blocks of each kind; after two terms the home
+    commits its second reservations, and a repeat of number 2 with the same range changes nothing;
+    the third term's block lies in the second ranges, and a sale allocates its effect ID there."""
+    h.profile_v2.update({"oids": [1, 32768], "effectIds": [1, 512]})
+    h.preamble()
+    replenish(h, 1, 1)
+    h.fault("crash")
+    h.new_term()
+    h.reserve("oids", 2, [1 << 20 | 1, 1 << 21])
+    h.reserve("effectIds", 2, [1 << 16 | 1, 1 << 17])
+    h.reserve("oids", 2, [1 << 20 | 1, 1 << 21])
+    h.fault("crash")
+    h.term += 1
+    h.block(serials=[1 << 20 | 1, (1 << 20) + 16384], effects=[1 << 16 | 1, (1 << 16) + 256])
+    k, b = sale("bob", 6, "order-b")
+    h.invoke("bob", 2, "b-1", "request", k, b)
+    h.complete(k, b, ("committed", 0, [ship("order-b")]))
+    h.reply(2, "b-1", h.resp(k))
+
+
+@fixture
+def r_v2_retired_before_retirement(h: Hist):
+    """§1.4 rule 2: RetiredRequest from an observation logged before the key's retirement."""
+    h.preamble()
+    k = replenish(h, 1, 1)
+    h.invoke("alice", 1, "a-2", "lookup", k, binding("replenish:", [1]))
+    h.status(k, 8)
+    h.mark("reject", h.reply(1, "a-2", {"kind": "retiredRequest", "disposition": "wasCommitted"}))
+    h.retire(k)
+
+
+@fixture
+def r_v2_retirement_records_wrong_disposition(h: Hist):
+    """§1.4, §1.5: a retirement that records a committed key as WasRejected."""
+    h.preamble()
+    k = replenish(h, 1, 1)
+    seq, _ = h.retire(k, disposition="wasRejected")
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_completes_after_retirement(h: Hist):
+    """§1.5: a retired key is never executed as new: it completes again after its retirement."""
+    h.preamble()
+    k = replenish(h, 1, 1)
+    h.retire(k)
+    h.invoke("alice", 1, "a-2", "request", k, binding("replenish:", [1]))
+    first = h.done[kid(k)]
+    seq, _ = h.complete(k, binding("replenish:", [1]), ("committed", 2, []))
+    h.done[kid(k)] = first
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_retired_without_inclusion(h: Hist):
+    """§1.5, condition 2: a retirement with no verified inclusion of the completion before it,
+    however long the ledger has run."""
+    h.preamble()
+    k = replenish(h, 1, 1)
+    h.tick(0)
+    h.tick(RETIRE_SPAN)
+    seq, _ = h.retirement(k)
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_retired_before_t_retire(h: Hist):
+    """§1.5, condition 3, 'Elapsed time across a change of leader': term 1 credits less than
+    T_retire after the inclusion; term 2's first tick reads far beyond, and credits nothing, as the
+    time between terms; its next tick adds too little."""
+    h.preamble()
+    k = replenish(h, 1, 1)
+    h.include()
+    h.tick(RETIRE_SPAN // 2)
+    h.fault("crash")
+    h.new_term()
+    h.tick(10 * RETIRE_SPAN)
+    h.tick(RETIRE_SPAN // 4)
+    seq, _ = h.retirement(k)
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_retirement_of_an_unknown_digest(h: Hist):
+    """§1.5, condition 1: a retirement naming, by its digest alone, a key with no completion."""
+    h.preamble()
+    replenish(h, 1, 1)
+    h.include()
+    h.tick(RETIRE_SPAN)
+    ghost = key("alice", 5, "never-ran")
+    seq, _ = h.entry("retirement", {"keys": [{"keyDigest": key_digest(ghost), "disposition": "wasCommitted"}]})
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_compacted_before_t_retire(h: Hist):
+    """§1.5, condition 4 of a compaction: T_retire has not elapsed since the verified inclusion of
+    the session's close."""
+    h.preamble()
+    h.close(9)
+    h.include()
+    h.tick(RETIRE_SPAN // 3)
+    seq, _ = h.compact(9, "noAdmissions", wait=False)
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_tick_committed_not_below(h: Hist):
+    """§1.5 'Ticks': a tick whose committed position is its own index."""
+    h.preamble()
+    seq, _ = h.tick(1_000, committed=h.index + 1)
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_tick_reading_runs_back(h: Hist):
+    """§1.5 'Ticks', Appendix A: one leader's ticks whose readings decrease in log order."""
+    h.preamble()
+    h.tick(5_000_000)
+    seq, _ = h.tick(-1_000_000)
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_inclusion_without_cut(h: Hist):
+    """§1.5: an inclusion naming a checkpoint cut with no cut entry after it."""
+    h.preamble()
+    replenish(h, 1, 1)
+    h.reading += 100_000
+    seq, _ = h.entry("checkpointControl", {"control": "inclusion", "cut": h.index, "holders": [1, 2, 3],
+                                            "committed": h.index, "reading": h.reading})
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_inclusion_on_one_voter(h: Hist):
+    """§1.5, Appendix A: an inclusion recorded on one voter's verified copy, which does not qualify."""
+    h.preamble()
+    replenish(h, 1, 1)
+    seq, _ = h.include(holders=(2,))
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_block_outside_reservations(h: Hist):
+    """§1.1.1: a new leader's block beyond the header's first range, with no further reservation."""
+    h.profile_v2.update({"oids": [1, 16384]})
+    h.version = 2
+    h.preamble()
+    replenish(h, 1, 1)
+    h.fault("crash")
+    h.term += 1
+    seq, _ = h.block()
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_range_number_out_of_order(h: Hist):
+    """§1.1.1 and the format's numbering: reservation 3 of OIDs where only the first is held."""
+    h.preamble()
+    seq, _ = h.reserve("oids", 3, [1 << 21 | 1, 1 << 22])
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_range_given_again(h: Hist):
+    """§1.1.1: a held reservation named again with another range."""
+    h.preamble()
+    h.reserve("effectIds", 2, [1 << 16 | 1, 1 << 17])
+    seq, _ = h.reserve("effectIds", 2, [1 << 17 | 1, 1 << 18])
+    h.mark("reject", seq)
+
+
+@fixture
+def r_v2_header_t_retire_too_short(h: Hist):
+    """Appendix A: T_retire scaled below 60 seconds (a finding of the header, at no event)."""
+    h.profile_v2.update({"retireMicros": 1_000_000})
+    h.version = 2
+    h.preamble()
+    h.mark("reject", 0)
 
 
 def main():
