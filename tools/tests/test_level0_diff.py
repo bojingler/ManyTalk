@@ -7,23 +7,31 @@ tests flag on against off with the level0 names left out (and only between singl
 seed), the required passes; the workloads and tests commands over stand-in manytalk binaries,
 one of them answering a different digest under the flag for one seed, and since slice WS-D9.2 their
 broad form (ADR-028 K.3); the trace check over hand-written logs (K.2); and the committed list,
-conformance/level0-trace-tests.toml, naming tests the corpus defines."""
+conformance/level0-trace-tests.toml, naming tests the corpus defines. Since slice WS-J1c the JIT's
+differential (ADR-036 B.8): --complete-pair's every test run and --jit-stats' counts, the workloads'
+jit form and the rows command over stand-ins (no form under --reference, a run that compiled
+nothing reported, each configuration's settings and no other), the rows' loops platform_costs'
+verbatim, and scripts/check.sh's soak selection the stage-6 gate's."""
 
 from __future__ import annotations
 
 import functools
 import json
+import os
+import re
 import stat
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import REPO, ToolCase
 
 import conformance_sync
 import level0_diff
+from test_stage7_gate import filters_of
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "level0_diff"
 ORACLE = FIXTURES / "oracle.json"
@@ -172,6 +180,91 @@ class SeededDisagreementTests(unittest.TestCase):
         self.assertIsNone(level0_diff.parse_workload_line(""))
 
 
+class JitPairingTests(unittest.TestCase):
+    """Slice WS-J1c (ADR-036 B.8): the pairing's two additions for the JIT's differential."""
+
+    def write(self, root: Path, name: str, tests: list[str]) -> Path:
+        path = root / f"{name}.json"
+        entries = [{"test": t, "status": "passed"} for t in tests]
+        path.write_text(json.dumps({"version": 1, "run": {"mode": "parallel", "seed": 1}, "results": entries}),
+                        encoding="utf-8", newline="\n")
+        return path
+
+    def test_a_complete_pair_names_the_tests_the_flagged_run_never_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests = [f"P.C>>test{k}" for k in range(8)]
+            oracle, whole, part = (self.write(root, "oracle", tests), self.write(root, "whole", tests),
+                                   self.write(root, "part", tests[:1]))
+            code, out, _ = run("results", "--complete-pair", str(oracle), str(whole))
+            self.assertEqual(code, 0, out)
+            # As a plain pair a part agrees; as a complete pair its seven missing tests are one
+            # disagreement naming five of them.
+            self.assertEqual(run("results", "--pair", str(oracle), str(part))[0], 0)
+            code, out, _ = run("results", "--complete-pair", str(oracle), str(part))
+            self.assertEqual(code, 1, out)
+            found = disagreements(out)
+            self.assertEqual(len(found), 1, out)
+            self.assertIn("7 test(s) of the oracle", found[0])
+            self.assertIn("P.C>>test1, P.C>>test2, P.C>>test3, P.C>>test4, P.C>>test5 and 2 more", found[0])
+            # Several files on the flagged side count together.
+            rest = self.write(root, "rest", tests[1:])
+            self.assertEqual(run("results", "--complete-pair", str(oracle), f"{part},{rest}")[0], 0)
+
+    def test_the_jit_stats_must_count_compiled_methods(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            oracle = self.write(root, "oracle", ["P.C>>testA"])
+            good, idle, empty = root / "good.stats", root / "idle.stats", root / "empty.stats"
+            good.write_text("jit-stats: test --jit on: compiled=18910 refused=0 code_bytes=1\n", encoding="utf-8")
+            idle.write_text("jit-stats: test --jit on: compiled=0 refused=0\n", encoding="utf-8")
+            empty.write_text("", encoding="utf-8")
+            code, out, _ = run("results", "--pair", str(oracle), str(oracle), "--jit-stats", str(good))
+            self.assertEqual(code, 0, out)
+            self.assertIn("the JIT compiled 18910 method(s) and block(s)", out)
+            code, out, _ = run("results", "--pair", str(oracle), str(oracle), "--jit-stats",
+                               f"{good},{idle}", "--jit-stats", str(empty), "--jit-stats", str(root / "absent.stats"))
+            self.assertEqual(code, 1, out)
+            found = disagreements(out)
+            self.assertEqual(len(found), 3, out)
+            self.assertIn("compiled nothing (compiled=0)", found[0])
+            self.assertIn("no jit-stats line", found[1])
+            self.assertIn("no JIT counts to read", found[2])
+        self.assertEqual(level0_diff.jit_compiled("noise\njit-stats: a: compiled=3 b\njit-stats: c\n"), [3, 0])
+        # Neither --pair nor --complete-pair: invalid input.
+        self.assertEqual(run("results", "--jit-stats", "x")[0], 2)
+
+
+class JitInputsTests(unittest.TestCase):
+    """Slice WS-J1c: what the JIT's differential runs is what it says — the rows' loops
+    platform_costs' (tx_costs' Plain verbatim), check.sh's soak selection the stage-6 gate's."""
+
+    def test_the_rows_loops_are_platform_costs(self):
+        bench = (REPO / "crates" / "mt-conformance" / "benches" / "platform_costs.rs").read_text(encoding="utf-8")
+        # The Rust source's text as the string it compiles to: continuation lines joined, the
+        # backslashes unescaped.
+        flat = re.sub(r"\\\n\s*", "", bench).replace("\\\\", "\\")
+        plain = re.search(r'const PLAIN: &str = "(.*?)";', flat, re.DOTALL).group(1)
+        for name, doit in level0_diff.JIT_ROWS.items():
+            body = re.search(r"do: \[ :i \| (.*?) \]\. \(", doit).group(1)
+            check = re.search(r"\]\. \((.*)\) ifFalse:", doit).group(1)
+            if name == "Plain":
+                self.assertIn(f"do: [ :i | {body} ]", plain)
+                continue
+            if name == "block":
+                # WS-J0A's row, in the bench's form but not among its rows.
+                self.assertEqual(body, "x := b value: i")
+                continue
+            # A timed_loop row's body and check are string arguments; garbage's are in its format!.
+            for text in (body, check):
+                self.assertTrue(f'"{text}"' in flat or f"do: [ :i | {text} ]" in flat or f"({text})" in flat,
+                                f"{name}: {text!r} is not platform_costs'")
+
+    def test_check_sh_soaks_the_stage6_selection(self):
+        self.assertEqual(filters_of("jit_soak_filters", REPO / "scripts" / "check.sh"),
+                         filters_of("soak_filters", REPO / "scripts" / "stage6-gate.sh"))
+
+
 class CommittedTraceListTests(unittest.TestCase):
     def test_the_committed_list_names_scripted_tests_the_corpus_defines(self):
         names = level0_diff.load_trace_tests(level0_diff.TRACE_TESTS)
@@ -187,7 +280,7 @@ class CommittedTraceListTests(unittest.TestCase):
 # digest one character off, the seeded disagreement.
 WORKLOAD_STANDIN = textwrap.dedent('''\
     #!/usr/bin/env python3
-    import re, sys
+    import os, re, sys
     args = sys.argv[1:]
     program = args[args.index("--eval") + 1]
     seed = re.search(r"seed: (\\d+)", program).group(1)
@@ -200,8 +293,53 @@ WORKLOAD_STANDIN = textwrap.dedent('''\
     candidates = (5 if flagged else 0)
     attempted = (0 if mode else 2) if flagged else 0
     segments = 3 if broad and "NOSEGMENT" not in program else 0
+    # Since slice WS-J1c: --jit on, refused under the reference executor (B.8), writes its counts
+    # (nothing compiled when the program says INTERPRETED) and at seed 5 on one worker answers a
+    # digest one character off, the JIT's seeded disagreement.
+    if "--jit" in args:
+        if "--reference" in args or ("--parallel" not in args and "--workers" not in args):
+            sys.exit(2)
+        compiled = 0 if "INTERPRETED" in program else 7
+        with open(os.environ["MANYTALK_JIT_STATS"], "a") as f:
+            f.write(f"jit-stats: run: compiled={compiled} refused=0\\n")
+        if seed == "5" and "--workers" in args and "AGREE" not in program:
+            digest = f"#(#numeric {seed} 'z')"
     text = f"{candidates} {attempted} {segments} {digest}"
     print("'" + text.replace("'", "''") + "'")
+''')
+
+# A stand-in manytalk for the rows command (slice WS-J1c): `run ... --eval DOIT` answers a final
+# state taken from the doit's text; with the JIT on it writes its counts (nothing compiled under
+# NOJIT_ROWS) and, under the exit stress, answers Plain's state one element longer, the seeded
+# disagreement; a run whose MANYTALK_ settings are not its configuration's alone exits 3, so that a
+# run inheriting another's settings shows.
+ROWS_STANDIN = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import os, sys
+    args = sys.argv[1:]
+    doit = args[args.index("--eval") + 1]
+    jit = "--jit" in args
+    names = ("MANYTALK_JIT", "MANYTALK_JIT_STRESS", "MANYTALK_JIT_CODE_BUDGET", "MANYTALK_GC_STRESS",
+             "MANYTALK_GC_FROZEN_CODE")
+    settings = {k: v for k, v in os.environ.items() if k in names}
+    if not jit:
+        allowed = {}
+    elif "--gc-frozen-code" in args:
+        allowed = {"MANYTALK_GC_STRESS": "1000"}
+    elif set(settings) <= {"MANYTALK_JIT_STRESS", "MANYTALK_JIT_CODE_BUDGET"} and len(settings) <= 1:
+        allowed = settings
+    else:
+        allowed = None
+    if settings != allowed or (jit and "--reference" in args):
+        sys.exit(3)
+    if jit:
+        compiled = 0 if os.environ.get("NOJIT_ROWS") else 11
+        with open(os.environ["MANYTALK_JIT_STATS"], "a") as f:
+            f.write(f"jit-stats: run: compiled={compiled}\\n")
+    state = "#(" + doit.split("[ :i | ")[1][:20] + ")"
+    if jit and settings.get("MANYTALK_JIT_STRESS") == "exit" and "oc addLast:" in doit:
+        state = state.replace(")", " 1)")
+    print(state)
 ''')
 
 # A stand-in manytalk for the tests command: `test ... --coverage -o FILE` writes a results file
@@ -306,6 +444,53 @@ class StandInTests(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertTrue(all("no segment was opened" in d for d in disagreements(out)), out)
             self.assertEqual(len(disagreements(out)), 3, out)
+
+    def test_the_jit_form_runs_under_the_parallel_executor_alone_and_needs_compiled_code(self):
+        # ADR-036 B.8, D.4 (b) (slice WS-J1c): --form jit runs --workers 1 --jit on and --parallel
+        # --jit on against the oracle, never --reference --jit on (the stand-in exits 2 there, as
+        # the binary's usage error), asks no attempt, and reports a run whose JIT compiled nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            manytalk = self.standin(Path(tmp), WORKLOAD_STANDIN)
+            code, out, _ = run("workloads", "--manytalk", str(manytalk), "--seeds", "4..5", "--form", "jit")
+            self.assertEqual(code, 1, out)
+            found = disagreements(out)
+            self.assertEqual(len(found), 1, out)
+            self.assertIn("workload seed 5: the digest under --workers 1 --jit on differs from the oracle's", found[0])
+            self.assertIn("6 run(s)", out)
+            code, out, _ = run("workloads", "--manytalk", str(manytalk), "--seeds", "4..5", "--form", "jit",
+                               "--expression", "(Level0Workload seed: {seed}) digest \"AGREE\"")
+            self.assertEqual(code, 0, out)
+            code, out, _ = run("workloads", "--manytalk", str(manytalk), "--seeds", "1..1", "--form", "jit",
+                               "--expression", "(Level0Workload seed: {seed}) digest \"INTERPRETED\"")
+            self.assertEqual(code, 1, out)
+            self.assertEqual(len(disagreements(out)), 2, out)
+            self.assertTrue(all("the JIT compiled nothing" in d for d in disagreements(out)), out)
+
+    def test_the_rows_compare_each_configuration_with_the_oracle(self):
+        # Slice WS-J1c: every row under --reference and the five configurations, each with its
+        # own settings alone whatever the environment holds; the seeded difference (Plain under the
+        # exit stress) is the one disagreement; a configuration whose JIT compiled nothing is
+        # reported.
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+                os.environ, {"MANYTALK_JIT_STRESS": "exit", "MANYTALK_GC_STRESS": "7", "MANYTALK_JIT": "on"}):
+            manytalk = self.standin(Path(tmp), ROWS_STANDIN)
+            code, out, err = run("rows", "--manytalk", str(manytalk), "--iterations", "300")
+            self.assertEqual(code, 1, out + err)
+            found = disagreements(out)
+            self.assertEqual(len(found), 1, out)
+            self.assertIn("row Plain: the final state under --workers 1 --jit on, MANYTALK_JIT_STRESS=exit differs",
+                          found[0])
+            self.assertIn(f"{(len(level0_diff.JIT_ROWS) - 1) * 5 + 5} workload run(s)", out)
+            code, out, _ = run("rows", "--manytalk", str(manytalk), "--row", "loop", "--row", "block")
+            self.assertEqual(code, 0, out)
+            self.assertIn("row block at 20000 iterations: 5 configuration(s), every final state the oracle's", out)
+            with mock.patch.dict(os.environ, {"NOJIT_ROWS": "1"}):
+                code, out, _ = run("rows", "--manytalk", str(manytalk), "--row", "send")
+            self.assertEqual(code, 1, out)
+            self.assertEqual(len(disagreements(out)), 5, out)
+            self.assertTrue(all("the JIT compiled nothing" in d for d in disagreements(out)), out)
+            self.assertEqual(run("rows", "--manytalk", str(manytalk), "--row", "nothing")[0], 2)
+            self.assertEqual(run("rows", "--manytalk", str(manytalk), "--iterations", "99")[0], 2)
 
     def test_the_tests_command_runs_each_form(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -290,7 +290,8 @@ python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json"
     --record target/test-binaries.json --logs "$check_dir/test-binaries"
 
 step "the whole image suite, the reference executor, on the release binary (WS-K14; the suite's per-test limits need it)"
-./target/release/manytalk test --image target/check-level0/kernel.mtimage
+# Since slice WS-J1c with its results file, the oracle of the JIT's differential below.
+./target/release/manytalk test --image target/check-level0/kernel.mtimage --coverage -o "$check_dir/reference.json"
 
 step "Conformance-LevelZero under --level0, the parallel executor (ADR-022 K.5)"
 ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 --parallel \
@@ -329,6 +330,124 @@ MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
 step "the image suite under --gc-compact always, without the region (--gc-frozen-code off), 15 workers, MANYTALK_GC_STRESS=10000 (ADR-034 E.4, ADR-033 H.3)"
 MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
     --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always --gc-frozen-code off
+
+# --- The JIT's gates (ADR-036 B.8, B.11; slice WS-J1c) --------------------------------------------
+# The differential: the image suite, the stage-6 soak's selection over seeds 1..20 and
+# tools/level0_diff.py's workloads (the stage-7 and stage-8 gates' kinds over seeds 1..50) and rows
+# (E.5's rows' final states, Plain's whole state among them) under --parallel --jit on against the
+# reference executor's run above, the oracle (B.8), through tools/level0_diff.py's pairing: every
+# outcome and message equal once the seed prefix is dropped (ADR-022 F.2), every test of the whole
+# suite run, each run's JIT counting methods compiled. Beside it each mechanism once, not every
+# product: B.1's exit stress with A.4's flush under a 1M code budget and B.2's collections moving
+# methods (the frozen code region off, MANYTALK_GC_STRESS) in one run of the release binary; and
+# the verifying binary with the JIT on — B.5's bypass test (barrier-verify: compiled code's stores
+# exit to the interpreter's set_slot there, ADR-033's amendment, so that any other store shows) and
+# the region's write guard (frozen-verify), B.2's GC stress, --gc-compact always and the heap
+# verifier after every collection. Each suite runs its tests one at a time, a core or two, so the
+# three lanes run side by side with nothing else beside them. Where the system gives no executable
+# memory — anything but macOS on arm64 until slice J2 — `--jit on` runs interpreted with one notice
+# (C.1): the step prints it and skips, its runs being the parallel executor's again.
+jit_soak_filters=(
+    --filter Conformance- --filter Examples-ProgrammingModel --filter SchedulerTest
+    --filter ConcurrencyFacilitiesTest --filter HandOverTest --filter SharedCellLitmusTest
+    --filter TaskSchedulingTest --filter RuntimeTablesTest --filter ReferenceFreeValueTest
+    --filter ExportProjectionTest --filter ActorTest --filter PrimitiveBarrierTest
+    --filter TranscriptServiceTest --filter SystemChangeNotifierTest --filter BorrowTest
+    --filter AllocationLeaseTest --filter TaskScopeTest --filter ParallelCollectionTest
+    --filter ReductionTest --filter StructuredPlanTest --filter StructuredTurnTest
+    --filter CapturePlanTest --filter TransactionTest --filter TransactionLitmusTest
+    --filter SharedRegionTest --filter AwaitAccessTest --filter TransactionFailureTest
+    --filter SharedDictionaryTest --filter SharedQueueTest
+    --filter NestedTransactionTest --filter TransactionalCollectionTest --filter FamilyLitmusTest
+    --filter ChildFailureExportTest --filter TransactionLocalGrantTest
+    --filter FamilyDiagnosticsTest
+    --filter 'ToolSessionTest>>testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics'
+    --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'
+    --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest
+)
+step "the JIT's differential and stresses, --jit on against the reference executor, three lanes side by side (ADR-036 B.8, B.1, A.4, B.2, B.5; slice WS-J1c)"
+jit_dir=$check_dir/jit
+jit_image=target/check-level0/kernel.mtimage
+jit_release=./target/release/manytalk
+rm -rf "$jit_dir"
+mkdir -p "$jit_dir"
+jit_off=$("$jit_release" run --image "$jit_image" --parallel --jit on --eval nil 2>&1 > /dev/null \
+    | grep 'the JIT is off' || true)
+if [[ -n $jit_off ]]; then
+    echo "check.sh: the JIT's gates skip on this system, where --jit on runs interpreted: $jit_off"
+else
+    # jit_suite NAME BINARY [VARIABLE=VALUE...] -- OPTIONS...: the image suite with the JIT on, its
+    # results file and its JIT counts in $jit_dir, no setting of the JIT or the collector inherited.
+    jit_suite() {
+        local name=$1 binary=$2 settings=()
+        shift 2
+        while [[ $1 != -- ]]; do
+            settings+=("$1")
+            shift
+        done
+        shift
+        printf '%s %s: %s %s test --jit on %s\n' "$(date +%H:%M:%S)" "$name" "${settings[*]-}" "$binary" "$*"
+        env -u MANYTALK_JIT -u MANYTALK_JIT_STRESS -u MANYTALK_JIT_CODE_BUDGET -u MANYTALK_GC_STRESS \
+            -u MANYTALK_GC_FROZEN_CODE MANYTALK_JIT_STATS="$jit_dir/$name.stats" ${settings[@]+"${settings[@]}"} \
+            "$binary" test --image "$jit_image" --jit on "$@" --coverage -o "$jit_dir/$name.json"
+    }
+    jit_lane_stress() {
+        jit_suite stress "$jit_release" MANYTALK_JIT_STRESS=exit MANYTALK_JIT_CODE_BUDGET=1M \
+            MANYTALK_GC_STRESS=10000 -- --parallel --gc-frozen-code off --timeout 60
+    }
+    jit_lane_verify() {
+        jit_suite verify ./target/barrier-verify/release/manytalk MANYTALK_GC_STRESS=10000 -- --parallel \
+            --gc-compact always --gc-frozen-code on --timeout 60
+    }
+    # Each of the lane's runs whatever another answered; the lane fails when one did.
+    jit_lane_differential() {
+        local failed=0
+        jit_suite parallel "$jit_release" -- --parallel || failed=1
+        jit_suite soak "$jit_release" -- --parallel --seeds 1..20 --test-budget 100 "${jit_soak_filters[@]}" \
+            || failed=1
+        python3 -B tools/level0_diff.py workloads --manytalk "$jit_release" --image "$jit_image" \
+            --seeds 1..50 --form jit || failed=1
+        python3 -B tools/level0_diff.py workloads --manytalk "$jit_release" --image "$jit_image" \
+            --seeds 1..50 --form jit --expression '(Level0Workload seed: {seed} kinds: #(#stores #shared #recovered)) digest' \
+            || failed=1
+        python3 -B tools/level0_diff.py rows --manytalk "$jit_release" --image "$jit_image" || failed=1
+        return $failed
+    }
+    jit_lanes=(stress verify differential)
+    jit_pids=()
+    for lane in "${jit_lanes[@]}"; do
+        ( "jit_lane_$lane" ) > "$jit_dir/lane-$lane.log" 2>&1 &
+        jit_pids+=("$!")
+    done
+    jit_failed=()
+    for i in "${!jit_lanes[@]}"; do
+        status=0
+        wait "${jit_pids[$i]}" || status=$?
+        printf '\n---- the JIT'"'"'s lane %s (%s) ----\n' "${jit_lanes[$i]}" "$jit_dir/lane-${jit_lanes[$i]}.log"
+        cat "$jit_dir/lane-${jit_lanes[$i]}.log"
+        if [[ $status -ne 0 ]]; then
+            printf 'check.sh: the JIT'"'"'s lane %s FAILED (exit %d)\n' "${jit_lanes[$i]}" "$status"
+            jit_failed+=("${jit_lanes[$i]}")
+        fi
+    done
+    # The pairing, whatever a lane answered, so that a failure names every disagreement.
+    status=0
+    python3 -B tools/level0_diff.py results \
+        --complete-pair "$check_dir/reference.json" "$jit_dir/parallel.json" \
+        --complete-pair "$check_dir/reference.json" "$jit_dir/stress.json" \
+        --complete-pair "$check_dir/reference.json" "$jit_dir/verify.json" \
+        --pair "$check_dir/reference.json" "$jit_dir/soak.json" \
+        --jit-stats "$jit_dir/parallel.stats,$jit_dir/stress.stats,$jit_dir/verify.stats,$jit_dir/soak.stats" \
+        || status=$?
+    if [[ $status -ne 0 ]]; then
+        jit_failed+=(pairing)
+    fi
+    if [[ ${#jit_failed[@]} -gt 0 ]]; then
+        echo "check.sh: the JIT's gates FAILED: ${jit_failed[*]}"
+        exit 1
+    fi
+fi
+# --- The end of the JIT's gates ------------------------------------------------------------------
 
 step "cargo test --features level0-bound (the census: its unit tests and the fresh test end to end)"
 cargo test -p mt-interp --lib --features mt-interp/level0-bound -- level0_bound
