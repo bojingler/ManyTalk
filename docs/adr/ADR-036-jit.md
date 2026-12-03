@@ -1707,7 +1707,9 @@ flushes). Its findings and what became of them:
    And the `isb` record (the generation a JIT's thread synchronised at) is tied to the thread: `Jit`
    is `Send` (an interpreter, which holds it, moves to its worker's thread), so `Jit::run` compares
    a per-thread token and owes a thread it has not run on an `isb`
-   (`a_jit_moved_to_another_thread_synchronises_it_afresh`).
+   (`a_jit_moved_to_another_thread_synchronises_it_afresh`), as does every helper returning into
+   compiled code (the re-review of def8e510: a runtime may run the lent JIT on another thread inside
+   a helper; `a_helper_returning_into_code_synchronises_its_own_thread`).
 3. *Should fix, fixed — made structural* (the integrator's decision): an inline cache's hit compared
    the receiver's class index alone, so a receiver `send_prelude` acts on that keeps an ordinary
    receiver's class index (TESSERA's stand-in) would have hit a cache an ordinary receiver filled.

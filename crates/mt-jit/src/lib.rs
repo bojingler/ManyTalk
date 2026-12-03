@@ -1546,6 +1546,10 @@ fn back_into_code(
             b: u64::from(cause),
         };
     }
+    // B.6 on this thread (the re-review of def8e510): a runtime may have run the JIT it was lent
+    // on another thread meanwhile, whose record of the generation it synchronised at is not this
+    // thread's.
+    jit.on_this_thread();
     Answer {
         a: answer,
         b: u64::from(std::mem::take(&mut jit.isb)),

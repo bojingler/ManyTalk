@@ -722,6 +722,107 @@ mod arm64 {
         assert!(jit.isb, "another thread owes an isb");
     }
 
+    /// A runtime that runs the JIT it is lent on another thread inside a helper (the re-review of
+    /// def8e510): its send activates a method of no temporaries, its `top_entry` claims the JIT
+    /// for a thread of its own and answers no entry.
+    struct ThreadHopper {
+        heap: Heap,
+        epoch: AtomicU64,
+    }
+
+    impl Runtime for ThreadHopper {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _: &mut Process, _: u32) -> bool {
+            false
+        }
+
+        fn send(
+            &mut self,
+            process: &mut Process,
+            _: crate::SendKind,
+            _: u32,
+        ) -> crate::SendOutcome {
+            let base = process.stack.len();
+            let receiver = process.stack[base - 1];
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, Oop::NULL, base, 0, receiver));
+            crate::SendOutcome::Went(None)
+        }
+
+        fn top_entry(&mut self, jit: &mut Jit, _: &mut Process) -> Option<crate::EntryPoint> {
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    jit.on_this_thread();
+                    jit.isb = false;
+                });
+            });
+            None
+        }
+    }
+
+    /// B.6 per thread in the helpers (the re-review of def8e510): a helper returning into
+    /// compiled code claims the JIT for its thread again, owing it an `isb`, whatever another
+    /// thread did with the JIT meanwhile.
+    #[test]
+    fn a_helper_returning_into_code_synchronises_its_own_thread() {
+        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let mut rt = ThreadHopper {
+            heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
+        };
+        let mut jit = Jit::new(std::sync::Arc::clone(&region));
+        let mut code = Vec::new();
+        Instruction::PushSelf.encode(&mut code);
+        Instruction::Send {
+            selector: 0,
+            arity: 0,
+        }
+        .encode(&mut code);
+        Instruction::PushThisContext.encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let idx = add(&mut jit, 5);
+        jit.compile(idx, &info).unwrap();
+        let at = jit.entry(idx, 0, false).unwrap();
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        let (cause, _) = jit.run(&mut process, &mut rt, at, 1_000_000).unwrap();
+        assert_eq!(
+            cause,
+            crate::EXIT_REENTER,
+            "no entry: the callee left to run_jit"
+        );
+        assert_eq!(
+            jit.thread,
+            crate::thread_token(),
+            "the helper claimed the JIT for this thread again"
+        );
+    }
+
     /// `mov w0, #42; ret` written and published, called (C.5 item 2).
     fn published_42() -> (CodeRegion, usize) {
         let mut region = CodeRegion::new(1 << 16).expect("a MAP_JIT region");
