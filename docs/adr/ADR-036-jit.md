@@ -1880,7 +1880,12 @@ what became of them:
    entries into compiled code, a run that claims a budget must flush (the stress lane at least
    1 000 times, the rows' `16K` runs together at least once), a run that claims the exit stress
    must count stress exits, and the binary's "ignored" notice fails the run (`check.sh`'s
-   `jit_suite`, the rows and workloads in `tools/level0_diff.py`). SEEDSAFTER
+   `jit_suite`, the rows and workloads in `tools/level0_diff.py`). The block run again: clean, it
+   passed in 195 s; under the seed `interp` it failed — the pairing at `entries=0` in all four
+   runs and the stress lane at `flushes=0` and `exit_stress=0`, the workloads 100 disagreements
+   each, the rows 46 —; with the stress lane's budget dropped it failed at `flushes=1` (the 64M
+   default), and with it refused (`1MB`) the binary's notice failed the stress lane and the
+   pairing failed at `flushes=1`.
 2. *Fixed*: the skip followed the binary's notice, with the environment not cleared; now
    `uname -sm` decides, and the notice fails the step on macOS on arm64.
 3. *Fixed in the records*: the verify lane runs no compiled reference store; B.11 and the table
