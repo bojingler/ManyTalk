@@ -116,7 +116,11 @@ the checker written apart from the implementation (`tessera/docs/checker.md`,
 
 `TesseraNodeLoopTest` (in `Tessera-Node-Tests`) runs three real node loops in one process of
 the image: real loopback connections, real time, file stores on disks in memory. Use it to
-check what only real sockets and timers show. Two rules:
+check what only real sockets and timers show. `TesseraLeasedNodeLoopTest` runs its tests again
+under fencing mechanism 3 (§6.4.3), the identity authority's loop (`TesseraAuthorityLoop`) in a
+task of its own granting the voters' leases; its inbox takes `#crash` and `#restart`, so a test
+can take the authority away and bring it back. `TesseraAuthorityLoopTest` reaches that loop over
+real connections. Two rules:
 
 - **Bound every wait**, and stop the loops in `tearDown`. A home whose loop is gone answers
   itself, but a test left waiting holds a process.
@@ -128,9 +132,10 @@ check what only real sockets and timers show. Two rules:
 
 ## Processes
 
-`crates/manytalk/tests/tessera_nodes.rs` starts nodes as a deployment does
-(`tessera/docs/deploying.md`) and a caller beside them, and kills and restarts processes. Its
-gate case is §8's decisive test across processes, in two phases:
+`crates/manytalk/tests/tessera_nodes.rs` starts the identity authority and the nodes as a
+deployment does (`tessera/docs/deploying.md`), with 20-second leases (decision T39), and a
+caller beside them, and kills and restarts processes. Its gate case is §8's decisive test across
+processes, in two phases:
 
 1. A request commits at the leader. The harness kills the leader's process (`SIGKILL`); the
    caller's retry under the same key is answered from the record with the same receipt, and the
@@ -143,9 +148,18 @@ gate case is §8's decisive test across processes, in two phases:
 Its caller (`TesseraNodeCaller`) keeps what it sends and receives, the faults it sees, and the
 group's committed log a node gives it, as a history in the checker's format
 (`tessera/docs/history-format.md`); the checker written apart must accept it
-(`tessera/docs/checker.md`). Run it with `cargo test -p manytalk --test tessera_nodes`. Its
-processes build their own images and the killed nodes restart, so a run takes about two
-minutes.
+(`tessera/docs/checker.md`).
+
+Its third case takes the authority away (§7.2): a caller commits a new request every 100 ms and
+asks for a session every 2 s while the harness kills the authority for 5 s (no commit stops for
+more than 3 s, a session is refused only while it is away), for 30 s (commits stop once every
+lease has ended and resume within 30 s of its return), and with every node, the nodes started
+again from the facts they keep (nothing commits until it is back). A process started again
+there loads the image its first start built (`run --image`), so that the outage stays shorter
+than the margin.
+
+Run them with `cargo test -p manytalk --test tessera_nodes`. Their processes build their own
+images, so a run takes about three minutes.
 
 ## What to assert
 

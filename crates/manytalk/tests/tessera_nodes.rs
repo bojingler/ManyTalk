@@ -26,6 +26,11 @@
 //!   once, before, during or after the sale's commit and application, wherever the signal falls;
 //!   the retry sells once, a second buyer takes the last item, a third finds the stock sold out.
 //!
+//! The third case is the identity authority's outages across processes (TM4's slice 4f4, §7.2
+//! L2382–L2386): the same group under 20 s leases, a caller committing a new request every 100 ms
+//! and asking for a session every 2 s, while the harness kills the authority for 5 s, for 30 s,
+//! and with every node, the nodes started again from the deployment's facts they keep.
+//!
 //! The caller writes the run as a history in the format of `tessera/docs/history-format.md`: its
 //! invocations, replies and lost replies in the order it saw them, then the group's committed
 //! log as a node gives it. The checker written apart from the implementation
@@ -94,6 +99,28 @@ fn node(tessera: &Path, corpus: &Path, dir: &Path, more: &[&str]) -> Command {
             "--build-dir",
             dir.to_str().unwrap(),
         ])
+        .args(more);
+    command
+}
+
+/// The process `name` under `dir`: built from the project into `<dir>/<name>` (`node`), or, when
+/// `built`, started again from the image that build left there (`run --image`), which takes the
+/// same runtime options and needs no build.
+fn launch(
+    tessera: &Path,
+    corpus: &Path,
+    dir: &Path,
+    name: &str,
+    built: bool,
+    more: &[&str],
+) -> Command {
+    if !built {
+        return node(tessera, corpus, &dir.join(name), more);
+    }
+    let image = dir.join(name).join("Tessera.mtimage");
+    let mut command = common::manytalk_command();
+    command
+        .args(["run", "--image", image.to_str().unwrap()])
         .args(more);
     command
 }
@@ -279,12 +306,14 @@ type Ports<'a> = (&'a [u16], &'a [u16], u16);
 
 /// Starts the identity authority's process (TM4's slice 4f4) as a deployment starts it: a build
 /// directory and a data directory of its own under `dir`, listening on `port`, its lines tagged
-/// `AUTHORITY`. Its journal is in its data directory, so that a restart replays it.
+/// `AUTHORITY`. Its journal is in its data directory, so that a restart replays it; `built`
+/// starts it again from the image its first start built (`launch`).
 fn start_authority(
     tessera: &Path,
     corpus: &Path,
     dir: &Path,
     port: u16,
+    built: bool,
     lines: &Sender<(usize, String)>,
 ) -> Child {
     let data = dir.join("authority-data");
@@ -299,7 +328,7 @@ fn start_authority(
         "--eval",
         &eval,
     ];
-    let mut child = node(tessera, corpus, &dir.join("authority"), &more)
+    let mut child = launch(tessera, corpus, dir, "authority", built, &more)
         .stdout(Stdio::piped())
         .stderr(error_file(dir, "authority"))
         .spawn()
@@ -310,13 +339,15 @@ fn start_authority(
 
 /// Starts node `id` (1 to 3) of the group, as a deployment starts it: a build directory and a data
 /// directory of its own under `dir`, granted the other nodes' peer ports and the identity
-/// authority's port (T32).
+/// authority's port (T32); `built` starts it again from the image its first start built
+/// (`launch`).
 fn start_node(
     tessera: &Path,
     corpus: &Path,
     dir: &Path,
     id: usize,
     ports: Ports,
+    built: bool,
     lines: &Sender<(usize, String)>,
 ) -> Child {
     let (peers, clients, authority) = ports;
@@ -342,7 +373,7 @@ fn start_node(
         literal(clients)
     ));
     let more: Vec<&str> = more.iter().map(String::as_str).collect();
-    let mut child = node(tessera, corpus, &dir.join(format!("node{id}")), &more)
+    let mut child = launch(tessera, corpus, dir, &format!("node{id}"), built, &more)
         .stdout(Stdio::piped())
         .stderr(error_file(dir, &format!("node{id}")))
         .spawn()
@@ -412,9 +443,15 @@ fn node_after(line: &str, prefix: &str) -> usize {
 
 /// Kills node `id`'s process (`SIGKILL`: a crash) and waits for its end.
 fn kill_node(processes: &mut Processes, id: usize) {
-    let mut ended = processes.0[id - 1].take().expect("the node runs");
+    kill_slot(processes, id - 1);
+}
+
+/// Kills the process in `slot` (`SIGKILL`: a crash) and waits for its end: the nodes are in slots 0
+/// to 2, the identity authority in slot 3.
+fn kill_slot(processes: &mut Processes, slot: usize) {
+    let mut ended = processes.0[slot].take().expect("the process runs");
     ended.kill().expect("SIGKILL");
-    ended.wait().expect("the node ends");
+    ended.wait().expect("the process ends");
 }
 
 /// Restarts node `id` over its data directory and waits until it says it is ready.
@@ -428,7 +465,7 @@ fn restart_node(
     seen: &mut Vec<String>,
 ) {
     let (tessera, corpus, dir) = run;
-    let child = start_node(tessera, corpus, dir, id, ports, lines);
+    let child = start_node(tessera, corpus, dir, id, ports, false, lines);
     processes.0[id - 1] = Some(child);
     assert!(
         wait_until_ready(received, seen, id),
@@ -458,10 +495,10 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
     let mut seen = Vec::new();
     let mut processes = Processes(Vec::new());
     for id in 1..=3 {
-        let child = start_node(&tessera, &corpus, &dir, id, ports, &lines);
+        let child = start_node(&tessera, &corpus, &dir, id, ports, false, &lines);
         processes.0.push(Some(child));
     }
-    let child = start_authority(&tessera, &corpus, &dir, authority[0], &lines);
+    let child = start_authority(&tessera, &corpus, &dir, authority[0], false, &lines);
     processes.0.push(Some(child));
     // The authority and the nodes build their images side by side and say they are ready in any
     // order; a node asks the authority for the deployment's facts until it answers.
@@ -629,6 +666,340 @@ fn a_request_runs_once_across_the_end_of_its_leader() {
         "the restarted node: {printed}\n{}\n{seen:#?}\n{}",
         String::from_utf8_lossy(&again.stderr),
         errors(&dir)
+    );
+    drop(processes);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The lines of a run, each with the moment the harness received it: the clock of the phased
+/// case, whose processes keep clocks of their own.
+struct Timed {
+    received: Receiver<(usize, String)>,
+    lines: Vec<(Instant, usize, String)>,
+}
+
+impl Timed {
+    /// Reads lines until `wanted` accepts one or `limit` passes: when that line came and whose it
+    /// is.
+    fn wait_for(
+        &mut self,
+        limit: Duration,
+        wanted: impl Fn(usize, &str) -> bool,
+    ) -> Option<(Instant, usize)> {
+        let deadline = Instant::now() + limit;
+        loop {
+            let left = deadline.checked_duration_since(Instant::now())?;
+            let (tag, line) = self.received.recv_timeout(left).ok()?;
+            let at = Instant::now();
+            let found = wanted(tag, &line);
+            self.lines.push((at, tag, line));
+            if found {
+                return Some((at, tag));
+            }
+        }
+    }
+
+    /// Reads every line that comes within `limit`.
+    fn drain(&mut self, limit: Duration) {
+        let _ = self.wait_for(limit, |_, _| false);
+    }
+
+    /// When the caller (tag 0) wrote a line beginning with `prefix`, from `from` to `to`.
+    fn caller(&self, prefix: &str, from: Instant, to: Instant) -> Vec<Instant> {
+        self.lines
+            .iter()
+            .filter(|(at, tag, line)| {
+                *tag == 0 && line.starts_with(prefix) && *at >= from && *at <= to
+            })
+            .map(|(at, _, _)| *at)
+            .collect()
+    }
+
+    /// The numbers of the sessions the caller was issued from `from` to `to` (`session <ms> <id>`).
+    fn sessions(&self, from: Instant, to: Instant) -> Vec<u64> {
+        self.lines
+            .iter()
+            .filter(|(at, tag, _)| *tag == 0 && *at >= from && *at <= to)
+            .filter_map(|(_, _, line)| line.strip_prefix("session "))
+            .filter_map(|rest| rest.split_whitespace().nth(1)?.parse().ok())
+            .collect()
+    }
+
+    /// The last lines of the run, for a failure's message.
+    fn tail(&self) -> String {
+        let from = self.lines.len().saturating_sub(120);
+        self.lines[from..]
+            .iter()
+            .map(|(_, tag, line)| format!("{tag}: {line}\n"))
+            .collect()
+    }
+
+    /// Waits until the identity authority says it is ready: when.
+    fn authority_ready(&mut self, limit: Duration) -> Option<Instant> {
+        self.wait_for(limit, |tag, line| {
+            tag == AUTHORITY && line.trim() == "tessera authority ready"
+        })
+        .map(|(at, _)| at)
+    }
+
+    /// Waits for the caller's next commit: when.
+    fn next_commit(&mut self, limit: Duration) -> Option<Instant> {
+        self.wait_for(limit, |tag, line| tag == 0 && line.starts_with("commit "))
+            .map(|(at, _)| at)
+    }
+}
+
+/// The longest time between two of `moments`, `from` and `to` counted as moments too.
+fn longest_gap(from: Instant, moments: &[Instant], to: Instant) -> Duration {
+    let mut all = vec![from];
+    all.extend_from_slice(moments);
+    all.push(to);
+    all.windows(2)
+        .map(|pair| pair[1].saturating_duration_since(pair[0]))
+        .max()
+        .unwrap_or_default()
+}
+
+/// TM4's slice 4f4: the identity authority's outages across processes (§7.2 L2382–L2386), the
+/// nodes under its leases of 20 s with a margin of 10 s (T39), a caller in a fifth process
+/// committing a new request every 100 ms and asking for a session every 2 s
+/// (`TesseraNodeCaller commitsWithPorts:…`). A: the authority killed and back within 9 s, less
+/// than the margin less a renewal's own time — no gap of more than 3 s between commits, and a
+/// session refused only while it is away. B: the sessions issued after its return are new ones,
+/// its journal replayed. C: killed for 30 s — the leases held carry the group for a while, nothing
+/// commits once every lease has ended (20 s after the kill at most), and commits resume within
+/// 30 s of its return. D: killed with every node, the nodes started again from the facts they
+/// keep while it is away — nothing commits until it is back, then within 60 s.
+#[test]
+fn leases_carry_the_group_across_the_authoritys_outages() {
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let dir = scratch("outages");
+    let ports = free_ports(7);
+    let (peers, rest) = ports.split_at(3);
+    let (clients, authority) = rest.split_at(3);
+    let authority = authority[0];
+    let ports: Ports = (peers, clients, authority);
+    let (lines, received) = std::sync::mpsc::channel();
+    let mut run = Timed {
+        received,
+        lines: Vec::new(),
+    };
+    let mut processes = Processes(Vec::new());
+    for id in 1..=3 {
+        let child = start_node(&tessera, &corpus, &dir, id, ports, false, &lines);
+        processes.0.push(Some(child));
+    }
+    let child = start_authority(&tessera, &corpus, &dir, authority, false, &lines);
+    processes.0.push(Some(child));
+    let mut ready = BTreeSet::new();
+    while ready.len() < 4 {
+        let said = run.wait_for(Duration::from_secs(300), |tag, line| {
+            let line = line.trim();
+            (tag == AUTHORITY && line == "tessera authority ready")
+                || line == format!("tessera node {tag} ready")
+        });
+        let Some((_, tag)) = said else {
+            panic!(
+                "the processes did not all start:\n{}\n{}",
+                run.tail(),
+                errors(&dir)
+            );
+        };
+        ready.insert(tag);
+    }
+    let mut more = Vec::new();
+    for port in clients {
+        more.push("--connect".to_string());
+        more.push(port.to_string());
+    }
+    more.push("--eval".to_string());
+    more.push(format!(
+        "TesseraNodeCaller commitsWithPorts: {} deployment: 'tessera-tm3' \
+         root: #TesseraStock classes: #(#TesseraStock)",
+        literal(clients)
+    ));
+    let more: Vec<&str> = more.iter().map(String::as_str).collect();
+    let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
+        .stdout(Stdio::piped())
+        .stderr(error_file(&dir, "caller"))
+        .spawn()
+        .expect("the manytalk binary runs");
+    forward_lines(&mut caller, 0, &lines);
+    processes.0.push(Some(caller));
+    assert!(
+        run.next_commit(Duration::from_secs(300)).is_some(),
+        "the caller committed nothing:\n{}\n{}",
+        run.tail(),
+        errors(&dir)
+    );
+    run.drain(Duration::from_secs(3));
+    if let Some((_, _, lease)) = run
+        .lines
+        .iter()
+        .find(|(_, tag, line)| *tag == AUTHORITY && line.starts_with("tessera authority lease "))
+    {
+        println!("{lease}");
+    }
+    let restart_authority = |processes: &mut Processes| {
+        let child = start_authority(&tessera, &corpus, &dir, authority, true, &lines);
+        processes.0[3] = Some(child);
+    };
+
+    // A: an outage shorter than the margin stops nothing (L2382).
+    let started = run.lines.first().map(|(at, _, _)| *at).unwrap();
+    let killed = Instant::now();
+    kill_slot(&mut processes, 3);
+    run.drain(Duration::from_secs(5));
+    restart_authority(&mut processes);
+    let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
+        panic!(
+            "the authority did not start again:\n{}\n{}",
+            run.tail(),
+            errors(&dir)
+        );
+    };
+    let outage = back - killed;
+    assert!(
+        outage < Duration::from_secs(9),
+        "precondition: phase A needs the authority back within 9 s, less than the margin (10 s) \
+         less a renewal's own time; it took {outage:?}"
+    );
+    run.drain(Duration::from_secs(5));
+    let after = Instant::now();
+    let gap = longest_gap(killed, &run.caller("commit ", killed, after), after);
+    assert!(
+        gap <= Duration::from_secs(3),
+        "phase A: {gap:?} without a commit while the authority was away for {outage:?}:\n{}",
+        run.tail()
+    );
+    let refused = run.caller("no session ", started, after);
+    let slack = Duration::from_millis(2500);
+    assert!(
+        refused
+            .iter()
+            .all(|at| *at >= killed && *at <= back + slack),
+        "phase A: a session refused while the authority was there:\n{}",
+        run.tail()
+    );
+    println!(
+        "phase A: the authority away {outage:?}; the longest time without a commit {gap:?}; \
+         {} sessions refused while it was away",
+        refused.len()
+    );
+
+    // B: the sessions issued after its return are new ones (its journal replayed).
+    let before = run.sessions(started, killed);
+    let later = run.sessions(back, after);
+    assert!(
+        !before.is_empty() && !later.is_empty(),
+        "phase B: sessions before {before:?}, after {later:?}:\n{}",
+        run.tail()
+    );
+    let (last_before, first_later) = (before.iter().max().unwrap(), later.iter().min().unwrap());
+    assert!(
+        first_later > last_before,
+        "phase B: session {first_later} after the restart, {last_before} before it"
+    );
+    println!(
+        "phase B: the last session before the outage {last_before}, the first after {first_later}"
+    );
+
+    // C: an outage longer than a lease stops commits until grants resume (L2386).
+    let killed = Instant::now();
+    kill_slot(&mut processes, 3);
+    run.drain(Duration::from_secs(30));
+    let now = Instant::now();
+    let ended = killed + Duration::from_millis(LEASE_MILLIS + 1500);
+    let carried = run.caller("commit ", killed, ended);
+    let late = run.caller("commit ", ended, now);
+    let unanswered = run.caller("unanswered ", ended, now);
+    assert!(
+        !carried.is_empty(),
+        "phase C: no commit under the leases held when the authority went:\n{}",
+        run.tail()
+    );
+    assert!(
+        late.is_empty() && !unanswered.is_empty(),
+        "phase C: {} commits and {} unanswered requests after every lease had ended:\n{}",
+        late.len(),
+        unanswered.len(),
+        run.tail()
+    );
+    restart_authority(&mut processes);
+    let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
+        panic!(
+            "the authority did not start again:\n{}\n{}",
+            run.tail(),
+            errors(&dir)
+        );
+    };
+    let Some(resumed) = run.next_commit(Duration::from_secs(30)) else {
+        panic!(
+            "phase C: no commit within 30 s of the authority's return:\n{}\n{}",
+            run.tail(),
+            errors(&dir)
+        );
+    };
+    println!(
+        "phase C: {} commits under the leases held, the last {:?} after the kill; {} unanswered \
+         after every lease had ended; commits again {:?} after the authority's return",
+        carried.len(),
+        carried.last().unwrap().saturating_duration_since(killed),
+        unanswered.len(),
+        resumed.saturating_duration_since(back)
+    );
+
+    // D: every node restarted while the authority is away, from the facts it keeps (L2385).
+    kill_slot(&mut processes, 3);
+    for id in 1..=3 {
+        kill_node(&mut processes, id);
+    }
+    for id in 1..=3 {
+        let child = start_node(&tessera, &corpus, &dir, id, ports, true, &lines);
+        processes.0[id - 1] = Some(child);
+    }
+    let mut again = BTreeSet::new();
+    while again.len() < 3 {
+        let said = run.wait_for(Duration::from_secs(120), |tag, line| {
+            line.trim() == format!("tessera node {tag} ready")
+        });
+        let Some((_, tag)) = said else {
+            panic!(
+                "phase D: the nodes did not start again while the authority was away:\n{}\n{}",
+                run.tail(),
+                errors(&dir)
+            );
+        };
+        again.insert(tag);
+    }
+    let nodes_back = Instant::now();
+    run.drain(Duration::from_secs(5));
+    restart_authority(&mut processes);
+    let Some(back) = run.authority_ready(Duration::from_secs(60)) else {
+        panic!(
+            "the authority did not start again:\n{}\n{}",
+            run.tail(),
+            errors(&dir)
+        );
+    };
+    assert!(
+        run.caller("commit ", nodes_back, back).is_empty(),
+        "phase D: a commit before the authority was back:\n{}",
+        run.tail()
+    );
+    let Some(resumed) = run.next_commit(Duration::from_secs(60)) else {
+        panic!(
+            "phase D: no commit within 60 s of the authority's return:\n{}\n{}",
+            run.tail(),
+            errors(&dir)
+        );
+    };
+    println!(
+        "phase D: the nodes started again from their facts while the authority was away; \
+         commits again {:?} after its return",
+        resumed.saturating_duration_since(back)
     );
     drop(processes);
     let _ = std::fs::remove_dir_all(&dir);

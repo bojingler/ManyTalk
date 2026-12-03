@@ -150,7 +150,7 @@ TesseraNodeLoopTest >> testEveryNodeBuildsTheSameConfiguration [
 
 { #category : #helpers }
 TesseraNodeLoopTest >> patience [
-	"How long a wait on the loops may take: 20 s; they elect and commit within a second or two in the image and under the parallel executor, where sleeps take real time (sleepsInRealTime)."
+	"How long a wait on the loops may take: 20 s; they elect and commit within a few seconds (elections after 2 to 4 s, TesseraNodeLoop defaultTiming) in the image and under the parallel executor, where sleeps take real time (sleepsInRealTime)."
 	^ 20000
 ]
 

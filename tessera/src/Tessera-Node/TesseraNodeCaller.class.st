@@ -115,7 +115,7 @@ TesseraNodeCaller >> query: aSelector within: someMillis [
 
 { #category : #delivering }
 TesseraNodeCaller >> sessionFor: aCallerName [
-	"A session's statement for aCallerName from the first node that issues one (Phase 0: one authority, whose copy in every node signs alike), kept for the caller's requests; whether one did."
+	"A session's statement for aCallerName from the first node that relays one from the identity authority (TM4's slice 4f4: a node answers that the authority is unavailable while it is down), kept for the caller's requests; whether one did."
 	1 to: ports size do: [ :node | | issued |
 		issued := self ask: [ :client | client sessionFor: aCallerName ] at: node.
 		issued isNil ifFalse: [
@@ -258,4 +258,32 @@ TesseraNodeCaller >> waitUntilBack: aNode within: someMillis [
 			^ true ].
 		SystemClock sleepMillis: 200 ].
 	^ false
+]
+
+{ #category : #'the authority''s outages' }
+TesseraNodeCaller class >> commitsWithPorts: someClientPorts deployment: aName root: aRootName classes: someNames [
+	"TM4's slice 4f4, the caller's side of the identity authority's outages across processes (§7.2 L2382–L2386): once a node tells the root and alice's session is issued, a new request every 100 ms — replenish the stock by one under a token of its own, its answer awaited for 2 s at most — each written as 'commit <ms>' or 'unanswered <ms>', <ms> my clock; every 2 s a new session for bob, written 'session <ms> <id>' or 'no session <ms>'. Runs until its process ends."
+	| caller var count var sessionAt |
+	caller := self ports: someClientPorts.
+	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
+	[ caller sessionFor: 'alice' ] whileFalse: [ SystemClock sleepMillis: 200 ].
+	Transcript show: 'caller ready'; cr.
+	count := 0.
+	sessionAt := caller now - 2000.
+	[ true ] whileTrue: [ | answer |
+		count := count + 1.
+		answer := caller submit: #replenish: with: #(1) token: 'outage-' , count printString as: 'alice' within: 2000.
+		Transcript show: ((answer notNil and: [ (answer at: 2) isCommitted ]) ifTrue: [ 'commit ' ] ifFalse: [ 'unanswered ' ]) , caller now printString; cr.
+		caller now - sessionAt >= 2000 ifTrue: [
+			sessionAt := caller now.
+			Transcript show: ((caller sessionFor: 'bob')
+				ifTrue: [ 'session ' , caller now printString , ' ' , (caller sessionNumberOf: 'bob') printString ]
+				ifFalse: [ 'no session ' , caller now printString ]); cr ].
+		SystemClock sleepMillis: 100 ]
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> sessionNumberOf: aCallerName [
+	"The number of aCallerName's last session (sessionFor:), as its statement of issuance names it."
+	^ (TesseraStatement fromSigned: (sessions at: aCallerName)) body first
 ]

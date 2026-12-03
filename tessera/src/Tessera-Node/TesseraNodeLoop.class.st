@@ -28,8 +28,8 @@ TesseraNodeLoop class >> connectMillis [
 
 { #category : #bounds }
 TesseraNodeLoop class >> defaultTiming [
-	"Elections after 400 to 800 ms, heartbeats every 100 ms, at most 8 entries an append: the port's values for nodes on one machine (Appendix A gives none)."
-	^ #(400 800 100 8)
+	"Elections after 2 to 4 s, heartbeats every 100 ms, at most 8 entries an append: the port's values for nodes on one machine (Appendix A gives none). Raft wants a round with its durable writes well inside the election timeout; under leases every durable write is followed by a validation whose record is synced too (§6.4.3, L1687), and a group whose three nodes start again at once spends passes of more than a second catching up on a debug build (TM4's slice 4f4, measured 2026-12-03), where 400 to 800 ms let one election follow another for a minute."
+	^ #(2000 4000 100 8)
 ]
 
 { #category : #bounds }

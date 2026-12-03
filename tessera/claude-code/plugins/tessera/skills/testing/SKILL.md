@@ -166,7 +166,9 @@ repeats. TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTe
 ## Node loops in one image
 
 `TesseraNodeLoopTest` (package `Tessera-Node-Tests`) runs three real node loops in one image:
-loopback connections, real time, file stores on disks in memory. Two rules:
+loopback connections, real time, file stores on disks in memory. `TesseraLeasedNodeLoopTest`
+runs the same under leases, the identity authority's loop (`TesseraAuthorityLoop`) in a task of
+its own, which takes `#crash` and `#restart` on its inbox. Two rules:
 
 - **Bound every wait**, and stop the loops in `tearDown`: a test left waiting holds a process.
   A home whose loop is gone answers itself, so a stopped loop never leaves a caller hanging.
@@ -178,8 +180,9 @@ loopback connections, real time, file stores on disks in memory. Two rules:
 
 ## Node processes
 
-`crates/manytalk/tests/tessera_nodes.rs` starts nodes as a deployment does (`tessera:operating`)
-and a caller beside them. Its gate case is §8's decisive test across processes, in two phases:
+`crates/manytalk/tests/tessera_nodes.rs` starts the identity authority and the nodes as a
+deployment does (`tessera:operating`), with 20-second leases, and a caller beside them. Its gate
+case is §8's decisive test across processes, in two phases:
 
 1. A request commits at the leader; the harness kills the leader's process (`SIGKILL`); the
    caller's retry under the same key is answered from the record with the same receipt; the
@@ -189,13 +192,18 @@ and a caller beside them. Its gate case is §8's decisive test across processes,
    at once, wherever the sale stands there. The retry under the same key sells once, a second
    buyer takes the last item, a third is told it is sold out.
 
+Its third case takes the authority away (§7.2) while a caller commits and asks for sessions:
+for 5 s (commits go on), for 30 s (they stop once every lease has ended and resume after its
+return), and with every node restarted from the facts it keeps (nothing commits until it is
+back).
+
 A node process has no crash point to arm from outside, but a restarted node replays its log, so
 a kill at any moment is a crash at whatever point the node had reached; to choose the point, use
 a simulated group (`arm:at:`). The harness and the caller keep step through the caller's
 Transcript lines. The caller, `TesseraNodeCaller`, keeps every delivery it makes, every reply it
 gets and every fault it sees, and at the end the group's committed log (`entriesFrom:`), as the
 checker's history; the checker written apart from the implementation must accept it. Each
-process builds its own image, so a run takes about two minutes; a failure prints every node's
+process builds its own image, so a run takes about three minutes; a failure prints every node's
 standard error, where a node that ended says why.
 
 ## What to assert

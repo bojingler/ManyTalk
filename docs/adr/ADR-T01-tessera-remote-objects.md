@@ -2615,7 +2615,11 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     transition. The old `runNode:…deployment:…`, each process with its own copy of the
     authority, is gone: TM3's gate starts the authority as a fourth process, with leases of 20 s
     (T39). The record of eligibility stays one replace per validation that changes it (Q13 not
-    taken up).
+    taken up). A node's elections wait 2 to 4 s (`TesseraNodeLoop defaultTiming`, 400 to 800 ms
+    before): a group whose three nodes start again at once, under leases, spent passes of 0.7 to
+    1.3 s catching up on a debug build — every durable write followed by a validation's synced
+    record, `#blocksAfter` and `#entriesFrom` reading the log afresh — and elections followed
+    one another for a minute; Raft wants a round with its writes well inside the timeout.
   - **Tested.** `TesseraAuthorityWireTest` (every form round trip, read-only; malformed forms
     refused). `TesseraAuthorityTest`: a genesis killed between its reservations completed once.
     `TesseraAuthorityLoopTest` (real time, skipped on the reference executor's virtual clock):
@@ -2628,10 +2632,17 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     is down, another deployment's and a damaged copy refused. `TesseraLeasedNodeLoopTest`: every
     test of `TesseraNodeLoopTest` again under leases; every voter leased and validating; with 4 s
     leases, an outage of 0.5 s stopping no commit, and one past every lease's end stopping
-    commits until grants resume (§7.2 L2382, L2386).
-  - **Not yet.** The phased run of the authority's outages across processes (L2382–L2386), a
-    session's close and certification across processes (records 3 and 4), Q13's record once a
-    pass.
+    commits until grants resume (§7.2 L2382, L2386). `tessera_nodes.rs`: TM3's gate under the
+    authority's process and its 20 s leases (lease 20000 ms, margin 10000 ms, guard 20404 ms;
+    the checker accepts the run's history); and the authority's outages across processes, a
+    caller committing a new request every 100 ms and asking for a session every 2 s — killed
+    and back within 9 s (L2382: about 1.1 s at most without a commit, sessions refused only
+    while it was away), its sessions replayed (the next a new one), killed for 30 s (commits
+    under the leases held for about 15 s, none once every lease had ended, commits again about
+    2 s after its return), and killed with every node, the nodes started again from the facts
+    they keep (no commit until it was back, then within 60 s).
+  - **Not yet.** A session's close and certification across processes (records 3 and 4), Q13's
+    record once a pass.
 - **The turn's work bound** (H3's use, both parts; 2026-12-03 07:5x to 13:xx; edition 16 §1.3,
   R5.4, R5.5; Appendix A, Turn work; G item 3; T47). The preconditions and the operation of a
   request run under `Transaction stepLimit: TesseraProfile turnWork key: turn workKey during:`

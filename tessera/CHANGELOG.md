@@ -195,7 +195,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   the holder reading its timer afresh), and relays its callers' sessions, refused as unavailable
   while the authority is down. In one image three leased node loops elect, commit and tick; an
   outage shorter than the margin stops no commit, and a longer one stops commits until grants
-  resume (§7.2 L2382, L2386). TM3's gate runs under the authority's 20-second leases.
+  resume (§7.2 L2382, L2386). TM3's gate runs under the authority's 20-second leases, and a
+  third harness case takes the authority away across processes: for 5 s no commit stops, for
+  30 s commits stop once every lease has ended and resume soon after its return, and a group
+  whose nodes all start again while it is away commits once it is back. A node's elections now
+  wait 2 to 4 s: under leases each durable write is followed by a synced record of eligibility,
+  and a group starting again at once spent passes of more than a second catching up.
 - **The turn's work bound** (Appendix A, Turn work; edition 16 §1.3, R5.5; G item 3; T47): a
   request's preconditions and operation, and a query's evaluation, run under the profile's
   1,000,000 steps; a turn that goes past them is `NotAdmitted(LimitExceeded(turnWork))` (a query
