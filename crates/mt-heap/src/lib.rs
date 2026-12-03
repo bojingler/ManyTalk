@@ -276,6 +276,24 @@ pub(crate) const REGION: usize = 2;
 /// same check.
 pub const LOCATE_SPAN: u64 = 3 * SPACE_STRIDE;
 
+/// The collections `MANYTALK_GC_STRESS` (`HeapConfig::gc_stress`,
+/// [`SharedHeap::set_gc_stress_every`]) forced in this process, counted in the allocation's stress
+/// branch alone, which runs only under the setting (ADR-036 J1c; the re-review of ae6551b6):
+/// `MANYTALK_JIT_STATS` reports it as `gc_stress`, so that a run that claims GC stress shows it
+/// took effect.
+static GC_STRESS_COLLECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The collections `MANYTALK_GC_STRESS` forced in this process so far (`MANYTALK_JIT_STATS`'
+/// `gc_stress`).
+pub fn gc_stress_collections() -> u64 {
+    GC_STRESS_COLLECTIONS.load(Ordering::Relaxed)
+}
+
+/// Counts one collection GC stress forced (the allocation's stress branch).
+fn count_gc_stress_collection() {
+    GC_STRESS_COLLECTIONS.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Whether the build observes every reference store at the store site (ADR-033 B.8, G.8): the test
 /// builds `barrier-verify`, whose recorder logs each store, and `frozen-verify`, whose guard
 /// refuses one into the frozen region. The JIT's compiled stores then leave the store to the

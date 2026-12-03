@@ -2937,7 +2937,7 @@ interpreter and the oracle, so a difference under `--jit on` is the JIT's defect
 ```sh
 python3 tools/level0_diff.py results --complete-pair ORACLE FLAGGED [--pair ...] \
     [--selected-pair ORACLE FLAGGED --selection TEXT...] [--jit-stats FILE]... \
-    [--jit-count FILE COUNT MIN]...
+    [--jit-count FILE COUNT MIN]... [--jit-ratio FILE NUM DEN MIN]...
 python3 tools/level0_diff.py workloads --form jit [--seeds A..B] [--expression TEMPLATE]
 python3 tools/level0_diff.py rows [--iterations N] [--row NAME]...
 ```
@@ -2951,8 +2951,10 @@ python3 tools/level0_diff.py rows [--iterations N] [--row NAME]...
   interpreted — a flag lost, a system without executable memory, a quantum that compiles and then
   steps the interpreter — is no vacuous agreement; **`--jit-count FILE COUNT MIN`** asks each line
   for at least MIN of a count the run's settings move — `flushes` for a code budget, `exit_stress`
-  for the exit stress —, so that a setting dropped or refused is no agreement either (the
-  independent review of slice WS-J1c).
+  for the exit stress, `gc_stress` (the collections `MANYTALK_GC_STRESS` forced) for GC stress —, so
+  that a setting dropped or refused is no agreement either, and **`--jit-ratio FILE NUM DEN MIN`**
+  asks a setting's reach, NUM at least MIN times DEN (the exit stress's exits at least 0.9 of the
+  entries; the independent reviews of slice WS-J1c).
 - **`workloads --form jit`** runs the workload under `--workers 1 --jit on` and `--parallel --jit
   on` against the oracle: never under `--reference`, which runs no compiled code, and with no
   attempt asked of a flagged run, which runs no Level 0 (ADR-036 D.4 (b)); each flagged run must

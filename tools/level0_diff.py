@@ -222,19 +222,24 @@ JIT_ROWS = {
 # The flagged configurations of the rows: (name, options, environment, per run, per configuration),
 # each against the oracle under --reference — one worker and the default count, then B.1's exit
 # stress, A.4's flush under the smallest code budget, and B.2's collections moving methods (the
-# frozen code region off) under GC stress, each on one worker. Beside JIT_RAN, "per run" names the
-# counts each run's line must have above 0 (the exit stress exits at every entry point, so in every
-# row) and "per configuration" those that the configuration's runs together must (under `16K` only
-# the rows with sends flush: `loop` and `SmallInteger` compile too little).
+# frozen code region off) under GC stress, each on one worker. Beside JIT_RAN, "per run" names what
+# each run's line must show — a count above 0, or (NUM, DEN, MIN) a count at least MIN times
+# another: the exit stress exits at nearly every entry (0.9999 of them in the rows), so its exits
+# are at least 0.9 of the entries — and "per configuration" the counts the configuration's runs
+# together must have above 0: under `16K` only the rows with sends flush (`loop` and `SmallInteger`
+# compile too little), and GC stress forces collections only in the rows that allocate
+# (`gc_stress`, the collections it forced; slice WS-J1c, the reviews of ee8c30a9 and ae6551b6).
+STRESS_REACH = ("exit_stress", "entries", 0.9)
 JIT_ROW_CONFIGURATIONS = (
     ("--workers 1 --jit on", ["--workers", "1"] + JIT_FLAGS, {}, (), ()),
     ("--parallel --jit on", ["--parallel"] + JIT_FLAGS, {}, (), ()),
     ("--workers 1 --jit on, MANYTALK_JIT_STRESS=exit", ["--workers", "1"] + JIT_FLAGS,
-     {"MANYTALK_JIT_STRESS": "exit"}, ("exit_stress",), ()),
+     {"MANYTALK_JIT_STRESS": "exit"}, ("exit_stress", STRESS_REACH), ()),
     ("--workers 1 --jit on, MANYTALK_JIT_CODE_BUDGET=16K", ["--workers", "1"] + JIT_FLAGS,
      {"MANYTALK_JIT_CODE_BUDGET": "16K"}, (), ("flushes",)),
     ("--workers 1 --jit on --gc-frozen-code off, MANYTALK_GC_STRESS=1000",
-     ["--workers", "1"] + JIT_FLAGS + ["--gc-frozen-code", "off"], {"MANYTALK_GC_STRESS": "1000"}, (), ()),
+     ["--workers", "1"] + JIT_FLAGS + ["--gc-frozen-code", "off"], {"MANYTALK_GC_STRESS": "1000"}, (),
+     ("gc_stress",)),
 )
 
 
@@ -510,7 +515,8 @@ def short(counts: list[int]) -> str:
     return ", ".join(f"{n:,}".replace(",", " ") for n in counts)
 
 
-def check_jit_stats(paths: list[Path], minimums: list[tuple[Path, str, int]]) -> Report:
+def check_jit_stats(paths: list[Path], minimums: list[tuple[Path, str, int]],
+                    ratios: list[tuple[Path, str, str, float]] = ()) -> Report:
     """``--jit-stats``: each file's every line counts methods compiled and entries into compiled
     code (JIT_RAN, both above 0), so that a run with the JIT on that ran interpreted — a flag lost,
     a system without executable memory, a quantum that compiled and then stepped the interpreter —
@@ -542,6 +548,24 @@ def check_jit_stats(paths: list[Path], minimums: list[tuple[Path, str, int]]) ->
                                else "a setting it claims did not take effect (dropped, or refused and ignored)"))
         else:
             print(f"level0_diff: {display(path)}: {name}={short(counts)} (at least {least})")
+    # ``--jit-ratio FILE NUM DEN MIN``: a setting's reach, NUM at least MIN times DEN on each line
+    # (the exit stress's exits against the entries: the stress exits at nearly every entry point).
+    for path, num, den, least in ratios:
+        lines = read.get(path)
+        if lines is None and path not in read:
+            try:
+                lines = read[path] = jit_counts(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError) as exc:
+                read[path] = None
+                report.disagree(f"{display(path)}: no JIT counts to read ({exc})")
+                continue
+        for line in lines or []:
+            a, b = line.get(num, 0), line.get(den, 0)
+            if a <= 0 or a < least * b:
+                report.disagree(f"{display(path)}: {num}={a} under {least} x {den}={b}: the setting the run "
+                                f"claims did not reach its {den}")
+            else:
+                print(f"level0_diff: {display(path)}: {num}/{den} = {a / b:.5f} (at least {least})")
     return report
 
 
@@ -573,7 +597,16 @@ def cmd_results(args: argparse.Namespace) -> int:
         if not re.fullmatch(r"[a-z_]+", name) or not least.isdigit() or int(least) < 1:
             raise InputError(f"--jit-count {path} {name} {least}: a count's name and a minimum of 1 or more")
         minimums.append((Path(path), name, int(least)))
-    report.merge(check_jit_stats([path for text in args.jit_stats for path in paths_of(text)], minimums))
+    ratios = []
+    for path, num, den, least in args.jit_ratio:
+        try:
+            value = float(least)
+        except ValueError:
+            value = -1.0
+        if not (re.fullmatch(r"[a-z_]+", num) and re.fullmatch(r"[a-z_]+", den) and 0 < value <= 1):
+            raise InputError(f"--jit-ratio {path} {num} {den} {least}: two counts' names and a ratio in (0, 1]")
+        ratios.append((Path(path), num, den, value))
+    report.merge(check_jit_stats([path for text in args.jit_stats for path in paths_of(text)], minimums, ratios))
     return finish(report)
 
 
@@ -671,9 +704,18 @@ def run_with_jit_stats(argv: list[str], timeout: float, stats: Path,
     return done, totals
 
 
-def unproven(totals: dict[str, int], names: tuple[str, ...]) -> list[str]:
-    """The names among ``names`` whose count is not above 0 in ``totals``."""
-    return [name for name in names if totals.get(name, 0) <= 0]
+def unproven(totals: dict[str, int], wanted: tuple) -> list[str]:
+    """What ``totals`` does not show of ``wanted``: a name whose count is not above 0, or a
+    ``(NUM, DEN, MIN)`` whose NUM is under MIN times DEN."""
+    missing = []
+    for want in wanted:
+        if isinstance(want, tuple):
+            num, den, least = want
+            if totals.get(num, 0) < least * totals.get(den, 0) or totals.get(num, 0) <= 0:
+                missing.append(f"{num}={totals.get(num, 0)} under {least} x {den}={totals.get(den, 0)}")
+        elif totals.get(want, 0) <= 0:
+            missing.append(want)
+    return missing
 
 
 def cmd_workloads(args: argparse.Namespace) -> int:
@@ -781,9 +823,9 @@ def cmd_rows(args: argparse.Namespace) -> int:
                     continue
                 missing = unproven(totals, wanted)
                 if missing and not args.allow_vacuous:
-                    report.disagree(f"row {row} under {name}: {', '.join(missing)} not above 0, so the run is not "
-                                    f"what it claims (ADR-036 C.1: the JIT off, the flag lost, the interpreter "
-                                    f"stepping compiled methods, or a setting dropped)")
+                    report.disagree(f"row {row} under {name}: {', '.join(missing)} (each wanted above 0), so the run "
+                                    f"is not what it claims (ADR-036 C.1: the JIT off, the flag lost, the "
+                                    f"interpreter stepping compiled methods, or a setting dropped)")
                 for key, value in totals.items():
                     together.setdefault(name, {}).setdefault(key, 0)
                     together[name][key] += value
@@ -1009,7 +1051,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                               "must count methods compiled and entries into compiled code (repeatable; slice WS-J1c)")
     results.add_argument("--jit-count", nargs=3, action="append", default=[], metavar=("FILE", "COUNT", "MIN"),
                          help="each line of a MANYTALK_JIT_STATS file counts at least MIN of COUNT (flushes, "
-                              "exit_stress …): a setting the run claims took effect (repeatable)")
+                              "exit_stress, gc_stress …): a setting the run claims took effect (repeatable)")
+    results.add_argument("--jit-ratio", nargs=4, action="append", default=[], metavar=("FILE", "NUM", "DEN", "MIN"),
+                         help="each line of a MANYTALK_JIT_STATS file counts NUM at least MIN times DEN (the exit "
+                              "stress's exit_stress against entries): a setting's reach (repeatable)")
     manytalk = argparse.ArgumentParser(add_help=False)
     manytalk.add_argument("--manytalk", type=Path, default=REPO / "target" / "release" / "manytalk", metavar="PATH",
                           help="the binary (default: target/release/manytalk)")

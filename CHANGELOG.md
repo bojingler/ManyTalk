@@ -100,7 +100,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   counts, no setting reported ignored — and gains `results --complete-pair`, `--selected-pair`,
   `--jit-stats` and `--jit-count`, `workloads --form jit` and `rows`. The step adds about 200 s; on
   macOS on arm64 it never skips, and elsewhere, where `--jit on` runs interpreted until slice J2, it
-  prints the notice and skips. Seeded for the slice and never committed, a wrong
+  prints the notice and skips. Two changes to the binary serve it, neither on the send or return
+  path: a `MANYTALK_GC_STRESS` that is no whole number (`10k`, `1e4`) is reported on standard error
+  and ignored, as the JIT's own settings are, where before it was dropped unseen; and
+  `MANYTALK_JIT_STATS`' line ends with `gc_stress`, the collections GC stress forced, counted in the
+  allocation's stress branch alone. Seeded for the slice and never committed, a wrong
   answer under the JIT, a store past the store site's recorder and a flush that kept the inline
   caches were each caught; a wrong `\\ 100` on large integers passed every suite and was caught by
   `Plain`'s final state alone. No compilation changed: the flag-off path is as J1b left it.

@@ -621,9 +621,11 @@ flush's test. `MANYTALK_JIT_STRESS=exit`, a test setting, makes every entry poin
 — every poll and every continuation after a send among them — exit once before it runs (B.1's
 exit stress). `MANYTALK_JIT_STATS` names a file (or `1` or `stderr`) to which the command appends,
 as it returns, one line of the JIT's counts — methods compiled and refused, entries, the sends
-made through the interpreter, inline caches filled, flushes, exits by cause (`jit-stats: <the
-command line>: compiled=… exit_step_return=…`) —, a reading beside the measurements (ADR-036 E.5),
-nothing a program observes.
+made through the interpreter, inline caches filled, flushes, exits by cause and, since slice
+WS-J1c, the collections `MANYTALK_GC_STRESS` forced (`jit-stats: <the command line>: compiled=…
+exit_step_return=… gc_stress=…`) —, a reading beside the measurements (ADR-036 E.5) and what
+`scripts/check.sh`'s JIT gates read to know a run's settings took effect, nothing a program
+observes.
 
 ## 3. Each command's own options
 
@@ -1219,7 +1221,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_JIT_STRESS=exit` | — | all four sessions and `mcp` with the JIT on | Any other value is reported and ignored | ADR-036 B.1 |
 | `MANYTALK_JIT_CODE_BUDGET` | — | all four sessions and `mcp` with the JIT on | Reported and ignored (the default, `64M`) | ADR-036 A.4 |
 | `MANYTALK_JIT_STATS` | — | every command | A file it cannot append to is reported on standard error; unset, nothing is collected | ADR-036 E.5 |
-| `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Ignored unless a whole number | [development.md](development.md#debugging-and-fault-injection) |
+| `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Reported on standard error and ignored unless a whole number (since slice WS-J1c; before it, ignored unseen) | [development.md](development.md#debugging-and-fault-injection) |
 | `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
 | `MANYTALK_SUPERVISED` | — | `mcp`, `serve --project --mcp` | Set by the supervisor for the child it starts, `mcp` or `serve` (slice WS-RJ2); not for people: a process started with it waits for its parent's start line and exits 1 without one; any other value is unset | ADR-035 J.6 |

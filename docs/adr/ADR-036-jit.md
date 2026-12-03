@@ -1898,10 +1898,28 @@ what became of them:
 
 **Defects the gates found**: none; every run of the slice agreed with the oracle.
 
-**The flag-off path did not change**: the branch changes no Rust code (`git diff a7221c79 --stat`
-names `scripts/check.sh`, `tools/level0_diff.py`, its tests and documents alone), so send, return,
-the frame, the method cache and `run_for`'s dispatch are as J1b left them and the flag-off rows are
-not read again.
+**The re-review of ae6551b6** (2026-12-03, 10:42) closed the four findings and found one gap:
+nothing proved GC stress in force — a `MANYTALK_GC_STRESS` that is no whole number (`10k`, `1e4`)
+was dropped unseen and the runs passed. Fixed at both ends: the session reports such a value
+ignored, as the JIT's settings are (`manytalk`'s `session::parse_gc_stress`, its unit test, and
+`tests/jit.rs`' `gc_stress_is_reported_ignored_when_malformed_and_counted_when_in_force`), and
+`MANYTALK_JIT_STATS`' line ends with `gc_stress`, the collections GC stress forced
+(`mt_heap::gc_stress_collections`, counted in the allocation's stress branch alone), which the
+stress and verify lanes must show above 0 (`--jit-count`) and the rows' GC-stress runs together
+(only the rows that allocate collect). Its note, taken: the exit stress must reach its entries,
+not just exit once — stress exits are 0.999 of entries in the suite and 0.9999 in the rows, so
+`--jit-ratio` asks for 0.9 in the stress lane and the rows ask it of every exit-stress run.
+SEEDSGC
+
+**The flag-off path** (B.9): send, return, the frame, the method cache and `run_for`'s dispatch are
+as J1b left them, and the flag-off rows are not read again. Until the re-review the branch changed
+no Rust code; its fix changes three places, none of them those: the session's setup reads
+`MANYTALK_GC_STRESS` through `parse_gc_stress` (once a process, as before at each session's
+start); the allocation's GC-stress branch — taken only while `MANYTALK_GC_STRESS` is set, so not
+on any flag-off row — adds one relaxed atomic increment before the collection it forces; and the
+JIT's stats line, written only under `MANYTALK_JIT_STATS`, appends the count (`git diff a7221c79
+--stat -- crates`: `manytalk`'s `session.rs` and `tests/jit.rs`, `mt-heap`'s `alloc.rs` and
+`lib.rs`, `mt-interp`'s `jit.rs`).
 
 **Checks**: `scripts/check.sh` in full once, under the measuring lock (the integrator's wrapper;
 2026-12-03 07:05:00 to 07:40:19, the branch at d51c7732): all gates passed in **35 min 19 s**, the

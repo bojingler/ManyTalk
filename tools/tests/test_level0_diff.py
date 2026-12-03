@@ -250,6 +250,16 @@ class JitPairingTests(unittest.TestCase):
             self.assertIn("lost.stats: exit_stress=0", found[6])
             self.assertEqual(run("results", "--pair", str(oracle), str(oracle), "--jit-count", str(stats["good"]),
                                  "flushes", "0")[0], 2)
+            # The re-review of ae6551b6: the exit stress's reach, its exits against the entries.
+            code, out, _ = run("results", "--pair", str(oracle), str(oracle),
+                               "--jit-ratio", str(stats["stress"]), "exit_stress", "entries", "0.9",
+                               "--jit-ratio", str(stats["lost"]), "exit_stress", "entries", "0.9")
+            self.assertEqual(code, 1, out)
+            self.assertIn("exit_stress/entries = 0.99923 (at least 0.9)", out)
+            self.assertEqual(len(disagreements(out)), 1, out)
+            self.assertIn("lost.stats: exit_stress=0 under 0.9 x entries=6467208", disagreements(out)[0])
+            self.assertEqual(run("results", "--pair", str(oracle), str(oracle), "--jit-ratio", str(stats["stress"]),
+                                 "exit_stress", "entries", "2")[0], 2)
         self.assertEqual(level0_diff.jit_counts("noise\njit-stats: run a=9: compiled=3 entries=2\njit-stats: c\n"),
                          [{"compiled": 3, "entries": 2}, {}])
         self.assertEqual(level0_diff.ignored_settings("x\nmanytalk: MANYTALK_JIT_CODE_BUDGET ignored: `1MB`\n"),
@@ -382,11 +392,14 @@ ROWS_STANDIN = textwrap.dedent('''\
         # NOJIT_ROWS: methods compiled and never entered (the review's seed "interp"); the exit
         # stress counts its exits; under a budget the rows with sends flush, unless NOFLUSH_ROWS.
         entries = 0 if os.environ.get("NOJIT_ROWS") else 5
-        stress = 4 if settings.get("MANYTALK_JIT_STRESS") == "exit" else 0
+        stress = (1 if os.environ.get("LOWREACH_ROWS") else entries) if settings.get("MANYTALK_JIT_STRESS") == "exit" else 0
         sends = any(word in doit for word in ("yourself", "addLast:", "value:", "basicNew", "new:"))
         flushes = 2 if "MANYTALK_JIT_CODE_BUDGET" in settings and sends and not os.environ.get("NOFLUSH_ROWS") else 0
+        allocates = any(word in doit for word in ("basicNew", "new:", "1.5", "addLast:"))
+        forced = 3 if "MANYTALK_GC_STRESS" in settings and allocates and not os.environ.get("NOGC_ROWS") else 0
         with open(os.environ["MANYTALK_JIT_STATS"], "a") as f:
-            f.write(f"jit-stats: run: compiled=11 entries={entries} exit_stress={stress} flushes={flushes}\\n")
+            f.write(f"jit-stats: run: compiled=11 entries={entries} exit_stress={stress} flushes={flushes} "
+                    f"gc_stress={forced}\\n")
     state = "#(" + doit.split("[ :i | ")[1][:20] + ")"
     if jit and settings.get("MANYTALK_JIT_STRESS") == "exit" and "oc addLast:" in doit:
         state = state.replace(")", " 1)")
@@ -539,16 +552,16 @@ class StandInTests(unittest.TestCase):
             self.assertIn("row Plain: the final state under --workers 1 --jit on, MANYTALK_JIT_STRESS=exit differs",
                           found[0])
             self.assertIn(f"{(len(level0_diff.JIT_ROWS) - 1) * 5 + 5} workload run(s)", out)
-            code, out, _ = run("rows", "--manytalk", str(manytalk), "--row", "loop", "--row", "block")
+            code, out, _ = run("rows", "--manytalk", str(manytalk), "--row", "loop", "--row", "block", "--row", "Array")
             self.assertEqual(code, 0, out)
             self.assertIn("row block at 20000 iterations: 5 configuration(s), every final state the oracle's", out)
-            self.assertIn("the rows under --workers 1 --jit on, MANYTALK_JIT_CODE_BUDGET=16K: flushes=2 over the rows",
+            self.assertIn("the rows under --workers 1 --jit on, MANYTALK_JIT_CODE_BUDGET=16K: flushes=4 over the rows",
                           out)
             with mock.patch.dict(os.environ, {"NOJIT_ROWS": "1"}):
                 code, out, _ = run("rows", "--manytalk", str(manytalk), "--row", "send")
             self.assertEqual(code, 1, out)
-            self.assertEqual(len(disagreements(out)), 5, out)
-            self.assertTrue(all("entries not above 0" in d for d in disagreements(out)), out)
+            self.assertEqual(len([d for d in disagreements(out) if d.startswith("row send under")
+                                  and "entries" in d]), 5, out)
             # Under 16K only the rows with sends flush: loop alone flushes nowhere; and with the
             # flush lost in every row, the configuration is reported once.
             code, out, _ = run("rows", "--manytalk", str(manytalk), "--row", "loop")
@@ -557,6 +570,19 @@ class StandInTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"NOFLUSH_ROWS": "1"}):
                 code, out, _ = run("rows", "--manytalk", str(manytalk))
             self.assertEqual(len([d for d in disagreements(out) if "flushes=0 over every row run" in d]), 1, out)
+            # The re-review of ae6551b6: GC stress in force (its forced collections over the rows
+            # that allocate), and the exit stress's reach (its exits at least 0.9 of the entries).
+            self.assertIn("MANYTALK_GC_STRESS=1000: gc_stress=", out)
+            with mock.patch.dict(os.environ, {"NOGC_ROWS": "1"}):
+                code, out, _ = run("rows", "--manytalk", str(manytalk))
+            self.assertEqual(code, 1, out)
+            self.assertEqual([d for d in disagreements(out) if "gc_stress=0 over every row run" in d][:1],
+                             [d for d in disagreements(out) if "MANYTALK_GC_STRESS" in d], out)
+            with mock.patch.dict(os.environ, {"LOWREACH_ROWS": "1"}):
+                code, out, _ = run("rows", "--manytalk", str(manytalk), "--row", "send", "--row", "Array")
+            self.assertEqual(code, 1, out)
+            self.assertEqual(len(disagreements(out)), 2, out)
+            self.assertTrue(all("exit_stress=1 under 0.9 x entries=5" in d for d in disagreements(out)), out)
             self.assertEqual(run("rows", "--manytalk", str(manytalk), "--row", "nothing")[0], 2)
             self.assertEqual(run("rows", "--manytalk", str(manytalk), "--iterations", "99")[0], 2)
 

@@ -71,7 +71,8 @@ pub fn stats_from_env() -> bool {
     set
 }
 
-/// The JIT's counts as one line — `jit-stats: <label>: compiled=… exit_…=…` (`Stats::line`) —
+/// The JIT's counts as one line — `jit-stats: <label>: compiled=… exit_…=… gc_stress=…`
+/// (`Stats::line`, then the collections GC stress forced, [`mt_heap::gc_stress_collections`]) —
 /// appended to the file `MANYTALK_JIT_STATS` names, or written on standard error for `1` or
 /// `stderr`; nothing when it is unset.
 pub fn report_from_env(label: &str) {
@@ -79,7 +80,13 @@ pub fn report_from_env(label: &str) {
     let Some(target) = std::env::var_os("MANYTALK_JIT_STATS") else {
         return;
     };
-    let text = format!("jit-stats: {label}: {}\n", take_totals().line());
+    // Since slice WS-J1c with the collections GC stress forced (`gc_stress`), so that a run that
+    // claims `MANYTALK_GC_STRESS` shows it took effect.
+    let text = format!(
+        "jit-stats: {label}: {} gc_stress={}\n",
+        take_totals().line(),
+        mt_heap::gc_stress_collections()
+    );
     let target = target.to_string_lossy();
     if target == "1" || target == "stderr" {
         eprint!("{text}");

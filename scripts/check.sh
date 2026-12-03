@@ -338,7 +338,10 @@ MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
 # reference executor's run above, the oracle (B.8), through tools/level0_diff.py's pairing: every
 # outcome and message equal once the seed prefix is dropped (ADR-022 F.2), every test of the whole
 # suite and of the soak's selection run, each run's JIT counting methods compiled and entries into
-# compiled code, each setting a run claims moving its count. Beside it each mechanism once, not every
+# compiled code (MANYTALK_JIT_STATS), and each environment setting a run claims moving the count it
+# moves: the code budget its flushes, the exit stress its exits at nine in ten entries or more, GC
+# stress the collections it forced (`gc_stress`); a setting the binary reports ignored fails the
+# run, and a malformed option is the command line's usage error. Beside it each mechanism once, not every
 # product: B.1's exit stress with A.4's flush under a 1M code budget and B.2's collections moving
 # methods (the frozen code region off, MANYTALK_GC_STRESS) in one run of the release binary; and
 # the verifying binary with the JIT on — B.5's bypass test (barrier-verify: compiled code's stores
@@ -452,7 +455,9 @@ else
     # The pairing, whatever a lane answered, so that a failure names every disagreement.
     # Each run compiled and entered compiled code; the stress lane's settings moved their counts —
     # at 1M its flushes number in the tens of thousands, at the 64M default one or two, so 1 000
-    # tells a lost budget (the review of ee8c30a9, finding 1); the soak ran its whole selection.
+    # tells a lost budget (the review of ee8c30a9, finding 1), the exit stress exits at 0.999 of
+    # the entries, so 0.9 tells it reached them (the re-review of ae6551b6), and GC stress in both
+    # lanes that claim it forced collections; the soak ran its whole selection.
     status=0
     python3 -B tools/level0_diff.py results \
         --complete-pair "$check_dir/reference.json" "$jit_dir/parallel.json" \
@@ -461,6 +466,8 @@ else
         --selected-pair "$check_dir/reference.json" "$jit_dir/soak.json" "${jit_soak_filters[@]/#--filter/--selection}" \
         --jit-stats "$jit_dir/parallel.stats,$jit_dir/stress.stats,$jit_dir/verify.stats,$jit_dir/soak.stats" \
         --jit-count "$jit_dir/stress.stats" flushes 1000 --jit-count "$jit_dir/stress.stats" exit_stress 1 \
+        --jit-ratio "$jit_dir/stress.stats" exit_stress entries 0.9 \
+        --jit-count "$jit_dir/stress.stats" gc_stress 1 --jit-count "$jit_dir/verify.stats" gc_stress 1 \
         || status=$?
     if [[ $status -ne 0 ]]; then
         jit_failed+=(pairing)
