@@ -110,7 +110,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `Plain`'s final state alone. No compilation changed: the flag-off path is as J1b left it. Read
   with the JIT on beside the JIT off in one binary, at one worker and at 15 (one hold under load,
   `RESULTS.md`'s J1c section), J1b's gains held: `Plain` at 0.28 to 0.29 of its time, the
-  compiler at 0.50, json at 0.40, and 15 workers within about 5 % of one.
+  compiler at 0.50, json at 0.40, and 15 workers within about 5 % of one. On the
+  administrator's Windows machine (x86-64; slice WS-W5) J1b and J1c build and their tests pass, the
+  image suite under `--jit on` agrees with the reference executor, the step's detection, run by
+  hand, skips there with the notice, and with the JIT off the guard rows read 0.95 to 1.03 of
+  J1a's, none above 1.03 at either layout (`RESULTS.md`, "J1b and J1c on the administrator's
+  Windows machine (WS-W5)").
 
 ### Changed
 
