@@ -3899,3 +3899,16 @@ visit hands the rewrite's mapping in order. They stay with the interpreter while
 collection inside a helper call, when the native half is taken out. Slice J1a holds them strongly
 (ADR-036 B.2's weak hold comes with slice J1b's flush), bounded by the region: a full region takes
 no entry.
+
+**Since slices J1b and J1c** (ADR-036 B.2 as built; checked against what runs, 2026-12-03). Slice
+J1b moved the code table's references out of the interpreter: each entry's method and bytecodes
+are the slots `2k` and `2k + 1` of one runtime-protected weak array of the world's
+(`World::jit_methods`), which the world's `Roots::trace` hands as one oop, in the same place at
+both of a compaction's visits, and whose slots the weak pass clears when their method died (the
+space comes back at the region's next flush); `Interpreter::jit_methods` is gone, and the worker's
+JIT holds no oop. Slice J1c runs the compaction's checks with the JIT on as a gate:
+`scripts/check.sh`'s verifying binary runs the image suite under `--parallel --jit on`,
+`MANYTALK_GC_STRESS=10000` and `--gc-compact always` — the two visits' records compared, the heap
+verifier after every compaction —, and the exit stress runs under GC stress with the frozen code
+region off, where methods move under the code table, both paired with the reference executor's
+outcomes.

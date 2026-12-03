@@ -548,6 +548,7 @@ impl Heap {
             self.stress_count += 1;
             if self.stress_count >= every {
                 self.stress_count = 0;
+                crate::count_gc_stress_collection();
                 self.collect(roots);
             }
         }
