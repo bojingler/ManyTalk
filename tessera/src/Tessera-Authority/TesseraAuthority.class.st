@@ -487,3 +487,42 @@ TesseraAuthority >> addToOutstanding: aBoolean [
 	"The broken variant of §7.6 L2701, its first (tests only): a request that arrives while a transition is outstanding joins it, instead of waiting for the next (L2697), which the run's oracle must catch."
 	addsToOutstanding := aBoolean
 ]
+
+{ #category : #reservations }
+TesseraAuthority >> rangesOf: aHome [
+	"{ the first OID range. the first effect-ID range } reserved to aHome's current incarnation, each { low. high } or nil while none is (TM4's slice 4f4: the facts a node builds its home's configuration from)."
+	| incarnation |
+	self checkAvailable.
+	incarnation := incarnations at: aHome ifAbsent: [ ^ #(nil nil) ].
+	^ (#(#oids #effectIds) collect: [ :kind | | range |
+		range := reservations detect: [ :each | (each at: 1) = kind and: [ (each at: 2) = aHome and: [ (each at: 3) = incarnation ] ] ] ifNone: [ nil ].
+		range isNil ifTrue: [ nil ] ifFalse: [ { range at: 4. range at: 5 } asReadOnlyCopy ] ]) asArray asReadOnlyCopy
+]
+
+{ #category : #homes }
+TesseraAuthority >> ensureGenesisHome [
+	"The deployment's home, home 1, with its first reservations of OIDs and effect IDs (TM4's slice 4f4): each made only while it is missing, so that an authority process killed in the middle of its genesis completes it when it starts again and never makes a second home or reservation. Answers 1."
+	| ranges |
+	self checkAvailable.
+	(incarnations includesKey: 1) ifFalse: [ self createHome ].
+	ranges := self rangesOf: 1.
+	ranges first isNil ifTrue: [ self reserveOidsFor: 1 incarnation: (self incarnationOf: 1) ].
+	(ranges at: 2) isNil ifTrue: [ self reserveEffectIdsFor: 1 incarnation: (self incarnationOf: 1) ].
+	^ 1
+]
+
+{ #category : #homes }
+TesseraAuthority >> factsOfHome: aHome [
+	"What every node of the deployment builds aHome's configuration and its lease holder from (TM4's slice 4f4; TesseraAuthorityWire factsBytes:): { deployment. timeline. aHome. its first OID range. its first effect-ID range. my credential. my floor. groupNumber. servingEpoch. machines. lease in milliseconds }. Refused while aHome lacks either reservation."
+	| ranges |
+	self checkAvailable.
+	ranges := self rangesOf: aHome.
+	(ranges first isNil or: [ (ranges at: 2) isNil ]) ifTrue: [ ^ TesseraAuthorityRefused new signal: 'home ' , aHome printString , ' has no reservations' ].
+	^ { deployment. timeline. aHome. ranges first. ranges at: 2. self credentialBytes. self floorBytes. groupNumber. servingEpoch. machines. leaseDuration // 1000 } asReadOnlyCopy
+]
+
+{ #category : #configuration }
+TesseraAuthority class >> machinesOf: aCount [
+	"The voters of a group of aCount, by machine ID (TS-STMT-04's form): node-1 to node-<aCount>."
+	^ ((1 to: aCount) collect: [ :each | ('node-' , each printString) utf8Encoded ]) asArray asReadOnlyCopy
+]

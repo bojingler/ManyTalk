@@ -414,3 +414,36 @@ TesseraAuthorityTest >> testAStoppedAuthorityActorRefusesAndServesAgainAfterItsR
 	self ask: authority to: #restart with: #().
 	self assert: (self ask: authority to: #createHome with: #()) equals: home + 1
 ]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testTheDeploymentsHomeIsMadeOnceAcrossAPartialGenesis [
+	"TM4's slice 4f4: an authority process makes the deployment's home and its first reservations at its first start (ensureGenesisHome), each only while it is missing; one killed between them completes them when it starts again over the same journal, and never makes a second home or reservation. factsOfHome: answers what every node builds its home's configuration from, and is refused for a home without its reservations."
+	| disk var authority |
+	disk := TesseraMemoryDisk empty.
+	authority := self authorityOnDisk: disk.
+	self assert: authority createHome equals: 1.
+	authority reserveOidsFor: 1 incarnation: 1.
+	authority := self authorityOnDisk: disk.
+	self assert: (authority rangesOf: 1) last isNil description: 'the process was killed before the effect IDs were reserved'.
+	self assert: authority ensureGenesisHome equals: 1.
+	self assert: authority reservationCount equals: 2.
+	self assert: (authority rangesOf: 1) first equals: { 1. TesseraProfile oidReservation }.
+	self assert: (authority rangesOf: 1) last equals: { 1. TesseraProfile effectIdReservation }.
+	authority := self authorityOnDisk: disk.
+	authority ensureGenesisHome.
+	self assert: authority reservationCount equals: 2.
+	self assert: ((authority factsOfHome: 1) at: 4) equals: { 1. TesseraProfile oidReservation }.
+	self assert: ((authority factsOfHome: 1) at: 11) equals: 4000.
+	self assert: authority createHome equals: 2.
+	self should: [ authority factsOfHome: 2 ] raise: TesseraAuthorityRefused
+]
+
+{ #category : #helpers }
+TesseraAuthorityTest >> authorityOnDisk: aDisk [
+	"An authority whose journal is in files under aDisk's directory authority, as a process's is (a new store each time, as a restarted process opens it), voters node-1 to node-3, leases of 4 s."
+	^ TesseraAuthority new
+		setDeployment: 'deployment-1' utf8Encoded
+		machines: (TesseraAuthority machinesOf: 3)
+		lease: 4000000
+		journal: (TesseraAuthorityJournal on: (TesseraFileStore node: 0 disk: aDisk prefix: 'authority' segmentBytes: 1048576 quota: 1000000) incarnation: 1)
+]
