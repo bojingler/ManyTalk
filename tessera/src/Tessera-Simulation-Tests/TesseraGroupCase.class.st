@@ -290,3 +290,9 @@ TesseraGroupCase >> prepare: anAuthority [
 	"The case's identity authority before it reserves the home's ranges: as it starts (a subclass may shrink its ranges, rangeSizes:, as a gate run may, and report them)."
 	^ anAuthority
 ]
+
+{ #category : #helpers }
+TesseraGroupCase >> historyLinesOfVersion: anInteger [
+	"The run so far, as the checker's history in the format's version anInteger (TesseraWorld historyLinesOfVersion:)."
+	^ (world request: #historyLinesOfVersion: with: anInteger) observation value
+]

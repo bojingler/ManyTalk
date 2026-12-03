@@ -135,3 +135,24 @@ TesseraRetirementTest >> testRetiredKeysSurviveARestartFromACopy [
 	late := self lookUpReplenish: 3 token: 'deploy' attempt: 2.
 	self assert: late kind equals: #retiredRequest
 ]
+
+{ #category : #tests }
+TesseraRetirementTest >> testTheHistoryOfVersionTwoCarriesTheRetirement [
+	"TM4's slice 4g: a run with a retirement, written in the history format's version 2 — the header names version 2 and the home's first reservations, the retired key's lookup is answered retiredRequest with its disposition, and the log's entries carry the ticks, the checkpoint's cut and inclusion, and the retirement with the key and its disposition, mapped back from the digest the RET names."
+	| lines retirement |
+	self replenish: 3 token: 'deploy'.
+	self runFor: 90000.
+	self assert: (self lookUpReplenish: 3 token: 'deploy' attempt: 2) kind equals: #retiredRequest.
+	lines := self historyLinesOfVersion: 2.
+	self assert: (lines first includesSubstring: '"version":2').
+	self assert: (lines first includesSubstring: '"oids":[').
+	self assert: (lines anySatisfy: [ :each | (each includesSubstring: '"kind":"retiredRequest"') and: [ each includesSubstring: '"disposition":"wasCommitted"' ] ]) description: 'the reply names its disposition'.
+	self assert: (lines anySatisfy: [ :each | each includesSubstring: '"type":"tick"' ]) description: 'the ticks'.
+	self assert: (lines anySatisfy: [ :each | each includesSubstring: '"control":"cut"' ]) description: 'the checkpoint''s cut'.
+	self assert: (lines anySatisfy: [ :each | each includesSubstring: '"control":"inclusion"' ]) description: 'its inclusion'.
+	retirement := lines detect: [ :each | each includesSubstring: '"type":"retirement"' ] ifNone: [ nil ].
+	self assert: retirement notNil description: 'the retirement'.
+	self assert: (retirement includesSubstring: '"token":"deploy"').
+	self assert: (retirement includesSubstring: '"disposition":"wasCommitted"').
+	self deny: ((self historyLinesOfVersion: 1) anySatisfy: [ :each | each includesSubstring: '"control":' ]) description: 'version 1 is written as before'
+]

@@ -1,8 +1,8 @@
-"I write a simulated run as a history in the format of tessera/docs/history-format.md (version 1), the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; the branch's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq —, then the committed log's entries, each record decoded. linesFor:log:entries:configuration:voters: answers the lines, one JSON object each. Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}."
+"I write a simulated run as a history in the format of tessera/docs/history-format.md, the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; the branch's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq —, then the committed log's entries, each record decoded. linesFor:log:entries:configuration:voters: answers the lines, one JSON object each. Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}. I write version 1 unless told version: 2 (TM4's slice 4g), which adds the home's first reservations and the retirement intervals to the header, the responses closedSession, retiredRequest and sessionRetired, and the records of retirement (each key mapped back from the digest the RET names to the key of the completion it retires, keysByDigest), session control, ticks, checkpoint control and further ranges."
 Class {
 	#name : #TesseraHistoryWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'published', 'revisions' ],
+	#instVars : [ 'published', 'revisions', 'version', 'keysByDigest' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -116,8 +116,8 @@ TesseraHistoryWriter >> key: aKey [
 
 { #category : #writing }
 TesseraHistoryWriter >> linesFor: aHistory log: aLog entries: someEntries configuration: aConfiguration voters: aCount [
-	"The history's lines: the header; the invocations, replies, drops and faults in the order of their time (and of their record at one time); then the committed entries."
-	| var timed var seq lines |
+	"The history's lines: the header; the invocations, replies, drops and faults in the order of their time (and of their record at one time); then the committed entries. Version 2's header adds the home's first reservations and the retirement intervals to the profile."
+	| var timed var seq lines var profile |
 	timed := OrderedCollection new.
 	aHistory doWithIndex: [ :each :i | | pairs |
 		pairs := self eventPairs: each.
@@ -125,12 +125,19 @@ TesseraHistoryWriter >> linesFor: aHistory log: aLog entries: someEntries config
 	aLog doWithIndex: [ :each :i |
 		(each at: 2) = #fault ifTrue: [ timed add: { each first. aHistory size + i. self faultPairs: each } ] ].
 	timed := timed asArray sorted: [ :a :b | a first < b first or: [ a first = b first and: [ (a at: 2) <= (b at: 2) ] ] ].
+	profile := { 'blockSerials' -> aConfiguration blockSerials. 'blockEffects' -> aConfiguration blockEffects. 'reserveSerials' -> aConfiguration reserveSerials. 'reserveEffects' -> aConfiguration reserveEffects }.
+	version = 2 ifTrue: [
+		profile := profile , {
+			'oids' -> (self value: { aConfiguration lowSerial. aConfiguration highSerial }).
+			'effectIds' -> (self value: { aConfiguration lowEffect. aConfiguration highEffect }).
+			'retireMicros' -> aConfiguration retireAfter.
+			'inclusionLagMicros' -> aConfiguration inclusionLag } ].
 	lines := OrderedCollection new.
 	lines add: (self object: {
-		'format' -> 'tessera-history'. 'version' -> 1. 'operations' -> 'stock-1'.
+		'format' -> 'tessera-history'. 'version' -> version. 'operations' -> 'stock-1'.
 		'timeline' -> aConfiguration timeline. 'home' -> aConfiguration home.
 		'initial' -> (self object: { 'count' -> 0 }). 'voters' -> aCount. 'maxBatch' -> 1.
-		'profile' -> (self object: { 'blockSerials' -> aConfiguration blockSerials. 'blockEffects' -> aConfiguration blockEffects. 'reserveSerials' -> aConfiguration reserveSerials. 'reserveEffects' -> aConfiguration reserveEffects }) }) text.
+		'profile' -> (self object: profile) }) text.
 	seq := 0.
 	timed do: [ :each |
 		seq := seq + 1.
@@ -156,7 +163,7 @@ TesseraHistoryWriter >> outcome: anOutcome [
 
 { #category : #records }
 TesseraHistoryWriter >> record: aPayload [
-	"The record of a committed entry as the format writes it; a SessionClose (SCL, 75) as { session } and a compaction (SRT, 76) as { session. disposition }, the shapes the checker's reader takes for the entries that close and compact a session (checker.md, 'Not yet checked'); a record the format does not know by its code."
+	"The record of a committed entry as the format writes it. Version 1: a SessionClose (SCL, 75) as { session } and a compaction (SRT, 76) as { session. disposition }, the shapes version 1's reader took, and a record the format does not know by its code. Version 2 (TM4's slice 4g): a retirement (RET, 74) as its keys, each mapped back from its digest to the key of the completion it retires, with its disposition; session control as { control: close | compact ... }; a tick (TCK, 70); checkpoint control (CPT 72, INC 73); a further range (RSV, 79)."
 	| code |
 	code := aPayload first.
 	code = 69 ifTrue: [ ^ self object: #() ].
@@ -166,6 +173,7 @@ TesseraHistoryWriter >> record: aPayload [
 		published addAll: oids.
 		^ self object: { 'root' -> (TesseraTce hexOf: (aPayload at: 3)). 'published' -> (self array: (oids collect: [ :each | TesseraTce hexOf: each ])) } ].
 	code = 64 ifTrue: [ | oids fresh |
+		keysByDigest at: (TesseraRecords digestOf: (aPayload at: 2)) put: (aPayload at: 2).
 		oids := ((aPayload at: 5) collect: [ :each | TesseraObjectVersions oidOf: each ]) asArray.
 		fresh := oids reject: [ :each | published includes: each ].
 		published addAll: oids.
@@ -180,6 +188,7 @@ TesseraHistoryWriter >> record: aPayload [
 		observation := aPayload at: 2.
 		(observation at: 2) = 1 ifTrue: [ ^ self object: { 'observation' -> 'status'. 'key' -> (self key: (observation at: 3)). 'answer' -> (observation at: 5) } ].
 		^ self object: { 'observation' -> 'read'. 'query' -> (TesseraTce hexOf: (observation at: 3)). 'result' -> (self outcome: (observation at: 5)) } ].
+	version = 2 ifTrue: [ ^ self recordOfVersion2: aPayload ].
 	code = 75 ifTrue: [ ^ self object: { 'session' -> (aPayload at: 3) } ].
 	code = 76 ifTrue: [ ^ self object: { 'session' -> (aPayload at: 3). 'disposition' -> ((aPayload at: 4) = 2 ifTrue: [ 'hadAdmissions' ] ifFalse: [ 'noAdmissions' ]) } ].
 	^ self object: { 'code' -> code }
@@ -198,7 +207,7 @@ TesseraHistoryWriter >> render: aValue [
 
 { #category : #records }
 TesseraHistoryWriter >> response: aResponse [
-	"A response the caller received, as the format writes it."
+	"A response the caller received, as the format writes it; a retired request's and a retired session's disposition as the format names it, in both versions (version 1's reader takes them)."
 	| kind |
 	kind := aResponse kind.
 	kind = #committed ifTrue: [ ^ self object: { 'kind' -> 'committed'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision. 'receipt' -> (self value: aResponse receipt) } ].
@@ -209,13 +218,17 @@ TesseraHistoryWriter >> response: aResponse [
 	kind = #read ifTrue: [ ^ self object: { 'kind' -> 'read'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision } ].
 	kind = #stale ifTrue: [ ^ self object: { 'kind' -> 'stale'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision. 'timeline' -> aResponse timelineRead. 'lineage' -> aResponse lineageRead } ].
 	kind = #queryFailed ifTrue: [ ^ self object: { 'kind' -> 'queryFailed'. 'reason' -> aResponse reason. 'detail' -> (self structure: (aResponse outcomeRecord at: 3)) } ].
+	(kind = #retiredRequest or: [ kind = #sessionRetired ]) ifTrue: [
+		^ self object: { 'kind' -> kind asString. 'disposition' -> (aResponse disposition ifNotNil: [ :disposition | (disposition asString copyFrom: 1 to: 1) asLowercase , (disposition asString copyFrom: 2 to: disposition size) ]) } ].
 	^ self object: { 'kind' -> kind asString }
 ]
 
 { #category : #initialization }
 TesseraHistoryWriter >> setUp [
 	published := Set new.
-	revisions := Dictionary new
+	revisions := Dictionary new.
+	version := 1.
+	keysByDigest := Dictionary new
 ]
 
 { #category : #json }
@@ -255,4 +268,31 @@ TesseraHistoryWriter >> value: aValue [
 	(aValue isKindOf: TesseraQualifiedReference) ifTrue: [ ^ self object: { 'ref' -> (TesseraTce hexOf: aValue oid). 'timeline' -> aValue timeline } ].
 	((aValue isKindOf: RemoteObject) and: [ aValue isRemote ]) ifTrue: [ ^ self object: { 'ref' -> (TesseraTce hexOf: aValue oid). 'timeline' -> aValue timeline } ].
 	^ TesseraJsonText text: (self string: aValue printString)
+]
+
+{ #category : #initialization }
+TesseraHistoryWriter >> version: anInteger [
+	"Write the format's version anInteger, 1 or 2 (TM4's slice 4g)."
+	(#(1 2) includes: anInteger) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
+	version := anInteger
+]
+
+{ #category : #records }
+TesseraHistoryWriter >> recordOfVersion2: aPayload [
+	"Version 2's records of the entries version 1 did not know (record:). A retired key is named by its digest, H of its KEY's canonical bytes, as the RET names it, and by the key itself where a completion of the log holds it."
+	| code |
+	code := aPayload first.
+	code = 70 ifTrue: [ ^ self object: { 'committed' -> (aPayload at: 3). 'reading' -> (aPayload at: 4) } ].
+	code = 72 ifTrue: [ ^ self object: { 'control' -> 'cut' } ].
+	code = 73 ifTrue: [ ^ self object: { 'control' -> 'inclusion'. 'cut' -> (aPayload at: 3). 'holders' -> (self value: (aPayload at: 5) asArray). 'committed' -> (aPayload at: 6). 'reading' -> (aPayload at: 7) } ].
+	code = 74 ifTrue: [
+		^ self object: { 'keys' -> (self array: ((aPayload at: 4) collect: [ :each | | known |
+			known := keysByDigest at: each first ifAbsent: [ nil ].
+			self object: ({ 'keyDigest' -> (TesseraTce hexOf: each first) } ,
+				(known isNil ifTrue: [ #() ] ifFalse: [ { 'key' -> (self key: known) } ]) ,
+				{ 'disposition' -> (each last = 1 ifTrue: [ 'wasCommitted' ] ifFalse: [ 'wasRejected' ]) }) ])) } ].
+	code = 75 ifTrue: [ ^ self object: { 'control' -> 'close'. 'session' -> (aPayload at: 3) } ].
+	code = 76 ifTrue: [ ^ self object: { 'control' -> 'compact'. 'session' -> (aPayload at: 3). 'disposition' -> ((aPayload at: 4) = 2 ifTrue: [ 'hadAdmissions' ] ifFalse: [ 'noAdmissions' ]) } ].
+	code = 79 ifTrue: [ ^ self object: { 'kind' -> ((aPayload at: 3) = 1 ifTrue: [ 'oids' ] ifFalse: [ 'effectIds' ]). 'number' -> (aPayload at: 5). 'range' -> (self value: { aPayload at: 6. aPayload at: 7 }) } ].
+	^ TesseraEncodingError new signal: 'no record of the history format for code ' , code printString
 ]
