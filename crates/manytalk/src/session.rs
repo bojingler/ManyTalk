@@ -478,6 +478,35 @@ fn env_gc_frozen_code() -> Option<bool> {
     })
 }
 
+/// `MANYTALK_GC_STRESS`'s value (a debugging aid, docs/development.md): collect at every N-th
+/// allocation of each worker, N a whole number (0 never). Since slice WS-J1c (the re-review of
+/// ae6551b6) a value that is none is refused here, so that the session reports it as the other
+/// settings are reported, rather than dropping it unseen.
+pub fn parse_gc_stress(text: &str) -> Result<u32, String> {
+    text.parse::<u32>().map_err(|_| {
+        format!(
+            "`{text}` is not a whole number of allocations, from 0 to {}",
+            u32::MAX
+        )
+    })
+}
+
+/// The environment's GC stress, `MANYTALK_GC_STRESS` ([`parse_gc_stress`]); a value that is no
+/// whole number is reported on standard error and ignored. Read once a process.
+fn env_gc_stress() -> Option<u32> {
+    static READ: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_GC_STRESS").ok()?;
+        match parse_gc_stress(&text) {
+            Ok(every) => Some(every),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_GC_STRESS ignored: {e}");
+                None
+            }
+        }
+    })
+}
+
 /// Whether a session runs compiled code when neither `--jit` nor `MANYTALK_JIT` says (ADR-036 F,
 /// D164 (2); slice WS-J1a): off until slice J5's go/no-go, `--jit on` the opt-in.
 pub const DEFAULT_JIT: bool = false;
@@ -1357,10 +1386,7 @@ impl Session {
         let ledger = Arc::new(Ledger::new(options.capacities));
         // A debugging aid (docs/development.md): `MANYTALK_GC_STRESS=N` collects at every N-th
         // allocation of each worker, which turns a missed root into a prompt failure.
-        if let Some(every) = std::env::var("MANYTALK_GC_STRESS")
-            .ok()
-            .and_then(|n| n.parse::<u32>().ok())
-        {
+        if let Some(every) = env_gc_stress() {
             heap.set_gc_stress_every(every);
         }
         // ADR-034 E.4 (the test binary `heap-verify`; slice WS-RC0): `MANYTALK_SLIDE_ORACLE=1` has
@@ -2007,6 +2033,23 @@ use mt_interp::Executor;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Slice WS-J1c (the re-review of ae6551b6): `MANYTALK_GC_STRESS` takes a whole number, and
+    /// what is none — `10k`, `1e4`, a sign, nothing — is refused, so that the session reports it
+    /// ignored instead of dropping it unseen.
+    #[test]
+    fn gc_stress_takes_a_whole_number_alone() {
+        assert_eq!(parse_gc_stress("10000"), Ok(10_000));
+        assert_eq!(parse_gc_stress("0"), Ok(0));
+        assert_eq!(parse_gc_stress("1"), Ok(1));
+        for text in ["10k", "1e4", "-1", "", " 10", "10000000000", "1000.0"] {
+            let refused = parse_gc_stress(text).unwrap_err();
+            assert!(
+                refused.contains("is not a whole number"),
+                "{text}: {refused}"
+            );
+        }
+    }
 
     /// ADR-024's section "Windows' processor groups for the workers", item 5 (slice WS-N5): the
     /// three options of the default worker count on the administrator's Windows machine (two

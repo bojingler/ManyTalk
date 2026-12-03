@@ -2931,6 +2931,51 @@ default, so the stage-7 gate compares what it compared — and `results` takes t
 files as pairs like any other (a test that runs only under `--level0=broad` skips in the oracle
 with "needs manytalk --level0=broad …", which does not bind).
 
+Since slice WS-J1c the same oracle judges the JIT (ADR-036 B.8: the reference executor stays the
+interpreter and the oracle, so a difference under `--jit on` is the JIT's defect), as
+`scripts/check.sh`'s JIT gates run it:
+
+```sh
+python3 tools/level0_diff.py results --complete-pair ORACLE FLAGGED [--pair ...] \
+    [--selected-pair ORACLE FLAGGED --selection TEXT...] [--jit-stats FILE]... \
+    [--jit-count FILE COUNT MIN]... [--jit-ratio FILE NUM DEN MIN]...
+python3 tools/level0_diff.py workloads --form jit [--seeds A..B] [--expression TEMPLATE]
+python3 tools/level0_diff.py rows [--iterations N] [--row NAME]...
+```
+
+- **`--complete-pair`** is `--pair` with every test of the oracle's files run in the flagged files
+  (a whole suite against a whole suite, so that a run that stopped early agrees with nothing);
+  **`--selected-pair`** with every test of the oracle's that the run's selection selects
+  (`--selection`, each text a `manytalk test --filter`), the soak's. **`--jit-stats`** names the
+  `MANYTALK_JIT_STATS` file of a flagged run with the JIT on, each of whose lines must count methods
+  compiled and entries into compiled code (`compiled`, `entries`), so that a run that ran
+  interpreted — a flag lost, a system without executable memory, a quantum that compiles and then
+  steps the interpreter — is no vacuous agreement; **`--jit-count FILE COUNT MIN`** asks each line
+  for at least MIN of a count the run's settings move — `flushes` for a code budget, `exit_stress`
+  for the exit stress, `gc_stress` (the collections `MANYTALK_GC_STRESS` forced) for GC stress —, so
+  that a setting dropped or refused is no agreement either, and **`--jit-ratio FILE NUM DEN MIN`**
+  asks a setting's reach, NUM at least MIN times DEN (the exit stress's exits at least 0.9 of the
+  entries; the independent reviews of slice WS-J1c).
+- **`workloads --form jit`** runs the workload under `--workers 1 --jit on` and `--parallel --jit
+  on` against the oracle: never under `--reference`, which runs no compiled code, and with no
+  attempt asked of a flagged run, which runs no Level 0 (ADR-036 D.4 (b)); each flagged run must
+  compile and enter compiled code instead. Its runs, the oracle's included, start without the JIT's
+  and the collector's settings (`MANYTALK_JIT`, `MANYTALK_JIT_STRESS`, `MANYTALK_JIT_CODE_BUDGET`,
+  `MANYTALK_GC_STRESS`, `MANYTALK_GC_FROZEN_CODE`), and a run whose binary reports a setting ignored
+  (`manytalk: MANYTALK_… ignored`) disagrees.
+- **`rows`** runs ADR-036 E.5's rows — `platform_costs`' `interp` rows, `Plain` `tx_costs`' loop
+  verbatim (`tools/tests/test_level0_diff.py` compares them with the bench), and WS-J0A's `block`
+  row — as untimed doits at 20 000 iterations by default (`garbage` a fortieth), each checking its
+  result as the timed doit does and answering its final state: `Plain`, whose timed doit checks
+  nothing (WS-J0C's review), checks its maximum, its `OrderedCollection` and every slot of its
+  `Array` against their closed forms and answers all three. Each row runs under `--reference` and
+  under five configurations — `--workers 1 --jit on`, `--parallel --jit on`, and on one worker the
+  exit stress (`MANYTALK_JIT_STRESS=exit`), the smallest code budget
+  (`MANYTALK_JIT_CODE_BUDGET=16K`) and GC stress without the frozen code region —, each with its own
+  settings alone; every answer must be the oracle's, every flagged run must compile and enter
+  compiled code, every exit-stress run must count stress exits, the `16K` runs together must flush
+  (only the rows with sends do), and no run's binary may ignore a setting.
+
 - **Outcomes.** Every test of a pair's flagged files has the status of the oracle files' worst
   outcome and, the seed prefix `[seed N]` dropped, its failure's or skip's message. Two oracle skips
   do not bind: a test that runs only under the flag ("needs manytalk --level0 …") and one that needs

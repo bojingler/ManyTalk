@@ -4047,3 +4047,10 @@ polls, so that a quantum ends at the first poll after its budget — a few instr
 the interpreter would end it, never past a poll —, the steps a process counts staying the
 interpreter's (ADR-036 B.3); the attention word and the cancellation request are polled at the
 interpreter's places in `accept`'s order, and their delivery is the interpreter's.
+
+**Since slice J1c** (ADR-036 B.8; checked against what runs, 2026-12-03). The reference executor is
+the JIT's oracle in `scripts/check.sh`: its whole-suite run writes the results file with which
+`tools/level0_diff.py` pairs every run under `--parallel --jit on` (the suite, the stage-6 soak's
+selection, the exit stress, the verifying binary), and the workloads' and rows' oracle runs are
+`--reference` too. As the amendment says, `--jit on` beside `--reference` is the usage error, and
+`MANYTALK_JIT=on` leaves a reference run interpreted: its counts read `compiled=0`.
