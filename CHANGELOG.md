@@ -107,7 +107,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   allocation's stress branch alone. Seeded for the slice and never committed, a wrong
   answer under the JIT, a store past the store site's recorder and a flush that kept the inline
   caches were each caught; a wrong `\\ 100` on large integers passed every suite and was caught by
-  `Plain`'s final state alone. No compilation changed: the flag-off path is as J1b left it.
+  `Plain`'s final state alone. No compilation changed: the flag-off path is as J1b left it. Read
+  with the JIT on beside the JIT off in one binary, at one worker and at 15 (one hold under load,
+  `RESULTS.md`'s J1c section), J1b's gains held: `Plain` at 0.28 to 0.29 of its time, the
+  compiler at 0.50, json at 0.40, and 15 workers within about 5 % of one.
 
 ### Changed
 

@@ -49938,6 +49938,121 @@ under the exit stress, and `MANYTALK_JIT_CODE_BUDGET` at `4M` and `1M` on one wo
 exit stress and on 15 workers (1 083 to 24 406 flushes a run): each 2 009 passed, 0 failed, 130
 skipped, every outcome the oracle's.
 
+## J1c: the JIT on, the rows and the exits (WS-J1c)
+
+**Measured under the night's background load (D150's form; D164 (8)).** The hold, booked for 19:00,
+did not run then: the release machine slept on battery from about 19:07 to 21:45, before the driver
+had taken the lock. The integrator stopped it and booked it again for 23:15, after another
+session's full check. It waited for D55's rule (60 s below 5 %) and never met it: the machine read
+5 to 24 %. After its 30 minutes it started under D150's form, at 23:46: the start and every
+settle guard below 10 %, every run read at 5 % or more before or after it marked and repeated once,
+and the load recorded through the hold. The load read a median of 6.0 % (4 to 29 %); the system's
+monitors, a firewall agent, the terminal and the hold's own sampling recurred. The ratios are taken
+run by run within the hold, the arms alternating, so a steady load falls on every arm alike. Every
+reading carries that caveat.
+
+ADR-036 F's J1c (the administrator's decisions D164 and D167): the oracle, the stresses and the
+gates in `scripts/check.sh`, and these readings. J1c compiles nothing new. Its changes to the binary
+are off the step loop: the parse of `MANYTALK_GC_STRESS`, and one count in GC stress's branch, which
+runs only under that setting. So it reads no flag-off guard rows: J1b's stand, no row flagged (and
+on the administrator's Windows machine, WS-W5's). These rows read one binary with the JIT off and
+on, at one worker and at 15, beside and never a criterion, and the counts E.5 reads beside.
+
+**Fixed before any timed number** (the slice's records, hand-back 1, 2026-12-03): J1b's rows —
+`platform_costs`' eight `interp` rows, `Plain` among them (`tx_costs`' loop verbatim), and WS-J0A's
+two programs (the compiler over `OrderedCollection`'s methods, json's rendering and parsing) — each
+on the doit's own clock. One arm per layout, main's release build after batch AC, each run with the
+JIT off and with `--jit on`, at `--workers 1` and `--workers 15`: eight arms. Medians of five, after
+a warm-up of every arm; the arms alternate run by run, the order rotated each round and reversed
+every other. Then `MANYTALK_JIT_STATS` over each row once at L0, at each worker count, and over the
+image suite once on 15 workers, untimed.
+
+**The builds.** Each a release build of a `git archive` of `e1a21fcc` (main after batch AC) in a
+tree of its own, L1 with `-C metadata=placement-1` (ADR-026 C.1). Both trees built the same image
+byte for byte.
+
+| build | SHA-256 |
+|---|---|
+| `e1a21fcc` L0 | `76a3b4a76660ec9cdd5004eb6267d3be9ec825223ac7139193ca20973c80a27b` |
+| `e1a21fcc` L1 | `c08afb4545f7f94a3bc97b3f07a7de5abbae8beb02e2bb13e23ea8ed4f879fa2` |
+| the image | `ace79b38dda6eebe08353e268c2bddc54b0f9ec0116cc039f38df0d821d1d04d` |
+
+**The hold.** The lock was held from 23:46:36 to 00:23:28 (2 213 s), floor 4.27 % (3.3 to 5.4): 400
+timed runs and 80 warm-ups, 129 repeated for a mark, 109 kept marked, and 23 counting runs. Every
+command answered status 0 and every doit its check.
+
+**The readings** (milliseconds, the doit's own clock; σ the JIT-off arm's relative standard
+deviation over its five runs; "on / off" within one binary and one worker count):
+
+| row | layout | off, 1 worker | σ | on, 1 worker | on / off | off, 15 workers | σ | on, 15 workers | on / off |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `loop` | L0 | 268 | 1.6 % | 25 | 0.093 | 268 | 1.6 % | 25 | 0.093 |
+| `loop` | L1 | 264 | 0.7 % | 25 | 0.095 | 265 | 2.2 % | 26 | 0.098 |
+| `send` | L0 | 490 | 1.2 % | 39 | 0.080 | 488 | 1.4 % | 39 | 0.080 |
+| `send` | L1 | 491 | 2.7 % | 39 | 0.079 | 488 | 1.4 % | 39 | 0.080 |
+| `SmallInteger` | L0 | 327 | 2.2 % | 34 | 0.104 | 326 | 1.1 % | 34 | 0.104 |
+| `SmallInteger` | L1 | 319 | 1.0 % | 34 | 0.107 | 320 | 0.6 % | 34 | 0.106 |
+| `Float` | L0 | 538 | 2.3 % | 446 | 0.829 | 528 | 0.4 % | 459 | 0.869 |
+| `Float` | L1 | 525 | 1.2 % | 471 | 0.897 | 527 | 0.8 % | 453 | 0.860 |
+| `object` | L0 | 259 | 1.4 % | 177 | 0.683 | 262 | 1.9 % | 182 | 0.695 |
+| `object` | L1 | 258 | 0.5 % | 175 | 0.678 | 258 | 0.5 % | 176 | 0.682 |
+| `Array` | L0 | 417 | 1.1 % | 196 | 0.470 | 427 | 2.0 % | 197 | 0.461 |
+| `Array` | L1 | 414 | 1.4 % | 194 | 0.469 | 418 | 1.4 % | 198 | 0.474 |
+| `garbage` | L0 | 66 | 4.1 % | 58 | 0.879 | 67 | 2.4 % | 60 | 0.896 |
+| `garbage` | L1 | 66 | 4.7 % | 58 | 0.879 | 69 | 1.7 % | 59 | 0.855 |
+| `Plain` | L0 | 2 095 | 0.8 % | 602 | 0.287 | 2 108 | 0.5 % | 593 | 0.281 |
+| `Plain` | L1 | 2 096 | 0.5 % | 604 | 0.288 | 2 095 | 0.9 % | 596 | 0.284 |
+| compiler | L0 | 1 146 | 0.8 % | 577 | 0.503 | 1 148 | 0.9 % | 578 | 0.503 |
+| compiler | L1 | 1 154 | 1.0 % | 579 | 0.502 | 1 139 | 0.9 % | 578 | 0.507 |
+| json | L0 | 2 119 | 0.2 % | 854 | 0.403 | 2 120 | 0.6 % | 846 | 0.399 |
+| json | L1 | 2 108 | 0.5 % | 859 | 0.407 | 2 094 | 0.2 % | 846 | 0.404 |
+
+**What they read.** J1b's gains hold. `Plain` reads 0.28 to 0.29 of its JIT-off time, `send` 0.08,
+`loop` and `SmallInteger` about 0.10, the compiler 0.50 and json 0.40 (J1b: 0.29, 0.08, 0.10, 0.52,
+0.41, against its base). Fifteen workers read as one within about 5 % in every row: each row is one
+process's loop on one worker whatever the count, and the shared code region and its table cost
+nothing these rows show. `Array` 0.47, `Float` 0.83 to 0.90 and `garbage` 0.86 to
+0.90 read as in J1b.
+
+**`object` is the exception:** 0.68 (177 and 175 ms on one worker), where J1b's hold read 0.54 (140
+and 139 ms), on a path J1c does not change. An untimed look after the hold, at 00:24 under 8 to
+10 % load, alternated J1b's measured binaries (`a14a0d93`) with these on that row with the JIT on,
+one worker, and read 138 to 150 ms for both. In this hold's own order of the eight arms it read 138
+to 144 ms. The cause of the hold's 173 to 192 ms was not found, and per D75 it is not chased: the
+row is read beside, and outside the hold it reads as J1b's.
+
+**The counts beside** (`MANYTALK_JIT_STATS`, L0, one worker; 15 workers within a few counts of
+these, and compile times within 1 µs). "entries" counts entries into compiled code; "helper sends"
+counts sends through the runtime's send helper (a miss of the inline cache, a primitive's send, a
+`sendSpecial` case without a fast path); the exits are listed largest first.
+
+| row | methods compiled | bytecode bytes | code bytes | code / bytecode | µs / method | ns / bytecode byte | entries | helper sends | exits |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `loop` | 46 | 986 | 130 600 | 132 | 3.7 | 170 | 42 866 | 90 | budget 42 857, step_return 7, step_miss 1, result 1 |
+| `send` | 46 | 989 | 131 276 | 133 | 4.1 | 190 | 54 616 | 91 | budget 54 607, step_return 7, step_miss 1, result 1 |
+| `SmallInteger` | 46 | 1 002 | 132 392 | 132 | 3.5 | 162 | 50 641 | 90 | budget 50 632, step_return 7, step_miss 1, result 1 |
+| `Float` | 53 | 1 220 | 161 616 | 132 | 3.9 | 169 | 25 325 | 2 000 123 | budget 25 316, step_return 7, step_miss 1, result 1 |
+| `object` | 50 | 1 182 | 156 080 | 132 | 4.2 | 179 | 23 400 | 2 000 115 | budget 23 391, step_return 7, step_miss 1, result 1 |
+| `Array` | 50 | 1 184 | 156 032 | 132 | 4.1 | 175 | 33 158 | 2 000 117 | budget 33 149, step_return 7, step_miss 1, result 1 |
+| `garbage` | 55 | 1 184 | 161 388 | 136 | 3.7 | 172 | 1 666 | 100 143 | budget 1 657, step_return 7, step_miss 1, result 1 |
+| `Plain` | 45 | 1 188 | 157 852 | 133 | 5.6 | 212 | 138 228 | 7 045 555 | budget 138 218, step_return 7, step_miss 2, result 1 |
+| compiler | 630 | 26 957 | 3 461 452 | 128 | 4.1 | 96 | 109 292 | 5 549 962 | budget 64 510, step_nonlocal 43 786, step_return 992, step_miss 2 |
+| json | 148 | 4 664 | 594 880 | 128 | 4.1 | 129 | 135 120 | 11 314 168 | budget 135 110, step_return 7, step_miss 2, result 1 |
+| the suite (15 workers) | 18 704 | 854 207 | 118 031 816 | 138 | 5.7 | 124 | 6 402 514 | 352 976 522 | budget 4 358 760, step_return 1 392 651, result 320 711, step_nonlocal 153 267 |
+
+- **The code's size:** 128 to 138 bytes of arm64 code per bytecode byte. The templates inline every
+  check (the polls, the access check, the inline cache's probe, the store site's call). It is a
+  lever after J1, as the frozen region's stable addresses (B.7) are.
+- **The compile time:** 3.5 to 5.7 µs a method, 96 to 212 ns a bytecode byte, the programs' larger
+  methods costing less a byte: for the compiler's 630 methods about 2.6 ms, beside its run's 577 ms.
+- **The exits:** nearly all are the quantum's end (`budget`), each a turn of `run_jit`, plus the
+  compiler's 43 786 non-local returns, which the unwinder takes. The returns that exit
+  (`step_return`) are a handful a row, and 1.4 M in the suite.
+- **Sends through the helper:** `Float`, `object` and `Array` send one primitive a loop iteration
+  through it (2 M a row), `Plain` 7.0 M, json 11.3 M and the compiler 5.5 M. A primitive's send
+  through the helper is the lever these rows point at (J1b's notes, the roadmap's "Levers after
+  J1").
+
 ## Commands
 
 ```
