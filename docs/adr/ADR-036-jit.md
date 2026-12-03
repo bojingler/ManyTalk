@@ -1867,6 +1867,14 @@ names `scripts/check.sh`, `tools/level0_diff.py`, its tests and documents alone)
 the frame, the method cache and `run_for`'s dispatch are as J1b left them and the flag-off rows are
 not read again.
 
+**Checks**: `scripts/check.sh` in full once, under the measuring lock (the integrator's wrapper;
+2026-12-03 07:05:00 to 07:40:19, the branch at d51c7732): all gates passed in **35 min 19 s**, the
+JIT's step 196 s; the integrator's last full check of main a7221c79 took 33 min 42 s, whose builds
+took 42 s that took none here, so the step adds about 3 min 20 s. The release gate's step 7 runs
+`check.sh` whole, within its limit of 3 600 s; `scripts/release-gate.sh` itself is unchanged.
+`tools/tests/test_level0_diff.py` 24 tests (the pairing's additions, the JIT form and the rows over
+stand-ins, the rows' loops `platform_costs`', `check.sh`'s soak selection the stage-6 gate's).
+
 **The records** (item 4 of the brief): B.11's test column names the gates as built; ADR-033's B.9
 note gains J1b's two compiled stores (the outer temporaries' and a linked return's `pc` into a
 materialised `Context`, both through `emit_ref_store`) and the gate with its seeded bypass;
