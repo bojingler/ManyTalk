@@ -1836,13 +1836,13 @@ rows and WS-J0A's `block`) at 20 000 iterations, each checking its result as the
 closed forms — and answering its final state (`Plain`'s all three, `object`'s class and slots,
 `Array`'s and `garbage`'s contents, the sums), under `--reference` and five configurations: one
 worker and the default count with the JIT on, and on one worker the exit stress, the `16K` budget
-and GC stress with the region off; every answer must be the oracle's, every flagged run must
-compile and enter compiled code, every exit-stress run must count stress exits, the `16K` runs
-together must flush — only the rows with sends flush there (`Plain` 44 736 times; `loop` and
-`SmallInteger` compile too little to fill 16K), so the rows test the flush with a narrow working
-set and the suites with a wide one —, and no run's binary may ignore a setting. The workloads and
-the rows run, their oracle included, without the settings `check.sh`'s runs clear. `tools/tests/test_level0_diff.py` keeps the rows' loops `platform_costs`' (a changed
-body or check fails it).
+and GC stress with the region off; every answer must be the oracle's, every flagged run must compile
+and enter compiled code, every exit-stress run must count stress exits, the `16K` runs together must
+flush — only the rows with sends flush there (`Plain` 44 736 times; `loop` and `SmallInteger`
+compile too little to fill 16K), so the rows test the flush with a narrow working set and the suites
+with a wide one —, and no run's binary may ignore a setting. The workloads and the rows run, their
+oracle included, without the settings `check.sh`'s runs clear. `tools/tests/test_level0_diff.py`
+keeps the rows' loops `platform_costs`' (a changed body or check fails it).
 
 **The seeded failures** (in the scratch folder, never committed: a `git archive` of the branch with
 three defects behind a variable of their own, both binaries built from it, the block run once per
