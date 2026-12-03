@@ -2281,12 +2281,15 @@ Web-Server are main's areas, so it stays on the branch until the merge (T4, T29)
     in sleep or hibernation, which `QueryUnbiasedInterruptTime` leaves out (Microsoft's page
     "Interrupt Time"). It moves at each clock tick (0.5 to 15.625 ms) and is accurate within one;
     `QueryInterruptTimePrecise` reads the timer itself, but was not approved, and a lease's
-    seconds do not need it. **The DLL** for `raw-dylib`: `kernel32`. Microsoft's reference page
-    names `Kernel32.dll` in its requirements, and its export list names `kernel32.dll` beside
-    `KernelBase.dll` and the api sets `api-ms-win-core-realtime-l1-1-0` to `-1-2`; `kernel32` is
-    what the crate's other functions name, so the import table gains no DLL. The api set
-    `api-ms-win-core-realtime-l1-1-1`, which the brief named first, would serve as well (the
-    standard library links one, `api-ms-win-core-synch-l1-2-0`, for `WaitOnAddress`).
+    seconds do not need it. **The DLL** for `raw-dylib`: the api set
+    `api-ms-win-core-realtime-l1-1-1`, where the function first appeared (the standard library
+    links such a set, `api-ms-win-core-synch-l1-2-0`, for `WaitOnAddress`). The slice first named
+    `kernel32`, as Microsoft's reference page does in its requirements; but Windows 11's
+    `kernel32.dll` does not export `QueryInterruptTime` (nor the two `*Precise` functions; only
+    `QueryUnbiasedInterruptTime`), as the integrator's run of 2026-12-03 found: every test binary
+    that linked it, and `manytalk.exe`, failed to load with `STATUS_ENTRYPOINT_NOT_FOUND`, while
+    `KernelBase.dll` and the api sets `-l1-1-1` and `-l1-1-2` export all four. A `raw-dylib`
+    import is not checked at link time, so only a run on Windows finds such an error.
 - **Units and zero point.** Microseconds, the brief's unit and macOS's resolution; a
   `SmallInteger` holds 146 000 years of them. Zero at the boot on all three systems, the same
   clock for every process of the machine, so that a process's readings and its successor's

@@ -17,10 +17,15 @@
 //! - Linux: the same function with `CLOCK_BOOTTIME` (7), from the C library: `CLOCK_MONOTONIC`
 //!   with the time suspended added, zero at the boot. Declared for 64-bit Linux alone, whose
 //!   `timespec` is two 64-bit fields; 32-bit Linux answers `None`.
-//! - Windows: `QueryInterruptTime` of `kernel32` (linked `raw-dylib`, as the crate's other
-//!   functions): the interrupt-time count in 100 ns units, zero at the boot and "biased" by the
-//!   time spent in sleep or hibernation, which `QueryUnbiasedInterruptTime` leaves out. It moves
-//!   at each clock tick (0.5 to 15.625 ms, the system's timer resolution) and cannot fail.
+//! - Windows: `QueryInterruptTime` of the api set `api-ms-win-core-realtime-l1-1-1` (linked
+//!   `raw-dylib`, as the crate's other functions), not `kernel32`: Microsoft's page names
+//!   `Kernel32.dll`, but Windows 11's `kernel32.dll` does not export it (the integrator's check of
+//!   2026-12-03: only `QueryUnbiasedInterruptTime` is there; `KernelBase.dll` and the api sets
+//!   `-l1-1-1` and `-l1-1-2` export it), and a `raw-dylib` import that is missing stops the whole
+//!   executable from loading. The interrupt-time count in 100 ns units, zero at the boot and
+//!   "biased" by the time spent in sleep or hibernation, which `QueryUnbiasedInterruptTime` leaves
+//!   out. It moves at each clock tick (0.5 to 15.625 ms, the system's timer resolution) and cannot
+//!   fail.
 //!
 //! Elsewhere, and where the call fails, the answer is `None`: the primitive fails, and the lease
 //! holder then grants no lease (T46: unavailable, never a lease on a clock that stopped). Each
@@ -104,11 +109,13 @@ mod imp {
 
 #[cfg(windows)]
 mod imp {
-    #[link(name = "kernel32", kind = "raw-dylib")]
+    // The api set where the function first appeared, not `kernel32`, whose Windows 11 build does
+    // not export it whatever Microsoft's page says (see the module's documentation).
+    #[link(name = "api-ms-win-core-realtime-l1-1-1", kind = "raw-dylib")]
     unsafe extern "system" {
         /// `VOID QueryInterruptTime(PULONGLONG lpInterruptTime)`: the interrupt-time count in
         /// 100 ns units since the boot, sleep and hibernation included (Windows 10 and later;
-        /// `realtimeapiset.h`, the DLL `Kernel32.dll`).
+        /// `realtimeapiset.h`, the api set `api-ms-win-core-realtime-l1-1-1`).
         fn QueryInterruptTime(lp_interrupt_time: *mut u64);
     }
 
