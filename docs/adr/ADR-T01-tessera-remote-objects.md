@@ -2286,10 +2286,11 @@ Web-Server are main's areas, so it stays on the branch until the merge (T4, T29)
     links such a set, `api-ms-win-core-synch-l1-2-0`, for `WaitOnAddress`). The slice first named
     `kernel32`, as Microsoft's reference page does in its requirements; but Windows 11's
     `kernel32.dll` does not export `QueryInterruptTime` (nor the two `*Precise` functions; only
-    `QueryUnbiasedInterruptTime`), as the integrator's run of 2026-12-03 found: every test binary
-    that linked it, and `manytalk.exe`, failed to load with `STATUS_ENTRYPOINT_NOT_FOUND`, while
-    `KernelBase.dll` and the api sets `-l1-1-1` and `-l1-1-2` export all four. A `raw-dylib`
-    import is not checked at link time, so only a run on Windows finds such an error.
+    `QueryUnbiasedInterruptTime`), as a run on the administrator's Windows machine found: every
+    test binary that linked it, and `manytalk.exe`, failed to load with
+    `STATUS_ENTRYPOINT_NOT_FOUND`, while `KernelBase.dll` and the api sets `-l1-1-1` and `-l1-1-2`
+    export all four (**Run on Linux and Windows**, below). A `raw-dylib` import is not checked at
+    link time, so only a run on Windows finds such an error.
 - **Units and zero point.** Microseconds, the brief's unit and macOS's resolution; a
   `SmallInteger` holds 146 000 years of them. Zero at the boot on all three systems, the same
   clock for every process of the machine, so that a process's readings and its successor's
@@ -2350,12 +2351,30 @@ Web-Server are main's areas, so it stays on the branch until the merge (T4, T29)
   monotonicMillis - m'`, the machine asleep for a minute or more of those three: on macOS and
   Linux the first number exceeds the second by about the time asleep (and the scheduler's sleep
   ends as much later, since it counts on `Instant`).
-- **Not verified.** The Linux arm was never compiled for Linux: the release machine has no Linux
-  target, and installing one is the administrator's to approve. It was type-checked and linted
+- **Run on Linux and Windows** (2026-12-03, by the integrator, after the slice's own checks).
+  The slice could not compile the Linux arm for Linux: the release machine has no Linux target,
+  and installing one is the administrator's to approve. It type-checked and linted it
   (`clippy-driver -D warnings`) in a copy of the module with the `cfg`s of macOS and Linux
-  swapped, and that copy, run on macOS, answered `None` for clock 7 — the failure path. The
-  Windows arm was linted for both Windows targets, never linked nor run; its first check on
-  Windows is `cargo test -p mt-platform --test clock`.
+  swapped, and that copy, run on macOS, answered `None` for clock 7 — the failure path; the
+  Windows arm it linted for both Windows targets, never linked nor ran. Both have run since:
+  - *The administrator's Linux machine* (x86-64, rustc 1.99.1; 00:37, at d95fb647, whose Linux
+    arm 9266fdb9 leaves unchanged): `mt-platform`'s `tests/clock.rs` 4 passed and its unit tests
+    of the clock 2, `mt-net`'s clock tests 2 and `tests/sync_net.rs` 13; clippy clean;
+    `SystemClockTest` 2 passed under the reference executor and `--parallel` (127 workers).
+  - *The administrator's Windows machine* (x86-64, `x86_64-pc-windows-msvc`, rustc 1.99.1, on
+    main's 3b1c0109). At d95fb647 the binaries that call the clock — `mt-platform`'s
+    `tests/clock.rs`, `mt-net`'s unit tests and `tests/sync_net.rs` — and `manytalk.exe` failed
+    to load with `STATUS_ENTRYPOINT_NOT_FOUND` (0xc0000139), while `mt-platform`'s unit tests of
+    the clock and clippy passed: `kernel32.dll` exports neither `QueryInterruptTime` nor the two
+    `*Precise` functions, hence 9266fdb9 (**The DLL**, above). At 9266fdb9 (02:07 to 02:08):
+    `tests/clock.rs` 3 passed (the zero point's test is for macOS and Linux), the unit tests of
+    the clock 2, `mt-net`'s clock tests 2 and `tests/sync_net.rs` 13; clippy (`-D warnings`)
+    clean; the release build's `manytalk --version` answered, the image built, `SystemClockTest`
+    2 passed under the reference executor (seed 1) and `--parallel` (63 workers); and
+    `tools/pe_imports.py` lists `api-ms-win-core-realtime-l1-1-1.dll` among `manytalk.exe`'s
+    imports.
+
+  Sleep itself stays untested on all three systems (above).
 - **Checks** (targeted, D137; 2026-12-02 23:55 to 2026-12-03 00:30): rustfmt; `cargo test` for
   `mt-platform` (51: 47 unit tests and `tests/clock.rs`' 4, that binary also 30 times over),
   `mt-net` (62), `mt-tx` (9), `mt-interp` (every binary: 242 passed, and `jit`'s
