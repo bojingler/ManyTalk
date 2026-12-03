@@ -83,7 +83,7 @@ TesseraLeasedNodeLoopTest >> setUp [
 	client := TesseraAuthorityClient connectToPort: thePort within: 2000.
 	facts := client facts.
 	client close.
-	configuration := (TesseraNodeMain configurationFromFacts: facts root: #TesseraStock classes: #(#TesseraStock)) withTicksOf: 640000 rateBound: 101 / 100.
+	configuration := self shrink: ((TesseraNodeMain configurationFromFacts: facts root: #TesseraStock classes: #(#TesseraStock)) withTicksOf: 640000 rateBound: 101 / 100).
 	theAddresses := ((1 to: 3) collect: [ :i | TesseraNodeAddress node: i inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife ]) asArray asReadOnlyCopy.
 	theHomes := (theAddresses collect: [ :each | TesseraHome spawnWith: configuration log: each ]) asArray asReadOnlyCopy.
 	theGroup := configuration group.
@@ -151,4 +151,28 @@ TesseraLeasedNodeLoopTest >> testEveryVoterHoldsALease [
 	self assert: (self waitUntil: [ leases := self leases. leases allSatisfy: [ :each | each notNil and: [ each first ] ] ] millis: self patience) description: 'every voter holds a live lease'.
 	self assert: (leases allSatisfy: [ :each | (each at: 2) > 0 and: [ (each at: 2) <= self leaseMillis ] ]).
 	self assert: (self waitUntil: [ self leases allSatisfy: [ :each | each notNil and: [ (each at: 3) > 0 ] ] ] millis: self patience) description: 'every voter validates under its lease'
+]
+
+{ #category : #running }
+TesseraLeasedNodeLoopTest >> shrink: aConfiguration [
+	"aConfiguration as the test wants it: for the further range's case, blocks of 2^18 OIDs and 2^14 effect IDs, a quarter of the authority's ranges, so that the leader holds fewer than four blocks unused once it holds its first, and asks for the next range at once (TM4's slice 4f5); as it is for every other."
+	self selector = #testAHomeAsksTheAuthoritysProcessForAFurtherRange ifFalse: [ ^ aConfiguration ].
+	^ aConfiguration withBlocksOf: 262144 effects: 16384 reserving: 1 and: 1
+]
+
+{ #category : #tests }
+TesseraLeasedNodeLoopTest >> testAHomeAsksTheAuthoritysProcessForAFurtherRange [
+	"TM4's slice 4f5 over connections: with blocks of a quarter of a range (shrink:), the leader holds fewer than four blocks unused once it holds its first, and asks for range 2 at once; its node's loop carries the request to the authority's loop and the answer back, and the leader commits RSV 2 of OIDs, the range after the first."
+	| var leader var reservations rsv |
+	leader := nil.
+	self assert: (self waitUntil: [ (leader := self leader) notNil ] millis: self patience) description: 'one leader'.
+	((homes at: leader) request: #open) observation value.
+	reservations := #().
+	self assert: (self waitUntil: [
+			reservations := (((self ask: #entriesFrom with: #(1) at: leader) ifNil: [ #() ]) select: [ :each | each type = #rangeReservation ])
+				collect: [ :each | TesseraTce decode: each payload ].
+			reservations anySatisfy: [ :each | (each at: 3) = 1 ] ]
+		millis: self patience) description: 'the leader commits a further range of OIDs'.
+	rsv := reservations detect: [ :each | (each at: 3) = 1 ].
+	self assert: (rsv copyFrom: 4 to: 7) asArray equals: { 1. 2. 1048577. 2097152 }
 ]

@@ -2670,6 +2670,21 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     incarnation, kind, number] on its connection to the authority and hands the answer [8, kind,
     number, low, high] to the home; TM1's one-replica log asks nothing. A request lost with the
     authority's absence is asked again before the next turn.
+  - **Tested.** `TesseraAuthorityTest`: ranges numbered in reservation order, the next reserved,
+    a repeat answered with the recorded range, a number past the next and another incarnation
+    refused, the sizes replayed. `TesseraFurtherRangeTest` (ranges of 24 OIDs and 12 effect IDs,
+    blocks of 2 and 1, reported): thirty publications commit, the leader obtaining range 2 (25
+    to 48) before the first is spent and publishing from it; with the authority stopped, the
+    reservation spent, a publication refused `AllocationExhausted` on every attempt and
+    unrecorded while a restock commits and a read is answered, and the key committing once the
+    authority is back — and the same for effect IDs; with ranges withheld while leases go on,
+    a change of leader after every publication until the reservation cannot supply a block,
+    then `AllocationExhausted` for work that allocates and not for a restock, and allocation
+    resuming once ranges are answered. `TesseraAuthorityWireTest` and
+    `TesseraAuthorityLoopTest`: request and answer 8; `TesseraLeasedNodeLoopTest`: blocks of a
+    quarter range, a leader asking at once and committing RSV 2 over the connections.
+  - **Not yet.** The checker's history format knows no RSV (4g); a gate run's report of its
+    range sizes is 4g's report.
 - **The turn's work bound** (H3's use, both parts; 2026-12-03 07:5x to 13:xx; edition 16 §1.3,
   R5.4, R5.5; Appendix A, Turn work; G item 3; T47). The preconditions and the operation of a
   request run under `Transaction stepLimit: TesseraProfile turnWork key: turn workKey during:`
