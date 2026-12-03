@@ -729,7 +729,7 @@ def cmd_rows(args: argparse.Namespace) -> int:
                     report.disagree(f"row {row}: the final state under {name} differs from the oracle's at "
                                     f"character {at + 1}: oracle {oracle[max(0, at - 20):at + 40]!r}, under the "
                                     f"flag {answer[max(0, at - 20):at + 40]!r}")
-            if not differing:
+            if not differing and len(answers) == len(runs):
                 print(f"level0_diff: row {row} at {args.iterations} iterations: {len(answers) - 1} configuration(s), "
                       f"every final state the oracle's ({oracle[:60]}{'…' if len(oracle) > 60 else ''})")
     return finish(report)

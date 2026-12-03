@@ -86,6 +86,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   takes 0.08 of main's time, `Plain` 0.29, json 0.41 and the compiler 0.52, where J1a read 0.77,
   0.92, 1.07 and 1.05 (`RESULTS.md`, "J1b: the guard rows and the JIT on (WS-J1b)"; readings under
   the night's light load).
+- **The JIT's correctness runs as gates of `scripts/check.sh`** (ADR-036 F's J1c, B.8, B.11; slice
+  WS-J1c). The reference executor's whole suite writes its results file, the oracle, and three
+  lanes then run side by side with `--jit on`: the differential — the image suite and the stage-6
+  soak's selection over 20 seeds under `--parallel --jit on`, the Level 0 workloads' digests over
+  50 seeds, and ADR-036 E.5's rows answering their final state, `Plain`'s whole state (its Array,
+  its maximum, its OrderedCollection) among them, which its timed doit never checked —; the exit
+  stress with the flush under a 1M code budget and GC stress moving methods (the frozen code region
+  off); and the verifying binary with the JIT on, so that the bypass test, the region's write guard,
+  `--gc-compact always` and the heap verifier see compiled code. `tools/level0_diff.py` pairs each
+  run with the oracle — every outcome and message equal, the whole suite run, each run's JIT having
+  compiled — and gains `results --complete-pair` and `--jit-stats`, `workloads --form jit` and
+  `rows`. The step adds about 200 s; where `--jit on` runs interpreted (anything but macOS on arm64
+  until slice J2) it prints the notice and skips. Seeded for the slice and never committed, a wrong
+  answer under the JIT, a store past the store site's recorder and a flush that kept the inline
+  caches were each caught; a wrong `\\ 100` on large integers passed every suite and was caught by
+  `Plain`'s final state alone. No compilation changed: the flag-off path is as J1b left it.
 
 ### Changed
 

@@ -48,7 +48,7 @@ carries the kernel written in ManyTalk, built from `corpus/` (§8): among it the
 (`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
 web tools with their server (§9).
 
-The JIT (ADR-036; slices WS-J1a and WS-J1b; `--jit on`, off by default). `mt-jit` compiles a
+The JIT (ADR-036; slices WS-J1a, WS-J1b and WS-J1c; `--jit on`, off by default). `mt-jit` compiles a
 method's or block's bytecodes into arm64 code by templates that run on the interpreter's own frame
 records and value stack, so that every exit leaves an interpreter frame at a `pc` and the
 interpreter takes over there (B.1); `mt-interp`'s `run_jit`, which `run_for` chooses for a `Plain`
@@ -68,7 +68,10 @@ a newer generation: ADR-015's H11); the table holds its methods weakly (the worl
 once the code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full the region is flushed whole
 in a world stop. The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the
 frame record `#[repr(C)]` with a code field (ADR-003's amendments), for every build. The reference
-executor never compiles (B.8).
+executor never compiles (B.8): it is the JIT's oracle, and since slice J1c `scripts/check.sh` pairs
+every outcome of the image suite, the stage-6 soak's selection, the Level 0 workloads and E.5's rows
+under `--parallel --jit on` with its own through `tools/level0_diff.py`, beside the exit stress with
+the flush and moving collections and the verifying binary with the JIT on (B.11).
 
 The platform layer (ADR-024 B). ManyTalk runs on macOS and, from 0.2.0 on, Windows 11; every
 difference between them is an item or an arm under `cfg(windows)` beside the macOS code, so macOS
