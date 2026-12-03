@@ -37,13 +37,23 @@ series (D45).
     region;
   - compiled code between sends, each send an exit to the interpreter.
 
-  With the JIT off, no guard row is above 1.03 at both layouts. With it on, loops without sends
-  take about 0.09 of their time, and the send-heavy programs run 5 to 7 % slower until J1b
-  compiles sends.
+  With the JIT off, no guard row is above 1.03 at both layouts, on the release machine and on the
+  administrator's Windows machine, where the JIT stays off with one notice (WS-W4). With it on,
+  loops without sends take about 0.09 of their time; the send-heavy programs ran 5 to 7 % slower
+  until J1b.
+- **The JIT's second part, J1b** (WS-J1b), behind the same flag:
+  - compiled sends with an inline cache per worker, a miss through the interpreter's own send;
+  - returns linked to the caller's code, blocks entered compiled;
+  - one code table shared by the workers, the region flushed whole when full
+    (`MANYTALK_JIT_CODE_BUDGET`).
+
+  With the JIT off, no guard row is above 1.03 at both layouts. With it on, on one worker, `Plain`
+  takes 0.29 of its time, `send` 0.08, and the compiler and json programs 0.52 and 0.41.
 - **Fixes:**
   - the MCP walkthrough's problems found at 0.7.0 (WS-MC5);
   - a macOS network read (WS-K55);
-  - order-dependent ledger tests (WS-K58).
+  - order-dependent ledger tests (WS-K58);
+  - a JIT test that depended on where the heap lay (WS-K60).
 - **Documents:** the third-party notice beside `LICENSE` (WS-K52); `docs/web-tools.md` in two parts
   with a screenshot of each tab (WS-K57).
 
@@ -55,19 +65,18 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J1b: inline caches, linked frames and returns, the closures' activations, the region's flush | ADR-036 F, A.4, B.6 | next (D167: the JIT's slices in D164's order) | — |
-| 2 | J1c: the oracle, the exit and GC stresses, the gates with the JIT on, the readings | ADR-036 F, B.8 | after J1b | — |
-| 3 | J2: x86-64 and Windows (templates, the region by dual mapping, the gates on Windows) | ADR-036 F, C.3 | after J1b | the administrator's Windows visits, each told a day ahead |
-| 4 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | after J1c | — |
-| 5 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
-| 6 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
-| 7 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 8 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
-| 9 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
-| 10 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
-| 11 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
+| 1 | J1c: the oracle, the exit and GC stresses, the gates with the JIT on, the readings | ADR-036 F, B.8 | next (D167: the JIT's slices in D164's order) | — |
+| 2 | J2: x86-64 and Windows (templates, the region by dual mapping, the gates on Windows) | ADR-036 F, C.3 | open since J1b (ADR-036's order) | the administrator's Windows visits, each told a day ahead |
+| 3 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | after J1c | — |
+| 4 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
+| 5 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
+| 6 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
+| 7 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 8 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
+| 9 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
+| 10 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
 
-### The JIT (items 1 to 6)
+### The JIT (items 1 to 5)
 
 - **Its constraints:** the engine plan's section 3.
   - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
@@ -75,7 +84,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - The JIT is off by default until J5's go/no-go (D164 (2)).
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
-- **Its sizes:** J1a M, J1b M to L, J1c M, together L to XL. J2 M to L, J3 L, J4 S, J5 M.
+- **Its sizes:** J1c M, J2 M to L, J3 L, J4 S, J5 M.
 - **Its platforms:**
   - arm64 macOS first, x86-64 Windows second (J2);
   - Windows on arm64 keeps compiling;
@@ -89,7 +98,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - the barrier's removal;
   - T2 and T3, after J5's readings.
 
-### After the JIT (items 7 to 11)
+### After the JIT (items 6 to 10)
 
 - **Waiting workers beside the copy:** a collection paused longer with workers waiting beside the
   copy threads. On the administrator's Linux machine, 127 − k waiting workers beside k copy threads
