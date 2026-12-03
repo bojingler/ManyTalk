@@ -1557,18 +1557,19 @@ missed instruction. Finding 3, taken: `sendSpecial`'s SmallInteger tests are `ts
 
 - *Inline caches* (A.3, B.6, B.2): per worker, as data — a `Vec` of 32-byte entries by the site's
   number (the method's first site's number, given by the code table at its compilation, plus the
-  site's ordinal) holding the receiver's key (a reference's class index from H0, as `class_of`
-  reads it; an immediate's tag with bit 31; a constant for a super send), the code-table index of
-  the method it resolved to, the code-modification epoch it was filled under, the callee code's
-  entry, its temporaries and arguments, and the value stack's room its activation needs; never an
-  oop. A hit compares the key and the epoch (a load-acquire, as `code_epoch` reads it) and reads
-  the method and its bytecodes from the code table's methods (below), refusing a cleared entry.
-  The cache records only what the interpreter's own send resolved (the send helper's fill): a
-  compiled method without a primitive or a marker (`Resolved::Body`), a receiver
-  `send_prelude` answered cacheable — **the one function the interpreter's send and the caches'
-  fill go through** (ADR-036's note "For slice J1b"), where TESSERA's forwarding of a stand-in lands
-  once, answering `cacheable: false` for a receiver it acts on; such a receiver's header bits are
-  `Header0::SEND_PRELUDE_MASK`'s, which every hit tests (the review of 038eee19, item 3).
+  site's ordinal) holding the receiver's key (a reference's class index from H0, as `class_of` reads
+  it; an immediate's tag with bit 31, a SmallInteger's one tag bit whatever its value's; a constant
+  for a super send), the code-table index of the method it resolved to, the code-modification epoch
+  it was filled under, the callee code's entry, its temporaries and arguments, and the value stack's
+  room its activation needs; never an oop. A hit compares the key and the epoch (a load-acquire, as
+  `code_epoch` reads it) and reads the method and its bytecodes from the code table's methods
+  (below), refusing a cleared entry. The cache records only what the interpreter's own send resolved
+  (the send helper's fill): a compiled method without a primitive or a marker (`Resolved::Body`), a
+  receiver `send_prelude` answered cacheable — **the one function the interpreter's send and the
+  caches' fill go through** (ADR-036's note "For slice J1b"), where TESSERA's forwarding of a
+  stand-in lands once, answering `cacheable: false` for a receiver it acts on; such a receiver's
+  header bits are `Header0::SEND_PRELUDE_MASK`'s, which every hit tests (the review of 038eee19,
+  item 3).
 - *Compiled frames* (B.10): a cache's hit writes the callee's record as `activate_method` and
   `push_frame` do — the generation counter beside the frame stack's header advanced once and
   stamped, never reset, so that a `FrameRef` of a frame gone never names a live one (the
@@ -1723,6 +1724,13 @@ flushes). Its findings and what became of them:
 4. *Notes, fixed*: `CodeRegion::rewind`'s contract named a world stop alone (a deferred rewind runs
    at a lookup or a compilation); the development guide's row of `mt-interp`; two lines over 100
    characters.
+
+**Found by the exits read beside the holds** (2026-12-03, 01:22, before any timed reading): the
+`send` row refilled its inline cache at every send — an immediate's key was the word's three low
+bits, which for a SmallInteger hold two bits of its value, so consecutive integers keyed four
+ways. A SmallInteger keys by its one tag bit since a14a0d93, in compiled code and in
+`immediate_key` alike (`every_small_integer_has_one_inline_cache_key`); the row's 4 M fills fell
+to 44. The measuring arms were built from that commit.
 
 **The flag-off path changed** in one place: `send.rs`'s `send_at` reads its prelude and its
 method's activation through two functions (`send_prelude`, `send_found`), each
