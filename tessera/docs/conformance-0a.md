@@ -1,0 +1,120 @@
+# Conformance report: Phase 0a (draft)
+
+TESSERA §7 asks a conformance report to identify what it claims and on what it rests. This is the
+port's report for Phase 0a, the first of Phase 0's three steps (§7.1): one home in one group, its
+history and its answers. It is a draft: the values marked *(to be measured)* come from the gate
+runs of milestone TM4's last slice, and the report is complete once they are in.
+
+**This report is a claim about one implementation**, the port of TESSERA to ManyTalk on the branch
+`TESSERA`. It makes no claim of performance (§7.9). As Appendix A.1 says of edition 16, the
+reproducibility part has been checked by its own reference program and now by this port, which
+reproduces its vectors; no second implementation has been checked against this one, so nothing
+here shows that two implementations interoperate.
+
+## The claim
+
+Phase 0a, under the profile MT-P0-1 ([profile.md](profile.md)), with two differences the profile
+states (decision T38):
+
+- **The trust layer's part of 0a is not built.** The suite is TS-0, which checks structure and
+  identities and signs nothing; there are no secure channels, and the issuer's credential and
+  floor are TS-0 records the identity authority makes at initialization. §6.5's rules for 0a
+  (L2048–2054) are not claimed; they come with milestone TM7.
+- **`CodeControl` and resident code are not built.** A home's manifest identity is the digest of
+  its deployment's name, every node of a group running one corpus; code manifests are not claimed.
+
+Within that scope it claims what §7.1 assigns to Phase 0a: strict turns, serialized admission and
+leader readiness; atomic application, checksums and recovery; request identity, exact results,
+durable status and the classes of response; logged reads, status observations, held replies and
+coalescing by key; retirement, session lifetime, closure and compaction to individual markers,
+with their dispositions and the ledger of elapsed time; effects recorded in completions, as
+self-contained outbox items, against the outbox quota; and the leases of fencing mechanism 3,
+under which every durable write of the lineage is made from its first entry, with the fence check
+bound to the write and records of eligibility (§6.4.3). It claims row 1 of §2.5 for work that
+declares nothing, and row 2 while the outbox quota has room; it claims no bound on retirement
+records (§7.1, "What a step claims").
+
+## The profile
+
+| | |
+|---|---|
+| Profile | MT-P0-1, version 1 ([profile.md](profile.md)) |
+| Trust suite | TS-0 (difference above) |
+| Reproducibility part | edition 16 — `TESSERA-A1-edition-16` `2a6cac3a2f210d2c0d003c254cb9565cfb152ac33865c5997cc4bec8c0ef1ab08f4ea9641275c2a33b593e887f10528b`, its vectors `69717262a3fb2e3c6aa0f0bc83ede02c49ee6b44dd409da773a5de5e4d3be02b5e4cb7c20a333cec4a41aec02eef52df`, its reference program `a771cfcc90aca88e1c2952d84a4af96bbfa2b17f786ab95e4d36a8c260f43492c2e119757444bb89f947954835394d57`, without `TIS-1` — and the port's edition MT-1 ([edition.md](edition.md)) *(its hash at the tested commit, to be filled)* |
+
+## The fault budget and the dependencies
+
+The fault budget is that of the home group's voters: one voter domain of three (Appendix A). It
+does not cover the trusted dependencies (§6.3); each is stated here with its own budget.
+
+- **The identity authority** (§6.4.1): a single instance, as Phase 0 allows (L3309): an actor on a
+  simulated group, a process of its own across processes (T41), every act recorded in its journal
+  before it is answered and its state what the journal's replay rebuilds. Its fault budget is
+  none: it is one instance. An outage stops nothing while the leases a quorum holds last (with
+  Appendix A's values, the 30 minutes of the margin); a longer one stops commits until it returns,
+  and new sessions and ranges are refused meanwhile. Evidence: `TesseraAuthorityTest` (replay,
+  torn journal, restart), `TesseraLeaseTest` and the outage cases across processes
+  (`tessera_nodes.rs`).
+- **The directory**: static, one group for the home; not a dependency that fails in 0a.
+- **Storage**: a voter's store keeps what it acknowledged; every record carries a checksum
+  verified on read, and damage stops the voter until it is rebuilt from its peers (§2.1, §7.3).
+  Its budget is the voter's: one voter's storage may fail.
+- **Timers**: the leader's monotonic timer for the ledger of elapsed time, assumed to run at no
+  more than 1.01 times real time (Appendix A, an assumption); a lease holder's clock counts through
+  the machine's sleep (hood item H13), its oscillator assumed within ε = 0.01 of real time.
+- **The fencing machinery**: mechanism 3's leases, granted by the identity authority above; the
+  fence is checked after every durable write and before every report.
+- **The journal and the recipient** of the outbox lifecycle are Phase 0c's; no item leaves the
+  outbox in 0a.
+
+## Clock-rate and fencing assumptions
+
+The timer's rate bound 1.01 (every credited span divided by it); ε = 0.01 for lease holders and
+the authority; leases of 60 minutes with a margin of 30 and Δ_guard of 62 (Appendix A), scaled to
+20 seconds, a margin of 10 and Δ_guard of 20.404 across processes (T39), and run at the profile's
+60 minutes on the simulated group. Restoration is not enabled, so no lineage is activated from a
+backup (restore activation is disabled, Appendix A).
+
+## Inclusion
+
+The inclusion lag bound is 1 hour (Appendix A), scaled in the gate runs that measure it. Largest
+lag measured: *(to be measured: the simulated retirement cases and the gate run across processes,
+each with its scaled bound)*.
+
+## Models and checkers
+
+- **The oracle of §7.2 and the executable model of §7.8** ([checker.md](checker.md)), written apart
+  from the implementation (T27), in Rust: the oracle checks every gate history in the history
+  format ([history-format.md](history-format.md)); the model, on `stateright`, checks authority,
+  no duplicate application, exact outcomes and outbox, exact responses, the status order, real
+  time, reads and allocation in every reachable state, and progress under its published fairness
+  assumption. Its bounds and assumptions are those [checker.md](checker.md) lists.
+- **The run's fence oracle** (`TesseraWorldLeases`) on every simulated group case: no validation
+  outside a committed grant's guard or under an earlier incarnation's lease, no grant added after
+  its proposal, no report beyond what was validated.
+
+## What was tested
+
+*(The commit, and the counts of its run, to be filled.)* Every test of the project from its files
+under both of ManyTalk's executors; on a simulated group of three under mechanism 3, the decisive
+test of §8 and the receipt, coalescing, allocation, recovery, stale-read, retirement, session,
+storage-class, lease and further-range cases of §7.2, §7.3 and §7.6 that 0a enables; across three
+node processes and the identity authority's process on one machine, the decisive test of §8
+(TM3's gate) under the authority's leases, and the authority's outages; every history checked by
+the oracle.
+
+## Disabled
+
+Everything Appendix A disables (migration, deletion, `ProtectedInputsOnly`, retained history,
+forks, production dispatch, restore activation, Appendix B), and everything of Phase 0b and 0c:
+other homes, declared dependencies and staging, observations of publication, enrollment, renewal,
+key rotation and revocation; certified coverage, retired ranges, horizons, pins, and the outbox
+lifecycle against the journal and the recipient.
+
+## Unresolved limitations
+
+The differences [profile.md](profile.md) lists, among them: the trust layer and `CodeControl`
+(above); loopback only; a session's close not yet carried between processes; turn work counted in
+ManyTalk's steps, and reflection on the home's activations able to lift a turn's limit until the
+security layer; private allocation not enforced. The findings against the specification's text
+that the branch has sent to the administrator are listed in the design record (ADR-T01).
