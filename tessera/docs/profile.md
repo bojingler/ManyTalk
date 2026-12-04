@@ -57,9 +57,10 @@ IDs it took stay burned (§1.1.1).
 | `maxBatch` | 1 request an entry | — | `maxBatch` |
 | Attempt queue | 1,024 positions a home | `NotAdmitted(QueueFull)` | `attemptQueuePositions` |
 | Coalescing | 64 members a waiting group (difference 14) | `NotAdmitted(QueueFull)` | `waitingAttemptsPerKey` |
-| Staged bytes, fact charge | 1 MiB a binding (the gate staging scale 256 KiB); 256 bytes an object, which a closure bundle's member counts beside its size (TM5's slice 5b2) | `NotAdmitted(LimitExceeded(stagedBytes))` on a supplier's verified size of what a read covers (slice 5b3a) | `stagedBytes`, `gateStagedBytes`, `factCharge` |
+| Staged bytes, fact charge | 1 MiB a binding (the gate staging scale 256 KiB); 256 bytes an object, which a closure bundle's member counts beside its size (TM5's slice 5b2) | `NotAdmitted(LimitExceeded(stagedBytes))` on a supplier's verified size of an object a read covers, not yet staged, that with the fact charge passes what the bound has left (slice 5b3); never for being slow | `stagedBytes`, `gateStagedBytes`, `factCharge` |
 | Staging places | 4 a home, each with room for one staged-byte bound (slice 5b3a); one fetch at a time an attempt | none: an attempt waits at its position for a place | `stagingPlaces` |
-| Evidence, staging deadline, dependency set | not enabled before Phase 0b's slice 5b3b | — | — |
+| Staging deadline | 10 seconds from the start of each pass of an attempt's staging, on the leader's timer (slice 5b3b); a fetch without a reply is not made again before it | `NotAdmitted(UnstagedDependency)` for a staging still fetching, its replies discarded unread and its place released; a staging that completed keeps its place until its evaluation ends | `stagingDeadlineMicros` |
+| Evidence, dependency set | not enabled yet: a supplier signs one statement a bundle | — | — |
 | Code closure | not enabled: no `CodeControl` (difference 19) | — | — |
 
 **Client retry.** Appendix A's: the same key, backoff from 50 ms to 5 s. The port's callers: the
@@ -174,4 +175,6 @@ record is ADR-T01 (its section G, and the notes of each milestone).
 A gate run reports every value it scales. Those the port's tests scale: `T_retire`, `T_session`
 and the disposition period (no less than 60 s); the tick interval with `T_retire`; a voter's store
 quota; allocation blocks and ranges (`TesseraFurtherRangeTest`: ranges of 24 OIDs and 12 effect
-IDs, blocks of 2 and 1); leases across processes (20 s); Raft's timing in the lease cases (× 100).
+IDs, blocks of 2 and 1); leases across processes (20 s); Raft's timing in the lease cases (× 100);
+the staged-byte bound, the staging places and the staging deadline of a home's configuration
+(`withStagedBytes:places:deadline:`; `TesseraStagingTest`: 512 bytes, one place, 1 ms and 500 ms).

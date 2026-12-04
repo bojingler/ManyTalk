@@ -336,3 +336,9 @@ TesseraProfile class >> stagingPlaces [
 	"The staging places of a home (§1.2 rule 8; Appendix A: 4), each with room for one staged-byte bound."
 	^ 4
 ]
+
+{ #category : #staging }
+TesseraProfile class >> stagingDeadlineMicros [
+	"Appendix A, Staging deadline: 10 seconds from the start of each pass of an attempt's staging, on the leader's monotonic timer, in microseconds (§1.2 rule 6); gate runs may scale it and must report the value used (TesseraHomeConfiguration withStagedBytes:places:deadline:)."
+	^ 10 * 1000 * 1000
+]

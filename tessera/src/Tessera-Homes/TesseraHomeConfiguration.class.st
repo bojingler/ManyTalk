@@ -1,10 +1,10 @@
-"I am what a home's replica is started with (TESSERA §1.1.2, §6.4.1): its home ID and timeline, the identity of its group's log, the name of its root object's class and the names of the classes its objects may have (a class is no value, so it is named, ADR-T01 B), the reservation of serials the identity authority made for it and the reservation of its effect IDs (§6.4.1: ""Effect IDs come from durable non-reusing reservations""; none when not given, so that effect-producing work is not admitted, AllocationExhausted), the code manifest identity its receipts name (§1.1.6), and the identity authority's credential and floor, as signed bytes, under which it verifies a statement of a session's issuance (§1.4, §6.5.5). A leader allocates from blocks it takes from the reservations (§1.1.1, 'Allocation by term'): blockSerials and blockEffects are a block's size, reserveSerials and reserveEffects what the blocks it holds must still supply before it admits a turn — the most one turn may take —; P0-default-22's values (2^14 and 2^8 a block, 10,000 OIDs and 16 effect IDs a turn) unless a gate run shrinks them (withBlocksOf:effects:reserving:and:). queuePositions and groupBound size the leader's attempt queue and each of its waiting groups (§6.2; 1,024 and 64), which a gate run may scale and must report (Appendix A, Service envelope; withQueueOf:groupsOf:). tickInterval (microseconds) and rateBound (a Fraction) are the ledger of elapsed time's (§1.5): the profile's 60 seconds, which a gate run scales with T_retire and must report, and its timer's rate bound 1.01 (Appendix A, Elapsed-time evidence; withTicksOf:rateBound:). retireAfter is T_retire and inclusionLag the inclusion lag bound, both in microseconds (§1.5; Appendix A: 24 hours and 1 hour), which a gate run may scale — T_retire to no less than 60 seconds — and must report (withRetirementAfter:inclusionLag:). dispositionPeriod (microseconds) and dispositionBound (units of 8 bytes) are those of the records of compacted sessions' dispositions (§1.5; Appendix A: 30 days and 65,536 units), which a gate run may scale — the period to no less than 60 seconds — and must report (withDispositionsFor:bound:). outboxQuota is the bytes of pending outbox items the home may hold, each item charged at its full self-contained size at admission (§2.4, 'Outbox backlog isolation'; Appendix A: 32 MiB per home, and 256 MiB per group, which a group of the port, carrying one home, never reaches first), which a gate run may scale and must report (withOutboxQuota:). maxBatch is the number of requests one entry may carry (Appendix A, Batching: 1 for the conformance run), carried as a parameter for the model and the harness (§7.1); home batches (§1.2) are optional in Phase 0 and not built, so a configuration with another value is refused (withMaxBatch:). Every copy is made by copyWith:, which carries every field."
+"I am what a home's replica is started with (TESSERA §1.1.2, §6.4.1): its home ID and timeline, the identity of its group's log, the name of its root object's class and the names of the classes its objects may have (a class is no value, so it is named, ADR-T01 B), the reservation of serials the identity authority made for it and the reservation of its effect IDs (§6.4.1: ""Effect IDs come from durable non-reusing reservations""; none when not given, so that effect-producing work is not admitted, AllocationExhausted), the code manifest identity its receipts name (§1.1.6), and the identity authority's credential and floor, as signed bytes, under which it verifies a statement of a session's issuance (§1.4, §6.5.5). A leader allocates from blocks it takes from the reservations (§1.1.1, 'Allocation by term'): blockSerials and blockEffects are a block's size, reserveSerials and reserveEffects what the blocks it holds must still supply before it admits a turn — the most one turn may take —; P0-default-22's values (2^14 and 2^8 a block, 10,000 OIDs and 16 effect IDs a turn) unless a gate run shrinks them (withBlocksOf:effects:reserving:and:). queuePositions and groupBound size the leader's attempt queue and each of its waiting groups (§6.2; 1,024 and 64), which a gate run may scale and must report (Appendix A, Service envelope; withQueueOf:groupsOf:). tickInterval (microseconds) and rateBound (a Fraction) are the ledger of elapsed time's (§1.5): the profile's 60 seconds, which a gate run scales with T_retire and must report, and its timer's rate bound 1.01 (Appendix A, Elapsed-time evidence; withTicksOf:rateBound:). retireAfter is T_retire and inclusionLag the inclusion lag bound, both in microseconds (§1.5; Appendix A: 24 hours and 1 hour), which a gate run may scale — T_retire to no less than 60 seconds — and must report (withRetirementAfter:inclusionLag:). dispositionPeriod (microseconds) and dispositionBound (units of 8 bytes) are those of the records of compacted sessions' dispositions (§1.5; Appendix A: 30 days and 65,536 units), which a gate run may scale — the period to no less than 60 seconds — and must report (withDispositionsFor:bound:). outboxQuota is the bytes of pending outbox items the home may hold, each item charged at its full self-contained size at admission (§2.4, 'Outbox backlog isolation'; Appendix A: 32 MiB per home, and 256 MiB per group, which a group of the port, carrying one home, never reaches first), which a gate run may scale and must report (withOutboxQuota:). maxBatch is the number of requests one entry may carry (Appendix A, Batching: 1 for the conformance run), carried as a parameter for the model and the harness (§7.1); home batches (§1.2) are optional in Phase 0 and not built, so a configuration with another value is refused (withMaxBatch:). stagedBytes, stagingPlaces and stagingDeadline are the leader's staging of declared dependencies (§1.2 rules 6 and 8; TM5's slice 5b3): the staged-byte bound on what one binding declares, the number of staging places and the staging deadline in microseconds — Appendix A: 1 MiB, 4 places and 10 seconds; the gate staging scale is 256 KiB with four places —, which a gate run may scale and must report (withStagedBytes:places:deadline:). Every copy is made by copyWith:, which carries every field."
 Class {
 	#name : #TesseraHomeConfiguration,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch ],
-	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch ],
+	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline ],
+	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline ],
 	#category : 'Tessera-Homes'
 }
 
@@ -109,7 +109,10 @@ TesseraHomeConfiguration >> setHome: aHome timeline: aTimeline group: aGroup roo
 	dispositionPeriod := TesseraProfile dispositionPeriodMicros.
 	dispositionBound := TesseraProfile dispositionBound.
 	outboxQuota := TesseraProfile outboxQuota.
-	maxBatch := TesseraProfile maxBatch
+	maxBatch := TesseraProfile maxBatch.
+	stagedBytes := TesseraProfile stagedBytes.
+	stagingPlaces := TesseraProfile stagingPlaces.
+	stagingDeadline := TesseraProfile stagingDeadlineMicros
 ]
 
 { #category : #copying }
@@ -253,7 +256,8 @@ TesseraHomeConfiguration >> copyWith: aBlock [
 		setRetireAfter: retireAfter inclusionLag: inclusionLag;
 		setDispositionsFor: dispositionPeriod bound: dispositionBound;
 		setOutboxQuota: outboxQuota;
-		setMaxBatch: maxBatch.
+		setMaxBatch: maxBatch;
+		setStagedBytes: stagedBytes places: stagingPlaces deadline: stagingDeadline.
 	aBlock value: copy.
 	^ copy complete
 ]
@@ -289,4 +293,35 @@ TesseraHomeConfiguration >> withMaxBatch: aCount [
 	"This configuration with entries of at most aCount requests (Appendix A, Batching). Home batches (§1.2) are optional in Phase 0 and not built: any other value than 1 is refused."
 	aCount = 1 ifFalse: [ ^ self error: 'home batches (maxBatch above 1) are not built; maxBatch is 1 (Appendix A, Batching)' ].
 	^ self copyWith: [ :copy | copy setMaxBatch: aCount ]
+]
+
+{ #category : #initialization }
+TesseraHomeConfiguration >> setStagedBytes: aByteCount places: aPlaceCount deadline: someMicros [
+	stagedBytes := aByteCount.
+	stagingPlaces := aPlaceCount.
+	stagingDeadline := someMicros
+]
+
+{ #category : #accessing }
+TesseraHomeConfiguration >> stagedBytes [
+	"The staged-byte bound on what one binding declares (§1.2 rule 6)."
+	^ stagedBytes
+]
+
+{ #category : #accessing }
+TesseraHomeConfiguration >> stagingDeadline [
+	"The staging deadline in microseconds, from the start of each pass of an attempt's staging (§1.2 rule 6)."
+	^ stagingDeadline
+]
+
+{ #category : #accessing }
+TesseraHomeConfiguration >> stagingPlaces [
+	"The number of the leader's staging places (§1.2 rule 8)."
+	^ stagingPlaces
+]
+
+{ #category : #copying }
+TesseraHomeConfiguration >> withStagedBytes: aByteCount places: aPlaceCount deadline: someMicros [
+	"This configuration with a staged-byte bound of aByteCount, aPlaceCount staging places and a staging deadline of someMicros microseconds (§1.2 rules 6 and 8): a gate run's scaled values, which it must report (Appendix A, Staged bytes per binding, Staging places, Staging deadline)."
+	^ self copyWith: [ :copy | copy setStagedBytes: aByteCount places: aPlaceCount deadline: someMicros ]
 ]

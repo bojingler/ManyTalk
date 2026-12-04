@@ -172,7 +172,9 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   (`Tessera attemptOn:reading:testing:...`, sent through `invoke:operation:node:home:at:replyTo:`)
   is staged by its leader before the slot and then admitted; it waits for one of four staging
   places, and until slice 5b4 a turn that reads a staged object is refused
-  `NotAdmitted(UnstagedDependency)`. `TesseraStagingTest` is the example.
+  `NotAdmitted(UnstagedDependency)`. A stager's configuration scales its staged-byte bound,
+  places and deadline (`withStagedBytes:places:deadline:`), and the world's fault
+  `#silenceSupplier` makes a supplier silent. `TesseraStagingTest` is the example.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first

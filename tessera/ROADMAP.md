@@ -26,8 +26,8 @@ Appendix B are beyond this plan's horizon.
 - TM5 is under way (from 2026-12-04): Phase 0b's staging, with several homes in a group and
   several groups in the simulated world (T49 to T52). Built: several homes in one group with the
   history format's version 3 and its checker (slice 5a), declarations in requests and the supplier
-  of closure bundles (slices 5b1, 5b2), staging at the leader (5b3a). Next: the staging deadline
-  and a scalable staged-byte bound (5b3b), evaluation on what was staged (5b4).
+  of closure bundles (slices 5b1, 5b2), staging at the leader with its staged-byte bound, places
+  and deadline (5b3). Next: evaluation on what was staged (5b4).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

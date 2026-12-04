@@ -3473,3 +3473,27 @@ group, staging or ready. Until 5b4 lets a turn read what was staged, a turn whos
 reaches a declared object of another home is refused `NotAdmitted(UnstagedDependency)`
 (`isDeclaredForeign:binding:`), so that it is never recorded as an `UndeclaredRead` that its own
 declaration contradicts.
+
+**Slice 5b3b, the bound and the deadline (2026-12-04).** The staged-byte bound, the number of
+staging places and the staging deadline move into the home's configuration
+(`TesseraHomeConfiguration withStagedBytes:places:deadline:`, from the profile's 1 MiB, 4 places
+and 10 seconds; `TesseraProfile stagingDeadlineMicros`), so that a gate run scales them and
+reports what it used, as it does the queue and the outbox quota. A refusal for the bound now
+follows rule 6 exactly: `LimitExceeded(stagedBytes)` only where the verified size of an object a
+read covers, not yet staged, passes with the fact charge what the bound has left; a size that
+would have fitted ends the attempt as an unstaged dependency, since only such a statement
+establishes that a binding does not fit. The deadline is a wake of the leader's replica
+(`wakeAfter:token:` with `{ #staging. pass }`, on the simulated voter's time), asked for when a
+staging takes its place and is still fetching. Each pass is numbered by a token of the queue,
+which the staging keeps as its place (`TesseraStaging takePlace:`), so that the wake of a pass
+that has gone — its group served, redirected, or an earlier attempt of its key — finds nothing
+(`TesseraAttemptQueue stagingOfPass:`). At the deadline a staging still fetching ends
+`NotAdmitted(UnstagedDependency)`: its outstanding fetches are abandoned with it, a late reply
+finds no staging that awaits its token and is discarded unread, the group is ready and answered
+from the slot, and its place goes to the next position. A staging that completed keeps its place
+until its evaluation ends, as rule 8 says; a broken variant that gave it up at the deadline is one
+of §7.8's. A fetch is not abandoned and made again before the deadline, which rule 6 allows and
+does not require. The world gains the fault of a silent supplier (`{ #silenceSupplier. node.
+home }`, until `{ #answerFetches. node. home }`): every stager's fetch to that replica is lost.
+On TM1's log and a node's process no staging is still fetching after it begins (their ports carry
+no fetch), so no deadline is asked for there.

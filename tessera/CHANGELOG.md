@@ -101,6 +101,15 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   published, `NotAdmitted(UnstagedDependency)`. On TM1's one-replica log, which reaches no other
   home, a declaration of another home stays `NotAdmitted(UnstagedDependency)`, and until slice
   5b4 so does a turn that reads a staged object, which is never recorded as `UndeclaredRead`.
+- **The staging deadline, and the staging values in a home's configuration** (slice 5b3b; §1.2
+  rules 6 and 8): a staging still fetching ends at its deadline, 10 seconds from the start of its
+  pass, with `NotAdmitted(UnstagedDependency)`, never `LimitExceeded(stagedBytes)` for being
+  slow; its late replies are discarded unread and its staging place goes to the next attempt,
+  while a staging that completed keeps its place until its evaluation. `LimitExceeded` now needs
+  a verified size that with the fact charge passes what the bound has left.
+  `TesseraHomeConfiguration withStagedBytes:places:deadline:` scales the bound, the places and
+  the deadline for a gate run, and the simulated world can silence a supplier
+  (`#silenceSupplier`).
 
 ### Under the hood
 

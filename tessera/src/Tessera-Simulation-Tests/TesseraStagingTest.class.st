@@ -1,4 +1,4 @@
-"Staging of declared dependencies on a simulated group of three with two homes (TESSERA §1.2 rules 3 to 8; TM5's slice 5b, T49, T50), the shop fixture of Tessera-Homes-Tests at the root of both: setUp opens the case's home, then a second (second, its root secondRoot, a stand-in of it secondTarget), as TesseraSeveralHomesTest does. Slice 5b2, the supplier: a stager's fetch reaches a replica of the fetched object's home through the world (TesseraWorld fetch:node:home:at:replyTo:) — a follower answers it from its applied state —, the replica's machine signs the answer (a statement of type 14 that verifies for its credential as a replica of the group, edition 16 R9.3), and the history, which records what callers sent and received, notes none of it; only a replica of the object's own home supplies it, another home's replica on the same voter declining. The supplier's answers themselves are TesseraSupplierTest's. Slice 5b3, staging at the leader: a request at the second home (atSecond:with:reading:testing:token:, submitToSecond:, deliverToSecond:) that declares the first home's catalogue for reading is staged — fetched from the leader's own replica of the first home, verified, its members staged — and admitted; a mutable object declared for reading and an object declared for testing alone are staged as facts; an OID under which nothing is published ends the attempt NotAdmitted(UnstagedDependency) until the observations of publication (slice 5e); more attempts than staging places all wait their turn and are admitted; and a turn that reads a staged object is refused NotAdmitted(UnstagedDependency), recording nothing, until the evaluation on what was staged (slice 5b4)."
+"Staging of declared dependencies on a simulated group of three with two homes (TESSERA §1.2 rules 3 to 8; TM5's slice 5b, T49, T50), the shop fixture of Tessera-Homes-Tests at the root of both: setUp opens the case's home, then a second (second, its root secondRoot, a stand-in of it secondTarget), as TesseraSeveralHomesTest does. Slice 5b2, the supplier: a stager's fetch reaches a replica of the fetched object's home through the world (TesseraWorld fetch:node:home:at:replyTo:) — a follower answers it from its applied state —, the replica's machine signs the answer (a statement of type 14 that verifies for its credential as a replica of the group, edition 16 R9.3), and the history, which records what callers sent and received, notes none of it; only a replica of the object's own home supplies it, another home's replica on the same voter declining. The supplier's answers themselves are TesseraSupplierTest's. Slice 5b3, staging at the leader: a request at the second home (atSecond:with:reading:testing:token:, submitToSecond:, deliverToSecond:) that declares the first home's catalogue for reading is staged — fetched from the leader's own replica of the first home, verified, its members staged — and admitted; a mutable object declared for reading and an object declared for testing alone are staged as facts; an OID under which nothing is published ends the attempt NotAdmitted(UnstagedDependency) until the observations of publication (slice 5e); more attempts than staging places all wait their turn and are admitted; and a turn that reads a staged object is refused NotAdmitted(UnstagedDependency), recording nothing, until the evaluation on what was staged (slice 5b4). Slice 5b3b, the bound and the deadline, at a further home whose configuration scales them (openStager:, at:send:with:reading:testing:token:, deliver:toHome:): a verified size past a bound of 512 bytes is refused NotAdmitted(LimitExceeded(stagedBytes)); a deadline shorter than a fetch's way there and back ends the staging NotAdmitted(UnstagedDependency), answered once, its late reply discarded; and with the leader's replica of the first home silenced (the world's fault #silenceSupplier), an attempt holds the one staging place only until its deadline, an attempt that declares nothing is served behind it at once, and the attempt that waited for the place is then staged and admitted."
 Class {
 	#name : #TesseraStagingTest,
 	#superclass : #TesseraGroupCase,
@@ -106,10 +106,7 @@ TesseraStagingTest >> testOnlyTheObjectsHomeSuppliesIt [
 { #category : #helpers }
 TesseraStagingTest >> deliverToSecond: anAttempt [
 	"Have anAttempt delivered now to the leader's replica of the second home, without running the world; answers the queue its response comes back on (responseOn:)."
-	| replies |
-	replies := SharedQueue new: 4.
-	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { anAttempt. #submit:. self leader. second home. self now. replies reference } asReadOnlyCopy) observation value.
-	^ replies
+	^ self deliver: anAttempt toHome: second home
 ]
 
 { #category : #helpers }
@@ -173,7 +170,7 @@ TesseraStagingTest >> testMoreStagingsThanPlacesAreAllServed [
 	| catalogue queues |
 	catalogue := self publish: #publishCatalogue:of: with: #(3 8) token: 'catalogue'.
 	self runFor: 1000.
-	self assert: TesseraProfile stagingPlaces equals: 4.
+	self assert: second stagingPlaces equals: 4.
 	queues := (1 to: 6) collect: [ :i |
 		self deliverToSecond: (self atSecond: #stock:count: with: { 'item' , i printString. i } reading: { self standInOf: catalogue } testing: #() token: 'p' , i printString) ].
 	self runFor: 6000.
@@ -194,4 +191,96 @@ TesseraStagingTest >> testATurnThatReadsAStagedObjectIsRefusedUntilSlice5b4 [
 	self assert: refused text equals: #UnstagedDependency.
 	later := self submitToSecond: (self atSecond: #stock:count: with: { 'widget'. 4 } reading: #() testing: #() token: 'r1').
 	self assert: (later notNil and: [ later isCommitted ]) description: 'the refusal recorded something against the key'
+]
+
+{ #category : #helpers }
+TesseraStagingTest >> deliver: anAttempt toHome: aHome [
+	"Have anAttempt delivered now to the leader's replica of the home aHome, without running the world; answers the queue its response comes back on (responseOn:)."
+	| replies |
+	replies := SharedQueue new: 4.
+	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { anAttempt. #submit:. self leader. aHome. self now. replies reference } asReadOnlyCopy) observation value.
+	^ replies
+]
+
+{ #category : #helpers }
+TesseraStagingTest >> openStager: aBlock [
+	"A further home that stages, its configuration the case's as aBlock scales it (TesseraHomeConfiguration withStagedBytes:places:deadline:), opened in the group: answers { its configuration. a stand-in of its root }."
+	| scaled opened |
+	scaled := aBlock value: self newHomeConfiguration.
+	opened := self openHome: scaled.
+	^ { scaled. RemoteStandIn for: (Smalltalk at: self rootClass) oid: opened oid timeline: 1 }
+]
+
+{ #category : #helpers }
+TesseraStagingTest >> at: aStager send: aSelector with: someArguments reading: someReads testing: someTests token: aToken [
+	"Alice's first attempt of aSelector at the root of aStager ({ configuration. root }, openStager:), its binding declaring someReads for reading and someTests for testing (§1.2 rule 2)."
+	^ Tessera attemptOn: aStager last reading: someReads testing: someTests requestId: (alice requestId: aToken) send: aSelector withArguments: someArguments attempt: 1
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testAVerifiedSizePastTheBoundIsRefusedLimitExceeded [
+	"§1.2 rule 6, 'The bound' (TM5's slice 5b3b): at a home whose staged-byte bound is 512 bytes, a read of the first home's catalogue, whose closure passes it, is fetched with what the bound has left as its limit; the supplier's verified statement gives the size of an object the declaration covers that does not fit, and the attempt is refused NotAdmitted(LimitExceeded(stagedBytes)), which records nothing — the key then runs under another binding."
+	| catalogue closure stager big refused retry later |
+	catalogue := self publish: #publishCatalogue:of: with: #(3 8) token: 'catalogue'.
+	self runFor: 1000.
+	closure := self fetch: catalogue limit: TesseraProfile gateStagedBytes at: self leader.
+	self assert: closure isComplete.
+	self assert: (closure members inject: 0 into: [ :sum :each | sum + each size + TesseraProfile factCharge ]) > 512.
+	stager := self openStager: [ :each | each withStagedBytes: 512 places: 4 deadline: TesseraProfile stagingDeadlineMicros ].
+	big := self deliver: (self at: stager send: #stock:count: with: { 'widget'. 2 } reading: { self standInOf: catalogue } testing: #() token: 'big') toHome: stager first home.
+	self runFor: 3000.
+	refused := self responseOn: big.
+	self assert: (refused notNil and: [ refused kind = #notAdmitted ]) description: 'not refused: ' , refused printString.
+	self assert: refused text equals: #'LimitExceeded(stagedBytes)'.
+	retry := self deliver: (self at: stager send: #stock:count: with: { 'widget'. 2 } reading: #() testing: #() token: 'big') toHome: stager first home.
+	self runFor: 3000.
+	later := self responseOn: retry.
+	self assert: (later notNil and: [ later isCommitted ]) description: 'the refusal recorded something against the key'
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testAStagingSlowerThanItsDeadlineEndsUnstaged [
+	"§1.2 rule 6, 'The staging deadline' and 'Bytes and time are two bounds' (TM5's slice 5b3b): at a home whose staging deadline is one millisecond, shorter than any fetch's way there and back, a read of the first home's catalogue, which fits the bound, ends at the deadline as an unstaged dependency, NotAdmitted(UnstagedDependency) — never LimitExceeded(stagedBytes) for being slow —, answered once; the reply that arrives afterwards is discarded unread, and the key then runs under another binding."
+	| catalogue stager slow refused retry later |
+	catalogue := self publish: #publishCatalogue:of: with: #(3 8) token: 'catalogue'.
+	self runFor: 1000.
+	self assert: self delays first >= 1.
+	stager := self openStager: [ :each | each withStagedBytes: TesseraProfile gateStagedBytes places: 4 deadline: 1000 ].
+	slow := self deliver: (self at: stager send: #stock:count: with: { 'widget'. 2 } reading: { self standInOf: catalogue } testing: #() token: 'slow') toHome: stager first home.
+	self runFor: 3000.
+	refused := self responseOn: slow.
+	self assert: (refused notNil and: [ refused kind = #notAdmitted ]) description: 'not refused: ' , refused printString.
+	self assert: refused text equals: #UnstagedDependency.
+	retry := self deliver: (self at: stager send: #stock:count: with: { 'widget'. 2 } reading: #() testing: #() token: 'slow') toHome: stager first home.
+	self runFor: 3000.
+	later := self responseOn: retry.
+	self assert: (later notNil and: [ later isCommitted ]) description: 'the refusal recorded something against the key'.
+	self assert: (self responseOn: slow) isNil description: 'the attempt was answered twice'
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testASilentSupplierHoldsAPlaceOnlyUntilTheDeadline [
+	"§1.2 rules 6 and 8, §2.5 claim 2 (TM5's slice 5b3b; §7.8's case of a silent supplier): at a home of one staging place and a deadline of 500 ms, with the leader's replica of the first home silenced, an attempt that declares the catalogue takes the place and fetches into silence; an attempt of another key that declares nothing is served at once behind it, and a third that declares the catalogue waits at its position for the place. The supplier answers again before the deadline, but the lost fetch is not made again: at the deadline the first attempt ends NotAdmitted(UnstagedDependency) and releases the place, and the third is staged and admitted."
+	| catalogue stager silent plain waiting served refused admitted |
+	catalogue := self publish: #publishCatalogue:of: with: #(3 8) token: 'catalogue'.
+	self runFor: 1000.
+	stager := self openStager: [ :each | each withStagedBytes: TesseraProfile gateStagedBytes places: 1 deadline: 500 * 1000 ].
+	self fault: { #silenceSupplier. self leader. configuration home } asReadOnlyCopy.
+	self runFor: 10.
+	silent := self deliver: (self at: stager send: #stock:count: with: { 'first'. 1 } reading: { self standInOf: catalogue } testing: #() token: 'quiet1') toHome: stager first home.
+	plain := self deliver: (self at: stager send: #stock:count: with: { 'second'. 2 } reading: #() testing: #() token: 'quiet2') toHome: stager first home.
+	waiting := self deliver: (self at: stager send: #stock:count: with: { 'third'. 3 } reading: { self standInOf: catalogue } testing: #() token: 'quiet3') toHome: stager first home.
+	self runFor: 300.
+	served := self responseOn: plain.
+	self assert: (served notNil and: [ served isCommitted ]) description: 'an attempt that declares nothing waited behind a staging: ' , served printString.
+	self assert: (self responseOn: silent) isNil description: 'answered before its deadline'.
+	self assert: (self responseOn: waiting) isNil description: 'staged without a place'.
+	self fault: { #answerFetches. self leader. configuration home } asReadOnlyCopy.
+	self runFor: 1500.
+	refused := self responseOn: silent.
+	self assert: (refused notNil and: [ refused kind = #notAdmitted ]) description: 'not refused at its deadline: ' , refused printString.
+	self assert: refused text equals: #UnstagedDependency.
+	admitted := self responseOn: waiting.
+	self assert: (admitted notNil and: [ admitted isCommitted ]) description: 'the place was not released: ' , admitted printString.
+	self assert: admitted result equals: 3
 ]

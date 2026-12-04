@@ -1,4 +1,4 @@
-"I am the staging of one attempt's declared dependencies at its home's leader (TESSERA §1.2 rules 3 to 8; TM5's slice 5b3), leader memory, not home state: never logged, checkpointed or moved, and losing me loses no information (rule 8). work holds what is left to fetch, each { oid. kind }, #read for an object of another home that a read declaration covers — a declared root, or a member a bundle omitted —, #test for one declared for testing alone; wanted keeps the strongest kind asked of each OID, so that nothing is fetched twice. outstanding maps the token of each fetch on its way to { oid. kind }. What arrived and verified is staged: members, the canonical OBJ bytes of each staged object by its OID; facts, a mutable object's #mutable or an immutable root's { #immutable. size } (rule 5, 'Staged facts'); records, the verification record of the statement that covered each (rule 5, 'Verification records'); used, the bytes the bound counts — each member its encoded size plus the profile's fact charge, each fact one charge (rule 6) —, of bound in all. placed says whether I hold a staging place (rule 8), from the start of my staging until my attempt leaves the queue to be evaluated or ends. outcome is nil while I stage, #staged once nothing is left to fetch and no fetch is outstanding, or the response that ended my attempt: NotAdmitted(UnstagedDependency) or NotAdmitted(LimitExceeded(stagedBytes)) (rules 3 and 6). The home makes the fetches and verifies the answers (TesseraHome fetchNextFor:, fetched:token:); a reply whose token I do not await is discarded unread (awaits:)."
+"I am the staging of one attempt's declared dependencies at its home's leader (TESSERA §1.2 rules 3 to 8; TM5's slice 5b3), leader memory, not home state: never logged, checkpointed or moved, and losing me loses no information (rule 8). work holds what is left to fetch, each { oid. kind }, #read for an object of another home that a read declaration covers — a declared root, or a member a bundle omitted —, #test for one declared for testing alone; wanted keeps the strongest kind asked of each OID, so that nothing is fetched twice. outstanding maps the token of each fetch on its way to { oid. kind }. What arrived and verified is staged: members, the canonical OBJ bytes of each staged object by its OID; facts, a mutable object's #mutable or an immutable root's { #immutable. size } (rule 5, 'Staged facts'); records, the verification record of the statement that covered each (rule 5, 'Verification records'); used, the bytes the bound counts — each member its encoded size plus the profile's fact charge, each fact one charge (rule 6) —, of bound in all. placed is nil until I hold a staging place (rule 8), and from the start of my staging the number of my pass, which the wake of my staging deadline names (rule 6; TesseraHome stagingDeadline:), until my attempt leaves the queue to be evaluated or ends. outcome is nil while I stage, #staged once nothing is left to fetch and no fetch is outstanding, or the response that ended my attempt: NotAdmitted(UnstagedDependency) — also at my deadline, which abandons every fetch still outstanding — or NotAdmitted(LimitExceeded(stagedBytes)) (rules 3 and 6). The home makes the fetches and verifies the answers (TesseraHome fetchNextFor:, fetched:token:); a reply whose token I do not await, a reply to an abandoned fetch among them, is discarded unread (awaits:)."
 Class {
 	#name : #TesseraStaging,
 	#superclass : #IdentityObject,
@@ -46,7 +46,7 @@ TesseraStaging >> hasOutstanding [
 
 { #category : #places }
 TesseraStaging >> hasPlace [
-	^ placed
+	^ placed notNil
 ]
 
 { #category : #ending }
@@ -120,7 +120,7 @@ TesseraStaging >> setWork: someWork bound: aByteCount [
 	records := Dictionary new.
 	bound := aByteCount.
 	used := 0.
-	placed := false.
+	placed := nil.
 	outcome := nil.
 	someWork do: [ :each | self want: each first kind: each last ]
 ]
@@ -146,11 +146,6 @@ TesseraStaging >> stageMember: anOid bytes: someBytes record: aRecord [
 	used := used + someBytes size + TesseraProfile factCharge
 ]
 
-{ #category : #places }
-TesseraStaging >> takePlace [
-	placed := true
-]
-
 { #category : #accessing }
 TesseraStaging >> used [
 	^ used
@@ -164,4 +159,16 @@ TesseraStaging >> want: anOid kind: aKind [
 	(known = #read or: [ known = aKind ]) ifTrue: [ ^ self ].
 	wanted at: anOid put: aKind.
 	work add: { anOid. aKind }
+]
+
+{ #category : #places }
+TesseraStaging >> takePlace: aPass [
+	"Hold a staging place from now on, my staging's pass numbered aPass, which its deadline's wake names (§1.2 rules 6 and 8)."
+	placed := aPass
+]
+
+{ #category : #places }
+TesseraStaging >> isPass: aPass [
+	"Whether my staging's pass is the one numbered aPass."
+	^ placed notNil and: [ placed = aPass ]
 ]

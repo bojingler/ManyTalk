@@ -129,8 +129,12 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   leader fetches from its own voter's replica of the first home, verifies and stages before the
   slot, and the request is admitted, or refused `NotAdmitted(UnstagedDependency)` or
   `NotAdmitted(LimitExceeded(stagedBytes))`. Deliver several without running the world to fill
-  the four staging places (`TesseraStagingTest deliverToSecond:`). Until slice 5b4 a turn that
-  reads a staged object is refused `NotAdmitted(UnstagedDependency)`;
+  the four staging places (`TesseraStagingTest deliverToSecond:`). Scale the staged-byte bound,
+  the places and the deadline in the stager's configuration
+  (`withStagedBytes:places:deadline:`, reported by the run), and silence a supplier with the
+  world's fault `{ #silenceSupplier. node. home }` (`{ #answerFetches. node. home }` ends it): its
+  stager's deadline ends the attempt `NotAdmitted(UnstagedDependency)` and releases the place.
+  Until slice 5b4 a turn that reads a staged object is refused `NotAdmitted(UnstagedDependency)`;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

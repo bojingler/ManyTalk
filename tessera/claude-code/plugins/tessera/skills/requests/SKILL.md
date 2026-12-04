@@ -54,7 +54,10 @@ Tessera atomicOn: stock requestId: id do: [
   (and its send form) declares what the turn reads at another home and whose flag alone it tests
   (§1.2 rule 2). The declarations are part of the binding: a retry with other declarations is a
   `TesseraRequestIdConflict`. A declaration of the turn's own home costs nothing; one of another
-  home is answered `NotAdmitted(UnstagedDependency)` until staging is built (TM5).
+  home is staged by the home's leader before the turn, within its staged-byte bound and staging
+  deadline, else `NotAdmitted(UnstagedDependency)` (send again) or
+  `NotAdmitted(LimitExceeded(stagedBytes))` (it repeats); until slice 5b4 a turn that reads what
+  was staged is refused `NotAdmitted(UnstagedDependency)`.
 
 ## The rules of a turn
 
