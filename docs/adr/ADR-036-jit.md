@@ -2094,54 +2094,54 @@ the frame: your design, written into ADR-036's notes before code").
 **What was built** (2026-12-04 02:10; the brief's items, the commits on `ws-j2a`):
 
 1. *The encoder* (G1): `x64.rs`, the forms the templates use and no other, LLVM's choice of each
-   encoding (the shortest displacement, `rax`'s short forms, the `D1` shift by one, the MR form
-   of a register move); 108 golden encodings in its test and the golden listing of 4 459
-   instructions, every one of which `tools/x64_golden_check.py` finds equal to what the release
-   machine's clang assembles from its text (`scripts/check.sh` lane P, beside a64's; its own tests
-   in `tools/tests/test_x64_golden_check.py`).
+   encoding (the shortest displacement, `rax`'s short forms, the `D1` shift by one, the MR form of a
+   register move); 108 golden encodings in its test and the golden listing of 4 459 instructions,
+   every one of which `tools/x64_golden_check.py` finds equal to what the release machine's clang
+   assembles from its text (`scripts/check.sh` lane P, beside a64's; its own tests in
+   `tools/tests/test_x64_golden_check.py`).
 2. *The templates*: `compile_x64.rs`, everything `compile.rs` compiles for arm64 — the polls and
    step counts, the inline barrier and `emit_ref_store` (with B.5's miss on the verifying build),
    the special selectors' fast paths, the sends through the inline caches and the interpreter's
    send, the returns through the continuations, the block creation and the literal and outer
    variable accesses —, on the trampolines of the design above. *The refactor of `compile.rs`,
-   mechanical:* the decode, the operand depths, the entry points, the send sites, each
-   instruction's exit and the entry and continuation tables move out of the arm64 emitter into
-   functions both architectures call (`analyse`, `Analysis`, `tables`, `exit_cause`, `is_poll`,
-   `can_miss`), and the layout constants become `pub(crate)`; nothing else changes, and every byte
-   compiled for 20 000 generated methods hashed the same before and after each step (19 973
-   compiled, 27 refused). The test `both_architectures_give_every_method_the_same_entry_points`
-   compiles 3 000 generated methods with both and finds the same entry points, depths and
-   continuation records, offset by each architecture's branch (4 and 5 bytes); `lib.rs` takes the
-   templates of its target (`use compile_x64 as templates` on x86-64) and changes in no other
-   line of code.
+   mechanical:* the decode, the operand depths, the entry points, the send sites, each instruction's
+   exit and the entry and continuation tables move out of the arm64 emitter into functions both
+   architectures call (`analyse`, `Analysis`, `tables`, `exit_cause`, `is_poll`, `can_miss`), and
+   the layout constants become `pub(crate)`; nothing else changes, and every byte compiled for
+   20 000 generated methods hashed the same before and after each step (19 973 compiled, 27
+   refused). The test `both_architectures_give_every_method_the_same_entry_points` compiles 3 000
+   generated methods with both and finds the same refusals, entry points (`pc` and depth),
+   continuation records and deepest points, each x86-64 entry's resume point its exit stress's
+   5-byte branch past it; `lib.rs` takes the templates of its target (`use compile_x64 as templates`
+   on x86-64) and changes in no other line of code.
 3. *The calling convention*: as designed — Microsoft's x64; the only `call`s are Rust's into the
    entry and the helper trampoline's into a helper, each paired with its `ret`; methods, sends,
    returns and helper calls link by jumps.
 4. *The region*: as designed; two Windows tests,
    `the_writable_view_writes_what_the_executable_view_reads` and
    `a_process_that_prohibits_dynamic_code_is_refused_the_region` (a child process turns its own
-   Arbitrary Code Guard on, then asks for a region: refused, with the reason the notice prints). The protection-change fallback is not built; visit 1 decides whether it is needed.
-5. *B.7*: as designed — `mt-heap`'s `jit_view` names each space's words and its counter on both
-   arms (`Space::jit_addresses`; the reservation's `carved_address`, in the measuring build
-   `placement`'s type too), and `jit_body` compiles on every system.
-6. *Windows on arm64*: refused, as designed; `scripts/check.sh` lints both Windows targets with
-   and without every feature, as before.
-7. *Turning it on*: an x86-64 build compiles with the x86-64 templates, so `--jit on` runs
-   compiled code on Windows on x86-64 once the region is given; elsewhere C.1's notice says "the
-   JIT compiles for macOS on arm64 and Windows on x86-64 alone". `scripts/check.sh`'s JIT gates
-   run on `Darwin arm64` and on Git for Windows' `MINGW64_NT-… x86_64` (or MSYS's, Cygwin's), and
-   skip elsewhere with that notice.
+   Arbitrary Code Guard on, then asks for a region: refused, with the reason the notice prints). The
+   protection-change fallback is not built; visit 1 decides whether it is needed.
+5. *B.7*: as designed — `mt-heap`'s `jit_view` names each space's words and its counter on both arms
+   (`Space::jit_addresses`; the reservation's `carved_address`, in the measuring build `placement`'s
+   type too), and `jit_body` compiles on every system.
+6. *Windows on arm64*: refused, as designed; `scripts/check.sh` lints both Windows targets with and
+   without every feature, as before.
+7. *Turning it on*: an x86-64 build compiles with the x86-64 templates, so `--jit on` runs compiled
+   code on Windows on x86-64 once the region is given; elsewhere C.1's notice says "the JIT compiles
+   for macOS on arm64 and Windows on x86-64 alone". `scripts/check.sh`'s JIT gates run on `Darwin
+   arm64` and on Git for Windows' `MINGW64_NT-… x86_64` (or MSYS's, Cygwin's), and skip elsewhere
+   with that notice.
 
-*What the release machine tests and what waits for visit 1.* On the Mac every x86-64 byte is
-tested as bytes — the goldens, the listing, the entry points against arm64's —, never run. Every
-test that runs compiled code is compiled where the JIT compiles (macOS on arm64, Windows on
-x86-64): `mt-jit`'s `tests::running` (published code run while another thread writes, the flush,
-a `Jit` moved between threads, a helper's synchronisation, careless runtimes, the store into the
-region that must fault: `STATUS_ACCESS_VIOLATION` on Windows), the special selectors' templates
-against the interpreter's model (`compile_x64::tests`, Windows on x86-64), `mt-interp`'s and
-`manytalk`'s `tests/jit.rs`. **The flag-off path is unchanged**: `run_for`, `exec`, the frame,
-the method cache, the send and the return; `Header0::SEND_PRELUDE_MASK` and `send_prelude`
-untouched; no dependency.
+*What the release machine tests and what waits for visit 1.* On the Mac every x86-64 byte is tested
+as bytes — the goldens, the listing, the entry points against arm64's —, never run. Every test that
+runs compiled code is compiled where the JIT compiles (macOS on arm64, Windows on x86-64):
+`mt-jit`'s `tests::running` (published code run while another thread writes, the flush, a `Jit`
+moved between threads, a helper's synchronisation, careless runtimes, the store into the region that
+must fault: `STATUS_ACCESS_VIOLATION` on Windows), the special selectors' templates against the
+interpreter's model (`compile_x64::tests`, Windows on x86-64), `mt-interp`'s and `manytalk`'s
+`tests/jit.rs`. **The flag-off path is unchanged**: `run_for`, `exec`, the frame, the method cache,
+the send and the return; `Header0::SEND_PRELUDE_MASK` and `send_prelude` untouched; no dependency.
 
 **Visit 1** (J2b; the administrator's Windows machine, Git for Windows' bash in a clone of the
 branch, toolchain 1.99.1, x86-64; about two hours with the clone, the builds and the work
@@ -2149,42 +2149,40 @@ directory's removal). In order; a failure of step 1 makes the rest moot — brin
 
 1. `cargo test -p mt-core -p mt-platform -p mt-jit -p mt-process -p mt-interp -p manytalk`: all
    pass. The first x86-64 code executed is `published_42`'s and the special selectors' (an illegal
-   instruction, `0xC000001D`, or an access violation there points at an encoding or the frame,
-   which the listing names byte by byte); then the trampolines and the helpers' convention
-   (`mt-interp`'s `tests/jit.rs`), cpuid's paths (the thread moves), the region's two tests and
-   W^X's child.
+   instruction, `0xC000001D`, or an access violation there points at an encoding or the frame, which
+   the listing names byte by byte); then the trampolines and the helpers' convention (`mt-interp`'s
+   `tests/jit.rs`), cpuid's paths (the thread moves), the region's two tests and W^X's child.
 2. `cargo build --release -p manytalk`, `cargo build -p manytalk`, `./target/debug/manytalk build
    corpus -o target/check-level0/kernel.mtimage`; then with `M=./target/release/manytalk`,
    `I=target/check-level0/kernel.mtimage`: `MANYTALK_JIT_STATS=stderr $M run --image $I --parallel
    --jit on --eval '(1 to: 100000) inject: 0 into: [:a :b | a + b]'` answers `5000050000`, with no
    line "the JIT is off" and one `jit-stats:` line whose `compiled` and `entries` are above 0.
-3. The suite with the JIT on against the reference executor (B.8): `$M test --image $I --coverage
-   -o ref.json`; `MANYTALK_JIT_STATS=on.stats $M test --image $I --parallel --jit on --coverage -o
+3. The suite with the JIT on against the reference executor (B.8): `$M test --image $I --coverage -o
+   ref.json`; `MANYTALK_JIT_STATS=on.stats $M test --image $I --parallel --jit on --coverage -o
    on.json`; the same with `--workers 1` (`w1`) and with `--zeroed-semispaces` (`zs`, B.7's plain
    arm beside the reservation's); `python3 -B tools/level0_diff.py results --complete-pair ref.json
    on.json --complete-pair ref.json w1.json --complete-pair ref.json zs.json --jit-stats
    on.stats,w1.stats,zs.stats`: every outcome equal, every run compiled and entered code (about
    18 700 methods compiled and millions of entries on the release machine). About 2 min a run.
-4. The exit stress, the flush and moving collections (B.1, A.4, B.2):
-   `MANYTALK_JIT_STRESS=exit MANYTALK_JIT_CODE_BUDGET=1M MANYTALK_GC_STRESS=10000
-   MANYTALK_JIT_STATS=stress.stats $M test --image $I --parallel --jit on --gc-frozen-code off
-   --timeout 60 --coverage -o stress.json`, paired with `ref.json` as above with `--jit-count
-   stress.stats flushes 1000 --jit-count stress.stats exit_stress 1 --jit-ratio stress.stats
-   exit_stress entries 0.9 --jit-count stress.stats gc_stress 1`. About 200 s on the release
-   machine.
+4. The exit stress, the flush and moving collections (B.1, A.4, B.2): `MANYTALK_JIT_STRESS=exit
+   MANYTALK_JIT_CODE_BUDGET=1M MANYTALK_GC_STRESS=10000 MANYTALK_JIT_STATS=stress.stats $M test
+   --image $I --parallel --jit on --gc-frozen-code off --timeout 60 --coverage -o stress.json`,
+   paired with `ref.json` as above with `--jit-count stress.stats flushes 1000 --jit-count
+   stress.stats exit_stress 1 --jit-ratio stress.stats exit_stress entries 0.9 --jit-count
+   stress.stats gc_stress 1`. About 200 s on the release machine.
 5. B.5's bypass test, the region's write guard and GC stress on the verifying binary:
    `CARGO_TARGET_DIR=target/barrier-verify cargo build --release -p manytalk --features
    manytalk/barrier-verify,manytalk/heap-verify,manytalk/frozen-verify`, then
    `MANYTALK_GC_STRESS=10000 MANYTALK_JIT_STATS=verify.stats
-   ./target/barrier-verify/release/manytalk test --image $I --parallel --jit on --gc-compact always --gc-frozen-code on --timeout 60
-   --coverage -o verify.json`, paired with `--jit-count verify.stats gc_stress 1`.
-6. `scripts/check.sh` whole: its JIT gates run on Windows on x86-64 now — steps 3 to 5 as one
-   step, with the stage-6 soak's selection, the Level 0 workloads and E.5's rows —, every other
-   gate as before; the step must not print "the JIT's gates skip".
+   ./target/barrier-verify/release/manytalk test --image $I --parallel --jit on --gc-compact always
+   --gc-frozen-code on --timeout 60 --coverage -o verify.json`, paired with `--jit-count
+   verify.stats gc_stress 1`.
+6. `scripts/check.sh` whole: its JIT gates run on Windows on x86-64 now — steps 3 to 5 as one step,
+   with the stage-6 soak's selection, the Level 0 workloads and E.5's rows —, every other gate as
+   before; the step must not print "the JIT's gates skip".
 7. `cargo build --target aarch64-pc-windows-msvc -p manytalk` still builds (B.9).
 
-The `jit-stats:` lines of steps 2 to 5 are the visit's record of the counts. What the visit
-proves: the encodings, the frame and Microsoft's convention as the processor executes them, the
-dual mapping with W^X and the guard's test, B.6's `cpuid` paths, B.7 on both of Windows' arms, and
-compiled code's outcomes equal to the interpreter's under every stress check.sh runs on the Mac.
-
+The `jit-stats:` lines of steps 2 to 5 are the visit's record of the counts. What the visit proves:
+the encodings, the frame and Microsoft's convention as the processor executes them, the dual mapping
+with W^X and the guard's test, B.6's `cpuid` paths, B.7 on both of Windows' arms, and compiled
+code's outcomes equal to the interpreter's under every stress check.sh runs on the Mac.
