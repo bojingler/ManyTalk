@@ -168,6 +168,11 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   with a `TesseraBundle`, signed by the voter's machine where it carries objects
   (`supplierCredentialOf:home:`); the history notes none of it. `TesseraStagingTest` and
   `TesseraSupplierTest` are the examples.
+- **Staging** (§1.2 rules 3 to 8): a request at one home that declares another home's objects
+  (`Tessera attemptOn:reading:testing:...`, sent through `invoke:operation:node:home:at:replyTo:`)
+  is staged by its leader before the slot and then admitted; it waits for one of four staging
+  places, and until slice 5b4 a turn that reads a staged object is refused
+  `NotAdmitted(UnstagedDependency)`. `TesseraStagingTest` is the example.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first

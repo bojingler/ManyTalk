@@ -89,6 +89,18 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   the statement; in the simulated world a fetch is a delivery the replica answers outside its
   queue, signed on the way back with the voter's credential as a replica of the group, and the
   history notes none of it. `TesseraProfile` gains the staged-byte bound and the fact charge.
+- **A home's leader stages what a request declares** (slice 5b3a; §1.2 rules 3 to 8): an attempt
+  that declares objects of other homes waits at its queue position for one of four staging
+  places, given in the order of positions, and the slot goes to the earliest attempt that is
+  ready. Its leader fetches each declared object from a replica of the object's home, one fetch
+  at a time under the staged-byte bound, verifies the signed statement with the credential that
+  now travels with the answer (rule 4), stages the members, a mutable object's fact and a tested
+  object's size, follows the omissions, and checks again at the slot that the declared closure is
+  staged. A verified size that the bound cannot hold refuses the attempt
+  `NotAdmitted(LimitExceeded(stagedBytes))`; an answer that does not verify or finds nothing
+  published, `NotAdmitted(UnstagedDependency)`. On TM1's one-replica log, which reaches no other
+  home, a declaration of another home stays `NotAdmitted(UnstagedDependency)`, and until slice
+  5b4 so does a turn that reads a staged object, which is never recorded as `UndeclaredRead`.
 
 ### Under the hood
 

@@ -144,3 +144,15 @@ TesseraNodeLogPort >> storedCheckpointOf: aHome [
 	"The content of aHome's checkpoint the voter's store holds, verified as it is read, or nil."
 	^ self ask: #storedCheckpoint with: { aHome } otherwise: nil
 ]
+
+{ #category : #staging }
+TesseraNodeLogPort >> fetch: aFetch home: aHome token: aToken [
+	"#unsupported: a node's process carries no fetch to another home's replica before TM5's slice that takes staging across processes (T52), so a staging that needs one ends as an unstaged dependency (TesseraHome fetchNextFor:; §1.2 rule 3)."
+	^ #unsupported
+]
+
+{ #category : #staging }
+TesseraNodeLogPort >> groupOf: aHome [
+	"nil until staging crosses processes (T52)."
+	^ nil
+]

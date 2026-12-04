@@ -354,7 +354,7 @@ TesseraRequestsTest >> testARequestDeclaresObjectsOfItsOwnHome [
 
 { #category : #tests }
 TesseraRequestsTest >> testADeclarationOfAnotherHomesObjectIsNotYetStaged [
-	"TESSERA §1.2 rule 3, until TM5's slice 5b3 stages declared dependencies: a request that declares another home's object, for reading or for testing, is answered NotAdmitted(UnstagedDependency) and never evaluated, so the façade signals TesseraUnavailable once its deliveries run out. A refusal is never recorded against the key (§1.4), so the key runs afterwards under another binding."
+	"TESSERA §1.2 rule 3 on TM1's one-replica logs, whose port reaches no replica of another home to fetch from (TesseraLocalLogPort fetch:home:token:; TM5's slice 5b3 stages declared dependencies on a simulated group, TesseraStagingTest): a request that declares another home's object, for reading or for testing, is answered NotAdmitted(UnstagedDependency) and never evaluated, so the façade signals TesseraUnavailable once its deliveries run out. A refusal is never recorded against the key (§1.4), so the key runs afterwards under another binding."
 	| other foreign read tested |
 	other := self openShop.
 	foreign := self on: other request: 'c1' send: #publishNew:count: with: { 'catalog'. 3 }.

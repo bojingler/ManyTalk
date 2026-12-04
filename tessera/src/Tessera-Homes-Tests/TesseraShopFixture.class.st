@@ -349,3 +349,9 @@ TesseraShopFixture >> publishCatalogue: aCount of: aSize [
 	1 to: aCount do: [ :i | entries at: i put: (TesseraShelfFixture label: i contents: { ByteArray new: aSize. TesseraShelfFixture label: i contents: nil }) ].
 	^ (TesseraShelfFixture label: 'catalogue' contents: entries) publishDeeplyImmutable
 ]
+
+{ #category : #staging }
+TesseraShopFixture >> labelOf: aShelf [
+	"A send to an argument, which inside a turn reads the object it names (TesseraStagingTest)."
+	^ aShelf label
+]

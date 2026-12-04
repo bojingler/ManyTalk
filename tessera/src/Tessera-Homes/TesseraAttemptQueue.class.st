@@ -1,8 +1,8 @@
-"I am a leader's attempt queue with its waiting groups (TESSERA §6.2, 'Retries are entries, so attempts are coalesced by key'): a request key has at most two groups, its attempt in progress and its status lookups, a query key one; each group holds one position, in the order the groups were formed, and at most positionBound positions are held (P0-default-22: 1,024); a group holds at most groupBound members (64). join:digest:kind:key:head: places a delivery: it joins its group (#joined), forms one with a position of its own (#formed), or finds no room (#groupFull, #queueFull), which the home answers as §6.2 says. In Phase 0a nothing is staged, so every group is ready at once and the first position is served first (next); no attempt awaits another machine, so a full queue refuses the delivery itself. The home decides which group a delivery joins (TesseraHome receive:), since that depends on its applied state."
+"I am a leader's attempt queue with its waiting groups (TESSERA §6.2, 'Retries are entries, so attempts are coalesced by key'): a request key has at most two groups, its attempt in progress and its status lookups, a query key one; each group holds one position, in the order the groups were formed, and at most positionBound positions are held (P0-default-22: 1,024); a group holds at most groupBound members (64). join:digest:kind:key:head: places a delivery: it joins its group (#joined), forms one with a position of its own (#formed), or finds no room (#groupFull, #queueFull), which the home answers as §6.2 says. A group that stages nothing is ready at once; an attempt that declares objects of other homes waits at its position for a staging place, stages, and is ready once its staging is complete (TesseraWaitingGroup staging; §1.2 rules 3 to 8, TM5's slice 5b3). placesFor: gives the free places to the groups that wait for one in the order of their positions (rule 8), and next is the ready group with the earliest position (§2.5 claim 2: an attempt that stages does not hold up the ready ones behind it). A fetch is named by a token of mine (nextToken), unique for the queue's life, so that a reply to a fetch of a group that has gone, or of an earlier attempt of the same key, finds no staging that waits for it and is discarded (stagingOf:). No attempt awaits another machine in the slot, so a full queue refuses the delivery itself. The home decides which group a delivery joins (TesseraHome receive:), since that depends on its applied state."
 Class {
 	#name : #TesseraAttemptQueue,
 	#superclass : #IdentityObject,
-	#instVars : [ 'positions', 'groups', 'positionBound', 'groupBound' ],
+	#instVars : [ 'positions', 'groups', 'positionBound', 'groupBound', 'tokens' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -18,7 +18,7 @@ TesseraAttemptQueue >> groupAt: aKind key: aDigest [
 
 { #category : #serving }
 TesseraAttemptQueue >> hasReady [
-	^ positions notEmpty
+	^ positions anySatisfy: [ :each | each isReady ]
 ]
 
 { #category : #placing }
@@ -40,8 +40,8 @@ TesseraAttemptQueue >> join: aDelivery digest: aDigest kind: aKind key: aKeyDige
 
 { #category : #serving }
 TesseraAttemptQueue >> next [
-	"The group to serve next, or nil: the first position (everything is ready at once in Phase 0a)."
-	^ positions isEmpty ifTrue: [ nil ] ifFalse: [ positions first ]
+	"The group to serve next, or nil: the ready group with the earliest position (§2.5 claim 2)."
+	^ positions detect: [ :each | each isReady ] ifNone: [ nil ]
 ]
 
 { #category : #serving }
@@ -69,4 +69,39 @@ TesseraAttemptQueue >> size [
 TesseraAttemptQueue >> slotOf: aKind key: aDigest [
 	"The dictionary key of a group: its kind's name and its key's digest, as one ByteArray, which compares by its bytes as the request table's digests do."
 	^ aKind asString utf8Encoded , #[0] , aDigest
+]
+
+{ #category : #staging }
+TesseraAttemptQueue >> placesFor: aPlaceCount [
+	"The groups that may take a staging place now, of aPlaceCount places in all: those that wait for one, in the order of their positions, as many as the places the others do not hold (§1.2 rule 8: places are given in the order of positions, and not taken back from a pass that holds one)."
+	| free waiting |
+	free := aPlaceCount - (positions count: [ :each | each holdsPlace ]).
+	free <= 0 ifTrue: [ ^ #() ].
+	waiting := (positions select: [ :each | each needsPlace ]) asArray.
+	^ waiting copyFrom: 1 to: (free min: waiting size)
+]
+
+{ #category : #staging }
+TesseraAttemptQueue >> stagingGroups [
+	"The groups that stage or wait to, in the order of their positions."
+	^ (positions select: [ :each | each staging notNil ]) asArray
+]
+
+{ #category : #serving }
+TesseraAttemptQueue >> groupsInOrder [
+	"Every group, in the order of its position."
+	^ positions asArray
+]
+
+{ #category : #staging }
+TesseraAttemptQueue >> nextToken [
+	"A token for a stager's fetch, unique for my life."
+	tokens := (tokens ifNil: [ 0 ]) + 1.
+	^ tokens
+]
+
+{ #category : #staging }
+TesseraAttemptQueue >> stagingOf: aToken [
+	"The staging that waits for the fetch named aToken, or nil where none does."
+	^ (positions detect: [ :each | each staging notNil and: [ each staging awaits: aToken ] ] ifNone: [ nil ]) ifNotNil: [ :group | group staging ]
 ]

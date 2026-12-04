@@ -120,6 +120,14 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (`supplierCredentialOf:home:` is the credential its statement verifies for), and the history
   notes none of it. `TesseraStagingTest` is the example; the supplier's answers on one home in one
   image are `TesseraSupplierTest`'s;
+- stage a declared dependency (§1.2 rules 3 to 8): send a request at the second home whose
+  binding declares the first home's objects (`Tessera attemptOn:reading:testing:requestId:send:
+  withArguments:attempt:`) through the world's `invoke:operation:node:home:at:replyTo:`; its
+  leader fetches from its own voter's replica of the first home, verifies and stages before the
+  slot, and the request is admitted, or refused `NotAdmitted(UnstagedDependency)` or
+  `NotAdmitted(LimitExceeded(stagedBytes))`. Deliver several without running the world to fill
+  the four staging places (`TesseraStagingTest deliverToSecond:`). Until slice 5b4 a turn that
+  reads a staged object is refused `NotAdmitted(UnstagedDependency)`;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

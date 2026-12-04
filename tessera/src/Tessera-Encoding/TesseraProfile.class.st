@@ -330,3 +330,9 @@ TesseraProfile class >> gateStagedBytes [
 	"Appendix A, Staging scale for gate runs: a staged-byte bound of 256 KiB with four staging places, which the cases of §7.2 that name it and the staging model of §7.8 run under."
 	^ 256 * 1024
 ]
+
+{ #category : #staging }
+TesseraProfile class >> stagingPlaces [
+	"The staging places of a home (§1.2 rule 8; Appendix A: 4), each with room for one staged-byte bound."
+	^ 4
+]

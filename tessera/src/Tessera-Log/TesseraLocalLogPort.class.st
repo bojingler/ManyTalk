@@ -113,3 +113,15 @@ TesseraLocalLogPort >> storedCheckpointOf: aHome [
 	"None: a replica on TM1's one-replica log recovers from the log alone."
 	^ nil
 ]
+
+{ #category : #staging }
+TesseraLocalLogPort >> fetch: aFetch home: aHome token: aToken [
+	"#unsupported: TM1's one-replica log reaches no replica of another home, so a staging that needs a fetch ends as an unstaged dependency (TesseraHome fetchNextFor:; §1.2 rule 3)."
+	^ #unsupported
+]
+
+{ #category : #staging }
+TesseraLocalLogPort >> groupOf: aHome [
+	"nil: TM1's one-replica log knows no static directory."
+	^ nil
+]

@@ -3437,3 +3437,39 @@ receive, notes nothing of a fetch (`note:of:`). Not yet: a bundle's member that 
 another home's object, which a turn publishes only once that object's flag is staged (§1.1.3 for
 a declared receiver; slice 5b4), and the omission of members of the stager's own home, which
 rule 5 allows.
+
+**Slice 5b3a, staging at the leader (2026-12-04).** 5b3 comes in two commits: 5b3a the stager,
+5b3b the staged-byte bound made scalable for the gates, with its refusal tested, and the staging
+deadline. An attempt in progress whose binding declares objects of other homes, or a read of an
+object of its own home whose closure reaches one, forms its waiting group with a
+`TesseraStaging`, leader memory that is neither logged nor checkpointed (rule 8). The group waits
+at its position for one of the profile's four staging places (`TesseraProfile stagingPlaces`),
+given in the order of positions (`TesseraAttemptQueue placesFor:`), and the queue serves the
+ready group with the earliest position (`next`; §2.5 claim 2), a group that stages nothing being
+ready at once. The stager makes one fetch at a time: a read with what the staged-byte bound has
+left as its limit, so that the limits never sum past the bound, a test with a limit of zero. A
+fetch goes through the log port (`fetch:home:token:`): in the world to the replica of the fetched
+object's home on the stager's own voter, as a delivery, its answer coming back as an event
+(`#fetched`, `worldFetched:token:`); TM1's one-replica log and a node's process answer
+`#unsupported`, which ends the staging unstaged, until staging crosses processes (T52). A reply
+whose token no staging awaits is discarded unread. Rule 4's verification
+(`verifiedBundle:staging:fetch:`): the answer carries the signed credential of the machine that
+signed it, a new field of `TesseraBundle`, verified on arrival as rule 5 says a credential is;
+the statement verifies for it under the leader's floor with the role `[1, group]`, the group the
+static directory places the OID's home in (`groupOf:`); its subject, body, lineage, timeline and
+position match the answer; every item was published at or before the position; the members are
+exactly the items sent, each in its digest and flagged deeply immutable, and every reference out
+of a member leads to a member, a staged object, an object of the stager's home or a listed
+omission. Members are staged at their size plus the fact charge, a mutable object as its fact
+and an object declared for testing as its size and flag, each with the statement's verification
+record; omissions of other homes are fetched in turn, and those of the stager's own home walked
+in its applied state for what they reach. A verified size of what a read covers ends the attempt
+`NotAdmitted(LimitExceeded(stagedBytes))`; an answer that fails verification, declines or finds
+nothing published ends it `NotAdmitted(UnstagedDependency)`, the latter until the observations
+of publication (slice 5e). Step 3 at the slot walks the declared closure again, through the
+applied state and the staged members, and refuses `UnstagedDependency` where a member of another
+home is not staged (`refusalOfBinding:staging:`). A replica that stops leading redirects every
+group, staging or ready. Until 5b4 lets a turn read what was staged, a turn whose evaluation
+reaches a declared object of another home is refused `NotAdmitted(UnstagedDependency)`
+(`isDeclaredForeign:binding:`), so that it is never recorded as an `UndeclaredRead` that its own
+declaration contradicts.
