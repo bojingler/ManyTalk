@@ -57,6 +57,17 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   committed its root as an `Installation`, a move's transition in §2.1, which types `HomeCreate`
   as `PlacementControl`. Version 3 writes it as `placementControl` (`homeCreate`); versions 1
   and 2 still write `installation`, so the process gate's histories read as before.
+- **The checker reads version 3 of the history format** (slice 5a4, tessera-checker-v3; §1.1.2,
+  T27): written apart from the implementation, from the format and the specification alone, it
+  reads the header's `homes`, an invocation's `home`, a binding's and a query's `declared`
+  (edition 16's R6, which receipts and read observations now encode) and `placementControl`
+  `homeCreate`, and refuses in each version what the version does not know — version 3's
+  `notAdmitted` reasons `UnstagedDependency` and `LimitExceeded(stagedBytes)` among them. It
+  checks each home over its own history (its keys, revisions from 1, allocation, retirements,
+  ticks, checkpoints and closed sessions, its creation first after its blocks), and across the
+  homes the group's one log: listed homes, one term and one home at each index, and no OID or
+  effect ID of two homes. Fourteen new fixtures, three accepted, nine rejected and two the reader
+  refuses; `TESSERA_HISTORIES` reads every version ([checker.md](docs/checker.md)).
 
 ### Declared dependencies (slice 5b)
 
