@@ -47,6 +47,10 @@
 //! entry and invocation names a listed home, the log is one sequence of indices with one term and
 //! one home at each, and no OID or effect ID is of two homes. Declared dependencies are read,
 //! encoded and compared (two bindings that differ in them alone are two bindings), nothing more.
+//! An observation of publication (TM5's slice 5e1; §2.3 'Observations of publication') advances
+//! its home's revision, changes no state and answers no caller, its answers being in no entry;
+//! among the entries that take the home's slot of serialized admission, no two follow each other
+//! (§2.3 L971 'Within two entries', L972 'Coalesced').
 //!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
@@ -135,6 +139,10 @@ pub enum Check {
     /// Version 3: a home's creation that is not its first entry other than its allocation blocks,
     /// or that comes again; an entry of a home before its creation (§1.1.2, §2.1).
     Placement,
+    /// Version 3: an observation of publication that follows another of its home's with none of
+    /// the home's entries that take its slot of serialized admission between them (§2.3 L971
+    /// 'Within two entries', L972 'Coalesced').
+    Publication,
     /// Outside what the oracle can decide (an operation specification it does not know, or an
     /// operation the specification does not define).
     Unsupported,
@@ -171,6 +179,7 @@ impl Check {
             Check::StaleRead => "stale-read",
             Check::Closure => "closure",
             Check::Placement => "placement",
+            Check::Publication => "publication",
             Check::Unsupported => "unsupported",
         }
     }
@@ -691,6 +700,23 @@ fn record_type(r: &Record) -> &'static str {
     }
 }
 
+/// Whether an entry takes its home's slot of serialized admission (§1.2), and so is one of the
+/// home's state-dependent entries that §2.3 counts for observations of publication (L971: "The
+/// entries counted are the home's state-dependent entries, those that take its slot of serialized
+/// admission"): a completion, a strict observation of every kind, a `NoOp` and a session's close,
+/// as the format's version 3 lists them. A compaction, a tick (L971: "Ticks are not counted"), an
+/// allocation block, a checkpoint's control, a retirement, a reservation and a home's creation do
+/// not take it.
+fn takes_the_slot(r: &Record) -> bool {
+    matches!(
+        r,
+        Record::MutationCompletion { .. }
+            | Record::StrictObservation(_)
+            | Record::NoOp
+            | Record::SessionClose { .. }
+    )
+}
+
 /// The state, for a finding.
 fn describe_state(state: &State) -> String {
     match state {
@@ -1161,6 +1187,9 @@ impl<'h> Oracle<'h> {
         // Version 3: the revision of the home's creation, and of its first entry before it other
         // than its allocation blocks.
         let mut created: Option<u64> = None;
+        // The home's last entry that took its slot of serialized admission: its revision, and
+        // whether it was an observation of publication (§2.3 L971).
+        let mut slot_before: Option<(u64, bool)> = None;
         let log = self.log.clone();
         for (raw, e) in log {
             let seq = Some(raw);
@@ -1218,6 +1247,14 @@ impl<'h> Oracle<'h> {
             }
             self.states.push(state.clone());
             let r = e.revision;
+            if takes_the_slot(&e.record) {
+                let publication = matches!(
+                    e.record,
+                    Record::StrictObservation(Observation::Publication)
+                );
+                self.within_two_entries(raw, e, publication, slot_before);
+                slot_before = Some((r, publication));
+            }
             match &e.record {
                 Record::AllocationBlock {
                     term,
@@ -1291,6 +1328,12 @@ impl<'h> Oracle<'h> {
                 Record::StrictObservation(Observation::Read { query, result }) => {
                     self.read_obs.insert(r, (query.clone(), result.clone()));
                 }
+                // Version 3: an observation of publication records its revision alone (§2.1 L926)
+                // and changes no state. Its answers, read from the state at its revision and the
+                // committed prefix through it (§2.3 L973, §1.1.1 'Spent OIDs'), go to the homes
+                // that asked and are in no entry and no reply of this home, so no response of the
+                // home is placed at it.
+                Record::StrictObservation(Observation::Publication) => {}
                 Record::NoOp => self.noops.push(r),
                 Record::Retirement { keys } => {
                     if keys.len() > CONTROL_RECORDS {
@@ -1371,6 +1414,34 @@ impl<'h> Oracle<'h> {
                 self.reject(Check::Placement, s, msg);
             }
             (_, Some(_)) => {}
+        }
+    }
+
+    /// Version 3, for an entry of the home that takes its slot of serialized admission: an
+    /// observation of publication never follows another (§2.3 L971 'Within two entries': the
+    /// leader chooses one as its next state-dependent entry "unless its preceding state-dependent
+    /// entry was one"). The home's other entries, ticks among them, and the entries of other homes
+    /// of the group are not counted (L971). So among the home's `n` state-dependent entries there
+    /// are at most `⌈n/2⌉` observations of publication, one for every two and one more (L972
+    /// 'Coalesced'), which the check of adjacent ones implies.
+    fn within_two_entries(
+        &mut self,
+        seq: u64,
+        e: &Entry,
+        publication: bool,
+        slot_before: Option<(u64, bool)>,
+    ) {
+        if let (true, Some((before, true))) = (publication, slot_before) {
+            let msg = format!(
+                "an observation of publication of home {} at revision {} follows its observation \
+                 of publication at revision {before}, with none of the home's entries that take \
+                 its slot of serialized admission between them (a completion, a strict \
+                 observation, a NoOp or a session's close): the leader makes one only where its \
+                 preceding state-dependent entry was not one (§2.3 L971 'Within two entries'), at \
+                 most one for every two (L972 'Coalesced')",
+                self.h.header.home, e.revision
+            );
+            self.reject(Check::Publication, Some(seq), msg);
         }
     }
 

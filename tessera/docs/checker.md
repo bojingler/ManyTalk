@@ -24,7 +24,8 @@ Scope: Phase 0a — one home in one group of three voters (or one), the operatio
 version 2 of the format, the home's retirement, session closure (with the invocation `close`) and
 compaction, its ledger of elapsed time and checkpoints, and its further reservations (§1.5,
 §1.1.1); and from TM5, with version 3, several homes in one group (§1.1.2), each checked over its
-own history, with bindings and queries that carry declared dependencies (below, 'Several homes').
+own history, with bindings and queries that carry declared dependencies (below, 'Several homes'),
+and from slice 5e1 observations of publication (§2.3).
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2131).
 
@@ -183,6 +184,18 @@ recorded part is taken, and what the specification fixes of it is checked.
   terms not decreasing, indices not decreasing, the members of one entry (a batch) no more than
   `maxBatch` (§1.2), the keys of one retirement no more than 256 (Appendix A: up to 256 records per
   control entry).
+- **Observations of publication** (version 3, TM5's slice 5e1; §2.3 'Observations of publication',
+  L961–L973): a `strictObservation` `publication` records its revision alone (§2.1 L926). It
+  advances its home's revision as every entry does, changes no state, and answers no caller of its
+  home: no lookup, retry, query or failure is placed at it. Among a home's entries that take its
+  slot of serialized admission (a `mutationCompletion`, a `strictObservation` of any kind, a `noOp`
+  and a `sessionControl` `close`, the format's list), no observation of publication follows another
+  (check `publication`; L971 'Within two entries': the leader makes one "unless its preceding
+  state-dependent entry was one"). A tick (L971: "Ticks are not counted"), a compaction, an
+  allocation block, a checkpoint's control, a retirement, a reservation, a home's creation and the
+  entries of the group's other homes are not counted. That a home makes at most one for every two
+  of its state-dependent entries, and one more (L972 'Coalesced'), follows from it. Like every
+  entry it comes after its home's creation (check `placement`).
 
 ## Several homes (version 3)
 
@@ -226,10 +239,10 @@ read, carried and compared, and nothing else of it is checked: `BIND` and `QUERY
 receipt's binding digest and a read observation's subject include it, and two bindings that differ
 in `declared` alone are different bindings (edition 16's `BIND-09`), so that a retry under the same
 key with another `declared` is answered `RequestIdConflict`. What a declared dependency allows a
-turn to read (`UndeclaredRead`, reason 9), its staging, and the observations of publication are
-slice 5b's. Version 3's refusals of a delivery, `notAdmitted` with `UnstagedDependency` or
-`LimitExceeded(stagedBytes)` (§1.2 rules 3 and 6), stand outside the order as every refusal does:
-the key they refuse does not run on them.
+turn to read (`UndeclaredRead`, reason 9) and its staging are slice 5b's; of the observations of
+publication the oracle checks what the log shows (above, from slice 5e1). Version 3's refusals of
+a delivery, `notAdmitted` with `UnstagedDependency` or `LimitExceeded(stagedBytes)` (§1.2 rules 3
+and 6), stand outside the order as every refusal does: the key they refuse does not run on them.
 
 The fixtures cover L2135, L2136, L2137, L2138–L2146, L2148 and L2149, §7.2's requirements
 L2153–L2157, and these broken variants of L2450–L2477: a read evaluated too early, validation before
@@ -264,6 +277,13 @@ invocation naming a home the header does not list, a completion of a home before
 a retry with other declared dependencies answered `Committed`, and `ClosedSession` at a home where
 the session is open; and the reader's refusals of an `installation` in version 3 and of version 3's
 fields and refusals in version 2, and of malformed `homes` and `declared`.
+
+For observations of publication (TM5's slice 5e1) they cover one home's observations between its
+completion, a `noOp` that took the slot first and a strict read that a tick precedes, the other
+home's observation beside it in the log and another after its own completion, none answering a
+caller; and this seeded defect: two observations of one home with only a tick of the home and a
+completion of the other home between them; and the reader's refusal of the record in versions 1
+and 2.
 
 For `shop-1`, the invocation `close` and stale reads (slice tessera-history-v2b) they cover a shop's
 stock, shipments (one refused for want of stock, one of an absent label), a new object, a price
@@ -387,10 +407,24 @@ an entry's evaluation left waiting, L2886) is found by the progress check alone.
 - `FencedIncomplete` (L2147) needs restoration, a separate gate (§7.1), and abandoned allocation
   incarnations, which spend a range, do not appear in the format.
 - Of declared dependencies, all but their reading, encoding and comparison: what one allows a turn
-  to read (`UndeclaredRead`, reason 9), its staging, observations of publication, sends and queries
-  to another home's objects (refused as unsupported), and the order and uniqueness of `declared`
-  (R6) are Phase 0b's (slice 5b and later); certified coverage, retired ranges and the outbox
-  lifecycle 0c's.
+  to read (`UndeclaredRead`, reason 9), its staging, sends and queries to another home's objects
+  (refused as unsupported), and the order and uniqueness of `declared` (R6) are Phase 0b's (slice
+  5b and later); certified coverage, retired ranges and the outbox lifecycle 0c's.
+- Of observations of publication, all but their place in their home's log: their answers travel to
+  the homes that asked and are in no entry and no reply (§2.3 L973: "the leader holds them until the
+  entry is applied, as it holds a reply"), so they cannot be compared with the prefix through the
+  entry that would decide them (§1.1.1 'Spent OIDs'). The requests are not in the format either,
+  so none of these is checked: that an observation answers every request received before its
+  evaluation and none after (L972), within two entries of the request's arrival (L971); one
+  request at a time from a staging home, no queue position, and the rounds' bound (L963–L969).
+  Nor is a rejection at another home that rests on an observation tied to the observation's entry
+  (`NotYetPublished` or `ObjectGone` naming the object's home and the position of an observation of
+  publication there, §1.2 rule 5 L456, §7.2 L2265): the oracle reads an unpublished receiver as
+  one of the home's own, whose fact is the home's state at the serialization point (above, 'Spent,
+  from the revision'), and computes the request's outcome without its declared dependencies, so a
+  history holding such a rejection is rejected (check `outcome`). The other home's log would decide
+  it: its entry at that position an observation of publication, the OID not published there, and
+  spent or not by the prefix through it (§1.1.1).
 - Across the homes of version 3: real time between homes (an entry answers only deliveries received
   before its evaluation, §6.2, and the group's log orders the evaluations of all its homes, so a
   response of one home received before a delivery to another bounds where that delivery is

@@ -7,8 +7,9 @@
 //! slice tessera-history-v2) for each check that the format's version 2 adds from §1.5 and §1.1.1,
 //! and (slice tessera-history-v2b) for the operation specification `shop-1` (`*-shop-1*`), the
 //! invocation `close` (§1.4, §1.5) and stale reads (`*-stale-*`, §2.3), and (`*-v3-*`, slice
-//! tessera-checker-v3) for what version 3, several homes in one group (§1.1.2), lets it check;
-//! each test asserts that the oracle accepts it, or rejects it naming the check and the event
+//! tessera-checker-v3) for what version 3, several homes in one group (§1.1.2), lets it check,
+//! its observations of publication (§2.3) among it from TM5's slice 5e1; each test asserts that
+//! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
 //! `generate.py` beside them writes them (receipts need edition 16's encoding). `gate/` holds
 //! histories that gate runs wrote and the checker accepts, kept as they were written.
@@ -119,6 +120,10 @@ accept! {
     v3_same_key_at_two_homes: "a-v3-same-key-two-homes.jsonl",
     // Version 3, §1.5: a retirement and a close at one home leave the other home's keys alone.
     v3_retirement_and_close_at_one_home: "a-v3-retire-close-one-home.jsonl",
+    // Version 3, §2.3 'Observations of publication' (TM5's slice 5e1): observations of
+    // publication between a home's completion, NoOp and strict read, none answering a caller; a
+    // tick and the other home's entries not counted (L971), each home's slot its own.
+    v3_publication_observations: "a-v3-publication-observations.jsonl",
 }
 
 reject! {
@@ -219,6 +224,9 @@ reject! {
     v3_completion_before_home_create: "r-v3-completion-before-create.jsonl" => Placement at 5,
     v3_other_declared_answered_committed: "r-v3-conflict-answered-committed.jsonl" => Binding at 13,
     v3_closed_session_at_the_other_home: "r-v3-closed-at-other-home.jsonl" => StatusOrder at 13,
+    // Version 3, §2.3 L971 'Within two entries': two observations of publication of one home in a
+    // row among the entries of its slot, a tick and the other home's completion between them.
+    v3_adjacent_publication_observations: "r-v3-adjacent-publication-observations.jsonl" => Publication at 14,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -238,6 +246,8 @@ malformed! {
     v3_installation: "m-v3-installation.jsonl" at line 5,
     // A field of version 3, an invocation's home, in a version 2 history.
     v2_with_an_invocations_home: "m-v2-invocation-home.jsonl" at line 4,
+    // A record of version 3, an observation of publication (§2.3, slice 5e1), in version 2.
+    v2_with_an_observation_of_publication: "m-v2-publication-observation.jsonl" at line 7,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -475,7 +485,8 @@ fn what_the_version_does_not_know_names_its_line() {
 }
 
 /// Version 3 and the versions before it, each refusing the other's fields, naming the line: a
-/// version 2 history with the header's `homes`, a binding's `declared`, a `placementControl` or
+/// version 1 or 2 history with an observation of publication (§2.3, TM5's slice 5e1); a version 2
+/// history with the header's `homes`, a binding's `declared`, a `placementControl` or
 /// version 3's refusals of §1.2; a version 3 header with the header's `home` or the profile's
 /// `oids`, without `homes`, with none or with one home twice; a version 3 invocation without its
 /// `home`, a binding or a query without its `declared`, a declared dependency of another mode or a
@@ -491,6 +502,7 @@ fn what_version_3_and_the_others_do_not_know_names_its_line() {
             .expect("a header")
             .to_string()
     };
+    let v1 = first("a-race-and-retry.jsonl");
     let v2 = first("a-v2-retirement-across-terms.jsonl");
     let v3 = first("a-v3-two-homes.jsonl");
     let root = "00000000000000020000000000000001";
@@ -522,6 +534,10 @@ fn what_version_3_and_the_others_do_not_know_names_its_line() {
              \"response\": {{\"kind\": \"notAdmitted\", \"reason\": \"{reason}\"}}}}"
         )
     };
+    // §2.1 L926: "An observation of publication records its revision alone".
+    let publication = "{\"seq\": 1, \"kind\": \"entry\", \"index\": 1, \"term\": 1, \"home\": 2, \
+                       \"type\": \"strictObservation\", \"revision\": 1, \"record\": \
+                       {\"observation\": \"publication\"}}";
     let homes_at = v3.find(", \"homes\": ").expect("the homes");
     let read = |extra: &str| {
         format!(
@@ -529,6 +545,8 @@ fn what_version_3_and_the_others_do_not_know_names_its_line() {
         )
     };
     let cases = [
+        (format!("{v1}\n{publication}\n"), 2),
+        (format!("{v2}\n{publication}\n"), 2),
         (v2.replacen('{', "{\"homes\": [], ", 1), 1),
         (format!("{v2}\n{}\n", invoke("", ", \"declared\": []")), 2),
         (format!("{v2}\n{}\n", invoke(" \"home\": 2,", "")), 2),
@@ -582,6 +600,7 @@ fn what_version_3_and_the_others_do_not_know_names_its_line() {
         placement("homeCreate"),
         refusal("UnstagedDependency"),
         refusal("LimitExceeded(stagedBytes)"),
+        publication.to_string(),
     ] {
         History::parse(&format!("{v3}\n{ok}\n")).unwrap_or_else(|e| panic!("{ok}: {e}"));
     }
@@ -614,7 +633,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 94, "the fixtures generate.py writes");
+    assert_eq!(n, 97, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

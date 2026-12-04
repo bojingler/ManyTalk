@@ -19,10 +19,12 @@
 //! ID, operation specification, starting state and first reservations, in place of the header's
 //! `home`, `operations` and `initial` and the profile's `oids` and `effectIds`; an invocation's
 //! `home` (whatever its op); a binding's and a query's `declared`, edition 16's declared
-//! dependencies (R6, §1.2 rule 2); and the entry type `placementControl` with the record
-//! `homeCreate`, a home's creation (§2.1), where versions 1 and 2 write `installation`. Version 3
-//! has no `installation`, and versions 1 and 2 have none of version 3's fields. Every other record,
-//! response and field means in version 3 what it means in version 2.
+//! dependencies (R6, §1.2 rule 2); the entry type `placementControl` with the record
+//! `homeCreate`, a home's creation (§2.1), where versions 1 and 2 write `installation`; and (TM5's
+//! slice 5e1) the `strictObservation` record `{"observation": "publication"}`, an observation of
+//! publication, which records its revision alone (§2.1 L926, §2.3 'Observations of publication').
+//! Version 3 has no `installation`, and versions 1 and 2 have none of version 3's fields or
+//! records. Every other record, response and field means in version 3 what it means in version 2.
 //!
 //! The header's `operations` names the operation specification, `stock-1` or `shop-1`, and its
 //! `initial` the starting state, read by the specification: `{"count": n}` for `stock-1`,
@@ -369,8 +371,19 @@ pub enum QueryRef {
 /// What a logged strict observation observed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Observation {
-    Status { key: Key, answer: StatusCode },
-    Read { query: QueryRef, result: Value },
+    Status {
+        key: Key,
+        answer: StatusCode,
+    },
+    Read {
+        query: QueryRef,
+        result: Value,
+    },
+    /// Version 3 (TM5's slice 5e1): an observation of publication, the log record OBP (§2.3
+    /// 'Observations of publication', L961-L973), which records its revision alone (§2.1 L926:
+    /// "An observation of publication records its revision alone"), the entry's `revision`. Its
+    /// answers travel to the homes that asked and are not in the log (§2.3 L973).
+    Publication,
 }
 
 /// One key a retirement names (version 2): the digest the retirement carries, `H(TCE(KEY))` (R0,
@@ -1164,6 +1177,14 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                         }
                     },
                 },
+                // §2.3 L973: "The entry records its revision", and nothing else of it is logged.
+                "publication" if version >= 3 => Observation::Publication,
+                "publication" => {
+                    return Err(format!(
+                        "an observation of publication, which version {version} of the format \
+                         does not know (version 3, TM5's slice 5e1)"
+                    ));
+                }
                 other => return Err(format!("an observation of an unknown kind {other:?}")),
             })
         }
