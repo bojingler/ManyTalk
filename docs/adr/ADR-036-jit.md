@@ -2250,3 +2250,108 @@ before the code* (04:59):
   added before any inline cache names it, and a collection, which may clear them, runs in a stop
   that compiled code does not reach between the two reads — so the second read gives the first's
   value.
+
+**Visit 1 (WS-J2b)** (2026-12-04; the administrator's Windows machine, x86-64, Git for Windows' bash
+in a clone of the branch; rustc 1.99.1 (58cf8f9c3 2026-10-13), the toolchain `1.99.1` named by
+`RUSTUP_TOOLCHAIN` — the clone's `rust-toolchain.toml` picks `stable`, the same rustc, whose
+installation there lacks the ARM64 standard library that `check.sh`'s lint of both Windows targets
+needs). Two runs: the seven items above on b404578b, 04:16 to 05:30, the x86-64 half's first
+execution — **every item passed at the first run, and no fix was needed** —; then, after the
+review's findings were fixed (above), the same on the fixed tip with the review's three additions,
+07:55 to 09:16.
+
+*The first run*, on b404578b:
+
+1. The six crates' tests in debug: 787 passed, none failed, 3 ignored (`export`'s largest class on
+   the debug binary, `fixpoint`'s whole corpus, `mt-platform`'s test that needs an elevated token);
+   21 minutes with the debug build. x86-64 code ran in `mt-jit`'s `tests::running` (all ten,
+   `published_42` first; the W^X child ended with `0xC0000005` as asserted) and
+   `compile_x64::tests`' special selectors against the interpreter's model, `mt-platform`'s two
+   region tests (the ACG child refused, as asserted), `mt-interp`'s `tests/jit.rs` (all eight: the
+   region is asserted there, so none returns early; their counts — more than 50 methods compiled,
+   100 entries, 100 helper sends, 20 inline-cache fills and 1 000 stress exits — asserted) and
+   `manytalk`'s (all three; `MANYTALK_JIT_STATS`' fills, entries and compilations asserted above
+   10). None of the JIT's tests skipped.
+2. The release build (38 s), the image (`ace79b38…`, the release machine's), and the eval:
+   `5000050000`, no notice, `compiled=49 … entries=2254` — the release machine's counts exactly.
+3. The image suite, `--parallel --jit on` (63 workers), `--workers 1 --jit on` and `--parallel
+   --zeroed-semispaces --jit on`: each 2 009 passed, 0 failed, 130 skipped in 57 to 60 s, every one
+   of the 2 139 outcomes the reference executor's (96 s); 20 869 or 20 870 methods compiled, 6.3 to
+   6.5 M entries, two flushes each.
+4. The exit stress under a 1M budget and GC stress: 2 009 passed in 284 s, every outcome the
+   oracle's; 6.8 M compilations, 44 674 flushes, stress exits 0.99892 of the 3.75 G entries, 2 553
+   collections forced.
+5. The verifying binary: 2 009 passed in 108 s, every outcome the oracle's; "no store bypassed the
+   site", "no store into the region, every outward slot listed"; 20 866 compiled, 67.6 M entries, 2
+   532 collections forced.
+6. `scripts/check.sh` whole: all gates passed in 39.5 minutes (04:50 to 05:30), no line "the JIT's
+   gates skip". The JIT's step (308 s): the image suite under `--parallel --jit on`, the stress lane
+   and the verifying binary, 2 139 outcomes each, and the soak's selection over seeds 1..20, 1 055,
+   every one the oracle's; E.5's rows, 45 workload runs, every final state the oracle's; 20 869
+   methods compiled and 6.5 M entries in the parallel run, 44 908 flushes and stress exits 0.99888
+   of 3.75 G entries in the stress lane, 2 549 and 2 533 collections forced.
+7. `cargo build --target aarch64-pc-windows-msvc -p manytalk` builds (13 s; `pe_imports`: arm64,
+   PE32+, an 8 MiB stack reserve).
+
+*The ACG check*: the policy is read and the region mapped. `GetProcessMitigationPolicy` read through
+`Get-ProcessMitigation -Id` of a running `manytalk.exe` gives `ProcessDynamicCodePolicy` off (no
+per-image Exploit Protection entry, the system default unset), and that process compiled and entered
+code; a probe of the same calls in a process of its own read the policy (the call answers 1,
+`ProhibitDynamicCode` 0) and made the section and both views. Dual mapping works there, so C.3's
+protection change stays unbuilt. *Windows on arm64*: its refusal cannot run on this machine, which
+runs x86-64 code alone — the ARM64 build links there but none of it executes, and no machine runs
+Windows on arm64 for the tests (B.9). *C.1's notice*: none, in any run with the JIT on — `--workers
+1`, `--parallel`, `MANYTALK_JIT=on`, the options before the command, `verify --fixpoint --parallel
+--jit on` (796 methods compiled) and `check.sh`'s probe. The arm64 bytes and the flag-off path are
+as J2a left them: the first run changed no code.
+
+*The fixes*, one commit each on `ws-j2b`, as designed above: the region's unwind data (1221fa70;
+`compile_x64::unwind_data`, tested byte for byte on every system, `CodeRegion::register_unwind` and
+the drop's removal, `Region::new` registering them on Windows on x86-64, and the Windows test that
+walks the stack from a helper called by compiled code into the Rust test), the ACG child through
+error 1655 (a7b022ca), `check.sh` by rustc's host triple (485e8e47), the two direct-execution tests'
+reasons (64371c1a) and the send's second read stated (57cda2e0). The second run's first step failed
+once, at 07:55: the stack-walk test's walk (`RtlCaptureStackBackTrace`) stopped at the region's
+frame. A scratch walk showed the table right — `RtlLookupFunctionEntry` answered the region's
+entries, the live bytes were `unwind_data`'s, and `RtlVirtualUnwind` went from the helper's frame
+through the trampolines (`rsp` up by 0xC0: 80, 40, the eight pushes and the return address) and
+every Rust frame to `RtlUserThreadStart` —; `RtlCaptureStackBackTrace` walks code in images alone.
+The test now walks as the unwinder does for debuggers and Rust's backtraces (14a176da, after
+a092a244 made its check robust to inlining): it passes in debug and in release, and fails with the
+registration skipped. The run was stopped and started again on that tip. No code byte changed: the
+arm64 compiler's output over J2a's 20 000 generated methods hashes as before (`ok=19973 errs=27
+hash=8012fdc0f6e8f00c`) and the x86-64 golden listing is unchanged. The flag-off path is unchanged;
+against b404578b the crates differ in `mt-jit` (`compile_x64.rs`: the trampolines' marks,
+`unwind_data`, comments; `lib.rs`: `Region::new`; `tests.rs`) and `mt-platform` (`code_region.rs`:
+`register_unwind`, the drop, `map_reading_policy`, the ACG test) alone.
+
+*The second run*, on the fixed tip (14a176da), 08:00 to 09:16, every exit status recorded whole in
+hex, each `0x0` but where said: `cargo test -p mt-jit -- --test-threads 1 --nocapture` first, 25
+passed, the stack walk and the unwind data's bytes among them; item 1 in debug, 789 passed, none
+failed, 3 ignored (J2a's 787 and the two new tests), 21 minutes, the ACG child refused at the policy
+read and, the read skipped, by the mapping's error 1655, each with C.1's reason; item 1 in release,
+`0x65`: 785 passed, 4 ignored (the debug run's but `export`'s largest class, which ran, and the two
+tests of the browser stub a release build does not read) and **one failure that is not the JIT's**:
+`statement.rs`'s `every_primitive_the_image_uses_is_implemented` names `afterCommit` unimplemented.
+`PrimitiveRegistry::is_implemented` compares function addresses with the placeholder
+`not_implemented`, whose body `transactions::prim_after_commit` shares (`Ok(PrimResult::Fail)`), and
+Microsoft's linker folds identical functions in a release build — main fbffa140's release binary's
+map lists both at one address —, so the test and `manytalk inspect`'s report on Windows' release
+builds are wrong while dispatch is not; a debug build and macOS's linker do not fold. The fix
+belongs to the interpreter's registry, outside this slice and its flag-off rule, and is left to a
+slice of its own. Items 2 to 5 and 7 as in the first run: `5000050000` with `compiled=49 …
+entries=2254`; the suite under `--jit on` at 63 workers, at one and with zeroed semispaces in 57 to
+60 s, the exit stress (284 s, 44 872 flushes, stress exits 0.99888 of 3.75 G entries, 2 550
+collections forced) and the verifying binary (105 s, 2 534), each of the 2 139 outcomes the
+reference executor's; the ARM64 build. `scripts/check.sh` whole, last, 08:37 to 09:16: all gates
+passed, the JIT's gates run where rustc's host triple is `x86_64-pc-windows-msvc` (no skip line),
+their step (327 s) with every outcome and final state the oracle's as in the first run (44 828
+flushes, stress exits 0.99887). The Windows work directory was removed at 09:16, nothing left
+running.
+
+*The flag-off guard rows* (the quiet window's addendum: W5's rows and rule, main fbffa140 against
+b404578b, the JIT off, medians of five, arms alternating, the reference executor and one worker):
+one hold, 05:36 to 06:00, all twenty rows at both layouts, 400 timed runs, none repeated, the
+readings 0.22 to 0.47 %. None reads above 1.03 at both layouts; `Float` reads 1.100 and 1.092 at L1
+alone (0.992 and 0.989 at L0), a layout's effect by W5's rule. The readings wait in the slice's
+records for visit 2's section of `RESULTS.md`.
