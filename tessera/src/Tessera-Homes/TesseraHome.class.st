@@ -1459,11 +1459,11 @@ TesseraHome >> qualifyMicros [
 
 { #category : #checkpoints }
 TesseraHome >> restoreIfFresh [
-	"A replica that has applied nothing starts from the checkpoint its voter's store holds, verified, if any (§5.1: 'Recovery loads a verified checkpoint and replays only committed suffixes'); asked once."
+	"A replica that has applied nothing starts from the checkpoint of its home that its voter's store holds, verified, if any (§5.1: 'Recovery loads a verified checkpoint and replays only committed suffixes'); asked once."
 	| bytes content |
 	(restoreChecked or: [ revision > 0 or: [ appliedIndex > 0 ] ]) ifTrue: [ ^ self ].
 	restoreChecked := true.
-	bytes := log storedCheckpoint.
+	bytes := log storedCheckpointOf: configuration home.
 	bytes ifNil: [ ^ self ].
 	content := [ TesseraTce decode: bytes ] on: Error do: [ :e | e return: nil ].
 	(content notNil and: [ content first = 71 and: [ (content at: 2) = configuration home ] ]) ifFalse: [ ^ self ].
@@ -1525,9 +1525,9 @@ TesseraHome >> resetState [
 
 { #category : #checkpoints }
 TesseraHome >> resetFromCopy [
-	"Start again from the checkpoint the voter's store holds, verified, when its cut lies past what this replica applied: the log dropped the entries in between (a compacted prefix, or a leader's checkpoint installed in their place; TM4's slice 4b2). The applied state is set aside (resetState) and the copy's installed (restoreFrom:), so that the replica applies only what follows its cut (§5.1). Answers whether it did."
+	"Start again from the checkpoint of its home that the voter's store holds, verified, when its cut lies past what this replica applied: the log dropped the entries in between (a compacted prefix, or a leader's checkpoint installed in their place; TM4's slice 4b2). The applied state is set aside (resetState) and the copy's installed (restoreFrom:), so that the replica applies only what follows its cut (§5.1). Answers whether it did."
 	| bytes content |
-	bytes := log storedCheckpoint.
+	bytes := log storedCheckpointOf: configuration home.
 	bytes ifNil: [ ^ false ].
 	content := [ TesseraTce decode: bytes ] on: Error do: [ :e | e return: nil ].
 	(content notNil and: [ content first = 71 and: [ (content at: 2) = configuration home and: [ (content at: 3) > appliedIndex ] ] ]) ifFalse: [ ^ false ].

@@ -1,4 +1,4 @@
-"I am a home replica's port to its group's log when the log is TM1's one-replica TesseraLocalLog actor (the TESSERA session's TM2 world design: a home reaches its log through a port, so that the same home runs over the local log and over a simulated group of replicas). Each of my messages is a request to the log actor, answered at once: propose:home:payload: answers { index. term } of the committed entry; beginTerm, the new term; committedIndex; entriesFrom:, the committed entries from an index, verified; blocksOf:after: answers none, since the one replica commits each entry as it appends it; crashPoint: answers #continue, since a local log injects no faults. The one-replica log keeps no ledger of elapsed time and no checkpoint (TM4's slices 4a and 4b): proposeTickFor:, wakeAfter:token:, proposeInclusion: and compactThrough: do nothing, storeCheckpoint:home:cut: is #refused, holders none and storedCheckpoint nil."
+"I am a home replica's port to its group's log when the log is TM1's one-replica TesseraLocalLog actor (the TESSERA session's TM2 world design: a home reaches its log through a port, so that the same home runs over the local log and over a simulated group of replicas). Each of my messages is a request to the log actor, answered at once: propose:home:payload: answers { index. term } of the committed entry; beginTerm, the new term; committedIndex; entriesFrom:, the committed entries from an index, verified; blocksOf:after: answers none, since the one replica commits each entry as it appends it; crashPoint: answers #continue, since a local log injects no faults. The one-replica log keeps no ledger of elapsed time and no checkpoint (TM4's slices 4a and 4b): proposeTickFor:, wakeAfter:token:, proposeInclusion: and compactThrough: do nothing, storeCheckpoint:home:cut: is #refused, holders none and storedCheckpointOf: nil."
 Class {
 	#name : #TesseraLocalLogPort,
 	#superclass : #IdentityObject,
@@ -73,12 +73,6 @@ TesseraLocalLogPort >> holders [
 ]
 
 { #category : #checkpoints }
-TesseraLocalLogPort >> storedCheckpoint [
-	"None: a replica on TM1's one-replica log recovers from the log alone."
-	^ nil
-]
-
-{ #category : #checkpoints }
 TesseraLocalLogPort >> proposeInclusion: someFields [
 	"Nothing: no manifest qualifies on TM1's one-replica log (storeCheckpoint:home:cut:)."
 	^ self
@@ -112,4 +106,10 @@ TesseraLocalLogPort >> blocksOf: aHome after: anIndex [
 TesseraLocalLogPort >> wantRange: aRequest [
 	"Nothing: TM1's one-replica log asks no identity authority for a further range (TM4's slice 4f5), so its home holds its configuration's reservations alone."
 	^ self
+]
+
+{ #category : #checkpoints }
+TesseraLocalLogPort >> storedCheckpointOf: aHome [
+	"None: a replica on TM1's one-replica log recovers from the log alone."
+	^ nil
 ]

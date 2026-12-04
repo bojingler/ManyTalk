@@ -377,8 +377,8 @@ TesseraFileStoreTest >> testWithNeitherCopyIntactRebuildIsRefused [
 
 { #category : #tests }
 TesseraFileStoreTest >> testACheckpointIsKeptVerifiedAndADamagedOneIsNot [
-	"The home's full checkpoint in the file raft/checkpoint (TM4's slice 4b): written atomically and read back before its manifest is reported, kept across a reopen, replaced only by a later cut, refused while withheld (§7.3), not reported once damaged, and dropped by rebuild."
-	| store content later manifest reopened rebuilt |
+	"The home's full checkpoint in its file under raft/checkpoints (TM4's slice 4b; a file per home since TM5's slice 5a1): written atomically and read back before its manifest is reported, kept across a reopen, replaced only by a later cut, refused while withheld (§7.3), not reported once damaged, and dropped by rebuild."
+	| store content later manifest reopened rebuilt path |
 	store := self fill: self store count: 3.
 	content := #[1 2 3 4 5 6 7 8].
 	later := #[9 9 9].
@@ -387,6 +387,8 @@ TesseraFileStoreTest >> testACheckpointIsKeptVerifiedAndADamagedOneIsNot [
 	self assert: (manifest at: 2) equals: 2.
 	self assert: store checkpointBytes equals: content.
 	self assert: (store putCheckpoint: later home: #[7] cut: 1 by: #w) equals: manifest.
+	path := store checkpointPathOf: #[7].
+	self assert: (path beginsWith: 'raft/checkpoints/').
 	reopened := self store.
 	self assert: reopened checkpointManifest equals: manifest.
 	self assert: reopened checkpointBytes equals: content.
@@ -396,11 +398,11 @@ TesseraFileStoreTest >> testACheckpointIsKeptVerifiedAndADamagedOneIsNot [
 	self assert: reopened checkpointBytes equals: content.
 	reopened withholdCheckpoints: false.
 	self assert: ((reopened putCheckpoint: later home: #[7] cut: 3 by: #v) at: 2) equals: 3.
-	disk damage: 'raft/checkpoint' at: 5.
+	disk damage: path at: 5.
 	self assert: self store checkpointManifest isNil.
 	rebuilt := self store.
 	rebuilt rebuild.
-	self assert: (disk sizeOf: 'raft/checkpoint') isNil
+	self assert: (disk sizeOf: path) isNil
 ]
 
 { #category : #tests }
@@ -434,12 +436,13 @@ TesseraFileStoreTest >> testACompactedLogKeepsItsBaseAcrossAReopen [
 { #category : #tests }
 TesseraFileStoreTest >> testABaseThatNoVerifiedCopyCoversStops [
 	"L1020: once the log begins after a base, the copy is all that holds the prefix; a copy damaged on the disk stops the store when it is read and when it is opened."
-	| store size |
+	| store size path |
 	store := self fill: self store count: 4.
 	store putCheckpoint: #[1 2 3] home: 1 cut: 3 by: #w.
 	store compactThrough: 3 by: #w.
-	size := disk sizeOf: 'raft/checkpoint'.
-	disk damage: 'raft/checkpoint' at: size - 20.
+	path := store checkpointPathOf: 1.
+	size := disk sizeOf: path.
+	disk damage: path at: size - 20.
 	self should: [ store checkpointBytes ] raise: TesseraLogFault.
 	self assert: store isStopped.
 	self assert: self store isStopped
@@ -533,4 +536,43 @@ TesseraFileStoreTest >> testTheRecordOfEligibilityIsKeptLoweredByATruncationAndD
 	self assert: again eligibility isNil.
 	self assert: (disk sizeOf: 'raft/eligible') isNil.
 	self deny: self store isStopped
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testEachHomeOfTheGroupHasACopyOfItsOwn [
+	"TM5's slice 5a1: a group of several homes keeps a copy per home, each in a file of its own under raft/checkpoints; the log is compacted only through a cut that the copy of every home covers (homes:, coveredCut), so that it keeps what one home still needs, and a reopen finds every copy. A snapshot carries the copy of every home, through the least of their cuts; installed, it replaces the copies of the homes it carries, a copy of mine that covers less than its cut goes, and one that covers it stays. A damaged copy stops a reopen once the log begins after a base."
+	| store again other manifests |
+	store := self fill: (self storeWith: 200) count: 7.
+	store homes: #(2 1).
+	self assert: store homes asArray equals: #(1 2).
+	store putCheckpoint: #[1 2 3] home: 1 cut: 5 by: #w.
+	self assert: store coveredCut isNil.
+	self assert: (store compactThrough: 5 by: #w) equals: 0.
+	store putCheckpoint: #[4 5] home: 2 cut: 4 by: #w.
+	self assert: store coveredCut equals: 4.
+	self assert: (store compactThrough: 5 by: #w) equals: 0.
+	self assert: (store compactThrough: 4 by: #w) equals: 4.
+	self assert: (store checkpointManifests collect: [ :each | each at: 2 ]) asArray equals: #(5 4).
+	self should: [ store checkpointBytes ] raise: Error.
+	again := self storeWith: 200.
+	self deny: again isStopped.
+	self assert: again base equals: 4.
+	self assert: (again checkpointBytesOf: 1) equals: #[1 2 3].
+	self assert: (again checkpointBytesOf: 2) equals: #[4 5].
+	self assert: again snapshotCut equals: 4.
+	self assert: (again snapshotCopies collect: [ :each | each first ]) asArray equals: #(1 2).
+	other := self fill: (TesseraFileStore node: 2 disk: disk prefix: 'other' segmentBytes: 200 quota: 1000000) count: 7.
+	other putCheckpoint: #[8] home: 2 cut: 2 by: #w.
+	other putCheckpoint: #[8 8] home: 3 cut: 2 by: #w.
+	other putCheckpoint: #[8 8 8] home: 4 cut: 6 by: #w.
+	manifests := other installSnapshot: again snapshotCopies cut: 4 term: 1 by: #w.
+	self assert: (manifests collect: [ :each | each at: 2 ]) asArray equals: #(5 4).
+	self assert: other base equals: 4.
+	self assert: other lastIndex equals: 7.
+	self assert: other checkpointHomes asArray equals: #(1 2 4).
+	self assert: (other checkpointBytesOf: 2) equals: #[4 5].
+	self assert: (disk sizeOf: (other checkpointPathOf: 3)) isNil.
+	self deny: (TesseraFileStore node: 2 disk: disk prefix: 'other' segmentBytes: 200 quota: 1000000) isStopped.
+	disk damage: (again checkpointPathOf: 2) at: 5.
+	self assert: (self storeWith: 200) isStopped
 ]

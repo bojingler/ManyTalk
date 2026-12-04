@@ -1,4 +1,4 @@
-"I am a home replica's port to its voter in a simulated world (the TESSERA session's TM2 world design), an object of the home's actor. A question to the voter is a message to the world with a reply cell, a SharedQueue the home then waits on: propose:home:payload: (the home yields the baton while its entry waits; answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint, committedIndex, entriesFrom: (the committed entries, verified, or #compacted when the voter's log dropped some of them with a compacted prefix), blocksOf:after: (the payloads of a home's allocation blocks in the voter's log after an index, committed or not, or #compacted: a new leader takes its block above them, TesseraHome ensureReady), and for full checkpoints (TM4's slice 4b) storeCheckpoint:home:cut:, holders and storedCheckpoint. reply:delivery:, yield and crashed tell the world without waiting, and so do the ledger's proposeTickFor: and wakeAfter:token: (§1.5), proposeInclusion: and compactThrough: (the voter's store drops its log's prefix through an inclusion record's cut, TM4's slice 4b2), and wantRange:, a request for a further range of the home's reservations that the world carries to the identity authority, its answer coming back as worldRangeGranted: (TM4's slice 4f5). Crash points are armed in me (arm:) and checked here (crashPoint:), so that the home asks nothing of the world from inside a transaction, where an actor's send is refused."
+"I am a home replica's port to its voter in a simulated world (the TESSERA session's TM2 world design), an object of the home's actor. A question to the voter is a message to the world with a reply cell, a SharedQueue the home then waits on: propose:home:payload: (the home yields the baton while its entry waits; answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint, committedIndex, entriesFrom: (the committed entries, verified, or #compacted when the voter's log dropped some of them with a compacted prefix), blocksOf:after: (the payloads of a home's allocation blocks in the voter's log after an index, committed or not, or #compacted: a new leader takes its block above them, TesseraHome ensureReady), and for full checkpoints (TM4's slice 4b) storeCheckpoint:home:cut:, holders and storedCheckpointOf: (the copy of a home the voter's store holds; a copy per home since TM5's slice 5a1). reply:delivery:, yield and crashed tell the world without waiting, and so do the ledger's proposeTickFor: and wakeAfter:token: (§1.5), proposeInclusion: and compactThrough: (the voter's store drops its log's prefix through an inclusion record's cut, TM4's slice 4b2), and wantRange:, a request for a further range of the home's reservations that the world carries to the identity authority, its answer coming back as worldRangeGranted: (TM4's slice 4f5). Crash points are armed in me (arm:) and checked here (crashPoint:), so that the home asks nothing of the world from inside a transaction, where an actor's send is refused."
 Class {
 	#name : #TesseraWorldLogPort,
 	#superclass : #IdentityObject,
@@ -123,12 +123,6 @@ TesseraWorldLogPort >> holders [
 ]
 
 { #category : #checkpoints }
-TesseraWorldLogPort >> storedCheckpoint [
-	"The content of the checkpoint the voter's store holds, verified as it is read, or nil."
-	^ self ask: #storedCheckpointOf:incarnation:replyTo: with: { node. incarnation }
-]
-
-{ #category : #checkpoints }
 TesseraWorldLogPort >> proposeInclusion: someFields [
 	"Have the voter, as leader, append an inclusion record (INC) for someFields { home. cut. C. holders }, taking its commit index and then its timer's reading as it does (the record carries a tick, §1.5); nobody waits for its commit."
 	world send: #proposeInclusion:node:incarnation: withArguments: { someFields asReadOnlyCopy. node. incarnation } asReadOnlyCopy
@@ -150,4 +144,10 @@ TesseraWorldLogPort >> blocksOf: aHome after: anIndex [
 TesseraWorldLogPort >> wantRange: aRequest [
 	"Have the world ask the identity authority for a further range of the home's reservations, aRequest { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5), its answer delivered to this replica as worldRangeGranted:; nobody waits for it."
 	world send: #wantRange:node:incarnation: withArguments: { aRequest. node. incarnation } asReadOnlyCopy
+]
+
+{ #category : #checkpoints }
+TesseraWorldLogPort >> storedCheckpointOf: aHome [
+	"The content of aHome's checkpoint the voter's store holds, verified as it is read, or nil."
+	^ self ask: #storedCheckpointOf:home:incarnation:replyTo: with: { node. aHome. incarnation }
 ]

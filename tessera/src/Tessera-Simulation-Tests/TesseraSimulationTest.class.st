@@ -131,3 +131,38 @@ TesseraSimulationTest >> testTheStoreKeepsTermsOfAcceptanceAndARecordOfEligibili
 	self assert: other eligibility equals: { 2. 3. 2. nil }.
 	self assert: other lastIndex equals: 2
 ]
+
+{ #category : #tests }
+TesseraSimulationTest >> testAStoreKeepsACopyPerHome [
+	"TM5's slice 5a1: a simulated store keeps the copy of each home of its group; a compaction stops at the least of their cuts and a home told but without a copy holds the base, so that the log keeps what one home still needs; a snapshot carries every copy through the least cut and installs them together, a copy of the follower's that covers less going; a damaged copy stops the store once its log is compacted."
+	| store other manifests |
+	store := TesseraMemoryStore node: 1 quota: 10000.
+	store attach: 1.
+	1 to: 6 do: [ :i | store append: (self entry: i term: 1 payload: #[1]) by: 1 ].
+	store homes: #(2 1).
+	self assert: store homes asArray equals: #(1 2).
+	store putCheckpoint: #[1 1] home: 1 cut: 5 by: 1.
+	self assert: store coveredCut isNil.
+	self assert: (store compactThrough: 4 by: 1) equals: 0.
+	store putCheckpoint: #[2 2 2] home: 2 cut: 3 by: 1.
+	self assert: store coveredCut equals: 3.
+	self assert: (store compactThrough: 4 by: 1) equals: 0.
+	self assert: (store compactThrough: 3 by: 1) equals: 3.
+	self assert: store used equals: 8.
+	self assert: store snapshotCut equals: 3.
+	self assert: (store snapshotCopies collect: [ :each | each first ]) asArray equals: #(1 2).
+	self should: [ store checkpointManifest ] raise: Error.
+	other := TesseraMemoryStore node: 2 quota: 10000.
+	other attach: 1.
+	1 to: 2 do: [ :i | other append: (self entry: i term: 1 payload: #[1]) by: 1 ].
+	other putCheckpoint: #[9] home: 3 cut: 1 by: 1.
+	manifests := other installSnapshot: store snapshotCopies cut: 3 term: 1 by: 1.
+	self assert: (manifests collect: [ :each | each first ]) asArray equals: #(1 2).
+	self assert: other base equals: 3.
+	self assert: other lastIndex equals: 3.
+	self assert: other checkpointHomes asArray equals: #(1 2).
+	self assert: (other checkpointBytesOf: 2) equals: #[2 2 2].
+	store damageCheckpointOf: 2.
+	self should: [ store coveredCut ] raise: TesseraLogFault.
+	self assert: store isStopped
+]

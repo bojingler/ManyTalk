@@ -1,4 +1,4 @@
-"I am a home replica's port to its node's voter when the node is a process of its own (the TESSERA session's TM3 design, slice 3c), an object of the home's actor. A question is put on the node loop's inbox (TesseraNodeLoop) with a reply cell, a SharedQueue the home's turn then waits on, as on a simulated group: propose:home:payload: (answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint (the node id of the leader the voter last heard of, or nil), committedIndex, entriesFrom: (the committed entries, verified, or #compacted when the voter's log dropped some of them with a compacted prefix), blocksOf:after: (the payloads of a home's allocation blocks in the voter's log after an index, committed or not, or #compacted: a new leader takes its block above them, TesseraHome ensureReady), and for full checkpoints (TM4's slice 4b) storeCheckpoint:home:cut:, holders and storedCheckpoint. Five go without a cell, and nobody waits for them: proposeTickFor:, a tick of the ledger of elapsed time that the voter appends as leader (§1.5); wakeAfter:token:, a wake the loop sends the home when it is due (TesseraHome wake:); proposeInclusion:, an inclusion record the voter appends as leader; compactThrough:, the voter's store dropping its log's prefix through an inclusion record's cut (TM4's slice 4b2); and wantRange:, a request for a further range of the home's reservations that the loop sends the identity authority's process, its answer sent to the home as rangeGranted: (TM4's slice 4f5). life is a shared cell the loop sets to 2 when it stops: a question to a loop that is gone is answered at once — TesseraCrash for a proposal or a checkpoint to store, the node being down; #notLeader, nil, 0 and no entries or blocks for the others; nothing for what goes without a cell — and a wait for an answer that will never come ends, never spinning on its cell. A node injects no faults: crashPoint: answers #continue (a harness kills the process instead)."
+"I am a home replica's port to its node's voter when the node is a process of its own (the TESSERA session's TM3 design, slice 3c), an object of the home's actor. A question is put on the node loop's inbox (TesseraNodeLoop) with a reply cell, a SharedQueue the home's turn then waits on, as on a simulated group: propose:home:payload: (answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint (the node id of the leader the voter last heard of, or nil), committedIndex, entriesFrom: (the committed entries, verified, or #compacted when the voter's log dropped some of them with a compacted prefix), blocksOf:after: (the payloads of a home's allocation blocks in the voter's log after an index, committed or not, or #compacted: a new leader takes its block above them, TesseraHome ensureReady), and for full checkpoints (TM4's slice 4b) storeCheckpoint:home:cut:, holders and storedCheckpointOf: (the copy of a home the voter's store holds; a copy per home since TM5's slice 5a1). Five go without a cell, and nobody waits for them: proposeTickFor:, a tick of the ledger of elapsed time that the voter appends as leader (§1.5); wakeAfter:token:, a wake the loop sends the home when it is due (TesseraHome wake:); proposeInclusion:, an inclusion record the voter appends as leader; compactThrough:, the voter's store dropping its log's prefix through an inclusion record's cut (TM4's slice 4b2); and wantRange:, a request for a further range of the home's reservations that the loop sends the identity authority's process, its answer sent to the home as rangeGranted: (TM4's slice 4f5). life is a shared cell the loop sets to 2 when it stops: a question to a loop that is gone is answered at once — TesseraCrash for a proposal or a checkpoint to store, the node being down; #notLeader, nil, 0 and no entries or blocks for the others; nothing for what goes without a cell — and a wait for an answer that will never come ends, never spinning on its cell. A node injects no faults: crashPoint: answers #continue (a harness kills the process instead)."
 Class {
 	#name : #TesseraNodeLogPort,
 	#superclass : #IdentityObject,
@@ -113,12 +113,6 @@ TesseraNodeLogPort >> holders [
 ]
 
 { #category : #checkpoints }
-TesseraNodeLogPort >> storedCheckpoint [
-	"The content of the checkpoint the voter's store holds, verified as it is read, or nil."
-	^ self ask: #storedCheckpoint with: #() otherwise: nil
-]
-
-{ #category : #checkpoints }
 TesseraNodeLogPort >> proposeInclusion: someFields [
 	"Have the voter, as leader, append an inclusion record (INC) for someFields { home. cut. C. holders }, taking its commit index and then the loop's clock as it does; nobody waits for its commit. Nothing when the loop is gone."
 	self isGone ifTrue: [ ^ self ].
@@ -143,4 +137,10 @@ TesseraNodeLogPort >> wantRange: aRequest [
 	"Have the loop ask the identity authority's process for a further range of the home's reservations, aRequest { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5), its answer sent to the home as rangeGranted:; nobody waits for it. Nothing when the loop is gone."
 	self isGone ifTrue: [ ^ self ].
 	inbox nextPut: { #wantRange. { aRequest } asReadOnlyCopy. nil } asReadOnlyCopy
+]
+
+{ #category : #checkpoints }
+TesseraNodeLogPort >> storedCheckpointOf: aHome [
+	"The content of aHome's checkpoint the voter's store holds, verified as it is read, or nil."
+	^ self ask: #storedCheckpoint with: { aHome } otherwise: nil
 ]

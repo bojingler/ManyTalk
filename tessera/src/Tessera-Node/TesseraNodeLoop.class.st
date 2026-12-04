@@ -65,7 +65,7 @@ TesseraNodeLoop >> acceptPeers [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it; a tick, an inclusion record, a wake, a compaction and a request for a further range have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:)."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it; a tick, an inclusion record, a wake, a compaction and a request for a further range have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1)."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -97,7 +97,7 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 			on: TesseraStoreRefused, TesseraLogFault
 			do: [ :e | e return: #refused ]) to: cell ].
 	selector = #holders ifTrue: [ ^ self reply: (self guarded: [ raft holders ] otherwise: #()) to: cell ].
-	selector = #storedCheckpoint ifTrue: [ ^ self reply: (self guarded: [ raft store checkpointBytes ] otherwise: nil) to: cell ].
+	selector = #storedCheckpoint ifTrue: [ ^ self reply: (self guarded: [ raft store checkpointBytesOf: arguments first ] otherwise: nil) to: cell ].
 	self reply: nil to: cell
 ]
 

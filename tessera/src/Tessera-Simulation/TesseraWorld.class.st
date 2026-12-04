@@ -651,19 +651,6 @@ TesseraWorld >> holdersOf: aNode incarnation: anIncarnation replyTo: aQueue [
 ]
 
 { #category : #ports }
-TesseraWorld >> storedCheckpointOf: aNode incarnation: anIncarnation replyTo: aQueue [
-	"The content of the checkpoint the node's store holds, verified as it is read, or nil (recovery, §5.1); a copy handed to a replica, which restores it, is noted in the log ({ time. node. #restored. cut })."
-	| bytes |
-	bytes := (self isCurrent: aNode incarnation: anIncarnation)
-		ifTrue: [ [ (stores at: aNode) checkpointBytes ] on: TesseraLogFault do: [ :e | e return: nil ] ]
-		ifFalse: [ nil ].
-	bytes ifNotNil: [ | manifest |
-		manifest := (stores at: aNode) checkpointManifest.
-		log add: { time. aNode. #restored. manifest isNil ifTrue: [ nil ] ifFalse: [ manifest at: 2 ] } ].
-	(SharedQueue on: aQueue) nextPut: bytes
-]
-
-{ #category : #ports }
 TesseraWorld >> proposeInclusion: someFields node: aNode incarnation: anIncarnation [
 	"A leader's inclusion record (INC, TesseraHomeEntries inclusionHome:cut:sum:holders:committed:reading:): its voter, as leader, takes its commit index and then its timer's reading as it appends it, since the record carries a tick (§1.5); someFields { home. cut. C. holders }. Nobody waits for its commit; a voter that does not lead appends nothing, nor one whose store has no room left in the reclamation reserve (§2.4; noted { time. node. #exhausted. #checkpointControl }), and the home asks again when it next asks whether the copies qualify."
 	| node actions payload position |
@@ -926,4 +913,17 @@ TesseraWorld >> wantRange: aRequest node: aNode incarnation: anIncarnation [
 TesseraWorld >> historyLinesOfVersion: anInteger [
 	"The run as a history in the format's version anInteger (historyLines writes version 2, the format's current one; version 1 as the checker read it before TM4's slice 4g)."
 	^ ((TesseraHistoryWriter new version: anInteger; yourself) linesFor: history log: log entries: self committedLog configuration: configuration voters: voters size) asReadOnlyCopy
+]
+
+{ #category : #ports }
+TesseraWorld >> storedCheckpointOf: aNode home: aHome incarnation: anIncarnation replyTo: aQueue [
+	"The content of aHome's checkpoint the node's store holds, verified as it is read, or nil (recovery, §5.1; a copy per home since TM5's slice 5a1); a copy handed to a replica, which restores it, is noted in the log ({ time. node. #restored. cut })."
+	| bytes |
+	bytes := (self isCurrent: aNode incarnation: anIncarnation)
+		ifTrue: [ [ (stores at: aNode) checkpointBytesOf: aHome ] on: TesseraLogFault do: [ :e | e return: nil ] ]
+		ifFalse: [ nil ].
+	bytes ifNotNil: [ | manifest |
+		manifest := [ (stores at: aNode) checkpointManifestOf: aHome ] on: TesseraLogFault do: [ :e | e return: nil ].
+		log add: { time. aNode. #restored. manifest isNil ifTrue: [ nil ] ifFalse: [ manifest at: 2 ] } ].
+	(SharedQueue on: aQueue) nextPut: bytes
 ]

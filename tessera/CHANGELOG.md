@@ -14,6 +14,20 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 The staging half of Phase 0b, with several homes in a group and several groups in the simulated
 world (decisions T49 to T52; ADR-T01's notes of TM5).
 
+### Several homes in one group (slice 5a)
+
+- **A checkpoint per home** (slice 5a1; §5.1, L1020): a voter's store keeps the latest verified
+  copy of each home of its group — in memory by home, on a node's disk as a file per home under
+  `raft/checkpoints/` — and compacts its log only through a cut that every home's copy covers,
+  so that the log keeps what one home still needs. A snapshot carries every copy through the
+  least of their cuts, the peer wire's answer to an append lists the voter's copies, and a home
+  asks for its own copy by home. With one home nothing a run shows changes.
+- **Simulated runs take about a quarter fewer steps** (slice 5a1): the simulated voter's store
+  checks an entry, its term and vote, and its record of eligibility once, and again only after
+  it changed — a damaged record is always checked — instead of at every read, so that the long
+  simulated cases stay within `manytalk test`'s step budget under the reference executor; the
+  project's tests take 66 s there where they took 85 s.
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the

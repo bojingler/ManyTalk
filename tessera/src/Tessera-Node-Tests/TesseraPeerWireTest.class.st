@@ -1,4 +1,4 @@
-"TesseraPeerWire: every message of the voters comes back as it went, entries verified, a leader's checkpoint (#snapshot, TM4's slice 4b2) among them; a payload that is no message — a damaged entry, an unknown code, a field of the wrong kind, a snapshot whose C is not 16 bytes or whose content is no bytes, bytes that do not decode — is refused as nil, never acted on (§7.3); a hello names its group and node. And TesseraFrameReader over a loopback connection in one process: a frame is taken only once it has arrived whole, a damaged one is refused (TesseraFrameError), and a connection that ends is a NetError."
+"TesseraPeerWire: every message of the voters comes back as it went, entries verified, an append's answer with no copy, one or several, and a leader's checkpoints (#snapshot, TM4's slice 4b2; a copy per home since TM5's slice 5a1) among them; a payload that is no message — a damaged entry, an unknown code, a field of the wrong kind, an answer's copy a field short or no list of copies, a snapshot without a copy or with a C that is not 16 bytes or a content that is no bytes, bytes that do not decode — is refused as nil, never acted on (§7.3); a hello names its group and node. And TesseraFrameReader over a loopback connection in one process: a frame is taken only once it has arrived whole, a damaged one is refused (TesseraFrameError), and a connection that ends is a NetError."
 Class {
 	#name : #TesseraPeerWireTest,
 	#superclass : #TestCase,
@@ -57,11 +57,12 @@ TesseraPeerWireTest >> testAHelloNamesItsGroupAndNode [
 
 { #category : #tests }
 TesseraPeerWireTest >> testEveryMessageComesBackAsItWent [
-	"Each message, an append's answer with the voter's checkpoint or none (TM4's slice 4b) and a leader's checkpoint sent in place of entries (#snapshot, TM4's slice 4b2) among them."
-	| messages copy sum |
+	"Each message, an append's answer with the voter's checkpoints — none, one or several (TM4's slice 4b; a copy per home since TM5's slice 5a1) — and a leader's checkpoints sent in place of entries (#snapshot, TM4's slice 4b2) among them."
+	| messages copy other sum |
 	copy := { #[1 2 3]. 5. #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] }.
+	other := { #[1 2 4]. 7. #[8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8] }.
 	sum := #[7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7].
-	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. #(#append 3 1 0 0 #() 0). { #appended. 3. 2. true. 6. copy }. #(#appended 3 2 false 0 nil). { #snapshot. 3. 1. 9. 2. #[1 2 3]. sum. #[4 5 6 7] } }.
+	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. #(#append 3 1 0 0 #() 0). { #appended. 3. 2. true. 6. { copy } }. { #appended. 3. 2. true. 6. { copy. other } }. #(#appended 3 2 false 0 #()). { #snapshot. 3. 1. 9. 2. { { #[1 2 3]. 9. sum. #[4 5 6 7] } } }. { #snapshot. 3. 1. 9. 2. { { #[1 2 3]. 9. sum. #[4 5 6 7] }. { #[1 2 4]. 11. sum. #[8] } } } }.
 	messages do: [ :each | | back |
 		back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: each).
 		self assert: back size equals: each size.
@@ -72,25 +73,29 @@ TesseraPeerWireTest >> testEveryMessageComesBackAsItWent [
 
 { #category : #tests }
 TesseraPeerWireTest >> testWhatIsNoMessageIsRefused [
-	| damaged |
+	| damaged sum |
 	damaged := (self entry: 1) fields copy.
 	damaged at: 6 put: #[9 9].
+	sum := #[7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7].
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 3. 3. 1. 0. 0. { damaged }. 0 })) isNil description: 'an entry that fails its checksum'.
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(9 3 1))) isNil description: 'an unknown code'.
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(2 3 2 1))) isNil description: 'a vote whose grant is no Boolean'.
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(1 3 1 5))) isNil description: 'a request for a vote one field short'.
-	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 5. 3. 1. 9. 2. #[1]. #[7 7]. #[4] })) isNil description: 'a snapshot whose C is not 16 bytes'.
-	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 5. 3. 1. 9. 2. #[1]. #[7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7]. 4 })) isNil description: 'a snapshot whose content is no bytes'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 4. 3. 2. true. 6. { { #[1]. 5 } } })) isNil description: 'an answer whose copy is one field short'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 4. 3. 2. true. 6. { #[1]. 5. sum } })) isNil description: 'an answer whose copies are no list of copies'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 5. 3. 1. 9. 2. { { #[1]. 9. #[7 7]. #[4] } } })) isNil description: 'a snapshot whose C is not 16 bytes'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 5. 3. 1. 9. 2. { { #[1]. 9. sum. 4 } } })) isNil description: 'a snapshot whose content is no bytes'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 5. 3. 1. 9. 2. #() })) isNil description: 'a snapshot without a copy'.
 	self assert: (TesseraPeerWire messageOf: #[255 0]) isNil description: 'bytes that do not decode'.
 	self should: [ TesseraPeerWire bytesOf: #(#gossip 1) ] raise: TesseraFrameError
 ]
 
 { #category : #tests }
 TesseraPeerWireTest >> testAnAnswersCopyCrossesToAnotherActor [
-	"An append's answer carries the voter's checkpoint { home. cut. C }; the copy read from the wire is read-only, as the voter's own is, so that the leader's list of holders can be put in a reply cell for the home's actor (TM4's slice 4g: a mutable copy ended the node's loops with a BoundaryViolation)."
+	"An append's answer carries the voter's checkpoints, { home. cut. C } each; the copies read from the wire are read-only, each and the list, as the voter's own are, so that the leader's list of holders can be put in a reply cell for the home's actor (TM4's slice 4g: a mutable copy ended the node's loops with a BoundaryViolation)."
 	| back cell |
-	back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: { #appended. 3. 2. true. 6. { #[1 2 3]. 5. #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] } }).
+	back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: { #appended. 3. 2. true. 6. { { #[1 2 3]. 5. #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] }. { #[1 2 4]. 6. #[8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8] } } }).
 	cell := SharedQueue new: 1.
 	cell nextPut: { 2. back last } asReadOnlyCopy.
-	self assert: (cell next last = back last) description: 'the copy crosses as it came'
+	self assert: (cell next last = back last) description: 'the copies cross as they came'
 ]

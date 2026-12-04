@@ -3284,3 +3284,41 @@ observations of publication and lookups; 5f the cache; 5g a rise of the floor; 5
 queries with declared dependencies; 5i the run across processes; then the close-out with
 MT-P0-1's version 2 and a conformance report for 0b's staging. §7.8's staging model is written
 beside them, apart from the implementation (T27's rule).
+
+**Slice 5a1, a checkpoint per home (2026-12-04).** A voter's store keeps the latest full
+checkpoint of each home of its group instead of one: `TesseraMemoryStore` by home, and
+`TesseraFileStore` as a file per home, `checkpoints/<the home's canonical encoding in hex>`,
+replaced atomically and verified as before (TM4's one file `checkpoint` is no longer read; none
+was deployed). The log is compacted only through a cut that the copy of every home of the group
+covers (`coveredCut`, the least of their cuts), so that the group's log keeps whatever one of
+its homes still needs (L1020); `homes:` tells a store its group's homes, and a store never told
+them takes the homes whose copies it holds, which for one home is TM4's rule. InstallSnapshot
+carries every copy the leader holds, through the least of their cuts, or the leader's base for
+a home of which it holds none (`snapshotCut`); the follower takes them together, and a copy of
+its own that covers less than the cut goes. The peer wire's answer to an append carries a list
+of copies, `{ home. cut. C }` each, and a snapshot a list of `{ home. cut. C. content }`; one
+frame still carries a snapshot, so that a group's copies together are at most a frame's payload
+(16 MiB). `holders` names a node once for each copy it holds, so that a home picks its own out
+of the list as before, and a stored copy is asked for by home (`storedCheckpointOf:`). With one
+home nothing a run shows changes. A crash inside an install after the base is written and
+before a copy that covers less is deleted leaves that copy before the base, and the store stops
+on open: safe, and rebuilt from its peers.
+
+**The simulated store checks a record once (slice 5a1).** `TesseraMemoryStore` checks an entry,
+its term and vote, and its record of eligibility the first time it hands one back, and not again
+while it stays the same (`verifiedEntries` by index, `verifiedVote`, `verifiedEligibility`), as
+`TesseraFileStore` already holds its term and vote, verified on open and written since. Its
+records are immutable values that change only through its own methods, the fault injection among
+them, so a damaged record is another value, which the next read checks: what a test observes is
+unchanged. A check at every read had made the checksums most of a simulated run's steps (in the
+image `termAt:` took 1,363 steps, the term and vote 969, a heartbeat round of three voters
+21,700; now 178, 93 and 8,200). `manytalk test`'s reference executor counts every process's
+steps against a test's budget of `session::STEP_BUDGET`, the world's actors' too, and
+`TesseraRetirementTest >> testNothingRetiresWhileNoCheckpointQualifies` (180 simulated seconds,
+27,203 events, about 179 million steps of the world's turns in the image) had run out of it once
+this slice added a few steps to each answer to an append; its world's turns now take about 128
+million, and the project's tests 66 s under the reference executor where they took 85 s. Two
+waits that would have spent none of the budget were tried and dropped: a child task polling in
+the test's place spends as much, and a wait that sleeps on the reference executor's virtual
+clock wakes only when nothing else can run, never while a home polls in its turn, as homes do
+between runs.
