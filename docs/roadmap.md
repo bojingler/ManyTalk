@@ -72,7 +72,9 @@ series (D45).
   - order-dependent ledger tests (WS-K58);
   - a JIT test that depended on where the heap lay (WS-K60).
 - **Documents:** the third-party notice beside `LICENSE` (WS-K52); `docs/web-tools.md` in two parts
-  with a screenshot of each tab (WS-K57).
+  with a screenshot of each tab (WS-K57); the Claude Code guide says that the plugin's server runs
+  the reference executor, one worker, and how an entry of one's own gets more workers or the JIT
+  (WS-CC4, D170).
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -193,6 +195,17 @@ Each is recorded in the documents for the stream that next works there:
   - where heaps compact, the side tables' about 46 MiB at its first compaction.
 
   Mappings for these tables would widen the gap (ADR-032's notes of WS-K30 and WS-K37).
+- **Three fixes found on 2026-12-04:**
+  - **WS-K61:** the Windows release build folds identical functions, so the primitive table's
+    `is_implemented` and `implemented_count`, which compare a primitive's function with
+    `not_implemented`, take `prim_after_commit` for one not implemented; the release statement
+    test fails there for it.
+  - **WS-K62:** `manytalk mcp`'s `SIGHUP` test times out, saying nothing, when the check runs with
+    `SIGHUP` ignored (under `nohup`, which D139 keeps); it should say so.
+  - **WS-K63:** after the end of its input, `manytalk mcp`'s supervisor waits without a bound for
+    an image that keeps sending health lines but never reports its stop; an old server then
+    outlives a `/mcp` Reconnect and keeps the project's lock ([the guide's section
+    5.2](claude-code.md#52-more-workers-the-executor)).
 - **The `Float` row:** a `Float`'s boxed result is completed as a value whose hash goes through
   big integers, half the `Float` row's time (WS-J0A). It is a fix of its own, outside the JIT.
 

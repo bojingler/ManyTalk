@@ -11,7 +11,7 @@ release) is the whole procedure, with the user's steps.
 | the writer | `image_info`'s `writer` on the plugin's server: pass `--writer <it>`; `null` (the option's `session`): leave `--writer` out |
 | the watch task | `image_info`'s `watch`: `true`, pass `--watch on`; `false`, leave it out |
 | the project | `image_info`'s `project`: the name in `project.st` (`null` is the kernel image, no project) |
-| the binary and `--browser` | the plugin's server's command line, read only: its pid is in `build/mcp.lock` (while it writes the project); `ps -o command= -p <pid>` on macOS and Linux, `(Get-CimInstance Win32_Process -Filter "ProcessId=<pid>").CommandLine` in PowerShell on Windows. The first word is the binary as the plugin started it; pass `--browser on` where it shows `--browser on` |
+| the binary and `--browser` | the plugin's server's command line, read only: its pid is in `build/mcp.lock` (while it writes the project); `ps -o command= -p <pid>` on macOS and Linux, `(Get-CimInstance Win32_Process -Filter "ProcessId=<pid>").CommandLine` in PowerShell on Windows. It begins with the binary as the plugin started it, everything before ` mcp ` (a path with spaces is shown unquoted); pass `--browser on` where it shows `--browser on` |
 
 Where a value cannot be read, ask the user. Never pass a value you guessed.
 
