@@ -6,10 +6,12 @@
 //! or one of the broken variants of L2450–L2477 that one home in Phase 0a can show, (`*-v2-*`,
 //! slice tessera-history-v2) for each check that the format's version 2 adds from §1.5 and §1.1.1,
 //! and (slice tessera-history-v2b) for the operation specification `shop-1` (`*-shop-1*`), the
-//! invocation `close` (§1.4, §1.5) and stale reads (`*-stale-*`, §2.3); each test asserts that the
-//! oracle accepts it, or rejects it naming the check and the event (`seq`) the case states. `generate.py` beside them writes them (receipts need edition 16's
-//! encoding). `gate/` holds histories that gate runs wrote and the checker accepts, kept as they
-//! were written.
+//! invocation `close` (§1.4, §1.5) and stale reads (`*-stale-*`, §2.3), and (`*-v3-*`, slice
+//! tessera-checker-v3) for what version 3, several homes in one group (§1.1.2), lets it check;
+//! each test asserts that the oracle accepts it, or rejects it naming the check and the event
+//! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
+//! `generate.py` beside them writes them (receipts need edition 16's encoding). `gate/` holds
+//! histories that gate runs wrote and the checker accepts, kept as they were written.
 //!
 //! `histories_in_tessera_histories` checks every `*.jsonl` under the directory named by the
 //! environment variable `TESSERA_HISTORIES`, so that the image's gate runs can be checked; with it
@@ -108,6 +110,15 @@ accept! {
     // §2.3 'Stale reads': an older state without a minimum, NoCachedValue below it and in another
     // lineage, the state at the minimum, MutationRequiresRequest, Unavailable.
     stale_reads: "a-stale-reads.jsonl",
+    // Version 3, §1.1.2: two homes each committing its own from its own state, interleaved in the
+    // log; declared dependencies in a binding and its receipt, a retry with others answered
+    // RequestIdConflict (BIND-09); §1.2's refusals UnstagedDependency and
+    // LimitExceeded(stagedBytes); a strict read at each home.
+    v3_two_homes: "a-v3-two-homes.jsonl",
+    // Version 3, R6: one caller's same session and token at both homes, two keys, both committed.
+    v3_same_key_at_two_homes: "a-v3-same-key-two-homes.jsonl",
+    // Version 3, §1.5: a retirement and a close at one home leave the other home's keys alone.
+    v3_retirement_and_close_at_one_home: "a-v3-retire-close-one-home.jsonl",
 }
 
 reject! {
@@ -194,6 +205,38 @@ reject! {
     stale_read_wrong_state: "r-stale-read-wrong-state.jsonl" => StaleRead at 10,
     stale_read_below_minimum: "r-stale-read-below-minimum.jsonl" => StaleRead at 10,
     stale_read_that_stores: "r-stale-read-that-stores.jsonl" => StaleRead at 10,
+    // Version 3: a revision counted across homes; a result explained only by the other home's
+    // state; a retry at one home answered with the other home's receipt; a completion publishing
+    // an OID of another home (§1.1.1, §1.1.2); an entry and an invocation naming a home the header
+    // does not list; a completion of a home before its homeCreate; a retry with other declared
+    // dependencies answered Committed (BIND-09); ClosedSession at a home the session is open at.
+    v3_revision_counted_across_homes: "r-v3-revision-across-homes.jsonl" => LogOrder at 3,
+    v3_result_of_the_other_homes_state: "r-v3-state-of-other-home.jsonl" => Outcome at 9,
+    v3_receipt_of_the_other_home: "r-v3-receipt-of-other-home.jsonl" => Receipt at 10,
+    v3_oid_of_another_home: "r-v3-oid-of-other-home.jsonl" => Allocation at 9,
+    v3_entry_of_an_unlisted_home: "r-v3-entry-of-unlisted-home.jsonl" => LogOrder at 5,
+    v3_invocation_of_an_unlisted_home: "r-v3-invoke-of-unlisted-home.jsonl" => Delivery at 5,
+    v3_completion_before_home_create: "r-v3-completion-before-create.jsonl" => Placement at 5,
+    v3_other_declared_answered_committed: "r-v3-conflict-answered-committed.jsonl" => Binding at 13,
+    v3_closed_session_at_the_other_home: "r-v3-closed-at-other-home.jsonl" => StatusOrder at 13,
+}
+
+/// One test per history the reader must refuse, naming the line.
+macro_rules! malformed {
+    ($($test:ident: $file:literal at line $line:literal,)*) => {$(
+        #[test]
+        fn $test() {
+            let err = check_file(&fixture($file)).expect_err($file);
+            assert!(err.contains(&format!(": line {}: ", $line)), "{} at line {}: {err}", $file, $line);
+        }
+    )*};
+}
+
+malformed! {
+    // Version 3 writes a home's creation as placementControl homeCreate, and has no installation.
+    v3_installation: "m-v3-installation.jsonl" at line 5,
+    // A field of version 3, an invocation's home, in a version 2 history.
+    v2_with_an_invocations_home: "m-v2-invocation-home.jsonl" at line 4,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -369,7 +412,7 @@ fn what_the_version_does_not_know_names_its_line() {
         (format!("{v2}\n{}\n", status(10)), 2),
         (v2.replace("\"oids\": [1, 1048576], ", ""), 1),
         (v2.replace("\"retireMicros\": 60000000, ", ""), 1),
-        (v1.replace("\"version\": 1", "\"version\": 3"), 1),
+        (v1.replace("\"version\": 1", "\"version\": 4"), 1),
         (
             format!("{v2}\n{}\n", entry(1, "sessionClose", r#"{"session": 5}"#)),
             2,
@@ -430,8 +473,120 @@ fn what_the_version_does_not_know_names_its_line() {
         .unwrap_or_else(|e| panic!("a close in version 2: {e}"));
 }
 
-/// Every fixture is accepted or rejected as its name says (`a-*`, `r-*`), and every one has a
-/// test above.
+/// Version 3 and the versions before it, each refusing the other's fields, naming the line: a
+/// version 2 history with the header's `homes`, a binding's `declared`, a `placementControl` or
+/// version 3's refusals of §1.2; a version 3 header with the header's `home` or the profile's
+/// `oids`, without `homes`, with none or with one home twice; a version 3 invocation without its
+/// `home`, a binding or a query without its `declared`, a declared dependency of another mode or a
+/// test of a version, and a placement control other than `homeCreate`.
+#[test]
+fn what_version_3_and_the_others_do_not_know_names_its_line() {
+    use tessera_support::history::History;
+    let first = |name: &str| -> String {
+        std::fs::read_to_string(fixture(name))
+            .expect("a fixture")
+            .lines()
+            .next()
+            .expect("a header")
+            .to_string()
+    };
+    let v2 = first("a-v2-retirement-across-terms.jsonl");
+    let v3 = first("a-v3-two-homes.jsonl");
+    let root = "00000000000000020000000000000001";
+    let invoke = |home: &str, declared: &str| {
+        format!(
+            "{{\"seq\": 1, \"kind\": \"invoke\", \"caller\": \"alice\", \"connection\": 1, \"attempt\": \"a\", \
+             \"op\": \"request\",{home} \"key\": {{\"caller\": \"alice\", \"session\": 5, \"token\": \"t\"}}, \
+             \"binding\": {{\"receiver\": \"{root}\", \"selector\": \"replenish:\", \"args\": [1]{declared}}}}}"
+        )
+    };
+    let query = |declared: &str| {
+        format!(
+            "{{\"seq\": 1, \"kind\": \"invoke\", \"caller\": \"dave\", \"connection\": 1, \"attempt\": \"q\", \
+             \"op\": \"query\", \"home\": 2, \"query\": {{\"receiver\": \"{root}\", \"selector\": \"count\", \
+             \"args\": []{declared}}}}}"
+        )
+    };
+    let placement = |control: &str| {
+        format!(
+            "{{\"seq\": 1, \"kind\": \"entry\", \"index\": 1, \"term\": 1, \"home\": 2, \"type\": \
+             \"placementControl\", \"revision\": 1, \"record\": {{\"control\": \"{control}\", \"root\": \
+             \"{root}\", \"published\": [\"{root}\"]}}}}"
+        )
+    };
+    let refusal = |reason: &str| {
+        format!(
+            "{{\"seq\": 1, \"kind\": \"reply\", \"connection\": 1, \"attempt\": \"a\", \"response\": \
+             {{\"kind\": \"notAdmitted\", \"reason\": \"{reason}\"}}}}"
+        )
+    };
+    let homes_at = v3.find(", \"homes\": ").expect("the homes");
+    let read = |extra: &str| {
+        format!(
+            ", \"declared\": [{{\"mode\": \"read\", \"ref\": \"{root}\", \"timeline\": 1{extra}}}]"
+        )
+    };
+    let cases = [
+        (v2.replacen('{', "{\"homes\": [], ", 1), 1),
+        (format!("{v2}\n{}\n", invoke("", ", \"declared\": []")), 2),
+        (format!("{v2}\n{}\n", invoke(" \"home\": 2,", "")), 2),
+        (format!("{v2}\n{}\n", placement("homeCreate")), 2),
+        (format!("{v2}\n{}\n", refusal("UnstagedDependency")), 2),
+        (
+            format!("{v2}\n{}\n", refusal("LimitExceeded(stagedBytes)")),
+            2,
+        ),
+        (
+            v3.replacen("\"timeline\": 1", "\"home\": 2, \"timeline\": 1", 1),
+            1,
+        ),
+        (
+            v3.replacen("\"blockSerials\"", "\"oids\": [1, 2], \"blockSerials\"", 1),
+            1,
+        ),
+        (format!("{}}}", &v3[..homes_at]), 1),
+        (format!("{}, \"homes\": []}}", &v3[..homes_at]), 1),
+        (v3.replacen("\"home\": 3", "\"home\": 2", 1), 1),
+        (format!("{v3}\n{}\n", invoke("", ", \"declared\": []")), 2),
+        (format!("{v3}\n{}\n", invoke(" \"home\": 2,", "")), 2),
+        (format!("{v3}\n{}\n", query("")), 2),
+        (
+            format!(
+                "{v3}\n{}\n",
+                invoke(" \"home\": 2,", &read("").replace("read", "write"))
+            ),
+            2,
+        ),
+        (
+            format!(
+                "{v3}\n{}\n",
+                invoke(
+                    " \"home\": 2,",
+                    &read(", \"revision\": 2").replace("read", "test")
+                )
+            ),
+            2,
+        ),
+        (format!("{v3}\n{}\n", placement("sourceRelease")), 2),
+    ];
+    for (text, line) in cases {
+        let err = History::parse(&text).expect_err(&text);
+        assert_eq!(err.line, line, "{err}");
+    }
+    for ok in [
+        invoke(" \"home\": 2,", ", \"declared\": []"),
+        invoke(" \"home\": 2,", &read(", \"revision\": 2")),
+        query(", \"declared\": []"),
+        placement("homeCreate"),
+        refusal("UnstagedDependency"),
+        refusal("LimitExceeded(stagedBytes)"),
+    ] {
+        History::parse(&format!("{v3}\n{ok}\n")).unwrap_or_else(|e| panic!("{ok}: {e}"));
+    }
+}
+
+/// Every fixture is accepted or rejected as its name says (`a-*`, `r-*`), or refused by the reader
+/// (`m-*`), and every one has a test above.
 #[test]
 fn every_fixture_has_its_verdict() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
@@ -447,10 +602,17 @@ fn every_fixture_has_its_verdict() {
             continue;
         }
         n += 1;
+        if name.starts_with("m-") {
+            assert!(
+                check_file(&path).is_err(),
+                "{name} must be refused by the reader"
+            );
+            continue;
+        }
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 80, "the fixtures generate.py writes");
+    assert_eq!(n, 94, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

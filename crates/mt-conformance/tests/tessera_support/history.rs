@@ -1,6 +1,6 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 and 2, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 3, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
-//! know: an entry type, a status answer or a header field of another version.
+//! know: an entry type, a status answer or a field of another version.
 //!
 //! Version 2 adds, for what TESSERA §1.5 records (retirement, session closure and compaction, the
 //! ledger of elapsed time, checkpoints, further reservations): the header's first reservations
@@ -15,10 +15,19 @@
 //! 2 adopted them, and so are the stale read `readStale` (§2.3) and its answers `stale` and
 //! `noCachedValue`, which version 1 defined. Nothing of version 1 changes meaning in version 2.
 //!
+//! Version 3 (several homes in one group, TESSERA §1.1.2) gives the header's `homes`, each home's
+//! ID, operation specification, starting state and first reservations, in place of the header's
+//! `home`, `operations` and `initial` and the profile's `oids` and `effectIds`; an invocation's
+//! `home` (whatever its op); a binding's and a query's `declared`, edition 16's declared
+//! dependencies (R6, §1.2 rule 2); and the entry type `placementControl` with the record
+//! `homeCreate`, a home's creation (§2.1), where versions 1 and 2 write `installation`. Version 3
+//! has no `installation`, and versions 1 and 2 have none of version 3's fields. Every other record,
+//! response and field means in version 3 what it means in version 2.
+//!
 //! The header's `operations` names the operation specification, `stock-1` or `shop-1`, and its
 //! `initial` the starting state, read by the specification: `{"count": n}` for `stock-1`,
 //! `{"items": {label: count, ...}}` for `shop-1`. The `initial` of a specification the reader does
-//! not know is not read; the oracle refuses such a history as one it cannot decide.
+//! not know is not read; the oracle refuses such a history (or such a home) as one it cannot decide.
 //!
 //! Where the format leaves a form open, the reader takes each that the specification allows: a
 //! committed reply and a committed outcome may leave out their instructions (the entry's
@@ -148,6 +157,28 @@ pub struct Binding {
     pub selector: String,
     pub args: Vec<Value>,
     pub block: Option<String>,
+    /// Version 3: the declared dependencies, in the request's order (edition 16's `BIND`'s last
+    /// element); `None` in versions 1 and 2, whose bindings declare nothing.
+    pub declared: Option<Vec<Declared>>,
+}
+
+/// Whether a declared dependency is declared for reading or for testing alone (edition 16, R6:
+/// kind 1 a read, 2 a test).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeclaredKind {
+    Read,
+    Test,
+}
+
+/// One declared dependency (version 3; edition 16's `[kind, reference]`, §1.2 rule 2): the kind,
+/// the OID and the timeline of its reference, and for a read of a version reference the home
+/// revision it names.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Declared {
+    pub kind: DeclaredKind,
+    pub oid: Oid,
+    pub timeline: u64,
+    pub revision: Option<u64>,
 }
 
 /// A strict query (the format's `query`): receiver, selector and arguments.
@@ -157,6 +188,8 @@ pub struct Query {
     pub receiver_timeline: Option<u64>,
     pub selector: String,
     pub args: Vec<Value>,
+    /// Version 3: the declared dependencies (edition 16's `QUERY`'s last element).
+    pub declared: Option<Vec<Declared>>,
 }
 
 /// A position of the home a stale read names as its minimum (§2.3): a recovery lineage, a
@@ -367,6 +400,12 @@ pub enum Record {
         root: Oid,
         published: Vec<Oid>,
     },
+    /// Version 3: `placementControl` `homeCreate`, a home's creation (§1.1.2 'Creating a home',
+    /// §2.1): its root and the OIDs it published, the root among them.
+    HomeCreate {
+        root: Oid,
+        published: Vec<Oid>,
+    },
     MutationCompletion {
         key: Key,
         binding: Binding,
@@ -416,7 +455,7 @@ pub enum Record {
     },
 }
 
-/// An entry of the home's committed log.
+/// An entry of the committed log: in version 3 the group's log, each entry of one home.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub index: u64,
@@ -434,6 +473,8 @@ pub enum Body {
         connection: u64,
         attempt: String,
         op: Op,
+        /// Version 3: the home the delivery is addressed to; `None` in versions 1 and 2.
+        home: Option<u64>,
     },
     Reply {
         connection: u64,
@@ -486,10 +527,24 @@ pub enum Initial {
     Unknown,
 }
 
-/// The header.
+/// One home of a version 3 header's `homes`: its ID, the operation specification its root runs,
+/// that specification's starting state, and its first reservations (number 1 of each kind).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HomeSpec {
+    pub home: u64,
+    pub operations: String,
+    pub initial: Initial,
+    pub oids: (u64, u64),
+    pub effect_ids: (u64, u64),
+}
+
+/// The header. In versions 1 and 2 `operations`, `home`, `initial` and the profile's `oids` and
+/// `effect_ids` are the one home's, and `homes` is empty. In version 3 `homes` holds every home,
+/// in the order they opened, and those fields are empty (`""`, 0, `Initial::Unknown`, `None`)
+/// until the oracle makes the history of one home, whose header gives them as that home's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 or 2.
+    /// The format's version, 1 to 3.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -499,6 +554,8 @@ pub struct Header {
     pub voters: u64,
     pub max_batch: u64,
     pub profile: Profile,
+    /// Version 3: every home the run opened in the group, in the order they opened.
+    pub homes: Vec<HomeSpec>,
 }
 
 /// A history: its header and its events in order of observation.
@@ -695,7 +752,48 @@ fn key(j: &Json) -> R<Key> {
     })
 }
 
-fn binding(j: &Json) -> R<Binding> {
+/// A binding's or a query's `declared`: required in version 3 (`[]` when it declares nothing), and
+/// unknown to versions 1 and 2. Each entry is `{"mode": "read" | "test", "ref", "timeline"}`, a
+/// read of a version reference with its `"revision"` (edition 16, R6: a reference of kind 7, or
+/// with kind 1 one of kind 8). The order and the uniqueness R6 requires are not checked here.
+fn declared(j: &Json, version: u64) -> R<Option<Vec<Declared>>> {
+    match (j.get("declared"), version >= 3) {
+        (None, false) => Ok(None),
+        (Some(_), false) => Err(format!(
+            "\"declared\", which version {version} of the format does not know"
+        )),
+        (None, true) => Err("no \"declared\" (version 3: always present, [] for none)".into()),
+        (Some(Json::Arr(items)), true) => items
+            .iter()
+            .map(|d| declaration(d).map_err(|e| format!("declared: {e}")))
+            .collect::<R<_>>()
+            .map(Some),
+        (Some(other), true) => Err(format!("\"declared\" is {}, not an array", other.kind())),
+    }
+}
+
+fn declaration(d: &Json) -> R<Declared> {
+    let kind = match string(d, "mode")?.as_str() {
+        "read" => DeclaredKind::Read,
+        "test" => DeclaredKind::Test,
+        other => return Err(format!("a mode {other:?}, not \"read\" or \"test\" (R6)")),
+    };
+    let revision = match d.get("revision") {
+        None => None,
+        Some(_) if kind == DeclaredKind::Test => {
+            return Err("a test declares a live reference, not a version reference (R6)".into());
+        }
+        Some(_) => Some(uint(d, "revision")?),
+    };
+    Ok(Declared {
+        kind,
+        oid: oid_field(d, "ref")?,
+        timeline: uint(d, "timeline")?,
+        revision,
+    })
+}
+
+fn binding(j: &Json, version: u64) -> R<Binding> {
     let b = field(j, "binding")?;
     let (receiver, receiver_timeline) =
         oid_or_ref(field(b, "receiver")?).map_err(|e| format!("binding: receiver: {e}"))?;
@@ -719,16 +817,18 @@ fn binding(j: &Json) -> R<Binding> {
         selector,
         args: values(b, "args").map_err(|e| format!("binding: {e}"))?,
         block,
+        declared: declared(b, version).map_err(|e| format!("binding: {e}"))?,
     })
 }
 
-fn query(q: &Json) -> R<Query> {
+fn query(q: &Json, version: u64) -> R<Query> {
     let (receiver, receiver_timeline) = oid_or_ref(field(q, "receiver")?)?;
     Ok(Query {
         receiver,
         receiver_timeline,
         selector: string(q, "selector")?,
         args: values(q, "args")?,
+        declared: declared(q, version)?,
     })
 }
 
@@ -840,9 +940,20 @@ fn response(r: &Json, version: u64) -> R<Response> {
             revision: uint(r, "revision")?,
         },
         "outcomeUnknown" => Response::OutcomeUnknown,
-        "notAdmitted" => Response::NotAdmitted {
-            reason: string(r, "reason")?,
-        },
+        "notAdmitted" => {
+            let reason = string(r, "reason")?;
+            // Version 3's two refusals of §1.2 (rules 3 and 6), which earlier versions do not know.
+            let staging = reason == "UnstagedDependency"
+                || reason.starts_with("UnstagedDependency(")
+                || reason == "LimitExceeded(stagedBytes)";
+            if staging && version < 3 {
+                return Err(format!(
+                    "notAdmitted with {reason:?}, which version {version} of the format does not \
+                     know"
+                ));
+            }
+            Response::NotAdmitted { reason }
+        }
         "bindingNotRetained" => Response::BindingNotRetained,
         "malformed" => Response::Malformed,
         "unauthorized" => Response::Unauthorized,
@@ -956,13 +1067,25 @@ const V2_TYPES: &[&str] = &[
     "rangeReservation",
 ];
 
+/// The entry type version 3 adds; it writes a home's creation, which versions 1 and 2 write as
+/// `installation`, and has no `installation`.
+const V3_TYPE: &str = "placementControl";
+
 fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
-    if V2_TYPES.contains(&kind) && version < 2 {
+    let unknown_to_version =
+        (V2_TYPES.contains(&kind) && version < 2) || (kind == V3_TYPE && version < 3);
+    if unknown_to_version {
         return Err(format!(
             "an entry of type {kind:?}, which version {version} of the format does not know"
         ));
     }
-    if !V1_TYPES.contains(&kind) && !V2_TYPES.contains(&kind) {
+    if kind == "installation" && version >= 3 {
+        return Err(format!(
+            "an entry of type \"installation\", which version {version} of the format writes as \
+             \"placementControl\" \"homeCreate\""
+        ));
+    }
+    if !V1_TYPES.contains(&kind) && !V2_TYPES.contains(&kind) && kind != V3_TYPE {
         return Err(format!("an entry of an unknown type {kind:?}"));
     }
     Ok(match kind {
@@ -974,6 +1097,16 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
         "installation" => Record::Installation {
             root: oid_field(r, "root")?,
             published: oids(r, "published")?,
+        },
+        "placementControl" => match string(r, "control")?.as_str() {
+            "homeCreate" => Record::HomeCreate {
+                root: oid_field(r, "root")?,
+                published: match r.get("published") {
+                    Some(_) => oids(r, "published")?,
+                    None => return Err("no \"published\"".into()),
+                },
+            },
+            other => return Err(format!("a placement control of an unknown kind {other:?}")),
         },
         "mutationCompletion" => {
             let effects: Vec<EffectRecord> = match r.get("effects") {
@@ -998,7 +1131,7 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
             }
             Record::MutationCompletion {
                 key: key(r)?,
-                binding: binding(r)?,
+                binding: binding(r, version)?,
                 outcome,
                 published: oids(r, "published")?,
                 changed: oids(r, "changed")?,
@@ -1020,7 +1153,7 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                             }
                             QueryRef::Digest(digest)
                         }
-                        q => QueryRef::Query(query(q)?),
+                        q => QueryRef::Query(query(q, version)?),
                     },
                     result: {
                         let j = field(r, "result")?;
@@ -1127,17 +1260,81 @@ fn initial(operations: &str, initial: &Json) -> R<Initial> {
     })
 }
 
+/// A reservation `[low, high]` with `low` ≤ `high`, by serial.
+fn first_range(j: &Json, name: &str) -> R<(u64, u64)> {
+    range(j, name)?.ok_or(format!(
+        "\"{name}\", the first reservation, is not [low, high], low <= high"
+    ))
+}
+
+/// Version 3's `homes`: at least one, each with its `home`, `operations`, `initial`, `oids` and
+/// `effectIds`, no home twice.
+fn homes(j: &Json) -> R<Vec<HomeSpec>> {
+    let Json::Arr(items) = field(j, "homes")? else {
+        return Err("\"homes\" is not an array".into());
+    };
+    if items.is_empty() {
+        return Err("\"homes\" names no home: a run opens one or more".into());
+    }
+    let mut out: Vec<HomeSpec> = Vec::new();
+    for (n, h) in items.iter().enumerate() {
+        let at = |e: String| format!("homes[{n}]: {e}");
+        let home = uint(h, "home").map_err(at)?;
+        if out.iter().any(|o| o.home == home) {
+            return Err(at(format!("home {home} is listed twice")));
+        }
+        let operations = string(h, "operations").map_err(at)?;
+        out.push(HomeSpec {
+            home,
+            initial: initial(&operations, field(h, "initial").map_err(at)?).map_err(at)?,
+            operations,
+            oids: first_range(h, "oids").map_err(at)?,
+            effect_ids: first_range(h, "effectIds").map_err(at)?,
+        });
+    }
+    Ok(out)
+}
+
 fn header(j: &Json) -> R<Header> {
     if string(j, "format")? != "tessera-history" {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=2).contains(&version) {
-        return Err(format!("the header's \"version\" is {version}, not 1 or 2"));
+    if !(1..=3).contains(&version) {
+        return Err(format!(
+            "the header's \"version\" is {version}, not 1, 2 or 3"
+        ));
     }
-    let operations = string(j, "operations")?;
-    let initial = initial(&operations, field(j, "initial")?)?;
     let p = field(j, "profile")?;
+    // Version 3 gives each home's in `homes`, and has none of these; versions 1 and 2 have no
+    // `homes`.
+    if version >= 3 {
+        for name in ["home", "operations", "initial"] {
+            if j.get(name).is_some() {
+                return Err(format!(
+                    "the header's \"{name}\", which version 3 gives for each of its \"homes\""
+                ));
+            }
+        }
+        for name in ["oids", "effectIds"] {
+            if p.get(name).is_some() {
+                return Err(format!(
+                    "profile: \"{name}\", which version 3 gives for each of its \"homes\""
+                ));
+            }
+        }
+    } else if j.get("homes").is_some() {
+        return Err(format!(
+            "the header's \"homes\", which version {version} of the format does not know"
+        ));
+    }
+    let (operations, home, initial, homes) = if version >= 3 {
+        (String::new(), 0, Initial::Unknown, homes(j)?)
+    } else {
+        let operations = string(j, "operations")?;
+        let initial = initial(&operations, field(j, "initial")?)?;
+        (operations, uint(j, "home")?, initial, Vec::new())
+    };
     // Version 2's fields of the profile; version 1 has none of them, and they are not read there.
     let v2 = |name: &str, read: &dyn Fn(&Json, &str) -> R<u64>| -> R<Option<u64>> {
         if version >= 2 {
@@ -1147,10 +1344,10 @@ fn header(j: &Json) -> R<Header> {
         }
     };
     let first = |name: &str| -> R<Option<(u64, u64)>> {
-        if version >= 2 {
-            Ok(Some(range(p, name).map_err(|e| format!("profile: {e}"))?.ok_or(
-                format!("profile: \"{name}\", the first reservation, is not [low, high], low <= high"),
-            )?))
+        if version == 2 {
+            Ok(Some(
+                first_range(p, name).map_err(|e| format!("profile: {e}"))?,
+            ))
         } else {
             Ok(None)
         }
@@ -1159,7 +1356,7 @@ fn header(j: &Json) -> R<Header> {
         version,
         operations,
         timeline: uint(j, "timeline")?,
-        home: uint(j, "home")?,
+        home,
         initial,
         voters: uint(j, "voters")?,
         max_batch: uint(j, "maxBatch")?,
@@ -1173,6 +1370,7 @@ fn header(j: &Json) -> R<Header> {
             retire_micros: v2("retireMicros", &uint)?,
             inclusion_lag_micros: v2("inclusionLagMicros", &uint)?,
         },
+        homes,
     })
 }
 
@@ -1183,15 +1381,17 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
             let op = match string(j, "op")?.as_str() {
                 "request" => Op::Request {
                     key: key(j)?,
-                    binding: binding(j)?,
+                    binding: binding(j, version)?,
                 },
                 "lookup" => Op::Lookup {
                     key: key(j)?,
-                    binding: binding(j)?,
+                    binding: binding(j, version)?,
                 },
-                "query" => Op::Query(query(field(j, "query")?).map_err(|e| format!("query: {e}"))?),
+                "query" => Op::Query(
+                    query(field(j, "query")?, version).map_err(|e| format!("query: {e}"))?,
+                ),
                 "readStale" => Op::ReadStale {
-                    query: query(field(j, "query")?).map_err(|e| format!("query: {e}"))?,
+                    query: query(field(j, "query")?, version).map_err(|e| format!("query: {e}"))?,
                     minimum: match field(j, "minimum")? {
                         Json::Null => None,
                         m @ Json::Obj(_) => Some(Position {
@@ -1226,11 +1426,23 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
                 }
                 other => return Err(format!("an invocation of an unknown op {other:?}")),
             };
+            // Version 3: every invocation names the home its delivery is addressed to.
+            let home = match (j.get("home"), version >= 3) {
+                (_, true) => Some(uint(j, "home")?),
+                (None, false) => None,
+                (Some(_), false) => {
+                    return Err(format!(
+                        "an invocation's \"home\", which version {version} of the format does not \
+                         know"
+                    ));
+                }
+            };
             Body::Invoke {
                 caller: string(j, "caller")?,
                 connection: uint(j, "connection")?,
                 attempt: ident(j, "attempt")?,
                 op,
+                home,
             }
         }
         "reply" => Body::Reply {

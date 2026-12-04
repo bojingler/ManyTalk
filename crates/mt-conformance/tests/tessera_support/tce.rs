@@ -2,7 +2,7 @@
 //! `RCPT`), computes the digests of keys, bindings and queries (R6), and the model writes them: a
 //! decoder that refuses every non-canonical form, an encoder, and R2's values from the format's.
 
-use super::history::{Binding, Key, Oid, Query, Value};
+use super::history::{Binding, Declared, DeclaredKind, Key, Oid, Query, Value};
 
 /// A `TCE-1` item.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,8 +327,37 @@ pub fn key(k: &Key, timeline: u64, home: u64) -> Option<Tce> {
     ]))
 }
 
+/// R6's `declared`: each entry `[kind, reference]`, kind 1 a read and 2 a test, the reference a
+/// qualified reference (R2's kind 7) or, for a read of a version, a version reference
+/// `[8, timelineId, oid, homeRevision]` (kind 8). The entries are encoded in the order the
+/// history gives them, which R6 requires to be the ascending order of the references' bytes; that
+/// order is not checked here. Versions 1 and 2 of the format declare nothing: `[]`.
+fn declared(d: Option<&[Declared]>) -> Tce {
+    Tce::Array(
+        d.unwrap_or_default()
+            .iter()
+            .map(|d| {
+                let kind = match d.kind {
+                    DeclaredKind::Read => 1,
+                    DeclaredKind::Test => 2,
+                };
+                let reference = match d.revision {
+                    None => qualified(d.oid, d.timeline),
+                    Some(r) => Tce::Array(vec![
+                        Tce::Int(8),
+                        Tce::Int(i128::from(d.timeline)),
+                        Tce::Bytes(d.oid.0.to_vec()),
+                        Tce::Int(i128::from(r)),
+                    ]),
+                };
+                Tce::Array(vec![Tce::Int(kind), reference])
+            })
+            .collect(),
+    )
+}
+
 /// R6's `BIND = [11, receiver, operation, arguments, preconditions, declared]`: the format's
-/// bindings declare nothing and carry no preconditions (Phase 0a).
+/// bindings carry no preconditions (Phase 0a), and declare dependencies from version 3 on.
 pub fn bind(b: &Binding, timeline: u64) -> Tce {
     Tce::Array(vec![
         Tce::Int(11),
@@ -336,7 +365,7 @@ pub fn bind(b: &Binding, timeline: u64) -> Tce {
         operation(&b.selector, b.block.as_deref()),
         Tce::Array(b.args.iter().map(of_value).collect()),
         Tce::Array(Vec::new()),
-        Tce::Array(Vec::new()),
+        declared(b.declared.as_deref()),
     ])
 }
 
@@ -347,7 +376,7 @@ pub fn query(q: &Query, timeline: u64) -> Tce {
         qualified(q.receiver, q.receiver_timeline.unwrap_or(timeline)),
         operation(&q.selector, None),
         Tce::Array(q.args.iter().map(of_value).collect()),
-        Tce::Array(Vec::new()),
+        declared(q.declared.as_deref()),
     ])
 }
 
@@ -379,6 +408,98 @@ mod tests {
         assert_eq!(
             big_of_decimal("18446744073709551616"),
             Tce::Big(false, vec![1, 0, 0, 0, 0, 0, 0, 0, 0])
+        );
+    }
+
+    fn oid(hex: &str) -> Oid {
+        let b: Vec<u8> = (0..32)
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+            .collect();
+        Oid(b.try_into().expect("16 bytes"))
+    }
+
+    fn hex_of(t: &Tce) -> String {
+        encode(t).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Edition 16's vectors `BIND-08` and `BIND-09` (a binding declaring a read and a test, and the
+    /// same with the kinds exchanged, BIND-09 a different binding) and `QRY-02` (a strict query
+    /// declaring one read): the declared dependencies of version 3 of the format, encoded by R6.
+    #[test]
+    fn declared_dependencies_as_edition_16_encodes_them() {
+        let declared = |first: DeclaredKind, second: DeclaredKind| {
+            Some(vec![
+                Declared {
+                    kind: first,
+                    oid: oid("000b0000000000000000000000000001"),
+                    timeline: 1,
+                    revision: None,
+                },
+                Declared {
+                    kind: second,
+                    oid: oid("000b0000000000000000000000000002"),
+                    timeline: 1,
+                    revision: None,
+                },
+            ])
+        };
+        let binding = |declared| Binding {
+            receiver: oid("000a0000000000000000000000000001"),
+            receiver_timeline: Some(1),
+            selector: "transfer:to:".into(),
+            args: vec![
+                Value::Int(5),
+                Value::Ref {
+                    oid: oid("000a0000000000000000000000000002"),
+                    timeline: 1,
+                },
+            ],
+            block: None,
+            declared,
+        };
+        let head = "860b83070150000a000000000000000000000000000182014c7472616e736665723a746f3a\
+                    820583070150000a00000000000000000000000000028082";
+        let read = "820183070150000b0000000000000000000000000001";
+        let test = "820283070150000b0000000000000000000000000002";
+        let bind08 = bind(
+            &binding(declared(DeclaredKind::Read, DeclaredKind::Test)),
+            1,
+        );
+        assert_eq!(hex_of(&bind08), format!("{head}{read}{test}"), "BIND-08");
+        let bind09 = bind(
+            &binding(declared(DeclaredKind::Test, DeclaredKind::Read)),
+            1,
+        );
+        assert_eq!(
+            hex_of(&bind09),
+            format!(
+                "{head}{}{}",
+                read.replacen("8201", "8202", 1),
+                test.replacen("8202", "8201", 1)
+            ),
+            "BIND-09"
+        );
+        let qry02 = query(
+            &Query {
+                receiver: oid("000a0000000000000000000000000001"),
+                receiver_timeline: Some(1),
+                selector: "count".into(),
+                args: Vec::new(),
+                declared: Some(vec![Declared {
+                    kind: DeclaredKind::Read,
+                    oid: oid("000b0000000000000000000000000001"),
+                    timeline: 1,
+                    revision: None,
+                }]),
+            },
+            1,
+        );
+        assert_eq!(
+            hex_of(&qry02),
+            "850c83070150000a0000000000000000000000000001820145636f756e748081820183070150000b\
+             0000000000000000000000000001",
+            "QRY-02"
         );
     }
 }

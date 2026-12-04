@@ -48,9 +48,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use super::history::{
-    Binding, Body, Disposition, EffectRecord, Entry, History, Initial, Key, Observation, Oid, Op,
-    Outcome, Position, Query, QueryRef, RangeKind, Record, Response, Retired, RetiredKey, Value,
-    hex,
+    Binding, Body, Disposition, EffectRecord, Entry, Event, Header, History, Initial, Key,
+    Observation, Oid, Op, Outcome, Position, Profile, Query, QueryRef, RangeKind, Record, Response,
+    Retired, RetiredKey, Value, hex,
 };
 use super::sha384::sha384;
 use super::tce::{self, Tce};
@@ -122,6 +122,9 @@ pub enum Check {
     /// A close that the requester could not ask for: uncertified, from a caller other than the one
     /// the home's session record names (§1.4 'A caller's close', §1.5).
     Closure,
+    /// Version 3: a home's creation that is not its first entry other than its allocation blocks,
+    /// or that comes again; an entry of a home before its creation (§1.1.2, §2.1).
+    Placement,
     /// Outside what the oracle can decide (an operation specification it does not know, or an
     /// operation the specification does not define).
     Unsupported,
@@ -157,6 +160,7 @@ impl Check {
             Check::Reservation => "reservation",
             Check::StaleRead => "stale-read",
             Check::Closure => "closure",
+            Check::Placement => "placement",
             Check::Unsupported => "unsupported",
         }
     }
@@ -217,16 +221,240 @@ impl fmt::Display for Verdict {
     }
 }
 
-/// Checks a history.
+/// Checks a history: in versions 1 and 2 its one home; in version 3 each home and the group's log
+/// that binds them ([`check_group`]).
 pub fn check(h: &History) -> Verdict {
+    if h.header.version >= 3 {
+        return check_group(h);
+    }
     let mut o = Oracle::new(h);
-    if o.header() {
-        o.deliveries();
-        o.replay();
-        o.observations();
-        o.responses();
+    if o.specification() && o.profile() {
+        o.run();
     }
     o.v
+}
+
+/// Version 3 of the format (TESSERA §1.1.2: several homes in one group). A group's homes share its
+/// log, its terms and its leader, and nothing else: each home is checked by the oracle of one home
+/// over its own history — its entries, the invocations addressed to it and their replies (a reply
+/// is its invocation's, by connection and attempt) — with its own operation specification,
+/// starting state and first reservations, so that its keys, revisions, allocation, retirements,
+/// ticks, checkpoints and closed sessions are its own. What binds the homes is checked here: every
+/// entry and invocation names a home the header lists; the log is one sequence of indices, one
+/// term at each index, terms not decreasing, and an entry (a batch) of one home (§1.2 'Home
+/// batches'); no OID is published, and no effect ID recorded, by two homes (§1.1.1: no ID is
+/// allocated twice across homes, the identity authority's ranges are disjoint; §1.1.2: an object
+/// belongs to the one home whose commit published it); and the stale reads of the whole history
+/// name one recovery lineage. Real time is each home's (§0.1: "for each home ... one legal serial
+/// history"); a send to another home's object is refused as unsupported (§1.1.4, Phase 0b's).
+fn check_group(h: &History) -> Verdict {
+    let hd = &h.header;
+    let mut top = Oracle::new(h);
+    let go_on = top.profile();
+    let mut v = top.v;
+    if !go_on {
+        return v;
+    }
+    let reject = |v: &mut Verdict, check: Check, seq: u64, message: String| {
+        v.rejections.push(Finding {
+            check,
+            seq: Some(seq),
+            message,
+        });
+    };
+    let listed: BTreeSet<u64> = hd.homes.iter().map(|s| s.home).collect();
+    let mut by_home: BTreeMap<u64, Vec<Event>> = listed.iter().map(|&n| (n, Vec::new())).collect();
+    // The home of each unanswered invocation by connection and attempt, `None` for one addressed
+    // to a home the header does not list.
+    let mut open: HashMap<(u64, String), VecDeque<Option<u64>>> = HashMap::new();
+    let mut prev: Option<&Entry> = None;
+    let mut publisher: HashMap<Oid, (u64, u64)> = HashMap::new();
+    let mut recorder: HashMap<Oid, (u64, u64)> = HashMap::new();
+    for ev in &h.events {
+        let seq = ev.seq;
+        match &ev.body {
+            Body::Invoke {
+                connection,
+                attempt,
+                home,
+                ..
+            } => {
+                let home = home.unwrap_or_default();
+                let known = listed.contains(&home);
+                open.entry((*connection, attempt.clone()))
+                    .or_default()
+                    .push_back(known.then_some(home));
+                match by_home.get_mut(&home) {
+                    Some(events) => events.push(ev.clone()),
+                    None => reject(
+                        &mut v,
+                        Check::Delivery,
+                        seq,
+                        format!(
+                            "an invocation addressed to home {home}, which the header's homes do not list \
+                             {listed:?}"
+                        ),
+                    ),
+                }
+            }
+            Body::Reply {
+                connection,
+                attempt,
+                ..
+            } => match open
+                .get_mut(&(*connection, attempt.clone()))
+                .and_then(VecDeque::pop_front)
+            {
+                Some(Some(home)) => by_home
+                    .get_mut(&home)
+                    .expect("a listed home")
+                    .push(ev.clone()),
+                Some(None) => {}
+                None => reject(
+                    &mut v,
+                    Check::Delivery,
+                    seq,
+                    format!(
+                        "a reply on connection {connection} for attempt {attempt}, which no unanswered \
+                         delivery carried there (§1.4: each connection carries the response to its own \
+                         delivery)"
+                    ),
+                ),
+            },
+            Body::Entry(e) => {
+                if let Some(p) = prev
+                    && p.home != e.home
+                {
+                    // Within one home the oracle of that home checks the order; here, between
+                    // entries of two homes: one index sequence, one term and one home at each index.
+                    let mut wrong = Vec::new();
+                    if e.index < p.index {
+                        wrong.push(format!(
+                            "index {} of home {} after index {} of home {}: the group's log is one sequence \
+                             of indices",
+                            e.index, e.home, p.index, p.home
+                        ));
+                    } else if e.index == p.index {
+                        wrong.push(format!(
+                            "index {} holds entries of homes {} and {}: an entry carries transitions of one \
+                             home (§1.2 'Home batches')",
+                            e.index, p.home, e.home
+                        ));
+                    }
+                    if e.term < p.term {
+                        wrong.push(format!(
+                            "term {} after term {}: the group's terms do not decrease along its log",
+                            e.term, p.term
+                        ));
+                    }
+                    for msg in wrong {
+                        reject(&mut v, Check::LogOrder, seq, msg);
+                    }
+                }
+                prev = Some(e);
+                let Some(events) = by_home.get_mut(&e.home) else {
+                    let msg = format!(
+                        "an entry of home {}, which the header's homes do not list {listed:?}",
+                        e.home
+                    );
+                    reject(&mut v, Check::LogOrder, seq, msg);
+                    continue;
+                };
+                events.push(ev.clone());
+                let (oids, effects): (Vec<Oid>, Vec<Oid>) = match &e.record {
+                    Record::HomeCreate { root, published } => (
+                        std::iter::once(*root)
+                            .chain(published.iter().copied())
+                            .collect(),
+                        Vec::new(),
+                    ),
+                    Record::MutationCompletion {
+                        published, effects, ..
+                    } => (
+                        published.clone(),
+                        effects.iter().map(|x| x.effect_id).collect(),
+                    ),
+                    _ => (Vec::new(), Vec::new()),
+                };
+                for (ids, first_by, what) in [
+                    (oids, &mut publisher, "OID"),
+                    (effects, &mut recorder, "effect ID"),
+                ] {
+                    for id in ids {
+                        match first_by.get(&id) {
+                            Some(&(other, r)) if other != e.home => {
+                                let msg = format!(
+                                    "{what} {id} at home {} (revision {}), which home {other} has at revision {r}: \
+                                     the identity authority reserves disjoint ranges to homes, no ID is \
+                                     allocated twice across homes, and an object belongs to the one home whose \
+                                     commit published it (§1.1.1, §1.1.2)",
+                                    e.home, e.revision
+                                );
+                                reject(&mut v, Check::Allocation, seq, msg);
+                            }
+                            Some(_) => {}
+                            None => {
+                                first_by.insert(id, (e.home, e.revision));
+                            }
+                        }
+                    }
+                }
+            }
+            Body::Dropped { .. } | Body::Fault => {}
+        }
+    }
+    let mut lineages: Vec<(u64, u64)> = Vec::new();
+    for spec in &hd.homes {
+        let sub = History {
+            header: Header {
+                version: hd.version,
+                operations: spec.operations.clone(),
+                timeline: hd.timeline,
+                home: spec.home,
+                initial: spec.initial.clone(),
+                voters: hd.voters,
+                max_batch: hd.max_batch,
+                profile: Profile {
+                    oids: Some(spec.oids),
+                    effect_ids: Some(spec.effect_ids),
+                    ..hd.profile.clone()
+                },
+                homes: Vec::new(),
+            },
+            events: by_home.remove(&spec.home).unwrap_or_default(),
+        };
+        let mut o = Oracle::new(&sub);
+        o.foreign = publisher
+            .iter()
+            .filter(|(_, (home, _))| *home != spec.home)
+            .map(|(oid, (home, _))| (*oid, *home))
+            .collect();
+        if o.specification() {
+            o.run();
+        }
+        lineages.extend(o.lineages.first().copied());
+        let at_home = |f: Finding| Finding {
+            message: format!("home {}: {}", spec.home, f.message),
+            ..f
+        };
+        v.rejections.extend(o.v.rejections.into_iter().map(at_home));
+        v.notes.extend(o.v.notes.into_iter().map(at_home));
+    }
+    // Each home's oracle holds its own stale answers to one lineage; across homes, the first of
+    // each home to the first of the history (the run restores nothing, §2.3).
+    lineages.sort_unstable();
+    if let Some(&(_, first)) = lineages.first() {
+        for &(seq, lineage) in &lineages[1..] {
+            if lineage != first {
+                let msg = format!(
+                    "a stale read names recovery lineage {lineage}, a stale read of another home {first}: the \
+                     history is of one lineage, and a reply names the lineage it read (§2.3)"
+                );
+                reject(&mut v, Check::StaleRead, seq, msg);
+            }
+        }
+    }
+    v
 }
 
 /// The reasons of R7 that §1.4 requires recorded where they decide an attempt: never a refusal.
@@ -432,6 +660,23 @@ fn unsupported(spec: &str, what: &str, selector: &str, args: &[Value]) -> String
     )
 }
 
+/// The format's name of an entry's type, for a finding.
+fn record_type(r: &Record) -> &'static str {
+    match r {
+        Record::AllocationBlock { .. } => "allocationBlock",
+        Record::Installation { .. } => "installation",
+        Record::HomeCreate { .. } => "placementControl",
+        Record::MutationCompletion { .. } => "mutationCompletion",
+        Record::StrictObservation(_) => "strictObservation",
+        Record::NoOp => "noOp",
+        Record::Retirement { .. } => "retirement",
+        Record::SessionClose { .. } | Record::SessionCompact { .. } => "sessionControl",
+        Record::Tick { .. } => "tick",
+        Record::CheckpointCut | Record::CheckpointInclusion { .. } => "checkpointControl",
+        Record::RangeReservation { .. } => "rangeReservation",
+    }
+}
+
 /// The state, for a finding.
 fn describe_state(state: &State) -> String {
     match state {
@@ -609,6 +854,10 @@ struct Oracle<'h> {
     read_obs: HashMap<u64, (QueryRef, Value)>,
     noops: Vec<u64>,
     outbox: Vec<(u64, Value)>,
+    /// Version 3: the OIDs other homes of the group publish, with each one's home.
+    foreign: HashMap<Oid, u64>,
+    /// The stale answers' recovery lineages, with each reply's `seq`.
+    lineages: Vec<(u64, u64)>,
 }
 
 impl<'h> Oracle<'h> {
@@ -639,6 +888,8 @@ impl<'h> Oracle<'h> {
             read_obs: HashMap::new(),
             noops: Vec::new(),
             outbox: Vec::new(),
+            foreign: HashMap::new(),
+            lineages: Vec::new(),
         }
     }
 
@@ -658,7 +909,17 @@ impl<'h> Oracle<'h> {
         });
     }
 
-    fn header(&mut self) -> bool {
+    /// The checks of the home, once the header allows them.
+    fn run(&mut self) {
+        self.deliveries();
+        self.replay();
+        self.observations();
+        self.responses();
+    }
+
+    /// Whether the checker knows the home's operation specification; refused as unsupported
+    /// otherwise.
+    fn specification(&mut self) -> bool {
         let hd = &self.h.header;
         if matches!(hd.initial, Initial::Unknown) {
             let msg = format!(
@@ -669,6 +930,12 @@ impl<'h> Oracle<'h> {
             self.reject(Check::Unsupported, None, msg);
             return false;
         }
+        true
+    }
+
+    /// The header's values for the group (Appendix A): `false` where the oracle cannot go on.
+    fn profile(&mut self) -> bool {
+        let hd = &self.h.header;
         if hd.voters == 0 || hd.max_batch == 0 {
             self.reject(
                 Check::Header,
@@ -707,6 +974,7 @@ impl<'h> Oracle<'h> {
                     connection,
                     attempt,
                     op,
+                    ..
                 } => {
                     open.entry((*connection, attempt.clone()))
                         .or_default()
@@ -876,9 +1144,15 @@ impl<'h> Oracle<'h> {
         };
         let mut prev: Option<&Entry> = None;
         let mut batch_requests = 0u64;
+        // Version 3: the revision of the home's creation, and of its first entry before it other
+        // than its allocation blocks.
+        let mut created: Option<u64> = None;
         let log = self.log.clone();
         for (raw, e) in log {
             let seq = Some(raw);
+            if hd.version >= 3 {
+                self.placement(raw, e, prev.is_none(), &mut created);
+            }
             if e.home != hd.home {
                 self.reject(
                     Check::LogOrder,
@@ -969,7 +1243,8 @@ impl<'h> Oracle<'h> {
                         effects: *effects,
                     });
                 }
-                Record::Installation { root, published } => {
+                Record::Installation { root, published }
+                | Record::HomeCreate { root, published } => {
                     if self.root.is_none() {
                         self.root = Some(*root);
                     }
@@ -1042,6 +1317,47 @@ impl<'h> Oracle<'h> {
             prev = Some(e);
         }
         self.states.push(state);
+    }
+
+    /// Version 3, for one entry of the home: a home's revision is its own, 1 at its first entry
+    /// (the format: "an entry of a home advances that home's revision by one, and leaves the
+    /// others'"); and its creation, `homeCreate`, is its first entry other than its allocation
+    /// blocks, once (§1.1.2 'Creating a home': the group commits `HomeCreate`, which establishes
+    /// its control state and its root), so that no completion or observation of the home precedes
+    /// it.
+    fn placement(&mut self, seq: u64, e: &Entry, first: bool, created: &mut Option<u64>) {
+        let s = Some(seq);
+        let home = self.h.header.home;
+        if first && e.revision != 1 {
+            let msg = format!(
+                "the home's first entry is at revision {}: a home's revision is its own, 1 at its first entry \
+                 and advanced by each entry of the home alone (the format, version 3)",
+                e.revision
+            );
+            self.reject(Check::LogOrder, s, msg);
+        }
+        match (&e.record, *created) {
+            (Record::AllocationBlock { .. }, _) => {}
+            (Record::HomeCreate { .. }, None) => *created = Some(e.revision),
+            (Record::HomeCreate { .. }, Some(first)) => {
+                let msg = format!(
+                    "home {home} created again at revision {}, first at revision {first} (§1.1.2)",
+                    e.revision
+                );
+                self.reject(Check::Placement, s, msg);
+            }
+            (record, None) => {
+                let msg = format!(
+                    "an entry of type {} of home {home} at revision {} before the home's creation: homeCreate is \
+                     its first entry other than its allocation blocks, and no completion or observation of the \
+                     home precedes it (§1.1.2, §2.1)",
+                    record_type(record),
+                    e.revision
+                );
+                self.reject(Check::Placement, s, msg);
+            }
+            (_, Some(_)) => {}
+        }
     }
 
     /// `H(TCE(KEY))` of a key at the header's timeline and home (R0, R6).
@@ -1745,6 +2061,9 @@ impl<'h> Oracle<'h> {
     /// `prior`.
     fn evaluate_request(&self, b: &Binding, state: &State, prior: u64) -> RequestOutcome {
         if !self.published_at(&b.receiver, prior) {
+            if let Some(why) = self.of_another_home(&b.receiver) {
+                return RequestOutcome::Unsupported(why);
+            }
             return RequestOutcome::Unpublished;
         }
         if Some(b.receiver) != self.root {
@@ -1801,6 +2120,17 @@ impl<'h> Oracle<'h> {
                 RequestOutcome::Unsupported(unsupported("stock-1", "request", sel, args))
             }
         }
+    }
+
+    /// Version 3: why a send to `oid` is outside what the oracle decides, where another home of the
+    /// group published it: a send to an object of another home is §1.1.4's, Phase 0b's.
+    fn of_another_home(&self, oid: &Oid) -> Option<String> {
+        self.foreign.get(oid).map(|home| {
+            format!(
+                "a send to {oid}, an object of home {home}: what a send to another home's object gives (§1.1.4) \
+                 is Phase 0b's, which the oracle does not decide"
+            )
+        })
     }
 
     /// `shop-1` for a keyed request, with the counts `items`: `stock: label count: n` adds `n` to
@@ -1878,6 +2208,9 @@ impl<'h> Oracle<'h> {
             return QueryOutcome::Unsupported(format!("revision {p} is outside the committed log"));
         };
         if !self.published_at(&q.receiver, p - 1) {
+            if let Some(why) = self.of_another_home(&q.receiver) {
+                return QueryOutcome::Unsupported(why);
+            }
             return QueryOutcome::Unpublished;
         }
         if Some(q.receiver) != self.root {
@@ -2457,7 +2790,7 @@ impl<'h> Oracle<'h> {
         // The format's history is of one recovery lineage: the run restores nothing (§2.3: a stale
         // reply names the lineage it read).
         if let Some(&(_, first)) = lineages.first() {
-            for (seq, lineage) in lineages {
+            for &(seq, lineage) in &lineages {
                 if lineage != first {
                     let msg = format!(
                         "a stale read names recovery lineage {lineage}, an earlier one {first}: the history is of one \
@@ -2467,6 +2800,7 @@ impl<'h> Oracle<'h> {
                 }
             }
         }
+        self.lineages = lineages;
         self.receipts(receipts);
         for (session, list) in retired_sessions {
             for (_, none_reply, _) in list.iter().filter(|(_, _, d)| d.is_none()) {

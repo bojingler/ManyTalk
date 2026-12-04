@@ -4,7 +4,8 @@ format of `tessera/docs/history-format.md`, one per case of TESSERA §7.2's orac
 (L2133-L2149) and per broken variant of L2450-L2477 that one home in Phase 0a can show, for
 version 2 of the format (slice tessera-history-v2) one per check of §1.5 and §1.1.1 that it adds,
 and (slice tessera-history-v2b) for the operation specification `shop-1`, the invocation `close`
-and stale reads (§2.3).
+and stale reads (§2.3); and (slice tessera-checker-v3) histories of version 3, several homes in one
+group (§1.1.2), written by `Group`, each home with its own revision, keys, receipts and blocks.
 
 A history is written in version 1 unless it holds an entry or an invocation that only version 2
 knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
@@ -12,7 +13,8 @@ home's first reservations and the scaled intervals (`V2_PROFILE`). Retirements a
 a checkpoint's cut and its verified inclusion on two voters or more, and a tick that credits
 `T_retire` (60 s, scaled as Appendix A allows) and the rate bound 1.01 since the inclusion's tick.
 
-A fixture's file name says what the oracle must do with it: `a-*` accept, `r-*` reject. Receipts are
+A fixture's file name says what the oracle must do with it: `a-*` accept, `r-*` reject; the reader
+refuses an `m-*` history, naming its line. Receipts are
 edition 16's `RCPT` (R7) in `TCE-1` (R1), which is why the fixtures are generated and not written by
 hand. Run from anywhere: `python3 -B crates/mt-conformance/tests/fixtures/tessera/generate.py`. It
 rewrites every fixture and prints, for each rejected one, the `seq` of the event the oracle must name
@@ -1614,6 +1616,703 @@ def r_stale_read_that_stores(h: Hist):
     h.mark("reject", stale_reply(h, 5, "r-1", 4, r2))
 
 
+# ----- slice tessera-checker-v3: version 3, several homes in one group (TESSERA §1.1.2) ---------
+
+V3_PROFILE = {
+    "blockSerials": 16384,
+    "blockEffects": 256,
+    "reserveSerials": 1 << 20,
+    "reserveEffects": 1 << 16,
+    "retireMicros": RETIRE_MICROS,
+    "inclusionLagMicros": 12_800_000,
+}
+
+
+def oid_at(home: int, serial: int) -> str:
+    """An OID of `home`. The fixtures write the home's ID in the high 64 bits, which the format
+    leaves open and the checker does not read; the serial is the low 64 bits (the format)."""
+    return f"{home:016x}{serial:016x}"
+
+
+def declared_tce(declared: list) -> list:
+    """R6's declared dependencies: [kind, reference], kind 1 a read and 2 a test, the reference [7,
+    timeline, oid] or, for a read of a version, [8, timeline, oid, revision]."""
+    out = []
+    for d in declared:
+        ref = [7, d["timeline"], bytes.fromhex(d["ref"])]
+        if "revision" in d:
+            ref = [8, d["timeline"], bytes.fromhex(d["ref"]), d["revision"]]
+        out.append([1 if d["mode"] == "read" else 2, ref])
+    return out
+
+
+def bind3_tce(b: dict) -> bytes:
+    return tce(
+        [
+            11,
+            [7, TIMELINE, bytes.fromhex(b["receiver"])],
+            [1, b["selector"].encode()],
+            [r2(a) for a in b["args"]],
+            [],
+            declared_tce(b["declared"]),
+        ]
+    )
+
+
+def query3_digest(q: dict) -> str:
+    """H(TCE(QUERY)), R8's subject of a read observation."""
+    return h384(
+        tce(
+            [
+                12,
+                [7, TIMELINE, bytes.fromhex(q["receiver"])],
+                [1, q["selector"].encode()],
+                [r2(a) for a in q["args"]],
+                declared_tce(q["declared"]),
+            ]
+        )
+    ).hex()
+
+
+def key3_tce(home: int, k: dict) -> list:
+    """R6's KEY at `home`: the same caller, session and token at two homes are two keys."""
+    return [10, TIMELINE, home, k["caller"].encode(), k["session"], k["token"].encode()]
+
+
+def rcpt3(home: int, k: dict, b: dict, revision: int, outcome: tuple, effects: list) -> str:
+    if outcome[0] == "committed":
+        out = [20, 1, 1, r2(outcome[1])]
+    else:
+        out = [21, outcome[1], detail_tce(outcome[1], outcome[2])]
+    effs = [[e["ordinal"], bytes.fromhex(e["effectId"])] for e in effects]
+    return tce([22, key3_tce(home, k), h384(bind3_tce(b)), revision, MANIFEST, out, effs]).hex()
+
+
+def binding3(selector: str, args: list, receiver: str, declared=None) -> dict:
+    return {"receiver": receiver, "selector": selector, "args": args, "declared": declared or []}
+
+
+class Home:
+    """One home of a group: its specification and starting state, and its own revision, effect IDs,
+    OIDs and completed keys."""
+
+    def __init__(self, home: int, operations: str, initial):
+        self.home = home
+        self.operations = operations
+        self.initial = (
+            initial
+            if initial is not None
+            else ({"count": 0} if operations == "stock-1" else {"items": {}})
+        )
+        self.revision = 0
+        self.next_effect = {}
+        self.next_oid = 3
+        self.done = {}
+        self.root = oid_at(home, 1)
+        self.items = oid_at(home, 2)
+
+    def spec(self) -> dict:
+        return {
+            "home": self.home,
+            "operations": self.operations,
+            "initial": self.initial,
+            "oids": [1, 1 << 20],
+            "effectIds": [1, 1 << 16],
+        }
+
+    def count(self) -> dict:
+        return {"receiver": self.root, "selector": "count", "args": [], "declared": []}
+
+
+class Group:
+    """A version 3 history being written: the group's log (one index sequence and term) and its
+    homes, each with its own revision (the format: an entry of a home advances that home's
+    revision by one, and leaves the others')."""
+
+    def __init__(self):
+        self.homes: dict[int, Home] = {}
+        self.events: list[dict] = []
+        self.index = 0
+        self.term = 1
+        self.marks = {}
+        self.reading = 1_000_000
+        self.shared_revision = None
+
+    def home(self, n: int, operations: str = "stock-1", initial=None) -> Home:
+        self.homes[n] = Home(n, operations, initial)
+        return self.homes[n]
+
+    def ev(self, d: dict) -> int:
+        seq = len(self.events) + 1
+        timed = {} if d["kind"] == "entry" else {"time": 1000 * seq}
+        self.events.append({"seq": seq, **timed, **d})
+        return seq
+
+    def mark(self, name: str, seq: int) -> int:
+        self.marks[name] = seq
+        return seq
+
+    def invoke(
+        self, home: int, caller: str, conn: int, attempt: str, op: str, k=None, b=None, query=None
+    ) -> int:
+        d = {
+            "kind": "invoke",
+            "caller": caller,
+            "connection": conn,
+            "attempt": attempt,
+            "op": op,
+            "node": 1,
+            "home": home,
+        }
+        if op == "query":
+            d["query"] = query
+        else:
+            d["key"] = k
+            d["binding"] = b
+        return self.ev(d)
+
+    def reply(self, conn: int, attempt: str, response: dict) -> int:
+        return self.ev(
+            {"kind": "reply", "connection": conn, "attempt": attempt, "response": response}
+        )
+
+    def entry(self, home: int, type_: str, record: dict, revision=None) -> tuple[int, int]:
+        """An entry of `home` at the next index: its revision the home's next, or across homes
+        where `shared_revision` counts them (a defect), or `revision` for a home the header does
+        not list."""
+        if revision is None:
+            if self.shared_revision is not None:
+                self.shared_revision += 1
+                revision = self.shared_revision
+            else:
+                self.homes[home].revision += 1
+                revision = self.homes[home].revision
+        self.index += 1
+        seq = self.ev(
+            {
+                "kind": "entry",
+                "index": self.index,
+                "term": self.term,
+                "home": home,
+                "type": type_,
+                "revision": revision,
+                "record": record,
+            }
+        )
+        return seq, revision
+
+    def block(self, home: int) -> tuple[int, int]:
+        n = self.term
+        effects = [(n - 1) * 256 + 1, n * 256]
+        self.homes[home].next_effect[n] = effects[0]
+        return self.entry(
+            home,
+            "allocationBlock",
+            {"term": n, "serials": [(n - 1) * 16384 + 1, n * 16384], "effects": effects},
+        )
+
+    def create(self, home: int) -> tuple[int, int]:
+        """The home's creation (§1.1.2): its root, and for shop-1 its map of items."""
+        h = self.homes[home]
+        published = [h.root] if h.operations == "stock-1" else [h.root, h.items]
+        return self.entry(
+            home,
+            "placementControl",
+            {"control": "homeCreate", "root": h.root, "published": published},
+        )
+
+    def open(self, home: int) -> tuple[int, int]:
+        """The leader's block at the home, then its creation, its first entry other than its
+        blocks."""
+        self.block(home)
+        return self.create(home)
+
+    def effect_id(self, home: int) -> str:
+        h = self.homes[home]
+        e = h.next_effect[self.term]
+        h.next_effect[self.term] += 1
+        return oid_at(home, e)
+
+    def complete(
+        self, home: int, k: dict, b: dict, outcome: tuple, published=None, changed=None
+    ) -> tuple[int, int]:
+        h = self.homes[home]
+        if outcome[0] == "committed":
+            effects = [
+                {"ordinal": i + 1, "effectId": self.effect_id(home), "instruction": ins}
+                for i, ins in enumerate(outcome[2])
+            ]
+            rec_outcome = {"kind": "committed", "result": outcome[1], "effects": outcome[2]}
+            changed = [h.root] if changed is None else changed
+        else:
+            effects = []
+            rec_outcome = {"kind": "rejected", "reason": outcome[1], "detail": outcome[2]}
+            changed = [] if changed is None else changed
+        seq, rev = self.entry(
+            home,
+            "mutationCompletion",
+            {
+                "key": k,
+                "binding": b,
+                "outcome": rec_outcome,
+                "published": published or [],
+                "changed": changed,
+                "effects": effects,
+            },
+        )
+        h.done[kid(k)] = (rev, outcome, rcpt3(home, k, b, rev, outcome, effects))
+        return seq, rev
+
+    def resp(self, home: int, k: dict) -> dict:
+        rev, outcome, receipt = self.homes[home].done[kid(k)]
+        if outcome[0] == "committed":
+            return {
+                "kind": "committed",
+                "result": outcome[1],
+                "revision": rev,
+                "receipt": {"hex": receipt},
+            }
+        return {
+            "kind": "rejected",
+            "reason": outcome[1],
+            "detail": outcome[2],
+            "revision": rev,
+            "receipt": {"hex": receipt},
+        }
+
+    def status(self, home: int, k: dict, answer) -> tuple[int, int]:
+        return self.entry(
+            home, "strictObservation", {"observation": "status", "key": k, "answer": answer}
+        )
+
+    def read(self, home: int, result, query: dict) -> tuple[int, int]:
+        return self.entry(
+            home,
+            "strictObservation",
+            {"observation": "read", "query": query3_digest(query), "result": result},
+        )
+
+    def include(self, home: int) -> tuple[int, int]:
+        """A checkpoint's cut entry of the home, then its verified inclusion on three voters."""
+        self.entry(home, "checkpointControl", {"control": "cut"})
+        cut_index = self.index
+        self.reading += 100_000
+        return self.entry(
+            home,
+            "checkpointControl",
+            {
+                "control": "inclusion",
+                "cut": cut_index - 1,
+                "holders": [1, 2, 3],
+                "committed": cut_index,
+                "reading": self.reading,
+            },
+        )
+
+    def retire(self, home: int, k: dict) -> tuple[int, int]:
+        """A retirement of the home's key as §1.5 allows it: a checkpoint of the home holding the
+        completion, its verified inclusion, a tick that credits T_retire since, then the
+        retirement naming the key's digest at the home."""
+        self.include(home)
+        self.reading += RETIRE_SPAN
+        self.entry(home, "tick", {"committed": self.index, "reading": self.reading})
+        digest = h384(tce(key3_tce(home, k))).hex()
+        outcome = self.homes[home].done[kid(k)][1]
+        disposition = "wasCommitted" if outcome[0] == "committed" else "wasRejected"
+        return self.entry(
+            home,
+            "retirement",
+            {"keys": [{"keyDigest": digest, "key": k, "disposition": disposition}]},
+        )
+
+    def close(self, home: int, session: int) -> tuple[int, int]:
+        return self.entry(home, "sessionControl", {"control": "close", "session": session})
+
+    def close_request(
+        self, home: int, caller: str, conn: int, attempt: str, session: int, certified: bool
+    ) -> int:
+        return self.ev(
+            {
+                "kind": "invoke",
+                "caller": caller,
+                "connection": conn,
+                "attempt": attempt,
+                "op": "close",
+                "node": 1,
+                "home": home,
+                "session": session,
+                "certified": certified,
+            }
+        )
+
+    def write(self, name: str):
+        header = {
+            "format": "tessera-history",
+            "version": 3,
+            "timeline": TIMELINE,
+            "voters": 3,
+            "maxBatch": 1,
+            "profile": V3_PROFILE,
+            "homes": [h.spec() for h in self.homes.values()],
+        }
+        with open(os.path.join(HERE, name), "w", encoding="utf-8") as f:
+            f.write(json.dumps(header, separators=(", ", ": ")) + "\n")
+            for e in self.events:
+                f.write(json.dumps(e, separators=(", ", ": ")) + "\n")
+
+
+FIXTURES3 = {}
+
+
+def fixture3(fn):
+    """A version 3 fixture (`a-v3-*`, `r-v3-*`), or a history the reader refuses (`m-*`)."""
+    FIXTURES3[fn.__name__.replace("_", "-") + ".jsonl"] = fn
+    return fn
+
+
+def g_request(
+    g: Group,
+    home: int,
+    caller: str,
+    conn: int,
+    attempt: str,
+    k: dict,
+    b: dict,
+    outcome: tuple,
+    **kw,
+) -> int:
+    """A request at `home` that commits or is rejected there, answered with its home's receipt;
+    returns the completion's seq."""
+    g.invoke(home, caller, conn, attempt, "request", k, b)
+    seq, _ = g.complete(home, k, b, outcome, **kw)
+    g.reply(conn, attempt, g.resp(home, k))
+    return seq
+
+
+@fixture3
+def a_v3_two_homes(g: Group):
+    """§1.1.2: two homes of one group, each committing its own requests from its own state (home
+    2's count from 0, home 3's from 5), interleaved in the log: a sale at each, one of them
+    declaring a read of a version of the other home's root (carried into its receipt's binding,
+    R6); a retry under the same key declaring nothing, another binding (edition 16's BIND-09),
+    answered RequestIdConflict; §1.2's two refusals, UnstagedDependency and
+    LimitExceeded(stagedBytes), of a key that never runs; a strict read at each home of its own
+    count (R8's subject H(TCE(QUERY)))."""
+    h2, h3 = g.home(2), g.home(3, initial={"count": 5})
+    g.open(2)
+    g.open(3)
+    k1, b1 = key("alice", 5, "restock-1"), binding3("replenish:", [2], h2.root)
+    k2, b2 = key("bob", 6, "order-b"), binding3("sellOneFor:", ["order-b"], h3.root)
+    g.invoke(2, "alice", 1, "a-1", "request", k1, b1)
+    g.invoke(3, "bob", 2, "b-1", "request", k2, b2)
+    g.complete(2, k1, b1, ("committed", 2, []))
+    g.complete(3, k2, b2, ("committed", 4, [ship("order-b")]))
+    g.reply(2, "b-1", g.resp(3, k2))
+    g.reply(1, "a-1", g.resp(2, k1))
+    k3 = key("carol", 7, "order-c")
+    b3 = binding3(
+        "sellOneFor:",
+        ["order-c"],
+        h2.root,
+        [{"mode": "read", "ref": h3.root, "timeline": TIMELINE, "revision": 2}],
+    )
+    g_request(g, 2, "carol", 3, "c-1", k3, b3, ("committed", 1, [ship("order-c")]))
+    g.invoke(2, "carol", 3, "c-2", "request", k3, binding3("sellOneFor:", ["order-c"], h2.root))
+    g.status(2, k3, 1)
+    g.reply(3, "c-2", {"kind": "requestIdConflict"})
+    k4 = key("erin", 8, "order-e")
+    b4 = binding3(
+        "sellOneFor:",
+        ["order-e"],
+        h3.root,
+        [{"mode": "test", "ref": h2.root, "timeline": TIMELINE}],
+    )
+    g.invoke(3, "erin", 4, "e-1", "request", k4, b4)
+    g.reply(4, "e-1", {"kind": "notAdmitted", "reason": "UnstagedDependency"})
+    g.invoke(3, "erin", 4, "e-2", "request", k4, b4)
+    g.reply(4, "e-2", {"kind": "notAdmitted", "reason": "LimitExceeded(stagedBytes)"})
+    for home, result, attempt in ((3, 4, "d-1"), (2, 1, "d-2")):
+        q = g.homes[home].count()
+        g.invoke(home, "dave", 5, attempt, "query", query=q)
+        _, r = g.read(home, result, q)
+        g.reply(5, attempt, {"kind": "read", "result": result, "revision": r})
+
+
+@fixture3
+def a_v3_same_key_two_homes(g: Group):
+    """§1.1.2, R6: one caller's same session and token at both homes are two keys, both committed
+    at the same revision of their homes, each answered with its home's receipt, again on a
+    lookup."""
+    h2, h3 = g.home(2), g.home(3)
+    g.open(2)
+    g.open(3)
+    k = key("alice", 5, "restock-1")
+    b2, b3 = binding3("replenish:", [1], h2.root), binding3("replenish:", [1], h3.root)
+    g.invoke(2, "alice", 1, "a-1", "request", k, b2)
+    g.invoke(3, "alice", 2, "a-2", "request", k, b3)
+    g.complete(3, k, b3, ("committed", 1, []))
+    g.complete(2, k, b2, ("committed", 1, []))
+    g.reply(1, "a-1", g.resp(2, k))
+    g.reply(2, "a-2", g.resp(3, k))
+    for home, b, conn, attempt in ((2, b2, 1, "a-3"), (3, b3, 2, "a-4")):
+        g.invoke(home, "alice", conn, attempt, "lookup", k, b)
+        g.status(home, k, 1)
+        g.reply(conn, attempt, g.resp(home, k))
+
+
+@fixture3
+def a_v3_retire_close_one_home(g: Group):
+    """§1.5 at one home: alice's key, committed at both homes, retires at home 2 (its checkpoint,
+    its inclusion and T_retire, home 2's), and her session closes at home 2 alone ('Closed here,
+    and open elsewhere'). At home 3 the key still answers its receipt and the session admits a
+    new key; at home 2 the key answers RetiredRequest and the new key ClosedSession."""
+    h2, h3 = g.home(2), g.home(3)
+    g.open(2)
+    g.open(3)
+    k = key("alice", 5, "r-1")
+    b2, b3 = binding3("replenish:", [1], h2.root), binding3("replenish:", [1], h3.root)
+    g_request(g, 2, "alice", 1, "a-1", k, b2, ("committed", 1, []))
+    g_request(g, 3, "alice", 2, "a-2", k, b3, ("committed", 1, []))
+    g.retire(2, k)
+    g.close_request(2, "alice", 3, "c-1", 5, False)
+    g.close(2, 5)
+    g.reply(3, "c-1", {"kind": "closed"})
+    g.invoke(3, "alice", 2, "a-3", "request", k, b3)
+    g.status(3, k, 1)
+    g.reply(2, "a-3", g.resp(3, k))
+    g.invoke(2, "alice", 1, "a-4", "request", k, b2)
+    g.status(2, k, 8)
+    g.reply(1, "a-4", {"kind": "retiredRequest", "disposition": "wasCommitted"})
+    k2 = key("alice", 5, "r-2")
+    g_request(
+        g, 3, "alice", 2, "a-5", k2, binding3("replenish:", [2], h3.root), ("committed", 3, [])
+    )
+    g.invoke(2, "alice", 1, "a-6", "lookup", k2, binding3("replenish:", [2], h2.root))
+    g.status(2, k2, 3)
+    g.reply(1, "a-6", {"kind": "closedSession"})
+
+
+@fixture3
+def r_v3_revision_across_homes(g: Group):
+    """Version 3: revisions counted across the homes of the group, where each home's is its own;
+    home 3's first entry is at revision 3."""
+    g.home(2)
+    g.home(3)
+    g.shared_revision = 0
+    g.open(2)
+    seq, _ = g.block(3)
+    g.mark("reject", seq)
+    g.create(3)
+
+
+@fixture3
+def r_v3_state_of_other_home(g: Group):
+    """§1.1.2: a sale at home 3, whose count is 0, committed as if it held home 2's restocked
+    count."""
+    h2, h3 = g.home(2), g.home(3)
+    g.open(2)
+    g.open(3)
+    g_request(
+        g,
+        2,
+        "alice",
+        1,
+        "a-1",
+        key("alice", 5, "restock-1"),
+        binding3("replenish:", [2], h2.root),
+        ("committed", 2, []),
+    )
+    seq = g_request(
+        g,
+        3,
+        "bob",
+        2,
+        "b-1",
+        key("bob", 6, "order-b"),
+        binding3("sellOneFor:", ["order-b"], h3.root),
+        ("committed", 1, [ship("order-b")]),
+    )
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v3_receipt_of_other_home(g: Group):
+    """R6, R7: alice's key committed at both homes; at home 3 she is answered with home 2's
+    receipt, whose KEY names home 2."""
+    h2, h3 = g.home(2), g.home(3)
+    g.open(2)
+    g.open(3)
+    k = key("alice", 5, "restock-1")
+    b3 = binding3("replenish:", [1], h3.root)
+    g_request(
+        g, 2, "alice", 1, "a-1", k, binding3("replenish:", [1], h2.root), ("committed", 1, [])
+    )
+    g.invoke(3, "alice", 2, "a-2", "request", k, b3)
+    g.complete(3, k, b3, ("committed", 1, []))
+    g.mark("reject", g.reply(2, "a-2", g.resp(2, k)))
+
+
+@fixture3
+def r_v3_oid_of_other_home(g: Group):
+    """§1.1.1, §1.1.2: two shops; a new object at home 3 published under the OID of home 2's new
+    object (its serial inside home 3's block too)."""
+    g.home(2, "shop-1")
+    g.home(3, "shop-1")
+    g.open(2)
+    g.open(3)
+    x = oid_at(2, 3)
+    g_request(
+        g,
+        2,
+        "bob",
+        1,
+        "p-1",
+        key("bob", 5, "p-1"),
+        binding3("publishNew:count:", ["item-1", 1], g.homes[2].root),
+        ("committed", {"ref": x, "timeline": TIMELINE}, []),
+        published=[x],
+        changed=[],
+    )
+    seq = g_request(
+        g,
+        3,
+        "carol",
+        2,
+        "p-2",
+        key("carol", 6, "p-2"),
+        binding3("publishNew:count:", ["item-2", 1], g.homes[3].root),
+        ("committed", {"ref": x, "timeline": TIMELINE}, []),
+        published=[x],
+        changed=[],
+    )
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v3_entry_of_unlisted_home(g: Group):
+    """Version 3: an entry of home 4, which the header's homes do not list."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    seq, _ = g.entry(4, "noOp", {}, revision=1)
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v3_invoke_of_unlisted_home(g: Group):
+    """Version 3: an invocation addressed to home 4, which the header's homes do not list."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    seq = g.invoke(
+        4,
+        "alice",
+        1,
+        "a-1",
+        "request",
+        key("alice", 5, "restock-1"),
+        binding3("replenish:", [1], oid_at(4, 1)),
+    )
+    g.mark("reject", seq)
+    g.reply(1, "a-1", {"kind": "redirect", "leader": None})
+
+
+@fixture3
+def r_v3_completion_before_create(g: Group):
+    """§1.1.2, the format: a completion of home 3 committed before home 3's homeCreate, which is
+    its first entry other than its allocation blocks."""
+    g.home(2)
+    h3 = g.home(3)
+    g.open(2)
+    g.block(3)
+    k, b = key("alice", 5, "restock-1"), binding3("replenish:", [1], h3.root)
+    g.invoke(3, "alice", 1, "a-1", "request", k, b)
+    seq, _ = g.complete(3, k, b, ("committed", 1, []))
+    g.mark("reject", seq)
+    g.create(3)
+    g.reply(1, "a-1", g.resp(3, k))
+
+
+@fixture3
+def r_v3_conflict_answered_committed(g: Group):
+    """Edition 16's BIND-09: a retry under the same key with other declared dependencies (none) is
+    another binding, answered Committed with the receipt of the binding that ran."""
+    h2, h3 = g.home(2), g.home(3)
+    g.open(2)
+    g.open(3)
+    g_request(
+        g,
+        2,
+        "alice",
+        1,
+        "a-1",
+        key("alice", 5, "restock-1"),
+        binding3("replenish:", [1], h2.root),
+        ("committed", 1, []),
+    )
+    k = key("carol", 7, "order-c")
+    b = binding3(
+        "sellOneFor:",
+        ["order-c"],
+        h2.root,
+        [{"mode": "read", "ref": h3.root, "timeline": TIMELINE}],
+    )
+    g_request(g, 2, "carol", 3, "c-1", k, b, ("committed", 0, [ship("order-c")]))
+    g.invoke(2, "carol", 3, "c-2", "request", k, binding3("sellOneFor:", ["order-c"], h2.root))
+    g.status(2, k, 1)
+    g.mark("reject", g.reply(3, "c-2", g.resp(2, k)))
+
+
+@fixture3
+def r_v3_closed_at_other_home(g: Group):
+    """§1.5 'Closed here, and open elsewhere': alice closes her session at home 2; at home 3 a key
+    of the session with no completion is answered ClosedSession."""
+    h2, h3 = g.home(2), g.home(3)
+    g.open(2)
+    g.open(3)
+    g_request(
+        g,
+        2,
+        "alice",
+        1,
+        "a-1",
+        key("alice", 5, "restock-1"),
+        binding3("replenish:", [1], h2.root),
+        ("committed", 1, []),
+    )
+    g.close_request(2, "alice", 3, "c-1", 5, False)
+    g.close(2, 5)
+    g.reply(3, "c-1", {"kind": "closed"})
+    gap = key("alice", 5, "order-gap")
+    g.invoke(3, "alice", 2, "g-1", "lookup", gap, binding3("sellOneFor:", ["order-gap"], h3.root))
+    g.status(3, gap, 0)
+    g.mark("reject", g.reply(2, "g-1", {"kind": "closedSession"}))
+
+
+@fixture3
+def m_v3_installation(g: Group):
+    """The reader: an entry of type installation in version 3, which writes a home's creation as
+    placementControl homeCreate."""
+    g.home(2)
+    h3 = g.home(3)
+    g.open(2)
+    g.block(3)
+    seq, _ = g.entry(3, "installation", {"root": h3.root, "published": [h3.root]})
+    g.mark("line", seq + 1)
+
+
+def m_v2_invocation_home(h: Hist):
+    """The reader: a field of version 3, an invocation's home, in a version 2 history."""
+    h.version = 2
+    h.preamble()
+    replenish(h, 1, 1)
+    first = next(e for e in h.events if e["kind"] == "invoke")
+    first["home"] = HOME
+    h.mark("line", first["seq"] + 1)
+
+
 def main():
     for name in sorted(os.listdir(HERE)):
         if name.endswith(".jsonl"):
@@ -1624,6 +2323,20 @@ def main():
         h.write(name)
         if name.startswith("r-"):
             print(f"{name}: reject at seq {h.marks['reject']}")
+        else:
+            print(f"{name}: accept")
+    h = Hist()
+    m_v2_invocation_home(h)
+    h.write("m-v2-invocation-home.jsonl")
+    print(f"m-v2-invocation-home.jsonl: malformed at line {h.marks['line']}")
+    for name, fn in FIXTURES3.items():
+        g = Group()
+        fn(g)
+        g.write(name)
+        if name.startswith("r-"):
+            print(f"{name}: reject at seq {g.marks['reject']}")
+        elif name.startswith("m-"):
+            print(f"{name}: malformed at line {g.marks['line']}")
         else:
             print(f"{name}: accept")
 
