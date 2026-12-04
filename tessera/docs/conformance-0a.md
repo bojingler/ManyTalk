@@ -40,7 +40,7 @@ records (§7.1, "What a step claims").
 |---|---|
 | Profile | MT-P0-1, version 1 ([profile.md](profile.md)) |
 | Trust suite | TS-0 (difference above) |
-| Reproducibility part | edition 16 — `TESSERA-A1-edition-16` `2a6cac3a2f210d2c0d003c254cb9565cfb152ac33865c5997cc4bec8c0ef1ab08f4ea9641275c2a33b593e887f10528b`, its vectors `69717262a3fb2e3c6aa0f0bc83ede02c49ee6b44dd409da773a5de5e4d3be02b5e4cb7c20a333cec4a41aec02eef52df`, its reference program `a771cfcc90aca88e1c2952d84a4af96bbfa2b17f786ab95e4d36a8c260f43492c2e119757444bb89f947954835394d57`, without `TIS-1` — and the port's edition MT-1 ([edition.md](edition.md)) *(its hash at the tested commit, to be filled)* |
+| Reproducibility part | edition 16 — `TESSERA-A1-edition-16` `2a6cac3a2f210d2c0d003c254cb9565cfb152ac33865c5997cc4bec8c0ef1ab08f4ea9641275c2a33b593e887f10528b`, its vectors `69717262a3fb2e3c6aa0f0bc83ede02c49ee6b44dd409da773a5de5e4d3be02b5e4cb7c20a333cec4a41aec02eef52df`, its reference program `a771cfcc90aca88e1c2952d84a4af96bbfa2b17f786ab95e4d36a8c260f43492c2e119757444bb89f947954835394d57`, without `TIS-1` — and the port's edition MT-1 ([edition.md](edition.md)) `e3b8454779731020975eda9d832d05f6e1da3bc86af69d5d92ad056431048d1c6e58bf2310b461ce03015e8dcdaadf9b` |
 
 ## The fault budget and the dependencies
 
@@ -88,7 +88,8 @@ L820–821). Largest lag measured:
   (§7.3, "Checkpoints withheld"), 90.1 s from the commit, so at most 10.2 s from the storage's
   return, within the bound of that moment, which the case asserts.
 - **Across processes** (`a_key_retires_across_processes`), as the caller sees it, polling every
-  2 s: about 7.8 s from the commit's answer. *(The value at the tested commit, to be filled.)*
+  2 s, from the commit's answer to the first log it fetched that holds the inclusion record:
+  7.8 s (7,840 ms in the run of 2026-12-04 02:1x; 7.8 s in the two runs of 2026-12-03).
 
 ## Models and checkers
 
