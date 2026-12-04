@@ -3,10 +3,11 @@
 //!
 //! Each fixture under `tests/fixtures/tessera/` is a small history in the format of
 //! `tessera/docs/history-format.md`, written for one case of §7.2's oracle paragraph (L2133–L2149)
-//! or one of the broken variants of L2450–L2477 that one home in Phase 0a can show, and (`*-v2-*`,
-//! slice tessera-history-v2) for each check that the format's version 2 adds from §1.5 and §1.1.1;
-//! each test asserts that the oracle accepts it, or rejects it naming the check and the event
-//! (`seq`) the case states. `generate.py` beside them writes them (receipts need edition 16's
+//! or one of the broken variants of L2450–L2477 that one home in Phase 0a can show, (`*-v2-*`,
+//! slice tessera-history-v2) for each check that the format's version 2 adds from §1.5 and §1.1.1,
+//! and (slice tessera-history-v2b) for the operation specification `shop-1` (`*-shop-1*`), the
+//! invocation `close` (§1.4, §1.5) and stale reads (`*-stale-*`, §2.3); each test asserts that the
+//! oracle accepts it, or rejects it naming the check and the event (`seq`) the case states. `generate.py` beside them writes them (receipts need edition 16's
 //! encoding). `gate/` holds histories that gate runs wrote and the checker accepts, kept as they
 //! were written.
 //!
@@ -97,6 +98,16 @@ accept! {
     v2_reservations: "a-v2-reservations.jsonl",
     // Version 2: the gate run across processes in which a key retires (TM4's slice 4g).
     gate_tm4_retirement: "gate/tm4-retirement.jsonl",
+    // shop-1: stock, shipments (one rejected for want of stock, one of an absent label), a new
+    // object's reference, a price list, zero bytes, a read and a failing query of a count.
+    shop_1: "a-shop-1.jsonl",
+    // Version 2, §1.4 'A caller's close', §1.5 'Closing a session': a caller's close of its recorded
+    // session, its gap token ClosedSession, a close found already committed, the authority's
+    // certified close, an unverified close refused.
+    v2_close: "a-v2-close.jsonl",
+    // §2.3 'Stale reads': an older state without a minimum, NoCachedValue below it and in another
+    // lineage, the state at the minimum, MutationRequiresRequest, Unavailable.
+    stale_reads: "a-stale-reads.jsonl",
 }
 
 reject! {
@@ -168,6 +179,21 @@ reject! {
     v2_block_outside_every_reservation: "r-v2-block-outside-reservations.jsonl" => Reservation at 7,
     v2_range_number_out_of_order: "r-v2-range-number-out-of-order.jsonl" => Reservation at 3,
     v2_range_given_again: "r-v2-range-given-again.jsonl" => Reservation at 4,
+    // shop-1: a stock:count: whose result is off; a ship:of: that ships more than is held; a new
+    // object's reference to an OID outside the reservations held when it commits (§1.1.1).
+    shop_1_stock_result_off: "r-shop-1-stock-result-off.jsonl" => Outcome at 7,
+    shop_1_ships_more_than_held: "r-shop-1-ships-more-than-held.jsonl" => Outcome at 7,
+    shop_1_reference_outside_reservations: "r-shop-1-reference-outside-reservations.jsonl" => Outcome at 4,
+    // Version 2, §1.5 'Closing a session', §0.1: a key of a session runs after a caller saw it
+    // closed; §1.4 'A caller's close': another caller's uncertified close; closed with no close.
+    v2_completes_after_closed_received: "r-v2-completes-after-closed-received.jsonl" => RealTime at 10,
+    v2_close_by_another_caller: "r-v2-close-by-another-caller.jsonl" => Closure at 8,
+    v2_closed_without_close: "r-v2-closed-without-close.jsonl" => Unexplained at 7,
+    // §2.3: a stale read answering a state its revision does not have; one below its minimum; one
+    // of a query that would store, answered with the stored state.
+    stale_read_wrong_state: "r-stale-read-wrong-state.jsonl" => StaleRead at 10,
+    stale_read_below_minimum: "r-stale-read-below-minimum.jsonl" => StaleRead at 10,
+    stale_read_that_stores: "r-stale-read-that-stores.jsonl" => StaleRead at 10,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -180,6 +206,29 @@ fn v2_header_t_retire_too_short() {
             .iter()
             .any(|f| f.check == Check::Header && f.seq.is_none() && f.message.contains("T_retire")),
         "the header's T_retire must be rejected:\n{v}"
+    );
+}
+
+/// The header names an operation specification the checker does not know: the history is read,
+/// and refused as one it cannot decide, at no event (§7.2, L2131: the results are computed again).
+#[test]
+fn an_unknown_operation_specification_is_unsupported() {
+    use tessera_support::history::History;
+    use tessera_support::oracle::check;
+    let text = std::fs::read_to_string(fixture("a-race-and-retry.jsonl"))
+        .expect("a fixture")
+        .replace(
+            "\"operations\": \"stock-1\", \"timeline\": 1, \"home\": 2, \"initial\": {\"count\": 0}",
+            "\"operations\": \"vending-3\", \"timeline\": 1, \"home\": 2, \"initial\": {\"coins\": [1, 2]}",
+        );
+    assert!(text.contains("vending-3"), "the header was rewritten");
+    let h = History::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+    let v = check(&h);
+    assert!(
+        v.rejections.iter().any(|f| f.check == Check::Unsupported
+            && f.seq.is_none()
+            && f.message.contains("vending-3")),
+        "an unknown specification must be refused as unsupported:\n{v}"
     );
 }
 
@@ -249,6 +298,31 @@ fn malformed_input_names_its_line() {
             1,
         ),
         (format!("{header}\n[1, 2]\n"), 2),
+        // A stale read names its minimum position or null.
+        (
+            format!(
+                "{header}\n{{\"seq\": 1, \"kind\": \"invoke\", \"caller\": \"r\", \"connection\": 1, \"attempt\": \"a\", \
+                 \"op\": \"readStale\", \"query\": {{\"receiver\": \"{oid}\", \"selector\": \"count\", \"args\": []}}}}\n",
+                oid = "00000000000000020000000000000001"
+            ),
+            2,
+        ),
+        // A stale answer names the state it read: revision, timeline and lineage.
+        (
+            format!(
+                "{header}\n{{\"seq\": 1, \"kind\": \"reply\", \"connection\": 1, \"attempt\": \"a\", \"response\": \
+                 {{\"kind\": \"stale\", \"result\": 1, \"revision\": 3, \"timeline\": 1}}}}\n"
+            ),
+            2,
+        ),
+        // shop-1's initial counts are non-negative Integers.
+        (
+            header
+                .replace("stock-1", "shop-1")
+                .replace("{\"count\": 0}", "{\"items\": {\"widget\": -1}}"),
+            1,
+        ),
+        (header.replace("stock-1", "shop-1"), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -287,6 +361,8 @@ fn what_the_version_does_not_know_names_its_line() {
         )
     };
     let tick = entry(1, "tick", r#"{"committed": 0, "reading": 5}"#);
+    let close = "{\"seq\": 1, \"kind\": \"invoke\", \"caller\": \"authority\", \"connection\": 5, \"attempt\": \"c\", \
+                 \"op\": \"close\", \"session\": 5, \"certified\": true}";
     let cases = [
         (format!("{v1}\n{tick}\n"), 2),
         (format!("{v1}\n{}\n", status(8)), 2),
@@ -327,6 +403,20 @@ fn what_the_version_does_not_know_names_its_line() {
             ),
             2,
         ),
+        // Version 2's invocation close and its reply closed, in a version 1 history; a close
+        // without its certified.
+        (format!("{v1}\n{close}\n"), 2),
+        (
+            format!(
+                "{v1}\n{{\"seq\": 1, \"kind\": \"reply\", \"connection\": 5, \"attempt\": \"c\", \"response\": \
+                 {{\"kind\": \"closed\"}}}}\n"
+            ),
+            2,
+        ),
+        (
+            format!("{v2}\n{}\n", close.replace(", \"certified\": true", "")),
+            2,
+        ),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -336,6 +426,8 @@ fn what_the_version_does_not_know_names_its_line() {
         History::parse(&format!("{v2}\n{}\n", status(answer)))
             .unwrap_or_else(|e| panic!("answer {answer} in version 2: {e}"));
     }
+    History::parse(&format!("{v2}\n{close}\n"))
+        .unwrap_or_else(|e| panic!("a close in version 2: {e}"));
 }
 
 /// Every fixture is accepted or rejected as its name says (`a-*`, `r-*`), and every one has a
@@ -358,7 +450,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 68, "the fixtures generate.py writes");
+    assert_eq!(n, 80, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

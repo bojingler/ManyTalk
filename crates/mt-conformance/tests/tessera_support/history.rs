@@ -8,10 +8,17 @@
 //! (Appendix A); the entries `retirement` (`keys`: each a `keyDigest`, the key where the log holds
 //! its completion, and a `disposition`), `sessionControl` (`close`, `compact`), `tick`,
 //! `checkpointControl` (`cut`, `inclusion`) and `rangeReservation`; and the status answers 8 and
-//! 9, `RetiredRequest` with its disposition (the port's edition MT-1, beside edition 16's R8). The
-//! responses `closedSession`, `retiredRequest` and `sessionRetired` are read in both versions, as
-//! the version 1 reader read them before version 2 adopted them. Nothing of version 1 changes
-//! meaning in version 2.
+//! 9, `RetiredRequest` with its disposition (the port's edition MT-1, beside edition 16's R8); and
+//! the invocation `close`, a request to close a session at the home (§1.4 'A caller's close', §1.5
+//! 'Closing a session'), with its reply `closed`. The responses `closedSession`, `retiredRequest`
+//! and `sessionRetired` are read in both versions, as the version 1 reader read them before version
+//! 2 adopted them, and so are the stale read `readStale` (§2.3) and its answers `stale` and
+//! `noCachedValue`, which version 1 defined. Nothing of version 1 changes meaning in version 2.
+//!
+//! The header's `operations` names the operation specification, `stock-1` or `shop-1`, and its
+//! `initial` the starting state, read by the specification: `{"count": n}` for `stock-1`,
+//! `{"items": {label: count, ...}}` for `shop-1`. The `initial` of a specification the reader does
+//! not know is not read; the oracle refuses such a history as one it cannot decide.
 //!
 //! Where the format leaves a form open, the reader takes each that the specification allows: a
 //! committed reply and a committed outcome may leave out their instructions (the entry's
@@ -19,6 +26,7 @@
 //! `H(TCE(QUERY))`, R8's subject, and its result as a value or as `{"kind": "committed",
 //! "result": …}`. `time`, `node` and other fields the checker does not use are ignored.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use super::json::Json;
@@ -151,12 +159,40 @@ pub struct Query {
     pub args: Vec<Value>,
 }
 
+/// A position of the home a stale read names as its minimum (§2.3): a recovery lineage, a
+/// timeline and a revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position {
+    pub lineage: u64,
+    pub timeline: u64,
+    pub revision: u64,
+}
+
 /// What an invocation asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
-    Request { key: Key, binding: Binding },
-    Lookup { key: Key, binding: Binding },
+    Request {
+        key: Key,
+        binding: Binding,
+    },
+    Lookup {
+        key: Key,
+        binding: Binding,
+    },
     Query(Query),
+    /// A stale read (§2.3): a query in a strict query's form, and the minimum position or none.
+    ReadStale {
+        query: Query,
+        minimum: Option<Position>,
+    },
+    /// Version 2: a request to close `session` at the home (§1.4 'A caller's close', §1.5
+    /// 'Closing a session'), from the invocation's `caller`; `certified` where the requester
+    /// presents the identity authority's certification that the session is closed at the
+    /// authority (§1.5 'Evidence for closing a session at a home').
+    Close {
+        session: u64,
+        certified: bool,
+    },
 }
 
 /// The disposition of a retired request (§1.4).
@@ -223,6 +259,19 @@ pub enum Response {
     SessionRetired {
         disposition: Option<Disposition>,
     },
+    /// A stale read's answer (§2.3): the query's result, and the state it was read at.
+    Stale {
+        result: Value,
+        revision: u64,
+        timeline: u64,
+        lineage: u64,
+    },
+    /// A stale read's refusal (§2.3): the replica holds no applied state at the minimum position,
+    /// of its lineage or timeline, or the code the read needs.
+    NoCachedValue,
+    /// Version 2: the reply to a `close`: the home has committed the session's close, or had
+    /// committed it before (§1.5 'Closing a session').
+    Closed,
 }
 
 impl Response {
@@ -246,6 +295,9 @@ impl Response {
             Response::ClosedSession => "closedSession",
             Response::RetiredRequest { .. } => "retiredRequest",
             Response::SessionRetired { .. } => "sessionRetired",
+            Response::Stale { .. } => "stale",
+            Response::NoCachedValue => "noCachedValue",
+            Response::Closed => "closed",
         }
     }
 }
@@ -422,15 +474,28 @@ pub struct Profile {
     pub inclusion_lag_micros: Option<u64>,
 }
 
+/// The starting state the header's `initial` gives, read by the operation specification its
+/// `operations` names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Initial {
+    /// `stock-1`: the stock's count.
+    Count(i128),
+    /// `shop-1`: each label's count, a non-negative Integer.
+    Items(BTreeMap<String, i128>),
+    /// A specification the reader does not know: its `initial` is not read.
+    Unknown,
+}
+
 /// The header.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
     /// The format's version, 1 or 2.
     pub version: u64,
+    /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
     pub timeline: u64,
     pub home: u64,
-    pub initial_count: i128,
+    pub initial: Initial,
     pub voters: u64,
     pub max_batch: u64,
     pub profile: Profile,
@@ -746,7 +811,7 @@ fn disposition(j: &Json) -> R<Option<Disposition>> {
     }
 }
 
-fn response(r: &Json) -> R<Response> {
+fn response(r: &Json, version: u64) -> R<Response> {
     let kind = string(r, "kind")?;
     let receipt = |r: &Json| -> R<Vec<u8>> {
         match value(field(r, "receipt")?)? {
@@ -805,6 +870,19 @@ fn response(r: &Json) -> R<Response> {
         "sessionRetired" => Response::SessionRetired {
             disposition: disposition(r)?,
         },
+        "stale" => Response::Stale {
+            result: value(field(r, "result")?)?,
+            revision: uint(r, "revision")?,
+            timeline: uint(r, "timeline")?,
+            lineage: uint(r, "lineage")?,
+        },
+        "noCachedValue" => Response::NoCachedValue,
+        "closed" if version >= 2 => Response::Closed,
+        "closed" => {
+            return Err(format!(
+                "a response \"closed\", which version {version} of the format does not know"
+            ));
+        }
         other => return Err(format!("a response of an unknown kind {other:?}")),
     })
 }
@@ -1013,6 +1091,42 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
     })
 }
 
+/// The header's `initial`, read by the operation specification: `stock-1`'s `count`, an
+/// Integer; `shop-1`'s `items`, an object from each label to its count, a non-negative Integer.
+fn initial(operations: &str, initial: &Json) -> R<Initial> {
+    Ok(match operations {
+        "stock-1" => match value(field(initial, "count")?)? {
+            Value::Int(n) => Initial::Count(n),
+            _ => return Err("\"initial\": \"count\" is not an Integer".into()),
+        },
+        "shop-1" => match field(initial, "items")? {
+            Json::Obj(members) => {
+                let mut items = BTreeMap::new();
+                for (label, count) in members {
+                    match value(count)? {
+                        Value::Int(n) if n >= 0 => {
+                            items.insert(label.clone(), n);
+                        }
+                        _ => {
+                            return Err(format!(
+                                "\"initial\": \"items\": the count of {label:?} is not a non-negative Integer"
+                            ));
+                        }
+                    }
+                }
+                Initial::Items(items)
+            }
+            other => {
+                return Err(format!(
+                    "\"initial\": \"items\" is {}, not an object from labels to counts",
+                    other.kind()
+                ));
+            }
+        },
+        _ => Initial::Unknown,
+    })
+}
+
 fn header(j: &Json) -> R<Header> {
     if string(j, "format")? != "tessera-history" {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
@@ -1021,11 +1135,8 @@ fn header(j: &Json) -> R<Header> {
     if !(1..=2).contains(&version) {
         return Err(format!("the header's \"version\" is {version}, not 1 or 2"));
     }
-    let initial = field(j, "initial")?;
-    let count = match value(field(initial, "count")?)? {
-        Value::Int(n) => n,
-        _ => return Err("\"initial\": \"count\" is not an Integer".into()),
-    };
+    let operations = string(j, "operations")?;
+    let initial = initial(&operations, field(j, "initial")?)?;
     let p = field(j, "profile")?;
     // Version 2's fields of the profile; version 1 has none of them, and they are not read there.
     let v2 = |name: &str, read: &dyn Fn(&Json, &str) -> R<u64>| -> R<Option<u64>> {
@@ -1046,10 +1157,10 @@ fn header(j: &Json) -> R<Header> {
     };
     Ok(Header {
         version,
-        operations: string(j, "operations")?,
+        operations,
         timeline: uint(j, "timeline")?,
         home: uint(j, "home")?,
-        initial_count: count,
+        initial,
         voters: uint(j, "voters")?,
         max_batch: uint(j, "maxBatch")?,
         profile: Profile {
@@ -1079,6 +1190,40 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
                     binding: binding(j)?,
                 },
                 "query" => Op::Query(query(field(j, "query")?).map_err(|e| format!("query: {e}"))?),
+                "readStale" => Op::ReadStale {
+                    query: query(field(j, "query")?).map_err(|e| format!("query: {e}"))?,
+                    minimum: match field(j, "minimum")? {
+                        Json::Null => None,
+                        m @ Json::Obj(_) => Some(Position {
+                            lineage: uint(m, "lineage").map_err(|e| format!("minimum: {e}"))?,
+                            timeline: uint(m, "timeline").map_err(|e| format!("minimum: {e}"))?,
+                            revision: uint(m, "revision").map_err(|e| format!("minimum: {e}"))?,
+                        }),
+                        other => {
+                            return Err(format!(
+                                "\"minimum\" is {}, not a position or null",
+                                other.kind()
+                            ));
+                        }
+                    },
+                },
+                "close" if version >= 2 => Op::Close {
+                    session: uint(j, "session")?,
+                    certified: match field(j, "certified")? {
+                        Json::Bool(b) => *b,
+                        other => {
+                            return Err(format!(
+                                "\"certified\" is {}, not a boolean",
+                                other.kind()
+                            ));
+                        }
+                    },
+                },
+                "close" => {
+                    return Err(format!(
+                        "an invocation of op \"close\", which version {version} of the format does not know"
+                    ));
+                }
                 other => return Err(format!("an invocation of an unknown op {other:?}")),
             };
             Body::Invoke {
@@ -1091,7 +1236,8 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
         "reply" => Body::Reply {
             connection: uint(j, "connection")?,
             attempt: ident(j, "attempt")?,
-            response: response(field(j, "response")?).map_err(|e| format!("response: {e}"))?,
+            response: response(field(j, "response")?, version)
+                .map_err(|e| format!("response: {e}"))?,
         },
         "dropped" => Body::Dropped {
             connection: uint(j, "connection")?,
