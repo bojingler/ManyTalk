@@ -63,6 +63,14 @@
 pub mod a64;
 pub mod x64;
 mod compile;
+mod compile_x64;
+
+// The templates a build runs (ADR-036's notes of slice WS-J2a): x86-64's on x86-64, arm64's
+// elsewhere; both compile, and are tested as bytes, on every system.
+#[cfg(not(target_arch = "x86_64"))]
+use compile as templates;
+#[cfg(target_arch = "x86_64")]
+use compile_x64 as templates;
 #[cfg(test)]
 mod tests;
 
@@ -421,7 +429,7 @@ impl Region {
     pub fn new(budget: usize, stress: bool) -> Result<Arc<Region>, Refused> {
         let budget = budget.clamp(MIN_BUDGET, MAX_BUDGET);
         let mut region = CodeRegion::new(PREFIX + budget)?;
-        let prefix = compile::prefix();
+        let prefix = templates::prefix();
         if prefix.bytes.len() > PREFIX {
             return Err(Refused("no room for the trampolines".to_string()));
         }
@@ -1024,7 +1032,7 @@ impl Jit {
         }
         let started = std::time::Instant::now();
         let sites = table.sites;
-        let compiled = compile::compile(
+        let compiled = templates::compile(
             info,
             region.stress,
             region.exit,

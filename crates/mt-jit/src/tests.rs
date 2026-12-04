@@ -1,15 +1,27 @@
-//! The crate's tests: the region's W^X and coherence on arm64 (C.5's items 2 to 4 in the test
-//! binary), the frame record's tag bytes as compiled code reads them, the trampoline and the
-//! compiler's entry points and refusals. The templates' behaviour on real frames is tested through
-//! `mt-interp` with the image (doits with the JIT on, off and under the exit stress; the image
-//! suite against the reference executor).
+//! The crate's tests: the region's W^X and coherence (C.5's items 2 to 4 in the test binary, on
+//! macOS on arm64 and on Windows on x86-64), the frame record's tag bytes as compiled code reads
+//! them, the trampolines and both architectures' entry points, continuations and refusals — the
+//! same for every method on both (slice WS-J2a) —, and the x86-64 golden listing. The templates'
+//! behaviour on real frames is tested through `mt-interp` with the image (doits with the JIT on,
+//! off and under the exit stress; the image suite against the reference executor).
 
 use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::Oop;
 use mt_process::{Frame, FrameKind, Marker, NativeKind};
 
-use super::compile::{self, MethodInfo};
+use super::compile::{self, MethodInfo, Output};
+use super::compile_x64;
 use super::{CompileError, Helpers};
+
+/// A template set's compiler (`compile.rs`'s and `compile_x64.rs`'s `compile`).
+type CompileFn =
+    fn(&MethodInfo<'_>, bool, usize, usize, Helpers, u32) -> Result<Output, CompileError>;
+
+/// Both template sets, with the bytes of a branch to a label (an entry point's stress exit).
+const ARCHITECTURES: [(&str, CompileFn, u32); 2] = [
+    ("arm64", compile::compile, 4),
+    ("x86-64", compile_x64::compile, 5),
+];
 
 fn bytecodes(instrs: &[Instruction]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -52,6 +64,9 @@ fn the_trampolines_assemble() {
     let prefix = compile::prefix();
     assert!(prefix.exit > 0 && prefix.exit < prefix.helper && prefix.helper < prefix.bytes.len());
     assert_eq!(prefix.bytes.len() % 4, 0);
+    assert!(prefix.bytes.len() <= super::PREFIX);
+    let prefix = compile_x64::prefix();
+    assert!(prefix.exit > 0 && prefix.exit < prefix.helper && prefix.helper < prefix.bytes.len());
     assert!(prefix.bytes.len() <= super::PREFIX);
 }
 
@@ -97,42 +112,50 @@ fn the_entry_points_are_b1s_with_their_depths() {
         num_args: 0,
         literals: 1,
     };
-    let out = compile::compile(&info, false, 0x1000, 0x2000, helpers(), 0).unwrap();
-    let pcs: Vec<(u32, u32)> = out.entries.iter().map(|e| (e.pc, e.depth)).collect();
-    let decoded: Vec<u32> = {
-        let mut pcs = Vec::new();
-        let mut pc = 0;
-        while pc < code.len() {
-            pcs.push(pc as u32);
-            pc = Instruction::decode(&code, pc).unwrap().1;
+    for (arch, compile, branch) in ARCHITECTURES {
+        let out = compile(&info, false, 0x1000, 0x2000, helpers(), 0).unwrap();
+        let pcs: Vec<(u32, u32)> = out.entries.iter().map(|e| (e.pc, e.depth)).collect();
+        let decoded: Vec<u32> = {
+            let mut pcs = Vec::new();
+            let mut pc = 0;
+            while pc < code.len() {
+                pcs.push(pc as u32);
+                pc = Instruction::decode(&code, pc).unwrap().1;
+            }
+            pcs
+        };
+        // pc 0 (depth 0); the pc after the first push, whose check can miss (depth 1, finding 4 of
+        // the review of slice WS-J1a); the sendSpecial's own pc (depth 2) and the pc after it, the
+        // send's own (depth 1); the pc after the send (depth 1, the return).
+        assert_eq!(
+            pcs,
+            vec![
+                (decoded[0], 0),
+                (decoded[1], 1),
+                (decoded[2], 2),
+                (decoded[3], 1),
+                (decoded[4], 1)
+            ]
+        );
+        assert_eq!(out.max_depth, 2);
+        assert!(out.entries.iter().all(|e| e.entry == e.resume));
+        // Two send sites, each continuing at the entry point after it (slice WS-J1b).
+        let conts: Vec<(u32, u32)> = out.conts.iter().map(|c| (c.pc, c.depth)).collect();
+        assert_eq!(conts, vec![(decoded[3], 1), (decoded[4], 1)]);
+        for c in &out.conts {
+            let e = out.entries.iter().find(|e| e.pc == c.pc).unwrap();
+            assert_eq!(c.entry, e.entry);
         }
-        pcs
-    };
-    // pc 0 (depth 0); the pc after the first push, whose check can miss (depth 1, finding 4 of
-    // the review of slice WS-J1a); the sendSpecial's own pc (depth 2) and the pc after it, the
-    // send's own (depth 1); the pc after the send (depth 1, the return).
-    assert_eq!(
-        pcs,
-        vec![
-            (decoded[0], 0),
-            (decoded[1], 1),
-            (decoded[2], 2),
-            (decoded[3], 1),
-            (decoded[4], 1)
-        ]
-    );
-    assert_eq!(out.max_depth, 2);
-    assert!(out.entries.iter().all(|e| e.entry == e.resume));
-    // Two send sites, each continuing at the entry point after it (slice WS-J1b).
-    let conts: Vec<(u32, u32)> = out.conts.iter().map(|c| (c.pc, c.depth)).collect();
-    assert_eq!(conts, vec![(decoded[3], 1), (decoded[4], 1)]);
-    for c in &out.conts {
-        let e = out.entries.iter().find(|e| e.pc == c.pc).unwrap();
-        assert_eq!(c.entry, e.entry);
+        // Under the stress each entry's resumption lies past its stress exit.
+        let stressed = compile(&info, true, 0x1000, 0x2000, helpers(), 0).unwrap();
+        assert!(
+            stressed
+                .entries
+                .iter()
+                .all(|e| e.resume == e.entry + branch),
+            "{arch}"
+        );
     }
-    // Under the stress each entry's resumption lies past its stress exit.
-    let stressed = compile::compile(&info, true, 0x1000, 0x2000, helpers(), 0).unwrap();
-    assert!(stressed.entries.iter().all(|e| e.resume == e.entry + 4));
 }
 
 #[test]
@@ -146,34 +169,527 @@ fn unverified_and_unresolved_code_is_refused() {
             literals: 0,
         }
     }
-    // A pop of nothing.
-    let code = bytecodes(&[I::Pop, I::ReturnMethod]);
-    assert_eq!(
-        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
-        Some(CompileError::Unverified)
+    for (_, compile, _) in ARCHITECTURES {
+        // A pop of nothing.
+        let code = bytecodes(&[I::Pop, I::ReturnMethod]);
+        assert_eq!(
+            compile(&info(&code), false, 0, 0, helpers(), 0).err(),
+            Some(CompileError::Unverified)
+        );
+        // Depths that disagree where two paths meet: true jumps over a push.
+        let code = bytecodes(&[
+            I::PushTrue,
+            I::JumpIfTrue(1),
+            I::PushNil,
+            I::PushNil,
+            I::ReturnMethod,
+        ]);
+        assert_eq!(
+            compile(&info(&code), false, 0, 0, helpers(), 0).err(),
+            Some(CompileError::Unverified)
+        );
+        // A jump past the end.
+        let code = bytecodes(&[I::Jump(200), I::PushNil, I::ReturnMethod]);
+        assert_eq!(
+            compile(&info(&code), false, 0, 0, helpers(), 0).err(),
+            Some(CompileError::Unresolved)
+        );
+        assert_eq!(
+            compile(&info(&[]), false, 0, 0, helpers(), 0).err(),
+            Some(CompileError::Undecodable)
+        );
+    }
+}
+
+/// Generated methods (slice WS-J2a): straight-line code over every instruction, conditional
+/// jumps over balanced bodies, loops, jumps over unreached code and every return, with indexes
+/// now and then beyond the method's temporaries or literals.
+mod generated {
+    use mt_bytecode::{Instruction, SpecialSelector};
+
+    pub(super) struct Rng(pub(super) u64);
+
+    impl Rng {
+        pub(super) fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        pub(super) fn below(&mut self, n: u64) -> u64 {
+            if n == 0 { 0 } else { self.next() % n }
+        }
+    }
+
+    /// What each instruction does to the operand stack: operands it takes, operands it leaves.
+    fn effect(ins: &Instruction) -> (u32, u32) {
+        use Instruction as I;
+        match *ins {
+            I::StoreReceiverVariable(_)
+            | I::StoreTemporary(_)
+            | I::StoreOuterTemporary { .. }
+            | I::StoreGlobal(_) => (1, 1),
+            I::PopStoreReceiverVariable(_)
+            | I::PopStoreTemporary(_)
+            | I::PopStoreOuterTemporary { .. }
+            | I::PopStoreGlobal(_)
+            | I::PopBindTemporary(_)
+            | I::Pop
+            | I::JumpIfTrue(_)
+            | I::JumpIfFalse(_)
+            | I::ReturnMethod
+            | I::ReturnBlock
+            | I::ReturnNonLocal => (1, 0),
+            I::Dup => (1, 2),
+            I::SendSpecial(_) => (2, 1),
+            I::Send { arity, .. } | I::SuperSend { arity, .. } => (u32::from(arity) + 1, 1),
+            I::CreateBlock { copied, .. } => (u32::from(copied), 1),
+            I::Jump(_) | I::JumpBackward(_) => (0, 0),
+            _ => (0, 1),
+        }
+    }
+
+    pub(super) struct Gen {
+        pub(super) rng: Rng,
+        pub(super) temps: u16,
+        pub(super) literals: u16,
+    }
+
+    impl Gen {
+        /// One instruction (no jump, no return) at `depth`, appended: the depth after it.
+        fn one(&mut self, depth: u32, out: &mut Vec<u8>) -> u32 {
+            use Instruction as I;
+            let (t, l) = (self.temps, self.literals.max(1));
+            let r = &mut self.rng;
+            let wild = r.below(40) == 0;
+            let tn = if wild {
+                t + r.below(3) as u16
+            } else {
+                r.below(u64::from(t.max(1))) as u16
+            };
+            let ln = if wild {
+                l + r.below(3) as u16
+            } else {
+                r.below(u64::from(l)) as u16
+            };
+            let temp = t > 0 || wild;
+            loop {
+                let (level, index) = (r.below(3) as u16, r.below(5) as u16);
+                let ins = match r.below(28) {
+                    0 if temp => I::PushTemporary(tn),
+                    1 => I::PushReceiverVariable(r.below(10) as u16),
+                    2 => I::PushLiteral(ln),
+                    3 => I::PushGlobal(ln),
+                    4 => I::PushOuterTemporary { level, index },
+                    5 => I::PushSelf,
+                    6 => I::PushNil,
+                    7 => I::PushTrue,
+                    8 => I::PushFalse,
+                    9 if r.below(4) == 0 => I::PushThisContext,
+                    10 if depth >= 1 && temp => I::StoreTemporary(tn),
+                    11 if depth >= 1 && temp => I::PopStoreTemporary(tn),
+                    12 if depth >= 1 && temp => I::PopBindTemporary(tn),
+                    13 if depth >= 1 => I::StoreReceiverVariable(r.below(10) as u16),
+                    14 if depth >= 1 => I::PopStoreReceiverVariable(r.below(10) as u16),
+                    15 if depth >= 1 => I::StoreOuterTemporary { level, index },
+                    16 if depth >= 1 => I::PopStoreOuterTemporary { level, index },
+                    17 if depth >= 1 && r.below(3) == 0 => I::StoreGlobal(ln),
+                    18 if depth >= 1 && r.below(3) == 0 => I::PopStoreGlobal(ln),
+                    19 | 20 if depth >= 2 => {
+                        I::SendSpecial(SpecialSelector::ALL[r.below(14) as usize])
+                    }
+                    21 | 22 => {
+                        let arity = r.below(4) as u16;
+                        if depth < u32::from(arity) + 1 {
+                            continue;
+                        }
+                        if r.below(4) == 0 {
+                            I::SuperSend {
+                                selector: ln,
+                                arity,
+                            }
+                        } else {
+                            I::Send {
+                                selector: ln,
+                                arity,
+                            }
+                        }
+                    }
+                    23 => {
+                        let copied = if r.below(6) == 0 {
+                            r.below(u64::from(depth) + 1) as u16
+                        } else {
+                            0
+                        };
+                        I::CreateBlock { block: ln, copied }
+                    }
+                    24 | 25 if depth >= 1 => I::Pop,
+                    26 if depth >= 1 => I::Dup,
+                    // A large operand: a long encoding.
+                    27 if r.below(8) == 0 => I::PushLiteral(300 + r.below(200) as u16),
+                    _ => continue,
+                };
+                let (takes, leaves) = effect(&ins);
+                ins.encode(out);
+                return depth - takes + leaves;
+            }
+        }
+
+        /// `len` pieces of code that leave `depth` as they found it.
+        fn balanced(&mut self, depth: u32, len: u32, nest: u32, out: &mut Vec<u8>) {
+            use Instruction as I;
+            let mut d = depth;
+            for _ in 0..len {
+                match self.rng.below(12) {
+                    0 if nest > 0 => {
+                        I::PushTrue.encode(out);
+                        let mut body = Vec::new();
+                        let inner = 1 + self.rng.below(6) as u32;
+                        self.balanced(d, inner, nest - 1, &mut body);
+                        let over = body.len() as u16;
+                        if self.rng.below(2) == 0 {
+                            I::JumpIfTrue(over).encode(out);
+                        } else {
+                            I::JumpIfFalse(over).encode(out);
+                        }
+                        out.extend_from_slice(&body);
+                    }
+                    1 if nest > 0 => {
+                        let start = out.len();
+                        let inner = 1 + self.rng.below(6) as u32;
+                        self.balanced(d, inner, nest - 1, out);
+                        // The jump's distance counts its own bytes, whose form depends on it.
+                        let mut back = (out.len() - start + 2) as u16;
+                        loop {
+                            let mut j = Vec::new();
+                            I::JumpBackward(back).encode(&mut j);
+                            let want = (out.len() + j.len() - start) as u16;
+                            if want == back {
+                                out.extend_from_slice(&j);
+                                break;
+                            }
+                            back = want;
+                        }
+                    }
+                    2 if nest > 0 => {
+                        let mut dead = Vec::new();
+                        let mut dd = d;
+                        for _ in 0..1 + self.rng.below(3) {
+                            dd = self.one(dd, &mut dead);
+                        }
+                        I::Jump(dead.len() as u16).encode(out);
+                        out.extend_from_slice(&dead);
+                    }
+                    _ => d = self.one(d, out),
+                }
+            }
+            for _ in depth..d {
+                I::Pop.encode(out);
+            }
+            for _ in d..depth {
+                I::PushNil.encode(out);
+            }
+        }
+
+        /// A method: a balanced body, then a return of any kind or none.
+        pub(super) fn method(&mut self) -> Vec<u8> {
+            use Instruction as I;
+            let mut out = Vec::new();
+            let len = if self.rng.below(30) == 0 {
+                400 + self.rng.below(800)
+            } else {
+                1 + self.rng.below(40)
+            };
+            self.balanced(0, len as u32, 3, &mut out);
+            match self.rng.below(5) {
+                0 => {}
+                1 => [I::PushSelf, I::ReturnBlock]
+                    .iter()
+                    .for_each(|i| i.encode(&mut out)),
+                2 => [I::PushNil, I::ReturnNonLocal]
+                    .iter()
+                    .for_each(|i| i.encode(&mut out)),
+                _ => [I::PushSelf, I::ReturnMethod]
+                    .iter()
+                    .for_each(|i| i.encode(&mut out)),
+            }
+            out
+        }
+    }
+}
+
+/// Both template sets give every generated method the same answer (slice WS-J2a): refused alike,
+/// or compiled with the same entry points at the same `pc`s and depths, the same continuations
+/// (bound alike) and the same deepest point; the x86-64 code's entries and continuations inside
+/// its bytes, each stress exit one branch long — so `lib.rs`'s contract holds for x86-64's code
+/// as for arm64's, whatever template a method meets.
+#[test]
+fn both_architectures_give_every_method_the_same_entry_points() {
+    use generated::{Gen, Rng};
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let (mut compiled, mut refused) = (0, 0);
+    for _ in 0..3000 {
+        let temps = rng.below(7) as u16;
+        let args = rng.below(u64::from(temps) + 1) as u16;
+        let literals = rng.below(40) as u16;
+        let stress = rng.below(3) == 0;
+        let sites = rng.below(1 << 20) as u32;
+        let code = Gen {
+            rng: Rng(rng.next() | 1),
+            temps,
+            literals,
+        }
+        .method();
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: temps,
+            num_args: args,
+            literals: usize::from(literals),
+        };
+        let (exit, helper) = (0x7F00_1000_0040, 0x7F00_1000_0100);
+        let arm = compile::compile(&info, stress, exit, helper, helpers(), sites);
+        let x64 = compile_x64::compile(&info, stress, exit, helper, helpers(), sites);
+        let (arm, x64) = match (arm, x64) {
+            (Ok(arm), Ok(x64)) => (arm, x64),
+            (arm, x64) => {
+                assert_eq!(arm.err(), x64.err(), "{code:?}");
+                refused += 1;
+                continue;
+            }
+        };
+        compiled += 1;
+        let at =
+            |o: &Output| -> Vec<(u32, u32)> { o.entries.iter().map(|e| (e.pc, e.depth)).collect() };
+        assert_eq!(at(&arm), at(&x64), "{code:?}");
+        let conts = |o: &Output| -> Vec<(u32, u32, bool)> {
+            o.conts
+                .iter()
+                .map(|c| (c.pc, c.depth, c.entry == u32::MAX))
+                .collect()
+        };
+        assert_eq!(conts(&arm), conts(&x64), "{code:?}");
+        assert_eq!(arm.max_depth, x64.max_depth);
+        let len = x64.bytes.len() as u32;
+        for e in &x64.entries {
+            assert!(e.entry < len && e.resume < len);
+            let stress_exit = if stress { 5 } else { 0 };
+            assert_eq!(e.resume, e.entry + stress_exit, "{code:?}");
+        }
+        for c in x64.conts.iter().filter(|c| c.entry != u32::MAX) {
+            assert!(
+                x64.entries
+                    .iter()
+                    .any(|e| e.entry == c.entry && e.pc == c.pc)
+            );
+        }
+    }
+    assert!(
+        compiled > 2500 && refused > 0,
+        "{compiled} compiled, {refused} refused"
     );
-    // Depths that disagree where two paths meet: true jumps over a push.
-    let code = bytecodes(&[
-        I::PushTrue,
-        I::JumpIfTrue(1),
-        I::PushNil,
-        I::PushNil,
-        I::ReturnMethod,
-    ]);
-    assert_eq!(
-        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
-        Some(CompileError::Unverified)
+}
+
+/// A `jumpBackward` to `start` appended to `code`: its distance counts its own bytes, whose
+/// form depends on the distance.
+fn jump_back(code: &mut Vec<u8>, start: usize) {
+    let mut back = (code.len() + 2 - start) as u16;
+    loop {
+        let mut j = Vec::new();
+        Instruction::JumpBackward(back).encode(&mut j);
+        let want = (code.len() + j.len() - start) as u16;
+        if want == back {
+            code.extend_from_slice(&j);
+            return;
+        }
+        back = want;
+    }
+}
+
+/// A method of the golden listing: its name, bytecodes, temporaries, arguments, literals and
+/// whether with the exit stress.
+type Golden = (&'static str, Vec<u8>, u16, u16, usize, bool);
+
+/// The methods of the golden listing: every template (each special selector, every send and
+/// store kind, the jumps, a loop, unreached code, an exit, a block's creation, a return) without
+/// the exit stress, and a loop with sends and a block's return under it.
+fn golden_methods() -> Vec<Golden> {
+    use Instruction as I;
+    let enc = |instrs: &[I], out: &mut Vec<u8>| instrs.iter().for_each(|i| i.encode(out));
+    let mut every = Vec::new();
+    enc(
+        &[
+            I::PushTemporary(0),
+            I::PopStoreTemporary(1),
+            I::PushReceiverVariable(2),
+            I::StoreReceiverVariable(1),
+            I::PopStoreReceiverVariable(0),
+            I::PushLiteral(0),
+            I::PushGlobal(1),
+            I::PopBindTemporary(2),
+            I::StoreTemporary(0),
+            I::Pop,
+            I::PushOuterTemporary { level: 1, index: 0 },
+            I::PushOuterTemporary { level: 2, index: 1 },
+            I::StoreOuterTemporary { level: 1, index: 2 },
+            I::PopStoreOuterTemporary { level: 2, index: 0 },
+            I::PushSelf,
+            I::PushNil,
+            I::PushTrue,
+            I::PushFalse,
+            I::Dup,
+            I::Pop,
+            I::Pop,
+            I::Pop,
+            I::Pop,
+            I::Pop,
+        ],
+        &mut every,
     );
-    // A jump past the end.
-    let code = bytecodes(&[I::Jump(200), I::PushNil, I::ReturnMethod]);
-    assert_eq!(
-        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
-        Some(CompileError::Unresolved)
+    for s in SpecialSelector::ALL {
+        enc(
+            &[
+                I::PushTemporary(0),
+                I::PushTemporary(1),
+                I::SendSpecial(s),
+                I::Pop,
+            ],
+            &mut every,
+        );
+    }
+    enc(
+        &[
+            I::Send {
+                selector: 2,
+                arity: 0,
+            },
+            I::PushTemporary(0),
+            I::Send {
+                selector: 3,
+                arity: 1,
+            },
+            I::PushTemporary(0),
+            I::PushTemporary(1),
+            I::SuperSend {
+                selector: 2,
+                arity: 2,
+            },
+            I::CreateBlock {
+                block: 3,
+                copied: 0,
+            },
+            I::Pop,
+        ],
+        &mut every,
     );
-    assert_eq!(
-        compile::compile(&info(&[]), false, 0, 0, helpers(), 0).err(),
-        Some(CompileError::Undecodable)
+    let mut body = Vec::new();
+    enc(&[I::PushNil, I::Pop], &mut body);
+    enc(
+        &[I::PushTrue, I::JumpIfFalse(body.len() as u16)],
+        &mut every,
     );
+    every.extend_from_slice(&body);
+    enc(
+        &[I::PushFalse, I::JumpIfTrue(body.len() as u16)],
+        &mut every,
+    );
+    every.extend_from_slice(&body);
+    let start = every.len();
+    every.extend_from_slice(&body);
+    jump_back(&mut every, start);
+    enc(&[I::Jump(body.len() as u16)], &mut every);
+    every.extend_from_slice(&body);
+    enc(&[I::PushThisContext, I::Pop, I::ReturnMethod], &mut every);
+
+    // The loop: `[t0 < t1] whileTrue: [self foo]. ^ self` in a block.
+    let mut looping = Vec::new();
+    let mut inner = Vec::new();
+    enc(
+        &[
+            I::PushSelf,
+            I::Send {
+                selector: 0,
+                arity: 0,
+            },
+            I::Pop,
+        ],
+        &mut inner,
+    );
+    let start = looping.len();
+    enc(
+        &[
+            I::PushTemporary(0),
+            I::PushTemporary(1),
+            I::SendSpecial(SpecialSelector::Less),
+        ],
+        &mut looping,
+    );
+    enc(&[I::JumpIfFalse(0)], &mut looping);
+    let over = looping.len();
+    looping.extend_from_slice(&inner);
+    jump_back(&mut looping, start);
+    // The conditional jump's distance, now that the loop's end is known (a jump's operand is
+    // two bytes, whatever its distance).
+    let mut patched = Vec::new();
+    I::JumpIfFalse((looping.len() - over) as u16).encode(&mut patched);
+    looping[over - patched.len()..over].copy_from_slice(&patched);
+    enc(&[I::PushSelf, I::ReturnBlock], &mut looping);
+    vec![
+        ("every template", every, 3, 1, 4, false),
+        ("a loop under the exit stress", looping, 2, 2, 1, true),
+    ]
+}
+
+/// The x86-64 golden listing (`crates/mt-jit/golden/x64.lst`; ADR-036's notes of slice WS-J2a):
+/// the trampolines and [`golden_methods`] as the encoder writes them, compared with the file,
+/// which `tools/x64_golden_check.py` checks against the system's assembler. With
+/// `MANYTALK_UPDATE_GOLDEN=1` the test rewrites the file. Not in the builds that observe every
+/// store, whose stores are jumps to the interpreter.
+#[test]
+fn the_x64_golden_listing_holds() {
+    if mt_heap::STORE_SITE_OBSERVED {
+        return;
+    }
+    let methods = golden_methods();
+    let infos: Vec<(&str, MethodInfo<'_>, bool)> = methods
+        .iter()
+        .map(|(name, code, temps, args, literals, stress)| {
+            let info = MethodInfo {
+                bytecodes: code,
+                num_temps: *temps,
+                num_args: *args,
+                literals: *literals,
+            };
+            (*name, info, *stress)
+        })
+        .collect();
+    let helpers = Helpers {
+        create_block: 0x7F12_3456_7000,
+        send: 0x7F12_3456_8000,
+    };
+    let text = compile_x64::listing(&infos, 0x7F00_1000_0040, 0x7F00_1000_0100, helpers);
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/golden/x64.lst");
+    if std::env::var_os("MANYTALK_UPDATE_GOLDEN").is_some() {
+        std::fs::write(path, &text).expect("the golden listing written");
+        return;
+    }
+    // A checkout may have turned the line ends into the system's.
+    let golden = std::fs::read_to_string(path)
+        .expect("the golden listing (MANYTALK_UPDATE_GOLDEN=1 writes it)")
+        .replace("\r\n", "\n");
+    if golden != text {
+        let (k, (want, got)) = golden
+            .lines()
+            .zip(text.lines())
+            .enumerate()
+            .find(|(_, (a, b))| a != b)
+            .unwrap_or((0, ("(lengths differ)", "")));
+        panic!(
+            "the x86-64 code differs from crates/mt-jit/golden/x64.lst at line {}: {want:?} != \
+             {got:?} (MANYTALK_UPDATE_GOLDEN=1 rewrites it; tools/x64_golden_check.py checks it)",
+            k + 1
+        );
+    }
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
