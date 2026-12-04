@@ -3596,3 +3596,45 @@ evidence bound of 4 KiB. A place goes to the next attempt when the turn that hel
 its entry resolved, where rule 8 lets it go when the evaluation ends; a hold's record shows the
 difference as the time from its staging's end to its release. Not yet: probes and early shedding
 (5d2), and the cache of L2237 (5f).
+
+**Slice 5d2, probes and early shedding (2026-12-04).** Rule 8's probes and early shedding run at the
+leader, as leader memory: `TesseraProbes`, kept by the attempt queue, never logged, checkpointed or
+moved. A staging that takes its place probes each home it fetches from — a fetch of limit zero
+naming the first object it declares there, through the port its fetches take, to the same supplier —
+unless a probe of that home is on its way or was answered less than a deadline ago; a probe takes no
+place, stages nothing and counts toward no bound. It is answered by a reply that verifies within one
+staging deadline of its sending: an answer with no members whose statement verifies as a staged
+answer's does (rule 4), or a statement that nothing is published under the OID, which has no signed
+form and verifies by the supplier's lineage and timeline alone, as received from the supplier
+itself. Any other reply is discarded unread. A probe fails at the end of that deadline, a wake asked
+for before the staging's own, so that, due at the same time, the probe's failure comes first. A
+failure sends the next probe of that home while an attempt that declares an object of it is queued
+(rule 8's 'When'), or one was shed for it while the probe was on its way, which rule 8 allows ('It
+MAY send probes at other times'): probes follow one another while attempts for a silent home keep
+coming, and once it answers, the probe on its way fails within a deadline and the next is answered,
+so shedding ends within one deadline of the recovery and the time of that probe. Before places are
+given, every attempt waiting for one is shed — `NotAdmitted(UnstagedDependency)`, without a place or
+an evaluation, answered from the slot as any attempt whose staging ended — where the leader's own
+last probe of a home it fetches from failed, was sent in its current term, failed no longer than a
+deadline ago, and none was answered since. Nothing else is evidence: not a staging that ended at its
+deadline, not a probe of an earlier term, not what another machine reports, which nothing in the
+port carries. No cache stages anything yet (rule 8's third condition, slice 5f), and Phase 0 has no
+forks (rule 5's exemption). A group whose staging ended before it took a place no longer waits for
+one (`needsPlace` of `TesseraWaitingGroup`). `TesseraProbeTest`, at the gate's deadline of one
+second, on helpers moved up into `TesseraStagingCase`: eight silent keys at four places and a queue
+of nine take the places until the first probe fails, the four that wait are shed then, and a key of
+a healthy home behind them is given a place within a deadline of the first silent staging, with the
+evaluations ahead of it (L2252, L2255: 1,000 ms, against a bound of the deadline and the evaluations
+ahead); retries of the silent keys are each shed at once while the probes follow one another (ten
+attempts shed in all, five probes of the silent home, each failing); a supplier that recovers
+between two probes sees shedding end within a deadline, and a key after it commits (L2256); a new
+leader, after the first crashed, holds no evidence and sheds nothing before its own probe has failed
+(L2257); and a probe of an OID under which nothing is published is answered every time, nothing shed
+(L2260). The slow suppliers of `TesseraStagingTimeTest` answer every probe at once: no probe of them
+fails and nothing is shed (L2253, L2259), and its silent keys, retried more than a deadline after
+the last failure, take places again in their turn (L2251). `TesseraStagingTest`'s silent supplier:
+the attempt that waits behind the silent staging is now shed when the probe fails, and its retry,
+once the supplier answers the next probe, commits. `testOnlyWhatVerifiesAnswersAProbe` of
+`TesseraSupplierTest`: a statement that nothing is published of another lineage, timeline or home, a
+declined fetch, or an answer whose statement does not verify answers no probe. Not yet: observations
+of publication (L2254, 5e), the cache (L2237, L2258, 5f), a probe under protected mode (L2261, TM6).

@@ -243,3 +243,26 @@ TesseraSupplierTest >> testAMachineThatSignsEachMemberIsServedOneMemberToAReply 
 	self assert: one omitted equals: (self sorted: (self oidsOf: (whole members copyFrom: 2 to: 2))).
 	self assert: one stagedBytes equals: whole members first size + TesseraProfile factCharge
 ]
+
+{ #category : #running }
+TesseraSupplierTest >> probeOf: anOid answeredBy: anAnswer [
+	"Whether the home takes anAnswer as the answer to a probe naming anOid (TesseraHome answersProbe:of:; §1.2 rule 8)."
+	^ (home request: #answersProbe:of: with: anAnswer with: anOid) observation value
+]
+
+{ #category : #tests }
+TesseraSupplierTest >> testOnlyWhatVerifiesAnswersAProbe [
+	"§1.2 rule 8, 'Answered or failed' (TM5's slice 5d2): a reply that nothing is published under the probed OID has no signed form and answers the probe by lineage and timeline alone, as received from the supplier itself — of the OID's home, this replica's timeline and recovery lineage; one of another lineage, timeline or home answers none, nor does a declined fetch, an answer with objects whose statement does not verify — the one-replica log knows no group to verify one as —, or anything that is no answer of a supplier."
+	| catalogue revision unpublished |
+	catalogue := self publishCatalogue.
+	revision := self ask: home to: #revision.
+	unpublished := TesseraOids oidOfHome: configuration home serial: configuration highSerial.
+	self assert: (self probeOf: unpublished answeredBy: (TesseraBundle nothingPublishedAt: revision lineage: 1 timeline: configuration timeline home: configuration home)).
+	self assert: (self probeOf: unpublished answeredBy: (self fetch: unpublished limit: 0)).
+	self deny: (self probeOf: unpublished answeredBy: (TesseraBundle nothingPublishedAt: revision lineage: 2 timeline: configuration timeline home: configuration home)).
+	self deny: (self probeOf: unpublished answeredBy: (TesseraBundle nothingPublishedAt: revision lineage: 1 timeline: configuration timeline + 1 home: configuration home)).
+	self deny: (self probeOf: unpublished answeredBy: (TesseraBundle nothingPublishedAt: revision lineage: 1 timeline: configuration timeline home: configuration home + 1)).
+	self deny: (self probeOf: unpublished answeredBy: (TesseraBundle declinedAt: revision lineage: 1 timeline: configuration timeline home: configuration home)).
+	self deny: (self probeOf: catalogue answeredBy: (self fetch: catalogue limit: 0)).
+	self deny: (self probeOf: unpublished answeredBy: #unsupported)
+]

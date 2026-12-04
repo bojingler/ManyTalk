@@ -180,8 +180,9 @@ staged-byte bound, the staging places and the staging deadline of a home's confi
 (`withStagedBytes:places:deadline:`; `TesseraStagingTest`: 512 bytes, one place, 1 ms and 500 ms;
 `TesseraSeveralGroupsTest`: a deadline of 1 s; `TesseraStagingTimeTest`: a deadline of 1 s, the
 profile's 10 s scaled by a tenth, with §7.2's reply times of 4 s and 2 s scaled alike to 0.4 s and
-0.2 s, a supplier slower than the deadline at 2 s, and an attempt queue of nine positions). One
-configuration goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated
-world hosts two groups of three voters on the same three machines, so that a supplier's group can be
-down while the staging home's is not; its second group's voters hold no leases, since the identity
-authority's genesis names one group.
+0.2 s, a supplier slower than the deadline at 2 s, and an attempt queue of nine positions;
+`TesseraProbeTest`: a deadline of 1 s and an attempt queue of nine positions). One configuration
+goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts
+two groups of three voters on the same three machines, so that a supplier's group can be down while
+the staging home's is not; its second group's voters hold no leases, since the identity authority's
+genesis names one group.

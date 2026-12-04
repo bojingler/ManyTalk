@@ -247,8 +247,8 @@ TesseraStagingTest >> testAStagingSlowerThanItsDeadlineEndsUnstaged [
 
 { #category : #tests }
 TesseraStagingTest >> testASilentSupplierHoldsAPlaceOnlyUntilTheDeadline [
-	"§1.2 rules 6 and 8, §2.5 claim 2 (TM5's slice 5b3b; §7.8's case of a silent supplier): at a home of one staging place and a deadline of 500 ms, with the leader's replica of the first home silenced, an attempt that declares the catalogue takes the place and fetches into silence; an attempt of another key that declares nothing is served at once behind it, and a third that declares the catalogue waits at its position for the place. The supplier answers again before the deadline, but the lost fetch is not made again: at the deadline the first attempt ends NotAdmitted(UnstagedDependency) and releases the place, and the third is staged and admitted."
-	| catalogue stager silent plain waiting served refused admitted |
+	"§1.2 rules 6 and 8, §2.5 claim 2 (TM5's slices 5b3b and 5d2; §7.8's case of a silent supplier): at a home of one staging place and a deadline of 500 ms, with the leader's replica of the first home silenced, an attempt that declares the catalogue takes the place, probes the first home and fetches into silence; an attempt of another key that declares nothing is served at once behind it, and a third that declares the catalogue waits at its position for the place. The supplier answers again before the deadline, but neither the lost fetch nor the lost probe is made again: at the deadline the probe fails, first, and the third attempt, still waiting, is shed on that evidence, NotAdmitted(UnstagedDependency) without a place; the first attempt ends so too, releasing the place. The failure asks for another probe, since the first attempt was still queued, and the supplier answers it: the third key's retry is staged and admitted."
+	| catalogue stager silent plain waiting served refused shed retry admitted report |
 	catalogue := self publish: #publishCatalogue:of: with: #(3 8) token: 'catalogue'.
 	self runFor: 1000.
 	stager := self openStager: [ :each | each withStagedBytes: TesseraProfile gateStagedBytes places: 1 deadline: 500 * 1000 ].
@@ -267,9 +267,17 @@ TesseraStagingTest >> testASilentSupplierHoldsAPlaceOnlyUntilTheDeadline [
 	refused := self responseOn: silent.
 	self assert: (refused notNil and: [ refused kind = #notAdmitted ]) description: 'not refused at its deadline: ' , refused printString.
 	self assert: refused text equals: #UnstagedDependency.
-	admitted := self responseOn: waiting.
-	self assert: (admitted notNil and: [ admitted isCommitted ]) description: 'the place was not released: ' , admitted printString.
-	self assert: admitted result equals: 3
+	shed := self responseOn: waiting.
+	self assert: (shed notNil and: [ shed kind = #notAdmitted ]) description: 'not shed at the failed probe: ' , shed printString.
+	self assert: shed text equals: #UnstagedDependency.
+	retry := self deliver: (Tessera attemptOn: stager last reading: { self standInOf: catalogue } testing: #() requestId: (alice requestId: 'quiet3') send: #stock:count: withArguments: { 'third'. 3 } attempt: 2) toHome: stager first home.
+	self runFor: 1500.
+	admitted := self responseOn: retry.
+	self assert: (admitted notNil and: [ admitted isCommitted ]) description: 'the retry was not staged once the supplier answered: ' , admitted printString.
+	self assert: admitted result equals: 3.
+	report := ((world request: #homeOf:home: with: self leader with: stager first home) observation value request: #probeReport) observation value.
+	self assert: (report at: 3) equals: 1.
+	self assert: (report at: 4) equals: 1
 ]
 
 { #category : #helpers }

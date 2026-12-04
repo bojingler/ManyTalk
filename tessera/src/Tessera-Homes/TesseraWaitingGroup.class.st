@@ -70,8 +70,8 @@ TesseraWaitingGroup >> isReady [
 
 { #category : #staging }
 TesseraWaitingGroup >> needsPlace [
-	"Whether the group waits for a staging place (§1.2 rule 8)."
-	^ staging notNil and: [ staging hasPlace not ]
+	"Whether the group waits for a staging place (§1.2 rule 8): an attempt shed early, its staging ended before it took one, waits for none (TM5's slice 5d2)."
+	^ staging notNil and: [ staging hasPlace not and: [ staging isComplete not ] ]
 ]
 
 { #category : #staging }

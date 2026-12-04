@@ -185,6 +185,11 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   supplier slow; `ask: #fetchLog` gives the reply times, and a stager's leader replica answers
   `placeHolds` (when each place was taken, its fetching ended and it was given up) and
   `discardedReplies`. `TesseraStagingTimeTest` is the example.
+- **Probes and shedding** (§1.2 rule 8): a stager's leader replica answers `probeReport`
+  (`{ sent. answered. failed. shed }`) and `shedRecords`; a supplier slow on large answers still
+  answers probes at once, so nothing is shed for it, and a silent one is met from any leader by
+  silencing it on every voter. `TesseraProbeTest` is the example, its helpers in
+  `TesseraStagingCase`.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first

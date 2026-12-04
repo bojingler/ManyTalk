@@ -157,6 +157,13 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   queued. taken. ended. released. outcome. members }` for each place it gave up, on its timer in
   microseconds — and `discardedReplies`. Report what a case measures beside the deadline in force,
   scaled as the gate runs say. `TesseraStagingTimeTest` is the example;
+- test probes and early shedding (§1.2 rule 8): a stager's leader replica answers `probeReport` —
+  `{ sent. answered. failed. shed }` — and `shedRecords` — `{ at. home. failedAt. oid }` for each
+  attempt it shed, on its timer in microseconds —; silence a supplier on every machine
+  (`#silenceSupplier` for each voter) to meet it from any leader, and lift it (`#answerFetches`)
+  to let it recover. Assert that nothing is shed for a supplier that is slow but answers probes,
+  and that no record's `at` is more than a deadline after its `failedAt`. `TesseraProbeTest` is
+  the example, on the helpers of `TesseraStagingCase`;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

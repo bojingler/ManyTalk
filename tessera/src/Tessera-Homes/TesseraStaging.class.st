@@ -217,3 +217,17 @@ TesseraStaging >> holdReleasedAt: aReading [
 			ifFalse: [ outcome ifNotNil: [ :response | response text ] ].
 		members size } asReadOnlyCopy
 ]
+
+{ #category : #fetching }
+TesseraStaging >> fetchHomes [
+	"The homes I still fetch from, each { home. oid } with the first object of it I fetch or have on its way — the fetches on their way first, in the order of their tokens, then what is left to fetch —, in that order, each home once: those whose probes early shedding consults, and an object each to name in a probe (§1.2 rule 8; TM5's slice 5d2)."
+	| found seen |
+	found := OrderedCollection new.
+	seen := Dictionary new.
+	(((outstanding keys asArray sorted: [ :a :b | a <= b ]) collect: [ :each | outstanding at: each ]) , work asArray) do: [ :each | | home |
+		home := TesseraOids homeOf: each first.
+		(seen includesKey: home) ifFalse: [
+			seen at: home put: true.
+			found add: { home. each first } asReadOnlyCopy ] ].
+	^ found asArray
+]

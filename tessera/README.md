@@ -34,7 +34,9 @@ and stages before the turn, within its staging places, bound and deadline, and t
 what was staged: a declared mutable object or an undeclared one rejects it as TESSERA says; the
 simulated world hosts several groups on the same machines, and a staging reaches another group's
 replicas; a staging place is held no longer than its deadline when suppliers are slow or silent,
-and a run reports its reply times and holds. The design record is
+and a run reports its reply times and holds; a leader probes the homes it stages from, and sheds
+the attempts that wait for a place where its own probe of their home has just failed.
+The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 

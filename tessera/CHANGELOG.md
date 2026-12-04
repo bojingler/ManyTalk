@@ -149,6 +149,21 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   deadline and a key behind them waits within the bound; and that keys of a supplier that never
   answers suspend nothing. Each run reports its reply times and holds beside the deadline.
 
+### Probes and early shedding (slice 5d2)
+
+- **Probes, and attempts shed early** (slice 5d2; §1.2 rule 8; §7.2 L2251–L2253, L2255–L2257,
+  L2259, L2260): a stager's leader probes each home a staging fetches from, a fetch of limit zero
+  answered by a reply that verifies within one staging deadline — a statement that nothing is
+  published counts, by lineage and timeline alone — and failed at its end. Where its own last probe
+  of such a home failed in its current term no longer than a deadline ago, with none answered since,
+  an attempt waiting for a place ends `NotAdmitted(UnstagedDependency)` before it takes one, so
+  silent suppliers no longer hold places; a staging that ended at its deadline, an earlier term's
+  probe, or another machine's report is no evidence. Probes follow one another while attempts for a
+  silent home keep coming, so shedding ends within a deadline of its recovery. `TesseraProbeTest`
+  runs the shedding, recovery, new-leader and probe-of-nothing cases; the slow suppliers of
+  `TesseraStagingTimeTest` answer every probe, and no probe of them fails. The leader's record is
+  `TesseraProbes`, leader memory, which `probeReport` and `shedRecords` read.
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the
