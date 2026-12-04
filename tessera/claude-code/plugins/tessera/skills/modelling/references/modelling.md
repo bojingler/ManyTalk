@@ -1,0 +1,183 @@
+<!-- A copy of tessera/docs/modelling.md, its links as plain paths: the plugin carries it, since an
+     installed plugin does not see the repository. Change both in the same commit (T36). -->
+
+# Modelling an application for TESSERA
+
+This page is for whoever designs an application's objects: what a home may hold, what crosses
+its boundary, how deep immutability and the kernel's collections behave there, and what a turn
+costs. Read `tessera/docs/guide.md` first; the bounds are `tessera/docs/profile.md`'s, and the
+design record is `docs/adr/ADR-T01-tessera-remote-objects.md` (its sections B, D
+and E).
+
+## What a home holds
+
+A home holds a root object and everything its fields reach. Every object it keeps is one of
+three kinds (`TesseraObjectCodec`, ADR-T01 E.5):
+
+| Kind | What | In the home | Outside it |
+|---|---|---|---|
+| **Residents** | instances of your subclasses of `TesseraObject` | each has an OID of the home, its identity for ever (§1.1.1, §1.1.2) | a stand-in (below) |
+| **The kernel's collections** | `OrderedCollection`, `Array`, `Set`, `Dictionary`, `ByteBuffer`, exactly these classes and not their subclasses | each is an object of its own with an OID of the home, encoded by its contents (decision T16) | never: the home's own |
+| **Values** | `nil`, `true`, `false`, an `Integer` of magnitude below 2^4096, a `Float`, a `Character`, a `String`, a `Symbol`, a `ByteArray`, and a stand-in of another home's object | held by value; a stand-in held in a field is a bare OID (§1.1.1) | copied |
+
+Anything else in a field when the turn ends — a block, an instance of an ordinary class, a
+`Fraction`, an instance of a declared value class — cannot be persisted: the request is recorded
+as rejected (`#notPersistable`) and nothing it wrote is kept. So **every class whose instances a
+home keeps is a subclass of `TesseraObject`**, including the ones no caller ever sees; the kernel's
+five collections hold them, and values fill the fields.
+
+A small shop, with an item per label:
+
+```tonel
+Class {
+	#name : #Shop,
+	#superclass : #TesseraObject,
+	#instVars : [ 'items' ],
+	#category : 'Shop'
+}
+
+{ #category : #'instance creation' }
+Shop class >> new [
+	^ self basicNew setUp
+]
+
+{ #category : #initialization }
+Shop >> setUp [
+	items := Dictionary new
+]
+
+{ #category : #requests }
+Shop >> stock: aLabel count: anInteger [
+	"Restocking writes the item alone; a new label writes the Dictionary too."
+	(items includesKey: aLabel)
+		ifTrue: [ (items at: aLabel) restock: anInteger ]
+		ifFalse: [ items at: aLabel put: (Item label: aLabel count: anInteger) ].
+	^ (items at: aLabel) count
+]
+
+{ #category : #queries }
+Shop >> labels [
+	"A Set or a Dictionary iterates in an order of its image: sort what a caller sees."
+	^ items keys sorted: [ :a :b | a <= b ]
+]
+```
+
+`Item` is a `TesseraObject` subclass too, with `label` and `count`. A class of a home may not
+define `identityHash`, `==`, `isRemote`, `instVarAt:`, `instVarAt:put:`, or `basicNew` on its
+class side, or the home does not open (decision T47); `new` it may.
+
+## Identity, stand-ins and the edge of a home
+
+- **A resident's identity is its OID**, allocated from its home's reservation when the turn that
+  publishes it commits. Its identity hash is derived from the OID, so it is the same on every
+  replica.
+- **Outside its home a resident is a stand-in**: a value of its OID and timeline, which crosses
+  every boundary. It answers `==`, `hash`, `class`, `printString`, `isNil`, `oid` and `home`
+  itself and forwards everything else (ADR-T01 D.3): outside a turn as a strict query of its home
+  (§2.3), inside a turn of another home as the rejection `UndeclaredRead` (§1.1.4).
+- **A field may hold a stand-in of another home's object**, stored as its OID. Holding it is
+  allowed; sending to it inside a turn is not, until declared dependencies and staging (Phase 0b,
+  the branch's milestone TM5).
+- **A stand-in of a home's own resident** that arrives in a request's arguments is the resident
+  inside the turn, and the resident a turn answers leaves as its stand-in.
+
+So the home is the unit of atomicity: **whatever one request must change together lives in one
+home**, and a home is one serial history, one request an entry (`maxBatch` 1), however many
+replicas keep it (§1.2, §2.2).
+
+## What crosses
+
+A request's arguments, its result and its outbox instructions are values or live references
+(§1.1.4, edition 16 R2, decision T16). An `Array` of them crosses as a tuple, which arrives
+read-only. A `Dictionary`, an `OrderedCollection` or a `Set` does not cross: a turn that answers
+one is recorded as rejected (`#resultNotAValue`). Answer an `Array` instead, sorted where order
+matters, or a tuple of pairs. An instruction is a tuple too, built by a class-side method (the
+example's `TesseraShipOrder for:` answers `#(#shipOrder anOrderId)`).
+
+The encoding has no form yet for a `Fraction`, a declared value class, or a collection other than
+a tuple (`TesseraValues`); the port's edition adds data types as they are needed (decision T6).
+Until then keep money as an `Integer` of its smallest unit, a ratio as two integers, a record as a
+tuple of its fields.
+
+## Deep immutability
+
+§1.1.3's three messages, understood by every object inside a turn (decision T23):
+
+- `publishDeeplyImmutable` freezes an object the turn made, with the unpublished objects it
+  reaches, and publishes them with the turn whether or not anything else holds them. Each may
+  hold only values, frozen objects and deeply immutable objects of the home. Sent to a value or a
+  deeply immutable object it answers it unchanged. Sent to a published mutable object it is
+  refused, `Rejected(ImmutabilityViolation)`: there is no conversion in place.
+- `deeplyImmutableCopy` copies a graph into new frozen objects, sharing its values and deeply
+  immutable parts.
+- `isDeeplyImmutable` answers the flag; sent to a stand-in from outside a turn, it is a strict
+  query.
+
+The home keeps the flag and writes it into the object's version, so every replica and every
+recovery sets it again. A turn that changes a frozen object, or freezes a graph that holds a
+published mutable object, is recorded as `Rejected(ImmutabilityViolation)` and changes nothing,
+even when the application's own handler catches the signal.
+This is enforced when the turn ends, not at the store, so a store of an equal value goes unseen
+(profile difference 10). Each object frozen or copied is charged a step of the turn's work.
+
+Make deeply immutable what is published once and read often: a catalogue entry, a price list,
+terms of sale. From Phase 0b these are what another home's turn may read, staged (§1.1.3).
+
+## The kernel's collections, and the hashed order
+
+- Exactly the five classes above persist; the kernel has no `SortedCollection`. `sorted:`
+  answers a sorted `Array` of any collection.
+- **A `Set` or a `Dictionary` is encoded by its contents**, in the order of their encodings'
+  bytes, and rebuilt on each replica (ADR-T01 E.4). Its iteration order, though, belongs to the
+  image: ManyTalk salts the hashes of values per image, while TESSERA derives them from OIDs.
+  So two replicas, or a leader and the next, iterate one `Dictionary` in different orders.
+- **The replicas still agree**, since they apply the recorded change and never run the turn
+  again. What differs is a choice: a result, an instruction or a decision taken from iteration
+  order is the leader's of the moment, and a query on another leader may list in another order.
+  **Sort what a caller sees or a decision takes** (`sorted:`), or keep an `OrderedCollection`
+  where the order is part of the model (profile difference 8).
+
+## What a turn costs
+
+A turn is charged toward the transition bound, 960 KiB (edition 16 R5.5):
+
+| Charged | Not charged |
+|---|---|
+| the encoded binding (the request's operation and its arguments) | what the turn reads |
+| 32 bytes for each dependency | the objects it makes and drops |
+| **every published object it stored into, encoded whole as it stands when the turn ends** | the key, the receipt's fixed parts, the entry's framing (the 64 KiB between the bound and the 1 MiB entry) |
+| every object it publishes | |
+| its result or rejection, encoded | |
+| for each effect, the request's key and binding again, its instruction, and 128 bytes | |
+
+A turn recorded as rejected is charged its binding, its dependencies and its rejection only.
+**A store into a kernel collection counts as a store into that collection**, which is charged and
+logged whole: in the shop above, restocking an item writes the item, about 60 bytes (edition
+16's OBJ-01, an object of two fields, is 63), while a new label writes the item and the whole
+`Dictionary`. An encoded stored reference takes 19 bytes, an integer 1 to 9 (1 below 24, 5 below
+2^32), a string its UTF-8 length and 3 to 5; so a collection a turn stores into can hold about
+50,000 references before its encoding alone passes the bound. Passing it is
+`NotAdmitted(LimitExceeded(transitionBytes))`, recorded nowhere. Reading costs work instead:
+1,000,000 steps a turn (`LimitExceeded(turnWork)`).
+
+**A turn's cost grows with what it writes, not with the size of its home.**
+
+## Designing small turns
+
+1. **Give what changes on its own an object of its own**: a resident per item, account or order,
+   so that a change writes it alone.
+2. **Keep the collections turns add to small, or split them**: a `Dictionary` of buckets, each a
+   `Dictionary` keyed by a prefix of the key, so that an insertion writes one bucket.
+3. **Bound what grows**: an append-only history is capped, or rolled into a new collection per
+   period.
+4. **Send identifiers, not documents**: a binding is at most 8 KiB.
+5. **Answer summaries or pages**: a result is at most 64 KiB; page a large read over queries.
+6. **Keep effects few**: 16 instructions a request, 64 KiB in all; one instruction is one action
+   for its recipient.
+7. **Find, don't scan**: keep an index in the home rather than walking a large collection within
+   the work bound.
+8. **Put together what one request changes together, and nothing more**: a home's throughput is
+   that of its one serial history.
+
+How to test a design under faults is `tessera/docs/testing.md`; every bound, and what passing it
+answers, is `tessera/docs/profile.md`.

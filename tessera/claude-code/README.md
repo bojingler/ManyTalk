@@ -26,11 +26,10 @@ options.
 | Part | What |
 |---|---|
 | `plugins/tessera/skills/requests` | Writing requests and reading their answers: keys, sessions and retries under the same request ID, the rules of a turn, strict queries and stale reads, every answer and the next step; `references/answers.md` is a copy of [`../docs/answers.md`](../docs/answers.md) |
+| `plugins/tessera/skills/modelling` | Designing an application's objects: what a home may hold (residents, the kernel's five collections, values) and what is not persistable, stand-ins at the edge of a home, which values cross, deep immutability, the hashed order of a `Set` or `Dictionary`, what a turn is charged toward the transition bound and how to keep turns small; `references/modelling.md` is a copy of [`../docs/modelling.md`](../docs/modelling.md) |
 | `plugins/tessera/skills/testing` | Testing an application under faults at four levels: one home in one image, a simulated group of three with scheduled faults and crash points, real node loops in one image, node processes killed and restarted; what to assert; `references/testing.md` is a copy of [`../docs/testing.md`](../docs/testing.md) |
 | `plugins/tessera/skills/operating` | Running a group as node processes: starting, stopping and killing nodes, a caller in another process with its redirects and retries, what survives a node's end, the branch's limits; `references/deploying.md` is a copy of [`../docs/deploying.md`](../docs/deploying.md) |
 | `plugins/tessera/evals/rule-retry-under-the-same-key` | A graded case: a checkout that retries without ever selling twice |
-
-The skill `modelling` follows with TM4's profile.
 
 ## Kept true
 

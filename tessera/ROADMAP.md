@@ -13,23 +13,17 @@ specification is
 Phases 1 to 3 (an authority home, moves, distributed GC, retained history, forks) and its
 Appendix B are beyond this plan's horizon.
 
-## Where it stands (2026-12-02)
+## Where it stands (2026-12-04)
 
-- TM0, TM1, TM2 and TM3 are complete. TM3's gate, §8's decisive test, passes across three node
-  processes on one machine: a request runs once although its leader is killed after the commit,
-  and again although the next leader is killed as soon as the sale's reply was lost; the killed
-  nodes come back over their files, and the checker written apart accepts the run's history.
-  The plugin teaches testing and running nodes, and its examples are checked in the project's
-  image.
-- TM4 is under way: slices 4a to 4f are built — the ledger of elapsed time, full checkpoints
-  and compaction, retirement, session lifetime and compaction, the bounds with the turn's work
-  bound, and fencing mechanism 3 with the identity authority as a process of its own, nodes
-  under its leases and a home's further ranges. Of 4g the profile MT-P0-1 and the port's
-  edition are published ([docs/profile.md](docs/profile.md), [docs/edition.md](docs/edition.md)),
-  a key retires across node processes, and 0a's conformance report is complete
-  ([docs/conformance-0a.md](docs/conformance-0a.md)); the history format is at its version 2,
-  and the checker written apart accepts the history of every simulated group case and of both
-  gate runs across processes. TM4's page `modelling.md` and the skill `modelling` remain.
+- TM0 to TM4 are complete. TM4 claims Phase 0a under the port's profile MT-P0-1
+  ([docs/profile.md](docs/profile.md)), with the two differences it states (T38): the ledger of
+  elapsed time, full checkpoints and compaction, retirement, session lifetime and compaction, the
+  bounds with the turn's work bound, and fencing mechanism 3 with the identity authority as a
+  process of its own. Its conformance report ([docs/conformance-0a.md](docs/conformance-0a.md))
+  says what was tested; the checker written apart accepts the history of every simulated group
+  case and of both gate runs across processes. The pages and the plugin teach modelling, requests,
+  testing and running nodes, and the plugin's examples are checked in the project's image.
+- Next is TM5, Phase 0b: several homes, declared dependencies and staging.
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -40,47 +34,29 @@ Appendix B are beyond this plan's horizon.
 | TM1 | One home in one image: the object model and the request contract (§1) | Edition 16's vectors and §7.2's one-home cases, both executors | done 2026-11-27 |
 | TM2 | Three replicas, simulated in one image | §8's decisive test, the election cases, §2.2's crash case | done 2026-12-01 |
 | TM3 | Three processes on one machine | §8's decisive test across processes | done 2026-12-02 |
-| TM4 | Phase 0a complete | §7.2 and §7.3 for 0a | under way |
+| TM4 | Phase 0a complete | §7.2 and §7.3 for 0a | done 2026-12-04 |
 | TM5 | Phase 0b: several homes | the staging model of §7.8 | |
 | TM6 | Phase 0c | the outbox lifecycle against the test journal and recipient | |
 | TM7 | The security layer (§6.5) | the `TS` vectors, the two-peer run of §7.10 | |
 | TM8 | The merge with `main` | one full check on the exact tree; the hood as separate commits | the administrator's call |
 
-## TM4: Phase 0a complete
+## Left open by TM3 and TM4
 
-TM4 claims Phase 0a with two differences that the port's profile states (T38): the trust
-layer's part of 0a (secure channels, credentials issued out of band, the floor statement) comes
-with TM7, and `CodeControl` with resident code in a later step of its own. Its slices, in order:
-
-- **4a The ledger of elapsed time** (§1.5): ticks, the home's credited time, anchors and delays,
-  each node's timer with a stated rate bound.
-- **4b Full checkpoints and qualifying manifests** (§5.1, §2.4): verified copies on at least
-  two voters, recovery from a checkpoint and the log after it, a prefix dropped only when every
-  allowed loss leaves a copy; over the memory store and a node's files.
-- **4c Retirement** (§1.5): `T_retire` from a completion's verified inclusion, the per-key
-  evidence, `RetiredRequest` with its disposition in the port's own edition (T40); the inclusion
-  lag measured and reported.
-- **4d Sessions** (§1.4, §1.5): `T_session`, closure on its evidence, `ClosedSession`,
-  compaction to markers with dispositions, their period and their bound.
-- **4e Bounds** (§2.4, §1.3): budgets, quotas and reserves; the outbox quota; the work budget
-  over H3's `Transaction stepLimit:during:` and its key, pause and charge, by which the home
-  counts its own work by R5.5's column (built; T47); `maxBatch` as a parameter.
-- **4f Fencing mechanism 3** (§6.4.3, T26): one durable identity authority granting leases on
-  stub statements, an actor of its own on the simulated group and a process of its own across
-  processes (T41); the fence check bound to each durable write; eligibility records. With it
-  come §7.2's allocation cases with the authority unavailable (L2381, L2417–L2421), §7.6's
-  cases for mechanism 3, and the authority's further ranges. The lease cases run at the
-  profile's 60 minutes on the simulated group; across processes a shorter lease is reported as
-  a difference (T39).
-- **4g The profile MT-P0-1 published**, with every difference from TESSERA as written and its
-  bounds; 0a's conformance report; the checker and the history format for the new statuses,
-  ticks and retirement.
 - **Proposed from TM3**, for the administrator's decision:
   - `run --data-dir` takes an exclusive lock on the directory, so that two processes never run
     one voter's state (§2.1);
   - the data directory's files are opened without following a symbolic link, closing the gap
     between the look and the open (H5), which needs `openat` and `O_NOFOLLOW` beyond std and
     so an exception to ADR-007's rules.
+- **A session's close across processes**: the close and the identity authority's certification
+  of a closed session are carried in one image and on a simulated group, not yet between
+  processes (the profile's difference 21).
+- **A simulated case that stops its world**: `TesseraGroupCase`'s `tearDown` stops none of the
+  world's actors, harmless under the test runner (a process a test) but not for many cases in
+  one process.
+- **What the checker does not judge yet** ([docs/checker.md](docs/checker.md)): the disposition
+  period, a close's evidence beyond the session's record, the inclusion lag itself (no wall time
+  in a history), and the details `shop-1` leaves open.
 
 ## TM5: Phase 0b, several homes
 
@@ -139,7 +115,7 @@ describe.
 |---|---|---|
 | done | [guide.md](docs/guide.md), [answers.md](docs/answers.md) | the skill `requests`; the case `rule-retry-under-the-same-key` |
 | TM3, done | [testing.md](docs/testing.md), [deploying.md](docs/deploying.md) | the skills `testing` and `operating`; the check `tessera/tools/plugin_check.py`, which runs the skills' examples in the project's image |
-| TM4 | [profile.md](docs/profile.md) and [edition.md](docs/edition.md) done; `modelling.md` | the skill `modelling` |
+| TM4, done | [profile.md](docs/profile.md), [edition.md](docs/edition.md), [modelling.md](docs/modelling.md), [conformance-0a.md](docs/conformance-0a.md) | the skill `modelling` |
 | TM5, TM7 | updated for staging and for the security layer | updated |
 | TM8 | — | the plugin beside `manytalk`; `manytalk`'s language and concurrency skills told of the third root and the turn |
 

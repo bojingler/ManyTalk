@@ -86,10 +86,11 @@ DOCS_DIR = PROJECT / "docs"
 SOURCES_DIR = PROJECT / "src"
 
 NAME = "tessera"
-SKILLS = ("requests", "testing", "operating")
+SKILLS = ("requests", "modelling", "testing", "operating")
 # The references that copy a page of tessera/docs/: reference (under SKILLS_DIR) -> page.
 COPIES = {
     "requests/references/answers.md": "answers.md",
+    "modelling/references/modelling.md": "modelling.md",
     "testing/references/testing.md": "testing.md",
     "operating/references/deploying.md": "deploying.md",
 }

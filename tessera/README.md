@@ -23,7 +23,10 @@ cases, stale reads (§2.3) and expected versions (§2.1). TM3, three processes o
 complete too (2026-12-02; ADR-T01's notes of milestone TM3): §8's decisive test passes across
 three node processes, each over its own files, with their leaders killed and restarted
 (`crates/manytalk/tests/tessera_nodes.rs`), and the checker written apart accepts the run's
-history. The design record is
+history. TM4, Phase 0a, is complete (2026-12-04; ADR-T01's notes of milestone TM4): it is claimed
+under the port's profile MT-P0-1 ([docs/profile.md](docs/profile.md)) in the conformance report
+[docs/conformance-0a.md](docs/conformance-0a.md), with retirement and the ledger of elapsed time,
+session lifetime, compaction, the profile's bounds and fencing mechanism 3. The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package with
 its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
@@ -71,6 +74,8 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
   rules of a turn, keys and retries, reading without changing, the limits.
 - [docs/answers.md](docs/answers.md): every answer, whether it is authoritative, and the caller's
   next step.
+- [docs/modelling.md](docs/modelling.md): designing an application's objects — what a home may
+  hold, what crosses, deep immutability, the collections' hashed order, what a turn costs.
 - [docs/testing.md](docs/testing.md): testing an application under faults, from one home in one
   image to node processes killed and restarted.
 - [docs/deploying.md](docs/deploying.md): running a group as node processes, a caller, and what
@@ -79,8 +84,8 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
   and every difference from TESSERA as written; [docs/edition.md](docs/edition.md), the port's
   edition of the reproducibility part beside edition 16.
 - [claude-code/](claude-code/README.md): the Claude Code plugin `tessera` (the branch's decision
-  T34), which needs ManyTalk's `manytalk` plugin. Its skills `requests`, `testing` and
-  `operating` teach the pages above. Both are kept true in the same commit as the code they
+  T34), which needs ManyTalk's `manytalk` plugin. Its skills `requests`, `modelling`, `testing`
+  and `operating` teach the pages above. Both are kept true in the same commit as the code they
   describe (T36), and `python3 -B tessera/tools/plugin_check.py` checks the plugin against the
   project, its marked examples evaluated in the project's image.
 

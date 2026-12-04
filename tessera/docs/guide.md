@@ -14,8 +14,9 @@ this page is how to use it on ManyTalk. The design record is
   history: one entry after the other, the same on every replica (§1.2, §2.2).
 - **A remote object** is an instance of a `TesseraObject` subclass, under the third root
   `RemoteObject`. It lives in one home and is the only kind of object that other homes and
-  callers may reference. Kernel collections, values and other objects inside it are the home's
-  own and never leave it (decision T16).
+  callers may reference. The kernel's collections and the values inside it are the home's own
+  and never leave it (decision T16); a home keeps no object of any other class
+  ([modelling.md](modelling.md)).
 - **A stand-in** is how a caller holds a remote object: its OID and timeline, a value that crosses
   every boundary. A message sent to a stand-in from outside a turn is a **strict query** at its
   home (§1.1.4, §2.3).
@@ -111,13 +112,15 @@ of the home's outbox quota (32 MiB of pending items, §2.4); a turn without effe
 group's storage is shared out by class (§2.4): requests and reads may fill an eighth of each
 voter's store, and past it a request is `NotAdmitted(ResourceExhausted)`, a status lookup
 `OutcomeUnknown` and a query `Unavailable(resourceExhausted)` until a checkpoint lets the voters
-drop their logs' prefix;
-retirement, closing sessions and a new leader's readiness have shares of their own. A turn's
-cost grows with what it writes, not with the size of its home (ADR-T01's TM2 notes).
+drop their logs' prefix; retirement, closing sessions and a new leader's readiness have shares of
+their own. A turn's cost grows with what it writes, not with the size of its home
+([modelling.md](modelling.md)).
 
 ## Where to go next
 
 - [answers.md](answers.md): every answer and the caller's next step.
+- [modelling.md](modelling.md): what a home may hold, what crosses, deep immutability, the
+  collections' hashed order, and what a turn costs.
 - The project's [README](../README.md): the packages and the milestones.
 - [history-format.md](history-format.md) and [checker.md](checker.md): the histories the gate runs
   write and the checker written apart that reads them.

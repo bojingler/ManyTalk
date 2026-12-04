@@ -3097,3 +3097,31 @@ Web-Server are main's areas, so it stays on the branch until the merge (T4, T29)
   `SystemClockTest` over seeds 1..30 under both executors; the manual check's two expressions
   under `manytalk run`, the machine awake (the second with a sleep of 1 s: `#(1001 1001)`);
   `docs_check` and `cli_doc_check` — all green.
+
+## Notes of milestone TM4 (Phase 0a complete; 2026-12-02 to 2026-12-04)
+
+TM4 claims Phase 0a under the port's profile MT-P0-1, with the two differences T38 states: the
+trust layer's part of 0a comes with TM7, and `CodeControl` with resident code in a step of its
+own. Its gate, §7.2 and §7.3 for 0a, is met as the conformance report
+(`tessera/docs/conformance-0a.md`) says what was tested: the slices 4a to 4g above built the
+ledger of elapsed time, full checkpoints and compaction, retirement, session lifetime and
+compaction to markers with dispositions, the bounds with the turn's work bound, and fencing
+mechanism 3 with the identity authority as a process of its own; the history format reached its
+version 2, and the checker written apart (T27) accepts the history of each of the 77 simulated
+group cases and of both gate runs across processes. Under the hood TM4 brought H3 in two parts
+(a step limit inside a transaction, then its key, pause and charge) and H13 (a clock that counts
+through the machine's sleep). In the project it brought the profile and the port's edition MT-1
+(`profile.md`, `edition.md`), the report, the page `modelling.md` and the plugin's skill
+`modelling`. The project's 400 tests are green from the files: 373 pass and 27 skip under the
+reference executor, whose virtual clock the real-time loop tests skip, and 399 pass and 1 skips
+under the parallel one. The milestone closes with one full `scripts/check.sh` on its close-out
+tree.
+
+- **Moved, by name.** Restoration (the procedure, `S_fence`, reconciliation) goes to a milestone
+  of its own after TM7 (T44); a session's close carried between processes, and a simulated case's
+  `tearDown` that stops its world, stay open (the roadmap's "Left open by TM3 and TM4").
+- **Found by the checker written apart** and fixed: a status lookup refused for storage answered
+  `Unavailable` where §1.4 rule 5 asks for `OutcomeUnknown` (4g, above).
+- **Proposed** for the administrator and still open: TM3's two (`run --data-dir`'s lock, and
+  files opened without following a link).
+- **Decisions** taken within TM4: the branch's T37 to T47.

@@ -9,8 +9,19 @@ and commands, the branch's hood items H1 to H13 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
-## TM4 — Phase 0a complete (under way)
+## TM4 — Phase 0a complete (2026-12-04)
 
+Phase 0a, claimed under the port's profile MT-P0-1 with the two differences it states (T38),
+in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
+
+- **Modelling an application** ([docs/modelling.md](docs/modelling.md), and the plugin's skill
+  `modelling` with the page as its reference): what a home may hold — residents, exactly the
+  kernel's five collections, values — and why every class it keeps subclasses `TesseraObject`;
+  stand-ins at the edge of a home; which values cross, and tuples where no form exists yet;
+  deep immutability; the hashed order of a `Set` or `Dictionary`, which differs per replica and
+  leader; what a turn is charged toward the transition bound, a store into a collection charging
+  the whole collection; and how to keep turns small. The skill's two examples are checked in the
+  project's image. The guide's model says that a home keeps nothing else.
 - **The ledger of elapsed time** (TM4's slice 4a; §1.5): a home's log gains ticks
   (`TCK`, entry type `tick`), each carrying the highest position its leader knew committed and
   then its timer's reading. Every replica credits the readings of one term, divided by the
