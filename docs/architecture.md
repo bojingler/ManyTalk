@@ -107,8 +107,9 @@ idle workers more often (ADR-024 B.8's note); the JIT's code region is one secti
 paging file and mapped twice, writable and executable, after the test of the process's Arbitrary
 Code Guard, and its compiled code reaches a space's words below the reservation's own bump pointer,
 as the views do (ADR-036 C.3, B.7; slice WS-J2a); the region registers its unwind data — the
-trampolines' frames, compiled code at the entry's depth — so that Windows' stack walks pass
-through compiled code (`RtlAddFunctionTable`; ADR-036's notes of slice WS-J2b). ARM64 is kept
+trampolines' frames, compiled code at the entry's depth from an `int3` just before it — so that
+Windows' stack walks pass through compiled code (`RtlAddFunctionTable`; ADR-036's notes of slices
+WS-J2b and WS-J2c, whose test unwinds from every instruction of the region). ARM64 is kept
 compiling by `scripts/check.sh` and pinned to the ARMv8.1 atomics the macOS suites run (ADR-024
 A.4, D.4). Since the administrator's decision D94 `mt-platform` serves macOS and Linux too (ADR-032
 D.8; slice WS-R1P.4): the machine's memory for the heap's ceiling, its cores by L3 slice for the

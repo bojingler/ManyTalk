@@ -243,9 +243,10 @@ pub(crate) const INT3: u8 = 0xCC;
 /// No handler is named: the region handles no exception, and a stack walk passes through it to
 /// the Rust frame that called the entry. Every other jump in the region keeps the unwinder out of
 /// its epilogue rule: compiled code reaches the trampolines, the exit and other code through a
-/// register or memory (`jmp rcx`, `jmp qword ptr [rcx + 16]`; no REX.W, which marks a tail call),
-/// and a rel32 `jmp` stays inside its function but for the helper trampoline's `jmp` to the exit's
-/// restoring half, from the third function into the first, whose primary it is.
+/// register or memory (`jmp rcx`, `jmp rax`, `jmp rbp`, `jmp qword ptr [rcx + 16]`; no REX.W,
+/// which marks a tail call), and a rel32 `jmp` stays inside its function but for the helper
+/// trampoline's `jmp` to the exit's restoring half, from the third function into the first, whose
+/// primary it is (the synthetic unwinding test of slice WS-J2c unwinds from each of them).
 #[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
 pub(crate) fn unwind_data(at: usize, code: usize, end: usize) -> Unwind {
     let (prefix, _, marks) = prefix_with(Asm::new());
