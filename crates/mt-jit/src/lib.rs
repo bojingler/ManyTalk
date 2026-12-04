@@ -61,6 +61,7 @@
 #![allow(unsafe_code)]
 
 pub mod a64;
+pub mod x64;
 mod compile;
 #[cfg(test)]
 mod tests;
