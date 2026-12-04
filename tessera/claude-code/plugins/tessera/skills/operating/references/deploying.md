@@ -85,8 +85,12 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
   a run that scales them reports them (Appendix A: `T_retire` no less than 60 s). Under the
   profile's intervals a node cuts its first checkpoint half an hour after a completion.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
-- **One process per data directory**, always: two nodes over one directory corrupt each other's
-  log, and nothing on this branch locks the directory yet.
+- **One process per data directory**, enforced: two nodes over one directory would corrupt each
+  other's log and could vote twice in a term (§2.1), so `run` locks its directory, and a second
+  `run` over it exits 1 with `in use by another process` before its image loads (decision T48).
+  The lock is the operating system's, on the file `.manytalk+lock` in the directory, which the
+  image never sees; it goes with the process however the process ends, so a killed node restarts
+  over its directory with nothing to clean up. Keep data directories on local disks.
 - **Data directories from before TM4's slice 4f2** are refused: their log records lack the term
   each entry was accepted in (§6.4.3). Start the nodes on fresh directories.
 

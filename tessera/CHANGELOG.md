@@ -9,6 +9,22 @@ and commands, the branch's hood items H1 to H13 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
+## TM5 — Phase 0b, several homes (in progress)
+
+### Under the hood
+
+- **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the
+  administrator's decision T48, proposed in TM3): `manytalk run --data-dir <dir>` takes the
+  directory's exclusive lock before the image is built or loaded and holds it for the process's
+  life, and a second `run` over the same directory, by whatever path, exits 1 with
+  `--data-dir <dir>: in use by another process`. Two processes over one voter's state could vote
+  twice in a term (§2.1). The lock is std's `File::try_lock` on `.manytalk+lock` in the
+  directory — `flock` on Linux and macOS, `LockFileEx` on Windows —, a name outside the image's
+  data paths, so `SystemData list:` leaves it out and the image can never delete it; the
+  operating system releases it however the process ends, so a killed node restarts with nothing
+  to clean up. No `unsafe` and no dependency. Tested on macOS, Linux and Windows. The second TM3
+  proposal, opening the directory's files without following a link, goes to TM7.
+
 ## TM4 — Phase 0a complete (2026-12-04)
 
 Phase 0a, claimed under the port's profile MT-P0-1 with the two differences it states (T38),
