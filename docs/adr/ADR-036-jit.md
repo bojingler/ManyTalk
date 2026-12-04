@@ -1755,6 +1755,14 @@ flushes). Its findings and what became of them:
    receiver, none of them sends to `super`, and no primitive runs a method on an arbitrary
    receiver —, so the super path's test is emitted but not reached (the integrator's review of
    1100e694: the rule's intent).
+
+   *Amended 2026-12-04 (TESSERA, at its merge of main 0a3e638f):* the x86-64 encoder's golden
+   listing (slice WS-J2a, `crates/mt-jit/golden/x64.lst`) is written under the branch's mask, so
+   on `TESSERA` it holds the hit's test of `REMOTE` (`test …, 64` and a branch to the miss path)
+   at each of the listing's three compiled cache hits, which main's listing, written with the mask
+   at 0, has not: the file is regenerated on `TESSERA` (`MANYTALK_UPDATE_GOLDEN=1`; 4,489
+   instructions, matched by `tools/x64_golden_check.py` against the system's assembler), and main
+   takes it with the branch's merge, as it takes the mask.
 4. *Notes, fixed*: `CodeRegion::rewind`'s contract named a world stop alone (a deferred rewind runs
    at a lookup or a compilation); the development guide's row of `mt-interp`; two lines over 100
    characters.
