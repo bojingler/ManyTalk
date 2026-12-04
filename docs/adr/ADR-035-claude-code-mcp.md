@@ -9616,3 +9616,31 @@ manifest changed.
 
 **Checks**: `tools/plugin_check.py` against the slice's release binary (all ten), `--static`,
 `tools/docs_check.py`.
+
+**After the review** (the independent review of c7035385, relayed by the integrator 2026-12-04
+17:06: no substantive must-fix; one long line, five should-fixes and six notes, all fixed).
+
+- *The writer and the watch task carried over*: the guide's entry copies `--writer` from
+  `image_info`'s `writer` (left out where it is `null`, the option's `session`) and `--watch on`
+  from its `watch`; the skill reads `writer`, `watch` and `project` there, and the binary and
+  `--browser` from the plugin's server's command line, read only — its pid in `build/mcp.lock`,
+  `ps -o command= -p <pid>` (read on the release machine: the binary as started and every
+  argument, `--writer session` and an unexpanded `--watch` placeholder among them) or, on Windows,
+  `Win32_Process`'s `CommandLine` through `Get-CimInstance` (Microsoft's class documentation; not
+  run) —, else asks the user.
+- *The hooks in the skill*: a reference of the workflow skill, `references/own-entry.md`, holds the
+  entry, where each value comes from and the hooks block for `manytalk`, its inputs as
+  `hooks/hooks.json`'s (`backgroundTasks`, `client` `${session_id}`), so that Claude has them in a
+  project where the guide is not at hand.
+- *Read-only after a Reconnect is not always the server before*: another session of the user's in
+  the project, or the plugin's server where it was not turned off, reads the same; the guide, the
+  skill and section 9's row name the condition before the process is ended, and say that
+  `Stop-Process` on Windows ends it outright (the takeover follows either way).
+- *Going back*: `manytalk` turned off in `/mcp` first, or a new session, since removing the entry
+  stops no running server, which holds the project's lock.
+- *The check*: `project` the project's name, not `null` (the kernel image).
+- *Notes*: the duplicate rule as the MCP page has it (the arguments left open) in sections 5.1 and
+  5.2; the JIT on Windows x86-64 alone, arm64 interpreted; the copied hooks apply at once (Claude
+  Code's hooks page: a settings file's hooks are "normally picked up automatically by the file
+  watcher") and fail without effect until `manytalk` connects; the bullet retitled; section 2's
+  table and `docs/cli.md` name the plugin's `--watch` and `--writer` too.

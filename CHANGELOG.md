@@ -162,8 +162,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   user may ask Claude in the session to write the entry and the hooks, and then reconnects. It
   states what a run showed: a Reconnect takes a changed entry, and a server that outlives it
   leaves the new one read-only until it is ended. The workflow skill teaches Claude the same steps
-  (its section 11), and the concurrency skill says which executor the live image runs. No
-  manifest, option or behaviour changed.
+  (its section 11, the entry and the hooks in a reference of its own), and the concurrency skill
+  says which executor the live image runs. No manifest, option or behaviour changed.
 - **`docs/web-tools.md` in two parts, with a screenshot of each tab** (the administrator's request
   of 2026-12-02; slice WS-K57). *Using the tools*, for the user of the page: starting and stopping
   the server, the URL and its token, the main menu as a table, and one section per tab — Browser,

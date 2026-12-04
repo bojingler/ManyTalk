@@ -1003,14 +1003,15 @@ carries the endpoint's messages alone**, and everything else — the build's mes
 Transcript, the command's own notes — goes to standard error. No port is bound and no token is made
 unless `--web-port` or `--browser on` asks, and no token is ever printed (D.2). The Claude Code
 plugin `manytalk` starts it for the session's project ([Developing applications with Claude
-Code](claude-code.md)), with `--browser` its `browser` option and, since slice WS-MV8, `--writer`
-its `writer` option. It passes no runtime option and has no option for one (the administrator's
-decision D170), so the plugin's session runs the **reference executor**: one worker serves every
-process, task scope, parallel collection and actor of the image, every scheduling decision drawn
-from seed 1, and `--jit on` is not available there ([the JIT](#the-jit)); `image_info` names the
-executor and its workers (`executor` `reference`, `workers` 1; `parallel` and the count under
-`--parallel` or `--workers N`). The parallel executor, and with it the JIT, is a `.mcp.json` entry
-of one's own that passes `--parallel` or `--workers N` ([Developing applications with Claude
+Code](claude-code.md)), with `--watch` its `watch` option, `--browser` its `browser` option and,
+since slice WS-MV8, `--writer` its `writer` option. It passes no runtime option and has no option
+for one (the administrator's decision D170), so the plugin's session runs the **reference
+executor**: one worker serves every process, task scope, parallel collection and actor of the
+image, every scheduling decision drawn from seed 1, and `--jit on` is not available there ([the
+JIT](#the-jit)); `image_info` names the executor and its workers (`executor` `reference`,
+`workers` 1; `parallel` and the count under `--parallel` or `--workers N`). The parallel
+executor, and with it the JIT, is a `.mcp.json` entry of one's own that passes `--parallel` or
+`--workers N` ([Developing applications with Claude
 Code](claude-code.md#52-more-workers-the-executor); slice WS-CC4).
 
 | Option | What it does |
