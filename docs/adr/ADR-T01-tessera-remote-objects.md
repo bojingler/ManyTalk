@@ -3744,3 +3744,22 @@ key, nothing is published under the OID there through it, `ObjectGone` exactly w
 and an OID found spent is never published later (checks `observed`, `spent`, `never-published`).
 The history format writes a send to another home's object as a request whose receiver is of that
 home; a case that sends to an argument has no form in it yet, so L2266's runs are not checked.
+
+**Slice 5e3, past the deadline (2026-12-04).** §1.2 rule 5 says that awaiting publication 'is
+not a fetch, and is not bounded by the deadline': at the staging deadline the leader parks an
+attempt where nothing is left to fetch and an OID is still awaited, or where every fetch still
+out was made after the last answer that served the pass (the answer just before the deadline of
+L2269's repeat); otherwise it refuses `UnstagedDependency` as before. A parked attempt gives up
+its place and what it staged, keeps its position, the pass it began in, the facts its answers
+made, the revisions they named and what it declared (`TesseraStaging` version 5), and waits for
+a place again once nothing is awaited; the place stages it again from what it declared, the facts
+covering the OIDs answered. The tests give a group entries slower than the deadline with a new
+fault of the world, `#slowAcks` (`TesseraWorld` version 8): it delays the acknowledgments a voter
+sends, not its heartbeats' delivery, and the world's Raft has no check-quorum, so the leader keeps
+its term. A full queue (§6.2) ends the parked attempt that still awaits with the latest position,
+`NotAdmitted(QueueFull)` as the queue's own refusal answers, and gives its position to the
+delivery; an attempt back from awaiting that waits for a place no longer gives way. A committed
+`SessionClose` ends the queued attempts under its session and turns each group into the key's
+group of lookups, whose observation answers `ClosedSession` (§6.2, 'When a session closes'); the
+closures that the authority certifies take the same path at the slot. Not yet: lookups at the
+identity authority, and the repeats of L2283 and L2286 that rest on them (5e4).

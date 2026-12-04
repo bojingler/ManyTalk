@@ -40,7 +40,9 @@ home an OID belongs to answers another home's request for an observation of publ
 one logged entry, whether something is published under the OID, nothing is, or it is spent;
 an attempt that finds nothing published under a declared OID awaits that answer, and a turn
 that sends to the object is recorded `NotYetPublished` or `ObjectGone`; once an answer shows the
-object published, a supplier that lags it declines and the fetch goes to the next supplier.
+object published, a supplier that lags it declines and the fetch goes to the next supplier;
+an attempt that still awaits at its deadline gives up its place and waits at its position, gives
+way to another delivery on a full queue, and ends `ClosedSession` when its session closes.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

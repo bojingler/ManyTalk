@@ -1,14 +1,16 @@
-"I am the staging of one attempt's declared dependencies at its home's leader (TESSERA §1.2 rules 3 to 8; TM5's slice 5b3), leader memory, not home state: never logged, checkpointed or moved, and losing me loses no information (rule 8). work holds what is left to fetch, each { oid. kind }, #read for an object of another home that a read declaration covers — a declared root, or a member a bundle omitted —, #test for one declared for testing alone; wanted keeps the strongest kind asked of each OID, so that nothing is fetched twice. outstanding maps the token of each fetch on its way to { oid. kind }. What arrived and verified is staged: members, the canonical OBJ bytes of each staged object by its OID; facts, a mutable object's #mutable or an immutable root's { #immutable. size } (rule 5, 'Staged facts'); records, the verification record of the statement that covered each (rule 5, 'Verification records'); used, the bytes the bound counts — each member its encoded size plus the profile's fact charge, each fact one charge (rule 6) —, of bound in all. placed is nil until I hold a staging place (rule 8), and from the start of my staging the number of my pass, which the wake of my staging deadline names (rule 6; TesseraHome stagingDeadline:), until my attempt leaves the queue to be evaluated or ends. outcome is nil while I stage, #staged once nothing is left to fetch, no fetch is outstanding and no OID is awaited, or the response that ended my attempt: NotAdmitted(UnstagedDependency) — also at my deadline, which abandons every fetch still outstanding — or NotAdmitted(LimitExceeded(stagedBytes)) (rules 3 and 6). The home makes the fetches and verifies the answers (TesseraHome fetchNextFor:, fetched:token:); a reply whose token I do not await, a reply to an abandoned fetch among them, is discarded unread (awaits:).
+"I am the staging of one attempt's declared dependencies at its home's leader (TESSERA §1.2 rules 3 to 8; TM5's slice 5b3), leader memory, not home state: never logged, checkpointed or moved, and losing me loses no information (rule 8). work holds what is left to fetch, each { oid. kind }, #read for an object of another home that a read declaration covers — a declared root, or a member a bundle omitted —, #test for one declared for testing alone; wanted keeps the strongest kind asked of each OID, so that nothing is fetched twice. outstanding maps the token of each fetch on its way to { oid. kind }. What arrived and verified is staged: members, the canonical OBJ bytes of each staged object by its OID; facts, a mutable object's #mutable or an immutable root's { #immutable. size } (rule 5, 'Staged facts'); records, the verification record of the statement that covered each (rule 5, 'Verification records'); used, the bytes the bound counts — each member its encoded size plus the profile's fact charge, each fact one charge (rule 6) —, of bound in all. placed is nil until I hold a staging place (rule 8), and from the start of my staging the number of my pass, which the wake of my staging deadline names (rule 6; TesseraHome stagingDeadline:), until my attempt leaves the queue to be evaluated or ends, or I give my place up to await publication (below). outcome is nil while I stage, #staged once nothing is left to fetch, no fetch is outstanding and no OID is awaited, or the response that ended my attempt: NotAdmitted(UnstagedDependency) — also at my deadline, which abandons every fetch still outstanding, unless I may await publication past it (below) — or NotAdmitted(LimitExceeded(stagedBytes)) (rules 3 and 6). The home makes the fetches and verifies the answers (TesseraHome fetchNextFor:, fetched:token:); a reply whose token I do not await, a reply to an abandoned fetch among them, is discarded unread (awaits:).
 
 The parts of a hold (rule 8, 'What a hold lasts'; TM5's slice 5d1): queuedAt, takenAt and endedAt are the leader's monotonic timer, in microseconds, when my attempt came to wait for a place (queuedAt:), when I took one (takePlace:at:) and when my fetching ended (endWith:at:), each nil where the home's log port has no timer (TesseraLocalLogPort reading). holdReleasedAt: answers the record of my hold once my place is given up, { pass. queued. taken. ended. released. outcome. members }: fetching runs from taken to ended, waiting ready and the evaluation from ended to released, and the wait for a place from queued to taken; outcome is #staged or the reason of the response that ended me, members the number of objects staged.
 
 Awaiting publication (rule 5, 'An object under whose OID nothing is published'; §2.3, 'Observations of publication'; TM5's slice 5e2): began is the token of my first pass, the queue's (takePlace:), so that an answer serves me only where its request was sent after my staging began (beganBefore:). unpublished maps each OID that a supplier's reply found unpublished, and for which no answer has come, to its home. Once nothing is left that I know to fetch from that home — no work of it and no fetch of it outstanding —, I await every such OID of it at once (awaitedFrom:, awaitedHomes), and my staging is not complete while I await any (isAwaiting). An answer that shows an OID unpublished or spent is staged as the fact { #answered. code. home. revision } at one fact charge (answered:code:home:revision:, answerOf:), which covers the OID for reading and for testing and on which the decision at the serialization point rests; one that shows it published puts it back into work (published:home:revision:). revisions keeps, for each home, the highest revision at which an answer showed an object of it published, which every later fetch from that home names as its least revision (leastRevisionFor:), so that no supplier lagging the answer is asked.
 
-Another supplier (rule 5, 'After an answer shows an OID published': a supplier answers a fetch that names a least revision only from an applied state at or above it, declines it otherwise, 'and the stager then fetches it from another supplier of the home'; TM5's slice 5e2b): declines counts, for each OID, the suppliers that declined it so; a decline puts the fetch back at the front of work (declined:kind:), and the next fetch of the OID asks the home's port for the supplier after the last that declined (supplierTurnOf:), never sending the attempt back to await the home."
+Another supplier (rule 5, 'After an answer shows an OID published': a supplier answers a fetch that names a least revision only from an applied state at or above it, declines it otherwise, 'and the stager then fetches it from another supplier of the home'; TM5's slice 5e2b): declines counts, for each OID, the suppliers that declined it so; a decline puts the fetch back at the front of work (declined:kind:), and the next fetch of the OID asks the home's port for the supplier after the last that declined (supplierTurnOf:), never sending the attempt back to await the home.
+
+Past the deadline (rule 5, 'Not a fetch, and not bounded by the deadline'; rule 8, 'The wait for a place'; TM5's slice 5e3a): at my deadline I am not refused where every fetch is answered and only observations are outstanding, or where every fetch still unanswered was made after an answer that arrived in this pass (mayAwaitPastDeadline; answeredMark is a token of the queue taken when the last answer that served this pass arrived, answeredIn:). Then I give up my place and what I staged, and keep my position, began, my answers — the facts { #answered. … }, revisions and the OIDs still awaited — and declared, the work my binding declares (parkAt:, parked): a parked staging holds no place and needs none while it awaits an answer (isParked, isAwaiting), and needs one again at its position once every answer has come, at once where none is outstanding. The pass it takes then starts again from declared, its answers staged as facts at one fact charge each and covering their OIDs, every fetch from a home naming the revision an answer showed (takePlace:). The record of a hold given up so has the outcome #awaitingPublication, or #answerKept where every answer had come. Where the queue is full, the parked staging with the latest position that still awaits ends NotAdmitted(QueueFull), and its attempt with it (TesseraHome giveWay; §6.2, 'A full queue'; TM5's slice 5e3b); one that waits for a place again does not. When my attempt's session closes before it proposes, I end at once, outcome #closed, giving up my place and what I staged and awaiting nothing more (closedAt:; §6.2, 'When a session closes'; TM5's slice 5e3c)."
 Class {
 	#name : #TesseraStaging,
 	#superclass : #IdentityObject,
-	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt', 'began', 'unpublished', 'revisions', 'declines' ],
+	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt', 'began', 'unpublished', 'revisions', 'declines', 'declared', 'parked', 'answeredMark' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -132,6 +134,9 @@ TesseraStaging >> setWork: someWork bound: aByteCount [
 	unpublished := Dictionary new.
 	revisions := Dictionary new.
 	declines := Dictionary new.
+	declared := someWork asArray asReadOnlyCopy.
+	parked := false.
+	answeredMark := nil.
 	someWork do: [ :each | self want: each first kind: each last ]
 ]
 
@@ -173,9 +178,14 @@ TesseraStaging >> want: anOid kind: aKind [
 
 { #category : #places }
 TesseraStaging >> takePlace: aPass [
-	"Hold a staging place from now on, my staging's pass numbered aPass, which its deadline's wake names (§1.2 rules 6 and 8); the first pass's number is when my staging began (beganBefore:; rule 5)."
+	"Hold a staging place from now on, my staging's pass numbered aPass, which its deadline's wake names (§1.2 rules 6 and 8); the first pass's number is when my staging began (beganBefore:; rule 5). A parked staging's pass starts again from what my binding declares, my answers staged as facts at one fact charge each, which cover their OIDs (rule 5, 'Not a fetch, and not bounded by the deadline': 'staged again under a new deadline, with its answers staged as facts'; TM5's slice 5e3a)."
 	began ifNil: [ began := aPass ].
-	placed := aPass
+	placed := aPass.
+	parked ifTrue: [
+		parked := false.
+		answeredMark := nil.
+		used := facts size * TesseraProfile factCharge.
+		declared do: [ :each | self want: each first kind: each last ] ]
 ]
 
 { #category : #places }
@@ -338,4 +348,67 @@ TesseraStaging >> declined: anOid kind: aKind [
 TesseraStaging >> supplierTurnOf: anOid [
 	"How many suppliers of anOid's home declined my fetches of it, 0 where none did: the home's port asks the supplier this many places after the first it would ask (TesseraWorldLogPort fetch:home:token:supplier:; TM5's slice 5e2b)."
 	^ declines at: anOid ifAbsent: [ 0 ]
+]
+
+{ #category : #awaiting }
+TesseraStaging >> mayAwaitPastDeadline [
+	"Whether my deadline, passing now, leaves me waiting for publication rather than refused (§1.2 rule 5, 'Not a fetch, and not bounded by the deadline'; TM5's slice 5e3a): every fetch is answered and only observations are outstanding, or every fetch still unanswered was made after an answer that arrived in this pass, so that the deadline left the fetches it led to too little time."
+	outcome ifNotNil: [ ^ false ].
+	(outstanding isEmpty and: [ work isEmpty ]) ifTrue: [ ^ self isAwaiting ].
+	answeredMark ifNil: [ ^ false ].
+	^ outstanding keys allSatisfy: [ :each | each > answeredMark ]
+]
+
+{ #category : #awaiting }
+TesseraStaging >> answeredIn: aToken [
+	"An answer of an observation that served my pass arrived now, aToken a token of the queue taken at its arrival: a fetch made after it has a later token (mayAwaitPastDeadline; TM5's slice 5e3a). Noted only while I hold a place."
+	placed ifNotNil: [ answeredMark := aToken ]
+]
+
+{ #category : #awaiting }
+TesseraStaging >> parkAt: aReading [
+	"My deadline passed and I may await publication past it (mayAwaitPastDeadline): give up my place at aReading of the leader's monotonic timer and what I staged, keeping my position, began, my answers — the facts { #answered. … }, revisions and the OIDs still awaited — and declared (§1.2 rule 5, 'Not a fetch, and not bounded by the deadline'; TM5's slice 5e3a). The fetches still out are abandoned, their replies discarded unread. Answers the record of the hold given up (holdReleasedAt:), its outcome #awaitingPublication where an OID is still awaited, #answerKept where every answer has arrived and a fetch made after the last of them was still out (§7.2 L2269's repeat)."
+	| record kept |
+	endedAt := aReading.
+	record := { placed. queuedAt. takenAt. endedAt. aReading. (self isAwaiting ifTrue: [ #awaitingPublication ] ifFalse: [ #answerKept ]). members size } asReadOnlyCopy.
+	kept := Dictionary new.
+	facts keysAndValuesDo: [ :oid :fact | (fact isArray and: [ fact first = #answered ]) ifTrue: [ kept at: oid put: fact ] ].
+	facts := kept.
+	members := Dictionary new.
+	records := Dictionary new.
+	outstanding := Dictionary new.
+	work := OrderedCollection new.
+	wanted := Dictionary new.
+	declines := Dictionary new.
+	used := 0.
+	placed := nil.
+	parked := true.
+	answeredMark := nil.
+	queuedAt := nil.
+	takenAt := nil.
+	endedAt := nil.
+	^ record
+]
+
+{ #category : #awaiting }
+TesseraStaging >> isParked [
+	"Whether I gave up my place at a deadline to await publication and have not taken one since (parkAt:; TM5's slice 5e3a)."
+	^ parked
+]
+
+{ #category : #ending }
+TesseraStaging >> closedAt: aReading [
+	"My attempt's session closed before it proposed (§6.2, 'When a session closes'; TM5's slice 5e3c): I end at aReading of the leader's monotonic timer, giving up my place and what I staged and awaiting nothing more; answers the record of my hold, its outcome #ClosedSession, or nil where I held no place."
+	| record |
+	record := placed isNil
+		ifTrue: [ nil ]
+		ifFalse: [ { placed. queuedAt. takenAt. endedAt ifNil: [ aReading ]. aReading. #ClosedSession. members size } asReadOnlyCopy ].
+	outcome := #closed.
+	outstanding := Dictionary new.
+	work := OrderedCollection new.
+	unpublished := Dictionary new.
+	members := Dictionary new.
+	placed := nil.
+	parked := false.
+	^ record
 ]

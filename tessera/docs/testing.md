@@ -187,6 +187,19 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   order; a fetch of limit zero is a probe.
   `testAFetchALaggingSupplierDeclinesGoesToAnotherSupplier` of `TesseraSeveralGroupsTest` is the
   example;
+- test an attempt that awaits past its deadline (§1.2 rule 5, 'Not a fetch, and not bounded by
+  the deadline'; §6.2): make the object's home's entries slower than the deadline while its
+  suppliers answer at once with the world's fault `{ #slowAcks. node. ticks }` on its group's
+  followers (every acknowledgment the voter sends takes `ticks` more; 0 ends it), or crash two of
+  its voters, keeping the one on the stager's machine
+  (`loseFirstGroupsQuorumKeepingTheSupplierOf:`). At its deadline the attempt gives up its place
+  and waits at its position: its hold's outcome in `placeHolds` is `#awaitingPublication`, or
+  `#answerKept` where the answer had arrived and a fetch made after it was still out; the hold of
+  its next pass has its own `queued` and `taken`. A queue full of such attempts gives way: open
+  the stager's home `withQueueOf:groupsOf:` and deliver at once more than it holds. A session
+  closed meanwhile is a `TesseraSessionClose` delivered as `#closeSession:`
+  (`deliver:operation:toSecondGroupHome:`). The 5e3 cases of `TesseraSeveralGroupsTest` are the
+  examples;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

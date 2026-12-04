@@ -201,7 +201,11 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   `assert:isRecordedAs:`). A turn that does not send to it commits. `TesseraAwaitingTest` is the
   example. A supplier that lags the answer's revision (its voter cut off while the object
   commits) declines the fetch made again, and the next supplier is asked (`fetchLog`;
-  `TesseraSeveralGroupsTest`).
+  `TesseraSeveralGroupsTest`). With the home's entries slower than the deadline
+  (`{ #slowAcks. node. ticks }`) or its quorum lost, the attempt gives up its place at its deadline
+  and waits at its position (`placeHolds` outcome `#awaitingPublication`); a full queue ends the
+  latest such attempt `NotAdmitted(QueueFull)`, and a session closed meanwhile answers it
+  `ClosedSession`.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first

@@ -238,6 +238,37 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   fixtures. The format models a send to another home's object as a request whose receiver is of
   that home, so the simulated world's cases, which send to an argument, are not yet given to it.
 
+### Awaiting past the deadline (slices 5e3a, 5e3b, 5e3c)
+
+- **An attempt that awaits publication gives up its place at its deadline** (slice 5e3a; §1.2
+  rule 5, 'Not a fetch, and not bounded by the deadline'; rule 8; §7.2 L2254, L2269, L2302): at
+  the staging deadline an attempt is no longer refused `UnstagedDependency` where nothing is left
+  to fetch and an OID still awaits an observation, or where every fetch still out was made after
+  the last answer that served it. It gives up its place and what it staged, keeps its position,
+  its answers and the revisions they named (`TesseraStaging parkAt:`, `mayAwaitPastDeadline`; the
+  class's version 5 adds `declared`, `parked`, `answeredMark`), and its hold is recorded
+  `#awaitingPublication`, or `#answerKept`. Once nothing is awaited it waits for a place again,
+  and the place it takes stages it again under a new deadline, from what it declared, the answers
+  standing as facts. The simulated world's fault `{ #slowAcks. node. ticks }` slows every
+  acknowledgment a voter sends, so that a group's entries are slower than the deadline while its
+  suppliers answer at once (`TesseraWorld` version 8). `TesseraSeveralGroupsTest`: a key behind
+  one that awaits slow entries commits meanwhile, and the first is recorded once the answer comes
+  (L2302); back from awaiting, the earliest attempt takes the first place that frees, within one
+  deadline, the run reporting the wait (L2254); an answer just before the deadline is kept and the
+  attempt is staged again and commits (L2269's repeat).
+- **A full queue gives way** (slice 5e3b; §6.2, 'A full queue'; §7.2 L2282–L2283): a delivery
+  that finds the attempt queue full ends, unevaluated, the attempt with the latest position that
+  awaits publication holding no place (`TesseraAttemptQueue latestAwaiting`,
+  `TesseraHome giveWay`), its group answered `NotAdmitted(QueueFull)`, and takes its position.
+  It is refused `QueueFull` itself only where no attempt so waits.
+- **A session closed during the wait** (slice 5e3c; §6.2, 'When a session closes'; §7.2
+  L2285–L2286): once the leader has committed a `SessionClose`, every queued attempt of a key
+  under the session ends unevaluated, giving up its place and what it staged
+  (`TesseraStaging closedAt:`), and its group becomes the key's group of lookups, answered
+  `ClosedSession` by that group's observation (`TesseraHome endAttemptsUnder:`,
+  `TesseraAttemptQueue convertToLookup:`); a retry after the closure joins no attempt. Not yet:
+  the same with lookups at the identity authority (5e4).
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the
