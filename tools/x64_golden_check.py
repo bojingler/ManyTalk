@@ -100,6 +100,13 @@ def assemble(how, tool, lines, work, name):
     return obj, ""
 
 
+def probe(how, tool):
+    """Whether this assembler assembles for x86-64 at all (one `ret`): a clang built without the
+    X86 back end cannot, which is no defect of the goldens."""
+    with tempfile.TemporaryDirectory() as work:
+        return assemble(how, tool, ["ret"], work, "probe")[0] is not None
+
+
 def instructions(objdump, obj):
     """Each instruction's bytes, in order, from `llvm-objdump -d`."""
     dump = subprocess.run([objdump, "-d", obj], check=True, capture_output=True,
@@ -148,11 +155,8 @@ def main():
                   ("llvm-mc", shutil.which("llvm-mc") or which_xcrun("llvm-mc"))]
     chosen = None
     if objdump:
-        with tempfile.TemporaryDirectory() as work:
-            for how, tool in candidates:
-                if tool and assemble(how, tool, ["ret"], work, "probe")[0] is not None:
-                    chosen = (how, tool)
-                    break
+        chosen = next(((how, tool) for how, tool in candidates if tool and probe(how, tool)),
+                      None)
     if chosen is None:
         print("x64_golden_check: skipped, no assembler for x86-64 installed (a clang or "
               "llvm-mc that targets x86-64, and llvm-objdump)")
