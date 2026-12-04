@@ -2237,12 +2237,14 @@ before the code* (04:59):
   on arm64 answers `MINGW64_NT-… x86_64`, but its toolchain is `aarch64-pc-windows-msvc`: it skips,
   as everything else does, the skip line naming the triple.
 - *The two tests that run code directly* (note 6), `published_42`'s and the special selectors':
-  each states why it needs no serialising step. On x86-64 one thread writes the code and runs it —
-  the Intel SDM's self-modifying code (Vol. 3A 8.1.3, its first option: a jump to the new code,
-  here the call through a pointer; the processor detects the store by its physical address, the
-  store through the writable view included) —, and the second thread of `published_42`'s test runs
-  only code published before it was spawned. `cpuid` belongs where another thread wrote the code,
-  as B.6 places it.
+  each states why it needs no serialising step. The Intel SDM (Vol. 3A 11.6) asks for one when
+  code is changed through another linear address than the one it is fetched from, as the writable
+  view is; the tests write their code once, at addresses the running thread has never fetched
+  from, so no fetched or prefetched instruction there can be stale, and the second thread of
+  `published_42`'s test runs only code published before it was spawned. The JIT itself takes B.6's
+  step (`cpuid`) before running new code. (The integrator corrected this reason after the
+  follow-up review: the slice first gave the SDM's same-address case, which the dual mapping is
+  not.)
 - *The send's second read of the method pair* (note 3): left, and said in the code. arm64 keeps the
   two words in registers from the check to the stores; x86-64 has none free there (rax, rcx, rdx, r8
   to r11 and rbp all carry the send's state), and matching it would reorder the checks, which is not
@@ -2355,3 +2357,16 @@ one hold, 05:36 to 06:00, all twenty rows at both layouts, 400 timed runs, none 
 readings 0.22 to 0.47 %. None reads above 1.03 at both layouts; `Float` reads 1.100 and 1.092 at L1
 alone (0.992 and 0.989 at L0), a layout's effect by W5's rule. The readings wait in the slice's
 records for visit 2's section of `RESULTS.md`.
+
+*The follow-up review* (2026-12-04, of the fixes, b404578b to 4b8cc167): no must-fix and no
+should-fix. The unwind data was checked by hand against the decoded trampolines: the four function
+ranges, their codes, the chaining, alignment and offsets; the table lies in the page a flush never
+rewinds and is deleted before the unmapping. Three notes are left for the readings visit's slice:
+(1) the compiled code's range begins at `PREFIX`, the first method's first byte, which that
+method's loop jumps back to, and Windows' unwinder takes a jump to a function's start for a tail
+call — a debugger or profiler stopped on that very instruction would see a wrong stack, faults
+are unaffected; an `int3` at `PREFIX`, or the range begun a byte earlier, removes it; (2) the
+reason the two tests give for running without a serialising step cited the SDM's same-address case
+(corrected by the integrator, above); (3) the stack-walk test covers a helper's return address
+only, not the exit's epilogue, the helper trampoline's tail or compiled code itself, which a
+synthetic `RtlVirtualUnwind` test would.

@@ -1532,11 +1532,12 @@ mod tests {
         region.base() + at
     }
 
-    /// Each template written, published and run by this thread: no serialising step (`cpuid`) is
-    /// needed before the calls, as the review's note 6 asks it stated (slice WS-J2b) — the call
-    /// through a pointer is the Intel SDM's first option for self-modifying code (Vol. 3A 8.1.3:
-    /// a jump to the new code; the store through the writable view is detected by its physical
-    /// address). B.6's `cpuid` is for code another thread wrote.
+    /// Each template written, published and run by this thread, without B.6's serialising step
+    /// (`cpuid`) before the calls (the review's note 6, slice WS-J2b). The Intel SDM (Vol. 3A
+    /// 11.6) asks for one when code is changed through another linear address than the one it is
+    /// fetched from, as the writable view is. The test does without it because each template is
+    /// written once, at addresses this thread has never fetched from, so no fetched or prefetched
+    /// instruction there can be stale. The JIT itself takes B.6's step before running new code.
     #[test]
     fn the_special_selector_templates_compute_as_the_interpreter() {
         let mut region = mt_platform::CodeRegion::new(1 << 20).expect("a dual-mapped region");
