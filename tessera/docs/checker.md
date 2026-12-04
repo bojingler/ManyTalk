@@ -14,15 +14,17 @@ Smalltalk. It lives in `crates/mt-conformance`:
 | `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 and 2, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
 | `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY`, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
-| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` |
+| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1` |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
-| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected; `*-v2-*` for the checks version 2 adds), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
+| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected; `*-v2-*` for the checks version 2 adds, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 
-Scope: Phase 0a — one home in one group of three voters (or one), the operation specification
-`stock-1`, `maxBatch` a parameter (default 1); and from TM4, with version 2 of the format, the
-home's retirement, session closure and compaction, its ledger of elapsed time and checkpoints, and
-its further reservations (§1.5, §1.1.1).
+Scope: Phase 0a — one home in one group of three voters (or one), the operation specifications
+`stock-1` and `shop-1`, `maxBatch` a parameter (default 1); stale reads (§2.3); and from TM4, with
+version 2 of the format, the home's retirement, session closure (with the invocation `close`) and
+compaction, its ledger of elapsed time and checkpoints, and its further reservations (§1.5,
+§1.1.1). A history whose `operations` names another specification is refused as unsupported: the
+oracle cannot compute its results again (§7.2, L2131).
 
 ## Running it on a directory of histories
 
@@ -45,8 +47,11 @@ reads the same format, and the gate fails unless it accepts.
 
 Its input is the operation specification, the invocations with their keys, bindings and arguments,
 and the committed log as the evidence §7.2 lets it use. It never takes a logged answer as an
-expected result (L2131): every outcome, read, status and receipt is computed again from `stock-1`
-over the log's order, and compared with what the log records and with what each caller received.
+expected result (L2131): every outcome, read, status and receipt is computed again from the
+operation specification (`stock-1` or `shop-1`) over the log's order, and compared with what the
+log records and with what each caller received. Where `shop-1` leaves a part open (the detail of a
+shipment of an absent label, the answer of `countOf:` for one, the OID of a new object), the
+recorded part is taken, and what the specification fixes of it is checked.
 
 - **One serial history** (§0.1): the log's order, each entry advancing the home revision by one.
   Each authoritative response is placed where it can stand — the completion answers the deliveries
@@ -55,16 +60,33 @@ over the log's order, and compared with what the log records and with what each 
   and every entry the harness saw committed, before its delivery was invoked. A key's completion
   must come after a delivery that could run it was invoked: a request presenting the binding that
   ran, not refused.
-- **Exact outcomes** (L2131): each completion is `stock-1`'s at its position; a rejection publishes,
-  changes and enqueues nothing (§1.4); each committed sale has exactly one instruction, in order,
-  and the outbox nothing else; no key is applied twice (§0.2).
+- **Exact outcomes** (L2131): each completion is the operation specification's at its position; a
+  rejection publishes, changes and enqueues nothing (§1.4); each committed request has the
+  instructions its specification gives (a `stock-1` sale one `shipOrder`, a `shop-1` shipment one
+  `ship`, every other request none), in order, and the outbox nothing else; no key is applied twice
+  (§0.2).
+- **`shop-1`** (the format's statement): `stock:count:` answers the label's count afterwards;
+  `ship:of:` is rejected with reason 1 for an absent label (any detail) and with `not enough
+  <label>` for a count below `n`, and otherwise takes `n`, enqueues `[#ship, label, n]` and answers
+  1; `bytesOfSize: n` answers `n` zero bytes; `countOf:` reads the count and fails for an absent
+  label. A publication commits with no instruction and publishes exactly the objects it states,
+  `publishPriceList: c of: s` `c` of them, answering `c`, and `publishNew:count:` one, answering a
+  live reference to it in the home's timeline, under an OID that no earlier transition published
+  (§1.1.1: no OID is allocated twice) and that lies inside the home's reservations held when the
+  transition commits (§1.1.1, version 2). As a query, a request that would store stops with
+  `MutationRequiresRequest` (§2.3), or fails as its request is rejected.
 - **Exact receipts**: every receipt of a key is the same bytes (§1.4), and is canonical `TCE-1`
   holding R7's `RCPT`: the key's timeline, home, session and token (in version 2 its caller
   identity too), `H(TCE(BIND))` of the binding
   that ran (R6, encoded as edition 16's `BIND-06` writes a selector), the completion's revision,
   the outcome `stock-1` gives encoded by R2 and R7, and the completion's effect IDs in order.
-- **Responses**: every `committed`, `rejected` and `read` carries what `stock-1` gives;
-  `Committed` or `Rejected` answer the binding that ran, `RequestIdConflict` another (§1.4).
+- **Responses**: every `committed`, `rejected` and `read` carries what the operation specification
+  gives; `Committed` or `Rejected` answer the binding that ran, `RequestIdConflict` another (§1.4).
+  Each op is answered only with the kinds the format gives it: a keyed delivery never with
+  `unavailable` (§1.4, 'One meaning per response' and rule 5: a lookup that cannot be completed is
+  answered `OutcomeUnknown`, and "`Unavailable(reason)` ... is not a substitute for
+  `OutcomeUnknown`"), a strict query or a stale read never with a key's status, a close only with
+  `closed` or a refusal.
 - **The status order of §1.4**, over authoritative responses and by the positions found, not by
   the order replies arrived: each response reports the status standing at its position, computed
   from the log by the rules of the outcome decision in their order (1 `SessionRetired` once the
@@ -113,12 +135,38 @@ over the log's order, and compared with what the log records and with what each 
   lie inside the reservations held when it commits.
 - **The header** (version 2; Appendix A): `T_retire` is no less than 60 seconds, and the inclusion
   lag bound no more than 1 hour.
+- **Closing a session** (version 2; §1.4 rule 4, §1.5 'Closing a session'): `closed` answers a
+  close only where the log holds a `sessionControl` `close` of the session, and stands at the first
+  such entry after what came before its invocation, or, where the session was closed before that,
+  at the point of its invocation: a key of the session whose every delivery that could run it was
+  invoked after `closed` was received must not have run before the close in the log, and no key is
+  admitted after the close (the check of compaction's "no key is admitted under a closed session").
+  A lookup after it reports `ClosedSession` for a key with no completion. A close that is not
+  `certified` is a caller's request: where the home holds a session record, the completion of the
+  first outcome under the session before its close, the requester is the caller it names (§1.4 'A
+  caller's close', §1.5 'At a caller's request': "a request to close from any other caller is
+  refused as unauthorized"). A `certified` close rests on the identity authority's certification and
+  closes any session, recorded or not (§1.5 'On the identity authority's certification').
+- **Stale reads** (§2.3 'Stale reads'): outside every order, and not placed. A `stale` answer is the
+  query's result against the state at the revision it names, which the committed log holds (a
+  revision committed and applied, from the log's first), in the header's timeline; with a minimum
+  position, in its lineage and timeline at a revision no lower than its revision; and every `stale`
+  answer of a history names one lineage (the run restores nothing). A `queryFailed` or
+  `mutationRequiresRequest` is the query's answer at some revision the log holds, no lower than the
+  minimum; a minimum of another timeline is answered `noCachedValue`. A stale read stores nothing: a
+  query that would store gets `mutationRequiresRequest`, never a result; and no logged observation
+  is taken to answer a stale read. `noCachedValue` and `unavailable` say nothing of the state and
+  are always allowed. Monotonic reads follow from the minimum alone, as §2.3 states them ("a caller that
+  passes the highest revision at which it has been answered never reads an older state"); without
+  a minimum a stale read may read an older state than its caller has seen, on its connection or
+  another.
 - **Non-authoritative responses** stand outside the order (L2133) and are checked against rules 5
   and 6 of §1.4: a delivery answered `notAdmitted`, `bindingNotRetained`, `malformed`,
   `unauthorized` or `redirect` (§2.3: a follower redirects, and the delivery proposed nothing)
   never runs its key, so a key every one of whose deliveries was refused must not be
   found recorded (L2148); a refusal never names a reason that §1.4 requires recorded; work that
-  allocates nothing is never refused with `AllocationExhausted` (L2468). A sender that reused an
+  allocates nothing (`stock-1`'s `replenish:` and `sellOneThenChangeMindFor:`, `shop-1`'s
+  `bytesOfSize:`) is never refused with `AllocationExhausted` (L2468). A sender that reused an
   attempt ID is reported as the sender's fault, in a note, and not against the home (L2148).
 - **Spent, from the revision** (§1.1.1, L2149): an OID is spent at a position when the committed
   prefix through it published it, or holds it in an allocation block of a term earlier than the
@@ -152,6 +200,21 @@ cut entry and one on one voter, a block outside every reservation, a reservation
 order and one given again with another range, and a `T_retire` below 60 seconds; and the reader's
 refusals of what a history's version does not know. `gate/tm4-retirement.jsonl` is the gate run
 across processes in which a key retires (TM4's slice 4g), accepted.
+
+For `shop-1`, the invocation `close` and stale reads (slice tessera-history-v2b) they cover a shop's
+stock, shipments (one refused for want of stock, one of an absent label), a new object, a price
+list, zero bytes, a read and a failing query of a count; a caller's close of its own recorded
+session with its gap token `ClosedSession`, a close found committed before, the authority's
+certified close and an unverified close refused; stale reads older than the caller's write without
+a minimum, `noCachedValue` below a minimum and in another lineage, the state at the minimum,
+`mutationRequiresRequest` and `unavailable`; and these seeded defects: a `stock:count:` whose
+result is off, a `ship:of:` that ships more than is held, a new object's reference to an OID outside
+the reservations, a key of a session run after its caller saw the session closed (at a revision
+before the close: real time), another caller's uncertified close of a recorded session, `closed`
+with no close in the log, a stale read answering a state its revision does not have, one below its
+minimum, and one of a query that would store; and the reader's refusals of a `close` or `closed` in
+version 1, a stale read without its `minimum`, and malformed `shop-1` counts, and an unknown
+operation specification refused as unsupported.
 
 ## What the model checks
 
@@ -207,6 +270,17 @@ an entry's evaluation left waiting, L2886) is found by the progress check alone.
   - A block request (`"<block>"`) is a sale whose order is its last argument.
   - The position that `NotYetPublished` or `ObjectGone` names for the home's own OID is its state
     at the serialization point: the revision before the entry, or the entry's own.
+  - `shop-1` leaves open what `stock:count:` publishes (for a new label, the histories show one
+    object of the map's representation), the detail of a shipment of an absent label and the answer
+    of `countOf:` for one: the oracle checks none of them, and takes the recorded detail into the
+    receipt. A query of `shop-1`'s requests is read as their evaluation would store or fail.
+  - A close not `certified` with no session record at the home is taken to rest on a verified
+    statement of issuance naming the requester, which the format does not carry.
+  - A stale read's revision is one the log holds, from its first entry; revision 0, before the
+    home's first entry, is no applied state (`noCachedValue`).
+  - A status lookup is not a read in §2.4's sense ("use `Unavailable(resourceExhausted)` or
+    equivalent for reads"): §1.4 governs it, and a lookup the home cannot complete is answered
+    `OutcomeUnknown` (rule 5).
   - In a receipt, the key's token is the UTF-8 of a String token; the caller identity and the
     manifest identity are checked for their form only.
   - A failing query is confirmed by a `NoOp` at `maxBatch = 1`; with batches, by any entry.
@@ -222,9 +296,11 @@ an entry's evaluation left waiting, L2886) is found by the progress check alone.
 - **Range closes, certified coverage and retired ranges** (§1.5 'Monotonic IDs, retired ranges, and
   horizons'): the format's `sessionControl` closes and compacts one session; a `SessionClose` of
   `[lo, hi]`, coverage, retired ranges, horizons and their records of dispositions do not appear.
-- **The evidence for a close** (a session record, a verified statement of issuance or the
-  authority's certification, §1.5 'Evidence for closing a session at a home') and that the leader
-  resolved its inherited proposals before closing are not in the format.
+- **The evidence for a close** beyond the session record: a verified statement of issuance and the
+  authority's certification are not in the format (`certified` is taken at its word), nor are
+  administrative closes, nor that the leader resolved its inherited proposals before closing; a
+  `sessionControl` `close` with no `close` invocation is accepted. Nor is a refused close shown to
+  have committed nothing, since a close of the session may come by another route.
 - **The inclusion lag** (§1.5 'The lag and its bound'): a commit's time is not on the leader's
   timer, so the lag is not measured; that a home leaves no committed transition waiting longer than
   the bound is §7.3's, as is what a home needs for inclusion.
@@ -236,7 +312,12 @@ an entry's evaluation left waiting, L2886) is found by the progress check alone.
   incarnations, which spend a range, do not appear in the format.
 - Bindings with declared dependencies, other homes, staging, observations of publication and
   queries across homes are Phase 0b's; certified coverage, retired ranges and the outbox lifecycle
-  0c's. Stale reads and log-free reads are not in the format.
+  0c's. Log-free reads are not in the format. A stale answer's revision shows that its entry had
+  committed before the reply was received; the oracle does not use that to order strict responses,
+  since a stale read stands outside every order. Which replica answered a stale read, and whether it
+  had applied the revision, are not checked beyond the log holding it; nor that a stale read
+  proposed no entry: a read observation that names its query in full is not told from a strict
+  query's.
 - The oracle trusts the log for which keys ran where no response shows it; a key that ran without
   any observable effect is not otherwise visible. It does not check the manifest identity inside a
   receipt.
