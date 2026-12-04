@@ -1,8 +1,8 @@
 //! The JIT's baseline tier (ADR-036; the administrator's decisions D164 and D167): each method's
-//! bytecodes become arm64 code by templates (A.1's T1, A.2's G1) that run on the interpreter's own
-//! frame records and value stack, so that every exit is an interpreter frame at a `pc` (B.1).
-//! Off by default (`--jit on|off`, `MANYTALK_JIT`; `mt-interp`'s `run_jit`), the `Plain` mode
-//! alone (D.1), arm64 on macOS alone until slice J2.
+//! bytecodes become arm64 or x86-64 code by templates (A.1's T1, A.2's G1) that run on the
+//! interpreter's own frame records and value stack, so that every exit is an interpreter frame at
+//! a `pc` (B.1). Off by default (`--jit on|off`, `MANYTALK_JIT`; `mt-interp`'s `run_jit`), the
+//! `Plain` mode alone (D.1), on macOS on arm64 and — since slice WS-J2a — Windows on x86-64.
 //!
 //! **What slice J1a built** (ADR-036 F, the J1 row): the crate, the region (C.2, through
 //! `mt-platform`'s [`CodeRegion`]), the entry into compiled code with its entry points and entry
@@ -34,6 +34,14 @@
 //!   flushes the region whole in a world stop ([`Region::flush`]): the table emptied, the flush
 //!   count advanced — every frame's code field and every worker's caches go stale —, the code's
 //!   space taken back once no worker executes compiled code.
+//!
+//! **What slice WS-J2a adds** (F's J2, its first part): the x86-64 half — the encoder ([`x64`],
+//! its golden encodings and listing checked against the system's assembler), the templates for
+//! Microsoft's x64 convention on the analysis both architectures share (an x86-64 build compiles
+//! with them), Windows' dual-mapped region (`mt-platform`'s [`CodeRegion`]) and the heap's view of
+//! its reservation arm (B.7). B.6's synchronisation is `cpuid` on x86-64 where arm64 executes
+//! `isb` (the context's and the `Jit`'s `isb` flags ask for either); helpers are entered by jumps
+//! and return by jumps, so that every `call` is paired with its `ret` (C.3's CET note).
 //!
 //! **Where the `unsafe` lives** (B.10; ADR-007's amendment of slice WS-J1a): in this crate, the
 //! entry into compiled code ([`Jit::run`]) and the `extern "C"` shims compiled code calls, which
@@ -187,9 +195,10 @@ pub fn immediate_key(oop: Oop) -> Option<u32> {
 }
 
 /// The session's code region (C.1) and its code table (A.3's P2): one `MAP_JIT` mapping on macOS
-/// on arm64, appended to under a lock by every worker's [`Jit`], never written once published but
-/// after a flush (A.4), holding the trampolines every entry and helper call go through. Shared by
-/// the workers (`Arc`), dropped after the last of them.
+/// on arm64, one dual-mapped section on Windows on x86-64, appended to under a lock by every
+/// worker's [`Jit`], never written once published but after a flush (A.4), holding the
+/// trampolines every entry and helper call go through. Shared by the workers (`Arc`), dropped
+/// after the last of them.
 pub struct Region {
     code: Mutex<CodeRegion>,
     trampoline: usize,
@@ -1308,9 +1317,10 @@ impl Jit {
     }
 }
 
-/// The context compiled code runs with (B.10), its address in `x19`: the value stack's header,
-/// the top frame record, the quantum's budget and the words compiled code reads, then the Rust
-/// side's pointers for the shims. Built at every entry, refreshed after every helper call.
+/// The context compiled code runs with (B.10), its address in `x19` (`rbx` on x86-64): the value
+/// stack's header, the top frame record, the quantum's budget and the words compiled code reads,
+/// then the Rust side's pointers for the shims. Built at every entry, refreshed after every helper
+/// call.
 #[repr(C)]
 pub(crate) struct Ctx {
     /// `Process.stack`'s header (`mt_core::Stack`): compiled code reads its base and length and
@@ -1364,7 +1374,7 @@ pub(crate) struct Ctx {
     pub(crate) flush: u64,
     /// 1 when the process's handler list is empty (a compiled return links only then).
     pub(crate) handlers_empty: u64,
-    /// 1 when the entry trampoline executes an `isb` first (B.6).
+    /// 1 when the entry trampoline synchronises first (B.6): an `isb`, `cpuid` on x86-64.
     pub(crate) isb: u64,
     /// The room above the value stack's length reserved again after every call of the runtime:
     /// the running code's deepest point, written by compiled code before every helper call.
@@ -1488,7 +1498,9 @@ fn helper_addresses() -> Helpers {
     }
 }
 
-/// A helper's answer, in `x0` and `x1` (AAPCS64 returns a 16-byte composite in two registers):
+/// A helper's answer, in `x0` and `x1` (AAPCS64 returns a 16-byte composite in two registers;
+/// Microsoft's x64 convention through a buffer whose address the caller passes first, which the
+/// helper trampoline reads into `rax` and `rdx`):
 /// the cause, a code address or 0 to go on, or [`ABORT`]; and 1 for an `isb` before compiled code
 /// goes on (B.6) — after [`ABORT`] the exit's cause ([`EXIT_RESULT`] when the run ended,
 /// [`EXIT_FLUSHED`] else).

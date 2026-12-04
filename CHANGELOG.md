@@ -116,6 +116,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   hand, skips there with the notice, and with the JIT off the guard rows read 0.95 to 1.03 of
   J1a's, none above 1.03 at either layout (`RESULTS.md`, "J1b and J1c on the administrator's
   Windows machine (WS-W5)").
+- **The JIT's x86-64 half, written on the release machine** (ADR-036 F's J2, its first part; slice
+  WS-J2a). An x86-64 encoder (`crates/mt-jit/src/x64.rs`) and templates for everything J1a and J1b
+  compile (`compile_x64.rs`), on Microsoft's x64 convention — compiled code reaches its helpers and
+  other methods by jumps, so that every `call` is paired with its `ret` (CET's shadow stacks) —,
+  B.6's synchronisation by `cpuid`; both architectures share one analysis of a method, so that they
+  give it the same entry points and continuations, and the arm64 bytes are unchanged. Windows gets
+  its code region: one section backed by the paging file, mapped writable for the compiler and
+  executable for the workers, refused with C.1's notice when the process's Arbitrary Code Guard
+  prohibits dynamic code; compiled code reaches the heap's reservation arm below its bump pointer
+  (B.7). An x86-64 build compiles with the new templates, so `--jit on` runs compiled code on
+  Windows on x86-64; Windows on arm64 keeps compiling and runs interpreted with the notice (B.9).
+  Nothing x86-64 was executed: the golden encodings and a golden listing of every instruction the
+  templates emit for a set of methods (`crates/mt-jit/golden/x64.lst`) are checked against the
+  system's assembler by `tools/x64_golden_check.py` (`scripts/check.sh` lane P), and the tests
+  that run compiled code, and `scripts/check.sh`'s JIT gates, now run on Windows on x86-64 too,
+  at the first visit to the administrator's Windows machine (ADR-036's notes of the slice list
+  its runs). The flag-off path is unchanged. `docs/cli.md` names where the JIT compiles; ADR-007
+  and ADR-024 record the seven `kernel32` functions.
 
 ### Changed
 
