@@ -110,3 +110,108 @@ TesseraAwaitingTest >> testAnOidNeverGivenOutIsNotYetPublishedAtAnObservation [
 	retry := self submit: #labelOf: with: { standIn } reading: { standIn } testing: #() token: 'n1' attempt: 2.
 	self assert: retry isRecordedAs: (self unpublished: #NotYetPublished oid: unused home: configuration home position: revisions first)
 ]
+
+{ #category : #tests }
+TesseraAwaitingTest >> testAnOidGivenOutLaterLeavesTheFirstKeyRejected [
+	"§7.2 L2268; §1.4 (a recorded key is decided); §1.2 rule 5 (TM5's slice 5e2b): the next OID the first home will give out — two catalogues apart, as publishing one takes as many OIDs as the last (TesseraOids serialOf:) — is declared and sent to, and recorded Rejected(NotYetPublished); then the first home gives it out and commits a catalogue under it. A new key that sends to it commits, following §1.1.4; a delivery of the first key with a fresh attempt, after the commit, is answered with the recorded rejection and does not run."
+	| first second next rejection rejected later retry |
+	first := TesseraOids serialOf: (self publish: #publishCatalogue:of: with: #(1 8) token: 'p1').
+	second := TesseraOids serialOf: (self publish: #publishCatalogue:of: with: #(1 8) token: 'p2').
+	next := TesseraOids oidOfHome: configuration home serial: second + (second - first).
+	rejected := self submit: #labelOf: with: { self standInOf: next } reading: { self standInOf: next } testing: #() token: 'k1' attempt: 1.
+	rejection := self unpublished: #NotYetPublished oid: next home: configuration home position: (self publicationRevisionsOf: configuration home) last.
+	self assert: rejected isRecordedAs: rejection.
+	self assert: next equals: (self publish: #publishCatalogue:of: with: #(1 8) token: 'p3').
+	later := self submit: #labelOf: with: { self standInOf: next } reading: { self standInOf: next } testing: #() token: 'k2' attempt: 1.
+	self assert: (later notNil and: [ later isCommitted ]) description: 'not committed: ' , later printString.
+	self assert: 'catalogue' equals: later result.
+	retry := self submit: #labelOf: with: { self standInOf: next } reading: { self standInOf: next } testing: #() token: 'k1' attempt: 2.
+	self assert: retry isRecordedAs: rejection
+]
+
+{ #category : #tests }
+TesseraAwaitingTest >> testAnObservationDuringTheEvaluationThatGivesTheOidOut [
+	"§7.2 L2267; §2.3 'Within two entries'; §1.1.1 'Spent OIDs' (TM5's slice 5e2b): the first home's evaluation that gives out the next OID and the stager's attempt that declares it are delivered together, so that the request for an observation may reach the first home while that evaluation holds its slot (TesseraPublicationTest testAnObservationFollowsTheEvaluationThatHoldsTheSlot pins that order at the object's home). Whatever the order, the key is never recorded Rejected(ObjectGone) — the OID is of the leader's own term —, and never Rejected(NotYetPublished) at an observation made after the entry that published the object: it commits reading the catalogue, or is rejected at an observation before that entry."
+	| first second next published declared publishing response |
+	first := TesseraOids serialOf: (self publish: #publishCatalogue:of: with: #(1 8) token: 'p1').
+	second := TesseraOids serialOf: (self publish: #publishCatalogue:of: with: #(1 8) token: 'p2').
+	next := TesseraOids oidOfHome: configuration home serial: second + (second - first).
+	published := self deliver: (self attempt: #publishCatalogue:of: with: #(1 8) token: 'p3' session: alice attempt: 1) toHome: configuration home.
+	declared := self at: stager send: #labelOf: with: { self standInOf: next } reading: { self standInOf: next } testing: #() token: 'k1' attempt: 1.
+	self runFor: 3000.
+	publishing := self responseOn: published.
+	self assert: (publishing notNil and: [ publishing isCommitted ]) description: 'not published: ' , publishing printString.
+	self assert: next equals: publishing result oid.
+	response := self responseOn: declared.
+	self assert: response notNil description: 'no answer'.
+	response isCommitted
+		ifTrue: [ self assert: 'catalogue' equals: response result ]
+		ifFalse: [ | detail |
+			self assert: response isRejected description: 'neither committed nor rejected: ' , response printString.
+			self assert: 10 equals: response reason.
+			detail := self detailOf: response.
+			self assert: (detail at: 3) < publishing revision description: 'NotYetPublished at an observation after the publication: ' , detail printString ]
+]
+
+{ #category : #helpers }
+TesseraAwaitingTest >> lastSerialOf: aHome [
+	"The highest serial whose version aHome's latest completion records: after a completion that published objects, the last OID its leader gave out."
+	| transition |
+	transition := ((self ask: #committedLog) select: [ :each | each home = aHome and: [ each type = #mutationCompletion ] ]) last.
+	^ (((TesseraTce decode: transition payload) at: 5) asArray collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]) inject: 0 into: [ :highest :each | highest max: each ]
+]
+
+{ #category : #tests }
+TesseraAwaitingTest >> testTwoRunsToOnePrefixAnswerAlike [
+	"§7.2 L2266, 'Two runs, one prefix'; §1.1.1 'Spent OIDs' (TM5's slice 5e2b): two runs of one seed to one committed prefix of the first home, in one of which an evaluation takes X and ends NotAdmitted (runBurning:). Before the first home's leader changes, both sends to X are recorded alike, Rejected(NotYetPublished) naming X and the first home at an observation that finds X unpublished and unspent; after the change, X and an OID of the old term's block never given out are each Rejected(ObjectGone) in both runs, and X is never published in either."
+	| burned clean |
+	burned := self runBurning: true.
+	self tearDown.
+	self setUp.
+	clean := self runBurning: false.
+	self assert: burned first equals: clean first.
+	self assert: (burned at: 2) outcome equals: (clean at: 2) outcome.
+	{ burned. clean } do: [ :run |
+		self assert: ((run at: 2) notNil and: [ (run at: 2) isRejected ]) description: 'not rejected: ' , (run at: 2) printString.
+		self assert: 10 equals: (run at: 2) reason.
+		self assert: configuration home equals: ((self detailOf: (run at: 2)) at: 2).
+		(run copyFrom: 3 to: 4) do: [ :each |
+			self assert: (each notNil and: [ each isRejected ]) description: 'not rejected: ' , each printString.
+			self assert: 11 equals: each reason ].
+		self deny: (run at: 5) = run first.
+		self assert: (TesseraOids serialOf: (run at: 5)) > (TesseraOids serialOf: run first) ]
+]
+
+{ #category : #helpers }
+TesseraAwaitingTest >> runBurning: aBoolean [
+	"One run of §7.2 L2266 in this case's world: after a catalogue at the first home, X is the next OID of its leader's block and the other the block's last; where aBoolean, an evaluation at the first home takes X and ends NotAdmitted, recording nothing (TesseraShopFixture publishPriceList:of: past the transition bound). The stager then declares X and sends to it; the first home's leader crashes, and under new keys the stager sends to X and to the other, and the first home publishes a catalogue. Answers { X. the first response. the response for X after the change. the one for the other. the new catalogue's OID }."
+	| oid unused var refused notYet gone neverGone later |
+	self publish: #publishCatalogue:of: with: #(1 8) token: 'p1'.
+	oid := TesseraOids oidOfHome: configuration home serial: (self lastSerialOf: configuration home) + 1.
+	unused := self unusedOidOf: configuration home.
+	aBoolean ifTrue: [
+		refused := self submit: (self attempt: #publishPriceList:of: with: #(3 400000) token: 't1' session: alice attempt: 1) at: self leader.
+		self assert: (refused notNil and: [ refused kind = #notAdmitted ]) description: 'the evaluation that takes X was admitted: ' , refused printString ].
+	notYet := self submit: #labelOf: with: { self standInOf: oid } reading: { self standInOf: oid } testing: #() token: 'k1' attempt: 1.
+	self fault: { #crash. self leader } asReadOnlyCopy.
+	self runFor: 3000.
+	gone := self submit: #labelOf: with: { self standInOf: oid } reading: { self standInOf: oid } testing: #() token: 'k2' attempt: 1.
+	neverGone := self submit: #labelOf: with: { self standInOf: unused } reading: { self standInOf: unused } testing: #() token: 'k3' attempt: 1.
+	later := self publish: #publishCatalogue:of: with: #(1 8) token: 'p2'.
+	^ { oid. notYet. gone. neverGone. later }
+]
+
+{ #category : #tests }
+TesseraAwaitingTest >> testABindingOfOneUnpublishedOidFitsAtOneFactCharge [
+	"§7.2 L2270; §1.2 rules 5 and 6 (TM5's slice 5e2b): a stager whose staged-byte bound is one fact charge (TesseraProfile factCharge) declares only an OID of the first home that it has not given out, and sends to it. The answer of the observation is staged as a fact at one fact charge, so the binding fits: the key is recorded Rejected(NotYetPublished) naming the OID, the first home and the observation's position, never NotAdmitted for the bound."
+	| narrow unused replies response revisions |
+	narrow := self openStager: [ :each | each withStagedBytes: TesseraProfile factCharge places: 4 deadline: self deadlineMicros ].
+	unused := self unusedOidOf: configuration home.
+	replies := self at: narrow send: #labelOf: with: { self standInOf: unused } reading: { self standInOf: unused } testing: #() token: 'n1' attempt: 1.
+	self runFor: 3000.
+	response := self responseOn: replies.
+	self assert: (response notNil and: [ response isRejected ]) description: 'not rejected: ' , response printString.
+	revisions := self publicationRevisionsOf: configuration home.
+	self assert: 1 equals: revisions size.
+	self assert: response isRecordedAs: (self unpublished: #NotYetPublished oid: unused home: configuration home position: revisions first)
+]

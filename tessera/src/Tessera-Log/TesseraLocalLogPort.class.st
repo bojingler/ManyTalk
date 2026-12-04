@@ -137,3 +137,9 @@ TesseraLocalLogPort >> observe: aRequest home: aHome token: aToken [
 	"#unsupported: TM1's one-replica log reaches no other home's leader, so a staging that awaits an observation of publication ends as an unstaged dependency (TesseraHome requestObservationsOf:; §2.3)."
 	^ #unsupported
 ]
+
+{ #category : #staging }
+TesseraLocalLogPort >> fetch: aFetch home: aHome token: aToken supplier: aTurn [
+	"#unsupported, as fetch:home:token: answers: TM1's one-replica log reaches no replica of another home, and so no other supplier of one (TM5's slice 5e2b)."
+	^ #unsupported
+]

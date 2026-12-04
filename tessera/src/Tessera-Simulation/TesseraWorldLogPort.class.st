@@ -156,9 +156,8 @@ TesseraWorldLogPort >> setWorld: aWorld node: aNode home: aHome incarnation: anI
 
 { #category : #staging }
 TesseraWorldLogPort >> fetch: aFetch home: aHome token: aToken [
-	"A stager's fetch { rootOid. limit. leastRevision }, which the world carries to aHome's replica on my voter (TesseraWorld fetch:home:token:replica:incarnation:; §1.2 rule 5); its answer comes back as the home's worldFetched:token:. Answers nil: the fetch is on its way, and the home keeps the baton."
-	world send: #fetch:home:token:replica:incarnation: withArguments: { aFetch. aHome. aToken. replica. incarnation } asReadOnlyCopy.
-	^ nil
+	"A stager's fetch { rootOid. limit. leastRevision }, a probe's among them, which the world carries to aHome's replica on my voter's machine (fetch:home:token:supplier: with the turn 0; §1.2 rule 5); its answer comes back as the home's worldFetched:token:. Answers nil: the fetch is on its way, and the home keeps the baton."
+	^ self fetch: aFetch home: aHome token: aToken supplier: 0
 ]
 
 { #category : #staging }
@@ -177,5 +176,12 @@ TesseraWorldLogPort >> reading [
 TesseraWorldLogPort >> observe: aRequest home: aHome token: aToken [
 	"A staging leader's request for observations of publication (a TesseraObservationRequest; §2.3; TM5's slice 5e2), which the world carries to aHome's leader (TesseraWorld observe:home:token:replica:incarnation:); its answer, or #closed where its channel closes, comes back as the home's worldObserved:token:."
 	world send: #observe:home:token:replica:incarnation: withArguments: { aRequest. aHome. aToken. replica. incarnation } asReadOnlyCopy.
+	^ nil
+]
+
+{ #category : #staging }
+TesseraWorldLogPort >> fetch: aFetch home: aHome token: aToken supplier: aTurn [
+	"A stager's fetch { rootOid. limit. leastRevision } of the replica of aHome that aTurn places after the one on my voter's machine, the machines taken in turn (TesseraWorld fetch:home:token:supplier:replica:incarnation:; §1.2 rule 5, 'After an answer shows an OID published'; TM5's slice 5e2b); its answer comes back as the home's worldFetched:token:. Answers nil: the fetch is on its way, and the home keeps the baton."
+	world send: #fetch:home:token:supplier:replica:incarnation: withArguments: { aFetch. aHome. aToken. aTurn. replica. incarnation } asReadOnlyCopy.
 	^ nil
 ]

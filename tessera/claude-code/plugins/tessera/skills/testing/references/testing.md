@@ -182,7 +182,14 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `unpublished:oid:home:position:` builds the REJ and `assert:isRecordedAs:` compares it. The
   stager's leader answers `requesterReport` — `{ sent. answered. closed }` — and
   `requesterRecords`; the world's `observationLog` shows each request's way. Change the leader to
-  see `ObjectGone`. `TesseraAwaitingTest` is the example;
+  see `ObjectGone`. `TesseraAwaitingTest` is the example. To make a supplier lag the answer's
+  revision, partition the voter on the stager's machine from the others while the object commits
+  (with several groups, the machine of `leaderOfGroup: 2`, moving the first group's leader off it
+  first): its fetch finds nothing published, the fetch made again names the answer's revision and
+  is declined, and the next machine's voter is asked. `ask: #fetchLog` shows the suppliers in
+  order; a fetch of limit zero is a probe.
+  `testAFetchALaggingSupplierDeclinesGoesToAnotherSupplier` of `TesseraSeveralGroupsTest` is the
+  example;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

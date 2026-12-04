@@ -181,7 +181,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   answer). The history format's version 3 writes OBP as `{"observation": "publication"}`, and the
   checker reads it and refuses two in a row. `TesseraPublicationTest` runs the B side.
 
-### Awaiting publication, and the decision (slice 5e2)
+### Awaiting publication, and the decision (slices 5e2, 5e2b)
 
 - **An attempt that awaits an observation** (slice 5e2; §1.2 rule 5, 'An object under whose OID
   nothing is published'; §2.3; §7.2 L2222–L2225, L2265, L2270): a supplier's reply that nothing is
@@ -204,9 +204,29 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   a reference value whose flag test answered `true`. The simulated
   world carries the request to the home's leader, holds it while the group has none, and closes
   its channel when that leader's voter crashes or the delivery is lost (`observationLog`).
-  `TesseraAwaitingTest` and a case of `TesseraSeveralGroupsTest` run it. Not yet: a fetch that a
-  lagging supplier declines, made again of another supplier; an attempt that gives up its place
-  at the deadline and awaits publication at its position (slice 5e3).
+  `TesseraAwaitingTest` and a case of `TesseraSeveralGroupsTest` run it.
+- **A fetch that a lagging supplier declines goes to another supplier** (slice 5e2b; §1.2 rule 5,
+  'After an answer shows an OID published'; §7.2 L2266–L2270): once an answer showed an OID
+  published, every fetch from its home names the answer's revision as its least, and a supplier
+  whose applied state lags it declines. The staging counts these declines for each OID
+  (`TesseraStaging declined:kind:`, `supplierTurnOf:`) and makes the fetch again of the next
+  supplier of the home: the simulated world takes the voters of the home's group on the machines
+  after the stager's own, in turn and from the first again past the last
+  (`TesseraWorld fetch:home:token:supplier:replica:incarnation:`). The attempt does not await the
+  home again for that OID. TM1's local port and a node's port answer `#unsupported`, as for every
+  fetch. `testAFetchALaggingSupplierDeclinesGoesToAnotherSupplier` of `TesseraSeveralGroupsTest`
+  runs L2269: the voter on the stager's machine is cut off while the catalogue commits, finds
+  nothing published, then declines the fetch made again, and the next supplier answers; the key
+  commits, one observation asked. `testAGroupThatDoesNotAnswerLeavesTheStagingUnstaged` now has
+  the retry after the group's restart await the first home and commit, where it ended
+  `UnstagedDependency` (L2269: none while the home's leader answers). `TesseraAwaitingTest` adds
+  two runs to one prefix, one with an evaluation that takes `X` and is not admitted (L2266), a
+  request delivered with the evaluation that gives the OID out (L2267), the OID given out after
+  the rejection, which a fresh attempt of the first key still answers (L2268), and a binding of
+  one unpublished OID under a bound of one fact charge (L2270). Not yet: L2266's repeat at the
+  own home and its logs given to the checker; L2269's repeat with the answer just before the
+  deadline, and an attempt that gives up its place at the deadline and awaits publication at its
+  position (slice 5e3).
 
 ### Under the hood
 

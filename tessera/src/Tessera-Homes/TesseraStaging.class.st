@@ -2,11 +2,13 @@
 
 The parts of a hold (rule 8, 'What a hold lasts'; TM5's slice 5d1): queuedAt, takenAt and endedAt are the leader's monotonic timer, in microseconds, when my attempt came to wait for a place (queuedAt:), when I took one (takePlace:at:) and when my fetching ended (endWith:at:), each nil where the home's log port has no timer (TesseraLocalLogPort reading). holdReleasedAt: answers the record of my hold once my place is given up, { pass. queued. taken. ended. released. outcome. members }: fetching runs from taken to ended, waiting ready and the evaluation from ended to released, and the wait for a place from queued to taken; outcome is #staged or the reason of the response that ended me, members the number of objects staged.
 
-Awaiting publication (rule 5, 'An object under whose OID nothing is published'; §2.3, 'Observations of publication'; TM5's slice 5e2): began is the token of my first pass, the queue's (takePlace:), so that an answer serves me only where its request was sent after my staging began (beganBefore:). unpublished maps each OID that a supplier's reply found unpublished, and for which no answer has come, to its home. Once nothing is left that I know to fetch from that home — no work of it and no fetch of it outstanding —, I await every such OID of it at once (awaitedFrom:, awaitedHomes), and my staging is not complete while I await any (isAwaiting). An answer that shows an OID unpublished or spent is staged as the fact { #answered. code. home. revision } at one fact charge (answered:code:home:revision:, answerOf:), which covers the OID for reading and for testing and on which the decision at the serialization point rests; one that shows it published puts it back into work (published:home:revision:). revisions keeps, for each home, the highest revision at which an answer showed an object of it published, which every later fetch from that home names as its least revision (leastRevisionFor:), so that no supplier lagging the answer is asked."
+Awaiting publication (rule 5, 'An object under whose OID nothing is published'; §2.3, 'Observations of publication'; TM5's slice 5e2): began is the token of my first pass, the queue's (takePlace:), so that an answer serves me only where its request was sent after my staging began (beganBefore:). unpublished maps each OID that a supplier's reply found unpublished, and for which no answer has come, to its home. Once nothing is left that I know to fetch from that home — no work of it and no fetch of it outstanding —, I await every such OID of it at once (awaitedFrom:, awaitedHomes), and my staging is not complete while I await any (isAwaiting). An answer that shows an OID unpublished or spent is staged as the fact { #answered. code. home. revision } at one fact charge (answered:code:home:revision:, answerOf:), which covers the OID for reading and for testing and on which the decision at the serialization point rests; one that shows it published puts it back into work (published:home:revision:). revisions keeps, for each home, the highest revision at which an answer showed an object of it published, which every later fetch from that home names as its least revision (leastRevisionFor:), so that no supplier lagging the answer is asked.
+
+Another supplier (rule 5, 'After an answer shows an OID published': a supplier answers a fetch that names a least revision only from an applied state at or above it, declines it otherwise, 'and the stager then fetches it from another supplier of the home'; TM5's slice 5e2b): declines counts, for each OID, the suppliers that declined it so; a decline puts the fetch back at the front of work (declined:kind:), and the next fetch of the OID asks the home's port for the supplier after the last that declined (supplierTurnOf:), never sending the attempt back to await the home."
 Class {
 	#name : #TesseraStaging,
 	#superclass : #IdentityObject,
-	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt', 'began', 'unpublished', 'revisions' ],
+	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt', 'began', 'unpublished', 'revisions', 'declines' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -129,6 +131,7 @@ TesseraStaging >> setWork: someWork bound: aByteCount [
 	began := nil.
 	unpublished := Dictionary new.
 	revisions := Dictionary new.
+	declines := Dictionary new.
 	someWork do: [ :each | self want: each first kind: each last ]
 ]
 
@@ -322,4 +325,17 @@ TesseraStaging >> published: anOid home: aHome revision: aRevision [
 TesseraStaging >> leastRevisionFor: aHome [
 	"The least revision a fetch from aHome names: the highest at which an answer showed an object of aHome published, 0 where none did (§1.2 rule 5)."
 	^ revisions at: aHome ifAbsent: [ 0 ]
+]
+
+{ #category : #fetching }
+TesseraStaging >> declined: anOid kind: aKind [
+	"A supplier of anOid's home declined my fetch of it, its applied state lagging the least revision the fetch named (§1.2 rule 5, 'After an answer shows an OID published'; TM5's slice 5e2b): the fetch goes back to the front of what is left to fetch, and the next is made of the supplier after it (supplierTurnOf:)."
+	declines at: anOid put: (declines at: anOid ifAbsent: [ 0 ]) + 1.
+	work addFirst: { anOid. aKind } asReadOnlyCopy
+]
+
+{ #category : #fetching }
+TesseraStaging >> supplierTurnOf: anOid [
+	"How many suppliers of anOid's home declined my fetches of it, 0 where none did: the home's port asks the supplier this many places after the first it would ask (TesseraWorldLogPort fetch:home:token:supplier:; TM5's slice 5e2b)."
+	^ declines at: anOid ifAbsent: [ 0 ]
 ]

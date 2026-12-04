@@ -74,8 +74,8 @@ TesseraSeveralGroupsTest >> submitToSecond: anAttempt [
 
 { #category : #tests }
 TesseraSeveralGroupsTest >> testAGroupThatDoesNotAnswerLeavesTheStagingUnstaged [
-	"§1.2 rules 4 and 6 across groups (T50; TM5's slice 5c; the ground of §7.2's cases of a group that does not answer, L2248): with every voter of the first group down, a request at the second group's home that declares the first home's catalogue ends at its staging deadline as NotAdmitted(UnstagedDependency), with no evaluation, while the second group goes on committing what declares nothing. Restarted, the first group elects a leader, but its replicas apply nothing until that leader commits an entry of its term (§2.1: a home's leader becomes ready at the first delivery that needs it), so they answer the fetch that nothing is published, and the retry is refused again; once a request at the first home has made its leader ready, the next retry under the same key stages the catalogue and commits."
-	| catalogue refused other early served retry |
+	"§1.2 rules 4 and 6 across groups (T50; TM5's slice 5c; the ground of §7.2's cases of a group that does not answer, L2248): with every voter of the first group down, a request at the second group's home that declares the first home's catalogue ends at its staging deadline as NotAdmitted(UnstagedDependency), with no evaluation, while the second group goes on committing what declares nothing. Restarted, the first group elects a leader, but its replicas apply nothing until that leader commits an entry of its term (§2.1), so they answer the fetch that nothing is published. Since slice 5e2 that decides nothing (§1.2 rule 5; §7.2 L2269: no attempt ends with UnstagedDependency while the home's leader answers): the retry awaits an observation of publication at the first home, whose leader makes itself ready to make it; the answer shows the catalogue published, the fetch made again names its revision, a replica that lags it declines and the next supplier is asked (slice 5e2b), and the retry stages the catalogue and commits. A later request at the first home commits, and a further retry under the same key is answered by the completion."
+	| catalogue refused other early report served retry |
 	catalogue := self publishCatalogue.
 	#(1 2 3) do: [ :each | self fault: { #crash. each } asReadOnlyCopy ].
 	refused := self submitToSecond: (self atSecond: #sumOfLabelsIn: with: { catalogue } reading: { catalogue } token: 'g3' attempt: 1).
@@ -86,12 +86,15 @@ TesseraSeveralGroupsTest >> testAGroupThatDoesNotAnswerLeavesTheStagingUnstaged 
 	#(1 2 3) do: [ :each | self fault: { #restart. each } asReadOnlyCopy ].
 	self runFor: 3000.
 	early := self submitToSecond: (self atSecond: #sumOfLabelsIn: with: { catalogue } reading: { catalogue } token: 'g3' attempt: 2).
-	self assert: (early notNil and: [ early kind = #notAdmitted and: [ early text = #UnstagedDependency ] ]) description: 'staged from replicas that applied nothing: ' , early printString.
+	self assert: (early notNil and: [ early isCommitted ]) description: 'the retry did not await the first home: ' , early printString.
+	self assert: early result equals: 6.
+	report := (((world request: #homeOf:home: with: (self leaderOfGroup: 2) with: second home) observation value) request: #requesterReport) observation value.
+	self assert: 1 <= report first description: 'no observation was asked: ' , report printString.
 	served := self submit: (self attempt: #stock:count: with: { 'gadget'. 1 } token: 'b1' session: bob attempt: 1) at: self leader.
 	self assert: (served notNil and: [ served isCommitted ]) description: 'the first group did not serve: ' , served printString.
 	self runFor: 1000.
 	retry := self submitToSecond: (self atSecond: #sumOfLabelsIn: with: { catalogue } reading: { catalogue } token: 'g3' attempt: 3).
-	self assert: (retry notNil and: [ retry isCommitted ]) description: 'the retry did not commit: ' , retry printString.
+	self assert: (retry notNil and: [ retry isCommitted ]) description: 'the retry was not answered by the completion: ' , retry printString.
 	self assert: retry result equals: 6
 ]
 
@@ -167,4 +170,31 @@ TesseraSeveralGroupsTest >> testARequestWhoseChannelClosesGoesToTheNextLeader [
 	log := self ask: #observationLog.
 	self assert: 2 <= (log count: [ :each | (each at: 2) = #request ]) description: 'the request was not sent again: ' , log printString.
 	self assert: 1 <= ((((world request: #homeOf:home: with: (self leaderOfGroup: 2) with: second home) observation value) request: #requesterReport) observation value at: 3)
+]
+
+{ #category : #tests }
+TesseraSeveralGroupsTest >> testAFetchALaggingSupplierDeclinesGoesToAnotherSupplier [
+	"§7.2 L2269; §1.2 rule 5, 'After an answer shows an OID published' (TM5's slice 5e2b): the first home's catalogue is committed while its group's voter on the stager's machine is cut off, and so lags it. The second home's attempt that declares the catalogue fetches it there first, finds nothing published and awaits the first home; the answer shows it published, and the fetch made again names the answer's revision, which the lagging replica declines, so the next supplier is asked. The key commits, following §1.1.4; the attempt awaits the first home once, and no lagging replica answers the fetch from its state. The fetches for reading are told from the staging's probe, a fetch of limit zero (rule 8), by their limit."
+	| machine var lagging others catalogue response suppliers report |
+	machine := (self leaderOfGroup: 2) - 1 \\ 3 + 1.
+	self leader = machine ifTrue: [
+		self fault: { #crash. machine } asReadOnlyCopy.
+		self runFor: 3000.
+		self fault: { #restart. machine } asReadOnlyCopy.
+		self runFor: 3000 ].
+	self deny: self leader = machine description: 'the first group''s leader is still on the stager''s machine ' , machine printString.
+	lagging := machine.
+	others := #(1 2 3 4 5 6) reject: [ :each | each = lagging ].
+	self fault: { #partition. { { lagging } asReadOnlyCopy. others asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy.
+	catalogue := self publishCatalogue.
+	response := self submitToSecond: (self atSecond: #sumOfLabelsIn: with: { catalogue } reading: { catalogue } token: 'l1' attempt: 1).
+	self assert: (response notNil and: [ response isCommitted ]) description: 'not committed: ' , response printString.
+	self assert: response result equals: 6.
+	suppliers := ((self ask: #fetchLog) select: [ :each | (each at: 2) = #fetch and: [ (each at: 5) = catalogue oid and: [ (each at: 6) > 0 ] ] ]) collect: [ :each | (each at: 4) first ].
+	self assert: 3 equals: suppliers size.
+	self assert: lagging equals: suppliers first.
+	self assert: lagging equals: (suppliers at: 2).
+	self deny: (suppliers at: 3) = lagging description: 'the lagging replica was asked again: ' , suppliers printString.
+	report := (((world request: #homeOf:home: with: (self leaderOfGroup: 2) with: second home) observation value) request: #requesterReport) observation value.
+	self assert: #(1 1 0) equals: report
 ]

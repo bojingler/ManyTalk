@@ -31,9 +31,9 @@ Appendix B are beyond this plan's horizon.
   `CrossHomeTransaction` (5b4), several groups in the simulated world (5c), time in staging:
   slow and silent suppliers and the holds of staging places, measured (5d1), probes with early
   shedding (5d2), the observation of publication at the object's home (5e1), and attempts that
-  await an observation with the decision `NotYetPublished` or `ObjectGone` (5e2). Next: the
-  fetch made again of another supplier, and an attempt that awaits publication at its position
-  past its deadline (5e3).
+  await an observation with the decision `NotYetPublished` or `ObjectGone` (5e2), and the fetch
+  that a lagging supplier declines made again of another supplier (5e2b). Next: an attempt that
+  awaits publication at its position past its deadline (5e3).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

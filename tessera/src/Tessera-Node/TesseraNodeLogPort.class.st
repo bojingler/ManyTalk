@@ -168,3 +168,9 @@ TesseraNodeLogPort >> observe: aRequest home: aHome token: aToken [
 	"#unsupported: a node's process carries no request for observations of publication to another home's leader before TM5's slice that takes staging across processes (T52), so a staging that awaits one ends as an unstaged dependency (TesseraHome requestObservationsOf:; §2.3)."
 	^ #unsupported
 ]
+
+{ #category : #staging }
+TesseraNodeLogPort >> fetch: aFetch home: aHome token: aToken supplier: aTurn [
+	"#unsupported, as fetch:home:token: answers: a node's process carries no fetch to another home's replica before staging across processes (T52), and so none to another supplier of one (TM5's slice 5e2b)."
+	^ #unsupported
+]

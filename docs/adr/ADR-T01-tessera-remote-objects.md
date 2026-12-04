@@ -3717,3 +3717,24 @@ expected `UnstagedDependency`. Not yet: a fetch that a supplier lagging the answ
 declines, made again of another supplier, and the cases of L2267 to L2269 that rest on it (5e2b); an
 attempt that gives up its place at its deadline and awaits publication at its position, giving way
 on a full queue, and a session closed while it waits (5e3).
+
+**Slice 5e2b, another supplier (2026-12-04).** §1.2 rule 5 ('After an answer shows an OID
+published') has a supplier answer a fetch that names a least revision only from an applied state at
+or above it and decline it otherwise, 'and the stager then fetches it from another supplier of the
+home'. A decline that names the fetch's OID's home, the stager's timeline and lineage, at a revision
+below the least the staging names for that home (`TesseraHome isLagDecline:of:in:`), puts the fetch
+back at the front of the staging's work and counts the decline for the OID
+(`TesseraStaging declined:kind:`; the class's version 4 adds `declines`). The home's port is given
+that count as the supplier's turn (`fetch:home:token:supplier:`): the simulated world asks the voter
+of the home's group on the machine that many places after the stager's own, from the first again
+past the last, so that a group of three is asked in turn and a fetch that every supplier declines
+goes round until the deadline. A node's port and TM1's local port answer `#unsupported` as for any
+fetch, until staging crosses processes (T52). The world needs no new state: a lagging replica is
+made by a partition of the voter on the stager's machine while the object commits. Tests: L2269
+(`TesseraSeveralGroupsTest`), and in `TesseraAwaitingTest` L2266's two runs at another home, L2267
+with the evaluation and the request delivered together (its order at the object's home is
+`TesseraPublicationTest`'s), L2268 and L2270. The 5c case of a group that does not answer now
+commits on the retry after the group's restart, since the retry awaits the first home's
+observation in place of ending `UnstagedDependency`. Not yet: L2266's repeat at the own home and
+its runs through the checker (with the checker's slice for rejections that name another home);
+L2269's repeat with an answer just before the deadline, which needs 5e3's parking.
