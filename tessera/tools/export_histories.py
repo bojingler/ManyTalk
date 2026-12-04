@@ -5,15 +5,20 @@ The image runs its simulated scenarios (``TesseraGroupTest exportHistories``) an
 run's history to the Transcript between a line ``>>> tessera-history <name>`` and a line
 ``<<< tessera-history``, in the format of ``tessera/docs/history-format.md``; this script builds
 the project's image, runs that in it, and writes each history to ``<out>/<name>.jsonl``, for
-``TESSERA_HISTORIES`` (TESSERA section 7.1; the branch's decision T27). With ``--every`` the image
-runs every test of every simulated group case instead (``exportHistoriesOfEveryCase``), without
-the step budget, which takes some minutes; a test that failed is named with ``-failed``.
+``TESSERA_HISTORIES`` (TESSERA section 7.1; the branch's decision T27). With ``--every`` it runs
+every test of every simulated group case instead (``printEveryCase``), each in a process of its
+own (``exportHistoryOf:selector:``), as the test runner does: a case leaves its world's actors
+behind, and in one process they would pile up. A case that failed is named with ``-failed``; one
+that ran past ``--limit`` seconds writes nothing and is named at the end, and the script then
+exits with an error.
 
 Usage, from the repository's root:
-    python3 tessera/tools/export_histories.py [--manytalk PATH] [--out DIR] [--every]
+    python3 tessera/tools/export_histories.py [--manytalk PATH] [--out DIR]
+                                              [--every [--jobs N] [--limit SECONDS]]
 """
 
 import argparse
+import concurrent.futures
 import pathlib
 import subprocess
 import sys
@@ -38,22 +43,57 @@ def split(text):
     return histories
 
 
+IMAGE = "tessera/build/Tessera.mtimage"
+
+
+def every_case(manytalk, jobs, limit):
+    """Every simulated group case's history, each case run in a process of its own: the
+    histories as (name, lines) pairs, and the cases that ran past the limit."""
+    listing = subprocess.run([manytalk, "run", "--image", IMAGE, "--eval",
+                              "TesseraGroupTest printEveryCase"],
+                             check=True, capture_output=True, text=True)
+    cases = [line.split()[1:3] for line in listing.stdout.splitlines()
+             if line.startswith("case ")]
+
+    def one(case):
+        source = f"TesseraGroupTest exportHistoryOf: '{case[0]}' selector: '{case[1]}'"
+        try:
+            run = subprocess.run([manytalk, "run", "--image", IMAGE, "--no-step-limit",
+                                  "--eval", source],
+                                 capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired:
+            return case, None
+        return case, split(run.stdout)
+
+    histories, late = [], []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for case, written in pool.map(one, cases):
+            if written is None:
+                late.append("-".join(case))
+            else:
+                histories.extend(written)
+    return histories, late
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--manytalk", default="target/release/manytalk")
     parser.add_argument("--out", default="tessera/build/histories")
     parser.add_argument("--every", action="store_true",
                         help="every simulated group case, not the six scenarios")
+    parser.add_argument("--jobs", type=int, default=4, help="cases run at once (--every)")
+    parser.add_argument("--limit", type=int, default=180, help="seconds a case may take (--every)")
     args = parser.parse_args()
     subprocess.run([args.manytalk, "build", "--project", "tessera", "--kernel", "corpus"],
                    check=True, stdout=subprocess.DEVNULL)
-    command = [args.manytalk, "run", "--image", "tessera/build/Tessera.mtimage"]
+    late = []
     if args.every:
-        command += ["--no-step-limit", "--eval", "TesseraGroupTest exportHistoriesOfEveryCase"]
+        histories, late = every_case(args.manytalk, args.jobs, args.limit)
     else:
-        command += ["--eval", "TesseraGroupTest exportHistories"]
-    run = subprocess.run(command, check=True, capture_output=True, text=True)
-    histories = split(run.stdout)
+        run = subprocess.run([args.manytalk, "run", "--image", IMAGE, "--eval",
+                              "TesseraGroupTest exportHistories"],
+                             check=True, capture_output=True, text=True)
+        histories = split(run.stdout)
     if not histories:
         sys.exit("export_histories: the image wrote no history")
     out = pathlib.Path(args.out)
@@ -64,6 +104,8 @@ def main():
     print(f"export_histories: {len(histories)} histories in {out}")
     if failed:
         print(f"export_histories: {len(failed)} from failed tests: {', '.join(failed)}")
+    if late:
+        sys.exit(f"export_histories: {len(late)} cases ran past {args.limit} s: {', '.join(late)}")
 
 
 if __name__ == "__main__":

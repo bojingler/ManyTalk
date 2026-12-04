@@ -210,11 +210,11 @@ TesseraTce class >> nibble: aCharacter [
 
 { #category : #hex }
 TesseraTce class >> hexOf: aByteArray [
-	"The hex text of aByteArray, two lower-case digits a byte."
-	| digits |
+	"The hex text of aByteArray, two lower-case digits a byte, built in one pass (a StringBuilder: a large value, the result bound's, is written in linear time)."
+	| digits out |
 	digits := '0123456789abcdef'.
-	^ aByteArray inject: '' into: [ :text :byte | | high low |
-		high := (byte bitShift: -4) + 1.
-		low := (byte bitAnd: 15) + 1.
-		text , (digits copyFrom: high to: high) , (digits copyFrom: low to: low) ]
+	out := StringBuilder new.
+	aByteArray do: [ :byte |
+		out nextPut: (digits at: (byte bitShift: -4) + 1); nextPut: (digits at: (byte bitAnd: 15) + 1) ].
+	^ out contents
 ]

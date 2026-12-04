@@ -98,14 +98,15 @@ TesseraHistoryWriter >> invocation: anEvent [
 
 { #category : #json }
 TesseraHistoryWriter >> join: someStrings [
-	"someStrings separated by commas."
-	| var out var first |
-	out := ''.
+	"someStrings separated by commas, built in one pass (a StringBuilder)."
+	| out var first |
+	out := StringBuilder new.
 	first := true.
 	someStrings do: [ :each |
-		out := first ifTrue: [ each ] ifFalse: [ out , ',' , each ].
+		first ifFalse: [ out nextPut: $, ].
+		out nextPutAll: each.
 		first := false ].
-	^ out
+	^ out contents
 ]
 
 { #category : #records }
@@ -233,15 +234,19 @@ TesseraHistoryWriter >> setUp [
 
 { #category : #json }
 TesseraHistoryWriter >> string: aString [
-	"aString as a JSON string: quotes, backslashes and control characters escaped."
-	| var out |
-	out := '"'.
+	"aString as a JSON string: quotes, backslashes and control characters escaped; built in one pass (a StringBuilder), so that a large value, the result bound's hex, is written in linear time."
+	| out |
+	out := StringBuilder new.
+	out nextPut: $".
 	aString do: [ :each | | code |
 		code := each asInteger.
-		out := out , (each = $" ifTrue: [ '\"' ] ifFalse: [
-			each = $\ ifTrue: [ '\\' ] ifFalse: [
-				code < 32 ifTrue: [ '\u00' , (#('0' '1') at: code // 16 + 1) , ('0123456789abcdef' copyFrom: code \\ 16 + 1 to: code \\ 16 + 1) ] ifFalse: [ each asString ] ] ]) ].
-	^ out , '"'
+		each = $" ifTrue: [ out nextPutAll: '\"' ] ifFalse: [
+			each = $\ ifTrue: [ out nextPutAll: '\\' ] ifFalse: [
+				code < 32
+					ifTrue: [ out nextPutAll: '\u00'; nextPutAll: (#('0' '1') at: code // 16 + 1); nextPut: ('0123456789abcdef' at: code \\ 16 + 1) ]
+					ifFalse: [ out nextPut: each ] ] ] ].
+	out nextPut: $".
+	^ out contents
 ]
 
 { #category : #values }

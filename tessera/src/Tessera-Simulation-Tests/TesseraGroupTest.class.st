@@ -109,20 +109,27 @@ TesseraGroupTest >> queryOf: aSelector with: someArguments [
 ]
 
 { #category : #histories }
-TesseraGroupTest class >> exportHistoriesOfEveryCase [
-	"Run every test of every simulated group case (TesseraGroupCase's subclasses) and write each run's history, in the format's current version, to the Transcript framed as exportHistories frames it, named Class-selector; a test that fails still writes what it ran, its name ending in -failed. For the checker written apart (T27; tessera/tools/export_histories.py --every), so that every simulated run's history is judged, not the six scenarios alone. Answers how many were written. Opt-in: no test calls it."
+TesseraGroupTest class >> printEveryCase [
+	"Write to the Transcript a line 'case <class> <selector>' for every test of every simulated group case (TesseraGroupCase's subclasses), for tessera/tools/export_histories.py --every, which runs each in a process of its own (exportHistoryOf:selector:): a case leaves its world's actors behind, which a process of its own ends, as the test runner's does. Answers how many."
 	| var count |
 	count := 0.
 	TesseraGroupCase allSubclasses asArray do: [ :class |
 		(class selectors asArray select: [ :each | each beginsWith: 'test' ]) do: [ :selector |
-			| test var name |
-			test := class selector: selector.
-			name := class name asString , '-' , selector asString.
-			test setUp.
-			[ [ test perform: selector ] on: Error , TestFailure do: [ :e | name := name , '-failed' ].
-			  Transcript show: '>>> tessera-history ' , name; cr.
-			  test historyLines do: [ :line | Transcript show: line; cr ].
-			  Transcript show: '<<< tessera-history'; cr.
-			  count := count + 1 ] ensure: [ test tearDown ] ] ].
+			Transcript show: 'case ' , class name asString , ' ' , selector asString; cr.
+			count := count + 1 ] ].
 	^ count
+]
+
+{ #category : #histories }
+TesseraGroupTest class >> exportHistoryOf: aClassName selector: aSelector [
+	"Run the simulated group case aClassName >> aSelector and write its run's history, in the format's current version, to the Transcript framed as exportHistories frames it, named <class>-<selector>; a case that fails still writes what it ran, its name ending in -failed. For the checker written apart (T27; tessera/tools/export_histories.py --every), so that every simulated run's history is judged, not the six scenarios alone. Opt-in: no test calls it."
+	| test var name |
+	test := (Smalltalk at: aClassName asSymbol) selector: aSelector asSymbol.
+	name := aClassName asString , '-' , aSelector asString.
+	test setUp.
+	[ [ test perform: aSelector asSymbol ] on: Error , TestFailure do: [ :e | name := name , '-failed' ].
+	  Transcript show: '>>> tessera-history ' , name; cr.
+	  test historyLines do: [ :line | Transcript show: line; cr ].
+	  Transcript show: '<<< tessera-history'; cr ] ensure: [ test tearDown ].
+	^ name
 ]
