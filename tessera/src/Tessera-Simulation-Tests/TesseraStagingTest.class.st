@@ -153,18 +153,6 @@ TesseraStagingTest >> testAMutableObjectAndADeclarationForTestingAreStagedAsFact
 ]
 
 { #category : #tests }
-TesseraStagingTest >> testAnOidWithNothingPublishedIsAnUnstagedDependency [
-	"§1.2 rules 3 and 5: an OID of the first home under which nothing is published is answered so by the supplier, which stages nothing and decides nothing; until the observations of publication of TM5's slice 5e, the attempt ends NotAdmitted(UnstagedDependency), which records nothing, and the key runs afterwards under another binding."
-	| unpublished refused later |
-	unpublished := TesseraOids oidOfHome: configuration home serial: configuration highSerial.
-	refused := self submitToSecond: (self atSecond: #stock:count: with: { 'widget'. 2 } reading: { self standInOf: unpublished } testing: #() token: 'u1').
-	self assert: (refused notNil and: [ refused kind = #notAdmitted ]) description: 'not refused: ' , refused printString.
-	self assert: refused text equals: #UnstagedDependency.
-	later := self submitToSecond: (self atSecond: #stock:count: with: { 'widget'. 2 } reading: #() testing: #() token: 'u1').
-	self assert: (later notNil and: [ later isCommitted ]) description: 'the refusal recorded something against the key'
-]
-
-{ #category : #tests }
 TesseraStagingTest >> testMoreStagingsThanPlacesAreAllServed [
 	"§1.2 rule 8, 'Staging places' (conformance case: start more concurrent attempts with declared dependencies than the home has staging places): six attempts arrive at once at a home of four places; the first four stage at once, the others wait at their positions for a place, and none is refused for want of room — each is staged and admitted."
 	| catalogue queues |
@@ -389,4 +377,15 @@ TesseraStagingTest >> testAFrozenGraphTakesAReferentsFlagFromWhatWasStaged [
 	self assert: mutable rejects: (TesseraRecords immutabilityViolation: (TesseraQualifiedReference timeline: 1 oid: target oid)).
 	undeclared := self submitToSecond: (self atSecond: #publishShelfHolding: with: { catalogue } reading: #() testing: #() token: 'z3').
 	self assert: undeclared rejects: (TesseraRecords undeclaredRead: (TesseraQualifiedReference timeline: 1 oid: catalogue oid))
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testAnOidWithNothingPublishedAwaitsAnObservation [
+	"§1.2 rules 3 and 5: an OID of the first home's reservation that it has not given out is answered by the supplier as one under which nothing is published, which decides nothing; the attempt awaits an observation of publication at the first home (TM5's slice 5e2), whose answer is staged as a fact. A turn that does not send to the object commits; one that does is recorded Rejected(NotYetPublished), naming the OID, the first home and the observation's revision."
+	| unpublished committed rejected |
+	unpublished := TesseraOids oidOfHome: configuration home serial: configuration highSerial.
+	committed := self submitToSecond: (self atSecond: #stock:count: with: { 'widget'. 2 } reading: { self standInOf: unpublished } testing: #() token: 'u1').
+	self assert: (committed notNil and: [ committed isCommitted ]) description: 'not committed: ' , committed printString.
+	rejected := self submitToSecond: (self atSecond: #labelOf: with: { self standInOf: unpublished } reading: { self standInOf: unpublished } testing: #() token: 'u2').
+	self assert: rejected isRecordedAs: (self unpublished: #NotYetPublished oid: unpublished home: configuration home position: (self publicationRevisionsOf: configuration home) last)
 ]

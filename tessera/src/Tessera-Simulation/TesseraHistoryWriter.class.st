@@ -144,7 +144,7 @@ TesseraHistoryWriter >> outcome: anOutcome [
 
 { #category : #records }
 TesseraHistoryWriter >> record: aPayload [
-	"The record of a committed entry as the format writes it. Version 1: a SessionClose (SCL, 75) as { session } and a compaction (SRT, 76) as { session. disposition }, the shapes version 1's reader took, and a record the format does not know by its code. Version 2 (TM4's slice 4g): a retirement (RET, 74) as its keys, each mapped back from its digest to the key of the completion it retires, with its disposition; session control as { control: close | compact ... }; a tick (TCK, 70); checkpoint control (CPT 72, INC 73); a further range (RSV, 79). Version 3 (TM5's slice 5a4): the same, and a home's creation (65) as { control: homeCreate. root. published }."
+	"The record of a committed entry as the format writes it. Version 1: a SessionClose (SCL, 75) as { session } and a compaction (SRT, 76) as { session. disposition }, the shapes version 1's reader took, and a record the format does not know by its code. Version 2 (TM4's slice 4g): a retirement (RET, 74) as its keys, each mapped back from its digest to the key of the completion it retires, with its disposition; session control as { control: close | compact ... }; a tick (TCK, 70); checkpoint control (CPT 72, INC 73); a further range (RSV, 79). Version 3 (TM5's slice 5a4): the same, a home's creation (65) as { control: homeCreate. root. published }, and an observation of publication (OBP, 77; TM5's slice 5e1) as { observation: publication }, which records its revision alone, the entry's revision."
 	| code |
 	code := aPayload first.
 	code = 69 ifTrue: [ ^ self object: #() ].
@@ -170,6 +170,7 @@ TesseraHistoryWriter >> record: aPayload [
 		observation := aPayload at: 2.
 		(observation at: 2) = 1 ifTrue: [ ^ self object: { 'observation' -> 'status'. 'key' -> (self key: (observation at: 3)). 'answer' -> (observation at: 5) } ].
 		^ self object: { 'observation' -> 'read'. 'query' -> (TesseraTce hexOf: (observation at: 3)). 'result' -> (self outcome: (observation at: 5)) } ].
+	(code = 77 and: [ version >= 3 ]) ifTrue: [ ^ self object: { 'observation' -> 'publication' } ].
 	version >= 2 ifTrue: [ ^ self recordOfVersion2: aPayload ].
 	code = 75 ifTrue: [ ^ self object: { 'session' -> (aPayload at: 3) } ].
 	code = 76 ifTrue: [ ^ self object: { 'session' -> (aPayload at: 3). 'disposition' -> ((aPayload at: 4) = 2 ifTrue: [ 'hadAdmissions' ] ifFalse: [ 'noAdmissions' ]) } ].

@@ -161,6 +161,25 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   to let it recover. Assert that nothing is shed for a supplier that is slow but answers probes,
   and that no record's `at` is more than a deadline after its `failedAt`. `TesseraProbeTest` is
   the example, on the helpers of `TesseraStagingCase`;
+- test observations of publication at the object's home (§2.3): deliver a
+  `TesseraObservationRequest` (`requester:timeline:oids:`, a home ID standing in for the stager)
+  with the operation `#observePublication:` to a replica
+  (`invoke:operation:node:at:replyTo:`);
+  its answer is a `TesseraObservationAnswer` (`codeOf:` an OID: `#published`, `#unpublished`,
+  `#spent`; `revision`, `credential`), a follower's a redirect. The leader replica answers
+  `publicationReport` — `{ received. observations. replaced. fillers }` — and
+  `publicationRecords` — `{ revision. requests answered. most slot entries since a receipt }` —;
+  the committed log's OBP entries (record 77) give each observation's index and revision. To have
+  requests coalesce, deliver them while an evaluation holds the slot. `TesseraPublicationTest` is
+  the example;
+- test attempts that await publication (§1.2 rule 5): declare an OID of another home under which
+  nothing is published — `unusedOidOf:` gives the last OID of a home's latest block — and send to
+  it, test its flag, or leave it alone. The rejection names the observation's revision, which
+  `publicationRevisionsOf:` reads from the object's home's committed log;
+  `unpublished:oid:home:position:` builds the REJ and `assert:isRecordedAs:` compares it. The
+  stager's leader answers `requesterReport` — `{ sent. answered. closed }` — and
+  `requesterRecords`; the world's `observationLog` shows each request's way. Change the leader to
+  see `ObjectGone`. `TesseraAwaitingTest` is the example;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

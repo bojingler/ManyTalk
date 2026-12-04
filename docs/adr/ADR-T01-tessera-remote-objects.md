@@ -3254,11 +3254,17 @@ survey of the tree.
    applied revision that the evaluation read (`TesseraHome>>unpublished:`).
 6. **No entry type for an observation of publication** (L918, L928; OBS has kinds 1 and 2, A1
    L299), and L973 makes it no compared record: the port's history format gains a record of its
-   own.
+   own (OBP `[77, homeId, revision]`, slice 5e1).
 7. **"At most twice"** (L460) leaves out the further waits after a floor refusal that L457 and
    L967 count. Wording only.
 8. Collected members appear in cases of a step in which deletion is disabled (L2296, L2297,
    L2300; L3311, L482). The port skips those parts and says so.
+9. **An idle home and two observations in a row.** L971 makes the next state-dependent entry an
+   observation "unless the preceding one was", and L972 bounds observations to one for every two
+   such entries. A home whose last entry was an observation, that holds a request and has nothing
+   else to admit, would make no entry and never answer. The port commits a NoOp then, and only
+   then, so that the next entry can be the observation (slice 5e1); the text does not say whether
+   that is meant, or whether a second observation may follow when nothing else waits.
 
 **What the port decides itself:**
 
@@ -3638,3 +3644,76 @@ once the supplier answers the next probe, commits. `testOnlyWhatVerifiesAnswersA
 `TesseraSupplierTest`: a statement that nothing is published of another lineage, timeline or home, a
 declined fetch, or an answer whose statement does not verify answers no probe. Not yet: observations
 of publication (L2254, 5e), the cache (L2237, L2258, 5f), a probe under protected mode (L2261, TM6).
+
+**Slice 5e1, the observation of publication at the object's home (2026-12-04).** The home an OID
+belongs to answers other homes' requests for observations of publication (§2.3). A request
+(`TesseraObservationRequest`: the requester's home, the timeline, the OIDs) takes no queue position
+and is never `QueueFull`: the leader keeps the latest of each requester
+(`TesseraPublicationRequests`, leader memory kept by the attempt queue, which becomes version 5),
+drops an earlier one unanswered, since its requester sends another only once the first one's channel
+has closed, and a follower, or a replica that loses the lead, answers it with a redirect. When the
+leader gives the slot to its next entry and holds a request, that entry is an observation unless the
+preceding one was: one entry, OBP `[77, homeId, revision]`, the port's own record (finding 6), log
+type `strictObservation`, answers every request held, from every home, each OID published,
+unpublished or spent as the state at that revision shows, read once the entry is applied, since
+whether an OID is spent depends on the term of the entry applied last (§1.1.1). The answer
+(`TesseraObservationAnswer`) carries the home, its lineage, timeline and revision, and the answering
+machine's credential, which the world attaches on the way as it signs a supplier's statement. The
+entries that take the slot, TRN, OBV, NOP, SCL and OBP, are counted as every replica applies them
+(`slotEntries`, `lastWasPublication`, the last taken as an observation after a restore from a copy,
+which knows nothing of the entry before its cut); ticks and the other control entries are not, nor
+are other homes' entries (L971). Where the last slot entry was an observation, a request is held and
+nothing else is ready, a NoOp takes the slot first (finding 9). The history format's version 3
+writes OBP as `{"observation": "publication"}`, and the checker, written apart, reads it and refuses
+two in a row. `TesseraPublicationTest` delivers requests from stand-in requesters to a group of
+three: published, unpublished and, after a change of leader, spent answers at the observation's
+revision (L2265, L2266 at the object's home); a request that arrives while a publishing evaluation
+holds the slot is answered after that evaluation's entry, the object published (L2267); two requests
+received during one evaluation share one observation, and a later one on an idle home finds a NoOp
+before its observation; among six ready attempts and three requests no observation comes more than
+two entries after its request's receipt and no two follow each other; the latest request of a home
+replaces its earlier; a follower redirects. Not yet: the requester's side, the wait and the decision
+(5e2), parking at the deadline, giving way on a full queue and a session closed during a wait (5e3),
+lookups at the identity authority (5e4), the cases under load (5e5).
+
+**Slice 5e2, attempts that await an observation, and the decision (2026-12-04).** A supplier's reply
+that nothing is published under a declared OID no longer ends the attempt: it has the staging await
+the OID's home once nothing is left that it knows to fetch from there (rule 5, 'When an attempt
+comes to wait'), and a staging is complete only when it awaits nothing. `TesseraStaging` (version 3)
+keeps the OIDs found unpublished, the token of its first pass (`began`), and for each home the
+highest revision at which an answer showed an object published, which every later fetch from that
+home names as its least revision. The leader's `TesseraObservationRequester`, kept by the attempt
+queue (version 6), has at most one request outstanding to each home, named by a token of the queue
+so that it orders among the stagings' passes: its answer serves only the stagings whose first pass
+began before it was sent, and a request is built from the stagings in the order of their positions,
+whole attempts, each OID once, up to k = 254 (`TesseraProfile observationOids`: the binding bound
+less 64 bytes, at 32 bytes a reference). The next request goes at once when an answer arrives or the
+channel closes, if an attempt still awaits an answer the last did not give, and none on a timer. An
+answer verifies when it names the home, the stager's lineage and timeline, and carries a credential
+that the floor admits in the role of a replica of the home's group (role kind 1, the group the
+static directory names): the answer has no signed form, and the credential stands for the secure
+channel's peer. An OID shown published goes back into the staging's work; one shown unpublished or
+spent is staged as the fact { #answered. code. home. revision } at one fact charge (§7.2 L2270). At
+the serialization point a send to such an object, its flag test and `publishDeeplyImmutable` record
+`Rejected(NotYetPublished)` or `Rejected(ObjectGone)` (R7 reasons 10 and 11), naming the object, its
+home and the observation's revision, and signal `TesseraUnpublishedRead`; a send to an OID of the
+turn's own home that its table does not hold is decided from the home's own state (rule 5, 'An
+object of the turn's own home'); an argument that names one is a stand-in
+(`argumentOf:references:`), where it was a reference value whose flag test answered `true`. The
+simulated world carries a request to the leader of the home's group, of the highest term where two
+voters think they lead, holds it while the group has none and sends it at the next election, and
+closes its channel when that leader's voter crashes or the delivery is lost (`TesseraWorld` version
+7, `observing`, `observationLog`). A node's port and TM1's local port answer `#unsupported`, which
+ends a staging that awaits as before. `TesseraAwaitingTest`: an OID never given out (L2265, the
+retry under the same key answered alike), a declared OID the turn does not send to (it commits),
+flag tests and `publishDeeplyImmutable` of another home's and of the own home's unpublished OIDs
+(L2224), the same after a change of leader (`ObjectGone`, L2225), and a second attempt that begins
+staging just after the first's request is sent, which a request of its own decides at a later
+observation. `testARequestWhoseChannelClosesGoesToTheNextLeader` of `TesseraSeveralGroupsTest`: the
+object home's leader, cut off from its group, holds the request; its voter's crash closes the
+channel, and the group's next leader answers the request sent again, `ObjectGone`.
+`testAnOidWithNothingPublishedAwaitsAnObservation` of `TesseraStagingTest` replaces the case that
+expected `UnstagedDependency`. Not yet: a fetch that a supplier lagging the answer's revision
+declines, made again of another supplier, and the cases of L2267 to L2269 that rest on it (5e2b); an
+attempt that gives up its place at its deadline and awaits publication at its position, giving way
+on a full queue, and a session closed while it waits (5e3).

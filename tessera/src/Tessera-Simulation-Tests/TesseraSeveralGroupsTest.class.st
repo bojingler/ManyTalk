@@ -142,3 +142,29 @@ TesseraSeveralGroupsTest >> testEachGroupRunsItsOwnHomesUnderItsOwnLeader [
 	response := self submitToSecond: (self atSecond: #stock:count: with: { 'widget'. 2 } reading: #() token: 'g1' attempt: 1).
 	self assert: (response notNil and: [ response isCommitted ]) description: 'not committed: ' , response printString
 ]
+
+{ #category : #tests }
+TesseraSeveralGroupsTest >> testARequestWhoseChannelClosesGoesToTheNextLeader [
+	"§2.3 'One request at a time from a staging home'; §1.2 rule 5, 'When the observation cannot be had' (TM5's slice 5e2): the second home's attempt awaits the first home, whose group's leader, cut off from its group, cannot commit an observation; when that leader's voter crashes, the request's channel closes (or the leader redirects it), the stager sends the request again, and the first group's next leader answers it, the OID of the earlier term's block now spent: the key is recorded Rejected(ObjectGone) at that leader's observation."
+	| unused standIn old others replies var waited response log |
+	unused := self unusedOidOf: configuration home.
+	standIn := RemoteStandIn for: (Smalltalk at: #TesseraShelfFixture) oid: unused timeline: 1.
+	old := self leader.
+	others := #(1 2 3 4 5 6) reject: [ :each | each = old ].
+	self fault: { #partition. { { old } asReadOnlyCopy. others asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy.
+	replies := SharedQueue new: 4.
+	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { self atSecond: #labelOf: with: { standIn } reading: { standIn } token: 'c1' attempt: 1. #submit:. self leaderOfGroup: 2. second home. self now. replies reference } asReadOnlyCopy) observation value.
+	waited := 0.
+	[ ((self ask: #observationLog) noneSatisfy: [ :each | (each at: 2) = #request ]) and: [ waited < 500 ] ] whileTrue: [
+		self runFor: 1.
+		waited := waited + 1 ].
+	self runFor: 20.
+	self fault: { #crash. old } asReadOnlyCopy.
+	self fault: { #heal } asReadOnlyCopy.
+	self runFor: 4000.
+	response := self responseOn: replies.
+	self assert: response isRecordedAs: (self unpublished: #ObjectGone oid: unused home: configuration home position: (self publicationRevisionsOf: configuration home) last).
+	log := self ask: #observationLog.
+	self assert: 2 <= (log count: [ :each | (each at: 2) = #request ]) description: 'the request was not sent again: ' , log printString.
+	self assert: 1 <= ((((world request: #homeOf:home: with: (self leaderOfGroup: 2) with: second home) observation value) request: #requesterReport) observation value at: 3)
+]

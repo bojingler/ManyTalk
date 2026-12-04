@@ -1,6 +1,6 @@
 "I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, corrupt, rebuild, a reply dropped, a crash point armed, checkpoint storage withheld or a copy damaged, a supplier silenced, slowed or made to sign one member to a reply), and the homes of its groups: for each home open (openHome:replyTo:) one TesseraHome actor per voter of its group, its replica, which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a replica — deliveries (invoke:operation:node:home:at:replyTo:), a notice to apply through an index, the answer to its proposal, its voter's election (#led), a wake it asked for, a test's probe or checkpoint — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one replica works at a time and a run is a pure function of its script and seed under both executors. A delivery reaches a free replica at once; one that arrives while the replica's turn waits for its proposal waits in the replica's inbox and is received with the others after that turn, so that §6.2's waiting groups form (TesseraHome worldServe:); a replica is served again while groups wait in its queue. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first; a replica whose incarnation is gone is answered #crashed, so that no turn waits for an answer that never comes (a reply cell is polled). Each voter has a timer for the ledger of elapsed time (§1.5; clocks: { origin. base. rate }): its reading in whole microseconds, one simulated tick a millisecond, started again at each boot, its rate an exact number a script sets (timerRate:node:at:). A home's tick (proposeTick:replica:incarnation:) and inclusion record (proposeInclusion:replica:incarnation:) are appended by its voter as leader, which takes its commit index and then its timer's reading; nobody waits for their commit. A replica asks to be woken after a delay (wake:incarnation:after:token:). Full checkpoints (TM4's slice 4b): a voter's store keeps a copy of each home (storeCheckpoint:home:cut:replica:incarnation:replyTo:), the voter says who holds which (holdersOf:incarnation:replyTo:), a fresh replica loads its home's copy (storedCheckpointOf:replica:incarnation:replyTo:, noted #restored); after an inclusion record the store drops its log's prefix through the cut as far as every home's copy covers it (compactThrough:replica:incarnation:, noted #compacted; TM4's slice 4b2), a replica whose entries were dropped is answered #compacted and goes on from its copy, and a voter that takes a leader's checkpoints in place of entries is noted #installed; bases lists every store's base and bytes. The inclusion lag (§1.5; TM4's slice 4c) is measured as entries first commit (seen): each completion waits (unincluded) from its commit until an inclusion record of its home whose cut covers it commits, and the time it waited is kept (lags; inclusionLags answers the largest, how many were measured and how many still wait) — a bound from above, since verified inclusion is the record's tick, read before it commits. history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults; committedLog, the first group's whole committed log: the entries a voter's compaction dropped, kept as the first store to drop them held them (archive; TM4's slice 4g), then the committed entries after the base of the voter that committed most, so that a history holds every entry from the first.
 
-Several homes in one group (TM5's slice 5a2): a replica is named by its key { node. home } (replicaOf:home:). Its replica actor, its waiting proposal and its inbox are kept by that key (homes, pending, inboxes), the baton (busy) is held by one replica, and the events for a replica name it ({ #deliver. replica. delivery }, #serve, #apply, #arm, #answer, #led, #wake, #rangeGrant, #fetched, #probe, #checkpoint), while a voter's events (#net, #timer, #validate and the leases') name the voter; a suspension puts off both kinds for the voter (nodeOfEvent:). A world log port names its replica in every call. A voter's commit tells each replica on it to apply, its election tells each (#led), its loss of leadership answers each one's waiting proposal #lost, and its crash ends all of them. openHome:replyTo: opens a further home in its group, refusing one open already (#alreadyOpen), gives every voter of the group that is up its replica, and tells each of the group's stores the group's homes (TesseraMemoryStore homes:), so that a compaction keeps what each home still needs (L1020); the homes are kept by id (configurations) and in the order they opened (homeOrder, homesOpen). Before its replicas exist, a home is recorded in the deployment's static directory (directory, a TesseraDirectory; TM5's slice 5a3, §1.1.2's second step: the identity authority issued its ID, the directory records its group, then the group commits its creation): in the group its configuration names, at placement generation 1, a configuration of a group I do not host answered #otherGroup and a home past the profile's 64 #refused; directory reads it ({ home. group. generation } each). The selectors that name no home — invoke:operation:node:at:replyTo:, homeOf:, arm:node:at:, probe:node:at:, checkpoint:at:, the fault #diverge — mean the home opened first (firstHome), and the history is that home's (its configuration; the history's next version, TM5's slice 5a4, names every home).
+Several homes in one group (TM5's slice 5a2): a replica is named by its key { node. home } (replicaOf:home:). Its replica actor, its waiting proposal and its inbox are kept by that key (homes, pending, inboxes), the baton (busy) is held by one replica, and the events for a replica name it ({ #deliver. replica. delivery }, #serve, #apply, #arm, #answer, #led, #wake, #rangeGrant, #fetched, #observed, #probe, #checkpoint), while a voter's events (#net, #timer, #validate and the leases') name the voter; a suspension puts off both kinds for the voter (nodeOfEvent:). A world log port names its replica in every call. A voter's commit tells each replica on it to apply, its election tells each (#led), its loss of leadership answers each one's waiting proposal #lost, and its crash ends all of them. openHome:replyTo: opens a further home in its group, refusing one open already (#alreadyOpen), gives every voter of the group that is up its replica, and tells each of the group's stores the group's homes (TesseraMemoryStore homes:), so that a compaction keeps what each home still needs (L1020); the homes are kept by id (configurations) and in the order they opened (homeOrder, homesOpen). Before its replicas exist, a home is recorded in the deployment's static directory (directory, a TesseraDirectory; TM5's slice 5a3, §1.1.2's second step: the identity authority issued its ID, the directory records its group, then the group commits its creation): in the group its configuration names, at placement generation 1, a configuration of a group I do not host answered #otherGroup and a home past the profile's 64 #refused; directory reads it ({ home. group. generation } each). The selectors that name no home — invoke:operation:node:at:replyTo:, homeOf:, arm:node:at:, probe:node:at:, checkpoint:at:, the fault #diverge — mean the home opened first (firstHome), and the history is that home's (its configuration; the history's next version, TM5's slice 5a4, names every home).
 
 Under fencing mechanism 3 (TM4's slice 4f3): told before it starts to use an identity authority actor (useAuthority:seed:timing:), a world holds its voters' leases through a TesseraWorldLeases (leases), which gives each voter incarnation a lease holder as its fence at boot, keeps the holders' timers up to date before each call of a voter (deliveries, timers, proposals, ticks, inclusion records) and services them after it, and carries the authority's traffic as events of their own (#leaseRequest, #leasePropose, #leaseGrants, #leaseGrant, #leaseDue; a replica's requests for further ranges, #rangeRequest and #rangeGrant, TM4's slice 4f5), timed by the authority's clock (the #authority timer, from time 0 at rate 1) and by delays from a generator of its own, so that a run without an authority draws and schedules exactly what it did before. Inspectors: leases, leaseTraffic, fenceViolations (the oracle's), validationCount, authorityLog; eventsHandled counts every event taken, for the cost of simulated time (4f's Q4). spawnSeed:voters:timing:delays: spawns a world with Raft timing and delays of a test's choosing (the lease cases' Raft × 100).
 
@@ -8,11 +8,13 @@ A voter's machine may be suspended ({ #suspend. node. ticks }; §7.6 L2694, L169
 
 Fetches (TM5's slice 5b2; §1.2 rules 4 and 5): fetch:node:home:at:replyTo: delivers a stager's fetch { rootOid. limit. leastRevision } to a replica of the object's home as a caller's delivery travels (#deliver, the inbox), and the replica answers it at once from its applied state, leader or follower, outside its queue (TesseraHome answerFetch:); an answer with objects is signed on its way back by the voter's machine (reply:delivery:replica:incarnation:), with its credential as a replica of each group whose voter it hosts (supplierCredentialOf:home:, issued as the identity authority issues one at initialization, under TS-0), its statement naming the supplier's group. A fetch is no caller's invocation: the history notes none of it (note:of:). A home's own staging fetches the same way (TM5's slice 5b3): fetch:home:token:replica:incarnation: carries a replica's fetch to the replica of the fetched object's home on the stager's own machine, and the answer reaches the stager as { #fetched. replica. incarnation. answer. token } (answerCaller:), which the replica takes as worldFetched:token:; a fetch for a home with no replica there is lost, as one to a supplier that does not answer, and so is every fetch to a replica a script silenced ({ #silenceSupplier. node. home }, until { #answerFetches. node. home }; silent; TM5's slice 5b3b), whose stagers' deadlines then end their stagings. groupOf:replyTo: answers the number of the group the static directory places a home in, which a stager checks a supplier's role and statement against. Two further suppliers of §1.2 rule 6's 'Bytes and time are two bounds' (TM5's slice 5d1): a slow one ({ #slowSupplier. node. home. ticks. bytes }, slow; ticks 0 ends it), whose answer that carries more than bytes bytes of members arrives that many ticks later than the network's delay (slownessOf:answer:) — an answer with no members, as a probe's is, comes at once —, and one that signs one member to a reply ({ #signEach. node. home. aBoolean }, signsEach), the fetches to which carry #eachSigned as a fourth element, so that the replica answers with the root alone and the rest omitted (TesseraHome answerFetch:). fetchLog lists every stager's fetch, sent or lost, and the arrival of every answer — { time. #fetch. delivery. supplier. root. limit }, { time. #lost. nil. supplier. root. limit } and { time. #reply. delivery. members } (fetches) —, from which a run reports the reply times it used; readingOf:replyTo: answers a voter's timer to its replicas' log ports, from which a leader measures how long a staging place is held (TesseraWorldLogPort reading).
 
-Several groups over the same machines (TM5's slice 5c; T50): spawnSeed:groups:voters:timing:delays: hosts a number of groups of perGroup voters each on perGroup machines, every machine one voter of each group. The voters are numbered on from group to group — group g's are (g − 1) × perGroup + 1 to g × perGroup (votersOfGroup:, groupOfVoter:) —, voter v runs on machine ((v − 1) mod perGroup) + 1 (machineOf:, voterOf:group:), and every key that names a node — a voter, its store, incarnation, timer and faults, a replica's { node. home } — names a voter. A voter's peers are its group's voters, its log entries carry its group's name (groupNames: 'group-sim' for the first, as every world had before, then 'group-sim-2' and on; groupNumberOf:), and it runs a replica of each home open in its group (homesOfGroup:, groupOfHome:). A stager's fetch travels between groups as within one, to the voter of the fetched home's group on the stager's machine, lost where that voter is down. leadersOfGroup: answers a group's leaders, leaders every group's. The leases are the first group's, the one group the identity authority's genesis names (TesseraAuthority leaseFacts): a further group's voters boot without a fence, as TM2's did, which a run that hosts several groups states — a gate configuration beyond P0-default-22's one group. The inclusion lag, the archive of compacted entries and committedLog, and with them the history, are the first group's."
+Several groups over the same machines (TM5's slice 5c; T50): spawnSeed:groups:voters:timing:delays: hosts a number of groups of perGroup voters each on perGroup machines, every machine one voter of each group. The voters are numbered on from group to group — group g's are (g − 1) × perGroup + 1 to g × perGroup (votersOfGroup:, groupOfVoter:) —, voter v runs on machine ((v − 1) mod perGroup) + 1 (machineOf:, voterOf:group:), and every key that names a node — a voter, its store, incarnation, timer and faults, a replica's { node. home } — names a voter. A voter's peers are its group's voters, its log entries carry its group's name (groupNames: 'group-sim' for the first, as every world had before, then 'group-sim-2' and on; groupNumberOf:), and it runs a replica of each home open in its group (homesOfGroup:, groupOfHome:). A stager's fetch travels between groups as within one, to the voter of the fetched home's group on the stager's machine, lost where that voter is down. leadersOfGroup: answers a group's leaders, leaders every group's. The leases are the first group's, the one group the identity authority's genesis names (TesseraAuthority leaseFacts): a further group's voters boot without a fence, as TM2's did, which a run that hosts several groups states — a gate configuration beyond P0-default-22's one group. The inclusion lag, the archive of compacted entries and committedLog, and with them the history, are the first group's.
+
+Observations of publication (TM5's slices 5e1 and 5e2; §2.3): observe:home:token:replica:incarnation: carries a staging replica's request for observations of publication, a TesseraObservationRequest, to the replica of the object's home on its group's leader — of the highest term, where two voters think they lead —, a delivery as a caller's travels; the replica's machine gives the answer its credential on the way back (reply:delivery:replica:incarnation:), and the answer reaches the stager as { #observed. replica. incarnation. answer. token } (answerCaller:), which the replica takes as worldObserved:token:. While the group has no leader the request waits, and goes to the next leader the group elects (sendHeldObservations, at each #leader notice). observing keeps each request on its way or held, by its delivery, with the replica it went to, nil while it waits for a leader: the crash of that replica's voter, or the delivery lost on its way (note:of:), closes the request's channel, which the stager hears as the answer #closed (closeObservation:), so that it sends the request again; an answer that comes after its channel closed is lost; a redirect from a replica that no longer leads reaches the stager as any answer does. observationLog lists { time. #request. delivery. replica. oids }, { time. #held. delivery. home. oids }, { time. #lost. delivery. home. oids } for a home not open here, { time. #answer. delivery } and { time. #closed. delivery }. The history notes none of it."
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -63,7 +65,7 @@ TesseraWorld >> canReach: aNode from: anotherNode [
 
 { #category : #faults }
 TesseraWorld >> crash: aNode [
-	"The voter's process ends, every replica on it and its lease holder with it: its store keeps what it acknowledged; a proposal waiting at one of its replicas is answered #crashed, which ends the abandoned replica's turn without effect, the deliveries waiting for them are lost, and the baton, if one of them held it, is free."
+	"The voter's process ends, every replica on it and its lease holder with it: its store keeps what it acknowledged; a proposal waiting at one of its replicas is answered #crashed, which ends the abandoned replica's turn without effect, the deliveries waiting for them are lost, the channel of every request for observations they hold closes (closeObservation:; TM5's slice 5e2), and the baton, if one of them held it, is free."
 	| replicas |
 	(nodes at: aNode ifAbsent: [ nil ]) ifNotNil: [ :node | node crash ].
 	nodes removeKey: aNode ifAbsent: [ nil ].
@@ -73,6 +75,7 @@ TesseraWorld >> crash: aNode [
 	replicas do: [ :each |
 		(pending removeKey: each ifAbsent: [ nil ]) ifNotNil: [ :proposal | (SharedQueue on: (proposal at: 3)) nextPut: #crashed ].
 		self loseInboxOf: each ].
+	((observing keys select: [ :id | (observing at: id) notNil and: [ (observing at: id) first = aNode ] ]) asArray sorted: [ :a :b | a <= b ]) do: [ :id | self closeObservation: id ].
 	(busy notNil and: [ busy first = aNode ]) ifTrue: [ busy := nil ]
 ]
 
@@ -123,6 +126,7 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #wake ifTrue: [ ^ self tellHome: anEvent selector: #worldWake: arguments: { anEvent at: 4 } ].
 	anEvent first = #rangeGrant ifTrue: [ ^ self tellHome: anEvent selector: #worldRangeGranted: arguments: { anEvent at: 4 } ].
 	anEvent first = #fetched ifTrue: [ ^ self tellHome: anEvent selector: #worldFetched:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
+	anEvent first = #observed ifTrue: [ ^ self tellHome: anEvent selector: #worldObserved:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #probe ifTrue: [ ^ self probe: (anEvent at: 3) at: (anEvent at: 2) ].
 	anEvent first = #rate ifTrue: [ ^ self setRate: (anEvent at: 3) of: (anEvent at: 2) ].
 	anEvent first = #checkpoint ifTrue: [ ^ self checkpointAt: (anEvent at: 2) ].
@@ -197,13 +201,15 @@ TesseraWorld >> now [
 
 { #category : #events }
 TesseraWorld >> perform: someActions from: aNode [
-	"What a voter asks for: messages on the network, timers, and notices — a commit answers the waiting proposals of its replicas and tells each to apply, a lost leadership answers each one's proposal #lost, an election tells each (#led), a leader's checkpoint installed in place of entries is noted (#installed). When the world holds leases, the voter's holder is serviced last (TesseraWorldLeases service:) and the voter's reports are audited against what it validated (audit:from:)."
+	"What a voter asks for: messages on the network, timers, and notices — a commit answers the waiting proposals of its replicas and tells each to apply, a lost leadership answers each one's proposal #lost, an election tells each (#led) and sends the requests for observations that wait for a leader (sendHeldObservations; TM5's slice 5e2), a leader's checkpoint installed in place of entries is noted (#installed). When the world holds leases, the voter's holder is serviced last (TesseraWorldLeases service:) and the voter's reports are audited against what it validated (audit:from:)."
 	someActions do: [ :each |
 		each first = #send ifTrue: [ self schedule: { #net. aNode. each at: 2. each at: 3 } after: (delays first + (random nextBelow: delays last - delays first + 1)) ].
 		each first = #timer ifTrue: [ events add: { #timer. aNode. incarnations at: aNode } at: (each at: 2) ].
 		(#(#leader #follower #committed #stopped #installed) includes: each first) ifTrue: [ log add: { time. aNode } , each ].
 		each first = #committed ifTrue: [ self committed: (each at: 2) on: aNode ].
-		each first = #leader ifTrue: [ (self replicasOf: aNode) do: [ :replica | self schedule: { #led. replica. incarnations at: aNode } after: 0 ] ].
+		each first = #leader ifTrue: [
+			(self replicasOf: aNode) do: [ :replica | self schedule: { #led. replica. incarnations at: aNode } after: 0 ].
+			self sendHeldObservations ].
 		each first = #follower ifTrue: [ (self replicasOf: aNode) do: [ :replica | self answerProposalOf: replica with: #lost ] ] ].
 	leases ifNotNil: [
 		leases service: aNode.
@@ -324,11 +330,16 @@ TesseraWorld >> hand: anEvent [
 
 { #category : #callers }
 TesseraWorld >> answerCaller: anEvent [
-	"{ #reply. delivery. response }: the reply reaches its caller's queue, unless the script dropped it; the answer to a stager's fetch reaches the stager's replica as { #fetched. replica. incarnation. answer. token } (fetch:home:token:replica:incarnation:), its arrival noted in the fetch log as { time. #reply. delivery. members } (fetchLog; TM5's slice 5d1)."
+	"{ #reply. delivery. response }: the reply reaches its caller's queue, unless the script dropped it; the answer to a stager's fetch reaches the stager's replica as { #fetched. replica. incarnation. answer. token } (fetch:home:token:replica:incarnation:), its arrival noted in the fetch log as { time. #reply. delivery. members } (fetchLog; TM5's slice 5d1); the answer to a request for observations of publication as { #observed. replica. incarnation. answer. token }, unless its channel closed first (observe:home:token:replica:incarnation:, closeObservation:; TM5's slice 5e2)."
 	| entry |
 	entry := deliveries at: (anEvent at: 2).
 	(dropped includes: (anEvent at: 2)) ifTrue: [ ^ self note: { time. #dropped. anEvent at: 2 } of: (anEvent at: 2) ].
 	self note: { time. #reply. anEvent at: 2. anEvent at: 3 } of: (anEvent at: 2).
+	((entry at: 1) isArray and: [ (entry at: 1) first = #observer ]) ifTrue: [
+		(observing includesKey: (anEvent at: 2)) ifFalse: [ ^ self ].
+		observing removeKey: (anEvent at: 2).
+		observationLog add: { time. #answer. anEvent at: 2 }.
+		^ self schedule: { #observed. (entry at: 1) at: 2. (entry at: 1) at: 3. anEvent at: 3. (entry at: 1) at: 4 } after: 0 ].
 	(entry at: 1) isArray ifTrue: [
 		fetches add: { time. #reply. anEvent at: 2. ((anEvent at: 3) isKindOf: TesseraBundle) ifTrue: [ (anEvent at: 3) members size ] ifFalse: [ 0 ] }.
 		^ self schedule: { #fetched. (entry at: 1) at: 2. (entry at: 1) at: 3. anEvent at: 3. (entry at: 1) at: 4 } after: 0 ].
@@ -768,7 +779,7 @@ TesseraWorld >> nodeOfEvent: anEvent [
 	"The voter an event is for — a message's destination, the voter named by a timer or a holder's event, or the voter of the replica an event for a replica names — or nil for the world's own (faults, callers' replies, the authority's traffic)."
 	anEvent first = #net ifTrue: [ ^ anEvent at: 3 ].
 	(#(#timer #leaseGrant #leaseDue #validate) includes: anEvent first) ifTrue: [ ^ anEvent at: 2 ].
-	(#(#deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #rangeGrant #fetched) includes: anEvent first) ifTrue: [ ^ (anEvent at: 2) first ].
+	(#(#deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #rangeGrant #fetched #observed) includes: anEvent first) ifTrue: [ ^ (anEvent at: 2) first ].
 	^ nil
 ]
 
@@ -940,12 +951,15 @@ TesseraWorld >> replicasOf: aNode [
 
 { #category : #ports }
 TesseraWorld >> reply: aResponse delivery: anId replica: aReplica incarnation: anIncarnation [
-	"A replica's response to a delivery, on the network to its caller. A supplier's answer with objects to a fetch is signed on the way by the replica's machine (supplierCredentialOf:home:, the statement of staged objects and facts, edition 16 R9.3 type 14), as a node signs what its replicas supply, the statement naming the replica's group (TM5's slice 5c). A slow supplier's answer that carries more members' bytes than its fault names arrives that many ticks later than the network's delay (slow, the fault #slowSupplier; TM5's slice 5d1)."
+	"A replica's response to a delivery, on the network to its caller. A supplier's answer with objects to a fetch is signed on the way by the replica's machine (supplierCredentialOf:home:, the statement of staged objects and facts, edition 16 R9.3 type 14), as a node signs what its replicas supply, the statement naming the replica's group (TM5's slice 5c); the answer of an observation of publication carries that machine's signed credential, whose identity and epoch its requester records (TesseraObservationAnswer withCredential:; §1.2 rule 5, 'Records of answers'; TM5's slice 5e1). A slow supplier's answer that carries more members' bytes than its fault names arrives that many ticks later than the network's delay (slow, the fault #slowSupplier; TM5's slice 5d1)."
 	| response delay |
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
 	response := ((aResponse isKindOf: TesseraBundle) and: [ aResponse hasObjects ])
 		ifTrue: [ aResponse signedBy: (self supplierCredentialOf: aReplica first home: aReplica last) group: (self groupOfVoter: aReplica first) suite: TesseraOpenSuite open ]
-		ifFalse: [ aResponse ].
+		ifFalse: [
+			(aResponse isKindOf: TesseraObservationAnswer)
+				ifTrue: [ aResponse withCredential: (self supplierCredentialOf: aReplica first home: aReplica last) signed ]
+				ifFalse: [ aResponse ] ].
 	delay := delays first + (random nextBelow: delays last - delays first + 1).
 	self schedule: { #reply. anId. response } after: delay + (self slownessOf: aReplica answer: aResponse)
 ]
@@ -994,8 +1008,13 @@ TesseraWorld >> directory [
 
 { #category : #callers }
 TesseraWorld >> note: aRecord of: aDelivery [
-	"Add aRecord of aDelivery to the history, unless the delivery is a stager's fetch (fetch:node:home:at:replyTo:): the history records what callers sent and received, and a fetch is between a stager and a supplier, no caller's (§1.2 rule 5)."
-	((deliveries at: aDelivery) at: 2) = #fetch: ifTrue: [ ^ aRecord ].
+	"Add aRecord of aDelivery to the history, unless the delivery is a stager's fetch (fetch:node:home:at:replyTo:) or a request for observations of publication (observe:home:token:replica:incarnation:): the history records what callers sent and received, and those are between homes, no caller's (§1.2 rule 5, §2.3). A request for observations that is lost on its way closes its channel (closeObservation:; TM5's slice 5e2)."
+	| entry |
+	entry := deliveries at: aDelivery.
+	(entry at: 2) = #fetch: ifTrue: [ ^ aRecord ].
+	((entry at: 1) isArray and: [ (entry at: 1) first = #observer ]) ifTrue: [
+		(aRecord at: 2) = #undelivered ifTrue: [ self closeObservation: aDelivery ].
+		^ aRecord ].
 	^ history add: aRecord
 ]
 
@@ -1134,7 +1153,9 @@ TesseraWorld >> setSeed: aSeed groups: aGroupCount voters: aCount timing: aTimin
 	silent := Set new.
 	slow := Dictionary new.
 	signsEach := Set new.
-	fetches := OrderedCollection new
+	fetches := OrderedCollection new.
+	observing := Dictionary new.
+	observationLog := OrderedCollection new
 ]
 
 { #category : #groups }
@@ -1179,4 +1200,53 @@ TesseraWorld >> fetchLog [
 TesseraWorld >> readingOf: aNode replyTo: aQueue [
 	"The node's timer in whole microseconds (readingOf:), answered at once on aQueue: what a replica's world log port reads for its leader's monotonic timer (TesseraWorldLogPort reading; TM5's slice 5d1)."
 	(SharedQueue on: aQueue) nextPut: (self readingOf: aNode)
+]
+
+{ #category : #staging }
+TesseraWorld >> observe: aRequest home: aHome token: aToken replica: aReplica incarnation: anIncarnation [
+	"A staging replica's request for observations of publication (§2.3; TM5's slice 5e2), aRequest a TesseraObservationRequest, for aHome's leader: a delivery as a caller's travels (sendObservation:), whose answer reaches the stager as { #observed. replica. incarnation. answer. token } (answerCaller:). Nothing for a replica whose incarnation is gone; a request for a home not open here is lost, and one while aHome's group has no leader waits for the next it elects (sendHeldObservations). The history notes none of it."
+	| id |
+	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
+	id := self newDelivery: { { #observer. aReplica. anIncarnation. aToken } asReadOnlyCopy. #observePublication:. aRequest. nil. aHome }.
+	(self groupOfHome: aHome) ifNil: [ ^ observationLog add: { time. #lost. id. aHome. aRequest oids size } ].
+	observing at: id put: nil.
+	(self sendObservation: id) ifFalse: [ observationLog add: { time. #held. id. aHome. aRequest oids size } ]
+]
+
+{ #category : #staging }
+TesseraWorld >> sendObservation: anId [
+	"Send the request for observations of the delivery anId to the replica of its home on the home's group's leader — of the highest term, where two voters think they lead —, after a delay the generator draws, and answer true; false, the request still waiting, where the group has no leader that runs a replica of the home."
+	| entry leaders target |
+	entry := deliveries at: anId.
+	leaders := (self leadersOfGroup: (self groupOfHome: (entry at: 5))) asArray sorted: [ :a :b | a last >= b last ].
+	leaders isEmpty ifTrue: [ ^ false ].
+	target := self replicaOf: leaders first first home: (entry at: 5).
+	(homes includesKey: target) ifFalse: [ ^ false ].
+	observing at: anId put: target.
+	observationLog add: { time. #request. anId. target. (entry at: 3) oids size }.
+	self schedule: { #deliver. target. anId } after: (delays first + (random nextBelow: delays last - delays first + 1)).
+	^ true
+]
+
+{ #category : #staging }
+TesseraWorld >> sendHeldObservations [
+	"Each request for observations that waits for a leader goes to the leader its home's group has now, if any, in the order the requests were made (sendObservation:)."
+	((observing keys select: [ :id | (observing at: id) isNil ]) asArray sorted: [ :a :b | a <= b ]) do: [ :id | self sendObservation: id ]
+]
+
+{ #category : #staging }
+TesseraWorld >> closeObservation: anId [
+	"The channel of the request for observations of the delivery anId closed — the voter of the replica it went to crashed, or the delivery was lost —: the stager hears #closed in place of an answer, and sends the request again (TesseraHome observed:token:; §2.3, 'One request at a time')."
+	| caller |
+	(observing includesKey: anId) ifFalse: [ ^ self ].
+	observing removeKey: anId.
+	caller := (deliveries at: anId) at: 1.
+	observationLog add: { time. #closed. anId }.
+	self schedule: { #observed. caller at: 2. caller at: 3. #closed. caller at: 4 } after: 0
+]
+
+{ #category : #inspecting }
+TesseraWorld >> observationLog [
+	"The requests for observations of publication and what became of them, in the order it happened (TM5's slice 5e2), read-only: { time. #request. delivery. replica. oids }, { time. #held. delivery. home. oids }, { time. #lost. delivery. home. oids }, { time. #answer. delivery } and { time. #closed. delivery }."
+	^ (observationLog collect: [ :each | each asReadOnlyCopy ]) asArray asReadOnlyCopy
 ]

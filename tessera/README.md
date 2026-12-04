@@ -35,7 +35,11 @@ what was staged: a declared mutable object or an undeclared one rejects it as TE
 simulated world hosts several groups on the same machines, and a staging reaches another group's
 replicas; a staging place is held no longer than its deadline when suppliers are slow or silent,
 and a run reports its reply times and holds; a leader probes the homes it stages from, and sheds
-the attempts that wait for a place where its own probe of their home has just failed.
+the attempts that wait for a place where its own probe of their home has just failed; and the
+home an OID belongs to answers another home's request for an observation of publication from
+one logged entry, whether something is published under the OID, nothing is, or it is spent;
+an attempt that finds nothing published under a declared OID awaits that answer, and a turn
+that sends to the object is recorded `NotYetPublished` or `ObjectGone`.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

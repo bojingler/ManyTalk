@@ -164,6 +164,50 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   `TesseraStagingTimeTest` answer every probe, and no probe of them fails. The leader's record is
   `TesseraProbes`, leader memory, which `probeReport` and `shedRecords` read.
 
+### Observations of publication at the object's home (slice 5e1)
+
+- **The observation, at the home that would publish** (slice 5e1; §2.3 'Observations of
+  publication'; §7.2 L2265 and L2266 at the object's home, L2267): a request of another home's
+  leader (`TesseraObservationRequest`) takes no queue position and is never `QueueFull`; the leader
+  keeps the latest of each requester, and a follower, or a replica that loses the lead, redirects
+  it. When the leader holds a request, its next state-dependent entry is an observation unless the
+  preceding one was: one entry, OBP `[77, homeId, revision]` (log type `strictObservation`, the
+  port's own record, since edition 16's OBS has no kind for it), answers every request held, from
+  every home, each OID published, unpublished or spent as the state at that revision shows
+  (`TesseraObservationAnswer`, with the answering machine's credential). TRN, OBV, NOP, SCL and OBP
+  take the slot and are counted as they are applied. Where the last was an observation, a request
+  is held and nothing else is ready, a NoOp takes the slot first (finding 9 for the
+  administrator: §2.3 forbids two observations in a row, so an idle home would otherwise never
+  answer). The history format's version 3 writes OBP as `{"observation": "publication"}`, and the
+  checker reads it and refuses two in a row. `TesseraPublicationTest` runs the B side.
+
+### Awaiting publication, and the decision (slice 5e2)
+
+- **An attempt that awaits an observation** (slice 5e2; §1.2 rule 5, 'An object under whose OID
+  nothing is published'; §2.3; §7.2 L2222–L2225, L2265, L2270): a supplier's reply that nothing is
+  published under a declared OID no longer ends the attempt `UnstagedDependency`. Once nothing is
+  left that the attempt knows to fetch from that home, it awaits the home, and its staging is not
+  complete while it does. The stager's leader sends the home's leader a request for observations
+  of publication at once, one outstanding to each home, naming whole attempts in the order of their
+  positions, each OID once, up to the 254 OIDs that the binding bound holds
+  (`TesseraObservationRequester`, `TesseraProfile observationOids`), and sends the next at once
+  when the answer arrives or the channel closes. An answer that verifies, from the home in the
+  stager's lineage and timeline with a credential that the floor admits in the role of a replica
+  of the home's group, serves only the stagings that began before its request was sent. An OID
+  shown published is fetched again, every later fetch from that home naming the answer's revision
+  as its least. One shown unpublished or spent is staged as a fact at one fact charge. At the
+  serialization point a send to such an object, or a test of its flag, records
+  `Rejected(NotYetPublished)` or `Rejected(ObjectGone)`, naming the OID, its home and the
+  observation's revision (`TesseraUnpublishedRead`). A turn that does not send to the object
+  commits. No flag test is answered `false`. An OID of the turn's own home that its table does not
+  hold is decided from the home's own state; an argument naming it is now a stand-in, where it was
+  a reference value whose flag test answered `true`. The simulated
+  world carries the request to the home's leader, holds it while the group has none, and closes
+  its channel when that leader's voter crashes or the delivery is lost (`observationLog`).
+  `TesseraAwaitingTest` and a case of `TesseraSeveralGroupsTest` run it. Not yet: a fetch that a
+  lagging supplier declines, made again of another supplier; an attempt that gives up its place
+  at the deadline and awaits publication at its position (slice 5e3).
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the

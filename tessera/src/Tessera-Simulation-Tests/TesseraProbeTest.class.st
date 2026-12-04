@@ -70,15 +70,18 @@ TesseraProbeTest >> testANewLeaderHoldsNoEvidence [
 
 { #category : #tests }
 TesseraProbeTest >> testAProbeOfNothingIsAnswered [
-	"§7.2 L2260, 'A probe of nothing' (TM5's slice 5d2; §1.2 rule 8, 'Answered or failed'): a caller keeps declaring, at the first home, a healthy one, an OID under which nothing is published, one key a little over a deadline after the other, so that each staging probes it again. Every probe naming it is answered by the supplier's statement that nothing is published there, which has no signed form and verifies by lineage and timeline alone; no probe fails, and no attempt is shed. Each attempt ends NotAdmitted(UnstagedDependency) until the observations of publication of slice 5e. A statement of another lineage or timeline answers no probe (TesseraSupplierTest testOnlyWhatVerifiesAnswersAProbe)."
-	| stager unpublished refusals report |
+	"§7.2 L2260, 'A probe of nothing' (TM5's slice 5d2; §1.2 rule 8, 'Answered or failed'): a caller keeps declaring, at the first home, a healthy one, an OID under which nothing is published, one key a little over a deadline after the other, so that each staging probes it again. Every probe naming it is answered by the supplier's statement that nothing is published there, which has no signed form and verifies by lineage and timeline alone; no probe fails, and no attempt is shed. Each attempt then awaits an observation of publication at the first home and is recorded Rejected(NotYetPublished) at its observation's revision (§1.2 rule 5; slice 5e2), where it ended NotAdmitted(UnstagedDependency) before. A statement of another lineage or timeline answers no probe (TesseraSupplierTest testOnlyWhatVerifiesAnswersAProbe)."
+	| stager unpublished refusals revisions report |
 	stager := self stager: self places: 1.
 	unpublished := TesseraOids oidOfHome: configuration home serial: configuration highSerial.
 	refusals := (1 to: 4) collect: [ :each | | replies |
 		replies := self silentKey: each attempt: 1 at: stager reading: unpublished.
 		self runFor: 1100.
 		replies ].
-	refusals do: [ :each | self assert: (self responseOn: each) isRefused: #UnstagedDependency ].
+	revisions := self publicationRevisionsOf: configuration home.
+	self assert: 4 equals: revisions size.
+	(1 to: 4) do: [ :each |
+		self assert: (self responseOn: (refusals at: each)) isRecordedAs: (self unpublished: #NotYetPublished oid: unpublished home: configuration home position: (revisions at: each)) ].
 	report := self at: stager ask: #probeReport.
 	self assert: report first equals: 4.
 	self assert: (report at: 2) equals: 4.

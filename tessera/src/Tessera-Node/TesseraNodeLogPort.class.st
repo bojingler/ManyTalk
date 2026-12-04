@@ -162,3 +162,9 @@ TesseraNodeLogPort >> reading [
 	"The process's monotonic timer in microseconds, which cannot be set or stepped (Appendix A, 'Elapsed-time evidence'), from which the leader measures how long a staging place is held (TesseraStaging holdReleasedAt:; TM5's slice 5d1)."
 	^ SystemClock continuousMicros
 ]
+
+{ #category : #staging }
+TesseraNodeLogPort >> observe: aRequest home: aHome token: aToken [
+	"#unsupported: a node's process carries no request for observations of publication to another home's leader before TM5's slice that takes staging across processes (T52), so a staging that awaits one ends as an unstaged dependency (TesseraHome requestObservationsOf:; §2.3)."
+	^ #unsupported
+]

@@ -1,8 +1,8 @@
-"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. I reach my group's log through a port (TesseraLocalLogPort over TM1's one-replica log, TesseraWorldLogPort on a simulated group), and I apply every committed entry in index order, each in a transaction of its own with the index I applied through (applyThrough:; §2.2). open publishes the home's root; recover rebuilds the applied state from the log, applying every committed entry of the home in order. Before any state-dependent admission — open, a request, a lookup, a query — a replica that holds no term begins one (its log's beginTerm) and commits the term's allocation block (BLK, TesseraHomeEntries), its readiness entry (§2.1): it allocates OIDs and effect IDs only from blocks of its own term, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'), and commits a further block before a turn that the blocks it holds could not supply (the configuration's reserves). An evaluation that is refused leaves by TesseraTurnRefused with the leader's counters, so that the IDs it took stay burned. An OID under which nothing is published is spent — Rejected(ObjectGone) — when it lies in a block of an earlier term than the applied entry's, and Rejected(NotYetPublished) otherwise; spent is a function of the applied prefix. Every delivery — a keyed request, a status lookup, a strict query — is received into the leader's attempt queue (TesseraAttemptQueue, §6.2; receive:): a malformed key or binding is answered at once; a lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state records the key, the group of lookups, and otherwise becomes the attempt in progress with a position of its own; a query joins its query key's group. The first ready group is served in the slot (serveNext; a group that stages is ready once its staging is complete, below) and its one entry answers every member, each by the digest of its binding: a completion, or for a group of lookups one logged status observation — so a retry of a recorded key is answered by an observation, one for all the deliveries that wait together —; an attempt in progress that proposes nothing answers the members of its digest as it is answered and the others NotAdmitted(BindingNotRetained); a full queue or group answers NotAdmitted(QueueFull), Unavailable for a query. submit: and lookUp: are one delivery received and served at once (alone:operation:); a simulated world hands its deliveries between turns (worldServe:). The attempt in progress (evaluateAttempt:): its receiver checked (malformed otherwise), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to an object of another home that its request did not declare for reading as Rejected(UndeclaredRead) (reason 9), one that reads a declared mutable object of another home as Rejected(CrossHomeTransaction) (reason 3), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the leader's block (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects that its result, its instructions and the published objects it wrote reach (T16), finds what changed by comparing with the versions applied those of the published objects it wrote (writtenPublished: what Transaction writtenObjects lists, H2, a store into the array that holds a kernel collection's elements counting as a store into the collection) and of what it publishes — what it did not write is neither traced nor encoded —, charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply the log through it, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). The outbox quota (§2.4, 'Outbox backlog isolation'; the configuration's outboxQuota): a transition with effects is admitted only while the bytes of the pending items (outboxBacklog) and of its own items, each charged at its largest size since its term, index and revision are not known before it commits (outboxChargeOf:key:binding:outcome:), stay within the quota; otherwise it is NotAdmitted(OutboxBacklogExceeded) and records nothing, while a mutation without effects, a read, a lookup and every control transition go on. Storage classes (§2.4): the voter, as leader, appends an entry only within its storage class's own share of its store's quota (TesseraRaftNode admits:size:); an entry refused so is not appended (TesseraLogExhausted), and a group whose entry it was is answered by exhaustedResponseFor: — a write NotAdmitted(ResourceExhausted), a strict read Unavailable(resourceExhausted), and a group of lookups, a recorded key's mutating retries with them, OutcomeUnknown (§1.4 rule 5) —, the IDs a refused evaluation took staying burned (burnCountersOf:); a readiness block refused leaves the replica unready; a checkpoint, a retirement or a compaction refused waits for the next wake, and no evidence is dropped. A transition records the expected versions of the published objects it changes, which every replica checks before it installs it; a mismatch is a consistency fault that quarantines the replica (§2.1; TesseraConsistencyFault). Lookups and queries are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). The ledger of elapsed time (§1.5): every replica applies the ticks (TCK, applyTick:at:) to the home's credited time, the readings of one term divided by the timer's rate bound; a leader where something waits on elapsed time has its voter commit ticks at the doubling offsets from the moment waiting begins, its voter taking the committed position and then its timer's reading (beginWaiting, worldWake:). Full checkpoints (§5.1; TM4's slice 4b): a CPT that every replica applies captures the home's state as of the entry before it (checkpointContent), the same everywhere, which the voter's store keeps once the entry's transaction is over (keepCopy); a leader asks its voter who holds a verified copy of the cut (holders) until two voters do (Appendix A), then commits the inclusion record INC, which carries a tick (qualify:); a replica that has applied nothing starts from its voter's verified copy and applies only the entries after its cut (restoreIfFresh). Once a replica has applied an INC, its voter's store drops its log's prefix through the INC's cut, as far as its own verified copy covers it (compactThrough:, §2.4; TM4's slice 4b2); a replica whose log dropped entries it has not applied — a compacted prefix, or a leader's checkpoint its voter installed in their place — is answered #compacted, sets its applied state aside (resetState) and starts again from its voter's copy (resetFromCopy). Retirement (§1.5; TM4's slice 4c): every replica applying a CPT records the revision its checkpoint captured (captured), and applying an INC that names a later cut, the completions that cut's checkpoint included and no earlier one did (includedRevision) start a retirement delay, its baseline the credited time once the INC's tick is credited — the anchor of their verified inclusion; while a delay runs something waits, and a leader where T_retire has been credited since a delay's baseline commits the retirement transition RET for every completion its checkpoint included, each key with its disposition (retireDue); every replica applying it drops the completion and keeps the key's evidence (retired), so that a delivery of a retired key, whatever its binding, is answered RetiredRequest(id, disposition) by a status observation (§1.4 rule 2, ahead of rule 3; OBS answers 8 and 9 of the port's own edition, decision T40), and a retired key never runs as new. A leader that commits a completion cuts a checkpoint within half the inclusion lag bound (scheduleCheckpoint, checkpointWake), as a new leader does that finds completions no qualifying checkpoint included. Closing a session (§1.5; TM4's slice 4d): a request to close (TesseraSessionClose, closeSession:) waits in the attempt queue as its own group and is served in the slot once the leader's inherited proposals are resolved; the leader commits SessionClose — SCL [75, homeId, sessionId, kind, evidence], TesseraHomeEntries — only on evidence: the identity authority's certification that the session is closed at the authority (a statement of type 2 that verifies under the floor), whoever presents it, or a caller's request that the home's session record or a verified statement of the session's issuance shows to be the session's own caller's (another caller's is refused as unauthorized; a request with neither is NotAdmitted(SessionUnverified) and records nothing). Every replica applying it records the session as closed with the revision of its first closure (closed), and a later closure changes nothing; a close on a statement records no session record. A key under a closed session with no completion and no retirement evidence is answered ClosedSession by a status observation (§1.4 rule 4; OBS answer 3), to a lookup and to an attempt alike, and never runs; completions under it keep their answers until they retire. The home runs no timer of its own for this: a session it cannot verify closes there on the authority's certification alone. Compacting a closed session (§1.5 'Compacting a closed session', 'The disposition of a compacted session'; TM4's slice 4d): every replica keeps the keys that completed under each session (sessionKeys), and a closure, like a completion, is included by the first qualifying checkpoint that captured it — applying the INC sets the closure's baseline, the credited time once its tick is credited, from which T_retire runs (condition 4) —; a leader where T_retire has been credited since a closure's baseline, every completion of the session retired (condition 2) and the table complete (condition 5; no fence in Phase 0a), commits SessionHorizonCompact for the session (SRT, compactDue) with its disposition, NoAdmissions where no key of it completed at the home and HadAdmissions otherwise; every replica applying it drops the session's record, its keys' retirement evidence and its closure, keeps a SessionRetired marker (markers), and starts a record of its disposition (records), anchored at the first tick whose committed position covers the compaction (§1.5 'A commit'), dropped once the disposition period has been credited since, and dropped oldest first where keeping it would pass the disposition bound — a record that alone passes it is never kept — (recordStats keeps how many the bound dropped and the shortest time a record was kept, for the report). A key of a retired session is answered SessionRetired with the disposition its record gives, or with none once the record is dropped (§1.4 rule 1, ahead of every other rule; OBS answers 5 to 7). Further ranges (§1.1.1; Appendix A, Identity reservations; TM4's slice 4f5): the home's reservations of each kind are its configuration's range and every range a committed RSV added (furtherRanges, applied state, in a checkpoint too), and a block is taken from the next unused part of them, within one range (nextBlockAbove:). A leader whose unused reservation of a kind is less than four blocks (Appendix A: 2^16 OIDs, 2^10 effect IDs; a gate run's shrunk blocks shrink it) asks its port for that kind's next range by its number (wantRange:, askForFurtherRanges), outside the slot, once ready and before every turn it serves; the identity authority answers each number with one range, recorded (TesseraAuthority range:of:for:incarnation:), and its answer (rangeGranted:) has the leader commit RSV [79, homeId, kind, incarnation, number, low, high] (log type rangeReservation, readiness class): every replica applying it adds the range, and an RSV of a number already held changes nothing. While the authority cannot be reached, work that allocates goes on from the reservations, and is refused AllocationExhausted once they cannot supply a block; work that allocates nothing goes on. A supplier (§1.2 rules 4 and 5; TM5's slice 5b2): any replica, leader or follower, answers a stager's fetch { rootOid. limit. leastRevision } from its applied state at once, outside the queue (answerFetch:, a TesseraBundle; worldServe:) — a closure bundle breadth-first under the limit with what it omits, a mutable root's fact, a root's size, nothing published, or declined —, its items naming the revision that published each object, which every replica records as it installs (TesseraHomeTable notePublished:at:) and a checkpoint carries (publications); its machine signs the statement of type 14 over them. Staging (§1.2 rules 3 to 8; TM5's slice 5b3): an attempt in progress whose binding declares objects of other homes, or a read of an object of this home whose closure reaches one, forms its group with a TesseraStaging (stagingFor:, place:kind:key:digest:), and waits at its position for one of the configuration's staging places, which are given in the order of the positions (stageWaiting); the queue serves the ready group with the earliest position (§2.5 claim 2). Its leader fetches what it declares, one fetch at a time, through its port from a replica of each object's home (fetchNextFor:) — a read with what the staged-byte bound has left as its limit, a test with a limit of zero —, and stages each answer once it verifies (fetched:token:, stage:fetch:in:): the credential that travels with it signed its statement as a replica of the group the static directory places that home in, under the leader's floor, for this replica's lineage and timeline; the items are the statement's, published at or before its position; every member is in its digest and deeply immutable, and leads only to members, staged objects, this home's objects or listed omissions (verifiedBundle:staging:fetch:, rule 4). The members are staged, a mutable object as its fact, an object declared for testing as its size and flag; omissions of other homes are fetched in turn, and those of this home walked in the applied state (foreignReferencesFrom:). A verified size of what a read covers, not yet staged, which with the fact charge passes what the configuration's staged-byte bound has left, ends the attempt NotAdmitted(LimitExceeded(stagedBytes)) (rule 6); an answer that fails verification, declines or shows nothing published ends it NotAdmitted(UnstagedDependency). The staging deadline, the configuration's, from the start of a staging's pass on the leader's timer (wakeAfter:token:, stagingDeadline:; TM5's slice 5b3b), ends a staging still fetching NotAdmitted(UnstagedDependency) — its outstanding fetches abandoned and their replies discarded unread, never refused for being slow — and releases its place, while a staging that completed keeps its place until its evaluation ends. A machine that signs one member to a reply is served the root alone, the rest omitted and fetched in turn (answerFetch:, a fetch whose fourth element is #eachSigned; TM5's slice 5d1). The leader keeps the record of each hold of a place it gave up — queued, taken, ended and released on its timer, with the outcome and the members staged — and counts the replies it discarded unread (placeHolds, discardedReplies; TesseraStaging holdReleasedAt:). Probes and early shedding (rule 8; TM5's slice 5d2): a staging that begins probes each home it fetches from, a fetch of limit zero naming an object it declares there, unless a probe of that home is on its way or was answered less than a deadline ago (probeFor:, probe:naming:at:); a probe is answered by a reply that verifies within a deadline of its sending — an answer with no members whose statement verifies, or a statement that nothing is published under the OID, of this replica's lineage and timeline, from the supplier itself (answersProbe:of:, probe:answered:token:) — and fails at the end of that deadline otherwise (probeDeadline:), which sends the next probe of that home while an attempt that declares an object of it is queued, or was shed since. Before the places are given, an attempt waiting for one is shed, NotAdmitted(UnstagedDependency) without a place or an evaluation, where this leader's own last probe of a home it fetches from failed, in its current term, no longer than a deadline ago, with none answered since (shedWaiting); a staging that ended at its deadline, or a report of another machine, is no evidence. The record is leader memory (TesseraProbes, kept by the queue; probeReport, shedRecords). Step 3 at the slot checks that every member of another home the declared closure now reaches is staged (refusalOfBinding:staging:, unstagedOf:staging:). A port that carries no fetch (TM1's one-replica log, a node's process) ends such a staging unstaged, and a replica that no longer leads redirects every group, staging or ready (redirectQueue). The turn reads what was staged (TM5's slice 5b4; §1.1.4, §1.2 rule 7): a send to a stand-in, or to a stored reference in a field of the home, is a TesseraStagedRead that the evaluation answers (stagedRead:in:) — the turn's copy of a staged member receives it, the copies made from the staged versions the first time the turn reaches one (copyOf:in:, TesseraStagedCodec); the flag test and publishDeeplyImmutable are answered from what was staged; a read of a declared mutable object is Rejected(CrossHomeTransaction), and a read of anything else Rejected(UndeclaredRead), a deeply immutable object declared for testing alone among them, each recorded in the turn whatever the application catches —; a copy held in a field is encoded as its object's stored reference and never published (TesseraObjectCodec foreign:), a copy answered as the result as its object's live reference, a store into a copy is Rejected(ImmutabilityViolation) at the commit (violationAtCommit:changed:), and a frozen graph takes the flag of an object of another home it holds from what was staged (freezeReferent:oid:in:). Not yet: strict queries with declared dependencies, a fetch abandoned and made again before the deadline, observations of publication (5e), a cache of verified members that stages an attempt a probe's failure would shed (5f), registration with the journal and dispatch (Phase 0c), certified coverage, retired ranges and horizons (Phase 0c)."
+"I am the behaviour of the actor that is one replica of a TESSERA home (§1.1.2, §1.2, §1.4, §2.2; ADR-T01 A, C), its turn the home's serialized admission slot. I reach my group's log through a port (TesseraLocalLogPort over TM1's one-replica log, TesseraWorldLogPort on a simulated group), and I apply every committed entry in index order, each in a transaction of its own with the index I applied through (applyThrough:; §2.2). open publishes the home's root; recover rebuilds the applied state from the log, applying every committed entry of the home in order. Before any state-dependent admission — open, a request, a lookup, a query — a replica that holds no term begins one (its log's beginTerm) and commits the term's allocation block (BLK, TesseraHomeEntries), its readiness entry (§2.1): it allocates OIDs and effect IDs only from blocks of its own term, taken from the next unused part of the home's reservations (§1.1.1, 'Allocation by term'), and commits a further block before a turn that the blocks it holds could not supply (the configuration's reserves). An evaluation that is refused leaves by TesseraTurnRefused with the leader's counters, so that the IDs it took stay burned. An OID under which nothing is published is spent — Rejected(ObjectGone) — when it lies in a block of an earlier term than the applied entry's, and Rejected(NotYetPublished) otherwise; spent is a function of the applied prefix. Every delivery — a keyed request, a status lookup, a strict query — is received into the leader's attempt queue (TesseraAttemptQueue, §6.2; receive:): a malformed key or binding is answered at once; a lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state records the key, the group of lookups, and otherwise becomes the attempt in progress with a position of its own; a query joins its query key's group. The first ready group is served in the slot (serveNext; a group that stages is ready once its staging is complete, below) and its one entry answers every member, each by the digest of its binding: a completion, or for a group of lookups one logged status observation — so a retry of a recorded key is answered by an observation, one for all the deliveries that wait together —; an attempt in progress that proposes nothing answers the members of its digest as it is answered and the others NotAdmitted(BindingNotRetained); a full queue or group answers NotAdmitted(QueueFull), Unavailable for a query. submit: and lookUp: are one delivery received and served at once (alone:operation:); a simulated world hands its deliveries between turns (worldServe:). The attempt in progress (evaluateAttempt:): its receiver checked (malformed otherwise), the binding's blocks found from the attempt's locators — each the clean block of a method of this image whose identity is the one the binding carries (TesseraCode, decision T22; malformed otherwise) —, the session's evidence checked (a recorded session, or a statement of issuance that verifies under the authority's credential and floor; NotAdmitted(SessionUnverified) otherwise), then the preconditions and the operation evaluated inside Transaction atomic: — a send of its selector, or its block rebuilt from its code and inputs (hood item H10) and valued with the arguments (edition 16 R6). What the evaluation keeps beside the objects it changes is a TesseraTurn. A precondition that does not answer true is recorded as a rejection (REJ reason 2, its index from 0), an application failure as one of reason 1, a send to an object of another home that its request did not declare for reading as Rejected(UndeclaredRead) (reason 9), one that reads a declared mutable object of another home as Rejected(CrossHomeTransaction) (reason 3), a break of §1.1.3's rules as Rejected(ImmutabilityViolation) (reason 4); a refusal (an effect other than the outbox's, a bound passed, an exhausted block of OIDs or effect IDs) answers NotAdmitted and records nothing. The operation's outbox instructions (TesseraOutbox enqueue:, a TesseraEnqueue the evaluation handles) become the transition's effects, each with an effect ID of the leader's block (§6.4.1). §1.1.3's primitives (TesseraImmutability) are answered in the turn: publishDeeplyImmutable freezes a temporary and what it reaches, deeplyImmutableCopy copies, sharing what is deeply immutable already, and the frozen objects are published with the turn under the immutable flag (R3's flags bit 0, kept in the table); isDeeplyImmutable reads the flag, in a query too. The commit enforces what the kernel cannot at the store (ADR-T01 C.9): a frozen temporary whose children changed, or a published deeply immutable object whose version changed, is Rejected(ImmutabilityViolation). The evaluation publishes the objects that its result, its instructions and the published objects it wrote reach (T16), finds what changed by comparing with the versions applied those of the published objects it wrote (writtenPublished: what Transaction writtenObjects lists, H2, a store into the array that holds a kernel collection's elements counting as a store into the collection) and of what it publishes — what it did not write is neither traced nor encoded —, charges the transition (R5.5), and leaves the transaction by TesseraTurnLeft with the entry, every write rolled back. The entry is proposed to the log; once committed I apply the log through it, as every replica does, and answer the completion's response, naming the class of every live reference of its result (TesseraResponse references); each effect becomes a self-contained outbox item (OBX, edition 16 R8), Pending (§1.5, §6.4.1). The outbox quota (§2.4, 'Outbox backlog isolation'; the configuration's outboxQuota): a transition with effects is admitted only while the bytes of the pending items (outboxBacklog) and of its own items, each charged at its largest size since its term, index and revision are not known before it commits (outboxChargeOf:key:binding:outcome:), stay within the quota; otherwise it is NotAdmitted(OutboxBacklogExceeded) and records nothing, while a mutation without effects, a read, a lookup and every control transition go on. Storage classes (§2.4): the voter, as leader, appends an entry only within its storage class's own share of its store's quota (TesseraRaftNode admits:size:); an entry refused so is not appended (TesseraLogExhausted), and a group whose entry it was is answered by exhaustedResponseFor: — a write NotAdmitted(ResourceExhausted), a strict read Unavailable(resourceExhausted), and a group of lookups, a recorded key's mutating retries with them, OutcomeUnknown (§1.4 rule 5) —, the IDs a refused evaluation took staying burned (burnCountersOf:); a readiness block refused leaves the replica unready; a checkpoint, a retirement or a compaction refused waits for the next wake, and no evidence is dropped. A transition records the expected versions of the published objects it changes, which every replica checks before it installs it; a mismatch is a consistency fault that quarantines the replica (§2.1; TesseraConsistencyFault). Lookups and queries are logged observations (§2.3); a query names a selector, and one that stores, enqueues or publishes is refused (R5.6). The ledger of elapsed time (§1.5): every replica applies the ticks (TCK, applyTick:at:) to the home's credited time, the readings of one term divided by the timer's rate bound; a leader where something waits on elapsed time has its voter commit ticks at the doubling offsets from the moment waiting begins, its voter taking the committed position and then its timer's reading (beginWaiting, worldWake:). Full checkpoints (§5.1; TM4's slice 4b): a CPT that every replica applies captures the home's state as of the entry before it (checkpointContent), the same everywhere, which the voter's store keeps once the entry's transaction is over (keepCopy); a leader asks its voter who holds a verified copy of the cut (holders) until two voters do (Appendix A), then commits the inclusion record INC, which carries a tick (qualify:); a replica that has applied nothing starts from its voter's verified copy and applies only the entries after its cut (restoreIfFresh). Once a replica has applied an INC, its voter's store drops its log's prefix through the INC's cut, as far as its own verified copy covers it (compactThrough:, §2.4; TM4's slice 4b2); a replica whose log dropped entries it has not applied — a compacted prefix, or a leader's checkpoint its voter installed in their place — is answered #compacted, sets its applied state aside (resetState) and starts again from its voter's copy (resetFromCopy). Retirement (§1.5; TM4's slice 4c): every replica applying a CPT records the revision its checkpoint captured (captured), and applying an INC that names a later cut, the completions that cut's checkpoint included and no earlier one did (includedRevision) start a retirement delay, its baseline the credited time once the INC's tick is credited — the anchor of their verified inclusion; while a delay runs something waits, and a leader where T_retire has been credited since a delay's baseline commits the retirement transition RET for every completion its checkpoint included, each key with its disposition (retireDue); every replica applying it drops the completion and keeps the key's evidence (retired), so that a delivery of a retired key, whatever its binding, is answered RetiredRequest(id, disposition) by a status observation (§1.4 rule 2, ahead of rule 3; OBS answers 8 and 9 of the port's own edition, decision T40), and a retired key never runs as new. A leader that commits a completion cuts a checkpoint within half the inclusion lag bound (scheduleCheckpoint, checkpointWake), as a new leader does that finds completions no qualifying checkpoint included. Closing a session (§1.5; TM4's slice 4d): a request to close (TesseraSessionClose, closeSession:) waits in the attempt queue as its own group and is served in the slot once the leader's inherited proposals are resolved; the leader commits SessionClose — SCL [75, homeId, sessionId, kind, evidence], TesseraHomeEntries — only on evidence: the identity authority's certification that the session is closed at the authority (a statement of type 2 that verifies under the floor), whoever presents it, or a caller's request that the home's session record or a verified statement of the session's issuance shows to be the session's own caller's (another caller's is refused as unauthorized; a request with neither is NotAdmitted(SessionUnverified) and records nothing). Every replica applying it records the session as closed with the revision of its first closure (closed), and a later closure changes nothing; a close on a statement records no session record. A key under a closed session with no completion and no retirement evidence is answered ClosedSession by a status observation (§1.4 rule 4; OBS answer 3), to a lookup and to an attempt alike, and never runs; completions under it keep their answers until they retire. The home runs no timer of its own for this: a session it cannot verify closes there on the authority's certification alone. Compacting a closed session (§1.5 'Compacting a closed session', 'The disposition of a compacted session'; TM4's slice 4d): every replica keeps the keys that completed under each session (sessionKeys), and a closure, like a completion, is included by the first qualifying checkpoint that captured it — applying the INC sets the closure's baseline, the credited time once its tick is credited, from which T_retire runs (condition 4) —; a leader where T_retire has been credited since a closure's baseline, every completion of the session retired (condition 2) and the table complete (condition 5; no fence in Phase 0a), commits SessionHorizonCompact for the session (SRT, compactDue) with its disposition, NoAdmissions where no key of it completed at the home and HadAdmissions otherwise; every replica applying it drops the session's record, its keys' retirement evidence and its closure, keeps a SessionRetired marker (markers), and starts a record of its disposition (records), anchored at the first tick whose committed position covers the compaction (§1.5 'A commit'), dropped once the disposition period has been credited since, and dropped oldest first where keeping it would pass the disposition bound — a record that alone passes it is never kept — (recordStats keeps how many the bound dropped and the shortest time a record was kept, for the report). A key of a retired session is answered SessionRetired with the disposition its record gives, or with none once the record is dropped (§1.4 rule 1, ahead of every other rule; OBS answers 5 to 7). Further ranges (§1.1.1; Appendix A, Identity reservations; TM4's slice 4f5): the home's reservations of each kind are its configuration's range and every range a committed RSV added (furtherRanges, applied state, in a checkpoint too), and a block is taken from the next unused part of them, within one range (nextBlockAbove:). A leader whose unused reservation of a kind is less than four blocks (Appendix A: 2^16 OIDs, 2^10 effect IDs; a gate run's shrunk blocks shrink it) asks its port for that kind's next range by its number (wantRange:, askForFurtherRanges), outside the slot, once ready and before every turn it serves; the identity authority answers each number with one range, recorded (TesseraAuthority range:of:for:incarnation:), and its answer (rangeGranted:) has the leader commit RSV [79, homeId, kind, incarnation, number, low, high] (log type rangeReservation, readiness class): every replica applying it adds the range, and an RSV of a number already held changes nothing. While the authority cannot be reached, work that allocates goes on from the reservations, and is refused AllocationExhausted once they cannot supply a block; work that allocates nothing goes on. A supplier (§1.2 rules 4 and 5; TM5's slice 5b2): any replica, leader or follower, answers a stager's fetch { rootOid. limit. leastRevision } from its applied state at once, outside the queue (answerFetch:, a TesseraBundle; worldServe:) — a closure bundle breadth-first under the limit with what it omits, a mutable root's fact, a root's size, nothing published, or declined —, its items naming the revision that published each object, which every replica records as it installs (TesseraHomeTable notePublished:at:) and a checkpoint carries (publications); its machine signs the statement of type 14 over them. Staging (§1.2 rules 3 to 8; TM5's slice 5b3): an attempt in progress whose binding declares objects of other homes, or a read of an object of this home whose closure reaches one, forms its group with a TesseraStaging (stagingFor:, place:kind:key:digest:), and waits at its position for one of the configuration's staging places, which are given in the order of the positions (stageWaiting); the queue serves the ready group with the earliest position (§2.5 claim 2). Its leader fetches what it declares, one fetch at a time, through its port from a replica of each object's home (fetchNextFor:) — a read with what the staged-byte bound has left as its limit, a test with a limit of zero —, and stages each answer once it verifies (fetched:token:, stage:fetch:in:): the credential that travels with it signed its statement as a replica of the group the static directory places that home in, under the leader's floor, for this replica's lineage and timeline; the items are the statement's, published at or before its position; every member is in its digest and deeply immutable, and leads only to members, staged objects, this home's objects or listed omissions (verifiedBundle:staging:fetch:, rule 4). The members are staged, a mutable object as its fact, an object declared for testing as its size and flag; omissions of other homes are fetched in turn, and those of this home walked in the applied state (foreignReferencesFrom:). A verified size of what a read covers, not yet staged, which with the fact charge passes what the configuration's staged-byte bound has left, ends the attempt NotAdmitted(LimitExceeded(stagedBytes)) (rule 6); an answer that fails verification or declines ends it NotAdmitted(UnstagedDependency), and one that shows nothing published has it await an observation of publication (below). The staging deadline, the configuration's, from the start of a staging's pass on the leader's timer (wakeAfter:token:, stagingDeadline:; TM5's slice 5b3b), ends a staging still fetching NotAdmitted(UnstagedDependency) — its outstanding fetches abandoned and their replies discarded unread, never refused for being slow — and releases its place, while a staging that completed keeps its place until its evaluation ends. A machine that signs one member to a reply is served the root alone, the rest omitted and fetched in turn (answerFetch:, a fetch whose fourth element is #eachSigned; TM5's slice 5d1). The leader keeps the record of each hold of a place it gave up — queued, taken, ended and released on its timer, with the outcome and the members staged — and counts the replies it discarded unread (placeHolds, discardedReplies; TesseraStaging holdReleasedAt:). Probes and early shedding (rule 8; TM5's slice 5d2): a staging that begins probes each home it fetches from, a fetch of limit zero naming an object it declares there, unless a probe of that home is on its way or was answered less than a deadline ago (probeFor:, probe:naming:at:); a probe is answered by a reply that verifies within a deadline of its sending — an answer with no members whose statement verifies, or a statement that nothing is published under the OID, of this replica's lineage and timeline, from the supplier itself (answersProbe:of:, probe:answered:token:) — and fails at the end of that deadline otherwise (probeDeadline:), which sends the next probe of that home while an attempt that declares an object of it is queued, or was shed since. Before the places are given, an attempt waiting for one is shed, NotAdmitted(UnstagedDependency) without a place or an evaluation, where this leader's own last probe of a home it fetches from failed, in its current term, no longer than a deadline ago, with none answered since (shedWaiting); a staging that ended at its deadline, or a report of another machine, is no evidence. The record is leader memory (TesseraProbes, kept by the queue; probeReport, shedRecords). Step 3 at the slot checks that every member of another home the declared closure now reaches is staged (refusalOfBinding:staging:, unstagedOf:staging:). A port that carries no fetch (TM1's one-replica log, a node's process) ends such a staging unstaged, and a replica that no longer leads redirects every group, staging or ready (redirectQueue). The turn reads what was staged (TM5's slice 5b4; §1.1.4, §1.2 rule 7): a send to a stand-in, or to a stored reference in a field of the home, is a TesseraStagedRead that the evaluation answers (stagedRead:in:) — the turn's copy of a staged member receives it, the copies made from the staged versions the first time the turn reaches one (copyOf:in:, TesseraStagedCodec); the flag test and publishDeeplyImmutable are answered from what was staged; a read of a declared mutable object is Rejected(CrossHomeTransaction), and a read of anything else Rejected(UndeclaredRead), a deeply immutable object declared for testing alone among them, each recorded in the turn whatever the application catches —; a copy held in a field is encoded as its object's stored reference and never published (TesseraObjectCodec foreign:), a copy answered as the result as its object's live reference, a store into a copy is Rejected(ImmutabilityViolation) at the commit (violationAtCommit:changed:), and a frozen graph takes the flag of an object of another home it holds from what was staged (freezeReferent:oid:in:). Observations of publication at the object's home (TM5's slice 5e1; §2.3, 'Observations of publication'): a request of another home's leader (TesseraObservationRequest, delivered as #observePublication:) takes no position and is never QueueFull; the leader keeps the latest of each requester (TesseraPublicationRequests, held by the queue), and a replica that does not lead, or no longer leads, redirects it. When the leader chooses its next state-dependent entry and holds a request, that entry is an observation unless the preceding one was (serveNext): one OBP (TesseraHomeEntries publicationHome:revision:, log type strictObservation) answers every request held, each OID #published, #unpublished or #spent as the state at its revision shows, read once the entry is applied (observePublication, publicationOf:; TesseraObservationAnswer). The slot entries, TRN, OBV, NOP, SCL and OBP, are counted as they are applied (slotEntries; lastWasPublication, taken as true after a restore from a copy, which knows nothing of the entry before it); where the last was an observation, a request is held and nothing else is ready, a NoOp takes the slot first (commitFiller; finding F-5e-1 of the TESSERA session). publicationReport and publicationRecords read the leader's record. Awaiting publication (TM5's slice 5e2; §1.2 rule 5, 'An object under whose OID nothing is published'): a supplier's reply that nothing is published under a declared OID decides nothing (isNothingPublished:of:); it has the staging await the OID's home once nothing is left that it knows to fetch from there (TesseraStaging noteUnpublished:home:, awaitedFrom:), and the staging is not complete while it awaits. The leader sends each home that a staging awaits, and to which none is outstanding, a request for observations of publication through its port (requestObservations, requestObservationsOf:, observationOidsFor:: whole attempts in the order of their positions, each OID once, at most k of them, TesseraProfile observationOids), one at a time to each (TesseraObservationRequester, kept by the queue); a port that carries none answers #unsupported, which ends the stagings that await as unstaged dependencies. An answer that verifies (isObservationAnswer:of:: from the home, in this lineage and timeline, with the answering machine's credential, which the floor admits in the role of a replica of the home's group) serves every staging that began before its request was sent (observed:token:, answerStagings:request:): an OID shown published is fetched again, every fetch from that home then naming the answer's revision as its least, and one shown unpublished or spent is staged as a fact; a redirect or a closed channel has the request sent again at once, and a replica that loses the lead abandons its requests (redirectQueue). At the serialization point a send to such an object, or a test of its flag, records Rejected(NotYetPublished) or Rejected(ObjectGone), naming the OID, its home and the observation's revision (stagedRead:in:, unpublishedRead:code:home:position:in:, TesseraUnpublishedRead); one to an OID of this home that the table does not hold, which an argument names as a stand-in (argumentOf:references:), is decided from this home's own state (ownRead:in:). requesterReport and requesterRecords read the leader's record of its requests. Not yet: strict queries with declared dependencies, a fetch abandoned and made again before the deadline, a fetch that a lagging supplier declines made again of another supplier (5e2b), an attempt that gives up its place at its deadline and awaits publication at its position, a full queue and a session closed while it waits (5e3), lookups at the identity authority (5e4), a cache of verified members that stages an attempt a probe's failure would shed (5f), registration with the journal and dispatch (Phase 0c), certified coverage, retired ranges and horizons (Phase 0c)."
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
-	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signer', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed', 'sessionKeys', 'markers', 'records', 'recordStats', 'furtherRanges' ],
+	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signer', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed', 'sessionKeys', 'markers', 'records', 'recordStats', 'furtherRanges', 'slotEntries', 'lastWasPublication' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -362,17 +362,17 @@ TesseraHome >> referencesIn: aStructure into: aCollection [
 
 { #category : #admission }
 TesseraHome >> argumentsOf: aRecord references: somePairs [
-	"The arguments of a BIND or a QUERY as objects: values as they are, a live reference to a published object of this home as that object (ADR-T01 D.4), one to another home's object as a stand-in of the class somePairs names; nil when one is no value."
+	"The arguments of a BIND or a QUERY as objects: values as they are, a live reference to a published object of this home as that object (ADR-T01 D.4), one to another home's object or to an OID of this home that the table does not hold as a stand-in of the class somePairs names (argumentOf:references:); nil when one is no value."
 	^ [ ((aRecord at: 4) collect: [ :each | self argumentOf: each references: somePairs ]) asArray ] on: TesseraEncodingError do: [ :e | e return: nil ]
 ]
 
 { #category : #admission }
 TesseraHome >> argumentOf: aStructure references: somePairs [
-	"A value as it is; a live reference to a published object of this home as that object; one to another home's object as a stand-in of the class somePairs names, if it names a remote class (no route trusts it, ADR-T01 D.4); otherwise the qualified reference."
+	"A value as it is; a live reference to a published object of this home as that object; one to another home's object, or to an OID of this home under which the table holds nothing (TM5's slice 5e2: a send to it is decided at the slot from this home's state, ownRead:in:, §1.2 rule 5), as a stand-in of the class somePairs names, if it names a remote class (no route trusts it, ADR-T01 D.4); otherwise the qualified reference."
 	| value entry class |
 	value := TesseraValues valueOf: aStructure.
 	value class == TesseraQualifiedReference ifFalse: [ ^ value ].
-	(self isOwnReference: aStructure) ifTrue: [ ^ (table objectAt: value oid) ifNil: [ value ] ].
+	(self isOwnReference: aStructure) ifTrue: [ (table objectAt: value oid) ifNotNil: [ :resident | ^ resident ] ].
 	entry := somePairs detect: [ :each | each first = value oid ] ifNone: [ nil ].
 	entry ifNil: [ ^ value ].
 	class := Smalltalk at: entry last ifAbsent: [ nil ].
@@ -446,7 +446,7 @@ TesseraHome >> allocateEffectId [
 
 { #category : #applying }
 TesseraHome >> apply: someBytes at: aPosition [
-	"Apply a committed entry of the home at its log position { index. term }, as every replica does; the term of the entry applied last decides which blocks are spent (§1.1.1). A CPT captures the state before it, its term among it, so it is taken first."
+	"Apply a committed entry of the home at its log position { index. term }, as every replica does; the term of the entry applied last decides which blocks are spent (§1.1.1). A CPT captures the state before it, its term among it, so it is taken first. The entries that take the slot of serialized admission — TRN, OBV, NOP, SCL and OBP — are counted as they are applied (noteSlotEntry:; §2.3, 'Within two entries'; TM5's slice 5e1)."
 	| entry |
 	entry := TesseraTce decode: someBytes.
 	entry first = 72 ifTrue: [
@@ -454,16 +454,29 @@ TesseraHome >> apply: someBytes at: aPosition [
 		appliedTerm := aPosition at: 2.
 		^ revision ].
 	appliedTerm := aPosition at: 2.
-	entry first = 64 ifTrue: [ ^ self applyTransition: entry at: aPosition ].
-	entry first = 65 ifTrue: [ ^ self applyGenesis: entry ].
-	entry first = 66 ifTrue: [ ^ revision := revision + 1 ].
+	entry first = 64 ifTrue: [
+		self noteSlotEntry: false.
+		^ self applyTransition: entry at: aPosition ].
+	entry first = 65 ifTrue: [
+		lastWasPublication := false.
+		^ self applyGenesis: entry ].
+	entry first = 66 ifTrue: [
+		self noteSlotEntry: false.
+		^ revision := revision + 1 ].
 	entry first = 68 ifTrue: [ ^ self applyBlock: entry ].
-	entry first = 69 ifTrue: [ ^ revision := revision + 1 ].
+	entry first = 69 ifTrue: [
+		self noteSlotEntry: false.
+		^ revision := revision + 1 ].
 	entry first = 70 ifTrue: [ ^ self applyTick: entry at: aPosition ].
 	entry first = 73 ifTrue: [ ^ self applyInclusion: entry at: aPosition ].
 	entry first = 74 ifTrue: [ ^ self applyRetirement: entry ].
-	entry first = 75 ifTrue: [ ^ self applySessionClose: entry ].
+	entry first = 75 ifTrue: [
+		self noteSlotEntry: false.
+		^ self applySessionClose: entry ].
 	entry first = 76 ifTrue: [ ^ self applySessionCompact: entry at: aPosition ].
+	entry first = 77 ifTrue: [
+		self noteSlotEntry: true.
+		^ revision := revision + 1 ].
 	entry first = 79 ifTrue: [ ^ self applyRangeReservation: entry ].
 	^ TesseraEncodingError new signal: 'no home entry of type ' , entry first printString
 ]
@@ -855,12 +868,13 @@ TesseraHome >> alone: aRequest operation: aSelector [
 
 { #category : #queue }
 TesseraHome >> receive: aDelivery [
-	"A delivery { request. operation. delivery } received by the leader (§6.2): a request to close a session is received apart (receiveClose:); a key or binding that is malformed is answered at once; a status lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state settles the key — a completion, a retired key's evidence, or its session closed or retired at the home — (rules 1 to 4 of §1.4), the group of lookups, and otherwise becomes the attempt in progress; a query joins its query key's group, the query key the digest of its canonical form (one caller per image in TM2). A group formed takes a position."
+	"A delivery { request. operation. delivery } received by the leader (§6.2): a request to close a session is received apart (receiveClose:), and so is a request for an observation of publication, which takes no position (holdPublicationRequest:; §2.3, 'No queue'; TM5's slice 5e1); a key or binding that is malformed is answered at once; a status lookup joins its key's group of lookups; a mutating delivery joins its key's attempt in progress, or, where there is none and the applied state settles the key — a completion, a retired key's evidence, or its session closed or retired at the home — (rules 1 to 4 of §1.4), the group of lookups, and otherwise becomes the attempt in progress; a query joins its query key's group, the query key the digest of its canonical form (one caller per image in TM2). A group formed takes a position."
 	| request operation key binding keyDigest kind |
 	request := aDelivery first.
 	operation := aDelivery at: 2.
 	operation = #query: ifTrue: [ ^ self place: aDelivery kind: #query key: (TesseraSha384 digestOf: request) digest: nil ].
 	operation = #closeSession: ifTrue: [ ^ self receiveClose: aDelivery ].
+	operation = #observePublication: ifTrue: [ ^ self holdPublicationRequest: aDelivery ].
 	key := self keyFrom: request key.
 	key ifNil: [ ^ self answer: (aDelivery at: 3) with: (TesseraResponse malformed: 'a key that is malformed, past the key bound or not of this home') ].
 	binding := self bindingFrom: request binding.
@@ -888,10 +902,13 @@ TesseraHome >> place: aDelivery kind: aKind key: aKeyDigest digest: aDigest [
 
 { #category : #queue }
 TesseraHome >> serveNext [
-	"Serve the queue's first ready group, which leaves the queue (§6.2; §2.5 claim 2), giving up the staging place it held (§1.2 rule 8): its one entry — or the response of an attempt in progress that proposed none — answers every member, each by its digest; a leadership lost while its entry waits answers each as lostLeadershipResponseFor: says, an entry the voter's store has no room for as exhaustedResponseFor: says (§2.4). The record of the hold, released at the leader's timer's reading once the turn is over, is kept (TesseraAttemptQueue noteHold:; TM5's slice 5d1). The places free then go to the groups that wait for one (stageWaiting). A crash point may end the turn before the replies."
+	"Give the slot to the next state-dependent entry. Where the leader holds a request for an observation of publication, that entry is an observation unless the preceding one was (observePublication; §2.3, 'Within two entries'; TM5's slice 5e1). Otherwise serve the queue's first ready group, which leaves the queue (§6.2; §2.5 claim 2), giving up the staging place it held (§1.2 rule 8): its one entry — or the response of an attempt in progress that proposed none — answers every member, each by its digest; a leadership lost while its entry waits answers each as lostLeadershipResponseFor: says, an entry the voter's store has no room for as exhaustedResponseFor: says (§2.4). The record of the hold, released at the leader's timer's reading once the turn is over, is kept (TesseraAttemptQueue noteHold:; TM5's slice 5d1). The places free then go to the groups that wait for one (stageWaiting). Where no group is ready, a request is held and the last entry was an observation, a NoOp takes the slot (commitFiller). A crash point may end the turn before the replies."
 	| group answers |
+	(queue publications isHolding and: [ lastWasPublication not ]) ifTrue: [ ^ self observePublication ].
 	group := queue next.
-	group ifNil: [ ^ self ].
+	group ifNil: [
+		queue publications isHolding ifTrue: [ self commitFiller ].
+		^ self ].
 	queue remove: group.
 	answers := [ [ self responsesFor: group ]
 			on: TesseraLeadershipLost
@@ -983,14 +1000,14 @@ TesseraHome >> evaluateAttempt: anAttempt [
 
 { #category : #world }
 TesseraHome >> worldServe: someDeliveries [
-	"Deliveries a simulated world hands this replica between its turns, each { request. operation. delivery } (the TESSERA session's TM2 world design). A stale read is answered at once, by a leader or a follower, outside the queue (readStale:minimum:, its request { query. minimum }), and so is a stager's fetch (answerFetch:, its request { rootOid. limit. leastRevision }; TM5's slice 5b2). The others are received in their order, then the queue's first group served (§6.2), the baton given back saying whether groups still wait. A replica that leads no term redirects them and every group it holds; a crash point ends the turn without a reply, the replica's process gone."
+	"Deliveries a simulated world hands this replica between its turns, each { request. operation. delivery } (the TESSERA session's TM2 world design). A stale read is answered at once, by a leader or a follower, outside the queue (readStale:minimum:, its request { query. minimum }), and so is a stager's fetch (answerFetch:, its request { rootOid. limit. leastRevision }; TM5's slice 5b2). The others are received in their order, then the slot given to the next entry (serveNext), the baton given back saying whether work is left: a group that waits ready, or a request for an observation of publication held (hasWork; TM5's slice 5e1). A replica that leads no term redirects them and every group and request it holds; a crash point ends the turn without a reply, the replica's process gone."
 	[ | strict |
 		(someDeliveries select: [ :each | (each at: 2) = #readStale: ]) do: [ :each |
 			self answer: (each at: 3) with: (self readStale: each first first minimum: each first last) ].
 		(someDeliveries select: [ :each | (each at: 2) = #fetch: ]) do: [ :each |
 			self answer: (each at: 3) with: (self answerFetch: each first) ].
 		strict := someDeliveries reject: [ :each | #(#readStale: #fetch:) includes: (each at: 2) ].
-		(strict notEmpty or: [ queue hasReady ]) ifTrue: [
+		(strict notEmpty or: [ self hasWork ]) ifTrue: [
 			self worldReady
 				ifTrue: [
 					strict do: [ :each | self receive: each ].
@@ -998,7 +1015,7 @@ TesseraHome >> worldServe: someDeliveries [
 				ifFalse: [
 					strict do: [ :each | self answer: (each at: 3) with: (TesseraResponse redirect: log leaderHint) ].
 					self redirectQueue ] ].
-		log yieldServing: queue hasReady ]
+		log yieldServing: self hasWork ]
 		on: TesseraCrash
 		do: [ :e | e return: log crashed ]
 ]
@@ -1013,10 +1030,12 @@ TesseraHome >> worldReady [
 
 { #category : #world }
 TesseraHome >> redirectQueue [
-	"A replica that no longer leads answers every group it holds with a redirect, ready or staging: none of them proposed an entry, and what was staged for them is leader memory that goes with them (§1.2 rule 8)."
+	"A replica that no longer leads answers every group it holds with a redirect, ready or staging: none of them proposed an entry, and what was staged for them is leader memory that goes with them (§1.2 rule 8); so is every request for an observation of publication it holds, whose requester sends it again once the home's leadership has changed (§2.3, 'One request at a time'; TM5's slice 5e1); and the requests it sent itself are abandoned, the stagings they served gone (TM5's slice 5e2)."
 	queue groupsInOrder do: [ :group |
 		queue remove: group.
-		group members do: [ :each | self answer: each first with: (TesseraResponse redirect: log leaderHint) ] ]
+		group members do: [ :each | self answer: each first with: (TesseraResponse redirect: log leaderHint) ] ].
+	queue publications dropAll do: [ :each | self answer: each with: (TesseraResponse redirect: log leaderHint) ].
+	queue requester abandonAll
 ]
 
 { #category : #serving }
@@ -1460,7 +1479,7 @@ TesseraHome >> worldCheckpoint [
 
 { #category : #initialization }
 TesseraHome >> resetState [
-	"The applied state of a replica that has applied nothing: no objects, blocks, further ranges, completions, sessions or outbox items, an empty ledger, no checkpoint known or captured, no key retired, no session closed or retired, no record of a disposition, no term led. The configuration, the port, the attempt queue with what waits in it, the ledger's schedule epoch and a gate run's probe are not applied state, and stay (resetFromCopy)."
+	"The applied state of a replica that has applied nothing: no objects, blocks, further ranges, completions, sessions or outbox items, an empty ledger, no checkpoint known or captured, no key retired, no session closed or retired, no record of a disposition, no term led, no slot entry counted — the last taken for an observation of publication until an entry that takes the slot is applied, since a copy knows nothing of the entry before its cut (TM5's slice 5e1). The configuration, the port, the attempt queue with what waits in it, the ledger's schedule epoch and a gate run's probe are not applied state, and stay (resetFromCopy)."
 	table := TesseraHomeTable home: configuration home.
 	codec := TesseraObjectCodec on: table classes: (configuration classNames collect: [ :each | Smalltalk at: each ]).
 	revision := 0.
@@ -1496,7 +1515,9 @@ TesseraHome >> resetState [
 	sessionKeys := Dictionary new.
 	markers := Dictionary new.
 	records := OrderedCollection new.
-	recordStats := #(0 nil 0)
+	recordStats := #(0 nil 0).
+	slotEntries := 0.
+	lastWasPublication := true
 ]
 
 { #category : #checkpoints }
@@ -2001,7 +2022,7 @@ TesseraHome >> stageWaiting [
 
 { #category : #staging }
 TesseraHome >> fetched: anAnswer token: aToken [
-	"The answer to the fetch named aToken (§1.2 rules 4 to 6): an answer to a probe on its way goes to it (probe:answered:token:; rule 8; TM5's slice 5d2); discarded unread where no staging or probe waits for it — its group gone, its staging ended at its deadline or otherwise, its probe failed —, neither verified nor held, and counted (TesseraAttemptQueue noteDiscarded; TM5's slice 5d1); otherwise staged (stage:fetch:in:) and the staging's next fetch made, or the staging ended with the refusal the answer leads to."
+	"The answer to the fetch named aToken (§1.2 rules 4 to 6): an answer to a probe on its way goes to it (probe:answered:token:; rule 8; TM5's slice 5d2); discarded unread where no staging or probe waits for it — its group gone, its staging ended at its deadline or otherwise, its probe failed —, neither verified nor held, and counted (TesseraAttemptQueue noteDiscarded; TM5's slice 5d1); otherwise staged (stage:fetch:in:) and the staging's next fetch made, or the staging ended with the refusal the answer leads to. A staging that comes to await a home has a request for observations of publication sent to it at once where none is outstanding (requestObservations; §2.3; TM5's slice 5e2)."
 	| staging work refusal |
 	staging := queue stagingOf: aToken.
 	staging ifNil: [
@@ -2010,13 +2031,17 @@ TesseraHome >> fetched: anAnswer token: aToken [
 	work := staging received: aToken.
 	refusal := self stage: anAnswer fetch: work in: staging.
 	refusal ifNotNil: [ ^ staging endWith: refusal at: log reading ].
-	self fetchNextFor: staging
+	self fetchNextFor: staging.
+	self requestObservations
 ]
 
 { #category : #staging }
 TesseraHome >> stage: anAnswer fetch: aWork in: aStaging [
-	"Stage a supplier's answer to the fetch aWork { oid. kind }, verified first (verifiedBundle:staging:fetch:; §1.2 rule 4), and answer nil, or the refusal that ends the attempt: every member as a staged object, a mutable root's fact, an immutable root's size for a declaration for testing (rule 5, 'Staged facts'), with the statement's verification record; then each omission — another home's object fetched in turn, one of this home walked in its applied state for what it reaches in other homes (rule 5). A verified size of an object a read declaration covers, not yet staged, which with the fact charge passes what the bound has left, ends the attempt with NotAdmitted(LimitExceeded(stagedBytes)) (rule 6: only such a statement establishes it); a size that would have fitted answers a read with no bytes, and ends it as an unstaged dependency. An answer that fails verification, declines or shows nothing published ends it with NotAdmitted(UnstagedDependency) (rule 3; the observations of publication that rule 5 has an attempt await come with TM5's slice 5e)."
+	"Stage a supplier's answer to the fetch aWork { oid. kind }, verified first (verifiedBundle:staging:fetch:; §1.2 rule 4), and answer nil, or the refusal that ends the attempt: every member as a staged object, a mutable root's fact, an immutable root's size for a declaration for testing (rule 5, 'Staged facts'), with the statement's verification record; then each omission — another home's object fetched in turn, one of this home walked in its applied state for what it reaches in other homes (rule 5). A verified size of an object a read declaration covers, not yet staged, which with the fact charge passes what the bound has left, ends the attempt with NotAdmitted(LimitExceeded(stagedBytes)) (rule 6: only such a statement establishes it); a size that would have fitted answers a read with no bytes, and ends it as an unstaged dependency. A reply that nothing is published under the OID (isNothingPublished:of:) has the staging await the OID's home for it (TesseraStaging noteUnpublished:home:; rule 5, 'When an attempt comes to wait'; TM5's slice 5e2). An answer that fails verification or declines ends it with NotAdmitted(UnstagedDependency) (rule 3)."
 	| record |
+	(self isNothingPublished: anAnswer of: aWork first) ifTrue: [
+		aStaging noteUnpublished: aWork first home: (TesseraOids homeOf: aWork first).
+		^ nil ].
 	((anAnswer isKindOf: TesseraBundle) and: [ anAnswer hasObjects ]) ifFalse: [ ^ TesseraResponse notAdmitted: #UnstagedDependency ].
 	record := self verifiedBundle: anAnswer staging: aStaging fetch: aWork.
 	record ifNil: [ ^ TesseraResponse notAdmitted: #UnstagedDependency ].
@@ -2097,16 +2122,19 @@ TesseraHome >> worldFetched: anAnswer token: aToken [
 
 { #category : #staging }
 TesseraHome >> fetchNextFor: aStaging [
-	"Make the staging's next fetch, one at a time, or end it #staged once nothing is left to fetch and no fetch is outstanding (§1.2 rule 3). A fetch { rootOid. limit. leastRevision } of an object declared for reading names what the bound has left as its limit, so that the limits of an attempt's fetches together never exceed the bound (rule 6), and one of an object declared for testing alone a limit of zero (rule 5); it goes through the port to a replica of the OID's home (fetch:home:token:), its answer coming back as fetched:token:. One fetch at a time is within the profile's fetch window of 16 replies unanswered or unverified (rule 6, 'Evidence awaiting verification'). What is staged already is not fetched again. A port that carries no fetch — TM1's one-replica log, a node's process — answers #unsupported, which ends the staging as an unstaged dependency. Each ending notes the leader's timer's reading (TesseraStaging endWith:at:; TM5's slice 5d1)."
+	"Make the staging's next fetch, one at a time, or end it #staged once nothing is left to fetch, no fetch is outstanding and it awaits no answer of an observation of publication (§1.2 rules 3 and 5). A fetch { rootOid. limit. leastRevision } of an object declared for reading names what the bound has left as its limit, so that the limits of an attempt's fetches together never exceed the bound (rule 6), and one of an object declared for testing alone a limit of zero (rule 5); its least revision is the highest at which an answer showed an object of the OID's home published, 0 where none did (TesseraStaging leastRevisionFor:; rule 5, 'After an answer shows an OID published'; TM5's slice 5e2); it goes through the port to a replica of the OID's home (fetch:home:token:), its answer coming back as fetched:token:. One fetch at a time is within the profile's fetch window of 16 replies unanswered or unverified (rule 6, 'Evidence awaiting verification'). What is staged already is not fetched again. A port that carries no fetch — TM1's one-replica log, a node's process — answers #unsupported, which ends the staging as an unstaged dependency. Each ending notes the leader's timer's reading (TesseraStaging endWith:at:; TM5's slice 5d1)."
 	[ aStaging isComplete or: [ aStaging hasOutstanding ] ] whileFalse: [ | next |
 		next := aStaging nextWork.
-		next ifNil: [ ^ aStaging endWith: #staged at: log reading ].
-		(aStaging covers: next first kind: next last) ifFalse: [ | token |
+		next ifNil: [
+			aStaging isAwaiting ifTrue: [ ^ self ].
+			^ aStaging endWith: #staged at: log reading ].
+		(aStaging covers: next first kind: next last) ifFalse: [ | token home |
 			token := queue nextToken.
+			home := TesseraOids homeOf: next first.
 			aStaging sent: next token: token.
 			(log
-				fetch: { next first. next last = #read ifTrue: [ aStaging remaining ] ifFalse: [ 0 ]. 0 } asReadOnlyCopy
-				home: (TesseraOids homeOf: next first)
+				fetch: { next first. next last = #read ifTrue: [ aStaging remaining ] ifFalse: [ 0 ]. aStaging leastRevisionFor: home } asReadOnlyCopy
+				home: home
 				token: token) == #unsupported
 				ifTrue: [ aStaging endWith: (TesseraResponse notAdmitted: #UnstagedDependency) at: log reading ] ] ]
 ]
@@ -2186,11 +2214,13 @@ TesseraHome >> stagingDeadline: aPass [
 
 { #category : #'staged reads' }
 TesseraHome >> stagedRead: aNotification in: aTurn [
-	"A send inside the turn to an object named by a stand-in or a stored reference (TesseraStagedRead; TESSERA §1.1.4, §1.2 rule 7; TM5's slice 5b4), decided from what was staged for the turn's attempt, what staging found coming before the kind of declaration: an object of this home joins the turn (ownRead:in:); the flag test is answered from what was staged (§1.1.3: true for a staged member or an immutable fact, false for a mutable one), and so is publishDeeplyImmutable (the receiver unchanged, or Rejected(ImmutabilityViolation) for a mutable object, which comes before §1.1.4's table); any other send goes to the turn's copy of a staged member of the declared closure (copyOf:in:); otherwise the turn is rejected, the reason recorded in the turn whether or not the application catches the signal: Rejected(CrossHomeTransaction) for a declared mutable object, Rejected(UndeclaredRead) for a deeply immutable one declared for testing alone and for anything that nothing declared covers. Answers what the notification is resumed with: { #send. receiver }, { #answer. result } or { #unchanged }."
-	| oid member fact |
+	"A send inside the turn to an object named by a stand-in or a stored reference (TesseraStagedRead; TESSERA §1.1.4, §1.2 rule 7; TM5's slice 5b4), decided from what was staged for the turn's attempt, what staging found coming before the kind of declaration: an object of this home joins the turn (ownRead:in:); an object for which an observation of publication answered that nothing is published under its OID rejects the turn, whatever the send, a flag test too (unpublishedRead:code:home:position:in:; §1.2 rule 5, 'The decision'; TM5's slice 5e2); the flag test is answered from what was staged (§1.1.3: true for a staged member or an immutable fact, false for a mutable one), and so is publishDeeplyImmutable (the receiver unchanged, or Rejected(ImmutabilityViolation) for a mutable object, which comes before §1.1.4's table); any other send goes to the turn's copy of a staged member of the declared closure (copyOf:in:); otherwise the turn is rejected, the reason recorded in the turn whether or not the application catches the signal: Rejected(CrossHomeTransaction) for a declared mutable object, Rejected(UndeclaredRead) for a deeply immutable one declared for testing alone and for anything that nothing declared covers. Answers what the notification is resumed with: { #send. receiver }, { #answer. result } or { #unchanged }."
+	| oid answer member fact |
 	oid := aNotification oid.
 	(aNotification timeline isNil or: [ aNotification timeline = configuration timeline ]) ifFalse: [ ^ self undeclaredRead: aNotification in: aTurn ].
 	(table isOwnOid: oid) ifTrue: [ ^ self ownRead: aNotification in: aTurn ].
+	answer := aTurn staging isNil ifTrue: [ nil ] ifFalse: [ aTurn staging answerOf: oid ].
+	answer ifNotNil: [ ^ self unpublishedRead: aNotification code: (answer at: 2) home: (answer at: 3) position: (answer at: 4) in: aTurn ].
 	member := aTurn staging notNil and: [ aTurn staging hasMember: oid ].
 	fact := aTurn staging isNil ifTrue: [ nil ] ifFalse: [ aTurn staging factOf: oid ].
 	aNotification selector == #isDeeplyImmutable ifTrue: [
@@ -2207,9 +2237,14 @@ TesseraHome >> stagedRead: aNotification in: aTurn [
 
 { #category : #'staged reads' }
 TesseraHome >> ownRead: aNotification in: aTurn [
-	"A send inside the turn to a stand-in or stored reference of an object of this home: its resident receives it (§1.1.4, 'Object in the turn's home'); one that the table does not hold is read as nothing declared covers it."
+	"A send inside the turn to a stand-in or stored reference of an object of this home: its resident receives it (§1.1.4, 'Object in the turn's home'); for one that the table does not hold the home's own state at the serialization point decides (§1.2 rule 5, 'An object of the turn's own home'; TM5's slice 5e2): Rejected(ObjectGone) where the OID is spent (isSpent:), Rejected(NotYetPublished) where it is not, naming this home and its revision (unpublishedRead:code:home:position:in:)."
 	(table objectAt: aNotification oid) ifNotNil: [ :resident | ^ { #send. resident } ].
-	^ self undeclaredRead: aNotification in: aTurn
+	^ self
+		unpublishedRead: aNotification
+		code: ((self isSpent: (TesseraOids serialOf: aNotification oid)) ifTrue: [ #spent ] ifFalse: [ #unpublished ])
+		home: configuration home
+		position: revision
+		in: aTurn
 ]
 
 { #category : #'staged reads' }
@@ -2381,4 +2416,230 @@ TesseraHome >> probeReport [
 TesseraHome >> shedRecords [
 	"The last 256 attempts this replica shed early, oldest first (TesseraProbes shedRecords; §1.2 rule 8; TM5's slice 5d2): each { at. home. failedAt } on its timer, in microseconds."
 	^ queue probes shedRecords
+]
+
+{ #category : #applying }
+TesseraHome >> noteSlotEntry: isPublication [
+	"An entry that took the slot of serialized admission was applied: one more of the home's state-dependent entries, and whether it was an observation of publication (§2.3, 'Within two entries': the next entry is an observation unless the preceding one was; TM5's slice 5e1)."
+	slotEntries := slotEntries + 1.
+	lastWasPublication := isPublication
+]
+
+{ #category : #publication }
+TesseraHome >> holdPublicationRequest: aDelivery [
+	"A request of another home's leader for an observation of publication (TesseraObservationRequest; §2.3, 'Observations of publication'): it takes no position and is never QueueFull; the latest request of each requester is kept, an earlier one dropped unanswered, since its requester sends another only once the channel of the first has closed (§2.3, 'No queue', 'One request at a time'). One of another timeline, or that is no such request, is answered malformed (TM5's slice 5e1)."
+	| request |
+	request := aDelivery first.
+	((request isKindOf: TesseraObservationRequest) and: [ request timeline = configuration timeline ]) ifFalse: [
+		^ self answer: (aDelivery at: 3) with: (TesseraResponse malformed: 'not a request for an observation of publication in this timeline') ].
+	queue publications hold: request delivery: (aDelivery at: 3) entries: slotEntries at: log reading
+]
+
+{ #category : #publication }
+TesseraHome >> observePublication [
+	"An observation of publication takes the slot (§2.3): one OBP at the next revision (TesseraHomeEntries publicationHome:revision:, log type strictObservation) answers every request held, from every home (§2.3, 'Coalesced'), each OID's answer read from the state at that revision once the entry is applied — whether an OID is spent depends on the term of the entry applied last (§1.1.1) — (publicationAnswerTo:). A leadership lost while the entry waits, or an entry the voter's store has no room for, answers each with a redirect, its channel closed, and its requester sends it again (§2.3, 'One request at a time'). A crash point may end the turn before the replies (TM5's slice 5e1)."
+	| held answers |
+	held := queue publications takeAll.
+	answers := [ [ self commit: (TesseraTce encode: (TesseraHomeEntries publicationHome: configuration home revision: revision + 1)) type: #strictObservation.
+			queue publications noteObservation: revision of: held entries: slotEntries.
+			held collect: [ :each | { each at: 2. self publicationAnswerTo: each first } ] ]
+			on: TesseraLeadershipLost
+			do: [ :e |
+				leaderTerm := nil.
+				e return: (held collect: [ :each | { each at: 2. TesseraResponse redirect: log leaderHint } ]) ] ]
+		on: TesseraLogExhausted
+		do: [ :e | e return: (held collect: [ :each | { each at: 2. TesseraResponse redirect: log leaderHint } ]) ].
+	self crashPoint: #beforeReply.
+	answers do: [ :each | self answer: each first with: each last ]
+]
+
+{ #category : #publication }
+TesseraHome >> commitFiller [
+	"The leader holds a request for an observation of publication, its last slot entry was an observation and no group is ready: a NoOp takes the slot, so that the next entry can be the observation (finding F-5e-1 of the TESSERA session: §2.3 forbids two observations in a row and bounds them to one for every two state-dependent entries, so an idle home would otherwise never answer). A leadership lost leaves the requests held, for the redirect of the next turn (redirectQueue; TM5's slice 5e1)."
+	[ self commitNoOp.
+		queue publications noteFiller ]
+		on: TesseraLeadershipLost, TesseraLogExhausted
+		do: [ :e |
+			leaderTerm := nil.
+			e return: nil ]
+]
+
+{ #category : #publication }
+TesseraHome >> publicationAnswerTo: aRequest [
+	"The answer of the observation just applied to aRequest: for each OID it names, in its order, what the state at this revision shows (publicationOf:), with this home, its lineage, timeline and revision (TesseraObservationAnswer); the answering machine's credential is attached on the way (TesseraWorld reply:delivery:replica:incarnation:; TM5's slice 5e1)."
+	^ TesseraObservationAnswer
+		home: configuration home
+		lineage: self lineage
+		timeline: configuration timeline
+		revision: revision
+		answers: (aRequest oids collect: [ :each | { each. self publicationOf: each } ])
+		credential: nil
+]
+
+{ #category : #publication }
+TesseraHome >> publicationOf: anOid [
+	"#published where an object is published under anOid in the applied state, #spent where none is and the OID is spent at the applied position (isSpent:; §1.1.1, 'Spent OIDs'), #unpublished otherwise — an OID outside the home's reservations among them, which it never publishes (§1.2 rule 5; §2.3; TM5's slice 5e1)."
+	(versionBytes includesKey: anOid) ifTrue: [ ^ #published ].
+	((table isOwnOid: anOid) and: [ self isSpent: (TesseraOids serialOf: anOid) ]) ifTrue: [ ^ #spent ].
+	^ #unpublished
+]
+
+{ #category : #world }
+TesseraHome >> hasWork [
+	"Whether the slot has work left: a group that waits ready, or a request for an observation of publication held (TM5's slice 5e1)."
+	^ queue hasReady or: [ queue publications isHolding ]
+]
+
+{ #category : #publication }
+TesseraHome >> publicationReport [
+	"The leader's record of the requests for observations of publication it received: { received. observations made. requests replaced. fillers } (TesseraPublicationRequests report; TM5's slice 5e1)."
+	^ queue publications report
+]
+
+{ #category : #publication }
+TesseraHome >> publicationRecords [
+	"The records of the last 256 observations of publication, each { revision. requests answered. the most slot entries between a request's receipt and the observation } (TesseraPublicationRequests observationRecords; §2.3, 'Within two entries'; TM5's slice 5e1)."
+	^ queue publications observationRecords
+]
+
+{ #category : #publication }
+TesseraHome >> slotEntries [
+	"How many entries that take the slot of serialized admission this replica has applied since it last applied nothing (noteSlotEntry:; TM5's slice 5e1)."
+	^ slotEntries
+]
+
+{ #category : #'awaiting publication' }
+TesseraHome >> isNothingPublished: anAnswer of: anOid [
+	"Whether anAnswer, a supplier's reply to a fetch of anOid, states that nothing is published under it in this replica's lineage and timeline at the supplier's revision (TesseraBundle #nothingPublished; §1.2 rule 5): no evidence for a decision, but how an attempt learns that it must await the OID's home."
+	^ (anAnswer isKindOf: TesseraBundle)
+		and: [ anAnswer kind = #nothingPublished
+		and: [ anAnswer home = (TesseraOids homeOf: anOid)
+		and: [ anAnswer timeline = configuration timeline
+		and: [ anAnswer lineage = self lineage ] ] ] ]
+]
+
+{ #category : #'awaiting publication' }
+TesseraHome >> observationOidsFor: aHome [
+	"What the next request to aHome names, { oids. attempts } (§2.3, 'What a request names'): the OIDs that the stagings await from aHome (TesseraStaging awaitedFrom:), whole attempts in the order of their positions, each OID once, as many attempts as fit in k (TesseraProfile observationOids). Where the next attempt's OIDs do not fit in what is left, the request ends there, unless they are more than k: then it names as many of them as fit, and the requests after it name the rest."
+	| limit oids var attempts |
+	limit := TesseraProfile observationOids.
+	oids := OrderedCollection new.
+	attempts := 0.
+	queue groupsInOrder do: [ :each | | awaited fresh |
+		awaited := each staging isNil ifTrue: [ #() ] ifFalse: [ each staging awaitedFrom: aHome ].
+		fresh := awaited reject: [ :oid | oids includes: oid ].
+		awaited notEmpty ifTrue: [
+			oids size + fresh size > limit ifTrue: [
+				fresh size > limit ifTrue: [
+					oids addAll: (fresh copyFrom: 1 to: limit - oids size).
+					attempts := attempts + 1 ].
+				^ { oids asArray asReadOnlyCopy. attempts } asReadOnlyCopy ].
+			oids addAll: fresh.
+			attempts := attempts + 1 ] ].
+	^ { oids asArray asReadOnlyCopy. attempts } asReadOnlyCopy
+]
+
+{ #category : #'awaiting publication' }
+TesseraHome >> requestObservations [
+	"Send a request for observations of publication to each home that a staging awaits and to which none is outstanding (§2.3, 'The first request, and the next at once'): the first at once when an attempt comes to await a home, the next at once when an answer arrives or the channel of the last closes, if any attempt still awaits from that home an answer the last did not give. No request is sent on a timer."
+	| homes |
+	homes := OrderedCollection new.
+	queue groupsInOrder do: [ :each |
+		each staging ifNotNil: [ :staging |
+			staging awaitedHomes do: [ :home | (homes includes: home) ifFalse: [ homes add: home ] ] ] ].
+	homes do: [ :home | (queue requester isOutstanding: home) ifFalse: [ self requestObservationsOf: home ] ]
+]
+
+{ #category : #'awaiting publication' }
+TesseraHome >> requestObservationsOf: aHome [
+	"Build the next request to aHome (observationOidsFor:) and send it through the port to aHome's leader (observe:home:token:), named by a token of the queue, which orders it among the stagings' passes, so that its answer serves only the stagings that began before it (TesseraStaging beganBefore:; §1.2 rule 5). A port that carries no observation — TM1's one-replica log, a node's process — answers #unsupported, which ends every staging that awaits aHome as an unstaged dependency."
+	| built token request |
+	built := self observationOidsFor: aHome.
+	built first isEmpty ifTrue: [ ^ self ].
+	token := queue nextToken.
+	request := TesseraObservationRequest requester: configuration home timeline: configuration timeline oids: built first.
+	queue requester send: built first to: aHome token: token attempts: built last.
+	(log observe: request home: aHome token: token) == #unsupported ifFalse: [ ^ self ].
+	queue requester close: token.
+	queue groupsInOrder do: [ :each |
+		(each staging notNil and: [ (each staging awaitedFrom: aHome) notEmpty ]) ifTrue: [
+			each staging endWith: (TesseraResponse notAdmitted: #UnstagedDependency) at: log reading ] ]
+]
+
+{ #category : #'awaiting publication' }
+TesseraHome >> isObservationAnswer: anAnswer of: aHome [
+	"Whether anAnswer answers a request for observations of publication sent to aHome as rule 5 of §1.2 needs: from aHome's leader in this replica's lineage and timeline, on a channel whose peer's credential the floor admits in the role of a replica of aHome's group (role kind 1, the scope the static directory names; §2.3: 'It has no signed form'). One the floor refuses is one the request did not give."
+	| group |
+	(anAnswer isKindOf: TesseraObservationAnswer) ifFalse: [ ^ false ].
+	(anAnswer home = aHome
+		and: [ anAnswer lineage = self lineage
+		and: [ anAnswer timeline = configuration timeline
+		and: [ anAnswer credential notNil ] ] ]) ifFalse: [ ^ false ].
+	group := log groupOf: aHome.
+	group ifNil: [ ^ false ].
+	^ [ | credential |
+		credential := TesseraCredential fromSigned: anAnswer credential.
+		(floor refuses: credential) not and: [ credential hasRoleKind: 1 scope: group ] ]
+		on: TesseraTrustRefused, TesseraEncodingError
+		do: [ :e | e return: false ]
+]
+
+{ #category : #'awaiting publication' }
+TesseraHome >> observed: anAnswer token: aToken [
+	"The reply to the request for observations of publication named aToken (§2.3; §1.2 rule 5): discarded where no request is outstanding under it — this replica no longer leads, or the request was ended —; an answer that verifies (isObservationAnswer:of:) ends the request and serves every staging that began before it was sent (answerStagings:request:); anything else — a redirect, the channel closed, an answer the floor refuses — closes it. Then the next request to each awaited home goes at once (requestObservations)."
+	| request |
+	request := queue requester requestOfToken: aToken.
+	request ifNil: [ ^ queue noteDiscarded ].
+	(self isObservationAnswer: anAnswer of: request first)
+		ifTrue: [
+			queue requester end: aToken.
+			self answerStagings: anAnswer request: aToken ]
+		ifFalse: [ queue requester close: aToken ].
+	self requestObservations
+]
+
+{ #category : #'awaiting publication' }
+TesseraHome >> answerStagings: anAnswer request: aToken [
+	"Give anAnswer, verified, to every staging still in progress that began before its request was sent (TesseraStaging beganBefore:; §1.2 rule 5: 'it serves no attempt that began after'), for each OID it awaits: published, the OID is fetched again at the answer's revision (TesseraStaging published:home:revision:); unpublished or spent, the answer is staged as a fact (answered:code:home:revision:). Then each staging's next fetch, or its end #staged once it awaits nothing (fetchNextFor:)."
+	queue groupsInOrder do: [ :each | | staging |
+		staging := each staging.
+		(staging notNil and: [ staging isComplete not and: [ staging beganBefore: aToken ] ]) ifTrue: [
+			anAnswer answers do: [ :pair |
+				(staging isAwaitingOid: pair first) ifTrue: [
+					pair last = #published
+						ifTrue: [ staging published: pair first home: anAnswer home revision: anAnswer revision ]
+						ifFalse: [ staging answered: pair first code: pair last home: anAnswer home revision: anAnswer revision ] ] ].
+			self fetchNextFor: staging ] ]
+]
+
+{ #category : #world }
+TesseraHome >> worldObserved: anAnswer token: aToken [
+	"The reply to a request for observations of publication this replica sent, as a simulated world delivers it (observed:token:; TM5's slice 5e2), then the baton given back, saying whether it has work; a crash point ends the turn."
+	[ self observed: anAnswer token: aToken.
+		log yieldServing: self hasWork ]
+		on: TesseraCrash
+		do: [ :e | e return: log crashed ]
+]
+
+{ #category : #'staged reads' }
+TesseraHome >> unpublishedRead: aNotification code: aCode home: aHome position: aRevision in: aTurn [
+	"Record the decision for a send to, or a test of, an object under whose OID nothing is published in the turn's timeline (§1.2 rule 5, 'The decision'; §1.1.3; TM5's slice 5e2) in the turn, which the commit records even if the application catches the signal, and signal it: Rejected(ObjectGone) where aCode is #spent, Rejected(NotYetPublished) otherwise (R7 reasons 11 and 10), naming the object, aHome and aRevision, the position of the read. No turn is answered false for a flag test of such an object (§7.2 L2224)."
+	| reference |
+	reference := self referenceOfRead: aNotification.
+	aTurn violation: (aCode = #spent
+		ifTrue: [ TesseraRecords objectGone: reference home: aHome position: aRevision ]
+		ifFalse: [ TesseraRecords notYetPublished: reference home: aHome position: aRevision ]).
+	^ (TesseraUnpublishedRead timeline: reference timeline oid: reference oid) signal: 'a send inside a turn to an object under whose OID nothing is published (TESSERA §1.2 rule 5)'
+]
+
+{ #category : #'awaiting publication' }
+TesseraHome >> requesterReport [
+	"The leader's record of the requests for observations of publication it sent: { sent. answered. closed } (TesseraObservationRequester report; TM5's slice 5e2)."
+	^ queue requester report
+]
+
+{ #category : #'awaiting publication' }
+TesseraHome >> requesterRecords [
+	"The last 256 requests for observations of publication the leader sent, { token. home. OIDs named. attempts named } each (TesseraObservationRequester requestRecords; TM5's slice 5e2)."
+	^ queue requester requestRecords
 ]

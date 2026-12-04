@@ -172,3 +172,10 @@ TesseraWorldLogPort >> reading [
 	"My voter's monotonic timer in whole microseconds (TesseraWorld readingOf:replyTo:), from which the leader measures how long a staging place is held (TesseraStaging holdReleasedAt:; TM5's slice 5d1)."
 	^ self ask: #readingOf:replyTo: with: { node }
 ]
+
+{ #category : #staging }
+TesseraWorldLogPort >> observe: aRequest home: aHome token: aToken [
+	"A staging leader's request for observations of publication (a TesseraObservationRequest; §2.3; TM5's slice 5e2), which the world carries to aHome's leader (TesseraWorld observe:home:token:replica:incarnation:); its answer, or #closed where its channel closes, comes back as the home's worldObserved:token:."
+	world send: #observe:home:token:replica:incarnation: withArguments: { aRequest. aHome. aToken. replica. incarnation } asReadOnlyCopy.
+	^ nil
+]

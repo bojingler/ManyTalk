@@ -342,3 +342,9 @@ TesseraProfile class >> stagingDeadlineMicros [
 	"Appendix A, Staging deadline: 10 seconds from the start of each pass of an attempt's staging, on the leader's monotonic timer, in microseconds (§1.2 rule 6); gate runs may scale it and must report the value used (TesseraHomeConfiguration withStagedBytes:places:deadline:)."
 	^ 10 * 1000 * 1000
 ]
+
+{ #category : #'encoded sizes' }
+TesseraProfile class >> observationOids [
+	"k, the OIDs one request for observations of publication names at most (§2.3, 'What a request names': no larger than the binding bound, 'about 250'): the binding bound less 64 bytes for the requester, its timeline and the framing, at 32 bytes a qualified reference."
+	^ self bindingBound - 64 // 32
+]

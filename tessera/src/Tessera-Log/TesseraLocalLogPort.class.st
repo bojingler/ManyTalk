@@ -131,3 +131,9 @@ TesseraLocalLogPort >> reading [
 	"Nil: TM1's one-replica log has no timer, and no staging on it waits for a fetch (fetch:home:token:), so no place is held for any time worth measuring (TesseraStaging holdReleasedAt:; TM5's slice 5d1)."
 	^ nil
 ]
+
+{ #category : #staging }
+TesseraLocalLogPort >> observe: aRequest home: aHome token: aToken [
+	"#unsupported: TM1's one-replica log reaches no other home's leader, so a staging that awaits an observation of publication ends as an unstaged dependency (TesseraHome requestObservationsOf:; §2.3)."
+	^ #unsupported
+]

@@ -330,3 +330,34 @@ TesseraGroupCase >> newHomeConfigurationInGroup: aGroupName [
 		credential: (facts at: 6)
 		floor: (facts at: 7))
 ]
+
+{ #category : #helpers }
+TesseraGroupCase >> unusedOidOf: aHome [
+	"An OID of aHome, a home of the first group, that its leader's latest allocation block holds and that no turn has taken: the block's last serial (§1.1.1; TM5's slice 5e2)."
+	| blocks |
+	blocks := (((self ask: #committedLog) select: [ :each | each home = aHome ]) collect: [ :each | TesseraTce decode: each payload ]) select: [ :each | each first = 68 ].
+	^ TesseraOids oidOfHome: aHome serial: (blocks last at: 5)
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> publicationRevisionsOf: aHome [
+	"The revisions of the observations of publication (OBP, record 77) in the committed log of aHome, a home of the first group, in log order (§2.3; TM5's slice 5e1)."
+	^ (((self ask: #committedLog) select: [ :each | each home = aHome and: [ each type = #strictObservation and: [ (TesseraTce decode: each payload) first = 77 ] ] ])
+		collect: [ :each | (TesseraTce decode: each payload) at: 3 ]) asArray
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> unpublished: aReason oid: anOid home: aHome position: aRevision [
+	"The REJ of a send to an object under whose OID nothing is published (R7; §1.2 rule 5): aReason #NotYetPublished or #ObjectGone, naming the object anOid in timeline 1, aHome and aRevision."
+	| reference |
+	reference := TesseraQualifiedReference timeline: 1 oid: anOid.
+	aReason = #ObjectGone ifTrue: [ ^ TesseraRecords objectGone: reference home: aHome position: aRevision ].
+	^ TesseraRecords notYetPublished: reference home: aHome position: aRevision
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> assert: aResponse isRecordedAs: aRejection [
+	"aResponse is the recorded rejection aRejection, a REJ as TesseraRecords makes it, compared by its canonical bytes (R7)."
+	self assert: (aResponse notNil and: [ aResponse isRejected ]) description: 'not rejected: ' , aResponse printString.
+	self assert: aResponse outcome = (TesseraTce encode: aRejection) description: 'another rejection: ' , aResponse outcomeRecord printString , ' for ' , aRejection printString
+]
