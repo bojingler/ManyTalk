@@ -1,4 +1,4 @@
-"A fixture of Tessera-Homes-Tests, the home's root: items by label (a Dictionary of TesseraItemFixture), the count sold, the last part of a price list published over several turns, and a large object or a list (keepList:). Its operations are the requests and queries of the tests, among them some that the home must refuse or record as rejected: one that spawns an actor (an effect), one that stores a block (not persistable), one that answers its Dictionary (not a value), one that grows past the transition bound, one that publishes a price list larger than a transition (§7.2's receipt cases); and stores that write only the array holding a collection's elements (putInList:at:, replace:count:)."
+"A fixture of Tessera-Homes-Tests, the home's root: items by label (a Dictionary of TesseraItemFixture), the count sold, the last part of a price list published over several turns, and a large object, a list (keepList:) or an object of another home (keepFirstOf:). Its operations are the requests and queries of the tests, among them some that the home must refuse or record as rejected: one that spawns an actor (an effect), one that stores a block (not persistable), one that answers its Dictionary (not a value), one that grows past the transition bound, one that publishes a price list larger than a transition (§7.2's receipt cases); stores that write only the array holding a collection's elements (putInList:at:, replace:count:); and the staging turns of TM5 (publishCatalogue:of:, a deeply immutable graph a supplier bundles; labelOf:, sumOfLabelsIn:, firstOf:, keepFirstOf:, labelOfKept, relabel:, publishShelfHolding:, which read, keep, store into and hold an object of another home)."
 Class {
 	#name : #TesseraShopFixture,
 	#superclass : #TesseraObject,
@@ -354,4 +354,42 @@ TesseraShopFixture >> publishCatalogue: aCount of: aSize [
 TesseraShopFixture >> labelOf: aShelf [
 	"A send to an argument, which inside a turn reads the object it names (TesseraStagingTest)."
 	^ aShelf label
+]
+
+{ #category : #staging }
+TesseraShopFixture >> sumOfLabelsIn: aShelf [
+	"The sum of the labels of a shelf's entries: a turn that reads an object of another home and, through it, what it reaches (TesseraStagingTest, TM5's slice 5b4)."
+	^ aShelf contents inject: 0 into: [ :sum :each | sum + each label ]
+]
+
+{ #category : #staging }
+TesseraShopFixture >> firstOf: aShelf [
+	"A shelf's first entry, an object of the shelf's home, answered as the turn's result (TesseraStagingTest)."
+	^ aShelf contents at: 1
+]
+
+{ #category : #staging }
+TesseraShopFixture >> keepFirstOf: aShelf [
+	"Keep a shelf's first entry, an object of the shelf's home, in a field of this home, where it is a stored reference (TesseraStagingTest)."
+	large := aShelf contents at: 1.
+	^ true
+]
+
+{ #category : #staging }
+TesseraShopFixture >> labelOfKept [
+	"The label of the shelf keepFirstOf: kept: local state that chooses the object of another home a turn reads (TESSERA §1.2 rule 7; TesseraStagingTest)."
+	^ large label
+]
+
+{ #category : #staging }
+TesseraShopFixture >> relabel: aShelf [
+	"A store into an object of another home, deeply immutable where it was staged (TesseraStagingTest)."
+	aShelf setLabel: 'relabelled' contents: aShelf contents.
+	^ true
+]
+
+{ #category : #staging }
+TesseraShopFixture >> publishShelfHolding: anObject [
+	"A new shelf whose contents are anObject, published deeply immutable: a frozen graph whose reference to an object of another home takes that object's flag from what was staged (TESSERA §1.1.3; TesseraStagingTest)."
+	^ (TesseraShelfFixture label: 'holder' contents: anObject) publishDeeplyImmutable
 ]

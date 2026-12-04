@@ -71,10 +71,13 @@ class side, or the home does not open (decision T47); `new` it may.
 - **Outside its home a resident is a stand-in**: a value of its OID and timeline, which crosses
   every boundary. It answers `==`, `hash`, `class`, `printString`, `isNil`, `oid` and `home`
   itself and forwards everything else (ADR-T01 D.3): outside a turn as a strict query of its home
-  (§2.3), inside a turn of another home as the rejection `UndeclaredRead` (§1.1.4).
+  (§2.3), inside a turn of another home as a read of what was staged for the turn, where its
+  request declared the object, and otherwise as a recorded rejection (§1.1.4, §1.2 rule 7).
 - **A field may hold a stand-in of another home's object**, stored as its OID. Holding it is
-  allowed; sending to it inside a turn is not, until declared dependencies and staging (Phase 0b,
-  the branch's milestone TM5).
+  allowed; a turn that sends to it reads the object only where its request declared it for
+  reading and it is deeply immutable, from a read-only copy of what was staged. A declared
+  mutable object is `Rejected(CrossHomeTransaction)`, an undeclared one `Rejected(UndeclaredRead)`
+  (§1.2 rule 7): whatever one request reads mutably and changes lives in one home.
 - **A stand-in of a home's own resident** that arrives in a request's arguments is the resident
   inside the turn, and the resident a turn answers leaves as its stand-in.
 

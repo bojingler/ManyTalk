@@ -1,8 +1,8 @@
-"I am what one evaluation of a home keeps beside the objects it changes, home-private and made afresh for each request or query, inside the transaction the turn abandons: the outbox instructions it enqueued (TesseraEnqueue), in order; the temporaries it froze (TESSERA §1.1.3: publishDeeplyImmutable, deeplyImmutableCopy), in order, each with a snapshot of its children as they were when it was frozen, which the commit compares; and the first immutability violation it met, the REJ the commit records whether or not the application caught the signal. My workKey is the key of the turn's work bound (a fresh IdentityObject, which the home never hands out; Transaction stepLimit:key:during:, hood item H3, T47): with it the home pauses the bound while it does a primitive's work for the turn and charges the primitive's extra work by edition 16's R5.5 column (TesseraHome answerTo:in:)."
+"I am what one evaluation of a home keeps beside the objects it changes, home-private and made afresh for each request or query, inside the transaction the turn abandons: the outbox instructions it enqueued (TesseraEnqueue), in order; the temporaries it froze (TESSERA §1.1.3: publishDeeplyImmutable, deeplyImmutableCopy), in order, each with a snapshot of its children as they were when it was frozen, which the commit compares; and the first violation it met — of §1.1.3's rules, or of its declarations (§1.2 rule 7: UndeclaredRead, CrossHomeTransaction) —, the REJ the commit records whether or not the application caught the signal. My workKey is the key of the turn's work bound (a fresh IdentityObject, which the home never hands out; Transaction stepLimit:key:during:, hood item H3, T47): with it the home pauses the bound while it does a primitive's work for the turn and charges the primitive's extra work by edition 16's R5.5 column (TesseraHome answerTo:in:). staging is what was staged for the turn's attempt (a TesseraStaging, or nil; TM5's slice 5b4); copies, the copies the turn reads of its staged members, by OID, made the first time it reaches one (TesseraStagedCodec; TesseraHome stagedRead:in:); foreign maps each copy to the OID of the object it copies, which the home's codec reads while the turn runs (TesseraObjectCodec foreign:); originals keeps what each copy held when it was made, which the commit compares, since a staged object is deeply immutable and a store into its copy breaks §1.1.3 (TesseraHome violationAtCommit:changed:)."
 Class {
 	#name : #TesseraTurn,
 	#superclass : #IdentityObject,
-	#instVars : [ 'instructions', 'frozen', 'snapshots', 'violation', 'workKey' ],
+	#instVars : [ 'instructions', 'frozen', 'snapshots', 'violation', 'workKey', 'staging', 'copies', 'foreign', 'originals' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -48,7 +48,11 @@ TesseraTurn >> setUp [
 	frozen := OrderedCollection new.
 	snapshots := IdentityDictionary new.
 	violation := nil.
-	workKey := IdentityObject new
+	workKey := IdentityObject new.
+	staging := nil.
+	copies := nil.
+	foreign := IdentityDictionary new.
+	originals := IdentityDictionary new
 ]
 
 { #category : #freezing }
@@ -78,4 +82,47 @@ TesseraTurn >> workKey [
 TesseraTurn >> frozenCount [
 	"How many temporaries I froze so far."
 	^ frozen size
+]
+
+{ #category : #staging }
+TesseraTurn >> copies [
+	"The copies of my staged members by OID, or nil before I reached one."
+	^ copies
+]
+
+{ #category : #staging }
+TesseraTurn >> foreign [
+	"The map from my staged copies, and their collections' arrays, to the OIDs of the objects copied."
+	^ foreign
+]
+
+{ #category : #staging }
+TesseraTurn >> oidOfCopy: anObject [
+	"The OID of the object anObject copies, where it is one of my staged copies, or nil."
+	^ foreign at: anObject ifAbsent: [ nil ]
+]
+
+{ #category : #staging }
+TesseraTurn >> staging [
+	^ staging
+]
+
+{ #category : #staging }
+TesseraTurn >> staging: aStagingOrNil [
+	"What was staged for my attempt, or nil where it declared nothing to stage."
+	staging := aStagingOrNil
+]
+
+{ #category : #staging }
+TesseraTurn >> copies: aDictionary foreign: aMap originals: someSnapshots [
+	"Keep aDictionary, the copies of my staged members by OID; add aMap — each copy to the OID of the object it copies (TesseraStagedCodec foreignMap) — to foreign, the map the home's codec holds while I run; and keep someSnapshots, what each copy held when it was made, by the copy."
+	copies := aDictionary.
+	aMap keysAndValuesDo: [ :each :oid | foreign at: each put: oid ].
+	someSnapshots keysAndValuesDo: [ :each :held | originals at: each put: held ]
+]
+
+{ #category : #staging }
+TesseraTurn >> originals [
+	"What each staged copy, and what holds a copied collection's elements, held when it was made, by the object."
+	^ originals
 ]

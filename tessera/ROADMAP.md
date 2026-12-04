@@ -27,7 +27,8 @@ Appendix B are beyond this plan's horizon.
   several groups in the simulated world (T49 to T52). Built: several homes in one group with the
   history format's version 3 and its checker (slice 5a), declarations in requests and the supplier
   of closure bundles (slices 5b1, 5b2), staging at the leader with its staged-byte bound, places
-  and deadline (5b3). Next: evaluation on what was staged (5b4).
+  and deadline (5b3), and the turn's reads of what was staged, with `UndeclaredRead` and
+  `CrossHomeTransaction` (5b4). Next: several groups in the simulated world (5c).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

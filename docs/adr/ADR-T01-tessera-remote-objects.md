@@ -244,7 +244,8 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    `TesseraTurn` before it signals `TesseraImmutabilityViolation`, so a handler of the
    application that swallows the signal does not keep the turn from aborting. In TM1 a referent
    or receiver of another home is `Rejected(UndeclaredRead)`, as an undeclared send is; the
-   cross-home rules of §1.1.3 (staged facts, `CrossHomeTransaction`) come with staging (TM5).
+   cross-home rules of §1.1.3 (staged facts, `CrossHomeTransaction`) come with staging (TM5;
+   from slice 5b4 the flag of a declared referent or receiver is taken from what was staged).
 
 ### D. Stand-ins and routing
 
@@ -322,7 +323,8 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    atomic:`, and inside any transaction no query can be sent (C.1), so a forward there signals
    `TesseraUndeclaredRead`, which the turn records as REJ reason 9 (a DynamicBinding of the turn
    was weighed: a class defined at run time may hold only shareable data in its class-side
-   bindings). A response names the class of every live reference of its result and an attempt
+   bindings). From TM5's slice 5b4 the forward signals `TesseraStagedRead`, which the turn
+   answers from what was staged for it, its default action that error (TM5's notes). A response names the class of every live reference of its result and an attempt
    that of every stand-in among its arguments (`references`, `{ oid. className }`), since R2's
    live reference carries none; the home trusts a named class only to make a stand-in of another
    home's object, which that home answers by OID. A stand-in held in a field is a stored
@@ -3497,3 +3499,38 @@ does not require. The world gains the fault of a silent supplier (`{ #silenceSup
 home }`, until `{ #answerFetches. node. home }`): every stager's fetch to that replica is lost.
 On TM1's log and a node's process no staging is still fetching after it begins (their ports carry
 no fetch), so no deadline is asked for there.
+
+**Slice 5b4, a turn reads what was staged (2026-12-04).** Inside a transaction a stand-in's
+forwarded message no longer signals `TesseraUndeclaredRead` at once: the router signals
+`TesseraStagedRead`, a notification naming the object and the selector, and the request's
+evaluation answers it from the attempt's `TesseraStaging`, which the turn now carries
+(`stagedRead:in:`). A stored reference in a field of the home does the same through its
+`doesNotUnderstand:` and its `isDeeplyImmutable`, so that local state can choose the object
+(rule 7). The answer follows §1.1.4's table, what staging found coming before the kind of
+declaration: a member of the declared closure is read from the turn's copy of its staged version;
+the flag test is answered from the staged fact (`true` for a member or an immutable fact, `false`
+for a mutable one, the turn going on), and so is `publishDeeplyImmutable` sent to the object (the
+receiver unchanged, or `ImmutabilityViolation` for a mutable one); a read of a declared mutable
+object is `Rejected(CrossHomeTransaction)` (`TesseraCrossHomeTransaction`, REJ reason 3), and a
+read of anything else `Rejected(UndeclaredRead)`, a deeply immutable object declared for testing
+alone among them. Both are recorded in the `TesseraTurn` before they are signalled, as an
+immutability violation is, so a handler of the application cannot keep the turn from aborting —
+a change from TM1, where a caught `UndeclaredRead` let the turn go on, which §1.2 rule 7 does not
+allow. The send itself is performed by the sender, outside the home's handler, so that a send a
+copy makes in turn reaches the handler again. The copies are made the first time a turn reaches
+a staged member, all at once, by `TesseraStagedCodec`, a subclass of the object codec that fills
+copies of its own in two passes from the staged versions, resolving a reference to a member as
+its copy, one to the turn's own home as the resident (rule 5), and any other as a stored
+reference; the work is not counted against the turn's work bound. A copy is never published: the
+home's codec holds the turn's map from copies to OIDs while the turn runs (`foreign:`), encodes a
+copy held in a field as its object's stored reference, leaves it out of what the turn publishes,
+and answers a copy returned as the result as its object's live reference. Each copy's children
+are kept when it is made, and a store into one is `Rejected(ImmutabilityViolation)` at the
+commit, naming the copied object. A frozen graph takes a referent's flag from what was staged
+(`freezeReferent:oid:in:`, decided as `publishDeeplyImmutable` is), which closes 5b2's note on
+a member that references another home's object. The interim refusal of 5b3a
+(`isDeclaredForeign:binding:`) is gone. Not yet: strict queries with declared dependencies (a
+query still answers a send to another home's object `UndeclaredRead`), `deeplyImmutableCopy`
+reaching a declared mutable object of another home through a stand-in, which §1.1.3 makes
+`CrossHomeTransaction` and the port records as `ImmutabilityViolation`, and a dropped staging's
+evidence (rule 7's last item, with the floor's rise).

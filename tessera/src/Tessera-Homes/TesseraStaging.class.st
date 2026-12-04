@@ -172,3 +172,15 @@ TesseraStaging >> isPass: aPass [
 	"Whether my staging's pass is the one numbered aPass."
 	^ placed notNil and: [ placed = aPass ]
 ]
+
+{ #category : #accessing }
+TesseraStaging >> memberVersions [
+	"The decoded version of every staged object, the object versions a turn's copies are made from (TesseraStagedCodec copiesOf:)."
+	^ members values asArray collect: [ :each | TesseraTce decode: each ]
+]
+
+{ #category : #staging }
+TesseraStaging >> hasMember: anOid [
+	"Whether the bytes of the object of OID anOid are staged, a member of the declared closure that a turn may read (§1.2 rule 7) — not only its fact (isStagedOid:)."
+	^ members includesKey: anOid
+]

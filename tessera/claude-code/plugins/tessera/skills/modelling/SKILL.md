@@ -62,9 +62,11 @@ An outbox instruction is a tuple built by a class-side method, as `TesseraShipOr
 
 - Outside its home a resident is a **stand-in**, its OID and timeline. It answers `==`, `hash`,
   `class`, `printString`, `isNil`, `oid` and `home` itself; everything else is a strict query of
-  its home when sent from outside a turn, and `Rejected(UndeclaredRead)` when sent inside a turn.
-- A field may **hold** a stand-in of another home's object; a turn may not **send** to it before
-  staging (Phase 0b).
+  its home when sent from outside a turn; inside a turn it reads what was staged where the request
+  declared the object for reading, and is otherwise recorded as `Rejected(UndeclaredRead)` (or
+  `Rejected(CrossHomeTransaction)` for a declared mutable object).
+- A field may **hold** a stand-in of another home's object; a turn **reads** it only where its
+  request declared it, and only a deeply immutable one, from a read-only copy of what was staged.
 - So **whatever one request changes together lives in one home**.
 
 ## Deep immutability

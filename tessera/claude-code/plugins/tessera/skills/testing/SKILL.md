@@ -171,8 +171,8 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
 - **Staging** (§1.2 rules 3 to 8): a request at one home that declares another home's objects
   (`Tessera attemptOn:reading:testing:...`, sent through `invoke:operation:node:home:at:replyTo:`)
   is staged by its leader before the slot and then admitted; it waits for one of four staging
-  places, and until slice 5b4 a turn that reads a staged object is refused
-  `NotAdmitted(UnstagedDependency)`. A stager's configuration scales its staged-byte bound,
+  places, and its turn reads what was staged (a read of a declared mutable object is recorded
+  `Rejected(CrossHomeTransaction)`). A stager's configuration scales its staged-byte bound,
   places and deadline (`withStagedBytes:places:deadline:`), and the world's fault
   `#silenceSupplier` makes a supplier silent. `TesseraStagingTest` is the example.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;

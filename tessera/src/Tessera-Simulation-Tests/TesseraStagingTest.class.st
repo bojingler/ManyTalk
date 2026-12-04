@@ -1,4 +1,4 @@
-"Staging of declared dependencies on a simulated group of three with two homes (TESSERA §1.2 rules 3 to 8; TM5's slice 5b, T49, T50), the shop fixture of Tessera-Homes-Tests at the root of both: setUp opens the case's home, then a second (second, its root secondRoot, a stand-in of it secondTarget), as TesseraSeveralHomesTest does. Slice 5b2, the supplier: a stager's fetch reaches a replica of the fetched object's home through the world (TesseraWorld fetch:node:home:at:replyTo:) — a follower answers it from its applied state —, the replica's machine signs the answer (a statement of type 14 that verifies for its credential as a replica of the group, edition 16 R9.3), and the history, which records what callers sent and received, notes none of it; only a replica of the object's own home supplies it, another home's replica on the same voter declining. The supplier's answers themselves are TesseraSupplierTest's. Slice 5b3, staging at the leader: a request at the second home (atSecond:with:reading:testing:token:, submitToSecond:, deliverToSecond:) that declares the first home's catalogue for reading is staged — fetched from the leader's own replica of the first home, verified, its members staged — and admitted; a mutable object declared for reading and an object declared for testing alone are staged as facts; an OID under which nothing is published ends the attempt NotAdmitted(UnstagedDependency) until the observations of publication (slice 5e); more attempts than staging places all wait their turn and are admitted; and a turn that reads a staged object is refused NotAdmitted(UnstagedDependency), recording nothing, until the evaluation on what was staged (slice 5b4). Slice 5b3b, the bound and the deadline, at a further home whose configuration scales them (openStager:, at:send:with:reading:testing:token:, deliver:toHome:): a verified size past a bound of 512 bytes is refused NotAdmitted(LimitExceeded(stagedBytes)); a deadline shorter than a fetch's way there and back ends the staging NotAdmitted(UnstagedDependency), answered once, its late reply discarded; and with the leader's replica of the first home silenced (the world's fault #silenceSupplier), an attempt holds the one staging place only until its deadline, an attempt that declares nothing is served behind it at once, and the attempt that waited for the place is then staged and admitted."
+"Staging of declared dependencies on a simulated group of three with two homes (TESSERA §1.2 rules 3 to 8; TM5's slice 5b, T49, T50), the shop fixture of Tessera-Homes-Tests at the root of both: setUp opens the case's home, then a second (second, its root secondRoot, a stand-in of it secondTarget), as TesseraSeveralHomesTest does. Slice 5b2, the supplier: a stager's fetch reaches a replica of the fetched object's home through the world (TesseraWorld fetch:node:home:at:replyTo:) — a follower answers it from its applied state —, the replica's machine signs the answer (a statement of type 14 that verifies for its credential as a replica of the group, edition 16 R9.3), and the history, which records what callers sent and received, notes none of it; only a replica of the object's own home supplies it, another home's replica on the same voter declining. The supplier's answers themselves are TesseraSupplierTest's. Slice 5b3, staging at the leader: a request at the second home (atSecond:with:reading:testing:token:, submitToSecond:, deliverToSecond:) that declares the first home's catalogue for reading is staged — fetched from the leader's own replica of the first home, verified, its members staged — and admitted; a mutable object declared for reading and an object declared for testing alone are staged as facts; an OID under which nothing is published ends the attempt NotAdmitted(UnstagedDependency) until the observations of publication (slice 5e); and more attempts than staging places all wait their turn and are admitted. Slice 5b3b, the bound and the deadline, at a further home whose configuration scales them (openStager:, at:send:with:reading:testing:token:, deliver:toHome:): a verified size past a bound of 512 bytes is refused NotAdmitted(LimitExceeded(stagedBytes)); a deadline shorter than a fetch's way there and back ends the staging NotAdmitted(UnstagedDependency), answered once, its late reply discarded; and with the leader's replica of the first home silenced (the world's fault #silenceSupplier), an attempt holds the one staging place only until its deadline, an attempt that declares nothing is served behind it at once, and the attempt that waited for the place is then staged and admitted. Slice 5b4, the turn reads what was staged (publishCatalogue, assert:rejects:): a turn that reads the declared catalogue reads its staged copy and what it reaches, and an entry it answers is the first home's live reference; a read of the first home's mutable root declared for reading is Rejected(CrossHomeTransaction), a read of the catalogue declared for testing alone or not at all Rejected(UndeclaredRead), each naming the object, and a retry answers the same; the flag test is answered from what was staged; an entry kept in a field is its stored reference, which a later turn reads where its request declares the catalogue; a store into the staged catalogue is Rejected(ImmutabilityViolation); and a frozen graph that holds an object of another home takes its flag from what was staged."
 Class {
 	#name : #TesseraStagingTest,
 	#superclass : #TesseraGroupCase,
@@ -180,19 +180,6 @@ TesseraStagingTest >> testMoreStagingsThanPlacesAreAllServed [
 		self assert: response result equals: i ]
 ]
 
-{ #category : #tests }
-TesseraStagingTest >> testATurnThatReadsAStagedObjectIsRefusedUntilSlice5b4 [
-	"Until TM5's slice 5b4 lets a turn read what was staged: a turn that sends to the declared and staged catalogue is refused NotAdmitted(UnstagedDependency), which records nothing, and never recorded Rejected(UndeclaredRead), which its declaration contradicts; the key then runs under another binding."
-	| catalogue refused later |
-	catalogue := self publish: #publishCatalogue:of: with: #(3 8) token: 'catalogue'.
-	self runFor: 1000.
-	refused := self submitToSecond: (self atSecond: #labelOf: with: { self standInOf: catalogue } reading: { self standInOf: catalogue } testing: #() token: 'r1').
-	self assert: (refused notNil and: [ refused kind = #notAdmitted ]) description: 'not refused: ' , refused printString.
-	self assert: refused text equals: #UnstagedDependency.
-	later := self submitToSecond: (self atSecond: #stock:count: with: { 'widget'. 4 } reading: #() testing: #() token: 'r1').
-	self assert: (later notNil and: [ later isCommitted ]) description: 'the refusal recorded something against the key'
-]
-
 { #category : #helpers }
 TesseraStagingTest >> deliver: anAttempt toHome: aHome [
 	"Have anAttempt delivered now to the leader's replica of the home aHome, without running the world; answers the queue its response comes back on (responseOn:)."
@@ -283,4 +270,115 @@ TesseraStagingTest >> testASilentSupplierHoldsAPlaceOnlyUntilTheDeadline [
 	admitted := self responseOn: waiting.
 	self assert: (admitted notNil and: [ admitted isCommitted ]) description: 'the place was not released: ' , admitted printString.
 	self assert: admitted result equals: 3
+]
+
+{ #category : #helpers }
+TesseraStagingTest >> publishCatalogue [
+	"The first home's catalogue of three entries of eight bytes (TesseraShopFixture publishCatalogue:of:), published and applied at every replica: a stand-in of it."
+	| oid |
+	oid := self publish: #publishCatalogue:of: with: #(3 8) token: 'catalogue'.
+	self runFor: 1000.
+	^ self standInOf: oid
+]
+
+{ #category : #helpers }
+TesseraStagingTest >> assert: aResponse rejects: aRejection [
+	"aResponse is the recorded rejection aRejection, a REJ as TesseraRecords makes it, compared by its canonical bytes (R7)."
+	self assert: (aResponse notNil and: [ aResponse isRejected ]) description: 'not rejected: ' , aResponse printString.
+	self assert: aResponse outcome = (TesseraTce encode: aRejection) description: 'another rejection: ' , aResponse outcomeRecord printString
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testATurnReadsWhatWasStaged [
+	"§1.1.4, 'Read from what was staged before admission', and §1.2 rule 7 (TM5's slice 5b4): a turn at the second home that sends to the first home's catalogue, declared for reading, reads its staged copy, and through it the members of its closure — the catalogue's label, the labels of its entries —; an entry answered as the turn's result is the live reference of the first home's object, never a copy."
+	| catalogue label sum entry |
+	catalogue := self publishCatalogue.
+	label := self submitToSecond: (self atSecond: #labelOf: with: { catalogue } reading: { catalogue } testing: #() token: 'r1').
+	self assert: (label notNil and: [ label isCommitted ]) description: 'not committed: ' , label printString.
+	self assert: label result equals: 'catalogue'.
+	sum := self submitToSecond: (self atSecond: #sumOfLabelsIn: with: { catalogue } reading: { catalogue } testing: #() token: 'r2').
+	self assert: (sum notNil and: [ sum isCommitted ]) description: 'not committed: ' , sum printString.
+	self assert: sum result equals: 6.
+	entry := self submitToSecond: (self atSecond: #firstOf: with: { catalogue } reading: { catalogue } testing: #() token: 'r3').
+	self assert: (entry notNil and: [ entry isCommitted ]) description: 'not committed: ' , entry printString.
+	self assert: (entry result isKindOf: TesseraQualifiedReference) description: 'not a live reference: ' , entry result printString.
+	self assert: entry result timeline equals: 1.
+	self assert: entry result oid ~= catalogue oid description: 'the catalogue answered for its entry'
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testReadingADeclaredMutableObjectIsCrossHomeTransaction [
+	"§1.1.4 and §1.2 rule 7, 'A declared mutable object' (TM5's slice 5b4): the first home's root, mutable, declared for reading, is staged as that fact alone; a turn that sends to it to read a count is recorded Rejected(CrossHomeTransaction), naming it, and a retry of the key answers the same."
+	| rejection rejected retried |
+	rejection := TesseraRecords crossHomeTransaction: (TesseraQualifiedReference timeline: 1 oid: target oid).
+	rejected := self submitToSecond: (self atSecond: #countAt:of: with: { target. 'widget' } reading: { target } testing: #() token: 'm1').
+	self assert: rejected rejects: rejection.
+	retried := self submitToSecond: (self atSecond: #countAt:of: with: { target. 'widget' } reading: { target } testing: #() token: 'm1').
+	self assert: retried rejects: rejection
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testReadingAnObjectDeclaredForTestingAloneIsUndeclaredRead [
+	"§1.1.4 and §1.2 rule 7, 'An object declared for testing alone' (TM5's slice 5b4): the catalogue, deeply immutable, declared for testing alone, is staged as its fact without its bytes; a turn that reads it is recorded Rejected(UndeclaredRead), naming it — a declaration for reading would have staged its bytes —, as is a turn that reads it declaring nothing."
+	| catalogue rejection tested undeclared |
+	catalogue := self publishCatalogue.
+	rejection := TesseraRecords undeclaredRead: (TesseraQualifiedReference timeline: 1 oid: catalogue oid).
+	tested := self submitToSecond: (self atSecond: #labelOf: with: { catalogue } reading: #() testing: { catalogue } token: 't1').
+	self assert: tested rejects: rejection.
+	undeclared := self submitToSecond: (self atSecond: #labelOf: with: { catalogue } reading: #() testing: #() token: 't2').
+	self assert: undeclared rejects: rejection
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testAFlagTestIsAnsweredFromWhatWasStaged [
+	"§1.1.3, 'The flag test reads no state' (TM5's slice 5b4): a turn's isDeeplyImmutable of an object of another home is answered from what staging found — true for the catalogue declared for testing alone, false for the first home's mutable root declared for testing, the turn going on —; of an object that nothing declared, it is Rejected(UndeclaredRead)."
+	| catalogue immutable mutable undeclared |
+	catalogue := self publishCatalogue.
+	immutable := self submitToSecond: (self atSecond: #isImmutable: with: { catalogue } reading: #() testing: { catalogue } token: 'f1').
+	self assert: (immutable notNil and: [ immutable isCommitted ]) description: 'not committed: ' , immutable printString.
+	self assert: immutable result equals: true.
+	mutable := self submitToSecond: (self atSecond: #isImmutable: with: { target } reading: #() testing: { target } token: 'f2').
+	self assert: (mutable notNil and: [ mutable isCommitted ]) description: 'not committed: ' , mutable printString.
+	self assert: mutable result equals: false.
+	undeclared := self submitToSecond: (self atSecond: #isImmutable: with: { catalogue } reading: #() testing: #() token: 'f3').
+	self assert: undeclared rejects: (TesseraRecords undeclaredRead: (TesseraQualifiedReference timeline: 1 oid: catalogue oid))
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testLocalStateChoosesTheObjectAndKeepsItsReference [
+	"§1.2 rule 7, 'Local state can still choose the object' (TM5's slice 5b4): a turn that keeps the catalogue's first entry, read from the staged catalogue, in a field of its home stores the entry's reference, never a copy; a later turn that reads the field reaches the entry again — admitted where its request declares the catalogue, whose closure holds the entry, and recorded Rejected(UndeclaredRead), naming the entry, where it declares nothing."
+	| catalogue entry kept read undeclared |
+	catalogue := self publishCatalogue.
+	entry := self submitToSecond: (self atSecond: #firstOf: with: { catalogue } reading: { catalogue } testing: #() token: 'k0').
+	self assert: (entry notNil and: [ entry isCommitted ]) description: 'not committed: ' , entry printString.
+	kept := self submitToSecond: (self atSecond: #keepFirstOf: with: { catalogue } reading: { catalogue } testing: #() token: 'k1').
+	self assert: (kept notNil and: [ kept isCommitted ]) description: 'not committed: ' , kept printString.
+	read := self submitToSecond: (self atSecond: #labelOfKept with: #() reading: { catalogue } testing: #() token: 'k2').
+	self assert: (read notNil and: [ read isCommitted ]) description: 'not committed: ' , read printString.
+	self assert: read result equals: 1.
+	undeclared := self submitToSecond: (self atSecond: #labelOfKept with: #() reading: #() testing: #() token: 'k3').
+	self assert: undeclared rejects: (TesseraRecords undeclaredRead: entry result)
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testAStoreIntoAStagedObjectIsAnImmutabilityViolation [
+	"§1.1.3 and §1.2 rule 5 (TM5's slice 5b4): what was staged is deeply immutable, so a turn that stores into what it read of the catalogue is recorded Rejected(ImmutabilityViolation), naming the catalogue."
+	| catalogue rejected |
+	catalogue := self publishCatalogue.
+	rejected := self submitToSecond: (self atSecond: #relabel: with: { catalogue } reading: { catalogue } testing: #() token: 'w1').
+	self assert: rejected rejects: (TesseraRecords immutabilityViolation: (TesseraQualifiedReference timeline: 1 oid: catalogue oid))
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testAFrozenGraphTakesAReferentsFlagFromWhatWasStaged [
+	"§1.1.3, 'The frozen graph must be closed over immutable objects' (TM5's slice 5b4): a turn that publishes a shelf holding an object of another home takes that object's flag from what was staged — the catalogue declared for testing alone may be held, and the shelf is published —; held, the first home's mutable root declared for testing is Rejected(ImmutabilityViolation), naming it, and the catalogue declared by nothing Rejected(UndeclaredRead)."
+	| catalogue held mutable undeclared |
+	catalogue := self publishCatalogue.
+	held := self submitToSecond: (self atSecond: #publishShelfHolding: with: { catalogue } reading: #() testing: { catalogue } token: 'z1').
+	self assert: (held notNil and: [ held isCommitted ]) description: 'not committed: ' , held printString.
+	self assert: (held result isKindOf: TesseraQualifiedReference) description: 'not a live reference: ' , held result printString.
+	mutable := self submitToSecond: (self atSecond: #publishShelfHolding: with: { target } reading: #() testing: { target } token: 'z2').
+	self assert: mutable rejects: (TesseraRecords immutabilityViolation: (TesseraQualifiedReference timeline: 1 oid: target oid)).
+	undeclared := self submitToSecond: (self atSecond: #publishShelfHolding: with: { catalogue } reading: #() testing: #() token: 'z3').
+	self assert: undeclared rejects: (TesseraRecords undeclaredRead: (TesseraQualifiedReference timeline: 1 oid: catalogue oid))
 ]

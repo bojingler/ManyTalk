@@ -131,7 +131,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (`withStagedBytes:places:deadline:`, reported by the run), and silence a supplier with the
   world's fault `{ #silenceSupplier. node. home }` (`{ #answerFetches. node. home }` ends it): its
   stager's deadline ends the attempt `NotAdmitted(UnstagedDependency)` and releases the place.
-  Until slice 5b4 a turn that reads a staged object is refused `NotAdmitted(UnstagedDependency)`;
+  The admitted turn reads what was staged (`TesseraStagingTest testATurnReadsWhatWasStaged`); a
+  read of a declared mutable object is recorded `Rejected(CrossHomeTransaction)`, a read of an
+  undeclared one `Rejected(UndeclaredRead)`, and a store into a staged object
+  `Rejected(ImmutabilityViolation)`, each naming the object;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

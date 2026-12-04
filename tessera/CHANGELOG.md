@@ -110,6 +110,17 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   `TesseraHomeConfiguration withStagedBytes:places:deadline:` scales the bound, the places and
   the deadline for a gate run, and the simulated world can silence a supplier
   (`#silenceSupplier`).
+- **A turn reads what was staged** (slice 5b4; §1.1.3, §1.1.4, §1.2 rule 7): inside a turn, a
+  send to an object of another home — through a stand-in, or a stored reference in a field of the
+  home — is decided from what was staged for the attempt. A member of the declared closure is read
+  from the turn's copy of its staged version, made the first time the turn reaches one; the flag
+  test, and `publishDeeplyImmutable` sent to such an object, are answered from the staged fact; a
+  read of a declared mutable object is recorded `Rejected(CrossHomeTransaction)`, naming it, and a
+  read of anything else `Rejected(UndeclaredRead)`, a deeply immutable object declared for testing
+  alone among them, whether or not the application catches the signal. A copy kept in a field is
+  stored as its object's reference, a copy answered as the result is its object's live reference,
+  and a store into a copy is `Rejected(ImmutabilityViolation)`. A turn that reads a staged object
+  is no longer refused `NotAdmitted(UnstagedDependency)`.
 
 ### Under the hood
 

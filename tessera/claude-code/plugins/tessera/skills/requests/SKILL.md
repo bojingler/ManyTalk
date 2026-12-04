@@ -56,8 +56,9 @@ Tessera atomicOn: stock requestId: id do: [
   `TesseraRequestIdConflict`. A declaration of the turn's own home costs nothing; one of another
   home is staged by the home's leader before the turn, within its staged-byte bound and staging
   deadline, else `NotAdmitted(UnstagedDependency)` (send again) or
-  `NotAdmitted(LimitExceeded(stagedBytes))` (it repeats); until slice 5b4 a turn that reads what
-  was staged is refused `NotAdmitted(UnstagedDependency)`.
+  `NotAdmitted(LimitExceeded(stagedBytes))` (it repeats). The turn reads a declared deeply
+  immutable object from a read-only copy of what was staged, and the flag test is answered from
+  what was staged.
 
 ## The rules of a turn
 
@@ -66,7 +67,7 @@ Tessera atomicOn: stock requestId: id do: [
 | Change the home's objects freely | the turn runs in a transaction that is abandoned; its change is committed as an entry and applied by every replica |
 | No I/O, clock, entropy, spawn or message to another actor: refused, the request `NotAdmitted` | a turn must be replayable |
 | Effects only through `Tessera outbox enqueue: aValue` (a value or a live reference) | each becomes an outbox item recorded with the change |
-| No message to another home's object it did not declare: recorded as `Rejected(UndeclaredRead)` | a turn reads at another home only what its request declared (`reading:`), staged before it runs |
+| No message to another home's object it did not declare for reading: recorded as `Rejected(UndeclaredRead)`; one that reads a declared mutable object, `Rejected(CrossHomeTransaction)`; a store into a staged object, `Rejected(ImmutabilityViolation)` | a turn reads at another home only what its request declared (`reading:`), deeply immutable, staged before it runs |
 | A clean block: no `self`, `super`, instance or class-side variable, `thisContext`, outer `var` cell or non-local return (`isClean`); otherwise `CleanBlockError` before sending | it is rebuilt at the home from its code and captured values |
 | Answer a value or a remote object; anything else is recorded as a rejection | only values and remote objects leave a home |
 | `publishDeeplyImmutable`, `deeplyImmutableCopy`, `isDeeplyImmutable` for immutable graphs | TESSERA §1.1.3 |
