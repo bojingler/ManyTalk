@@ -904,6 +904,12 @@ pub(crate) mod placement {
             self.carved.load(Ordering::Acquire)
         }
 
+        /// The address of the bump pointer, as the default's (ADR-036 B.7; slice WS-J2a): an
+        /// integer, never a reference.
+        pub fn carved_address(&self) -> usize {
+            std::ptr::from_ref(&self.carved) as usize
+        }
+
         /// Carves `words` words off the bump pointer below `limit`, committing ahead first, as
         /// the default's `carve` does from its base, the step within the limit (ADR-034 C.6).
         pub fn carve(&self, words: usize, limit: usize, step: usize) -> Option<usize> {

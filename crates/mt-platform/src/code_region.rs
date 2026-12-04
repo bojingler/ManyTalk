@@ -558,4 +558,51 @@ mod tests {
         let read = unsafe { std::slice::from_raw_parts(region.base() as *const u8, code.len()) };
         assert_eq!(read, &code);
     }
+
+    /// A process whose Arbitrary Code Guard prohibits dynamic code is refused the region, with
+    /// the reason C.1's notice prints (C.3; slice WS-J2a), in a child process: this test binary
+    /// run again, which turns the guard on for itself (`SetProcessMitigationPolicy`, irreversible
+    /// for the process) and asks for a region.
+    #[test]
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn a_process_that_prohibits_dynamic_code_is_refused_the_region() {
+        const NAME: &str =
+            "code_region::tests::a_process_that_prohibits_dynamic_code_is_refused_the_region";
+        if std::env::var_os("MT_PLATFORM_ACG_CHILD").is_some() {
+            #[link(name = "kernel32", kind = "raw-dylib")]
+            unsafe extern "system" {
+                /// `BOOL SetProcessMitigationPolicy(PROCESS_MITIGATION_POLICY MitigationPolicy,
+                /// PVOID lpBuffer, SIZE_T dwLength)`: the calling process's own policy.
+                fn SetProcessMitigationPolicy(
+                    mitigation_policy: i32,
+                    lp_buffer: *const std::ffi::c_void,
+                    dw_length: usize,
+                ) -> i32;
+            }
+            // `ProcessDynamicCodePolicy` with `ProhibitDynamicCode`, its first flag.
+            let flags = 1u32;
+            // SAFETY: a buffer of the 4 bytes `PROCESS_MITIGATION_DYNAMIC_CODE_POLICY` is, read
+            // by the call alone; the policy binds this child process, which exists for it.
+            let set = unsafe {
+                SetProcessMitigationPolicy(2, std::ptr::from_ref(&flags).cast(), size_of::<u32>())
+            };
+            assert_ne!(set, 0, "{}", std::io::Error::last_os_error());
+            let refusal = CodeRegion::new(1 << 16).expect_err("the guard refuses the region");
+            assert!(refusal.0.contains("Arbitrary Code Guard"), "{refusal}");
+            return;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args(["--exact", NAME, "--nocapture", "--test-threads", "1"])
+            .env("MT_PLATFORM_ACG_CHILD", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "the child: {:?}\n{stdout}\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
