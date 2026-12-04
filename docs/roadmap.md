@@ -57,6 +57,15 @@ series (D45).
   minutes to the check. Read at one worker and at 15, J1b's gains held (`Plain` 0.28 to 0.29, the
   programs 0.40 and 0.50), 15 workers within about 5 % of one; the code takes 128 to 138 bytes per
   bytecode byte and 3.5 to 5.7 µs a method to compile.
+- **The JIT's x86-64 half, J2a and its first Windows visit** (WS-J2a, WS-J2b), behind the same
+  flag: an x86-64 encoder checked against the system's assembler, templates for everything J1a
+  and J1b compile, Microsoft's x64 convention, Windows' region mapped twice (writable and
+  executable) with its unwind data, the Arbitrary Code Guard read at the start; Windows on arm64
+  refuses the region with C.1's notice. On the administrator's Windows machine the six crates'
+  tests, the image suite with the JIT on against the reference executor, the exit and GC stress,
+  the verifying binary and `scripts/check.sh` with the JIT's gates all passed at the first run;
+  with the JIT off, no guard row is above 1.03 at both layouts there. The arm64 code and the
+  flag-off path are unchanged.
 - **Fixes:**
   - the MCP walkthrough's problems found at 0.7.0 (WS-MC5);
   - a macOS network read (WS-K55);
@@ -73,7 +82,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J2: x86-64 and Windows (templates, the region by dual mapping, the gates on Windows) | ADR-036 F, C.3 | next: J2a on the Mac (the encoder, the templates, Windows' region), then a build-and-suite visit and a readings visit on Windows | the administrator's Windows visits, each told a day ahead |
+| 1 | J2: x86-64 and Windows (templates, the region by dual mapping, the gates on Windows) | ADR-036 F, C.3 | built (J2a) and run on Windows (visit 1, WS-J2b); next: the readings visit, the JIT-on rows on Windows | a reserved quiet Windows machine (D169) |
 | 2 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | open (J1c is done) | — |
 | 3 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
 | 4 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
