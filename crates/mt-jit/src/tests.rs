@@ -74,7 +74,8 @@ fn the_trampolines_assemble() {
 /// byte for byte: the entry's prologue as `UWOP_PUSH_NONVOL` and `UWOP_ALLOC_SMALL` codes at the
 /// ends of its instructions (`push rbx` … `push r15`, `sub rsp, 40`), the helper trampoline's 80
 /// bytes chained to it, the body's chained info of no code, and the four sorted
-/// `RUNTIME_FUNCTION`s. Tested as bytes on every system; registered on Windows on x86-64.
+/// `RUNTIME_FUNCTION`s, the code's from the `int3` before it (slice WS-J2c). Tested as bytes on
+/// every system; registered on Windows on x86-64.
 #[test]
 fn the_x64_unwind_data_describes_the_trampolines_frames() {
     let prefix = compile_x64::prefix();
@@ -145,14 +146,17 @@ fn the_x64_unwind_data_describes_the_trampolines_frames() {
         [free, prefix.bytes.len(), body_info],
         "the rest of the helper trampoline"
     );
+    // The compiled code's range begins at the `int3` the region writes before its first byte
+    // (slice WS-J2c, the follow-up review's note 1).
     assert_eq!(
         [word(9), word(10), word(11)],
-        [code, end, body_info],
+        [code - 1, end, body_info],
         "the compiled code"
     );
+    assert_eq!(compile_x64::INT3, 0xCC);
     assert!(
-        at + u.bytes.len() <= super::PREFIX,
-        "within the trampolines' page"
+        at + u.bytes.len() < super::PREFIX,
+        "within the trampolines' page, below the int3"
     );
 }
 
@@ -1627,6 +1631,262 @@ mod running {
                 deep[in_region + 1..].windows(3).any(|w| w == tail),
                 "the walk from the helper did not reach this test past the region: below \
                  {below:x?}, from the helper {deep:x?}, region {base:#x} + {len:#x}"
+            );
+        }
+
+        /// `CONTEXT`'s integer register `n` (the encoding's numbering, `rax` 0 to `r15` 15) at
+        /// 0x78 + 8n, `Rip` (16 here) at 0xF8.
+        fn word(c: &Context, n: usize) -> u64 {
+            u64::from_le_bytes(c.0[0x78 + 8 * n..0x80 + 8 * n].try_into().unwrap())
+        }
+
+        fn set_word(c: &mut Context, n: usize, v: u64) {
+            c.0[0x78 + 8 * n..0x80 + 8 * n].copy_from_slice(&v.to_le_bytes());
+        }
+
+        const RSP: usize = 4;
+        const RIP: usize = 16;
+        /// The entry's pushes in their order: rbx, rbp, rdi, rsi, r12 to r15.
+        const PUSHED: [usize; 8] = [3, 5, 7, 6, 12, 13, 14, 15];
+        const NAMES: [&str; 8] = ["rbx", "rbp", "rdi", "rsi", "r12", "r13", "r14", "r15"];
+
+        /// A stack in this thread's own, 16-aligned; the entry's depth at word [`AT`], room for
+        /// the helper trampoline's 80 bytes below it.
+        #[repr(C, align(16))]
+        struct Stack([u64; 48]);
+        const AT: usize = 16;
+
+        /// Where an instruction runs: `rsp`'s bytes above the entry's depth (the 40 bytes taken
+        /// below the pushes) and how many of the eight registers, in their push order, are on the
+        /// stack.
+        #[derive(Clone, Copy, Debug)]
+        struct Depth {
+            bytes: i64,
+            pushed: usize,
+        }
+
+        const ENTERED: Depth = Depth {
+            bytes: 0,
+            pushed: 8,
+        };
+
+        /// Each of `instructions` (offset, text) with its depth, the trampolines' as their own
+        /// text moves `rsp` from the entry's first byte — `push`, `pop`, `sub rsp` and `add rsp`
+        /// —, every instruction after an unconditional jump or a `ret` at the entry's depth: the
+        /// exit, the helper trampoline and its abort path are each reached from compiled code or
+        /// the helper trampoline's tail, at that depth.
+        fn depths(instructions: &[(u32, String)], first: Depth) -> Vec<(u32, String, Depth)> {
+            let mut at = first;
+            let mut out = Vec::new();
+            for (offset, text) in instructions {
+                out.push((*offset, text.clone(), at));
+                let arg = |prefix: &str| text.strip_prefix(prefix).map(str::to_string);
+                if let Some(r) = arg("push ") {
+                    assert_eq!(NAMES[at.pushed], r, "the entry's push order");
+                    at.pushed += 1;
+                    at.bytes -= 8;
+                } else if let Some(r) = arg("pop ") {
+                    at.pushed -= 1;
+                    assert_eq!(NAMES[at.pushed], r, "the exit's pop order");
+                    at.bytes += 8;
+                } else if let Some(n) = arg("sub rsp, ") {
+                    at.bytes -= n.parse::<i64>().unwrap();
+                } else if let Some(n) = arg("add rsp, ") {
+                    at.bytes += n.parse::<i64>().unwrap();
+                } else if text == "ret" || text.starts_with("jmp ") || text.contains("} jmp ") {
+                    at = ENTERED;
+                } else {
+                    assert!(
+                        !text.contains("rsp") || text.contains("[rsp + "),
+                        "an instruction that moves rsp: {text}"
+                    );
+                }
+            }
+            out
+        }
+
+        /// One synthetic unwind from the instruction at `pc` at `depth`: `None` when it reaches
+        /// the frame that entered the region, else what it answered.
+        fn unwind_from(base: usize, pc: usize, depth: Depth, ret: u64) -> Option<String> {
+            const VALUE: u64 = 0x5A5A_0000_0000_0000;
+            const JUNK: u64 = 0xDEAD_0000_0000_0000;
+            let mut stack = Stack([0; 48]);
+            for (k, w) in stack.0.iter_mut().enumerate() {
+                *w = JUNK | 0x100 | k as u64;
+            }
+            // The entry's frame: the return address above the eight pushes, the last pushed
+            // lowest, 40 bytes below them.
+            stack.0[AT + 13] = ret;
+            let mut context = Context([0; 1232]);
+            // `ContextFlags`: `CONTEXT_FULL` (control, integer, floating point).
+            context.0[0x30..0x34].copy_from_slice(&0x0010_000Bu32.to_le_bytes());
+            for (k, &r) in PUSHED.iter().enumerate() {
+                let value = VALUE | ((r as u64) << 8);
+                if k < depth.pushed {
+                    stack.0[AT + 12 - k] = value;
+                    set_word(&mut context, r, JUNK | 0x200 | r as u64);
+                } else {
+                    set_word(&mut context, r, value);
+                }
+            }
+            let entered = &raw const stack.0[AT] as usize;
+            let rsp = entered.wrapping_add_signed(depth.bytes as isize);
+            set_word(&mut context, RSP, rsp as u64);
+            set_word(&mut context, RIP, pc as u64);
+            let mut image = 0u64;
+            // SAFETY: a lookup of an address, which reads the registered tables alone.
+            let entry = unsafe { RtlLookupFunctionEntry(pc as u64, &mut image, null_mut()) };
+            if entry.is_null() || image != base as u64 {
+                return Some(format!("no function entry (image {image:#x})"));
+            }
+            let (mut data, mut frame) = (null_mut(), 0u64);
+            // SAFETY: the entry the lookup answered for `pc`, and a context whose `rsp` points into
+            // `stack`, a live buffer of this thread's stack holding every word the unwind may read
+            // (the entry's frame and the helper trampoline's 80 bytes below it); no handler is
+            // named, no context pointers are asked for.
+            unsafe {
+                RtlVirtualUnwind(
+                    0,
+                    image,
+                    pc as u64,
+                    entry,
+                    &mut context,
+                    &mut data,
+                    &mut frame,
+                    null_mut(),
+                )
+            };
+            let got_rip = word(&context, RIP);
+            let got_rsp = word(&context, RSP) as usize;
+            let want_rsp = &raw const stack.0[AT + 14] as usize;
+            let wrong: Vec<String> = PUSHED
+                .iter()
+                .enumerate()
+                .filter(|&(_, &r)| word(&context, r) != VALUE | ((r as u64) << 8))
+                .map(|(k, &r)| format!("{} {:#x}", NAMES[k], word(&context, r)))
+                .collect();
+            if got_rip == ret && got_rsp == want_rsp && wrong.is_empty() {
+                return None;
+            }
+            Some(format!(
+                "rip {got_rip:#x} (want {ret:#x}), rsp {:+} bytes from the return address's \
+                 slot above (want 8), wrong registers {wrong:?}",
+                got_rsp as isize - want_rsp as isize + 8
+            ))
+        }
+
+        /// The follow-up review's note 3 (slice WS-J2c): a synthetic `RtlVirtualUnwind` from every
+        /// instruction of the region — the entry's prologue and body, the exit's write-back and
+        /// epilogue, the helper trampoline inside its 80 bytes and its tail (the abort path's
+        /// jump to the exit's restoring half among it), and both golden methods compiled as the
+        /// first code of a region, a jump back to the first one's first byte among them (note 1)
+        /// — reaches the frame that entered the region. Each unwind starts from a stack built as
+        /// the entry builds its frame below a return address into this test: the eight
+        /// callee-saved registers where its pushes put them, its 40 bytes, inside the helper
+        /// trampoline 80 more, `rsp` at the instruction's depth; a register not yet pushed or
+        /// already popped is in the context, its slot junk, a pushed one the other way round.
+        /// One unwind must answer the return address as `rip`, the word above it as `rsp` and
+        /// every register's value.
+        #[test]
+        fn every_instruction_of_the_region_unwinds_to_the_frame_that_entered_it() {
+            let ret = capture as fn() -> Vec<usize> as usize as u64;
+            let mut image = 0u64;
+            // SAFETY: a lookup of an address, which reads the tables alone.
+            let caller = unsafe { RtlLookupFunctionEntry(ret, &mut image, null_mut()) };
+            assert!(
+                !caller.is_null(),
+                "the return address lies in this test's image"
+            );
+            let mut failures = Vec::new();
+            let mut tried = 0usize;
+            let mut back_to_first_byte = 0usize;
+            for (name, code, temps, args, literals, stress) in crate::tests::golden_methods() {
+                let region = Region::new(1 << 20, stress).expect("a code region");
+                let base = region.trampoline;
+                let (bytes, prefix) = crate::compile_x64::prefix_instructions();
+                let info = MethodInfo {
+                    bytecodes: &code,
+                    num_temps: temps,
+                    num_args: args,
+                    literals,
+                };
+                let (method, listed) = crate::compile_x64::compiled_instructions(
+                    &info,
+                    stress,
+                    region.exit,
+                    region.helper,
+                    crate::helper_addresses(),
+                    0,
+                );
+                let mut jit = Jit::new(std::sync::Arc::clone(&region));
+                let idx = add(&mut jit, 0x5ca1_ab1e);
+                jit.compile(idx, &info).unwrap();
+                let code_at = base + crate::PREFIX;
+                // SAFETY: the published part of a live region, readable through its executable
+                // view: the trampolines, the unwind data and the `int3` (the first page), then
+                // the one method compiled (`Jit::compile` appends at the first 16-byte boundary
+                // above the page).
+                let live = unsafe {
+                    (
+                        std::slice::from_raw_parts(base as *const u8, bytes.len()),
+                        *((code_at - 1) as *const u8),
+                        std::slice::from_raw_parts(code_at as *const u8, method.len()),
+                    )
+                };
+                assert_eq!(live.0, &bytes[..], "the live trampolines");
+                assert_eq!(live.1, crate::compile_x64::INT3, "the int3 before the code");
+                assert_eq!(
+                    live.2,
+                    &method[..],
+                    "{name}: the live code is the listing's"
+                );
+                let mut all = depths(
+                    &prefix,
+                    Depth {
+                        bytes: 104,
+                        pushed: 0,
+                    },
+                )
+                .into_iter()
+                .map(|(offset, text, depth)| (base + offset as usize, text, depth))
+                .collect::<Vec<_>>();
+                for (offset, text) in &listed {
+                    assert!(
+                        !text.contains("rsp")
+                            && !text.starts_with("push")
+                            && !text.starts_with("pop")
+                            && !text.starts_with("call")
+                            && text != "ret",
+                        "{name}: compiled code moves rsp: {text}"
+                    );
+                    let at = *offset as usize;
+                    if method[at] == 0xE9 {
+                        let rel = i32::from_le_bytes(method[at + 1..at + 5].try_into().unwrap());
+                        if (at + 5).wrapping_add_signed(rel as isize) == 0 {
+                            back_to_first_byte += 1;
+                        }
+                    }
+                    all.push((code_at + at, format!("{name}: {text}"), ENTERED));
+                }
+                for (pc, text, depth) in all {
+                    tried += 1;
+                    if let Some(answer) = unwind_from(base, pc, depth, ret) {
+                        failures.push(format!(
+                            "region+{:#x} `{text}` at {depth:?}: {answer}",
+                            pc - base
+                        ));
+                    }
+                }
+            }
+            assert!(
+                back_to_first_byte > 0,
+                "no jump back to a first method's first byte was tried"
+            );
+            assert!(
+                failures.is_empty(),
+                "{} of {tried} unwinds missed the frame that entered the region:\n{}",
+                failures.len(),
+                failures[..failures.len().min(40)].join("\n")
             );
         }
     }

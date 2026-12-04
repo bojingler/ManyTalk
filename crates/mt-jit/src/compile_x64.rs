@@ -216,10 +216,14 @@ const UNW_FLAG_CHAININFO: u8 = 4;
 const UWOP_PUSH_NONVOL: u8 = 0;
 /// `UWOP_ALLOC_SMALL`: 8 to 128 bytes taken from `rsp`, `(size - 8) / 8` in its operation info.
 const UWOP_ALLOC_SMALL: u8 = 2;
+/// `int3`, the byte the region writes just before its compiled code, where the code's unwind range
+/// begins ([`unwind_data`]'s fourth function); nothing jumps to it or executes it.
+#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+pub(crate) const INT3: u8 = 0xCC;
 
-/// Windows' unwind data for the region (ADR-036's notes of slice WS-J2b), written at offset `at`
-/// (4-aligned, above the trampolines' bytes), its compiled code from offset `code` to `end`:
-/// four `RUNTIME_FUNCTION`s, sorted, their offsets from the region's base —
+/// Windows' unwind data for the region (ADR-036's notes of slices WS-J2b and WS-J2c), written at
+/// offset `at` (4-aligned, above the trampolines' bytes), its compiled code from offset `code` to
+/// `end`: four `RUNTIME_FUNCTION`s, sorted, their offsets from the region's base —
 ///
 /// 1. the entry and the exit, from 0 to the helper trampoline: the entry's prologue (its eight
 ///    pushes and [`ENTRY_ALLOC`] bytes) in `UWOP_PUSH_NONVOL` and `UWOP_ALLOC_SMALL` codes at their
@@ -229,17 +233,26 @@ const UWOP_ALLOC_SMALL: u8 = 2;
 ///    first instruction, chained to the first;
 /// 3. the rest of the helper trampoline, at the entry's depth: no code, chained to the first;
 /// 4. the compiled code, every method, block and continuation at the entry's depth (compiled code
-///    never moves `rsp`): the third's info.
+///    never moves `rsp`): the third's info, from the byte before `code`, an [`INT3`] the region
+///    writes there, to `end`. Windows' unwinder takes a `jmp` to a function's first byte for a
+///    tail call, an epilogue (a recursive one): begun at `code`, the range would make the first
+///    method compiled, which lies there, unwind as if it had returned at each jump back to its
+///    first byte — a loop's, the follow-up review's note 1 —, reading the entry's spare bytes for
+///    a return address. Begun a byte earlier, its first byte is a guard nothing jumps to.
 ///
 /// No handler is named: the region handles no exception, and a stack walk passes through it to
-/// the Rust frame that called the entry.
+/// the Rust frame that called the entry. Every other jump in the region keeps the unwinder out of
+/// its epilogue rule: compiled code reaches the trampolines, the exit and other code through a
+/// register or memory (`jmp rcx`, `jmp qword ptr [rcx + 16]`; no REX.W, which marks a tail call),
+/// and a rel32 `jmp` stays inside its function but for the helper trampoline's `jmp` to the exit's
+/// restoring half, from the third function into the first, whose primary it is.
 #[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
 pub(crate) fn unwind_data(at: usize, code: usize, end: usize) -> Unwind {
     let (prefix, _, marks) = prefix_with(Asm::new());
     let helper = prefix.helper;
     let trampolines = prefix.bytes.len();
     assert!(
-        at.is_multiple_of(4) && at >= trampolines && code >= at && end > code,
+        at.is_multiple_of(4) && at >= trampolines && code > at && end > code,
         "the unwind data's place"
     );
     let rva = |x: usize| u32::try_from(x).expect("a region below 4 GiB");
@@ -295,7 +308,7 @@ pub(crate) fn unwind_data(at: usize, code: usize, end: usize) -> Unwind {
         entry,
         [rva(helper), rva(free), rva(helper_info)],
         [rva(free), rva(trampolines), rva(body_info)],
-        [rva(code), rva(end), rva(body_info)],
+        [rva(code - 1), rva(end), rva(body_info)],
     ];
     for word in functions.iter().flatten() {
         bytes.extend_from_slice(&word.to_le_bytes());
@@ -1483,6 +1496,52 @@ pub(crate) fn listing(
         section(&mut out, name, &a);
     }
     out
+}
+
+/// Each instruction of `a`'s listing: its offset and its Intel-syntax text.
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+fn instructions(a: &Asm) -> Vec<(u32, String)> {
+    use crate::x64::Line;
+
+    a.listing()
+        .expect("a listing")
+        .iter()
+        .filter_map(|l| match l {
+            Line::Ins(at, text) => Some((*at, text.clone())),
+            Line::Label(_) => None,
+        })
+        .collect()
+}
+
+/// The trampolines' bytes and instructions, for the synthetic unwinding test (slice WS-J2c).
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+pub(crate) fn prefix_instructions() -> (Vec<u8>, Vec<(u32, String)>) {
+    let (prefix, a, _) = prefix_with(Asm::with_listing());
+    (prefix.bytes, instructions(&a))
+}
+
+/// A method's bytes and instructions as [`compile`] compiles it with the same arguments, for the
+/// synthetic unwinding test (slice WS-J2c).
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+pub(crate) fn compiled_instructions(
+    info: &MethodInfo<'_>,
+    stress: bool,
+    exit: usize,
+    helper: usize,
+    helpers: Helpers,
+    sites: u32,
+) -> (Vec<u8>, Vec<(u32, String)>) {
+    let (out, a) = compile_with(
+        Asm::with_listing(),
+        info,
+        stress,
+        exit,
+        helper,
+        helpers,
+        sites,
+    )
+    .expect("the method compiles");
+    (out.bytes, instructions(&a))
 }
 
 #[cfg(all(test, windows, target_arch = "x86_64"))]

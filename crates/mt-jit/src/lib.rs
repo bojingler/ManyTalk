@@ -447,18 +447,21 @@ impl Region {
             .map_err(|e| Refused(format!("no room for the trampolines ({e:?})")))?;
         // Windows on x86-64: the unwind data of the trampolines and the code, in the trampolines'
         // page after their bytes, so that a stack walk passes through the region (ADR-036's notes
-        // of slice WS-J2b).
+        // of slice WS-J2b), and the `int3` the code's unwind range begins at, the page's last byte
+        // (slice WS-J2c: no method's first byte begins a function, which a jump back to it would
+        // make a tail call for the unwinder).
         #[cfg(all(windows, target_arch = "x86_64"))]
         let unwind = {
             let at = prefix.bytes.len().next_multiple_of(16);
             let unwind = compile_x64::unwind_data(at, PREFIX, PREFIX + budget);
-            if at + unwind.bytes.len() > PREFIX {
+            if at + unwind.bytes.len() > PREFIX - 1 {
                 return Err(Refused(
                     "no room for the trampolines' unwind data".to_string(),
                 ));
             }
             region
                 .write(at, &unwind.bytes)
+                .and_then(|()| region.write(PREFIX - 1, &[compile_x64::INT3]))
                 .map_err(|e| Refused(format!("no room for the unwind data ({e:?})")))?;
             unwind
         };
@@ -468,7 +471,8 @@ impl Region {
         // SAFETY: the table and the infos `unwind_data` built lie in the trampolines' page, just
         // published and never rewound (the flush keeps `PREFIX` bytes); its four entries are
         // sorted, disjoint and inside the region, and describe its frames: the trampolines'
-        // prologues as the encoder emitted them, compiled code at the entry's depth.
+        // prologues as the encoder emitted them, compiled code at the entry's depth from the
+        // `int3` before it.
         #[cfg(all(windows, target_arch = "x86_64"))]
         unsafe {
             region.register_unwind(unwind.table, unwind.count)?;
