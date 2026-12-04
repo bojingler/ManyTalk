@@ -4,13 +4,15 @@ A home's requests for further ranges travel the same way (TM4's slice 4f5; Tesse
 
 So do a staging leader's lookups at the identity authority (§1.2 rule 5, 'An OID that no home holds'; TM5's slice 5e4a; TesseraHome requestLookups): lookUp:token:replica:incarnation: sends { #lookupRequest. replica. incarnation. { oids. token } } to the authority after a network delay, drawn from a generator of their own (lookupRandom), so that a case that makes lookups draws nothing more from the leases'; the authority answers each OID from its committed state as it arrives (TesseraAuthority homeOfOid:), and { #lookedUp. replica. incarnation. answer. token } arrives back after another, the answer a TesseraLookupAnswer under the authority's credential (TesseraHome worldLookedUp:token:). A lookup that reaches the authority while it is down, or while lookups are withheld (withholdLookups:, §7.2 L2287's case: the authority cannot be reached), is held (heldLookups) and answered once they are no longer withheld, or at the next lookup that reaches it up: the attempt waits at its position meanwhile. answerLookupsAs: has the machine of a voter answer in the authority's place, under its own machine credential (TesseraWorld supplierCredentialOf:home:; L2280: an answer from a machine not in the role of identity authority is refused). lookupLog notes { time. #lookupAnswered or #lookupHeld. node. number of OIDs } for each.
 
+Renewals and a rise of the floor at the homes (§6.5.3; §1.2 rule 5, 'When the floor refuses one'; §7.2 L2279, L2308; TM5's slice 5e4b), the stub of TM7's trust acts: renewals maps a machine — a voter's machine number, or #authority — to the epoch of the credential it holds from now on, above the issuer's first (renew:, epochOfMachine:); a voter's machine then signs what its replicas supply and answer under a credential of that epoch (TesseraWorld supplierCredentialOf:home:), and the authority answers lookups under one (authorityLookupCredential), while its other statements — leases, sessions — stay under its first credential. raiseFloorRevoking: has the issuer sign a floor of the next sequence that revokes the identities given, besides those revoked before (homeFloor holds the latest), which the world hands every replica of every home on a machine that is up (TesseraWorld raiseFloor:; TesseraHome worldRaiseFloor:). The lease holders keep the floor they booted with, and a replica that boots later starts from its configuration's.
+
 The authority's faults (the world's inject:): authority: #stop ends the authority's process — its actor crashes in place (TesseraAuthority crash), what waited and what was outstanding is lost, and the events of its traffic then in flight that belong to the authority itself (a proposal, a transition's record) carry the epoch before and are dropped; the requests that reach it while it is down are refused and lost, and the holders ask again on their backoff. authority: #start restarts it on its journal (§7.2 L2384–L2386, §7.6 L2693, L2695, L2697). withhold:grants: withholds the grants given out to one voter, so that it runs out of lease while the others renew (§7.6 L2700's first half, the one group of Phase 0). withholdRanges: has the authority answer no request for a range while it goes on granting leases (§7.2 L2411's case; withholdsRanges). A voter's variants (variants), kept across its boots: refuseSigner: has its holders refuse the authority's key (a TS-0 suite that refuses it), which ends the lease it holds and every later one (L2394's rule; T38); and two broken variants for the oracle to catch (broken:at:), #keepLease — its next incarnation takes over the lease its last one held (kept), measured on a timer started again, against L1697 (L2385) — and #fromLastSending — its holders measure a lease from its request's last sending (L2701).
 
 The oracle (the run's clock, which no voter sees; L2694, L2701, L2544): every validation is checked as it is drained, in the event that made it, against its request's grant — one the authority committed (else #unrecorded), sent by the voter's present incarnation (else #fromEarlierIncarnation: a lease kept across a restart, L2385), and before that grant's guard ends on the authority's clock, the grant's reading plus Δ_guard (else #afterGuard); the grant last found for each voter is kept (checked), since its validations come under one lease at a time. Every grant a transition gives out must answer a request that arrived before its proposal (else #addedAfterProposal; L2697: what arrives meanwhile waits for the next; arrivals are numbered in order, sequence, proposedAt). Every report a voter sends after a call (audit:from:) names no more than its last validation made eligible (records): an append's acknowledgment or hint no index beyond it, or beyond the log's base (else #reportBeyondEligible), and a vote is granted only as the validated vote (else #voteNotValidated; L1685). And beside the leader's commit index the run records when a majority's validated records first agree on an index (#eligibleMajority in the world's log, majority; §7.3 L2519: the run records both). Inspectors: leases ({ node. live. remaining. request } of every holder), traffic ({ requests. transitions. grants }), violations (takeViolations clears them, for a case that provokes some), validationCount, log, lookupLog."
 Class {
 	#name : #TesseraWorldLeases,
 	#superclass : #IdentityObject,
-	#instVars : [ 'world', 'authority', 'facts', 'credential', 'floor', 'holders', 'timing', 'random', 'epoch', 'proposal', 'dues', 'traffic', 'granted', 'validations', 'violations', 'log', 'checked', 'arrivals', 'sequence', 'proposedAt', 'senders', 'records', 'majority', 'withheld', 'variants', 'kept', 'withholdsRanges', 'lookupRandom', 'withholdsLookups', 'heldLookups', 'lookupAnswerer', 'lookupLog' ],
+	#instVars : [ 'world', 'authority', 'facts', 'credential', 'floor', 'holders', 'timing', 'random', 'epoch', 'proposal', 'dues', 'traffic', 'granted', 'validations', 'violations', 'log', 'checked', 'arrivals', 'sequence', 'proposedAt', 'senders', 'records', 'majority', 'withheld', 'variants', 'kept', 'withholdsRanges', 'lookupRandom', 'withholdsLookups', 'heldLookups', 'lookupAnswerer', 'lookupLog', 'renewals', 'homeFloor' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -264,7 +266,9 @@ TesseraWorldLeases >> setWorld: aWorld authority: anAuthority seed: aSeed timing
 	withholdsLookups := false.
 	heldLookups := OrderedCollection new.
 	lookupAnswerer := nil.
-	lookupLog := OrderedCollection new
+	lookupLog := OrderedCollection new.
+	renewals := Dictionary new.
+	homeFloor := floor
 ]
 
 { #category : #inspecting }
@@ -426,7 +430,7 @@ TesseraWorldLeases >> lookUp: someOids token: aToken replica: aReplica incarnati
 
 { #category : #lookups }
 TesseraWorldLeases >> lookupArrives: anEvent [
-	"{ #lookupRequest. replica. incarnation. { oids. token } } at the authority: held while lookups are withheld or the authority is down (heldLookups); otherwise, after any held before it, answered from the authority's committed state now, each OID with the home whose reserved range holds it or nil (TesseraAuthority homeOfOid:), under the authority's credential — or the machine credential of the voter that answers in its place (answerLookupsAs:) —, sent back as { #lookedUp. replica. incarnation. answer. token } after a network delay (TM5's slice 5e4a)."
+	"{ #lookupRequest. replica. incarnation. { oids. token } } at the authority: held while lookups are withheld or the authority is down (heldLookups); otherwise, after any held before it, answered from the authority's committed state now, each OID with the home whose reserved range holds it or nil (TesseraAuthority homeOfOid:), under the credential the authority's machine holds (authorityLookupCredential; TM5's slice 5e4b) — or the machine credential of the voter that answers in its place (answerLookupsAs:) —, sent back as { #lookedUp. replica. incarnation. answer. token } after a network delay (TM5's slice 5e4a)."
 	| request answers signer |
 	request := anEvent at: 4.
 	withholdsLookups ifTrue: [ ^ self holdLookup: anEvent ].
@@ -435,7 +439,7 @@ TesseraWorldLeases >> lookupArrives: anEvent [
 		do: [ :e | e return: nil ].
 	answers isNil ifTrue: [ ^ self holdLookup: anEvent ].
 	signer := lookupAnswerer isNil
-		ifTrue: [ credential ]
+		ifTrue: [ self authorityLookupCredential ]
 		ifFalse: [ (world supplierCredentialOf: lookupAnswerer home: (anEvent at: 2) last) signed ].
 	lookupLog add: { world now. #lookupAnswered. (anEvent at: 2) first. request first size } asReadOnlyCopy.
 	world
@@ -478,4 +482,57 @@ TesseraWorldLeases >> answerLookupsAs: aNode [
 TesseraWorldLeases >> lookupLog [
 	"{ time. #lookupAnswered or #lookupHeld. node. number of OIDs } for each lookup that reached the authority, in order (TM5's slice 5e4a)."
 	^ lookupLog asArray asReadOnlyCopy
+]
+
+{ #category : #trust }
+TesseraWorldLeases >> renew: aNodeOrAuthority [
+	"The machine that runs voter aNodeOrAuthority, or the authority's where it is #authority, holds a credential of the next epoch from now on (renewals; §6.5's renewal, as TS-0 stubs it; TM5's slice 5e4b): what it signs after is signed under it (epochOfMachine:)."
+	| machine |
+	machine := aNodeOrAuthority = #authority
+		ifTrue: [ #authority ]
+		ifFalse: [ world machineOf: aNodeOrAuthority ].
+	renewals at: machine put: (self epochOfMachine: machine) + 1
+]
+
+{ #category : #trust }
+TesseraWorldLeases >> epochOfMachine: aMachine [
+	"The epoch of the credential aMachine — a machine number, or #authority — holds: the issuer's first, or the one its last renewal gave (renew:; TM5's slice 5e4b)."
+	^ renewals at: aMachine ifAbsent: [ (TesseraCredential fromSigned: credential) epoch ]
+]
+
+{ #category : #trust }
+TesseraWorldLeases >> authorityLookupCredential [
+	"The signed credential under which the authority's machine answers lookups: its first, or, once renewed (renew: #authority), one of the same machine, roles and key at the epoch renewals gives (TM5's slice 5e4b)."
+	| first |
+	(renewals includesKey: #authority) ifFalse: [ ^ credential ].
+	first := TesseraCredential fromSigned: credential.
+	^ TesseraOpenSuite open
+		signRecord: (TesseraTrustRecords
+			machineCredentialSuite: first suiteNumber
+			deployment: first deployment
+			lineage: first lineage
+			epoch: (renewals at: #authority)
+			machine: first machineId
+			roles: first roles
+			publicKey: first publicKey)
+		privateKey: #[]
+]
+
+{ #category : #trust }
+TesseraWorldLeases >> raiseFloorRevoking: someIdentities [
+	"The issuer's next floor for the homes, of the next sequence and the same epoch, revoking someIdentities besides those it revoked before (homeFloor; §6.5.3; TM5's slice 5e4b): answers its signed bytes, which the world hands every replica (TesseraWorld raiseFloor:)."
+	| current first |
+	current := TesseraFloor fromSigned: homeFloor.
+	first := TesseraCredential fromSigned: credential.
+	homeFloor := TesseraOpenSuite open
+		signRecord: (TesseraTrustRecords
+			floorSuite: first suiteNumber
+			deployment: first deployment
+			lineage: first lineage
+			sequence: current sequence + 1
+			epoch: current epoch
+			revoked: (current revoked asArray , someIdentities asArray) asArray
+			retiredSuites: current retiredSuites)
+		privateKey: #[].
+	^ homeFloor
 ]

@@ -301,6 +301,32 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   wait (L2279), the report of the records of answers (L2281), and L2276, which the key's naming
   of its home turns into the own home's case.
 
+### A rise of the floor and the records of answers (slice 5e4b)
+
+- **A rise of the floor drops what it refuses** (§1.2 rule 5, 'Verification records', 'Records
+  of answers', 'When the floor refuses one'; §6.5.3; §7.2 L2276, L2279, L2281, L2308): every
+  answer of an observation or a lookup is kept with the record of what answered — the credential
+  identity and epoch of the home's leader's machine or of the authority's, and the lineage,
+  timeline and revision an observation gave; a lookup gives none in Phase 0
+  (`TesseraStaging answerRecords`, `TesseraHome recordOfAnswer:lineage:timeline:position:`) —,
+  and the leader's records of its answers report them (`TesseraHome answerRecords`, L2281). A
+  floor that supersedes the leader's (`TesseraHome raiseFloor:`, `TesseraFloor refusesRecord:`)
+  ends an attempt not yet evaluated that staged a member or a fact under a supplier's credential
+  it refuses, `NotAdmitted(UnstagedDependency)`, though it had completed, and its retry stages
+  again (L2308, as a rise of the floor); otherwise it drops every kept answer whose credential it
+  refuses and asks for it again, the attempt keeping its position and its other answers, giving
+  up a place it held at once (its hold recorded `#answerDropped`), and neither ending nor
+  evaluated on the dropped answer (L2279, in a place and parked). Lookups are counted apart from
+  requests for observations (`TesseraHome lookupReport`). L2276 ("the home's own state first")
+  runs as the own home's case: an OID of the home's key is never looked up, and the home's state
+  at the slot decides it, before and after the turn that publishes it. New: `TesseraStaging`
+  version 7 (`answerRecords`), `TesseraObservationRequester` version 2, `TesseraWorldLeases`
+  version 3; the simulated world's faults `{ #renew. node }` (a machine's credential, or the
+  authority's for its lookups, of the next epoch) and `{ #raiseFloor. identities }` (the
+  issuer's next floor, handed to every replica). Not yet: the floors of the lease holders and of
+  replicas that boot later, the authority's other statements under a renewed credential (TM7),
+  and the cache's entries under a raised floor (5f).
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the

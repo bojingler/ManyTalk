@@ -407,3 +407,17 @@ TesseraShopFixture >> sumAlong: aShelf [
 		ifTrue: [ aShelf label ]
 		ifFalse: [ aShelf label + (self sumAlong: aShelf contents) ]
 ]
+
+{ #category : #staging }
+TesseraShopFixture >> publishMarkedShelf [
+	"TM5's slice 5e4b (§7.2 L2276, 'The home's own state first'): one turn publishes a deeply immutable shelf and sets the flag this home's mutable root holds — the shelf kept in large — in the same commit; answers the shelf, a live reference."
+	large := (TesseraShelfFixture label: 'marked' contents: nil) publishDeeplyImmutable.
+	^ large
+]
+
+{ #category : #staging }
+TesseraShopFixture >> testIfMarked: anObject [
+	"TM5's slice 5e4b (§7.2 L2276): tests anObject's flag only if the flag this home's root holds is set (publishMarkedShelf), #notMarked where it is not, anObject then untested."
+	large isNil ifTrue: [ ^ #notMarked ].
+	^ anObject isDeeplyImmutable
+]

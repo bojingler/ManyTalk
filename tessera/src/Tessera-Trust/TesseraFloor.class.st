@@ -68,3 +68,10 @@ TesseraFloor >> verifiedBy: aSuite issuerKey: aPublicKey [
 	aSuite recordOfSigned: signed publicKey: aPublicKey.
 	^ self
 ]
+
+{ #category : #testing }
+TesseraFloor >> refusesRecord: aVerificationRecord [
+	"Whether I refuse the credential that aVerificationRecord names (§1.2 rule 5, 'Verification records': 'A staged entry whose record names a credential that the leader's floor now refuses is dropped'; 'When the floor refuses one'): its epoch under mine, or its identity one I revoke. A record keeps no suite (it holds the credential's identity and epoch, R9.3), so a suite I retire is not seen here; under the open suite (TS-0) there is one (TM7; TM5's slice 5e4b)."
+	^ aVerificationRecord epoch < self epoch
+		or: [ self revoked includes: aVerificationRecord credential ]
+]

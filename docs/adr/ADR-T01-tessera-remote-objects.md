@@ -3799,3 +3799,25 @@ an answer refused and asked again moves the world's time; `#withholdLookups` hol
 authority that cannot be reached, and `#lookupAnsweredBy` has a voter's machine answer under its
 own credential. Not yet (5e4b): a floor raised during the wait (L2279), the records of answers in
 the report (L2281), and lookups counted apart from observations in the requester's report.
+
+**Slice 5e4b, a rise of the floor and the records of answers (2026-12-04).** §1.2 rule 5,
+'Verification records', 'Records of answers' and 'When the floor refuses one'; §6.5.3. The
+leader keeps, with each answer of an observation or a lookup, the record of what answered (a
+`TesseraVerificationRecord`: the credential identity and epoch of the home's leader's machine or
+of the authority's, and the lineage, timeline and revision an observation gave; a lookup gives
+none in Phase 0), in the staging beside the fact (`answerRecords`) and in the requester's last
+256 answers, which the leader's report gives (L2281). A floor that supersedes the leader's is
+applied to every attempt in the queue not yet evaluated (an attempt leaves the queue before its
+evaluation, so none there has been): one that staged a member or a fact under a supplier's
+credential the new floor refuses ends `NotAdmitted(UnstagedDependency)`, completed or not, as
+rule 3 states for an unstaged dependency (L2308); otherwise each kept answer whose credential the
+floor refuses is dropped and asked for again — the attempt keeps its position and its other
+answers, gives up a place it held at once (its hold `#answerDropped`), and is neither ended nor
+evaluated on the dropped answer (L2279). L2276 runs as the own home's case of finding 10: an OID
+of the home's own key is never staged, and the home's state at the slot decides it. Phase 0's
+stand-ins, to be replaced by TM7: renewal is the simulated world's fault (`{ #renew. node }`, a
+credential of the next epoch for what the node's machine signs; `#authority`, the authority's for
+its lookup answers only, its leases and statements of issuance staying under the first), and a
+raised floor reaches the homes' replicas that are up — not the lease holders, nor a replica that
+boots later, which starts from its configuration's floor. Lookups are counted apart from
+observations (`TesseraHome lookupReport`).

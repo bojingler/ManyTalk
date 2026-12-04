@@ -211,7 +211,17 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   reserve the range afterwards and open the home under it, use
   `homeConfigurationOf:inGroup:` and `openHome:`; the root it publishes is serial 1. A send to an
   OID found in no range is recorded `NotYetPublished` naming the turn's own home and the response's
-  `revision`. The cases of `TesseraLookupTest` are the examples;
+  `revision`. A rise of the floor (slice 5e4b): `{ #renew. node }` gives that node's machine a
+  credential of the next epoch for what it signs from then on (fetches and answers of
+  observations), `{ #renew. #authority }` the authority's for its lookup answers, and
+  `{ #raiseFloor. identities }` has the issuer sign the next floor, revoking those credential
+  identities, and hands it to every replica that is up. Read the identities from the leader's
+  records of answers (`answerRecords`, `{ token. home or #authority. identity. epoch. position }`
+  each) or from the world (`supplierCredentialOf:home:`). A floor that revokes the authority's
+  first credential refuses its statements of issuance too, so record the session at the home
+  first. A dropped answer gives up the place at once (`placeHolds` outcome `#answerDropped`), and
+  `lookupReport` (`{ sent. answered. closed }`) counts lookups apart from `requesterReport`. The
+  cases of `TesseraLookupTest` are the examples;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

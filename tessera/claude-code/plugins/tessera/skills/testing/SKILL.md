@@ -207,7 +207,11 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   latest such attempt `NotAdmitted(QueueFull)`, and a session closed meanwhile answers it
   `ClosedSession`. An OID of a home the authority issued with no range is looked up at the
   authority (`TesseraLookupTest`); `{ #withholdLookups. aBoolean }` makes the authority
-  unreachable and `{ #lookupAnsweredBy. node }` has another machine answer.
+  unreachable and `{ #lookupAnsweredBy. node }` has another machine answer. `{ #renew. node }`
+  (or `#authority`) renews a credential and `{ #raiseFloor. identities }` raises every replica's
+  floor past those identities (`answerRecords` gives them): refused answers are dropped and asked
+  again (`#answerDropped`), and an attempt that staged a member under one ends
+  `UnstagedDependency`.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first
