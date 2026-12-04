@@ -1,4 +1,4 @@
-"The ground the tests of a home on a simulated group of three stand on (TesseraWorld; the TESSERA session's TM2 design), abstract: setUp creates an identity authority, a home's configuration (its root class rootClass, its classes classNames), a world of three voters (seed), runs it until a leader exists, opens the home there and keeps the root's reference, a stand-in of it (target) and two callers' sessions (alice, bob). The helpers deliver a request through the world and run it for a while (request:operation:at:, submit:at:, queryAt:selector:with:), read the voters (leader, now), and ask the replicas (homeOf:, digests, outboxAt:) while no run is under way; historyLines is the run as the checker's history. My subclasses hold the tests."
+"The ground the tests of a home on a simulated group of three stand on (TesseraWorld; the TESSERA session's TM2 design), abstract: setUp creates an identity authority, a home's configuration (its root class rootClass, its classes classNames), a world of groupCount groups of three voters on three machines (seed; one group, unless a subclass hosts more, TM5's slice 5c), runs it until its groups have leaders, opens the home in the first group and keeps the root's reference, a stand-in of it (target) and two callers' sessions (alice, bob). The helpers deliver a request through the world and run it for a while (request:operation:at:, submit:at:, queryAt:selector:with:), read the voters (leader, the first group's; leaderOfGroup:; now), make further homes (newHomeConfiguration, newHomeConfigurationInGroup:, openHome:), and ask the replicas (homeOf:, digests, outboxAt:) while no run is under way; historyLines is the run as the checker's history. My subclasses hold the tests."
 Class {
 	#name : #TesseraGroupCase,
 	#superclass : #TestCase,
@@ -55,11 +55,8 @@ TesseraGroupCase >> isUp: aNode [
 
 { #category : #helpers }
 TesseraGroupCase >> leader [
-	"The one voter that leads; the test fails if there is none or more than one."
-	| leaders |
-	leaders := self ask: #leaders.
-	self assert: leaders size equals: 1.
-	^ leaders first first
+	"The one voter of the first group that leads, the group of the case's home (leaderOfGroup:)."
+	^ self leaderOfGroup: 1
 ]
 
 { #category : #helpers }
@@ -117,7 +114,7 @@ TesseraGroupCase >> setUp [
 	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'tessera-group' utf8Encoded ])) reference.
 	self prepare: authority.
 	configuration := self newHomeConfiguration.
-	world := TesseraWorld spawnSeed: self seed voters: 3 timing: self timing delays: self delays.
+	world := TesseraWorld spawnSeed: self seed groups: self groupCount voters: 3 timing: self timing delays: self delays.
 	self usesLeases ifTrue: [ (world request: #useAuthority:seed:timing: withArguments: { authority. self seed. self authorityTiming } asReadOnlyCopy) observation value ].
 	(world request: #startWithQuota: with: self storeQuota) observation value.
 	self runFor: self electionTicks.
@@ -284,23 +281,8 @@ TesseraGroupCase >> historyLinesOfVersion: anInteger [
 
 { #category : #helpers }
 TesseraGroupCase >> newHomeConfiguration [
-	"A further home of the case's deployment, as a home's creation begins (§1.1.2; TM5's slice 5a3): the identity authority issues its ID (createHome, AHOM) and its first reservations, and its configuration is made from the authority's facts of it (TesseraAuthority factsOfHome:), as a node makes one (TesseraNodeMain configurationFromFacts:root:classes:), in the world's group, of the case's root class, through configure:. openHome: then has the world record it in its directory and open it."
-	| homeId facts |
-	homeId := (authority request: #createHome) observation value.
-	(authority request: #reserveOidsFor:incarnation: with: homeId with: 1) observation value.
-	(authority request: #reserveEffectIdsFor:incarnation: with: homeId with: 1) observation value.
-	facts := (authority request: #factsOfHome: with: homeId) observation value.
-	^ self configure: (TesseraHomeConfiguration
-		home: (facts at: 3)
-		timeline: (facts at: 2)
-		group: 'group-sim' utf8Encoded
-		root: self rootClass
-		classes: self classNames
-		serials: (facts at: 4)
-		effects: (facts at: 5)
-		manifest: (TesseraSha384 digestOf: facts first)
-		credential: (facts at: 6)
-		floor: (facts at: 7))
+	"A further home of the case's deployment in the world's first group (newHomeConfigurationInGroup:)."
+	^ self newHomeConfigurationInGroup: 'group-sim' utf8Encoded
 ]
 
 { #category : #helpers }
@@ -311,4 +293,40 @@ TesseraGroupCase >> openHome: aConfiguration [
 	world send: #openHome:replyTo: withArguments: { aConfiguration. opened reference } asReadOnlyCopy.
 	self runFor: self openTicks.
 	^ opened next
+]
+
+{ #category : #running }
+TesseraGroupCase >> groupCount [
+	"How many groups the world hosts on its three machines (TesseraWorld spawnSeed:groups:voters:timing:delays:; TM5's slice 5c, T50): one, as P0-default-22 has; a case that needs another group's homes says more."
+	^ 1
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> leaderOfGroup: aGroupNumber [
+	"The one voter of group aGroupNumber that leads; the test fails if there is none or more than one."
+	| leaders |
+	leaders := (world request: #leadersOfGroup: with: aGroupNumber) observation value.
+	self assert: leaders size equals: 1.
+	^ leaders first first
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> newHomeConfigurationInGroup: aGroupName [
+	"A further home of the case's deployment, as a home's creation begins (§1.1.2; TM5's slice 5a3): the identity authority issues its ID (createHome, AHOM) and its first reservations, and its configuration is made from the authority's facts of it (TesseraAuthority factsOfHome:), as a node makes one (TesseraNodeMain configurationFromFacts:root:classes:), in the group named aGroupName (the world's groupNames; TM5's slice 5c), of the case's root class, through configure:. openHome: then has the world record it in its directory and open it in that group."
+	| homeId facts |
+	homeId := (authority request: #createHome) observation value.
+	(authority request: #reserveOidsFor:incarnation: with: homeId with: 1) observation value.
+	(authority request: #reserveEffectIdsFor:incarnation: with: homeId with: 1) observation value.
+	facts := (authority request: #factsOfHome: with: homeId) observation value.
+	^ self configure: (TesseraHomeConfiguration
+		home: (facts at: 3)
+		timeline: (facts at: 2)
+		group: aGroupName
+		root: self rootClass
+		classes: self classNames
+		serials: (facts at: 4)
+		effects: (facts at: 5)
+		manifest: (TesseraSha384 digestOf: facts first)
+		credential: (facts at: 6)
+		floor: (facts at: 7))
 ]

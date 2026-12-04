@@ -113,6 +113,16 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `historyLines` then writes the format's version 3, which names every home, each invocation's
   and each entry's. A voter compacts its log only through a cut every home's copy covers.
   `TesseraSeveralHomesTest` is the example;
+- host several groups on the same three machines (T50, a gate configuration beyond
+  `P0-default-22`'s one group): a subclass answers `groupCount` with more than one, and the
+  world runs that many groups of three voters, voters 1 to 3 the first group's and 4 to 6 the
+  second's, each machine running one voter of each; `newHomeConfigurationInGroup:` makes a home
+  of the group it names (`ask: #groupNames`), `leaderOfGroup:` reads a group's leader (`leader`
+  is the first group's), and a stager fetches from the replica of the fetched home's group on its
+  own machine, signed by one machine credential with a role for each group. The second group's
+  voters hold no leases (the identity authority's genesis names one group), and the history,
+  the committed log and the inclusion lag are the first group's. `TesseraSeveralGroupsTest` is
+  the example;
 - fetch from a replica as a stager does (§1.2 rule 5): the world's
   `fetch:node:home:at:replyTo:` delivers `{ rootOid. limit. leastRevision }` to a replica of the
   object's home, leader or follower, which answers at once from its applied state; a

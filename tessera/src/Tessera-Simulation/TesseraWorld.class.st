@@ -1,23 +1,30 @@
-"I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, corrupt, rebuild, a reply dropped, a crash point armed, checkpoint storage withheld or a copy damaged, a supplier silenced), and the homes of the group: for each home open (openHome:replyTo:) one TesseraHome actor per voter, its replica, which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a replica — deliveries (invoke:operation:node:home:at:replyTo:), a notice to apply through an index, the answer to its proposal, its voter's election (#led), a wake it asked for, a test's probe or checkpoint — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one replica works at a time and a run is a pure function of its script and seed under both executors. A delivery reaches a free replica at once; one that arrives while the replica's turn waits for its proposal waits in the replica's inbox and is received with the others after that turn, so that §6.2's waiting groups form (TesseraHome worldServe:); a replica is served again while groups wait in its queue. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first; a replica whose incarnation is gone is answered #crashed, so that no turn waits for an answer that never comes (a reply cell is polled). Each voter has a timer for the ledger of elapsed time (§1.5; clocks: { origin. base. rate }): its reading in whole microseconds, one simulated tick a millisecond, started again at each boot, its rate an exact number a script sets (timerRate:node:at:). A home's tick (proposeTick:replica:incarnation:) and inclusion record (proposeInclusion:replica:incarnation:) are appended by its voter as leader, which takes its commit index and then its timer's reading; nobody waits for their commit. A replica asks to be woken after a delay (wake:incarnation:after:token:). Full checkpoints (TM4's slice 4b): a voter's store keeps a copy of each home (storeCheckpoint:home:cut:replica:incarnation:replyTo:), the voter says who holds which (holdersOf:incarnation:replyTo:), a fresh replica loads its home's copy (storedCheckpointOf:replica:incarnation:replyTo:, noted #restored); after an inclusion record the store drops its log's prefix through the cut as far as every home's copy covers it (compactThrough:replica:incarnation:, noted #compacted; TM4's slice 4b2), a replica whose entries were dropped is answered #compacted and goes on from its copy, and a voter that takes a leader's checkpoints in place of entries is noted #installed; bases lists every store's base and bytes. The inclusion lag (§1.5; TM4's slice 4c) is measured as entries first commit (seen): each completion waits (unincluded) from its commit until an inclusion record of its home whose cut covers it commits, and the time it waited is kept (lags; inclusionLags answers the largest, how many were measured and how many still wait) — a bound from above, since verified inclusion is the record's tick, read before it commits. history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults; committedLog, the whole committed log: the entries a voter's compaction dropped, kept as the first store to drop them held them (archive; TM4's slice 4g), then the committed entries after the base of the voter that committed most, so that a history holds every entry from the first.
+"I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, corrupt, rebuild, a reply dropped, a crash point armed, checkpoint storage withheld or a copy damaged, a supplier silenced), and the homes of its groups: for each home open (openHome:replyTo:) one TesseraHome actor per voter of its group, its replica, which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a replica — deliveries (invoke:operation:node:home:at:replyTo:), a notice to apply through an index, the answer to its proposal, its voter's election (#led), a wake it asked for, a test's probe or checkpoint — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one replica works at a time and a run is a pure function of its script and seed under both executors. A delivery reaches a free replica at once; one that arrives while the replica's turn waits for its proposal waits in the replica's inbox and is received with the others after that turn, so that §6.2's waiting groups form (TesseraHome worldServe:); a replica is served again while groups wait in its queue. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first; a replica whose incarnation is gone is answered #crashed, so that no turn waits for an answer that never comes (a reply cell is polled). Each voter has a timer for the ledger of elapsed time (§1.5; clocks: { origin. base. rate }): its reading in whole microseconds, one simulated tick a millisecond, started again at each boot, its rate an exact number a script sets (timerRate:node:at:). A home's tick (proposeTick:replica:incarnation:) and inclusion record (proposeInclusion:replica:incarnation:) are appended by its voter as leader, which takes its commit index and then its timer's reading; nobody waits for their commit. A replica asks to be woken after a delay (wake:incarnation:after:token:). Full checkpoints (TM4's slice 4b): a voter's store keeps a copy of each home (storeCheckpoint:home:cut:replica:incarnation:replyTo:), the voter says who holds which (holdersOf:incarnation:replyTo:), a fresh replica loads its home's copy (storedCheckpointOf:replica:incarnation:replyTo:, noted #restored); after an inclusion record the store drops its log's prefix through the cut as far as every home's copy covers it (compactThrough:replica:incarnation:, noted #compacted; TM4's slice 4b2), a replica whose entries were dropped is answered #compacted and goes on from its copy, and a voter that takes a leader's checkpoints in place of entries is noted #installed; bases lists every store's base and bytes. The inclusion lag (§1.5; TM4's slice 4c) is measured as entries first commit (seen): each completion waits (unincluded) from its commit until an inclusion record of its home whose cut covers it commits, and the time it waited is kept (lags; inclusionLags answers the largest, how many were measured and how many still wait) — a bound from above, since verified inclusion is the record's tick, read before it commits. history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults; committedLog, the first group's whole committed log: the entries a voter's compaction dropped, kept as the first store to drop them held them (archive; TM4's slice 4g), then the committed entries after the base of the voter that committed most, so that a history holds every entry from the first.
 
-Several homes in one group (TM5's slice 5a2): a replica is named by its key { node. home } (replicaOf:home:). Its replica actor, its waiting proposal and its inbox are kept by that key (homes, pending, inboxes), the baton (busy) is held by one replica, and the events for a replica name it ({ #deliver. replica. delivery }, #serve, #apply, #arm, #answer, #led, #wake, #rangeGrant, #fetched, #probe, #checkpoint), while a voter's events (#net, #timer, #validate and the leases') name the voter; a suspension puts off both kinds for the voter (nodeOfEvent:). A world log port names its replica in every call. A voter's commit tells each replica on it to apply, its election tells each (#led), its loss of leadership answers each one's waiting proposal #lost, and its crash ends all of them. openHome:replyTo: opens a further home in the group, refusing one open already (#alreadyOpen), gives every voter that is up its replica, and tells every store the group's homes (TesseraMemoryStore homes:), so that a compaction keeps what each home still needs (L1020); the homes are kept by id (configurations) and in the order they opened (homeOrder, homesOpen). Before its replicas exist, a home is recorded in the deployment's static directory (directory, a TesseraDirectory; TM5's slice 5a3, §1.1.2's second step: the identity authority issued its ID, the directory records its group, then the group commits its creation): in my group at placement generation 1, a configuration of another group answered #otherGroup and a home past the profile's 64 #refused; directory reads it ({ home. group. generation } each). The selectors that name no home — invoke:operation:node:at:replyTo:, homeOf:, arm:node:at:, probe:node:at:, checkpoint:at:, the fault #diverge — mean the home opened first (firstHome), and the history is that home's (its configuration; the history's next version, TM5's slice 5a4, names every home).
+Several homes in one group (TM5's slice 5a2): a replica is named by its key { node. home } (replicaOf:home:). Its replica actor, its waiting proposal and its inbox are kept by that key (homes, pending, inboxes), the baton (busy) is held by one replica, and the events for a replica name it ({ #deliver. replica. delivery }, #serve, #apply, #arm, #answer, #led, #wake, #rangeGrant, #fetched, #probe, #checkpoint), while a voter's events (#net, #timer, #validate and the leases') name the voter; a suspension puts off both kinds for the voter (nodeOfEvent:). A world log port names its replica in every call. A voter's commit tells each replica on it to apply, its election tells each (#led), its loss of leadership answers each one's waiting proposal #lost, and its crash ends all of them. openHome:replyTo: opens a further home in its group, refusing one open already (#alreadyOpen), gives every voter of the group that is up its replica, and tells each of the group's stores the group's homes (TesseraMemoryStore homes:), so that a compaction keeps what each home still needs (L1020); the homes are kept by id (configurations) and in the order they opened (homeOrder, homesOpen). Before its replicas exist, a home is recorded in the deployment's static directory (directory, a TesseraDirectory; TM5's slice 5a3, §1.1.2's second step: the identity authority issued its ID, the directory records its group, then the group commits its creation): in the group its configuration names, at placement generation 1, a configuration of a group I do not host answered #otherGroup and a home past the profile's 64 #refused; directory reads it ({ home. group. generation } each). The selectors that name no home — invoke:operation:node:at:replyTo:, homeOf:, arm:node:at:, probe:node:at:, checkpoint:at:, the fault #diverge — mean the home opened first (firstHome), and the history is that home's (its configuration; the history's next version, TM5's slice 5a4, names every home).
 
 Under fencing mechanism 3 (TM4's slice 4f3): told before it starts to use an identity authority actor (useAuthority:seed:timing:), a world holds its voters' leases through a TesseraWorldLeases (leases), which gives each voter incarnation a lease holder as its fence at boot, keeps the holders' timers up to date before each call of a voter (deliveries, timers, proposals, ticks, inclusion records) and services them after it, and carries the authority's traffic as events of their own (#leaseRequest, #leasePropose, #leaseGrants, #leaseGrant, #leaseDue; a replica's requests for further ranges, #rangeRequest and #rangeGrant, TM4's slice 4f5), timed by the authority's clock (the #authority timer, from time 0 at rate 1) and by delays from a generator of its own, so that a run without an authority draws and schedules exactly what it did before. Inspectors: leases, leaseTraffic, fenceViolations (the oracle's), validationCount, authorityLog; eventsHandled counts every event taken, for the cost of simulated time (4f's Q4). spawnSeed:voters:timing:delays: spawns a world with Raft timing and delays of a test's choosing (the lease cases' Raft × 100).
 
 A voter's machine may be suspended ({ #suspend. node. ticks }; §7.6 L2694, L1696): every event for the voter or its replicas — a message to it, its timers, its replicas' deliveries, notices and wakes, its holder's grants and wakes — that falls due before the resume is put off to the resume, in order (suspended), while its timer counts on, as a timer that counts through sleep does; on resuming, its holder reads the time that passed. The node faults of the lease cases (TM4's slice 4f3): { #stallValidation. node. ticks } defers the voter's validation for a while (TesseraRaftNode deferValidation:, then revalidate at { #validate. node. incarnation }; 4f's Q10, L2681–L2683); { #refuseSigner. node } has the voter's holder refuse the authority's key from now on and at every boot (L2394's rule through TS-0); and two broken variants that the oracle must catch, { #keepLeaseAcrossRestart. node } (the voter's next incarnation takes over its lease, L2385) and { #measureFromLastSending. node } (its holders measure a lease from its request's last sending, L2701).
 
-Fetches (TM5's slice 5b2; §1.2 rules 4 and 5): fetch:node:home:at:replyTo: delivers a stager's fetch { rootOid. limit. leastRevision } to a replica of the object's home as a caller's delivery travels (#deliver, the inbox), and the replica answers it at once from its applied state, leader or follower, outside its queue (TesseraHome answerFetch:); an answer with objects is signed on its way back by the voter's machine (reply:delivery:replica:incarnation:), with its credential as a replica of my group (supplierCredentialOf:home:, issued as the identity authority issues one at initialization, under TS-0; groupNumber, 1 while I run one group). A fetch is no caller's invocation: the history notes none of it (note:of:). A home's own staging fetches the same way (TM5's slice 5b3): fetch:home:token:replica:incarnation: carries a replica's fetch to the replica of the fetched object's home on the stager's own voter, and the answer reaches the stager as { #fetched. replica. incarnation. answer. token } (answerCaller:), which the replica takes as worldFetched:token:; a fetch for a home with no replica here is lost, as one to a supplier that does not answer, and so is every fetch to a replica a script silenced ({ #silenceSupplier. node. home }, until { #answerFetches. node. home }; silent; TM5's slice 5b3b), whose stagers' deadlines then end their stagings. groupOf:replyTo: answers the number of the group the static directory places a home in, which a stager checks a supplier's role and statement against."
+Fetches (TM5's slice 5b2; §1.2 rules 4 and 5): fetch:node:home:at:replyTo: delivers a stager's fetch { rootOid. limit. leastRevision } to a replica of the object's home as a caller's delivery travels (#deliver, the inbox), and the replica answers it at once from its applied state, leader or follower, outside its queue (TesseraHome answerFetch:); an answer with objects is signed on its way back by the voter's machine (reply:delivery:replica:incarnation:), with its credential as a replica of each group whose voter it hosts (supplierCredentialOf:home:, issued as the identity authority issues one at initialization, under TS-0), its statement naming the supplier's group. A fetch is no caller's invocation: the history notes none of it (note:of:). A home's own staging fetches the same way (TM5's slice 5b3): fetch:home:token:replica:incarnation: carries a replica's fetch to the replica of the fetched object's home on the stager's own machine, and the answer reaches the stager as { #fetched. replica. incarnation. answer. token } (answerCaller:), which the replica takes as worldFetched:token:; a fetch for a home with no replica there is lost, as one to a supplier that does not answer, and so is every fetch to a replica a script silenced ({ #silenceSupplier. node. home }, until { #answerFetches. node. home }; silent; TM5's slice 5b3b), whose stagers' deadlines then end their stagings. groupOf:replyTo: answers the number of the group the static directory places a home in, which a stager checks a supplier's role and statement against.
+
+Several groups over the same machines (TM5's slice 5c; T50): spawnSeed:groups:voters:timing:delays: hosts a number of groups of perGroup voters each on perGroup machines, every machine one voter of each group. The voters are numbered on from group to group — group g's are (g − 1) × perGroup + 1 to g × perGroup (votersOfGroup:, groupOfVoter:) —, voter v runs on machine ((v − 1) mod perGroup) + 1 (machineOf:, voterOf:group:), and every key that names a node — a voter, its store, incarnation, timer and faults, a replica's { node. home } — names a voter. A voter's peers are its group's voters, its log entries carry its group's name (groupNames: 'group-sim' for the first, as every world had before, then 'group-sim-2' and on; groupNumberOf:), and it runs a replica of each home open in its group (homesOfGroup:, groupOfHome:). A stager's fetch travels between groups as within one, to the voter of the fetched home's group on the stager's machine, lost where that voter is down. leadersOfGroup: answers a group's leaders, leaders every group's. The leases are the first group's, the one group the identity authority's genesis names (TesseraAuthority leaseFacts): a further group's voters boot without a fence, as TM2's did, which a run that hosts several groups states — a gate configuration beyond P0-default-22's one group. The inclusion lag, the archive of compacted entries and committedLog, and with them the history, are the first group's."
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'group', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent' ],
 	#category : 'Tessera-Simulation'
 }
 
 { #category : #'instance creation' }
 TesseraWorld class >> newActorBehaviour: anArray [
-	"anArray is { seed. voters. timing. delays }: timing { electionMin. electionMax. heartbeat. batch } and delays { min. max }, in simulated ticks."
-	^ self new setSeed: anArray first voters: (anArray at: 2) timing: (anArray at: 3) delays: (anArray at: 4)
+	"anArray is { seed. voters. timing. delays }, or { seed. voters. timing. delays. groups } for several groups of that many voters each (TM5's slice 5c): timing { electionMin. electionMax. heartbeat. batch } and delays { min. max }, in simulated ticks."
+	^ self new
+		setSeed: anArray first
+		groups: (anArray size > 4 ifTrue: [ anArray at: 5 ] ifFalse: [ 1 ])
+		voters: (anArray at: 2)
+		timing: (anArray at: 3)
+		delays: (anArray at: 4)
 ]
 
 { #category : #'instance creation' }
@@ -31,15 +38,16 @@ TesseraWorld class >> spawnSeed: aSeed voters: aCount [
 
 { #category : #running }
 TesseraWorld >> boot: aNode [
-	"A voter's process starts over its store: a new incarnation, a follower with an election deadline, its timer started again at its rate, its lease holder as its fence when the world holds leases (TesseraWorldLeases boot:node:incarnation:), and its replica of every home open in the group, which catches up as the log commits."
-	| incarnation node actions |
+	"A voter's process starts over its store: a new incarnation, a follower of its group with an election deadline, its timer started again at its rate, its lease holder as its fence when the world holds leases and the voter is the first group's, whose leases the identity authority grants (TesseraWorldLeases boot:node:incarnation:; TM5's slice 5c), and its replica of every home open in its group, which catches up as the log commits."
+	| number incarnation node actions |
+	number := self groupOfVoter: aNode.
 	incarnation := (incarnations at: aNode ifAbsent: [ 0 ]) + 1.
 	incarnations at: aNode put: incarnation.
 	clocks at: aNode put: { time. 0. (clocks at: aNode ifAbsent: [ #(0 0 1) ]) last }.
-	node := TesseraRaftNode id: aNode peers: (voters reject: [ :each | each = aNode ]) group: group store: (stores at: aNode) incarnation: incarnation timing: timing.
+	node := TesseraRaftNode id: aNode peers: ((self votersOfGroup: number) reject: [ :each | each = aNode ]) group: (groupNames at: number) store: (stores at: aNode) incarnation: incarnation timing: timing.
 	nodes at: aNode put: node.
-	leases ifNotNil: [ leases boot: aNode node: node incarnation: incarnation ].
-	homeOrder do: [ :each | self spawnHome: each on: aNode ].
+	(leases notNil and: [ number = 1 ]) ifTrue: [ leases boot: aNode node: node incarnation: incarnation ].
+	(self homesOfGroup: number) do: [ :each | self spawnHome: each on: aNode ].
 	actions := OrderedCollection new.
 	node start: time random: random into: actions.
 	self perform: actions from: aNode
@@ -235,45 +243,6 @@ TesseraWorld >> schedule: anEvent after: aDelay [
 	^ events add: anEvent at: time + aDelay
 ]
 
-{ #category : #initialization }
-TesseraWorld >> setSeed: aSeed voters: aCount timing: aTiming delays: someDelays [
-	time := 0.
-	events := TesseraEventQueue new.
-	random := TesseraSeededRandom seed: aSeed.
-	timing := aTiming.
-	delays := someDelays.
-	group := 'group-sim' utf8Encoded.
-	voters := (1 to: aCount) asArray.
-	stores := Dictionary new.
-	nodes := Dictionary new.
-	incarnations := Dictionary new.
-	groups := nil.
-	horizon := 0.
-	runReply := nil.
-	busy := nil.
-	log := OrderedCollection new.
-	configuration := nil.
-	configurations := Dictionary new.
-	homeOrder := OrderedCollection new.
-	directory := TesseraDirectory new.
-	homes := Dictionary new.
-	pending := Dictionary new.
-	deliveries := Dictionary new.
-	nextDelivery := 0.
-	dropped := Set new.
-	history := OrderedCollection new.
-	inboxes := Dictionary new.
-	clocks := Dictionary new.
-	seen := 0.
-	unincluded := OrderedCollection new.
-	lags := OrderedCollection new.
-	leases := nil.
-	handled := 0.
-	suspended := Dictionary new.
-	archive := Dictionary new.
-	silent := Set new
-]
-
 { #category : #running }
 TesseraWorld >> start [
 	"Create the voters over fresh stores of 64 MiB each and start them; answer how many."
@@ -282,18 +251,20 @@ TesseraWorld >> start [
 
 { #category : #homes }
 TesseraWorld >> openHome: aConfiguration replyTo: aQueue [
-	"Open a home in the group (§1.1.2; several homes in one group since TM5's slice 5a2): record it in the static directory, in my group at placement generation 1 (TesseraDirectory record:group:; TM5's slice 5a3), give every voter that is up its replica of it, tell every store the group's homes (TesseraMemoryStore homes:, so that a compaction keeps what each home still needs), and have the current leader's replica commit its creation; the root's reference comes back on aQueue once a run reaches it. Answered at once: #alreadyOpen for a home open already, #otherGroup for a configuration of another group, #refused when the directory refuses the home (past the profile's 64), #noLeader when no voter leads. A voter that restarts later gets its replicas at its boot."
-	| home leader id |
+	"Open a home in its group (§1.1.2; several homes in one group since TM5's slice 5a2, several groups since 5c): record it in the static directory, in the group its configuration names, at placement generation 1 (TesseraDirectory record:group:; TM5's slice 5a3), give every voter of that group that is up its replica of it, tell each of the group's stores the group's homes (TesseraMemoryStore homes:, so that a compaction keeps what each home still needs), and have the group's current leader's replica commit its creation; the root's reference comes back on aQueue once a run reaches it. Answered at once: #alreadyOpen for a home open already, #otherGroup for a configuration of a group I do not host, #refused when the directory refuses the home (past the profile's 64), #noLeader when no voter of the group leads. A voter that restarts later gets its replicas at its boot."
+	| home number members leader id |
 	home := aConfiguration home.
 	(configurations includesKey: home) ifTrue: [ ^ (SharedQueue on: aQueue) nextPut: #alreadyOpen ].
-	aConfiguration group = group ifFalse: [ ^ (SharedQueue on: aQueue) nextPut: #otherGroup ].
-	[ directory record: home group: group ] on: TesseraDirectoryRefused do: [ :e | ^ (SharedQueue on: aQueue) nextPut: #refused ].
+	number := self groupNumberOf: aConfiguration group.
+	number ifNil: [ ^ (SharedQueue on: aQueue) nextPut: #otherGroup ].
+	[ directory record: home group: aConfiguration group ] on: TesseraDirectoryRefused do: [ :e | ^ (SharedQueue on: aQueue) nextPut: #refused ].
 	configurations at: home put: aConfiguration.
 	homeOrder add: home.
 	configuration ifNil: [ configuration := aConfiguration ].
-	stores do: [ :each | each homes: homeOrder ].
-	voters do: [ :each | (self isUp: each) ifTrue: [ self spawnHome: home on: each ] ].
-	leader := (voters detect: [ :each | (self isUp: each) and: [ (nodes at: each) isLeader ] ] ifNone: [ nil ]) ifNil: [ ^ (SharedQueue on: aQueue) nextPut: #noLeader ].
+	members := self votersOfGroup: number.
+	members do: [ :each | (stores at: each ifAbsent: [ nil ]) ifNotNil: [ :store | store homes: (self homesOfGroup: number) ] ].
+	members do: [ :each | (self isUp: each) ifTrue: [ self spawnHome: home on: each ] ].
+	leader := (members detect: [ :each | (self isUp: each) and: [ (nodes at: each) isLeader ] ] ifNone: [ nil ]) ifNil: [ ^ (SharedQueue on: aQueue) nextPut: #noLeader ].
 	id := self newDelivery: { aQueue. #open. nil. leader. home }.
 	history add: { time. #invoke. id. leader. #open }.
 	events add: { #deliver. self replicaOf: leader home: home. id } at: time
@@ -472,9 +443,9 @@ TesseraWorld >> homeOf: aNode [
 
 { #category : #inspecting }
 TesseraWorld >> committedLog [
-	"The group's committed entries from the first, read-only, so that they cross to the asker: those of the voter that is up, has not stopped and has committed most — of those, the one whose log was compacted least —, verified as they are read, from the entry after its log's base, and before them the entries a compaction dropped, kept in my archive (TM4's slice 4g; a compacted prefix is in a checkpoint, not in a log)."
+	"The first group's committed entries from the first (TM5's slice 5c: the history's group), read-only, so that they cross to the asker: those of its voter that is up, has not stopped and has committed most — of those, the one whose log was compacted least —, verified as they are read, from the entry after its log's base, and before them the entries a compaction dropped, kept in my archive (TM4's slice 4g; a compacted prefix is in a checkpoint, not in a log)."
 	| best base entries kept |
-	best := (voters select: [ :each | (self isUp: each) and: [ (nodes at: each) isStopped not ] ]) inject: nil into: [ :found :each |
+	best := ((self votersOfGroup: 1) select: [ :each | (self isUp: each) and: [ (nodes at: each) isStopped not ] ]) inject: nil into: [ :found :each |
 		(found isNil
 			or: [ (nodes at: each) commitIndex > (nodes at: found) commitIndex
 			or: [ (nodes at: each) commitIndex = (nodes at: found) commitIndex and: [ (nodes at: each) store base < (nodes at: found) store base ] ] ])
@@ -488,8 +459,8 @@ TesseraWorld >> committedLog [
 
 { #category : #inspecting }
 TesseraWorld >> historyLines [
-	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). A run of one home is written in the format's version 2, one of several homes in its version 3 (TM5's slice 5a4), which names each home."
-	^ self historyLinesOfVersion: (homeOrder size > 1 ifTrue: [ 3 ] ifFalse: [ 2 ])
+	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). A run of one home is written in the format's version 2, one of several homes in its version 3 (TM5's slice 5a4), which names each home; the history is the first group's (historyLinesOfVersion:)."
+	^ self historyLinesOfVersion: ((self homesOfGroup: 1) size > 1 ifTrue: [ 3 ] ifFalse: [ 2 ])
 ]
 
 { #category : #homes }
@@ -622,7 +593,8 @@ TesseraWorld >> bases [
 
 { #category : #inspecting }
 TesseraWorld >> noteCommitsThrough: anIndex on: aNode [
-	"The inclusion lag (§1.5), measured as the group first commits each entry: a completion (entry type mutationCompletion) waits from now; an inclusion record (INC) ends the wait of every completion of its home that its cut covers, and the time each waited is kept. An entry the voter's store cannot hand back is not measured."
+	"The inclusion lag (§1.5), measured as the first group first commits each entry (TM5's slice 5c: the indices are a group's, and the lag the first group's): a completion (entry type mutationCompletion) waits from now; an inclusion record (INC) ends the wait of every completion of its home that its cut covers, and the time each waited is kept. An entry the voter's store cannot hand back is not measured."
+	(self groupOfVoter: aNode) = 1 ifFalse: [ ^ self ].
 	anIndex > seen ifFalse: [ ^ self ].
 	seen + 1 to: anIndex do: [ :i |
 		([ (nodes at: aNode) store entryAt: i ] on: TesseraLogFault do: [ :e | e return: nil ]) ifNotNil: [ :entry |
@@ -807,12 +779,12 @@ TesseraWorld >> endStall: anEvent [
 
 { #category : #inspecting }
 TesseraWorld >> historyLinesOfVersion: anInteger [
-	"The run as a history in the format's version anInteger: version 1 as the checker read it before TM4's slice 4g, version 2 for one home (TM4), version 3 for every home open in the group, in the order they opened (TM5's slice 5a4). Versions 1 and 2 write the home opened first; before any opened, the world's configuration."
+	"The run as a history in the format's version anInteger: version 1 as the checker read it before TM4's slice 4g, version 2 for one home (TM4), version 3 for every home open in the first group, in the order they opened (TM5's slice 5a4), of its voters and its log (committedLog; TM5's slice 5c). Versions 1 and 2 write the home opened first; before any opened, the world's configuration."
 	| homes |
-	homes := homeOrder isEmpty
+	homes := (self homesOfGroup: 1) isEmpty
 		ifTrue: [ { configuration } ]
-		ifFalse: [ homeOrder asArray collect: [ :each | configurations at: each ] ].
-	^ ((TesseraHistoryWriter new version: anInteger; yourself) linesFor: history log: log entries: self committedLog configurations: homes voters: voters size) asReadOnlyCopy
+		ifFalse: [ (self homesOfGroup: 1) collect: [ :each | configurations at: each ] ].
+	^ ((TesseraHistoryWriter new version: anInteger; yourself) linesFor: history log: log entries: self committedLog configurations: homes voters: perGroup) asReadOnlyCopy
 ]
 
 { #category : #ports }
@@ -834,7 +806,7 @@ TesseraWorld >> checkpoint: aNode home: aHome at: aTime [
 
 { #category : #ports }
 TesseraWorld >> compactThrough: aCut replica: aReplica incarnation: anIncarnation [
-	"A replica that applied its home's inclusion record (§1.5, §5.1) has its voter's store drop the log's prefix through the record's cut where the store's verified copy of that home covers it, and only as far as its copy of every home of the group covers (TesseraMemoryStore compactThrough:home:by:; L1020, TM5's slice 5a2); a base that advances is noted in the log ({ time. node. #compacted. base }), and the entries it drops are kept in my archive if none is yet, so that committedLog holds the whole log (TM4's slice 4g). Nobody waits, and a replica whose incarnation is gone changes nothing."
+	"A replica that applied its home's inclusion record (§1.5, §5.1) has its voter's store drop the log's prefix through the record's cut where the store's verified copy of that home covers it, and only as far as its copy of every home of the group covers (TesseraMemoryStore compactThrough:home:by:; L1020, TM5's slice 5a2); a base that advances is noted in the log ({ time. node. #compacted. base }), and the entries a voter of the first group drops are kept in my archive if none is yet, so that committedLog holds the first group's whole log (TM4's slice 4g; TM5's slice 5c). Nobody waits, and a replica whose incarnation is gone changes nothing."
 	| store before after dropped |
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
 	store := stores at: aReplica first.
@@ -842,7 +814,8 @@ TesseraWorld >> compactThrough: aCut replica: aReplica incarnation: anIncarnatio
 	dropped := [ (store entriesFrom: before + 1) select: [ :each | each index <= aCut ] ] on: TesseraLogFault do: [ :e | e return: #() ].
 	after := [ store compactThrough: aCut home: aReplica last by: anIncarnation ] on: TesseraStoreRefused, TesseraLogFault do: [ :e | e return: before ].
 	after > before ifFalse: [ ^ self ].
-	dropped do: [ :each | each index <= after ifTrue: [ archive at: each index ifAbsentPut: [ each ] ] ].
+	(self groupOfVoter: aReplica first) = 1 ifTrue: [
+		dropped do: [ :each | each index <= after ifTrue: [ archive at: each index ifAbsentPut: [ each ] ] ] ].
 	log add: { time. aReplica first. #compacted. after }
 ]
 
@@ -871,7 +844,7 @@ TesseraWorld >> homeOf: aNode home: aHome [
 
 { #category : #inspecting }
 TesseraWorld >> homesOpen [
-	"The homes open in the group, in the order they opened."
+	"The homes open in every group, in the order they opened (homesOfGroup: for one group's)."
 	^ homeOrder asArray asReadOnlyCopy
 ]
 
@@ -960,11 +933,11 @@ TesseraWorld >> replicasOf: aNode [
 
 { #category : #ports }
 TesseraWorld >> reply: aResponse delivery: anId replica: aReplica incarnation: anIncarnation [
-	"A replica's response to a delivery, on the network to its caller. A supplier's answer with objects to a fetch is signed on the way by the replica's machine (supplierCredentialOf:home:, the statement of staged objects and facts, edition 16 R9.3 type 14), as a node signs what its replicas supply."
+	"A replica's response to a delivery, on the network to its caller. A supplier's answer with objects to a fetch is signed on the way by the replica's machine (supplierCredentialOf:home:, the statement of staged objects and facts, edition 16 R9.3 type 14), as a node signs what its replicas supply, the statement naming the replica's group (TM5's slice 5c)."
 	| response |
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
 	response := ((aResponse isKindOf: TesseraBundle) and: [ aResponse hasObjects ])
-		ifTrue: [ aResponse signedBy: (self supplierCredentialOf: aReplica first home: aReplica last) group: self groupNumber suite: TesseraOpenSuite open ]
+		ifTrue: [ aResponse signedBy: (self supplierCredentialOf: aReplica first home: aReplica last) group: (self groupOfVoter: aReplica first) suite: TesseraOpenSuite open ]
 		ifFalse: [ aResponse ].
 	self schedule: { #reply. anId. response } after: (delays first + (random nextBelow: delays last - delays first + 1))
 ]
@@ -1029,10 +1002,10 @@ TesseraWorld >> fetch: aFetch node: aNode home: aHome at: aTime replyTo: aQueue 
 
 { #category : #trust }
 TesseraWorld >> supplierCredentialOf: aNode home: aHome [
-	"The machine credential of aNode's machine as a replica of my group (role [1, groupNumber], edition 16 R9.3), under which it signs what its replicas supply: issued as the identity authority issues one out of band at initialization (TesseraAuthority issueCredentialFor:roles:publicKey:), of the deployment, lineage, suite and epoch of the authority's credential the home's configuration carries, under the open suite TS-0, which signs nothing (TM7 replaces the suite)."
+	"The machine credential of the machine that runs voter aNode (machineOf:), as a replica of each group whose voter it runs — every group I host, roles [1, g] (edition 16 R9.3; TM5's slice 5c) —, under which it signs what its replicas supply: issued as the identity authority issues one out of band at initialization (TesseraAuthority issueCredentialFor:roles:publicKey:), of the deployment, lineage, suite and epoch of the authority's credential the home's configuration carries, under the open suite TS-0, which signs nothing (TM7 replaces the suite)."
 	| issuer machine |
 	issuer := TesseraCredential fromSigned: (configurations at: aHome) credential.
-	machine := ('node-' , aNode printString) utf8Encoded.
+	machine := ('node-' , (self machineOf: aNode) printString) utf8Encoded.
 	^ TesseraCredential fromSigned: (TesseraOpenSuite open
 		signRecord: (TesseraTrustRecords
 			machineCredentialSuite: issuer suiteNumber
@@ -1040,30 +1013,135 @@ TesseraWorld >> supplierCredentialOf: aNode home: aHome [
 			lineage: issuer lineage
 			epoch: issuer epoch
 			machine: machine
-			roles: { TesseraTrustRecords replicaOfGroup: self groupNumber }
+			roles: ((1 to: groupNames size) collect: [ :each | TesseraTrustRecords replicaOfGroup: each ]) asArray
 			publicKey: ('TS-0 ' , machine utf8Decoded) utf8Encoded)
 		privateKey: #[])
 ]
 
-{ #category : #trust }
-TesseraWorld >> groupNumber [
-	"My group's number, which a replica's role names ([1, group]) and a supplier's statement its subject: 1, the group the identity authority's genesis record names (TesseraAuthority, AGEN), while a world runs one group."
-	^ 1
-]
-
 { #category : #staging }
 TesseraWorld >> fetch: aFetch home: aHome token: aToken replica: aReplica incarnation: anIncarnation [
-	"A stager's fetch (§1.2 rule 5; TM5's slice 5b3): aReplica's staging asks aFetch { rootOid. limit. leastRevision } of the replica of aHome on its own voter, a delivery on the network as a caller's is; the supplier answers it from its applied state outside its queue (TesseraHome answerFetch:), its machine signs an answer with objects on the way back (reply:delivery:replica:incarnation:), and the answer reaches the stager as worldFetched:token: (answerCaller:, #fetched). Nothing for a replica whose incarnation is gone; a fetch for a home that has no replica here, or for a replica a script silenced (silent, the fault #silenceSupplier), is lost, as one to a supplier that does not answer. The history notes none of it (note:of:)."
-	| supplier id |
+	"A stager's fetch (§1.2 rule 5; TM5's slice 5b3): aReplica's staging asks aFetch { rootOid. limit. leastRevision } of the replica of aHome on its own machine — the voter of aHome's group that the stager's machine runs, its own voter where aHome is of its group (TM5's slice 5c) —, a delivery on the network as a caller's is; the supplier answers it from its applied state outside its queue (TesseraHome answerFetch:), its machine signs an answer with objects on the way back (reply:delivery:replica:incarnation:), and the answer reaches the stager as worldFetched:token: (answerCaller:, #fetched). Nothing for a replica whose incarnation is gone; a fetch for a home not open here, or whose replica on that machine is down or a script silenced (silent, the fault #silenceSupplier), is lost, as one to a supplier that does not answer. The history notes none of it (note:of:)."
+	| number supplier id |
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
-	supplier := self replicaOf: aReplica first home: aHome.
+	number := self groupOfHome: aHome.
+	number ifNil: [ ^ self ].
+	supplier := self replicaOf: (self voterOf: (self machineOf: aReplica first) group: number) home: aHome.
 	((homes includesKey: supplier) and: [ (silent includes: supplier) not ]) ifFalse: [ ^ self ].
-	id := self newDelivery: { { #stager. aReplica. anIncarnation. aToken } asReadOnlyCopy. #fetch:. aFetch. aReplica first. aHome }.
+	id := self newDelivery: { { #stager. aReplica. anIncarnation. aToken } asReadOnlyCopy. #fetch:. aFetch. supplier first. aHome }.
 	self schedule: { #deliver. supplier. id } after: (delays first + (random nextBelow: delays last - delays first + 1))
 ]
 
 { #category : #staging }
 TesseraWorld >> groupOf: aHome replyTo: aQueue [
-	"The number of the group the static directory places aHome in (groupNumber, while a world runs one group), or nil for a home it does not record: what a stager checks a supplier's role and statement against (§1.2 rule 4)."
-	(SharedQueue on: aQueue) nextPut: ((directory homes includes: aHome) ifTrue: [ self groupNumber ] ifFalse: [ nil ])
+	"The number of the group the static directory places aHome in (groupNumberOf: of the group it records; TM5's slice 5c), or nil for a home it does not record: what a stager checks a supplier's role and statement against (§1.2 rule 4)."
+	| recorded |
+	recorded := directory groupOf: aHome.
+	(SharedQueue on: aQueue) nextPut: (recorded isNil ifTrue: [ nil ] ifFalse: [ self groupNumberOf: recorded ])
+]
+
+{ #category : #groups }
+TesseraWorld >> groupNames [
+	"The names of the groups I host, by number, read-only."
+	^ groupNames asReadOnlyCopy
+]
+
+{ #category : #groups }
+TesseraWorld >> groupNumberOf: aGroupName [
+	"The number of the group named aGroupName — the bytes a home's configuration, the directory and the group's log entries carry (groupNames) —, or nil for a group I do not host."
+	1 to: groupNames size do: [ :each | (groupNames at: each) = aGroupName ifTrue: [ ^ each ] ].
+	^ nil
+]
+
+{ #category : #groups }
+TesseraWorld >> groupOfHome: aHome [
+	"The number of the group a home open here runs in, which its configuration names, or nil for a home not open here."
+	| opened |
+	opened := configurations at: aHome ifAbsent: [ ^ nil ].
+	^ self groupNumberOf: opened group
+]
+
+{ #category : #groups }
+TesseraWorld >> groupOfVoter: aNode [
+	"The number of the group whose voter aNode is (TM5's slice 5c): group 1's voters are 1 to perGroup, group 2's the next perGroup, and so on."
+	^ aNode - 1 // perGroup + 1
+]
+
+{ #category : #groups }
+TesseraWorld >> homesOfGroup: aGroupNumber [
+	"The homes open in group aGroupNumber, in the order they opened."
+	^ (homeOrder select: [ :each | (self groupOfHome: each) = aGroupNumber ]) asArray
+]
+
+{ #category : #groups }
+TesseraWorld >> leadersOfGroup: aGroupNumber [
+	"The voters of group aGroupNumber that are up and lead, with their terms, read-only."
+	^ (((self votersOfGroup: aGroupNumber) select: [ :each | (self isUp: each) and: [ (nodes at: each) isLeader ] ]) collect: [ :each | { each. (nodes at: each) term } asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #groups }
+TesseraWorld >> machineOf: aNode [
+	"The machine, 1 to perGroup, that runs voter aNode: every machine runs one voter of each group (T50; TM5's slice 5c)."
+	^ aNode - 1 \\ perGroup + 1
+]
+
+{ #category : #initialization }
+TesseraWorld >> setSeed: aSeed groups: aGroupCount voters: aCount timing: aTiming delays: someDelays [
+	"aGroupCount groups of aCount voters each on aCount machines, every machine one voter of each group (T50; TM5's slice 5c), with Raft timing aTiming and network delays someDelays; the first group is named 'group-sim', as every world's one group was before, the further 'group-sim-2' and on."
+	time := 0.
+	events := TesseraEventQueue new.
+	random := TesseraSeededRandom seed: aSeed.
+	timing := aTiming.
+	delays := someDelays.
+	perGroup := aCount.
+	groupNames := ((1 to: aGroupCount) collect: [ :each | each = 1 ifTrue: [ 'group-sim' utf8Encoded ] ifFalse: [ ('group-sim-' , each printString) utf8Encoded ] ]) asArray.
+	voters := (1 to: aGroupCount * aCount) asArray.
+	stores := Dictionary new.
+	nodes := Dictionary new.
+	incarnations := Dictionary new.
+	groups := nil.
+	horizon := 0.
+	runReply := nil.
+	busy := nil.
+	log := OrderedCollection new.
+	configuration := nil.
+	configurations := Dictionary new.
+	homeOrder := OrderedCollection new.
+	directory := TesseraDirectory new.
+	homes := Dictionary new.
+	pending := Dictionary new.
+	deliveries := Dictionary new.
+	nextDelivery := 0.
+	dropped := Set new.
+	history := OrderedCollection new.
+	inboxes := Dictionary new.
+	clocks := Dictionary new.
+	seen := 0.
+	unincluded := OrderedCollection new.
+	lags := OrderedCollection new.
+	leases := nil.
+	handled := 0.
+	suspended := Dictionary new.
+	archive := Dictionary new.
+	silent := Set new
+]
+
+{ #category : #groups }
+TesseraWorld >> voterOf: aMachine group: aGroupNumber [
+	"The voter of group aGroupNumber that machine aMachine runs."
+	^ aGroupNumber - 1 * perGroup + aMachine
+]
+
+{ #category : #groups }
+TesseraWorld >> votersOfGroup: aGroupNumber [
+	"The voters of group aGroupNumber, ascending."
+	^ (aGroupNumber - 1 * perGroup + 1 to: aGroupNumber * perGroup) asArray
+]
+
+{ #category : #'instance creation' }
+TesseraWorld class >> spawnSeed: aSeed groups: aGroupCount voters: aCount timing: aTiming delays: someDelays [
+	"A world of aGroupCount groups of aCount voters each on aCount machines, every machine one voter of each group (T50; TM5's slice 5c), with Raft timing aTiming { electionMin. electionMax. heartbeat. batch } and network delays someDelays { min. max }, in simulated ticks; with one group, the world spawnSeed:voters:timing:delays: spawns."
+	^ (Actor spawn: self with: (ActorSpec build: [ :spec |
+		spec
+			name: 'tessera world';
+			arguments: { aSeed. aCount. aTiming asArray asReadOnlyCopy. someDelays asArray asReadOnlyCopy. aGroupCount } asReadOnlyCopy ])) reference
 ]

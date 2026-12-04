@@ -122,6 +122,20 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   and a store into a copy is `Rejected(ImmutabilityViolation)`. A turn that reads a staged object
   is no longer refused `NotAdmitted(UnstagedDependency)`.
 
+### Several groups in the simulated world (slice 5c)
+
+- **Two groups on the same three machines** (slice 5c; T50; §1.1.2, §1.2 rules 4 and 6): the
+  simulated world can host several groups of three voters, each machine running one voter of
+  each group; each group elects its own leader, keeps its own log and runs the homes the static
+  directory places in it. A stager's fetch reaches the other group's replica on the stager's
+  machine, signed under the machine's one credential, which has a role for each group, its
+  statement naming the supplier's group; with that group down, the staging ends
+  `NotAdmitted(UnstagedDependency)` at its deadline while the staging home's group goes on
+  committing. Only the first group holds the identity authority's leases, and the history is the
+  first group's: a gate configuration beyond `P0-default-22`'s one group. `TesseraGroupCase`
+  gains `groupCount`, `leaderOfGroup:` and `newHomeConfigurationInGroup:`; a run of one group is
+  unchanged.
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the

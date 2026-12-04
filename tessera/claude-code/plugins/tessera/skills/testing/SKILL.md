@@ -163,6 +163,11 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   `#otherGroup`, `#refused` past 64 homes, `#noLeader`); address it with the world's
   `invoke:operation:node:home:at:replyTo:`, `homeOf:home:`, `checkpoint:home:at:`. The selectors
   that name no home mean the first. `TesseraSeveralHomesTest` is the example.
+- **Several groups** (T50): `groupCount` above one runs that many groups of three voters on the
+  same three machines (voters 1 to 3, 4 to 6, …); `newHomeConfigurationInGroup:` (`ask:
+  #groupNames`) makes a home of another group, `leaderOfGroup:` reads its leader, and a stager
+  fetches from that group's replica on its own machine. Only the first group holds leases and
+  writes the history. `TesseraSeveralGroupsTest` is the example.
 - **Fetches** (§1.2 rule 5): the world's `fetch:node:home:at:replyTo:` delivers a stager's fetch
   `{ rootOid. limit. leastRevision }` to a replica of the object's home, which answers it at once
   with a `TesseraBundle`, signed by the voter's machine where it carries objects

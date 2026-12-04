@@ -177,4 +177,8 @@ and the disposition period (no less than 60 s); the tick interval with `T_retire
 quota; allocation blocks and ranges (`TesseraFurtherRangeTest`: ranges of 24 OIDs and 12 effect
 IDs, blocks of 2 and 1); leases across processes (20 s); Raft's timing in the lease cases (× 100);
 the staged-byte bound, the staging places and the staging deadline of a home's configuration
-(`withStagedBytes:places:deadline:`; `TesseraStagingTest`: 512 bytes, one place, 1 ms and 500 ms).
+(`withStagedBytes:places:deadline:`; `TesseraStagingTest`: 512 bytes, one place, 1 ms and 500 ms;
+`TesseraSeveralGroupsTest`: a deadline of 1 s). One configuration goes beyond `P0-default-22`'s one
+group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts two groups of three voters on the
+same three machines, so that a supplier's group can be down while the staging home's is not; its
+second group's voters hold no leases, since the identity authority's genesis names one group.

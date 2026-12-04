@@ -3534,3 +3534,33 @@ query still answers a send to another home's object `UndeclaredRead`), `deeplyIm
 reaching a declared mutable object of another home through a stand-in, which §1.1.3 makes
 `CrossHomeTransaction` and the port records as `ImmutabilityViolation`, and a dropped staging's
 evidence (rule 7's last item, with the floor's rise).
+
+**Slice 5c, several groups in the simulated world (2026-12-04; T50).** The simulated world hosts
+several groups of three voters on the same three machines (`spawnSeed:groups:voters:timing:delays:`),
+every machine running one voter of each group. The voters are numbered on from group to group —
+group g's are 3(g − 1) + 1 to 3g —, so that every key that named a node names a voter as before:
+its store, incarnation, timer and faults, and a replica's `{ node. home }`. A voter's peers are
+its group's voters, its log entries carry its group's name (`'group-sim'` for the first, as every
+world had, then `'group-sim-2'` and on), and it runs a replica of each home open in its group; a
+home's configuration names its group, which the static directory records, and a home of a group
+the world does not host is not opened. A stager's fetch travels between groups as within one, to
+the replica of the fetched home's group on the stager's own machine, and is lost where that voter
+is down. A machine signs with one credential, which carries a role `[1, g]` for each group whose
+voter it runs, and its statement names the supplier's group, which the stager checks against the
+directory's (rule 4). Two things stay the first group's. Its leases: the identity authority's
+genesis names one group, its machines and its lease facts (`leaseFacts`), so a further group's
+voters boot without a fence, as TM2's did — a gate configuration beyond P0-default-22's one group,
+which the profile's gate runs state; leases for further groups wait for an authority that
+registers them. And its log as a history sees it: the committed log, the archive of compacted
+entries and the inclusion lag are the first group's, so the history of a run of several groups
+covers the first group's homes. `TesseraSeveralGroupsTest`: each group elects its own leader and
+runs its own homes; a staging at the second group's home reaches the first group's replicas, and
+its turn reads the staged copy; with the first group down, the staging ends at its deadline as
+`UnstagedDependency` while the second group goes on committing — the ground of §7.2's cases of a
+group that does not answer (L2248), which 5d runs —; and a home of a group not hosted is refused.
+The case met what §2.1 implies of a group restarted whole: its new leader commits nothing of the
+earlier terms, and its replicas apply nothing, until it commits an entry of its own term, which a
+home's leader does at the first delivery that needs its readiness. Until then its replicas
+answer a fetch that nothing is published, so a staging from an idle restarted group ends
+`UnstagedDependency` again; the case asserts it, and the retry after a request at the restarted
+group's home commits.

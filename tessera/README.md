@@ -31,7 +31,9 @@ staging, is under way: several homes share one group (with the history format's 
 checker for it), a request declares what it reads at other homes, and a replica supplies what a
 stager fetches as a closure bundle under a statement of type 14, which a home's leader verifies
 and stages before the turn, within its staging places, bound and deadline, and the turn reads
-what was staged: a declared mutable object or an undeclared one rejects it as TESSERA says. The design record is
+what was staged: a declared mutable object or an undeclared one rejects it as TESSERA says; the
+simulated world hosts several groups on the same machines, and a staging reaches another group's
+replicas. The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
