@@ -41,10 +41,24 @@ the [roadmap](docs/roadmap.md), the administrator's decisions are in
 
 - **Ownership-controlled storage.** Possession of a reference and authority to access it are
   separate; every protected access is checked against the current logical process.
-- **Four levels of parallelism.** Implicit ordered speculation (Level 0; since 0.2 its restricted
-  form, speculative pure prefetch, behind `--level0`, since 0.3 its broader form, the continuation
-  run on as a chain of segments, behind `--level0=broad`, each off by default), futures, structured
-  task scopes and parallel collections, and tasks and actors — each with explicit semantics.
+- **Four levels of parallelism.** Processes run on many cores over one heap. Levels 1 to 3 are
+  explicit, each with its own semantics; Level 0 is an optimisation that must not change a
+  program's answer.
+  - **Level 0, implicit:** ordered speculation runs parts of an ordinary sequential program ahead
+    on other cores and keeps only what the sequential run would have produced. Since 0.2 its
+    restricted form (speculative pure prefetch) is behind `--level0`, since 0.3 its broader form
+    (the continuation run on as a chain of segments) behind `--level0=broad`; both are
+    experiments, off by default.
+  - **Level 1, futures:** `[ … ] future` runs a block as an independent child process and answers
+    a `Future`, whose `value` answers the result or signals the failure again, as often as asked.
+    `Task execute:` adds the controls: cancellation and priority.
+  - **Level 2, structured:** the children `scope fork:` makes in `TaskScope run: [ :scope | … ]`
+    cannot outlive the scope, which answers only after all of them have settled; a child's failure
+    cancels its siblings. `parallelCollect:`, `parallelDo:`, `parallelReduce:initial:` and
+    `parallelSort` run each element as such a child and answer in input order.
+  - **Level 3, actors:** `Actor spawn:` creates an actor that owns its state and runs one message
+    at a time from a bounded mailbox; `send:` is one-way, `request:` answers a `Task` for the
+    reply.
 - **Values and identities.** `Object` splits into `ValueObject` and `IdentityObject`; value
   equality and hashing are runtime-protected, not application methods.
 - **Transactions with execution-state rollback** and safe failure export across abort

@@ -49938,6 +49938,287 @@ under the exit stress, and `MANYTALK_JIT_CODE_BUDGET` at `4M` and `1M` on one wo
 exit stress and on 15 workers (1 083 to 24 406 flushes a run): each 2 009 passed, 0 failed, 130
 skipped, every outcome the oracle's.
 
+## J1c: the JIT on, the rows and the exits (WS-J1c)
+
+**Measured under the night's background load (D150's form; D164 (8)).** The hold, booked for 19:00,
+did not run then: the release machine slept on battery from about 19:07 to 21:45, before the driver
+had taken the lock. The integrator stopped it and booked it again for 23:15, after another
+session's full check. It waited for D55's rule (60 s below 5 %) and never met it: the machine read
+5 to 24 %. After its 30 minutes it started under D150's form, at 23:46: the start and every
+settle guard below 10 %, every run read at 5 % or more before or after it marked and repeated once,
+and the load recorded through the hold. The load read a median of 6.0 % (4 to 29 %); the system's
+monitors, a firewall agent, the terminal and the hold's own sampling recurred. The ratios are taken
+run by run within the hold, the arms alternating, so a steady load falls on every arm alike. Every
+reading carries that caveat.
+
+ADR-036 F's J1c (the administrator's decisions D164 and D167): the oracle, the stresses and the
+gates in `scripts/check.sh`, and these readings. J1c compiles nothing new. Its changes to the binary
+are off the step loop: the parse of `MANYTALK_GC_STRESS`, and one count in GC stress's branch, which
+runs only under that setting. So it reads no flag-off guard rows: J1b's stand, no row flagged (and
+on the administrator's Windows machine, WS-W5's). These rows read one binary with the JIT off and
+on, at one worker and at 15, beside and never a criterion, and the counts E.5 reads beside.
+
+**Fixed before any timed number** (the slice's records, hand-back 1, 2026-12-03): J1b's rows —
+`platform_costs`' eight `interp` rows, `Plain` among them (`tx_costs`' loop verbatim), and WS-J0A's
+two programs (the compiler over `OrderedCollection`'s methods, json's rendering and parsing) — each
+on the doit's own clock. One arm per layout, main's release build after batch AC, each run with the
+JIT off and with `--jit on`, at `--workers 1` and `--workers 15`: eight arms. Medians of five, after
+a warm-up of every arm; the arms alternate run by run, the order rotated each round and reversed
+every other. Then `MANYTALK_JIT_STATS` over each row once at L0, at each worker count, and over the
+image suite once on 15 workers, untimed.
+
+**The builds.** Each a release build of a `git archive` of `e1a21fcc` (main after batch AC) in a
+tree of its own, L1 with `-C metadata=placement-1` (ADR-026 C.1). Both trees built the same image
+byte for byte.
+
+| build | SHA-256 |
+|---|---|
+| `e1a21fcc` L0 | `76a3b4a76660ec9cdd5004eb6267d3be9ec825223ac7139193ca20973c80a27b` |
+| `e1a21fcc` L1 | `c08afb4545f7f94a3bc97b3f07a7de5abbae8beb02e2bb13e23ea8ed4f879fa2` |
+| the image | `ace79b38dda6eebe08353e268c2bddc54b0f9ec0116cc039f38df0d821d1d04d` |
+
+**The hold.** The lock was held from 23:46:36 to 00:23:28 (2 213 s), floor 4.27 % (3.3 to 5.4): 400
+timed runs and 80 warm-ups, 129 repeated for a mark, 109 kept marked, and 23 counting runs. Every
+command answered status 0 and every doit its check.
+
+**The readings** (milliseconds, the doit's own clock; σ the JIT-off arm's relative standard
+deviation over its five runs; "on / off" within one binary and one worker count):
+
+| row | layout | off, 1 worker | σ | on, 1 worker | on / off | off, 15 workers | σ | on, 15 workers | on / off |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `loop` | L0 | 268 | 1.6 % | 25 | 0.093 | 268 | 1.6 % | 25 | 0.093 |
+| `loop` | L1 | 264 | 0.7 % | 25 | 0.095 | 265 | 2.2 % | 26 | 0.098 |
+| `send` | L0 | 490 | 1.2 % | 39 | 0.080 | 488 | 1.4 % | 39 | 0.080 |
+| `send` | L1 | 491 | 2.7 % | 39 | 0.079 | 488 | 1.4 % | 39 | 0.080 |
+| `SmallInteger` | L0 | 327 | 2.2 % | 34 | 0.104 | 326 | 1.1 % | 34 | 0.104 |
+| `SmallInteger` | L1 | 319 | 1.0 % | 34 | 0.107 | 320 | 0.6 % | 34 | 0.106 |
+| `Float` | L0 | 538 | 2.3 % | 446 | 0.829 | 528 | 0.4 % | 459 | 0.869 |
+| `Float` | L1 | 525 | 1.2 % | 471 | 0.897 | 527 | 0.8 % | 453 | 0.860 |
+| `object` | L0 | 259 | 1.4 % | 177 | 0.683 | 262 | 1.9 % | 182 | 0.695 |
+| `object` | L1 | 258 | 0.5 % | 175 | 0.678 | 258 | 0.5 % | 176 | 0.682 |
+| `Array` | L0 | 417 | 1.1 % | 196 | 0.470 | 427 | 2.0 % | 197 | 0.461 |
+| `Array` | L1 | 414 | 1.4 % | 194 | 0.469 | 418 | 1.4 % | 198 | 0.474 |
+| `garbage` | L0 | 66 | 4.1 % | 58 | 0.879 | 67 | 2.4 % | 60 | 0.896 |
+| `garbage` | L1 | 66 | 4.7 % | 58 | 0.879 | 69 | 1.7 % | 59 | 0.855 |
+| `Plain` | L0 | 2 095 | 0.8 % | 602 | 0.287 | 2 108 | 0.5 % | 593 | 0.281 |
+| `Plain` | L1 | 2 096 | 0.5 % | 604 | 0.288 | 2 095 | 0.9 % | 596 | 0.284 |
+| compiler | L0 | 1 146 | 0.8 % | 577 | 0.503 | 1 148 | 0.9 % | 578 | 0.503 |
+| compiler | L1 | 1 154 | 1.0 % | 579 | 0.502 | 1 139 | 0.9 % | 578 | 0.507 |
+| json | L0 | 2 119 | 0.2 % | 854 | 0.403 | 2 120 | 0.6 % | 846 | 0.399 |
+| json | L1 | 2 108 | 0.5 % | 859 | 0.407 | 2 094 | 0.2 % | 846 | 0.404 |
+
+**What they read.** J1b's gains hold. `Plain` reads 0.28 to 0.29 of its JIT-off time, `send` 0.08,
+`loop` and `SmallInteger` about 0.10, the compiler 0.50 and json 0.40 (J1b: 0.29, 0.08, 0.10, 0.52,
+0.41, against its base). Fifteen workers read as one within about 5 % in every row: each row is one
+process's loop on one worker whatever the count, and the shared code region and its table cost
+nothing these rows show. `Array` 0.47, `Float` 0.83 to 0.90 and `garbage` 0.86 to
+0.90 read as in J1b.
+
+**`object` is the exception:** 0.68 (177 and 175 ms on one worker), where J1b's hold read 0.54 (140
+and 139 ms), on a path J1c does not change. An untimed look after the hold, at 00:24 under 8 to
+10 % load, alternated J1b's measured binaries (`a14a0d93`) with these on that row with the JIT on,
+one worker, and read 138 to 150 ms for both. In this hold's own order of the eight arms it read 138
+to 144 ms. The cause of the hold's 173 to 192 ms was not found, and per D75 it is not chased: the
+row is read beside, and outside the hold it reads as J1b's.
+
+**The counts beside** (`MANYTALK_JIT_STATS`, L0, one worker; 15 workers within a few counts of
+these, and compile times within 1 µs). "entries" counts entries into compiled code; "helper sends"
+counts sends through the runtime's send helper (a miss of the inline cache, a primitive's send, a
+`sendSpecial` case without a fast path); the exits are listed largest first.
+
+| row | methods compiled | bytecode bytes | code bytes | code / bytecode | µs / method | ns / bytecode byte | entries | helper sends | exits |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `loop` | 46 | 986 | 130 600 | 132 | 3.7 | 170 | 42 866 | 90 | budget 42 857, step_return 7, step_miss 1, result 1 |
+| `send` | 46 | 989 | 131 276 | 133 | 4.1 | 190 | 54 616 | 91 | budget 54 607, step_return 7, step_miss 1, result 1 |
+| `SmallInteger` | 46 | 1 002 | 132 392 | 132 | 3.5 | 162 | 50 641 | 90 | budget 50 632, step_return 7, step_miss 1, result 1 |
+| `Float` | 53 | 1 220 | 161 616 | 132 | 3.9 | 169 | 25 325 | 2 000 123 | budget 25 316, step_return 7, step_miss 1, result 1 |
+| `object` | 50 | 1 182 | 156 080 | 132 | 4.2 | 179 | 23 400 | 2 000 115 | budget 23 391, step_return 7, step_miss 1, result 1 |
+| `Array` | 50 | 1 184 | 156 032 | 132 | 4.1 | 175 | 33 158 | 2 000 117 | budget 33 149, step_return 7, step_miss 1, result 1 |
+| `garbage` | 55 | 1 184 | 161 388 | 136 | 3.7 | 172 | 1 666 | 100 143 | budget 1 657, step_return 7, step_miss 1, result 1 |
+| `Plain` | 45 | 1 188 | 157 852 | 133 | 5.6 | 212 | 138 228 | 7 045 555 | budget 138 218, step_return 7, step_miss 2, result 1 |
+| compiler | 630 | 26 957 | 3 461 452 | 128 | 4.1 | 96 | 109 292 | 5 549 962 | budget 64 510, step_nonlocal 43 786, step_return 992, step_miss 2 |
+| json | 148 | 4 664 | 594 880 | 128 | 4.1 | 129 | 135 120 | 11 314 168 | budget 135 110, step_return 7, step_miss 2, result 1 |
+| the suite (15 workers) | 18 704 | 854 207 | 118 031 816 | 138 | 5.7 | 124 | 6 402 514 | 352 976 522 | budget 4 358 760, step_return 1 392 651, result 320 711, step_nonlocal 153 267 |
+
+- **The code's size:** 128 to 138 bytes of arm64 code per bytecode byte. The templates inline every
+  check (the polls, the access check, the inline cache's probe, the store site's call). It is a
+  lever after J1, as the frozen region's stable addresses (B.7) are.
+- **The compile time:** 3.5 to 5.7 µs a method, 96 to 212 ns a bytecode byte, the programs' larger
+  methods costing less a byte: for the compiler's 630 methods about 2.6 ms, beside its run's 577 ms.
+- **The exits:** nearly all are the quantum's end (`budget`), each a turn of `run_jit`, plus the
+  compiler's 43 786 non-local returns, which the unwinder takes. The returns that exit
+  (`step_return`) are a handful a row, and 1.4 M in the suite.
+- **Sends through the helper:** `Float`, `object` and `Array` send one primitive a loop iteration
+  through it (2 M a row), `Plain` 7.0 M, json 11.3 M and the compiler 5.5 M. A primitive's send
+  through the helper is the lever these rows point at (J1b's notes, the roadmap's "Levers after
+  J1").
+
+## J1b and J1c on the administrator's Windows machine (WS-W5)
+
+**The JIT off on x86-64 again, after J1b and J1c** (2026-12-03 from 22:14, the administrator's
+Windows machine, offered for the night at 22:04). J1b (compiled sends and returns, main `a7221c79`)
+changed code every build runs, the JIT off included — `mt-process`'s frame, `mt-platform`'s code
+region, the interpreter's send and return —, and J1c (the gates in `check.sh`, main `e1a21fcc`)
+added Rust as well: `manytalk`'s session (a setting reported and ignored, GC stress proved in
+force), `mt-heap`, `mt-interp`'s `jit.rs`. On Windows both had been checked by clippy for
+`x86_64-pc-windows-msvc` alone. There the JIT stays off: `--jit on` gives one notice and the session
+runs interpreted (ADR-036 C.1, D164 (5)). Every x86-64 build below is the toolchain the repository
+names (`stable`, rustc 1.99.1 `58cf8f9c3`, the Mac's).
+
+**Correctness** (untimed; a clone of main `e1a21fcc` built with the repository's flags):
+
+- `cargo test --release -p mt-core -p mt-platform -p mt-jit -p mt-process -p mt-interp -p mt-heap`:
+  679 passed, 0 failed, 2 ignored (`mt-heap`'s ephemeron pause reading, a release measurement for a
+  quiet machine, and `mt-platform`'s owner-only test that needs a token able to give a file another
+  owner); in debug the same and four `should_panic` tests of debug builds, 683 passed. On x86-64
+  `mt-jit` runs 8 of its tests, those that run compiled code (its module `arm64`) being macOS on
+  arm64's, and `mt-interp`'s `tests/jit.rs` (8, WS-K60's fix in their helper) return at once where
+  no region is given, as they say.
+- `cargo test --release -p manytalk --test jit` (J1b's two tests, J1c's third): the three pass, in
+  debug too, and none skips here: the doits of compiled sends and returns answer under `--workers 1
+  --jit on`, the exit stress, a 16K code budget, both, and four workers as under the reference
+  executor — here interpreted, the test's reading of the JIT's counts being macOS on arm64's alone
+  —; the epoch test's future ends on four workers with `--jit on`; and a malformed
+  `MANYTALK_GC_STRESS` is reported ignored while a valid one is counted (`gc_stress=`), which the
+  test asks of any platform.
+- The image suite (2 139 tests, the clone's release binary and its image), each run against
+  `--reference` through `tools/level0_diff.py results`: the default settings, `--workers 1 --jit on`
+  and, beside, `--parallel --jit on` (63 workers): each 2 009 passed, 0 failed, 130 skipped, every
+  outcome the oracle's (101 s under the reference executor, 96 s under the default, 103 s on one
+  worker, 106 s on 63). Under `--jit on` the suite's standard error held one line, the notice.
+- **The notice**, as WS-W4 read it: `manytalk: the JIT is off: Windows' executable memory comes with
+  slice J2 (ADR-036 C.1)` on standard error, once a session — `run --workers 1 --jit on`, the same
+  through `MANYTALK_JIT=on` and with the options before the command, `--parallel --jit on` on 63
+  workers, `verify --fixpoint --package Kernel-Objects --parallel --jit on`, the suite's two runs —,
+  and none with `--jit off`, without the flag, or under the reference executor with
+  `MANYTALK_JIT=on`. The exit status is the JIT off's: 0 with the answer `7`, 1 for an unhandled
+  `Error`, 1 for a syntax error, 0 for the fixpoint; `--jit on` under the reference executor is the
+  usage error, exit status 2, as on the Mac.
+- **`MANYTALK_JIT_STATS` where the JIT is off**: the session writes its one line as the command
+  returns, `jit-stats: <the command line>: compiled=0 refused=0 … entered=0 ic_fills=0 … flushes=0
+  exit_…=0 … gc_stress=0`, every count 0, beside the notice under `--jit on` (one worker and 63) and
+  alone without the flag and under the reference executor; with `MANYTALK_GC_STRESS=50` it counts
+  the collections forced (`gc_stress=318`), the JIT's counts 0; with `MANYTALK_JIT_STRESS=exit` and
+  `MANYTALK_JIT_CODE_BUDGET=1M` no setting is reported ignored, the counts 0; to a file it appends
+  the same line.
+- **`check.sh`'s JIT block** is not run on Windows, but its detection was, by hand: the clone's
+  lines from `jit_clean=(` to the failure's `exit 1`, verbatim, in the machine's Git Bash with the
+  clone's release binary (`./target/release/manytalk`, which Git Bash finds as `manytalk.exe`) and
+  the image at `target/check-level0/kernel.mtimage`, the JIT's settings set outside and cleared by
+  `jit_clean`. `uname -sm` answers `MINGW64_NT-10.0-26300 x86_64`, not `Darwin arm64`, so the step
+  prints its skip line, with the notice it got from `--parallel --jit on --eval nil`: `check.sh: the
+  JIT's gates skip on this system (MINGW64_NT-10.0-26300 x86_64), where --jit on runs interpreted
+  until slice J2: manytalk: the JIT is off: Windows' executable memory comes with slice J2 (ADR-036
+  C.1)`.
+- `cargo build --target aarch64-pc-windows-msvc -p manytalk` builds (debug, 13 s; the target is
+  installed for the toolchain `1.99.1`, the same rustc, so the build ran as `cargo +1.99.1`), and
+  `tools/pe_imports.py --machine arm64` reads an arm64 executable with the 8 MiB stack.
+
+**The flag-off guard rows** (B.9's rule as WS-J1a and WS-W4 applied it, written into the slice's
+records at 22:09, before any timed number): the rows — `platform_costs`' eight `interp` rows,
+`Plain` among them, and WS-J0A's two programs, the compiler and json, as WS-W4 ran them, each doit's
+own clock —; the arms — main `3b1c0109` (J1a, WS-W4's second arm) against main `e1a21fcc`, the JIT
+off (no flag) —, at L0 and L1; medians of five, the arms alternating run by run, a warm-up of each
+first, a whole row inside one hold; the reference executor and one worker of the parallel executor,
+as WS-W4's holds; **a row above 1.03 at both layouts is flagged** to the integrator, who takes it to
+the administrator before J2 builds on it (no merge criterion: both are merged). Between the arms the
+code changed by J1b, WS-K60 and J1c alone: `git diff --stat 3b1c0109 e1a21fcc -- crates` names 17
+files (3 967 lines added, 553 removed), changed by WS-J1b's eight commits, WS-K60's test fix
+(`mt-interp`'s `tests/jit.rs`), WS-J1c's `00c32ef4` and two commits of records to this file (`git
+log --full-history --no-merges 3b1c0109..e1a21fcc -- crates Cargo.lock`); outside `crates/`
+documents, `scripts/check.sh` and `tools/level0_diff.py` with its tests; `corpus/`, `web/`,
+`Cargo.lock` and the build's settings are unchanged, so every arm built the same image.
+
+**The builds**: each a release build of a `git archive` of its commit in a tree of its own,
+`RUSTFLAGS` the repository's flags for the target (the static C runtime, the 8 MiB main stack) with
+the linker's map, L1 with `-C metadata=placement-1` besides (ADR-026 C.1), as WS-W4 built its arms
+(`3b1c0109`'s builds differ from WS-W4's by the work directory's path in them); every arm ran one
+image, `3b1c0109`'s L0 build's, which all four built byte for byte, as WS-W4's arms and the release
+machine's did.
+
+| build | SHA-256 |
+|---|---|
+| `3b1c0109` L0 (base) | `1d6a39f3487f9058be89942b260fafd29a5072f2d67fe7e7ff49064a9d7ecebc` |
+| `3b1c0109` L1 (base) | `fff438ffda8fb3eaa76e6fa0b96417c851818cce68c0315a8d3162e82836d8db` |
+| `e1a21fcc` L0 | `90ece08f370540c9ad254c0e146c356775e04aa799e62ce04bc786de1815f7e8` |
+| `e1a21fcc` L1 | `d4b9b430620d60caf67fe5fbba88bd4255c671e45b10c7efdf83f20dbac7bb52` |
+| the image | `ace79b38dda6eebe08353e268c2bddc54b0f9ec0116cc039f38df0d821d1d04d` |
+
+**The rule on this machine** (D55 as the coordinator's ruling of 2026-11-27 applies it, as WS-W4's
+holds did): ProBalance off, no `cargo`, `rustc` or `manytalk` process running, then the floor rule
+— ten readings of `tools/machine.py`'s total CPU over 2 s each, their median below 1 % —, the work
+directory's `MEASURING` through the hold, at most 55 minutes; a settle guard before each run (up to
+60 s for a reading below 1 %) and a reading after it; a run read at 1 % or more marked and run once
+more, the second kept; two failed settle guards in a row void the hold. As in WS-W4's third series
+the rows ran whole, in a fixed order — `Plain` and `send` first under both executors, then the two
+programs, then the other rows —, a row taken only if nine minutes of the hold were left. The machine
+was quieter than the night before (its readings' median 0.33 %, WS-W4's 0.97 %): the floor rule came
+after four minutes, and one hold ran every row, no settle guard failing:
+
+| hold | taken – released | the start | what ran | runs (repeated after a mark, kept marked) | readings around the runs |
+|---|---|---|---|---|---|
+| H1 | 22:38:45 – 23:09:02 (30.3 min) | the floor rule met after 243 s (0.56 %) | the twenty rows: ten under the reference executor, ten on one worker | 400 timed runs and 80 warm-ups (11, 8) | 0.20 to 7.71 %, median 0.33 % |
+
+Every command answered status 0 and every doit its check.
+
+**The readings** (milliseconds, the doit's own clock; σ the base's relative standard deviation over
+its five runs; the ratio `e1a21fcc`'s median over `3b1c0109`'s):
+
+| executor | row | layout | `3b1c0109` | σ | `e1a21fcc` | ratio |
+|---|---|---|---:|---:|---:|---:|
+| reference | `loop` | L0 | 356 | 2.6 % | 353 | 0.992 |
+| reference | `loop` | L1 | 365 | 2.9 % | 354 | 0.970 |
+| reference | `send` | L0 | 670 | 1.7 % | 667 | 0.996 |
+| reference | `send` | L1 | 671 | 0.8 % | 660 | 0.984 |
+| reference | `SmallInteger` | L0 | 422 | 2.8 % | 420 | 0.995 |
+| reference | `SmallInteger` | L1 | 440 | 1.3 % | 417 | 0.948 |
+| reference | `Float` | L0 | 938 | 1.1 % | 926 | 0.987 |
+| reference | `Float` | L1 | 954 | 1.3 % | 952 | 0.998 |
+| reference | `object` | L0 | 356 | 0.4 % | 355 | 0.997 |
+| reference | `object` | L1 | 366 | 1.2 % | 355 | 0.970 |
+| reference | `Array` | L0 | 563 | 1.3 % | 565 | 1.004 |
+| reference | `Array` | L1 | 565 | 0.9 % | 557 | 0.986 |
+| reference | `garbage` | L0 | 72 | 1.0 % | 73 | 1.014 |
+| reference | `garbage` | L1 | 73 | 1.1 % | 72 | 0.986 |
+| reference | `Plain` | L0 | 2 570 | 1.7 % | 2 623 | 1.021 |
+| reference | `Plain` | L1 | 2 606 | 0.5 % | 2 596 | 0.996 |
+| reference | compiler | L0 | 1 458 | 0.5 % | 1 465 | 1.005 |
+| reference | compiler | L1 | 1 481 | 0.4 % | 1 473 | 0.995 |
+| reference | json | L0 | 2 657 | 0.3 % | 2 699 | 1.016 |
+| reference | json | L1 | 2 704 | 1.5 % | 2 690 | 0.995 |
+| one worker | `loop` | L0 | 348 | 1.0 % | 348 | 1.000 |
+| one worker | `loop` | L1 | 359 | 1.8 % | 346 | 0.964 |
+| one worker | `send` | L0 | 646 | 1.3 % | 658 | 1.019 |
+| one worker | `send` | L1 | 678 | 1.5 % | 648 | 0.956 |
+| one worker | `SmallInteger` | L0 | 410 | 0.6 % | 408 | 0.995 |
+| one worker | `SmallInteger` | L1 | 422 | 2.0 % | 411 | 0.974 |
+| one worker | `Float` | L0 | 942 | 0.1 % | 920 | 0.977 |
+| one worker | `Float` | L1 | 948 | 1.4 % | 938 | 0.989 |
+| one worker | `object` | L0 | 353 | 0.8 % | 351 | 0.994 |
+| one worker | `object` | L1 | 361 | 0.5 % | 352 | 0.975 |
+| one worker | `Array` | L0 | 567 | 2.2 % | 557 | 0.982 |
+| one worker | `Array` | L1 | 559 | 0.8 % | 554 | 0.991 |
+| one worker | `garbage` | L0 | 69 | 4.4 % | 69 | 1.000 |
+| one worker | `garbage` | L1 | 68 | 5.4 % | 70 | 1.029 |
+| one worker | `Plain` | L0 | 2 538 | 0.9 % | 2 595 | 1.022 |
+| one worker | `Plain` | L1 | 2 602 | 0.9 % | 2 579 | 0.991 |
+| one worker | compiler | L0 | 1 442 | 1.2 % | 1 451 | 1.006 |
+| one worker | compiler | L1 | 1 475 | 1.7 % | 1 460 | 0.990 |
+| one worker | json | L0 | 2 622 | 0.4 % | 2 682 | 1.023 |
+| one worker | json | L1 | 2 684 | 0.4 % | 2 662 | 0.992 |
+
+**The rule: no row flagged.** With the JIT off the forty rows and layouts read 0.948 to 1.029 of
+J1a's, none above 1.03 at either layout. The highest, `garbage` on one worker at L1 (1.029: 70 ms
+against 68, the base's σ 5.4 %), reads 1.000 at L0. `Plain` reads 1.021 and 0.996 under the
+reference executor and 1.022 and 0.991 on one worker, json 1.016 and 0.995, 1.023 and 0.992, the
+compiler 1.005 and 0.995, 1.006 and 0.990, `send` 0.996 and 0.984, 1.019 and 0.956. The layouts
+disagree in sign rather than share a shift: at L0 the rows read 0.977 to 1.023, at L1 0.948 to
+1.029, every row at L1 but that `garbage` at or below J1a's, J1a's L1 build being the slower of its
+two in 18 of the 20 rows. So on x86-64 the one change J1b made to the flag-off path — `send_at`'s
+prelude and activation through two `#[inline(always)]` functions (ADR-036's WS-J1b notes) — and
+J1c's session settings show in no row beyond the layouts' spread, and `send`, which J1a's frame
+record had raised by about 2 % on this machine (WS-W4), is not raised again.
+
 ## Commands
 
 ```

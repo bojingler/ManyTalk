@@ -1789,6 +1789,28 @@ slower than the interpreter), `Array` 0.46, `object` 0.54, `Float` 0.85 to 0.88,
 go through the interpreter's own send, gain least; J1c reads the rows again with the oracle and the
 gates.
 
+**On the administrator's Windows machine, with J1c** (slice WS-W5, 2026-12-03 from 22:14 to 23:09;
+`crates/mt-conformance/benches/RESULTS.md`, "J1b and J1c on the administrator's Windows machine
+(WS-W5)"): J1b's and J1c's first build and run on x86-64, where clippy had been their only check.
+Correctness on main `e1a21fcc`: the tests of `mt-core`, `mt-platform`, `mt-jit`, `mt-process`,
+`mt-interp` and `mt-heap` in release and debug (679 and 683 passed, none failed; `mt-jit`'s tests
+that run code are macOS on arm64's, and `mt-interp`'s `tests/jit.rs` return where no region is
+given), and `manytalk`'s `tests/jit.rs`, whose three tests run there, interpreted, and pass; the
+image suite under the default settings, `--workers 1 --jit on` and `--parallel --jit on` (63
+workers), each 2 009 passed, 0 failed, 130 skipped, every outcome the reference executor's; C.1's
+notice, `manytalk: the JIT is off: Windows' executable memory comes with slice J2 (ADR-036 C.1)`,
+once a session, the exit status unchanged; `MANYTALK_JIT_STATS` writing its line with every JIT
+count 0; `check.sh`'s detection, run by hand in the machine's Git Bash: `uname -sm` answers
+`MINGW64_NT-10.0-26300 x86_64`, so the JIT's gates print their skip line with that notice; `cargo
+build --target aarch64-pc-windows-msvc -p manytalk` builds. The flag-off guard rows, B.9's rule as
+WS-J1a and WS-W4 applied it (main `3b1c0109` against `e1a21fcc`, between them J1b's, WS-K60's and
+J1c's code alone; L0 and L1; medians of five, the arms alternating; the reference executor and one
+worker; the machine's floor rule, one hold): **no row flagged**. The forty read 0.948 to 1.029, none
+above 1.03 at either layout — L0 0.977 to 1.023, L1 0.948 to 1.029 —; `Plain` 0.991 to 1.022,
+`send` 0.956 to 1.019, the two programs 0.990 to 1.023: what J1b changed on the flag-off path shows
+in no row beyond the layouts' spread on x86-64, and `send` is not raised beyond the 2 % J1a gave it
+there.
+
 ## Implementation notes (slice WS-J1c: the oracle, the stresses and the gates, 2026-12-03)
 
 F's J1c, built on the branch `ws-j1c` from main a7221c79 (J1a and J1b merged): the correctness runs
@@ -1953,3 +1975,16 @@ note gains J1b's two compiled stores (the outer temporaries' and a linked return
 materialised `Context`, both through `emit_ref_store`) and the gate with its seeded bypass;
 ADR-034's A.5 note gains J1b's weak array in place of `Interpreter::jit_methods`, which it named;
 ADR-011's note holds as run (`MANYTALK_JIT=on` leaves a reference run interpreted, `compiled=0`).
+
+**The readings** (`RESULTS.md`, "J1c: the JIT on, the rows and the exits (WS-J1c)"; one hold under
+D150's form, 2026-12-03 23:46 to 2026-12-04 00:23, after the 19:00 booking was lost to the release
+machine's sleep on battery). No flag-off guard rows: the binary's changes are off the step loop, as
+above. One binary of main `e1a21fcc` at L0 and L1, the JIT off and on, at one worker and at 15:
+`Plain` 0.28 to 0.29 of its JIT-off time, `send` 0.08, `loop` and `SmallInteger` about 0.10, the
+compiler 0.50, json 0.40, `Array` 0.47, `Float` 0.83 to 0.90, `garbage` 0.86 to 0.90: J1b's gains
+held, and 15 workers read as one within about 5 %. `object` read 0.68 where J1b's hold read 0.54;
+an untimed look after the hold read J1b's and this binary alike at J1b's value, and the hold's
+reading stays unexplained (D75; the row is read beside). Beside (E.5): 128 to 138 bytes of code per
+bytecode byte, 3.5 to 5.7 µs of compile time a method, exits nearly all the quantum's end, and
+primitives sent through the send helper 2 M times in `Float`, `object` and `Array`: the code's size
+and a primitive's send through the helper stay the levers after J1 that J1b's notes name.

@@ -47,13 +47,16 @@ series (D45).
   - one code table shared by the workers, the region flushed whole when full
     (`MANYTALK_JIT_CODE_BUDGET`).
 
-  With the JIT off, no guard row is above 1.03 at both layouts. With it on, on one worker, `Plain`
-  takes 0.29 of its time, `send` 0.08, and the compiler and json programs 0.52 and 0.41.
-- **The JIT's gates, J1c's first half** (WS-J1c): `scripts/check.sh` runs the image suite, the
-  stage-6 soak selection, the Level 0 workloads and the timed rows' final state with the JIT on
-  against the reference executor, beside the exit stress, a small code budget, GC stress and the
-  verifying build. Each run must show compiled code entered and its settings in force. It adds
-  about 3 minutes to the check.
+  With the JIT off, no guard row is above 1.03 at both layouts, on the release machine and on the
+  administrator's Windows machine (WS-W5). With it on, on one worker, `Plain` takes 0.29 of its
+  time, `send` 0.08, and the compiler and json programs 0.52 and 0.41.
+- **The JIT's third part, J1c** (WS-J1c): `scripts/check.sh` runs the image suite, the stage-6 soak
+  selection, the Level 0 workloads and the timed rows' final state with the JIT on against the
+  reference executor, beside the exit stress, a small code budget, GC stress and the verifying
+  build. Each run must show compiled code entered and its settings in force. It adds about 3
+  minutes to the check. Read at one worker and at 15, J1b's gains held (`Plain` 0.28 to 0.29, the
+  programs 0.40 and 0.50), 15 workers within about 5 % of one; the code takes 128 to 138 bytes per
+  bytecode byte and 3.5 to 5.7 µs a method to compile.
 - **Fixes:**
   - the MCP walkthrough's problems found at 0.7.0 (WS-MC5);
   - a macOS network read (WS-K55);
@@ -70,18 +73,18 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J1c's second half: the readings with the JIT on, at one and 15 workers, with the exits by cause, the compile time and the code's size | ADR-036 F, E.5 | next: one hold at night (the gates are on `main`) | — |
-| 2 | J2: x86-64 and Windows (templates, the region by dual mapping, the gates on Windows) | ADR-036 F, C.3 | open since J1b (ADR-036's order) | the administrator's Windows visits, each told a day ahead |
-| 3 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | after J1c | — |
-| 4 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
-| 5 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
+| 1 | J2: x86-64 and Windows (templates, the region by dual mapping, the gates on Windows) | ADR-036 F, C.3 | next: J2a on the Mac (the encoder, the templates, Windows' region), then a build-and-suite visit and a readings visit on Windows | the administrator's Windows visits, each told a day ahead |
+| 2 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | open (J1c is done) | — |
+| 3 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
+| 4 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
+| 5 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
 | 6 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
 | 7 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 8 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
 | 9 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
 | 10 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
 
-### The JIT (items 1 to 5)
+### The JIT (items 1 to 4)
 
 - **Its constraints:** the engine plan's section 3.
   - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
@@ -89,7 +92,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - The JIT is off by default until J5's go/no-go (D164 (2)).
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
-- **Its sizes:** J1c M, J2 M to L, J3 L, J4 S, J5 M.
+- **Its sizes:** J2 M to L, J3 L, J4 S, J5 M.
 - **Its platforms:**
   - arm64 macOS first, x86-64 Windows second (J2);
   - Windows on arm64 keeps compiling;
@@ -103,7 +106,25 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - the barrier's removal;
   - T2 and T3, after J5's readings.
 
-### After the JIT (items 6 to 10)
+### Round L, the everyday library (item 5; D168)
+
+- **What the corpus lacks today:** no audit against ANSI's protocols; ANSI's `Bag`,
+  `SortedCollection`, `ScaledDecimal`, `DateAndTime`, `Duration` and file streams; `allInstances`,
+  `allInstVarNames`, `assert` outside tests, `printString:`, `deepCopy`, a process-local `Random`;
+  date and time beyond the clocks' milliseconds; files beyond whole ones and a network client;
+  Markdown. `Json`, `Base64`, `Hex` and `Sha1` sit in `Web-Server`.
+- **Its slices:**
+  - L0, the audit: ANSI's protocols, selector by selector, and the everyday selectors of the
+    classic dialects, each present, different (with its compatibility row) or missing;
+  - L1, reflection and basics, `SortedCollection`, `Bag` and `Stack` in the kernel;
+  - L1b, `allInstances` within what the caller may see (§28.4), an ADR first;
+  - L3, `Date`, `Time`, `DateAndTime` and `Duration` as values, ISO 8601, fixed offsets;
+  - L6, the encodings in a library package, and Markdown;
+  - L4, files, and L5, a network client, after the TESSERA branch's merge, on its primitives.
+- **Its rules:** the corpus's (ADR-009 P8 to P11, D9). Everything the round adds sees only what the
+  caller may see. Each slice reports the image's growth and the check's added time.
+
+### After the JIT and round L (items 6 to 10)
 
 - **Waiting workers beside the copy:** a collection paused longer with workers waiting beside the
   copy threads. On the administrator's Linux machine, 127 − k waiting workers beside k copy threads
@@ -132,6 +153,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
     ([compatibility-plan.md](compatibility-plan.md));
   - persisted non-quiescent images;
   - a Linux VM;
+  - Unicode text: character properties, case mapping and normalisation (D168);
   - debugger edit and restart.
 
   Its parcels supply the larger corpus the levers want.
