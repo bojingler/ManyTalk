@@ -1605,6 +1605,15 @@ mod running {
     }
 
     /// A function answering 42 written and published, called (C.5 item 2).
+    ///
+    /// No serialising step (B.6's `isb` or `cpuid`) before the calls, as the review's note 6 asks
+    /// it stated (slice WS-J2b): the thread that writes the code runs it — on arm64
+    /// `sys_icache_invalidate`, which `publish` calls, makes the range coherent for this thread
+    /// (Apple's documentation, C.2), and on x86-64 the call through a pointer is the Intel SDM's
+    /// first option for self-modifying code (Vol. 3A 8.1.3: a jump to the new code; the processor
+    /// detects the store by its physical address, through the writable view too); the other
+    /// thread of [`published_code_runs_and_another_thread_runs_it_while_this_one_writes`] runs
+    /// only code published before it was spawned. B.6's step is for code another thread wrote.
     fn published_42() -> (CodeRegion, usize) {
         let mut region = CodeRegion::new(1 << 16).expect("a code region");
         let bytes = answering(42);

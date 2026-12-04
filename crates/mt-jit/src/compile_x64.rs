@@ -1528,6 +1528,11 @@ mod tests {
         region.base() + at
     }
 
+    /// Each template written, published and run by this thread: no serialising step (`cpuid`) is
+    /// needed before the calls, as the review's note 6 asks it stated (slice WS-J2b) — the call
+    /// through a pointer is the Intel SDM's first option for self-modifying code (Vol. 3A 8.1.3:
+    /// a jump to the new code; the store through the writable view is detected by its physical
+    /// address). B.6's `cpuid` is for code another thread wrote.
     #[test]
     fn the_special_selector_templates_compute_as_the_interpreter() {
         let mut region = mt_platform::CodeRegion::new(1 << 20).expect("a dual-mapped region");
