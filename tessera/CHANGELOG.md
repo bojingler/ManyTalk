@@ -49,7 +49,9 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   lists them in its header, each with its operation specification, initial state and first
   reservations; every invocation names its home; the entries are the group's log, each with its
   home and that home's revision; a binding and a query carry their declared dependencies
-  (`declared`). A simulated run of several homes is written in it, a run of one in version 2 as
+  (`declared`); a delivery may be refused `UnstagedDependency` or `LimitExceeded(stagedBytes)`
+  (§1.2 rules 3 and 6). Version 3 grows with TM5's slices, none changing what an earlier one's
+  history means. A simulated run of several homes is written in it, a run of one in version 2 as
   before.
 - **A home's creation is a `PlacementControl` entry** (slice 5a4; §2.1): the home's open
   committed its root as an `Installation`, a move's transition in §2.1, which types `HomeCreate`

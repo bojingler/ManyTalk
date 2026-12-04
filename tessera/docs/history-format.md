@@ -52,9 +52,14 @@ compaction, the ledger of elapsed time, checkpoints, further reservations; TESSE
   with the same `root` and `published`. Version 3 has no `installation`.
 - **A binding and a query carry `declared`**, edition 16's declared dependencies (BIND's and
   QUERY's last element, §1.2 rule 2), always present, `[]` when the request declares nothing.
+- **Two refusals** of a delivery (§1.2, rules 3 and 6): `notAdmitted` with `"UnstagedDependency"`
+  or `"LimitExceeded(stagedBytes)"`.
 - What stays a home's own: its keys, its operation specification and state, its allocation blocks
   and reservations, its retirements, ticks, checkpoints and inclusion records, and the sessions
   closed at it (below, 'Several homes').
+- Version 3 is milestone TM5's. Its later slices may add to it (the staging of declared
+  dependencies, observations of publication), each addition named here with its slice, and none
+  changes what a history of an earlier slice means.
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1` or `shop-1`, and `initial` is that specification's starting state; and a stale read
@@ -205,8 +210,11 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
   parentheses: `"QueueFull"`, `"LimitExceeded(transitionBytes)"`, `"LimitExceeded(resultBytes)"`
   (Appendix A, 'Bound exceeded'), `"AllocationExhausted"` (§1.1.1), `"ResourceExhausted"` (§2.4:
   the general normal budget full), `"BindingNotRetained"` (§6.2), `"SessionUnverified"` (§1.4 'A
-  session at a home', and for a `close`, §1.5). It says that this delivery proposed nothing and will
-  not execute (§1.4). A reason that §1.4 requires recorded is never a refusal.
+  session at a home', and for a `close`, §1.5); in version 3 also `"UnstagedDependency"` (§1.2
+  rules 3 and 6: a declared dependency not staged, an attempt shed early among them) and
+  `"LimitExceeded(stagedBytes)"` (§1.2 rule 6: the declared dependencies do not fit the staged-byte
+  bound). It says that this delivery proposed nothing and will not execute (§1.4). A reason that
+  §1.4 requires recorded is never a refusal.
 - `bindingNotRetained`, `malformed`, `unauthorized`. `bindingNotRetained` means what `notAdmitted`
   with `"BindingNotRetained"` means.
 - `closedSession` (§1.4 rule 4): the key's session is closed at the home and the key has no
