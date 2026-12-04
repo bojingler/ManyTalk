@@ -5,7 +5,8 @@ format of `tessera/docs/history-format.md`, one per case of TESSERA §7.2's orac
 version 2 of the format (slice tessera-history-v2) one per check of §1.5 and §1.1.1 that it adds,
 and (slice tessera-history-v2b) for the operation specification `shop-1`, the invocation `close`
 and stale reads (§2.3); and (slice tessera-checker-v3) histories of version 3, several homes in one
-group (§1.1.2), written by `Group`, each home with its own revision, keys, receipts and blocks.
+group (§1.1.2), written by `Group`, each home with its own revision, keys, receipts and blocks; and
+(TM5's slice 5e1) version 3's observations of publication (§2.3 'Observations of publication').
 
 A history is written in version 1 unless it holds an entry or an invocation that only version 2
 knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
@@ -1892,6 +1893,20 @@ class Group:
             {"observation": "read", "query": query3_digest(query), "result": result},
         )
 
+    def publication(self, home: int) -> tuple[int, int]:
+        """An observation of publication of the home (OBP, §2.3 'Observations of publication'),
+        which records its revision alone (§2.1); its answers are not in the log."""
+        return self.entry(home, "strictObservation", {"observation": "publication"})
+
+    def noop(self, home: int) -> tuple[int, int]:
+        return self.entry(home, "noOp", {})
+
+    def tick(self, home: int, advance: int = 100_000) -> tuple[int, int]:
+        """A tick of the home (§1.5): the committed position the last entry's index, then the
+        timer's reading, `advance` microseconds after the last."""
+        self.reading += advance
+        return self.entry(home, "tick", {"committed": self.index, "reading": self.reading})
+
     def include(self, home: int) -> tuple[int, int]:
         """A checkpoint's cut entry of the home, then its verified inclusion on three voters."""
         self.entry(home, "checkpointControl", {"control": "cut"})
@@ -2292,6 +2307,88 @@ def r_v3_closed_at_other_home(g: Group):
 
 
 @fixture3
+def a_v3_publication_observations(g: Group):
+    """§2.3 'Observations of publication' (TM5's slice 5e1): home 3 makes observations of
+    publication interleaved with its other state-dependent entries, never two in a row among
+    them: one after its creation, one after a sale, one after a NoOp that took the slot first
+    (finding 9 of ADR-T01's TM5 notes), and one after a strict read that a tick precedes (a tick
+    takes no slot). Home 2's observation stands next to home 3's in the log, and home 2's slot
+    is its own (§2.3 L971: the entries of other homes are not counted). The sale and the read are
+    answered at their own entries, never at an observation of publication, which answers no
+    caller of its home."""
+    h2, h3 = g.home(2), g.home(3, initial={"count": 1})
+    g.open(2)
+    g.open(3)
+    g.publication(3)
+    g.publication(2)
+    g_request(
+        g,
+        3,
+        "bob",
+        1,
+        "b-1",
+        key("bob", 6, "order-b"),
+        binding3("sellOneFor:", ["order-b"], h3.root),
+        ("committed", 0, [ship("order-b")]),
+    )
+    g.publication(3)
+    g.noop(3)
+    g.publication(3)
+    q = h3.count()
+    g.invoke(3, "dave", 2, "d-1", "query", query=q)
+    g.tick(3)
+    _, r = g.read(3, 0, q)
+    g.reply(2, "d-1", {"kind": "read", "result": 0, "revision": r})
+    g.publication(3)
+    g_request(
+        g,
+        2,
+        "alice",
+        3,
+        "a-1",
+        key("alice", 5, "restock-1"),
+        binding3("replenish:", [2], h2.root),
+        ("committed", 2, []),
+    )
+    g.publication(2)
+
+
+@fixture3
+def r_v3_adjacent_publication_observations(g: Group):
+    """§2.3 L971 'Within two entries': two observations of publication of home 3 with no other
+    entry of its slot between them; a completion of home 2 and a tick of home 3 stand between them
+    in the log, and neither is counted."""
+    h2, h3 = g.home(2), g.home(3)
+    g.open(2)
+    g.open(3)
+    g.publication(3)
+    g_request(
+        g,
+        3,
+        "bob",
+        1,
+        "b-1",
+        key("bob", 6, "restock-b"),
+        binding3("replenish:", [1], h3.root),
+        ("committed", 1, []),
+    )
+    g.publication(3)
+    g_request(
+        g,
+        2,
+        "alice",
+        2,
+        "a-1",
+        key("alice", 5, "restock-1"),
+        binding3("replenish:", [2], h2.root),
+        ("committed", 2, []),
+    )
+    g.tick(3)
+    seq, _ = g.publication(3)
+    g.mark("reject", seq)
+
+
+@fixture3
 def m_v3_installation(g: Group):
     """The reader: an entry of type installation in version 3, which writes a home's creation as
     placementControl homeCreate."""
@@ -2313,6 +2410,23 @@ def m_v2_invocation_home(h: Hist):
     h.mark("line", first["seq"] + 1)
 
 
+def m_v2_publication_observation(h: Hist):
+    """The reader: a record of version 3, an observation of publication (§2.3, TM5's slice 5e1),
+    in a version 2 history."""
+    h.version = 2
+    h.preamble()
+    replenish(h, 1, 1)
+    seq, _ = h.entry("strictObservation", {"observation": "publication"})
+    h.mark("line", seq + 1)
+
+
+# The version 1 and 2 histories the reader refuses, each naming its line.
+MALFORMED = {
+    "m-v2-invocation-home.jsonl": m_v2_invocation_home,
+    "m-v2-publication-observation.jsonl": m_v2_publication_observation,
+}
+
+
 def main():
     for name in sorted(os.listdir(HERE)):
         if name.endswith(".jsonl"):
@@ -2325,10 +2439,11 @@ def main():
             print(f"{name}: reject at seq {h.marks['reject']}")
         else:
             print(f"{name}: accept")
-    h = Hist()
-    m_v2_invocation_home(h)
-    h.write("m-v2-invocation-home.jsonl")
-    print(f"m-v2-invocation-home.jsonl: malformed at line {h.marks['line']}")
+    for name, fn in MALFORMED.items():
+        h = Hist()
+        fn(h)
+        h.write(name)
+        print(f"{name}: malformed at line {h.marks['line']}")
     for name, fn in FIXTURES3.items():
         g = Group()
         fn(g)

@@ -12,8 +12,9 @@
 //!   (with their declared dependencies) and queries (R1, R2, R6, R7);
 //! - [`sha384`]: edition 16's `H` (R0), for the digests of keys, bindings and queries;
 //! - [`oracle`]: the oracle of TESSERA §7.2 for one home and `stock-1` or `shop-1`, with stale
-//!   reads (§2.3) and the invocation `close` (§1.4, §1.5); in version 3 for each home of a group
-//!   and the group's log that binds them (§1.1.2).
+//!   reads (§2.3) and the invocation `close` (§1.4, §1.5); in version 3 for each home of a group,
+//!   its observations of publication among its entries (§2.3), and the group's log that binds them
+//!   (§1.1.2).
 
 #![allow(dead_code)]
 

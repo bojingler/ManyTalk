@@ -318,6 +318,18 @@ compaction loses none.
 - `placementControl`: `{"control": "homeCreate", "root", "published"}`, the home's creation
   (§1.1.2): `root` its root's OID, `published` the OIDs it published, the root among them. It is
   the home's first entry other than its allocation blocks.
+- `strictObservation`, besides a status lookup and a read: `{"observation": "publication"}` (OBP,
+  §2.3 'Observations of publication'; TM5's slice 5e1), an observation of publication, which
+  records its revision alone, the entry's `revision` (§2.1). Its answers travel to the homes that
+  asked and are not in the log; a reader finds them from the prefix through the entry: an OID is
+  published there if the home's creation or a completion at or before the entry published it, and
+  spent if nothing is published under it and its serial lies in an allocation block of a term
+  earlier than the entry's (§1.1.1, 'Spent OIDs'). It takes the home's slot of serialized
+  admission, as a `mutationCompletion`, the other observations, a `noOp` and a session's close
+  (`sessionControl` close) do: among those entries of a home, no two observations of publication
+  follow each other, and there is at most one of them for every two, and one more (§2.3 'Within
+  two entries', 'Coalesced'). Where a home holds a request just after an observation and nothing
+  else is ready, a `noOp` takes the slot first (finding 9 of ADR-T01's TM5 notes).
 
 `revision` is the home revision the entry advanced the home to: every entry of the home advances
 it by one.
