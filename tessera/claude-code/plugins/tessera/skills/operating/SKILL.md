@@ -103,8 +103,10 @@ b := TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: 'shop' ut
   `T_retire` at 60 s or more. Under the profile's values (60 s, 1 hour, 1 hour) a node cuts its
   first checkpoint half an hour after a completion.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; `SIGKILL` is a crash, which it survives.
-- **One process per data directory**, always. Two nodes over one directory corrupt each other's
-  log; nothing on this branch locks the directory yet.
+- **One process per data directory**, enforced: `run` locks its directory (the file
+  `.manytalk+lock`), and a second `run` over it exits 1, `in use by another process`, before its
+  image loads (T48). A killed node's lock goes with it, so a restart needs no cleanup. Keep data
+  directories on local disks.
 - **A data directory from before TM4's slice 4f2 is refused** (its log records lack each entry's
   term of acceptance): start the nodes on fresh directories.
 

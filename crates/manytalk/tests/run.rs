@@ -1023,3 +1023,95 @@ fn a_data_directory_is_granted_by_data_dir_and_outlives_the_process() {
     }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// The branch TESSERA's decision T48 (ADR-T01 F row H5): a data directory is one process's. While
+/// a `run` holds it, a second `run --data-dir` over it is refused before the image loads (exit 1,
+/// "in use by another process"), by whatever path it is named; once the holder is killed — no
+/// cleanup, the operating system drops the lock — the next `run` takes it. The lock file is no
+/// name of the image's: `SystemData list: ''` leaves it out. On every platform: `flock` on Linux
+/// and macOS, `LockFileEx` on Windows.
+#[test]
+fn a_data_directory_is_held_by_one_process_at_a_time() {
+    use std::io::BufRead;
+    use std::process::Stdio;
+    let Some(image) = kernel("data-lock") else {
+        return;
+    };
+    let image_arg = image.to_str().unwrap();
+    let dir = image.parent().unwrap().join("node").join("data");
+    let dir_arg = dir.to_str().unwrap();
+    let mut holder = common::manytalk_command()
+        .args([
+            "run",
+            "--no-step-limit",
+            "--image",
+            image_arg,
+            "--data-dir",
+            dir_arg,
+            "--eval",
+            "Transcript show: 'holding'; cr. [ true ] whileTrue: [ SystemClock sleepMillis: 20 ]",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs");
+    let (lines, received) = std::sync::mpsc::channel();
+    let out = holder.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(out).lines() {
+            let Ok(line) = line else { break };
+            if lines.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let first = received.recv_timeout(Duration::from_secs(60));
+    if first.as_deref() != Ok("holding") {
+        let _ = holder.kill();
+        let output = holder.wait_with_output().unwrap();
+        panic!("the holder: {first:?}\n{}", stderr(&output));
+    }
+    let other_path = dir.join("..").join("data");
+    for named in [dir_arg, other_path.to_str().unwrap()] {
+        let refused = manytalk(&[
+            "run",
+            "--image",
+            image_arg,
+            "--data-dir",
+            named,
+            "--eval",
+            "3",
+        ]);
+        assert_eq!(
+            refused.status.code(),
+            Some(1),
+            "{named}: {}",
+            stderr(&refused)
+        );
+        assert!(
+            stderr(&refused).starts_with("manytalk run: --data-dir ")
+                && stderr(&refused).contains("in use by another process"),
+            "{named}: {}",
+            stderr(&refused)
+        );
+    }
+    assert!(holder.try_wait().unwrap().is_none(), "the holder runs on");
+    holder.kill().expect("the holder is killed");
+    holder.wait().expect("the holder ends");
+    let taken = manytalk(&[
+        "run",
+        "--image",
+        image_arg,
+        "--data-dir",
+        dir_arg,
+        "--eval",
+        "(SystemData list: '') printString",
+    ]);
+    assert!(taken.status.success(), "{}", stderr(&taken));
+    assert_eq!(stdout(&taken), "'#()'\n", "the lock file is left out");
+    assert!(
+        dir.join(".manytalk+lock").is_file(),
+        "the empty lock file stays"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

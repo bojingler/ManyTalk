@@ -81,7 +81,8 @@
 //! submits the seven `data*` primitives under `mt_net::data`'s rules: a path relative to that
 //! directory of at most four plain names, checked before any I/O, no symbolic link followed during
 //! the operation. Every other command grants none, and every `data*` primitive then fails with
-//! [`DATA_NOT_GRANTED`].
+//! [`DATA_NOT_GRANTED`]. `run` also locks its directory for the process
+//! ([`lock_data_directory`], the branch TESSERA's decision T48): one process per data directory.
 //!
 //! `define_class` (`classDefine`, ADR-021 C.3; slice A11.1) creates a class of any kind through
 //! `mt_boot::define_class` from the `ClassDefinitionSpec` the primitive validated: the host
@@ -492,6 +493,53 @@ pub fn data_directory(dir: &Path) -> Result<PathBuf, String> {
                 Err(format!("--data-dir {}: not a directory", dir.display()))
             }
         })
+}
+
+/// The name of a data directory's lock file (the branch TESSERA's decision T48; ADR-T01 F row
+/// H5). `+` is no character of the image's data paths (`[A-Za-z0-9._-]`), so the image can never
+/// name the file — read, replace or delete it — and `dataList` leaves it out.
+pub const DATA_LOCK_NAME: &str = ".manytalk+lock";
+
+/// Takes the exclusive lock of the data directory `root`, canonical as [`data_directory`] answers
+/// it, for this process (the branch TESSERA's decision T48): two processes over one voter's state
+/// could vote twice in one term (TESSERA §2.1). The lock file ([`DATA_LOCK_NAME`]) is made when it
+/// is missing and opened for reading and writing, since Windows locks no file opened for append
+/// alone. It is locked without waiting, by `File::try_lock`: `flock` with `LOCK_EX | LOCK_NB` on
+/// Unix (Linux and macOS), `LockFileEx` with `LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY`
+/// on Windows. The lock is held while the answered file is open — the process's life, when the
+/// caller keeps it —, and the operating system releases it when the process ends, however it
+/// ends: a node killed and restarted over its directory takes it again, with nothing to clean up.
+/// A directory another process holds, by whatever path, is the command's error; so is a lock file
+/// that is a link or no file, and a file system that cannot lock. Errors name the directory as
+/// it was given, `given`, as [`data_directory`]'s do (a canonical path reads `\\?\C:\…` on
+/// Windows).
+pub fn lock_data_directory(root: &Path, given: &Path) -> Result<std::fs::File, String> {
+    let path = root.join(DATA_LOCK_NAME);
+    let refuse = |why: String| format!("--data-dir {}: {why}", given.display());
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if !meta.file_type().is_file() => {
+            return Err(refuse(format!(
+                "its lock file {DATA_LOCK_NAME} is not a file"
+            )));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(refuse(format!("its lock file {DATA_LOCK_NAME}: {error}"))),
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|error| refuse(format!("its lock file {DATA_LOCK_NAME}: {error}")))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(refuse(
+            "in use by another process: one process per data directory (TESSERA §2.1)".to_string(),
+        )),
+        Err(std::fs::TryLockError::Error(error)) => Err(refuse(format!("cannot lock it: {error}"))),
+    }
 }
 
 /// The scratch data directory `manytalk test` grants every run (ADR-T01 F row H5): made fresh in
@@ -2034,6 +2082,28 @@ mod tests {
         std::fs::write(dir.join("file"), b"").unwrap();
         assert!(data_directory(&dir.join("file")).is_err());
         assert!(data_directory(&dir.join("file").join("below")).is_err());
+        // The branch TESSERA's decision T48: one holder at a time. Two handles conflict within one
+        // process as across processes (`flock` on two opens, `LockFileEx` on two handles), and a
+        // closed one gives the lock back. The lock file is no name of the image's.
+        let given = dir.join("node-1").join("data");
+        let held = lock_data_directory(&root, &given).unwrap();
+        let refused = lock_data_directory(&root, &given).unwrap_err();
+        assert!(refused.contains("in use by another process"), "{refused}");
+        assert!(
+            refused.starts_with(&format!("--data-dir {}: ", given.display())),
+            "named as given: {refused}"
+        );
+        assert!(root.join(DATA_LOCK_NAME).is_file());
+        assert!(!mt_net::data::is_data_name(DATA_LOCK_NAME));
+        drop(held);
+        drop(lock_data_directory(&root, &given).expect("given back when closed"));
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(root.join(DATA_LOCK_NAME)).unwrap();
+            std::os::unix::fs::symlink(dir.join("file"), root.join(DATA_LOCK_NAME)).unwrap();
+            let linked = lock_data_directory(&root, &given).unwrap_err();
+            assert!(linked.contains("is not a file"), "{linked}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
         // `test`'s scratch directory: fresh, canonical, owner-only on Unix, distinct per guard,
         // removed with its files when the guard goes.

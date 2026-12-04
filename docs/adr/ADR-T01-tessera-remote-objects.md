@@ -410,7 +410,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H2 | `Transaction class >> writtenObjects`: the distinct objects of the current attempt's undo log and redo targets, kept already for rollback (ADR-006) | TM1 | S |
 | H3 | A work budget on an attempt that ends it at the boundary with a typed failure: `Transaction class >> stepLimit: aCount during: aBlock` in Kernel-Transactions over the row `transactionStepLimit` (process state, transactional), `aBlock` run with at most `aCount` further interpreter steps of the attempt's process; at the limit the whole attempt ends on ADR-020 F.6's path — its frames dropped without their cleanups, rolled back, no retry — and the reserved `TransactionFailure` is delivered at the `atomic:` send with the reason `#stepLimit` (`mt_ledger::Reason::StepLimit`, code 7), the tag `#StepLimitExceeded`; an inner limit only lowers an outer one; a cancellation already unwinding wins; inside the limit `parallelCollect:` and its kin are refused (`TransactionEffectError`), and so is the message outside a transaction and inside a member (ADR-019 B.12 as amended); built by slice tessera-hood-steplimit. Its second part (T47; ADR-019 B.12 as amended again; slice tessera-hood-stepcharge): `stepLimit: aCount key: aKey during: aBlock` opens a limit only the holder of `aKey` can pause, `uncounted: aBlock key: aKey` running `aBlock` without the limits of the key counting its steps (rows `transactionStepPause`, `transactionStepResume`), or charge, `chargeSteps: aCount key: aKey` counting further steps against them (row `transactionStepCharge`), which ends the attempt at the charge when it reaches a limit | TM4 | S–M |
 | H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect. Since the branch's decision T32 only to a granted port — one the process's own open listeners are bound to, or one `manytalk run --connect <port>` names —, every other refused with `NetError` before any attempt; built by slice tessera-hood-grant | TM3 | S |
-| H5 | A data directory for a process: `manytalk run --data-dir <dir>` — at most once, made when it is missing, its canonical path fixed at the start — and under `manytalk test` a scratch directory of each run's own, removed at its end; every other command grants none. `SystemData`'s class side in Web-Server over seven rows, external effects submitted to the blocking pool as `fileRead` is: `append:bytes:sync:` (`dataAppend`, `sync_data` when asked), `read:from:count:` (`dataRead`, at most 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (`dataReplace`: a temporary file beside it, `sync_all`, a rename, the directory synced) and `truncate:to:` (`dataTruncate`, synced; never lengthens). Paths relative, at most four names of `[A-Za-z0-9._-]`, never `.` or `..`, refused with `SystemDataError` before any I/O; no symbolic link followed. Beside main's journal primitives, which it does not touch; built by slice tessera-hood-data | TM3 | M |
+| H5 | A data directory for a process: `manytalk run --data-dir <dir>` — at most once, made when it is missing, its canonical path fixed at the start, locked for the process so that one process holds it (T48, slice tessera-hood-datalock) — and under `manytalk test` a scratch directory of each run's own, removed at its end; every other command grants none. `SystemData`'s class side in Web-Server over seven rows, external effects submitted to the blocking pool as `fileRead` is: `append:bytes:sync:` (`dataAppend`, `sync_data` when asked), `read:from:count:` (`dataRead`, at most 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (`dataReplace`: a temporary file beside it, `sync_all`, a rename, the directory synced) and `truncate:to:` (`dataTruncate`, synced; never lengthens). Paths relative, at most four names of `[A-Za-z0-9._-]`, never `.` or `..`, refused with `SystemDataError` before any I/O; no symbolic link followed. Beside main's journal primitives, which it does not touch; built by slice tessera-hood-data | TM3 | M |
 | H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
 | H7 | Waiting on many long-lived links without one pool thread each | TM3 or later | M |
 | H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md | TM7 | L |
@@ -1895,6 +1895,11 @@ one. The milestone closes with one full `scripts/check.sh` on its close-out tree
   - the data directory's files are opened without following a link, closing the gap between the
     look and the open (slice tessera-hood-data above). That needs `openat` and `O_NOFOLLOW`,
     which ADR-007's rules leave out today.
+
+  The administrator decided both on 2026-12-04 (T48): the lock is built (slice
+  tessera-hood-datalock), and the open without links goes to TM7. "ADR-007's rules leave out"
+  was too strong: D52 gave `mt-platform` the platform's calls behind safe wrappers, and `mt-net`
+  depends on it everywhere since H13 (T46).
 - **Decisions** taken within TM3: the branch's T28 to T30 and T32 to T36 (T31 is in TM2's notes).
 
 ## Implementation notes of TM4 (Phase 0a complete; from 2026-12-02)
@@ -3140,3 +3145,51 @@ tree.
 - **Proposed** for the administrator and still open: TM3's two (`run --data-dir`'s lock, and
   files opened without following a link).
 - **Decisions** taken within TM4: the branch's T37 to T47.
+
+## Implementation notes of slice tessera-hood-datalock (H5, one process per data directory; T48; 2026-12-04)
+
+The administrator's decision **T48** (2026-12-04 04:34), on TM3's two proposals: `run
+--data-dir` locks its directory, so that one process holds one voter's state; opening the
+directory's files without following a link goes to TM7, the security layer, where the threat
+model for files is looked at again. Two processes over one directory could each vote in one term,
+one voter counted twice toward a majority, and would write over each other's log (§2.1); until
+now only `deploying.md` said not to.
+
+- **The lock** (`manytalk::host::lock_data_directory`, called by `run` after
+  `data_directory` and before the image is built or loaded). The lock file is
+  `.manytalk+lock` in the directory, made when missing and opened for reading and writing (Windows
+  locks no file opened for append alone), then locked without waiting by std's `File::try_lock`
+  (stable since 1.89; the workspace's toolchain is 1.99): `flock(LOCK_EX | LOCK_NB)` on Unix,
+  Linux and macOS alike, `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)` on
+  Windows, as std documents. No `unsafe`, no dependency, no amendment of ADR-007. `run` keeps the
+  file until it returns; the operating system releases the lock when the process ends, however
+  it ends, so a node killed and restarted over its directory takes it again with nothing to
+  clean up, and the harness's restarts, which wait for the killed process, are unchanged. A
+  directory another process holds is `--data-dir <dir>: in use by another process` (exit 1);
+  a lock file that is a link or no file, and a file system that cannot lock, are errors too.
+  The lock is on the file, not its path: a second process naming the directory by another path is
+  refused as well.
+- **The file and the image.** `+` is no character of the image's data paths (`[A-Za-z0-9._-]`),
+  so the image cannot name the file — read, replace or delete it, which on Unix would let a
+  second process lock a new file — and `dataList` leaves it out, as it leaves out every name the
+  rules refuse; a node's store sees the directory as before. On Windows the lock is mandatory,
+  and nothing reads the file. The empty file stays after the process.
+- **Where it holds.** Between processes on one machine's local file systems. `flock` on a network
+  file system is the server's to honour (Linux emulates it with byte-range locks on NFS), so the
+  pages say to keep data directories on local disks. A forked child would share the lock; `run`
+  forks none, and std opens files close-on-exec.
+- **Tests.** `host::tests::a_data_directory_is_granted_by_run_and_by_test_alone`: two handles in
+  one process conflict, as across processes, a closed one gives the lock back, the name is no data
+  name, and on Unix a link at the lock file's place is refused.
+  `tests/run.rs::a_data_directory_is_held_by_one_process_at_a_time`: a `run` holding the
+  directory, a second `run` refused by the directory's path and by another path to it, the holder
+  killed, the next `run` taking the directory and listing it empty. The existing data directory
+  test's listings show the file left out. Both tests use nothing platform-specific but the link
+  case, so that they run unchanged on Linux and Windows.
+- **On Linux and Windows** (2026-12-04 04:5x, run by the main session on the administrator's two
+  machines from a bundle of the slice, rustc 1.99.1, x86-64): both tests pass on each, and the
+  three runs repeated by hand give the same — the second `run` exits 1 with `in use by another
+  process`, and after the holder's `kill -9` the third takes the directory. On Windows the message
+  named the directory canonical, in its verbatim form (`\\?\C:\…`); it now names the directory
+  as it was given, as `data_directory`'s errors do.
+

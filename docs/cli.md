@@ -720,7 +720,7 @@ fresh process and prints the result's `printString` from inside that process. `m
 | `--build-dir <dir>` | With `--project`: builds the project's image into `<dir>/<name>.mtimage`, the directory made when it is missing, instead of `<project>/build/<name>.mtimage`; with `--image` or without `--project` a usage error ([ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md)) |
 | `--no-step-limit` | Runs the evaluation without the step budget: it ends when it answers, fails or deadlocks, or when the process is stopped ([below](#a-long-running-process)) |
 | `--connect <port>` | Grants `netConnect` the loopback port `<port>`, 1 to 65535; repeatable. Without a grant the image connects only to the ports its own open listeners are bound to, and every other port signals `NetError` before any attempt; any other value is a usage error, and no other command takes the option ([below](#connecting-out)) |
-| `--data-dir <dir>` | Grants the image the directory `<dir>` to read and write files in, through `SystemData`, on the branch TESSERA: made when it is missing, its canonical path fixed when the process starts; at most once, and given twice or empty a usage error; a path that cannot be a directory exits 1 before the image loads ([below](#a-data-directory)) |
+| `--data-dir <dir>` | Grants the image the directory `<dir>` to read and write files in, through `SystemData`, on the branch TESSERA: made when it is missing, its canonical path fixed when the process starts, and locked for the process: one process per directory (T48); at most once, and given twice or empty a usage error; a path that cannot be a directory, or one another process holds, exits 1 before the image loads ([below](#a-data-directory)) |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 `Transcript` output is drained before the result is printed, so it comes first, complete and
@@ -795,6 +795,16 @@ it, synced, renamed over it, the directory synced) and `truncate:to:`
 ([Web-Server's PRIMITIVES.md](../corpus/Web-Server/PRIMITIVES.md)). Without the option the image
 has no data directory and every operation signals `SystemDataError` naming it; `test` grants a
 scratch one of its own ([below](#test)), and no other command grants any.
+
+The directory is **one process's** (the branch TESSERA's decision T48): two processes over one
+node's log and vote could vote twice in a term. `run` takes the directory's exclusive lock before
+the image is built or loaded, and a second `run` over it, by whatever path, exits 1 with
+`--data-dir <dir>: in use by another process`. The lock is the operating system's file lock on
+`.manytalk+lock` in the directory — `flock` on Linux and macOS, `LockFileEx` on Windows —, a
+name the image's paths cannot hold, so the image never sees the file. It is held for the
+process's life and released however the process ends, so a node killed and restarted over its
+directory needs no cleanup; the empty file stays. Keep data directories on local disks, where
+these locks hold between processes.
 
 ### `test`
 

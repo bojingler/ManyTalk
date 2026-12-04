@@ -42,12 +42,6 @@ Appendix B are beyond this plan's horizon.
 
 ## Left open by TM3 and TM4
 
-- **Proposed from TM3**, for the administrator's decision:
-  - `run --data-dir` takes an exclusive lock on the directory, so that two processes never run
-    one voter's state (§2.1);
-  - the data directory's files are opened without following a symbolic link, closing the gap
-    between the look and the open (H5), which needs `openat` and `O_NOFOLLOW` beyond std and
-    so an exception to ADR-007's rules.
 - **A session's close across processes**: the close and the identity authority's certification
   of a closed session are carried in one image and on a simulated group, not yet between
   processes (the profile's difference 21).
@@ -76,6 +70,10 @@ Appendix B are beyond this plan's horizon.
 
 The trust suite `TS-1` (H8) replaces the open stub suite behind the seam that exists since TM1.
 It brings:
+- the data directory's files opened without following a symbolic link, closing the gap between
+  H5's look and its open: `openat` with `O_NOFOLLOW` from component to component, through
+  `mt-platform`'s safe wrappers (D52), which `mt-net` depends on everywhere since H13 — an
+  amendment, no exception to ADR-007's rules (moved from TM3's proposals by T48);
 - secure channels, credentials and the floor;
 - enrollment, renewal and key rotation;
 - signed statements;

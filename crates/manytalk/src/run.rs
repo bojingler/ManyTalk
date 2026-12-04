@@ -54,13 +54,17 @@
 //! [`crate::host::HostSettings::data_root`]), and every path the image names stays inside it —
 //! relative, at most four plain names, no symbolic link followed. Without the option the image has
 //! no data directory, and every `data*` primitive fails. A node keeps its log, its term-and-vote
-//! record and its checkpoints there.
+//! record and its checkpoints there. The directory is **one process's** (the branch's decision
+//! T48): `run` takes its exclusive lock before the image is built or loaded and holds it until
+//! the process ends ([`crate::host::lock_data_directory`]; its lock file `.manytalk+lock`, a name
+//! the image cannot hold), and a second `run` over it, by whatever path, is refused (exit 1).
 //!
 //! **Stopping.** `run` installs no signal handler and reads no standard input: `SIGINT` and
 //! `SIGTERM` (and `SIGKILL`) end the process with the signal's default action, which is its
 //! stop — a shell reports 130 and 143 —, and the end of standard input changes nothing. Nothing
-//! is left to clean up: no lock, no token file; the Transcript's lines were flushed as they were
-//! written. The image stays in the build directory, replaced by the next start's build; a process
+//! is left to clean up: the data directory's lock goes with the process (its empty lock file
+//! stays and holds nothing), there is no token file, and the Transcript's lines were flushed as
+//! they were written. The image stays in the build directory, replaced by the next start's build; a process
 //! stopped during its build leaves its temporary file, which a later build into the same
 //! directory removes once it is ten minutes old.
 
@@ -112,6 +116,19 @@ pub fn run(args: &RunArgs) -> ExitCode {
             errln!("manytalk run: {message}");
             return ExitCode::from(1);
         }
+    };
+    // The branch TESSERA's decision T48: the data directory locked for this process, held until
+    // `run` returns or the process ends, and refused before the image is built or loaded when
+    // another process holds it.
+    let _data_lock = match (data_root.as_deref(), args.data_dir.as_deref()) {
+        (Some(root), Some(given)) => match crate::host::lock_data_directory(root, given) {
+            Ok(lock) => Some(lock),
+            Err(message) => {
+                errln!("manytalk run: {message}");
+                return ExitCode::from(1);
+            }
+        },
+        _ => None,
     };
     let image = match crate::project::resolve(&args.project).and_then(|project| match project {
         Some(project) => match &args.build_dir {

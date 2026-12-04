@@ -337,7 +337,9 @@ Options:
                              signals NetError (ADR-T01, T32)
   --data-dir <dir>           grant the image the directory <dir> to read and write files in
                              (SystemData; made when missing; at most once): paths relative to
-                             it, at most four plain names, no symbolic link followed (ADR-T01 H5)
+                             it, at most four plain names, no symbolic link followed (ADR-T01 H5).
+                             One process per directory: run locks it, and a second run over it
+                             is refused (T48)
   --seed <n>                 the seed of every scheduling decision (default 1)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
