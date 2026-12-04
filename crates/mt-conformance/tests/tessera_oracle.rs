@@ -8,7 +8,8 @@
 //! and (slice tessera-history-v2b) for the operation specification `shop-1` (`*-shop-1*`), the
 //! invocation `close` (§1.4, §1.5) and stale reads (`*-stale-*`, §2.3), and (`*-v3-*`, slice
 //! tessera-checker-v3) for what version 3, several homes in one group (§1.1.2), lets it check,
-//! its observations of publication (§2.3) among it from TM5's slice 5e1; each test asserts that
+//! its observations of publication (§2.3) among it from TM5's slice 5e1 and from slice 5e2 the
+//! rejections at another home that rest on them (§1.2 rule 5); each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
 //! `generate.py` beside them writes them (receipts need edition 16's encoding). `gate/` holds
@@ -124,6 +125,14 @@ accept! {
     // publication between a home's completion, NoOp and strict read, none answering a caller; a
     // tick and the other home's entries not counted (L971), each home's slot its own.
     v3_publication_observations: "a-v3-publication-observations.jsonl",
+    // Version 3, §1.2 rule 5 (TM5's slice 5e2), L2265-L2268 across homes: NotYetPublished at one
+    // home naming the other home and its observation of publication, a retry and a delayed
+    // delivery answered alike after the OID is published; NotYetPublished before the other home's
+    // change of leader and ObjectGone after (§1.1.1 'Spent OIDs'), one declared for testing alone;
+    // both kinds on one observation, beside a rejection naming the home itself.
+    v3_not_yet_published_at_the_other_home: "a-v3-not-yet-published-elsewhere.jsonl",
+    v3_object_gone_at_the_other_home: "a-v3-object-gone-elsewhere.jsonl",
+    v3_both_kinds_beside_the_homes_own: "a-v3-unpublished-beside-own-home.jsonl",
 }
 
 reject! {
@@ -227,6 +236,22 @@ reject! {
     // Version 3, §2.3 L971 'Within two entries': two observations of publication of one home in a
     // row among the entries of its slot, a tick and the other home's completion between them.
     v3_adjacent_publication_observations: "r-v3-adjacent-publication-observations.jsonl" => Publication at 14,
+    // Version 3, §1.2 rule 5 (TM5's slice 5e2): a rejection naming the other home that rests on
+    // no observation of publication there, on one after it in the log, or on one committed
+    // before its delivery was invoked; for an OID published at or before the observation, spent
+    // and named NotYetPublished, not spent and named ObjectGone (§1.1.1, L2149); for an OID the
+    // binding does not declare (rule 7: UndeclaredRead) or whose upper half names another home;
+    // an OID found spent and published afterwards (L2266); a home the header does not list.
+    v3_rests_on_no_observation: "r-v3-rests-on-no-observation.jsonl" => Observed at 7,
+    v3_observation_after_the_rejection: "r-v3-observation-after-rejection.jsonl" => Observed at 6,
+    v3_observation_before_the_request: "r-v3-observation-before-request.jsonl" => Observed at 7,
+    v3_published_at_the_observation: "r-v3-published-at-observation.jsonl" => Spent at 10,
+    v3_not_yet_published_but_spent: "r-v3-not-yet-published-but-spent.jsonl" => Spent at 10,
+    v3_gone_but_not_spent: "r-v3-gone-but-not-spent.jsonl" => Spent at 7,
+    v3_unpublished_and_undeclared: "r-v3-unpublished-undeclared.jsonl" => Outcome at 7,
+    v3_unpublished_naming_the_wrong_home: "r-v3-unpublished-names-wrong-home.jsonl" => Outcome at 7,
+    v3_published_after_gone: "r-v3-published-after-object-gone.jsonl" => NeverPublished at 13,
+    v3_unlisted_home_named: "r-v3-unpublished-at-unlisted-home.jsonl" => Unsupported at 6,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -633,7 +658,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 97, "the fixtures generate.py writes");
+    assert_eq!(n, 110, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

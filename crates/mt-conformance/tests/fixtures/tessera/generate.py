@@ -6,7 +6,9 @@ version 2 of the format (slice tessera-history-v2) one per check of §1.5 and §
 and (slice tessera-history-v2b) for the operation specification `shop-1`, the invocation `close`
 and stale reads (§2.3); and (slice tessera-checker-v3) histories of version 3, several homes in one
 group (§1.1.2), written by `Group`, each home with its own revision, keys, receipts and blocks; and
-(TM5's slice 5e1) version 3's observations of publication (§2.3 'Observations of publication').
+(TM5's slice 5e1) version 3's observations of publication (§2.3 'Observations of publication'),
+and (TM5's slice 5e2) the rejections NotYetPublished and ObjectGone at one home that name another
+home and the revision of an observation of publication there (§1.2 rule 5).
 
 A history is written in version 1 unless it holds an entry or an invocation that only version 2
 knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
@@ -1630,8 +1632,8 @@ V3_PROFILE = {
 
 
 def oid_at(home: int, serial: int) -> str:
-    """An OID of `home`. The fixtures write the home's ID in the high 64 bits, which the format
-    leaves open and the checker does not read; the serial is the low 64 bits (the format)."""
+    """An OID of `home`: the home's ID in the high 64 bits, the serial in the low 64 (the format's
+    'Several homes'); the checker reads the home from them for a rejection naming another home."""
     return f"{home:016x}{serial:016x}"
 
 
@@ -1942,6 +1944,14 @@ class Group:
 
     def close(self, home: int, session: int) -> tuple[int, int]:
         return self.entry(home, "sessionControl", {"control": "close", "session": session})
+
+    def new_term(self, *homes: int):
+        """A change of leader: a fault for the reader, the next term, and each home's block of it
+        (§1.1.1: a new leader commits a block of its own before it allocates)."""
+        self.ev({"kind": "fault", "what": "crash", "node": 1, "detail": "injected"})
+        self.term += 1
+        for home in homes:
+            self.block(home)
 
     def close_request(
         self, home: int, caller: str, conn: int, attempt: str, session: int, certified: bool
@@ -2386,6 +2396,273 @@ def r_v3_adjacent_publication_observations(g: Group):
     g.tick(3)
     seq, _ = g.publication(3)
     g.mark("reject", seq)
+
+
+# ----- slice 5e2: NotYetPublished and ObjectGone naming another home (§1.2 rule 5) ------------
+
+
+def declares(x: str, mode: str = "read") -> list:
+    """A binding's declared dependencies naming `x` alone (edition 16 R6), for reading or for
+    testing."""
+    return [{"mode": mode, "ref": x, "timeline": TIMELINE}]
+
+
+def send_to(x: str, caller: str, session: int, token: str, declared=None) -> tuple[dict, dict]:
+    """A key and a sale sent to `x`, declaring `x` for reading unless `declared` says otherwise."""
+    d = declares(x) if declared is None else declared
+    return key(caller, session, token), binding3("sellOneFor:", [token], x, d)
+
+
+def unpublished(
+    g: Group, home: int, k: dict, b: dict, reason: int, named: int, position: int
+) -> tuple[int, int]:
+    """The completion at `home` of the send `b`, rejected with `reason` (10 NotYetPublished, 11
+    ObjectGone), its detail naming the receiver, home `named` and its revision `position` (R7)."""
+    return g.complete(home, k, b, ("rejected", reason, [ref(b["receiver"]), named, position]))
+
+
+def awaits(
+    g: Group, home: int, conn: int, attempt: str, k: dict, b: dict, reason: int, named: int
+) -> int:
+    """A send at `home` to an object of home `named`: the delivery; an observation of publication
+    at `named`, whose request the leader sent once the attempt's staging began; the completion
+    resting on it; the reply. Returns the completion's seq."""
+    g.invoke(home, k["caller"], conn, attempt, "request", k, b)
+    _, p = g.publication(named)
+    seq, _ = unpublished(g, home, k, b, reason, named, p)
+    g.reply(conn, attempt, g.resp(home, k))
+    return seq
+
+
+def publish_new(g: Group, home: int, conn: int, token: str, x: str) -> int:
+    """shop-1's publishNew:count: at `home`, publishing its new object under `x`; returns the
+    completion's seq."""
+    return g_request(
+        g,
+        home,
+        "carol",
+        conn,
+        token,
+        key("carol", 7, token),
+        binding3("publishNew:count:", [token, 1], g.homes[home].root),
+        ("committed", {"ref": x, "timeline": TIMELINE}, []),
+        published=[x],
+        changed=[],
+    )
+
+
+@fixture3
+def a_v3_not_yet_published_elsewhere(g: Group):
+    """§1.2 rule 5, §7.2 L2265 and L2268 (TM5's slice 5e2): a sale at home 2 to X, an OID of home
+    3's block that home 3 has not given out, declared by the binding, is recorded NotYetPublished
+    naming X, home 3 and the revision of home 3's observation of publication, which follows the
+    delivery and precedes the completion; a retry under the key answers the same rejection. Home 3
+    then publishes an object under X, and a delivery of the first key with a fresh attempt ID,
+    delayed until after that commit, still answers the rejection and does not run."""
+    g.home(2)
+    g.home(3, "shop-1")
+    g.open(2)
+    g.open(3)
+    x = oid_at(3, 100)
+    k, b = send_to(x, "bob", 6, "order-x")
+    awaits(g, 2, 1, "b-1", k, b, 10, 3)
+    g.invoke(2, "bob", 1, "b-2", "request", k, b)
+    g.status(2, k, 2)
+    g.reply(1, "b-2", g.resp(2, k))
+    publish_new(g, 3, 2, "p-1", x)
+    g.invoke(2, "bob", 1, "b-3", "request", k, b)
+    g.status(2, k, 2)
+    g.reply(1, "b-3", g.resp(2, k))
+
+
+@fixture3
+def a_v3_object_gone_elsewhere(g: Group):
+    """§1.1.1 'Spent OIDs', §1.2 rule 5, §7.2 L2266 (TM5's slice 5e2): before home 3's change of
+    leader a send at home 2 to X, an OID of home 3's block never given out, is NotYetPublished on
+    an observation of publication of home 3; after it, a new key's send to X, and a send to Y of
+    the same old block declared for testing alone (§1.2 rule 7), are ObjectGone, each on an
+    observation of the new term, whose prefix shows the old term's block spent. Home 3's NoOps
+    take its slot between its observations (§2.3 L971); X and Y are never published."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    x, y = oid_at(3, 100), oid_at(3, 200)
+    awaits(g, 2, 1, "b-1", *send_to(x, "bob", 6, "order-x"), 10, 3)
+    g.new_term(2, 3)
+    g.noop(3)
+    awaits(g, 2, 1, "b-2", *send_to(x, "bob", 6, "order-x2"), 11, 3)
+    g.noop(3)
+    awaits(g, 2, 2, "c-1", *send_to(y, "carol", 7, "order-y", declares(y, "test")), 11, 3)
+
+
+@fixture3
+def a_v3_unpublished_beside_own_home(g: Group):
+    """§1.2 rule 5, §2.3 'Coalesced' (TM5's slice 5e2): after a change of leader two keys at home
+    2 await home 3 at once, one sending to X of home 3's block of the new term, the other to Y of
+    its block of the old term, neither given out; one observation of publication of home 3
+    answers both, NotYetPublished for X and ObjectGone for Y, each naming home 3 and that
+    revision. Beside them a send at home 2 to Z of its own block, never given out, is
+    NotYetPublished naming home 2 and the revision at which the turn is recorded: its own state at
+    the serialization point."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    g.new_term(2, 3)
+    x, y, z = oid_at(3, 16384 + 100), oid_at(3, 100), oid_at(2, 16384 + 50)
+    k1, b1 = send_to(x, "bob", 6, "order-x")
+    k2, b2 = send_to(y, "carol", 7, "order-y")
+    g.invoke(2, "bob", 1, "b-1", "request", k1, b1)
+    g.invoke(2, "carol", 2, "c-1", "request", k2, b2)
+    _, p = g.publication(3)
+    unpublished(g, 2, k1, b1, 10, 3, p)
+    unpublished(g, 2, k2, b2, 11, 3, p)
+    g.reply(2, "c-1", g.resp(2, k2))
+    g.reply(1, "b-1", g.resp(2, k1))
+    k3, b3 = send_to(z, "dave", 8, "order-z", [])
+    g.invoke(2, "dave", 3, "d-1", "request", k3, b3)
+    unpublished(g, 2, k3, b3, 10, 2, g.homes[2].revision + 1)
+    g.reply(3, "d-1", g.resp(2, k3))
+
+
+@fixture3
+def r_v3_rests_on_no_observation(g: Group):
+    """§1.2 rule 5, §2.3: NotYetPublished at home 2 naming home 3 and the revision of home 3's
+    NoOp, which is no observation of publication."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    x = oid_at(3, 100)
+    k, b = send_to(x, "bob", 6, "order-x")
+    g.invoke(2, "bob", 1, "b-1", "request", k, b)
+    _, p = g.noop(3)
+    g.mark("reject", unpublished(g, 2, k, b, 10, 3, p)[0])
+    g.reply(1, "b-1", g.resp(2, k))
+
+
+@fixture3
+def r_v3_published_at_observation(g: Group):
+    """§1.1.1, L2149: NotYetPublished at home 2 for X, which home 3 published before the
+    observation of publication the rejection names."""
+    g.home(2)
+    g.home(3, "shop-1")
+    g.open(2)
+    g.open(3)
+    x = oid_at(3, 100)
+    publish_new(g, 3, 2, "p-1", x)
+    k, b = send_to(x, "bob", 6, "order-x")
+    g.mark("reject", awaits(g, 2, 1, "b-1", k, b, 10, 3))
+
+
+@fixture3
+def r_v3_not_yet_published_but_spent(g: Group):
+    """§1.1.1 'Spent OIDs', L2149: NotYetPublished at home 2 for X of home 3's block of an earlier
+    term than the observation's, which the prefix shows spent."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    g.new_term(2, 3)
+    k, b = send_to(oid_at(3, 100), "bob", 6, "order-x")
+    g.mark("reject", awaits(g, 2, 1, "b-1", k, b, 10, 3))
+
+
+@fixture3
+def r_v3_gone_but_not_spent(g: Group):
+    """§1.1.1 'Spent OIDs', L2149: ObjectGone at home 2 for X of home 3's block of the
+    observation's own term, which the prefix does not show spent."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    k, b = send_to(oid_at(3, 100), "bob", 6, "order-x")
+    g.mark("reject", awaits(g, 2, 1, "b-1", k, b, 11, 3))
+
+
+@fixture3
+def r_v3_observation_after_rejection(g: Group):
+    """§1.2 rule 5, §2.3 'What it records': NotYetPublished at home 2 naming the revision of an
+    observation of publication of home 3 that comes after it in the log."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    k, b = send_to(oid_at(3, 100), "bob", 6, "order-x")
+    g.invoke(2, "bob", 1, "b-1", "request", k, b)
+    g.mark("reject", unpublished(g, 2, k, b, 10, 3, g.homes[3].revision + 1)[0])
+    g.publication(3)
+    g.reply(1, "b-1", g.resp(2, k))
+
+
+@fixture3
+def r_v3_observation_before_request(g: Group):
+    """§1.2 rule 5: NotYetPublished at home 2 resting on an observation of publication of home 3
+    seen committed before the key's only delivery was invoked: its request was not sent after the
+    attempt's staging began."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    k, b = send_to(oid_at(3, 100), "bob", 6, "order-x")
+    _, p = g.publication(3)
+    g.invoke(2, "bob", 1, "b-1", "request", k, b)
+    g.mark("reject", unpublished(g, 2, k, b, 10, 3, p)[0])
+    g.reply(1, "b-1", g.resp(2, k))
+
+
+@fixture3
+def r_v3_unpublished_undeclared(g: Group):
+    """§1.2 rules 5 and 7: NotYetPublished at home 2 for X of home 3, which the binding does not
+    declare: such a send is recorded UndeclaredRead."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    k, b = send_to(oid_at(3, 100), "bob", 6, "order-x", [])
+    g.mark("reject", awaits(g, 2, 1, "b-1", k, b, 10, 3))
+
+
+@fixture3
+def r_v3_published_after_object_gone(g: Group):
+    """§1.1.1 'Spent OIDs', §7.2 L2266: ObjectGone at home 2 for X of home 3's block of the old
+    term, rightly; home 3 then publishes an object under X."""
+    g.home(2)
+    g.home(3, "shop-1")
+    g.open(2)
+    g.open(3)
+    g.new_term(2, 3)
+    x = oid_at(3, 100)
+    awaits(g, 2, 1, "b-1", *send_to(x, "bob", 6, "order-x"), 11, 3)
+    g.mark("reject", publish_new(g, 3, 2, "p-1", x))
+
+
+@fixture3
+def r_v3_unpublished_names_wrong_home(g: Group):
+    """§1.2 rule 5, the format's 'Several homes': NotYetPublished at home 2 naming home 3 for X,
+    whose upper half names home 2."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    k, b = send_to(oid_at(2, 100), "bob", 6, "order-x")
+    g.mark("reject", awaits(g, 2, 1, "b-1", k, b, 10, 3))
+
+
+@fixture3
+def r_v3_unpublished_at_unlisted_home(g: Group):
+    """§1.1.2: NotYetPublished at home 2 naming home 4, which the header does not list (a home of
+    another group), and the revision of an observation there: its log is not in the history, so
+    the oracle refuses the rejection as one it cannot decide."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    k, b = send_to(oid_at(4, 100), "bob", 6, "order-x")
+    g.invoke(2, "bob", 1, "b-1", "request", k, b)
+    g.mark("reject", unpublished(g, 2, k, b, 10, 4, 2)[0])
+    g.reply(1, "b-1", g.resp(2, k))
 
 
 @fixture3
