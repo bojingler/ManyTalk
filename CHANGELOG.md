@@ -116,9 +116,74 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   hand, skips there with the notice, and with the JIT off the guard rows read 0.95 to 1.03 of
   J1a's, none above 1.03 at either layout (`RESULTS.md`, "J1b and J1c on the administrator's
   Windows machine (WS-W5)").
+- **The JIT's x86-64 half, written on the release machine** (ADR-036 F's J2, its first part; slice
+  WS-J2a). An x86-64 encoder (`crates/mt-jit/src/x64.rs`) and templates for everything J1a and J1b
+  compile (`compile_x64.rs`), on Microsoft's x64 convention — compiled code reaches its helpers and
+  other methods by jumps, so that every `call` is paired with its `ret` (CET's shadow stacks) —,
+  B.6's synchronisation by `cpuid`; both architectures share one analysis of a method, so that they
+  give it the same entry points and continuations, and the arm64 bytes are unchanged. Windows gets
+  its code region: one section backed by the paging file, mapped writable for the compiler and
+  executable for the workers, refused with C.1's notice when the process's Arbitrary Code Guard
+  prohibits dynamic code; compiled code reaches the heap's reservation arm below its bump pointer
+  (B.7). An x86-64 build compiles with the new templates, so `--jit on` runs compiled code on
+  Windows on x86-64; Windows on arm64 keeps compiling and runs interpreted with the notice (B.9).
+  Nothing x86-64 was executed: the golden encodings and a golden listing of every instruction the
+  templates emit for a set of methods (`crates/mt-jit/golden/x64.lst`) are checked against the
+  system's assembler by `tools/x64_golden_check.py` (`scripts/check.sh` lane P), and the tests
+  that run compiled code, and `scripts/check.sh`'s JIT gates, now run on Windows on x86-64 too,
+  at the first visit to the administrator's Windows machine (ADR-036's notes of the slice list
+  its runs). The flag-off path is unchanged. `docs/cli.md` names where the JIT compiles; ADR-007
+  and ADR-024 record the seven `kernel32` functions.
+- **The JIT's x86-64 half run on the administrator's Windows machine, with unwind data** (ADR-036
+  F's J2; slice WS-J2b, its first visit). J2a's visit list ran on Windows on x86-64 as written: the
+  six crates' tests (every test that runs compiled code among them, none skipped), the eval with
+  the release machine's counts, the image suite under `--jit on` at 63 workers, at one and with
+  zeroed semispaces, the exit stress under a 1M budget with GC stress and the verifying binary —
+  each outcome the reference executor's —, `scripts/check.sh` whole with the JIT's gates, and the
+  ARM64 build; the process's Arbitrary Code Guard is read and the region mapped, and no run with
+  the JIT on prints C.1's notice. After the independent review of J2a, the region registers its
+  unwind data on Windows on x86-64 (`RtlAddFunctionTable`, removed by `RtlDeleteFunctionTable`),
+  so that a stack walk from compiled code or a helper reaches the frames that entered it; the ACG
+  test also meets the system's own refusal (error 1655); `scripts/check.sh` decides where the
+  JIT's gates run by rustc's host triple. No code byte changed, the arm64 bytes are J2a's, and the
+  flag-off path is unchanged; ADR-036's notes of the slice list both runs, ADR-007 and ADR-024
+  the two functions.
+
+- **The JIT on the administrator's Windows machine: the readings, and the review's two notes**
+  (ADR-036 F's J2; slice WS-J2c, its readings visit). The compiled code's unwind range now begins
+  at an `int3` the region writes just before its first byte, so that no method's first byte begins
+  a function, which Windows' unwinder may take a jump back to for a tail call (the follow-up
+  review's note 1; no trampoline or compiled byte changes). A new Windows test unwinds by
+  `RtlVirtualUnwind` from every instruction of the trampolines and of two compiled methods — the
+  entry's prologue, the exit's epilogue, the helper trampoline and its tail, every jump form
+  compiled code uses — and finds each unwind reaching the frame that entered the region (note 3).
+  On Windows on x86-64 the six crates' tests, the image suite under `--jit on` against the
+  reference executor and the exit stress ran again on the slice's tip, every outcome the reference
+  executor's (ADR-036's notes of the slice list them with their exit statuses).
+  J2's readings visit read W5's rows on one worker, the JIT off against `--jit on` in one binary at
+  two layouts, `Plain` and the two programs at 15 workers besides, in one hold under the machine's
+  floor rule: no row flagged, the JIT on below the JIT off in every row — `loop` 0.048 of its time,
+  `send` 0.067, `Plain` 0.30, json 0.40, the compiler 0.52, `Float` 0.86 —, every answer the
+  reference executor's, and the JIT's counts those of arm64.
+  `crates/mt-conformance/benches/RESULTS.md` gains the section "J2: the JIT on the administrator's
+  Windows machine (WS-J2b, WS-J2c)", J2b's flag-off guard rows beside these readings. The arm64
+  bytes and the flag-off path are unchanged.
 
 ### Changed
 
+- **The Claude Code guide says that the plugin's server runs the reference executor, and how to
+  have more workers** (the administrator's decision D170; slice WS-CC4). The plugin passes
+  `manytalk mcp` no runtime option and has no option for one, so its image runs on one worker,
+  every scheduling decision drawn from seed 1, where parallel work gains no speed and the JIT is
+  not available; `image_info`'s `executor` and `workers` say so. The guide's new section 5.2 — and
+  `docs/cli.md`'s `mcp` section, which points there — gives the change: an entry of one's own in
+  the project's `.mcp.json` with `--workers N` or `--parallel` (and `--jit on` beside either), the
+  plugin's server turned off in `/mcp`, the hooks copied, then a Reconnect or a new session; the
+  user may ask Claude in the session to write the entry and the hooks, and then reconnects. It
+  states what a run showed: a Reconnect takes a changed entry, and a server that outlives it
+  leaves the new one read-only until it is ended. The workflow skill teaches Claude the same steps
+  (its section 11, the entry and the hooks in a reference of its own), and the concurrency skill
+  says which executor the live image runs. No manifest, option or behaviour changed.
 - **`docs/web-tools.md` in two parts, with a screenshot of each tab** (the administrator's request
   of 2026-12-02; slice WS-K57). *Using the tools*, for the user of the page: starting and stopping
   the server, the URL and its token, the main menu as a table, and one section per tab — Browser,

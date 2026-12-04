@@ -610,10 +610,12 @@ slices WS-J1a and WS-J1b) says whether the session runs compiled code. Without i
   ignored.
 
 What it changes for a program: nothing it may observe — the answers, the exceptions and the step
-counts are the interpreter's (B.3) — but its speed. Where the system gives no executable memory —
-anywhere but macOS on arm64 in this release (Windows' comes with slice J2), or a binary re-signed
-with the hardened runtime and no `allow-jit` entitlement (C.5 item 6) — the session runs
-interpreted, with one notice on standard error (`manytalk: the JIT is off: …`; C.1). The code
+counts are the interpreter's (B.3) — but its speed. The JIT compiles on macOS on arm64 and, since
+slice WS-J2a, on Windows on x86-64. Where the system gives no executable memory — Windows on
+arm64, macOS on x86-64 or Linux in this release, a binary re-signed with the hardened runtime and
+no `allow-jit` entitlement (C.5 item 6), or a Windows process whose Arbitrary Code Guard prohibits
+dynamic code (C.3) — the session runs interpreted, with one notice on standard error
+(`manytalk: the JIT is off: …`; C.1). The code
 lives in one region per process (C.1), shared by the workers — a method is compiled once, by the
 first worker that runs it (A.3) —, under a code budget: **`MANYTALK_JIT_CODE_BUDGET`**, a size
 with `K`, `M` or `G` (powers of 1024) from `16K` to `1G`, `64M` by default (A.4; another value is
@@ -1087,8 +1089,16 @@ carries the endpoint's messages alone**, and everything else — the build's mes
 Transcript, the command's own notes — goes to standard error. No port is bound and no token is made
 unless `--web-port` or `--browser on` asks, and no token is ever printed (D.2). The Claude Code
 plugin `manytalk` starts it for the session's project ([Developing applications with Claude
-Code](claude-code.md)), with `--browser` its `browser` option and, since slice WS-MV8, `--writer`
-its `writer` option.
+Code](claude-code.md)), with `--watch` its `watch` option, `--browser` its `browser` option and,
+since slice WS-MV8, `--writer` its `writer` option. It passes no runtime option and has no option
+for one (the administrator's decision D170), so the plugin's session runs the **reference
+executor**: one worker serves every process, task scope, parallel collection and actor of the
+image, every scheduling decision drawn from seed 1, and `--jit on` is not available there ([the
+JIT](#the-jit)); `image_info` names the executor and its workers (`executor` `reference`,
+`workers` 1; `parallel` and the count under `--parallel` or `--workers N`). The parallel
+executor, and with it the JIT, is a `.mcp.json` entry of one's own that passes `--parallel` or
+`--workers N` ([Developing applications with Claude
+Code](claude-code.md#52-more-workers-the-executor); slice WS-CC4).
 
 | Option | What it does |
 |---|---|

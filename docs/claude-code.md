@@ -89,7 +89,7 @@ in on your word (section 12).
 |---|---|
 | `claude-code/.claude-plugin/marketplace.json` | the marketplace `manytalk`, its one entry `./plugins/manytalk` |
 | `claude-code/plugins/manytalk/.claude-plugin/plugin.json` | the plugin: its name, the release's version, and four options: `manytalk`, the binary; `watch`, the watch task; `browser`, the browser tools opened beside Claude (both `off` by default); since slice WS-MV8 `writer`, one writer name for all your Claude Code sessions (`ClaudeMCP` by default, D146) |
-| `claude-code/plugins/manytalk/.mcp.json` | the MCP server `image`: `${user_config.manytalk} mcp --project ${CLAUDE_PROJECT_DIR} --watch ${user_config.watch} --browser ${user_config.browser}`, a call's wall clock 1 560 s |
+| `claude-code/plugins/manytalk/.mcp.json` | the MCP server `image`: `${user_config.manytalk} mcp --project ${CLAUDE_PROJECT_DIR} --watch ${user_config.watch} --browser ${user_config.browser} --writer ${user_config.writer}`, a call's wall clock 1 560 s; no runtime option (section 2) |
 | `claude-code/plugins/manytalk/skills/<name>/` | the six skills, each a `SKILL.md` with its `references/` |
 | `claude-code/plugins/manytalk/hooks/hooks.json` | the recovery's end intents: `Stop` and `UserPromptSubmit` call the image's `checkpoint` (ADR-035 J.5); `UserPromptSubmit` also calls `notices`, the count of other writers' changes (K.4 item 7) |
 | `claude-code/plugins/manytalk/commands/rewind-image.md` | `/manytalk:rewind-image [unit, or its label]`, the user's command (ADR-035 J.7) |
@@ -101,7 +101,16 @@ in on your word (section 12).
   `plugin:manytalk:image`; Claude Code calls its tools `mcp__plugin_manytalk_image__<tool>`
   (section 7). The server's `timeout` (1 560 000 ms) is the image's own bound of a call, 1 500 s,
   and a margin, below Claude Code's 30-minute idle window of a stdio call, so that the image ends
-  a long call and says why (ADR-035 E.4, H.2).
+  a long call and says why (ADR-035 E.4, H.2). **The executor**: the plugin passes the server no
+  runtime option and has no option for one (the administrator's decision D170), so the image runs
+  under the **reference executor** ([the command line](cli.md#executors-seeds-and-the-clock)): one
+  worker serves every process, task scope, parallel collection and actor of the image, every
+  scheduling decision drawn from seed 1. Parallel work runs correctly there but gains no speed, and
+  the JIT is not available ([`--jit on`](cli.md#the-jit) needs the parallel executor).
+  `image_info` says which executor runs: `executor` `reference` and `workers` 1 here, `parallel`
+  and the count under `--parallel` or `--workers N`. For more workers, or the JIT, the project is
+  served through an entry of your own, which you may ask Claude to write
+  ([section 5.2](#52-more-workers-the-executor)).
 - **The skills**, invoked as `/manytalk:<name>` or by Claude when their description fits:
 
   | Skill | What it teaches |
@@ -446,6 +455,10 @@ New-Item -ItemType Junction -Path $HOME\manytalk\current -Target $HOME\manytalk\
   access (the user, `SYSTEM` and the Administrators). `manytalk mcp header --port <n>` prints the
   same header from PowerShell and from `cmd`; which shell Claude Code runs the `headersHelper` in
   is the administrator's to read.
+- **More workers, the JIT** (section 5.2): the same entry and steps, its `command` the binary's
+  full path where `manytalk` is not found, as for the plugin's option above. The JIT compiles on
+  Windows on x86-64; on Windows on arm64 the session runs interpreted, with one notice on standard
+  error ([the command line](cli.md#the-jit)). An old server is ended outright there (section 5.2).
 
 ## 5. Attaching to a running image
 
@@ -566,7 +579,8 @@ and the plugin's hooks fire.
 
 An entry of your own is for what the options cannot say: another project directory than the
 session's (`--project <dir>`), or flags the plugin does not pass (`--kernel`, a fixed `--web-port`
-with `--token-file`, `--approve-in browser`, `--trace-file`, `--mcp-tools read`), and attaching to
+with `--token-file`, `--approve-in browser`, `--trace-file`, `--mcp-tools read`, the runtime
+options such as `--parallel`, `--workers N` and `--jit on` of section 5.2), and attaching to
 `serve --mcp` (section 5).
 
 - **Another directory than the session's.** Both servers start, the plugin's on the session's
@@ -665,12 +679,115 @@ Claude Code's hooks page says ([hooks](https://code.claude.com/docs/en/hooks) an
   only the workspaces of its own image.
 - **A duplicate.** The MCP page also says that a plugin's server is matched against yours "by
   endpoint, so one that points at the same URL or command as an enabled server above counts as a
-  duplicate" and is not started: an entry of your own with the plugin's very command and arguments
-  would leave the plugin's hooks failing as above — check `/mcp`.
+  duplicate" and is not started. Whether the arguments count in "the same command" the page leaves
+  open: an entry of your own that starts the plugin's binary may leave the plugin's server
+  unstarted, and its hooks failing as above — check `/mcp`.
 - Claude Code "checks workspace trust before it runs any hook from a settings file", so the copy in
   `.claude/settings.json` runs once the project is trusted; `/hooks` lists both sets. Whether the
   failure notice shows on `Stop` and `UserPromptSubmit` is for the administrator's session to
   confirm.
+
+### 5.2 More workers: the executor
+
+The plugin's server runs the image under the reference executor, one worker, and the plugin has no
+option to change that (section 2; the administrator's decision D170, slice WS-CC4). That suits
+most work, but concurrent code gains no speed in the live image, and the JIT is off. The parallel
+executor is an entry of your own that serves the session's project with a runtime option
+([the command line](cli.md#2-the-runtime-options)), the plugin's server off, as section 5.1 says
+for the session's own project:
+
+- `--parallel`: the processors less one worker threads; `--workers N`: N of them;
+- `--jit on` beside either: the JIT, an experiment until slice J5's go or no-go (the
+  administrator's decision D164). Given alone it is a usage error and the server does not start
+  (section 9).
+
+**You can ask Claude to make this change for you**, in the session ("run the image with four
+workers"). Claude writes the entry and the copied hooks (steps 2 and 3), as the workflow skill
+teaches it; steps 4 and 5 are yours: Claude cannot turn a server off in `/mcp`, approve a
+project's server, reconnect a server or start a session. The image changes only when you reconnect
+the server or start a new session. The copied hooks apply at once — Claude Code's file watcher
+normally picks up a settings file's hooks ([hooks](https://code.claude.com/docs/en/hooks), read
+2026-12-04) — and fail without effect until `manytalk` connects.
+
+1. **Commit first**, or at least read `git status`: the new server builds a fresh image from the
+   files, and whatever only the old image held — objects, workspaces, a method an evaluation
+   installed — is gone with it.
+2. **The entry**, in the project's `.mcp.json`, beside what is there:
+
+   ```json
+   {
+     "mcpServers": {
+       "manytalk": {
+         "command": "manytalk",
+         "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR:-.}", "--writer", "ClaudeMCP",
+                  "--workers", "4"],
+         "timeout": 1560000
+       }
+     }
+   }
+   ```
+
+   - `--workers 4` or `--parallel`, and `"--jit", "on"` beside either.
+   - `command` is what the plugin's `manytalk` option names (the binary's path where `manytalk` is
+     not on `PATH`); `timeout` is the plugin's (section 2).
+   - The plugin's options do not reach this entry: carry them over while the plugin's server still
+     runs. `--writer` takes the name its `image_info` answers as `writer` (`ClaudeMCP` by
+     default); where that is `null` — the option's `session` —, leave `--writer` out, so that each
+     session stays a writer of its own (section 12). Add `--watch on` where it answers `watch`
+     `true`, and `--browser on` if you set that option.
+   - `${CLAUDE_PROJECT_DIR:-.}` is the form Claude Code's MCP page gives for a project's entry
+     ([MCP](https://code.claude.com/docs/en/mcp), read 2026-12-04): the variable is set in the
+     server's environment, not in Claude Code's own, so the server may be given the default `.`.
+     `image_info`'s `project` is the name in the served project's `project.st`, and `null`, with
+     a `note`, where the directory served has none and the kernel image is served: should it be
+     `null` or another project's name, write the project's absolute path.
+   - Where an entry of your own already serves the project, change its `args` instead.
+   - The tools are now `mcp__manytalk__<tool>`, and section 3.6's allow rules need their
+     `mcp__manytalk__` twins (section 5). `.mcp.json` and `.claude/settings.json` are the
+     project's, shared with everyone who clones it.
+3. **The hooks**, copied into the project's `.claude/settings.json` with `"server": "manytalk"`
+   (section 5.1's block), so that units close and the notices reach Claude as before.
+4. **The plugin's server off** (yours): in `/mcp`, turn `plugin:manytalk:image` off for the project,
+   which keeps the skills; its hooks then fail at every prompt and turn's end (section 5.1). Or
+   disable the plugin for yourself in the project, `claude plugin disable manytalk@manytalk --scope
+   local` and then `/reload-plugins`, which takes the skills along, this guidance among them.
+   Claude Code keeps the `/mcp` choice in its own state, not in a file of the project: Claude does
+   not edit it. Claude Code may also leave the plugin's server unstarted as a duplicate of your
+   entry, which starts the same binary (section 5.1): then there is nothing to turn off.
+5. **The new server** (yours): approve the project's new server when Claude Code asks (it asks in
+   interactive sessions before it uses one; `claude mcp reset-project-choices` resets the answers).
+   Then select `manytalk` in `/mcp` and **Reconnect**. If `/mcp` does not list it, start a new
+   session: a new session always takes the change. Each start builds the project's image afresh,
+   as heavy as a session's start.
+6. **Check** (ask Claude): `image_info` answers `executor` `parallel`, `workers` the count,
+   `project` the project's name (not `null`, the kernel image) and `readOnly` `null`.
+
+What Claude Code's documentation does not say, and one run showed (2026-12-04): whether
+**Reconnect** takes a changed entry. There an existing entry's `args` were changed (`--workers 4`
+appended) and **Reconnect** in `/mcp` started the server with them, no new session needed: a later
+change of the workers takes a Reconnect. A first entry, its approval and the plugin's server turned
+off were not part of that run. Two things went wrong in it:
+
+- **The new server read-only after the Reconnect.** The server before outlived the Reconnect and
+  kept the project's lock (a defect, slice WS-K63's), so the new one served the project read-only:
+  `image_info`'s `readOnly` names that process, `process <pid> — manytalk mcp, over stdio (a
+  Claude Code session): work in that session, or stop it, to write`, and `build/mcp.lock` holds
+  the same pid (`ps -o command= -p <pid>` shows its command line on macOS and Linux). The text
+  reads the same for any process that writes the project: another Claude Code session of yours in
+  it, or the plugin's server where step 4 was skipped. With no other session in the project and
+  the plugin's server off in `/mcp`, it is the server before the Reconnect: end it — `kill <pid>`
+  on macOS, a clean stop; `Stop-Process -Id <pid>` on Windows, which ends it outright, as Claude
+  Code's own stop does there (section 4), nothing written lost. Within a few seconds the new
+  server takes writing over (section 1): `readOnly` `null`, `tookOverFrom` naming the old one,
+  the files as they were.
+- **The browser tab stayed on the old server.** Each start makes a new page token: with
+  `--browser on` the new server opens a tab of its own, with `--web-port <n> --token-file <file>`
+  the file holds the new URL. Close the old tab.
+
+**Back to the plugin's server**: turn `manytalk` off in `/mcp` first, or end with a new session —
+removing the entry does not stop its running server, which holds the project's lock; then the
+entry and the copied hooks removed (Claude can), and the plugin's server turned on again in `/mcp`
+and reconnected, or a new session (you).
 
 ## 6. The workflow
 
@@ -955,6 +1072,8 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | With the `browser` option, the tab says "Disconnected, reconnecting" | The image restarted — a crash, a hang or `/manytalk:rewind-image` — and serves the page again on the same port under the same token: the tab reconnects by itself within seconds, to a new session of the page (section 5). Had another program taken the port, the browser opened a new tab on the new one; close the old tab. A tab that never comes back is a server that stopped: `/mcp` shows it failed or gone. |
 | `/mcp` shows the plugin's server failed right after `claude plugin install … --config …` | The install set only the options it named, and an unset `manytalk` leaves the server without its command (section 3.5): `claude plugin configure manytalk@manytalk` lists the options `not set` (by Claude Code's documentation; not yet walked here); set them with `/plugin configure manytalk@manytalk` or install again naming all four, then start the session again. |
 | `/mcp` shows the server failed, standard error `…/<Class>.class.st:<line>:<column>: unterminated string in method body, in the body of the method defined at line <n> (…)` | A Tonel file that does not read: the start builds the image from every file of the project and stops at the first that does not read, naming it — and, since slice WS-MC5, the definition whose body the reader could not end. 0.7.0's writer wrote such a file for a method whose source began with a comment (`Farewell >> "Edited in [` on the definition line); fix the definition line by hand (`git diff` shows the change), or check the file out again, then **Reconnect** in `/mcp`. Since slice WS-MC5 the writer puts such a comment in the body and never writes a file it cannot read back. |
+| `/mcp` shows your entry's server failed, standard error ``manytalk: `--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): the reference executor runs no compiled code (ADR-036 B.8)`` | The entry gave `--jit on` without `--parallel` or `--workers N`: a usage error, exit status 2, before anything is served ([the JIT](cli.md#the-jit)). Add `"--workers", "4"` or `"--parallel"` beside it (section 5.2), then **Reconnect**. The plugin's server cannot ask for the JIT: it runs the reference executor (section 2). |
+| After a Reconnect, `image_info`'s `readOnly` names `process <pid> — manytalk mcp, over stdio (a Claude Code session) …` | Another process writes the project: another session of yours in it, the plugin's server while it is on in `/mcp`, or, with neither, the server before the Reconnect, which outlived it (slice WS-K63's defect). End that last one — `kill <pid>` on macOS, a clean stop; `Stop-Process -Id <pid>` on Windows, outright —; the pid is in `build/mcp.lock` too, and the new server takes writing over within seconds (section 5.2). |
 | `manytalk mcp: … could not be opened` with the `browser` option | The default browser did not start (no browser, a headless machine): the server serves all the same; a `.mcp.json` entry of your own with `--web-port <n> --token-file <file>` gives you the URL in a file (section 5.1). |
 
 ## 10. Testing ManyTalk this way

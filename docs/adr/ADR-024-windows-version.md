@@ -2461,3 +2461,32 @@ arm on Windows — the reservation committed as the load fills it and as each re
 counted once in the commit charge (D124, D125) — is slice WS-FC2's, which adapts to this bound
 (ADR-033 H.4: whichever merges second). *Built by slice WS-FC2 (2026-11-25; B.6's amendment of
 that date, ADR-033's notes of the slice)* on WS-FC3's bound, unchanged.
+
+## Amendment (ADR-036 slice WS-J2a: the JIT's code region on Windows, 2026-12-04)
+
+ADR-036 C.3 and C.4 give the JIT executable memory on Windows by dual mapping, and slice WS-J2a
+builds it in `mt-platform`'s `code_region.rs` under `cfg(windows)`, as B.0 asks: seven `kernel32`
+functions declared with `raw-dylib`, as B.1's are (no import library, both architectures) —
+`GetCurrentProcess` and `GetProcessMitigationPolicy` (`ProcessDynamicCodePolicy`: a process whose
+Arbitrary Code Guard prohibits dynamic code is refused, as is error 1655 from any call),
+`CreateFileMappingW` (`PAGE_EXECUTE_READWRITE | SEC_COMMIT`, backed by the paging file),
+`MapViewOfFileEx` (a writable and an executable view), `CloseHandle`, `FlushInstructionCache` and
+`UnmapViewOfFile` —, not `VirtualAlloc2` and `MapViewOfFile3`, whose placement is not needed; a
+test declares `SetProcessMitigationPolicy` too, to turn the guard on in a child process of its
+own and see the region refused. The
+section is charged to the commit limit whole when made: the code budget and a page, 64 MiB by
+default (`MANYTALK_JIT_CODE_BUDGET`). Windows on arm64 compiles the arm and refuses the region
+(ADR-036 B.9). The heap's reservation arm gains `Reservation::carved_address`, the address of its
+bump pointer as an integer, for the JIT's view (ADR-036 B.7). macOS's and Linux's builds are
+unchanged: the JIT runs there as before. The protection-change fallback (C.3's second way) is
+recorded, not built, unless the dual mapping fails at the first visit (ADR-036's notes of the
+slice). *Slice WS-J2b (2026-12-04; the review of b404578b):* on x86-64 the region registers its
+unwind data — the trampolines' frames and compiled code at the entry's depth — with two more
+`kernel32` functions, `RtlAddFunctionTable` and `RtlDeleteFunctionTable` (exported by kernel32
+and forwarded to ntdll, declared with `raw-dylib` as the others, x86-64 alone), so that Windows'
+stack walks, crash reports and debuggers pass through compiled code; a test of `mt-jit` declares
+`RtlCaptureContext`, `RtlLookupFunctionEntry` and `RtlVirtualUnwind`, the unwinder's walk that
+debuggers and Rust's backtraces use, to see a walk from a helper reach the test
+(`RtlCaptureStackBackTrace` walks code in images alone and stops at the region). The dual mapping
+worked at the first visit, so the protection change stays unbuilt (ADR-036's notes of slice
+WS-J2b).

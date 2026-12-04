@@ -197,6 +197,12 @@ lane_p() {
     step "the JIT's golden encodings against the system's assembler (tools/a64_golden_check.py)"
     python3 -I tools/a64_golden_check.py
 
+    # ADR-036 J2 (slice WS-J2a): the x86-64 encoder's golden encodings and the templates' golden
+    # listing against the system's assembler for x86-64, where one is installed (a skip line
+    # where none is).
+    step "the JIT's x86-64 goldens and listing against the system's assembler (tools/x64_golden_check.py)"
+    python3 -I tools/x64_golden_check.py
+
     # D161 (slice WS-K52): the tracked THIRD-PARTY-NOTICES.txt is what the generator writes for the
     # toolchain, the list and the records, a failure otherwise; for a toolchain the list is not
     # for, a warning naming the refresh (D154).
@@ -361,7 +367,8 @@ MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
 # the region's write guard (frozen-verify), B.2's GC stress, --gc-compact always and the heap
 # verifier after every collection. Each suite runs its tests one at a time, a core or two, so the
 # three lanes run side by side with nothing else beside them. Where the system gives no executable
-# memory — anything but macOS on arm64 until slice J2 — `--jit on` runs interpreted with one notice
+# memory — anything but macOS on arm64 and Windows on x86-64 (slice WS-J2a) — `--jit on` runs
+# interpreted with one notice
 # (C.1): the step prints it and skips, its runs being the parallel executor's again. The soak's
 # selection is the stage-6 gate's verbatim (tools/tests/test_level0_diff.py keeps the two equal).
 jit_soak_filters=(
@@ -392,12 +399,19 @@ mkdir -p "$jit_dir"
 jit_clean=(env -u MANYTALK_JIT -u MANYTALK_JIT_STRESS -u MANYTALK_JIT_CODE_BUDGET -u MANYTALK_JIT_STATS
     -u MANYTALK_GC_STRESS -u MANYTALK_GC_FROZEN_CODE)
 # Where the JIT runs is the system's, not the binary's word (the review of ee8c30a9, finding 2): on
-# macOS on arm64 the gates never skip, and C.1's notice there fails the step; elsewhere they skip.
-jit_system=$(uname -sm)
+# macOS on arm64 and, since slice WS-J2a, on Windows on x86-64 the gates never skip, and C.1's
+# notice there fails the step; elsewhere they skip. Since slice WS-J2b (the review of b404578b,
+# note 5) rustc's host triple decides, the target the gates' binaries are built for: x64 Git
+# emulated on Windows on arm64 says MINGW64_NT-… x86_64 over an arm64 toolchain.
+jit_system=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+case $jit_system in
+    aarch64-apple-darwin | x86_64-pc-windows-msvc) jit_compiles=1 ;;
+    *) jit_compiles=0 ;;
+esac
 jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$jit_image" --parallel --jit on --eval nil 2>&1 > /dev/null \
     | grep 'the JIT is off' || true)
-if [[ $jit_system != "Darwin arm64" ]]; then
-    echo "check.sh: the JIT's gates skip on this system ($jit_system), where --jit on runs interpreted until slice J2: ${jit_off:-no notice}"
+if [[ $jit_compiles -eq 0 ]]; then
+    echo "check.sh: the JIT's gates skip on this system ($jit_system), where --jit on runs interpreted (the JIT compiles for macOS on arm64 and Windows on x86-64): ${jit_off:-no notice}"
 elif [[ -n $jit_off ]]; then
     echo "check.sh: the JIT's gates FAILED: on $jit_system the JIT must run, and --jit on said: $jit_off"
     exit 1

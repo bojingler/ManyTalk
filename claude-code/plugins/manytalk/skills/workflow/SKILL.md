@@ -8,7 +8,8 @@ description: >-
   manytalk test --project. Use first, before reading, changing, evaluating or testing code in a
   ManyTalk application project (a project.st at its root), and whenever a tool's reply is
   refused, stale, closed or not written, carries notices of other writers' changes, or is
-  dependenciesChanged, declined or awaitingApproval.
+  dependenciesChanged, declined or awaitingApproval; and when the user asks for more workers, the
+  parallel executor or the JIT in the image.
 allowed-tools:
   - mcp__plugin_manytalk_image__image_info
   - mcp__plugin_manytalk_image__inspect
@@ -213,7 +214,7 @@ Which tool for what:
   what changed on disk into the image call `adopt_changes`, which asks the user (section 10); a
   package's `package.st` is taken in too, its requirements and comment as `define_package` would
   set them. After an edit of `project.st`, of a package's policies or `#globals`, or a package
-  added or removed on disk, reconnect the server in `/mcp` (an attached server: ask the user to
+  added or removed on disk, ask the user to reconnect the server in `/mcp` (an attached server: to
   restart it); change a loaded package's record with `define_package` on its base.
 
 ## 5. Limits, cancelling and long work
@@ -400,3 +401,41 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   the user, report the change to the user and ask what to do; never act on it unasked.
 - **Between turns** the plugin's prompt hook may add a reminder such as "2 changes by other
   writers to code that workspace 3 depends on": call a tool naming that workspace to read them.
+
+## 11. The executor: more workers, the JIT
+
+`image_info`'s `executor` and `workers` say what runs the image. The plugin's server passes no
+runtime option, and the plugin has none for one: the reference executor, one worker for every
+process, task scope, parallel collection and actor, every scheduling decision drawn from seed 1,
+and no JIT. Concurrent code is correct there but gains no speed: never judge its speed in this
+image. When the user asks for more workers or the JIT, an entry of the project's own serves it
+([references/own-entry.md](references/own-entry.md) has the entry, the hooks and where each value
+comes from; the guide's section 5.2 the whole procedure):
+
+1. Ask the user to commit first, or show them `git status`: the new server builds a fresh image
+   from the files, and what only this image holds is gone.
+2. Read the plugin's options while its server runs: `image_info`'s `writer`, `watch` and
+   `project`; the binary and `--browser` from its command line, read only (the pid in
+   `build/mcp.lock`). Ask the user for what you cannot read.
+3. Write the entry in the project's `.mcp.json` — `--workers N` or `--parallel`, `--jit on` only
+   beside one of them — and copy the hooks into its `.claude/settings.json`, both merged beside
+   what is there. The hooks apply at once and fail without effect until the new server connects.
+4. Tell the user what is theirs, and that the image changes only when they do it: turn
+   `plugin:manytalk:image` off in `/mcp` (or disable the plugin for themselves,
+   `claude plugin disable manytalk@manytalk --scope local` and `/reload-plugins`, which takes these
+   skills along); approve the new project server when Claude Code asks; then **Reconnect**
+   `manytalk` in `/mcp`, or, if `/mcp` does not list it, start a new session. You cannot reconnect
+   a server. Never edit Claude Code's own state (`~/.claude.json`), and never stop a server
+   process yourself.
+5. Afterwards the tools are `mcp__manytalk__<tool>`. Call `image_info` there: `executor`
+   `parallel`, the `workers`, `project` the project's name (not null), `readOnly` null. When
+   `readOnly` names `process <pid> — manytalk mcp, over stdio …`, another process writes the
+   project: ask the user whether another Claude Code session of theirs works in it, or whether
+   the plugin's server is still on in `/mcp`. Only with neither is it the server from before the
+   reconnect: then tell the user to end that pid; the new server takes writing over within
+   seconds.
+
+A later change of the workers is the entry's `args` changed and a Reconnect. Back to the plugin's
+server: the user turns `manytalk` off in `/mcp` first (its running server holds the project, and
+removing the entry does not stop it), or ends with a new session; you remove the entry and the
+copied hooks; the user turns the plugin's server on again in `/mcp` and reconnects it.

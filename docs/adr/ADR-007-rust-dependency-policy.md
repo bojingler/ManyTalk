@@ -10,7 +10,7 @@ ADR-024, a third crate that may hold `unsafe`, `mt-platform` (D52), accepted as 
 function added (the note of 2026-11-24) —, and `mmap` and `munmap` by D130 (ADR-032 D.8; the note of
 2026-11-21); and its amendment for ADR-036 by D164 (1) and (5) — a fourth crate that may hold
 `unsafe`, `mt-jit`, `mt-core`'s stack type and `mt-platform`'s executable memory on macOS — built by
-slice WS-J1a (the note of 2026-12-02)
+slice WS-J1a (the note of 2026-12-02), and on Windows by slice WS-J2a (the note of 2026-12-04)
 Date: 2026-10-17
 
 ## Context
@@ -385,7 +385,8 @@ would write ourselves.
     only above the published part, the calling thread's protection off for the copy alone, the
     copy the standard library's) and coherence (a publication makes its range coherent). Elsewhere
     the region is refused, no function declared: Windows' (`CreateFileMappingW`, `MapViewOfFileEx`,
-    `UnmapViewOfFile`, `FlushInstructionCache`, `GetProcessMitigationPolicy`) are slice J2's note.
+    `UnmapViewOfFile`, `FlushInstructionCache`, `GetProcessMitigationPolicy`) are slice J2's note
+    (built by slice WS-J2a: the note of 2026-12-04).
   `mt-heap` adds no `unsafe`: its `JitView` takes the addresses compiled code reads by safe code,
   as `mt-interp` and `mt-process` do. No other `Send` or `Sync` and no normal dependency is
   added.*
@@ -411,6 +412,36 @@ would write ourselves.
     thread executes the bytes it takes back until they are written and published anew), two blocks
     in its test.
   `mt-core`, `mt-heap`, `mt-process`, `mt-interp` and `manytalk` add none.*
+  *Note 2026-12-04 (ADR-036 C.3, C.4, B.7, J2; slice WS-J2a):* the x86-64 half adds `unsafe` in
+  `mt-platform` alone, and no dependency:
+  - **`mt-platform`**'s executable memory on Windows (`code_region.rs`): seven foreign functions of
+    `kernel32`, declared by hand with `raw-dylib` as ADR-024's are — `GetCurrentProcess`,
+    `GetProcessMitigationPolicy` (the ACG test), `CreateFileMappingW`, `MapViewOfFileEx` (twice:
+    the writable and the executable view), `CloseHandle`, `FlushInstructionCache` and
+    `UnmapViewOfFile` —, nine blocks in the safe wrappers J1a's macOS arm has, under the same
+    contract: W^X by views (written through the writable view alone, above the published part;
+    executed through the other, never writable), coherence at each publication. Windows on arm64
+    compiles them and refuses the region before any call (B.9). Two Windows tests add a block each:
+    one reads the executable view back, the other, in a child process, turns the process's
+    Arbitrary Code Guard on (`SetProcessMitigationPolicy`, declared in the test alone) before
+    asking for a region;
+  - **`mt-jit`** adds no block: the x86-64 templates and the encoder are safe code writing bytes,
+    entered through J1a's entry and shims unchanged (Microsoft's x64 convention is what
+    `extern "C"` means on `x86_64-pc-windows-msvc`); its Windows test of the special selectors
+    calls published code as the arm64 test does (its two blocks). `Reservation::carved_address`
+    gives `mt-heap`'s safe `JitView` the address of the reservation's bump pointer as an integer,
+    so that `mt-heap` adds none.*
+  *Note 2026-12-04 (ADR-036's notes of slice WS-J2b; the review of b404578b):* the region's
+  unwind data on Windows on x86-64 adds two `kernel32` functions to `mt-platform`'s
+  `code_region.rs`, `RtlAddFunctionTable` and `RtlDeleteFunctionTable` (`raw-dylib`, x86-64
+  alone), in three blocks: `CodeRegion::register_unwind`, an `unsafe fn` (its caller vouches that
+  the table describes the region's frames truly, as Windows' unwinder trusts it), calls the
+  registration's wrapper, itself an `unsafe fn` around the import; the drop removes the table
+  before unmapping. `mt-jit` adds one block, `Region::new`'s call of `register_unwind` with the
+  table `compile_x64::unwind_data` built (safe code writing bytes), and three in its Windows
+  test, which walks the stack as Windows' unwinder does — `RtlCaptureContext`,
+  `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, declared in the test alone. The ACG test's second
+  path (error 1655) adds none. No dependency.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

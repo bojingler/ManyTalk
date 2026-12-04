@@ -202,7 +202,11 @@ fn compiled_sends_and_returns_answer_as_the_reference_executor() {
         ANSWERS,
         "--jit on"
     );
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    // Where the JIT compiles: macOS on arm64, Windows on x86-64 (slice WS-J2a).
+    if cfg!(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    )) {
         let line = std::fs::read_to_string(&stats).unwrap();
         let count = |name: &str| -> u64 {
             line.split_whitespace()

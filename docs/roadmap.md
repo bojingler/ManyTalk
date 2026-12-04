@@ -57,13 +57,28 @@ series (D45).
   minutes to the check. Read at one worker and at 15, J1b's gains held (`Plain` 0.28 to 0.29, the
   programs 0.40 and 0.50), 15 workers within about 5 % of one; the code takes 128 to 138 bytes per
   bytecode byte and 3.5 to 5.7 µs a method to compile.
+- **The JIT's x86-64 half, J2** (WS-J2a, WS-J2b, WS-J2c), behind the same
+  flag: an x86-64 encoder checked against the system's assembler, templates for everything J1a
+  and J1b compile, Microsoft's x64 convention, Windows' region mapped twice (writable and
+  executable) with its unwind data, the Arbitrary Code Guard read at the start; Windows on arm64
+  refuses the region with C.1's notice. On the administrator's Windows machine the six crates'
+  tests, the image suite with the JIT on against the reference executor, the exit and GC stress,
+  the verifying binary and `scripts/check.sh` with the JIT's gates all passed at the first run;
+  with the JIT off, no guard row is above 1.03 at both layouts there. The compiled code's unwind
+  range begins at an `int3`, and a test unwinds from every instruction of the trampolines and of
+  two methods (WS-J2c). With the JIT on, on one worker there, `loop` takes 0.05 of its time,
+  `send` 0.07, `Plain` 0.30, and the json and compiler programs 0.40 and 0.52; 15 workers read as
+  one, every outcome the reference executor's. The arm64 code and the flag-off path are
+  unchanged.
 - **Fixes:**
   - the MCP walkthrough's problems found at 0.7.0 (WS-MC5);
   - a macOS network read (WS-K55);
   - order-dependent ledger tests (WS-K58);
   - a JIT test that depended on where the heap lay (WS-K60).
 - **Documents:** the third-party notice beside `LICENSE` (WS-K52); `docs/web-tools.md` in two parts
-  with a screenshot of each tab (WS-K57).
+  with a screenshot of each tab (WS-K57); the Claude Code guide says that the plugin's server runs
+  the reference executor, one worker, and how an entry of one's own gets more workers or the JIT
+  (WS-CC4, D170).
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -73,18 +88,17 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J2: x86-64 and Windows (templates, the region by dual mapping, the gates on Windows) | ADR-036 F, C.3 | next: J2a on the Mac (the encoder, the templates, Windows' region), then a build-and-suite visit and a readings visit on Windows | the administrator's Windows visits, each told a day ahead |
-| 2 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | open (J1c is done) | — |
-| 3 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
-| 4 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
-| 5 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
-| 6 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 7 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
-| 8 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
-| 9 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
-| 10 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
+| 1 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | open (J1c is done) | — |
+| 2 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
+| 3 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
+| 4 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
+| 5 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
+| 6 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 7 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
+| 8 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
+| 9 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
 
-### The JIT (items 1 to 4)
+### The JIT (items 1 to 3)
 
 - **Its constraints:** the engine plan's section 3.
   - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
@@ -92,13 +106,13 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - The JIT is off by default until J5's go/no-go (D164 (2)).
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
-- **Its sizes:** J2 M to L, J3 L, J4 S, J5 M.
+- **Its sizes:** J3 L, J4 S, J5 M (J2, M to L, is done).
 - **Its platforms:**
   - arm64 macOS first, x86-64 Windows second (J2);
   - Windows on arm64 keeps compiling;
   - nothing ships for Linux.
-- **A release behind the flag** after J2 is possible (D164 (3)'s first part). Whether to make one
-  is the administrator's decision.
+- **A release behind the flag** is possible now that J2 is done (D164 (3)'s first part). Whether to
+  make one is the administrator's decision.
 - **Levers after J1, each a bounded look (D75):**
   - the frozen region's addresses in code;
   - the method cache kept across collections for the region's entries (ADR-033 H.7: not taken
@@ -106,7 +120,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - the barrier's removal;
   - T2 and T3, after J5's readings.
 
-### Round L, the everyday library (item 5; D168)
+### Round L, the everyday library (item 4; D168)
 
 - **What the corpus lacks today:** no audit against ANSI's protocols; ANSI's `Bag`,
   `SortedCollection`, `ScaledDecimal`, `DateAndTime`, `Duration` and file streams; `allInstances`,
@@ -124,7 +138,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 - **Its rules:** the corpus's (ADR-009 P8 to P11, D9). Everything the round adds sees only what the
   caller may see. Each slice reports the image's growth and the check's added time.
 
-### After the JIT and round L (items 6 to 10)
+### After the JIT and round L (items 5 to 9)
 
 - **Waiting workers beside the copy:** a collection paused longer with workers waiting beside the
   copy threads. On the administrator's Linux machine, 127 − k waiting workers beside k copy threads
@@ -184,14 +198,25 @@ Each is recorded in the documents for the stream that next works there:
   - where heaps compact, the side tables' about 46 MiB at its first compaction.
 
   Mappings for these tables would widen the gap (ADR-032's notes of WS-K30 and WS-K37).
+- **Three fixes found on 2026-12-04:**
+  - **WS-K61:** the Windows release build folds identical functions, so the primitive table's
+    `is_implemented` and `implemented_count`, which compare a primitive's function with
+    `not_implemented`, take `prim_after_commit` for one not implemented; the release statement
+    test fails there for it.
+  - **WS-K62:** `manytalk mcp`'s `SIGHUP` test times out, saying nothing, when the check runs with
+    `SIGHUP` ignored (under `nohup`, which D139 keeps); it should say so.
+  - **WS-K63:** after the end of its input, `manytalk mcp`'s supervisor waits without a bound for
+    an image that keeps sending health lines but never reports its stop; an old server then
+    outlives a `/mcp` Reconnect and keeps the project's lock ([the guide's section
+    5.2](claude-code.md#52-more-workers-the-executor)).
 - **The `Float` row:** a `Float`'s boxed result is completed as a value whose hash goes through
   big integers, half the `Float` row's time (WS-J0A). It is a fix of its own, outside the JIT.
 
 ## Open questions for the administrator
 
 - **The next release:** `main` carries unreleased changes since 0.7.0. A release with the JIT
-  behind its flag is possible after J2 (D164 (3)). Otherwise its timing is the administrator's
-  call.
+  behind its flag is possible now that J2 is done (D164 (3)). Otherwise its timing is the
+  administrator's call.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
 - **The decision queue:** no question in it is open. Its thirteen items are decided

@@ -362,6 +362,14 @@ impl Reservation {
         self.carved.load(Ordering::Acquire)
     }
 
+    /// The address of the bump pointer (an `AtomicUsize` of the words carved), which the JIT's
+    /// compiled code reads as `locate`'s bound (ADR-036 B.7 on Windows; slice WS-J2a): an integer,
+    /// never a reference, so that safe code cannot store through it. Every value the pointer holds
+    /// lies within the committed prefix (see the field), and words below it are never decommitted.
+    pub fn carved_address(&self) -> usize {
+        std::ptr::from_ref(&self.carved) as usize
+    }
+
     /// Carves `words` words off the bump pointer, below `limit` words and the reservation's own,
     /// committing them first — the pages up to the carve's end and `step` words beyond, within the
     /// limit and the reservation, or the carve's own words alone when the system refuses the step
@@ -894,6 +902,12 @@ pub(crate) mod placement {
         #[inline]
         pub fn carved(&self) -> usize {
             self.carved.load(Ordering::Acquire)
+        }
+
+        /// The address of the bump pointer, as the default's (ADR-036 B.7; slice WS-J2a): an
+        /// integer, never a reference.
+        pub fn carved_address(&self) -> usize {
+            std::ptr::from_ref(&self.carved) as usize
         }
 
         /// Carves `words` words off the bump pointer below `limit`, committing ahead first, as

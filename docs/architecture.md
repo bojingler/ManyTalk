@@ -20,7 +20,7 @@ mt-boot                corpus → image, verify; doits, methods and classes lowe
 mt-tx                  transactions, closed children, failure export       (stages 5–6)
 mt-facilities          futures, tasks, scopes, collections, reductions, actors
 mt-interp              interpreter loop, method cache, closures, primitives; run_jit (--jit on)
-mt-jit                 the JIT: arm64 templates on the interpreter's frames (ADR-036)
+mt-jit                 the JIT: arm64 and x86-64 templates on the interpreter's frames (ADR-036)
 mt-sched               workers, pools, waits, helping, schedule injection   (implements Quiescer)
 mt-process             Process, frames (#[repr(C)], ADR-036 B.10), cancellation, checkpoints
 mt-authority           domains, regions, footprints, leases, escrow, access barrier (consumes Quiescer)
@@ -48,26 +48,28 @@ carries the kernel written in ManyTalk, built from `corpus/` (§8): among it the
 (`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
 web tools with their server (§9).
 
-The JIT (ADR-036; slices WS-J1a, WS-J1b and WS-J1c; `--jit on`, off by default). `mt-jit` compiles a
-method's or block's bytecodes into arm64 code by templates that run on the interpreter's own frame
-records and value stack, so that every exit leaves an interpreter frame at a `pc` and the
-interpreter takes over there (B.1); `mt-interp`'s `run_jit`, which `run_for` chooses for a `Plain`
-quantum while the session's JIT is on, enters compiled code at the frame's entry point and steps the
-interpreter between, under the invariants of ADR-036 B: no oop in machine code, ADR-002's check
-inline with its misses re-executed by the interpreter, every reference store through the store
-site's helper, the interpreter's polls and step counts, `locate`'s checks. Since slice J1b sends and
-returns are compiled: a send tries its worker's inline cache — the receiver's class index and the
-code-modification epoch it was filled under, held as data, no oop — and pushes the callee's frame
-record and jumps into its code; on a miss it calls the interpreter's own send (`send_prelude`, the
-one function the interpreter's send and the caches' fill go through), entering the code of a frame
-the send pushed; a return pops its frame and jumps to its caller's continuation, which the worker
-finds in its own table by the send site the caller's record names. The code lives in one `MAP_JIT`
-region of `mt-platform`'s (`CodeRegion`, W^X per thread) with one code table shared by the workers
-(compiled once, published under the table's lock, an `isb` before a worker's first jump into code of
-a newer generation: ADR-015's H11); the table holds its methods weakly (the world's weak array), and
-once the code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full the region is flushed whole
-in a world stop. The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the
-frame record `#[repr(C)]` with a code field (ADR-003's amendments), for every build. The reference
+The JIT (ADR-036; slices WS-J1a, WS-J1b, WS-J1c and WS-J2a; `--jit on`, off by default). `mt-jit`
+compiles a method's or block's bytecodes into arm64 code on macOS and x86-64 code on Windows by
+templates that run on the interpreter's own frame records and value stack, so that every exit leaves
+an interpreter frame at a `pc` and the interpreter takes over there (B.1); `mt-interp`'s `run_jit`,
+which `run_for` chooses for a `Plain` quantum while the session's JIT is on, enters compiled code at
+the frame's entry point and steps the interpreter between, under the invariants of ADR-036 B: no oop
+in machine code, ADR-002's check inline with its misses re-executed by the interpreter, every
+reference store through the store site's helper, the interpreter's polls and step counts, `locate`'s
+checks. Since slice J1b sends and returns are compiled: a send tries its worker's inline cache — the
+receiver's class index and the code-modification epoch it was filled under, held as data, no oop —
+and pushes the callee's frame record and jumps into its code; on a miss it calls the interpreter's
+own send (`send_prelude`, the one function the interpreter's send and the caches' fill go through),
+entering the code of a frame the send pushed; a return pops its frame and jumps to its caller's
+continuation, which the worker finds in its own table by the send site the caller's record names.
+The code lives in one region of `mt-platform`'s (`CodeRegion`: on macOS a `MAP_JIT` mapping, W^X per
+thread; on Windows one section mapped twice, writable for the compiler and executable for the
+workers, slice WS-J2a) with one code table shared by the workers (compiled once, published under the
+table's lock, an `isb` — `cpuid` on x86-64 — before a worker's first jump into code of a newer
+generation: ADR-015's H11); the table holds its methods weakly (the world's weak array), and once
+the code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full the region is flushed whole in a
+world stop. The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the frame
+record `#[repr(C)]` with a code field (ADR-003's amendments), for every build. The reference
 executor never compiles (B.8): it is the JIT's oracle, and since slice J1c `scripts/check.sh` pairs
 every outcome of the image suite, the stage-6 soak's selection, the Level 0 workloads and E.5's rows
 under `--parallel --jit on` with its own through `tools/level0_diff.py`, beside the exit stress with
@@ -101,12 +103,19 @@ committing ahead only within the room left (ADR-034 C.6, D124; slice WS-RC4); a 
 deadline on the monotonic clock ends through a timer thread of the scheduler's own, which waits on
 that timer for the earliest pending deadline and fires the due ones, so that a 1 ms sleep lasts
 about 2 ms in place of the system's 15.6 ms tick, without `timeBeginPeriod` and without waking the
-idle workers more often (ADR-024 B.8's note). ARM64 is kept compiling by `scripts/check.sh` and
-pinned to the ARMv8.1 atomics the macOS suites run (ADR-024 A.4, D.4). Since the administrator's
-decision D94 `mt-platform` serves macOS and Linux too (ADR-032 D.8; slice WS-R1P.4): the machine's
-memory for the heap's ceiling, its cores by L3 slice for the copy threads' count-up, the copy
-threads' placement and the pages a heap gives back, each foreign function behind a safe wrapper with
-its `std`-only fallback (ADR-007's note of 2026-11-12).
+idle workers more often (ADR-024 B.8's note); the JIT's code region is one section backed by the
+paging file and mapped twice, writable and executable, after the test of the process's Arbitrary
+Code Guard, and its compiled code reaches a space's words below the reservation's own bump pointer,
+as the views do (ADR-036 C.3, B.7; slice WS-J2a); the region registers its unwind data — the
+trampolines' frames, compiled code at the entry's depth from an `int3` just before it — so that
+Windows' stack walks pass through compiled code (`RtlAddFunctionTable`; ADR-036's notes of slices
+WS-J2b and WS-J2c, whose test unwinds from every instruction of the trampolines and of two golden
+methods, each compiled as a fresh region's first code). ARM64 is kept
+compiling by `scripts/check.sh` and pinned to the ARMv8.1 atomics the macOS suites run (ADR-024
+A.4, D.4). Since the administrator's decision D94 `mt-platform` serves macOS and Linux too (ADR-032
+D.8; slice WS-R1P.4): the machine's memory for the heap's ceiling, its cores by L3 slice for the
+copy threads' count-up, the copy threads' placement and the pages a heap gives back, each foreign
+function behind a safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12).
 
 ## 2. Object header (ADR-001)
 

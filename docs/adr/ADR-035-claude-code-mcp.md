@@ -9566,3 +9566,81 @@ path removes a live server's token file, its live probe confirming the supervise
   the FIFO test being POSIX's —, `tests/serve.rs` 40, the page tests (4), and in a release build
   `token_holders`' seven, the token-file legs (4) and the variants (2), all passing: the lock file
   renamed while locked keeps its lock there too.
+
+## Implementation notes of slice WS-CC4 (ADR-035 H; D170; 2026-12-04)
+
+The administrator, 2026-12-04 16:42: the plugin's session starts its image under the reference
+executor with one worker; the guide should say so and guide the change. On branch `ws-cc4` from
+main 21490851, 16:47 to 16:58 on the release machine; documents and skills alone, no Rust and no
+manifest changed.
+
+- *The plugin's server passes no runtime option* (H.2's `.mcp.json`, as built since: the binary,
+  `--project`, `--watch`, `--browser`, `--writer`), so `manytalk mcp` runs its default, the
+  **reference executor**: one worker for every process, task scope, parallel collection and actor,
+  every scheduling decision drawn from seed 1, and `--jit on` refused there (ADR-036 B.8). The
+  integrator offered a plugin option for the executor; the administrator chose documentation only,
+  with a hint that the user may ask Claude in the session to make the change and then reconnect
+  (D170). `plugin.json` and `.mcp.json` are unchanged.
+- *Read over stdio* (the slice's release binary, a scratch project, `initialize` then `image_info`,
+  no port; every process stopped by its pid): no runtime option, `executor` `reference`,
+  `workers` 1, `levelZero` `disabled`; `--workers 4`, `parallel` and 4; `--parallel`, `parallel`
+  and 15 (16 cores); `--jit on` alone, exit status 2 before serving, standard error ``manytalk:
+  `--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): the reference executor
+  runs no compiled code (ADR-036 B.8)`` and the help; `--parallel --jit on` and `--workers 4 --jit
+  on` serve (`parallel`, 15 and 4). `image_info` names no JIT: compiled code is nothing a program
+  observes (ADR-036 B.3). A writer and a second `manytalk mcp --workers 4` on one project: the
+  second's `readOnly` is `process <the first's supervisor pid> — manytalk mcp, over stdio (a Claude
+  Code session): work in that session, or stop it, to write`, `build/mcp.lock` holds that pid
+  alone; after `SIGTERM` to it the second took writing over within seconds (`tookOverFrom`,
+  `changesLost` 0).
+- *The guidance's place*: `docs/claude-code.md` section 2's server bullet (the executor, D170, the
+  pointer), **section 5.2 "More workers: the executor"** (the entry of one's own with `--workers N`
+  or `--parallel` and `--jit on` beside either, the plugin's server or the plugin turned off as
+  section 5.1 says, the hooks copied, the new server approved and reconnected or a new session,
+  the hint — Claude writes the entry and the hooks, the user does the rest —, and what went wrong),
+  section 5.1's list of flags, a pointer in section 4, two rows in section 9; `docs/cli.md`'s `mcp`
+  section; the workflow skill's new section 11 (and its description), the concurrency skill's "In
+  the live image".
+- *What rests on a run, and what on Claude Code's documentation.* The TESSERA session changed an
+  existing project entry's `args` (`--workers 4` appended) on 2026-12-04 at 16:29 and reconnected it
+  in `/mcp`: Reconnect started the server with the new arguments, no new session, `image_info`
+  `parallel` and 4 — the guide's "a later change of the workers takes a Reconnect". In that run the
+  old server outlived the Reconnect and kept the project's lock, so the new one served read-only
+  until the old supervisor had `SIGTERM`, then took over with nothing lost (slice WS-K63's defect,
+  to be fixed on its own), and the browser tab stayed on the old server; both are in section 5.2.
+  From Claude Code's documentation alone (its MCP and plugin pages, read 2026-12-04), not walked:
+  the approval of a newly added project server, whether Reconnect takes a newly added entry (the
+  guide: Reconnect, else a new session, which always takes it), turning the plugin's server off in
+  `/mcp` or disabling the plugin locally with `/reload-plugins`, and `${CLAUDE_PROJECT_DIR:-.}` in a
+  project's entry (the variable is set in the server's environment, not Claude Code's).
+
+**Checks**: `tools/plugin_check.py` against the slice's release binary (all ten), `--static`,
+`tools/docs_check.py`.
+
+**After the review** (the independent review of c7035385, relayed by the integrator 2026-12-04
+17:06: no substantive must-fix; one long line, five should-fixes and six notes, all fixed).
+
+- *The writer and the watch task carried over*: the guide's entry copies `--writer` from
+  `image_info`'s `writer` (left out where it is `null`, the option's `session`) and `--watch on`
+  from its `watch`; the skill reads `writer`, `watch` and `project` there, and the binary and
+  `--browser` from the plugin's server's command line, read only — its pid in `build/mcp.lock`,
+  `ps -o command= -p <pid>` (read on the release machine: the binary as started and every
+  argument, `--writer session` and an unexpanded `--watch` placeholder among them) or, on Windows,
+  `Win32_Process`'s `CommandLine` through `Get-CimInstance` (Microsoft's class documentation; not
+  run) —, else asks the user.
+- *The hooks in the skill*: a reference of the workflow skill, `references/own-entry.md`, holds the
+  entry, where each value comes from and the hooks block for `manytalk`, its inputs as
+  `hooks/hooks.json`'s (`backgroundTasks`, `client` `${session_id}`), so that Claude has them in a
+  project where the guide is not at hand.
+- *Read-only after a Reconnect is not always the server before*: another session of the user's in
+  the project, or the plugin's server where it was not turned off, reads the same; the guide, the
+  skill and section 9's row name the condition before the process is ended, and say that
+  `Stop-Process` on Windows ends it outright (the takeover follows either way).
+- *Going back*: `manytalk` turned off in `/mcp` first, or a new session, since removing the entry
+  stops no running server, which holds the project's lock.
+- *The check*: `project` the project's name, not `null` (the kernel image).
+- *Notes*: the duplicate rule as the MCP page has it (the arguments left open) in sections 5.1 and
+  5.2; the JIT on Windows x86-64 alone, arm64 interpreted; the copied hooks apply at once (Claude
+  Code's hooks page: a settings file's hooks are "normally picked up automatically by the file
+  watcher") and fail without effect until `manytalk` connects; the bullet retitled; section 2's
+  table and `docs/cli.md` name the plugin's `--watch` and `--writer` too.

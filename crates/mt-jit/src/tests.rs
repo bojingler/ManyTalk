@@ -1,15 +1,27 @@
-//! The crate's tests: the region's W^X and coherence on arm64 (C.5's items 2 to 4 in the test
-//! binary), the frame record's tag bytes as compiled code reads them, the trampoline and the
-//! compiler's entry points and refusals. The templates' behaviour on real frames is tested through
-//! `mt-interp` with the image (doits with the JIT on, off and under the exit stress; the image
-//! suite against the reference executor).
+//! The crate's tests: the region's W^X and coherence (C.5's items 2 to 4 in the test binary, on
+//! macOS on arm64 and on Windows on x86-64), the frame record's tag bytes as compiled code reads
+//! them, the trampolines and both architectures' entry points, continuations and refusals — the
+//! same for every method on both (slice WS-J2a) —, and the x86-64 golden listing. The templates'
+//! behaviour on real frames is tested through `mt-interp` with the image (doits with the JIT on,
+//! off and under the exit stress; the image suite against the reference executor).
 
 use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::Oop;
 use mt_process::{Frame, FrameKind, Marker, NativeKind};
 
-use super::compile::{self, MethodInfo};
+use super::compile::{self, MethodInfo, Output};
+use super::compile_x64;
 use super::{CompileError, Helpers};
+
+/// A template set's compiler (`compile.rs`'s and `compile_x64.rs`'s `compile`).
+type CompileFn =
+    fn(&MethodInfo<'_>, bool, usize, usize, Helpers, u32) -> Result<Output, CompileError>;
+
+/// Both template sets, with the bytes of a branch to a label (an entry point's stress exit).
+const ARCHITECTURES: [(&str, CompileFn, u32); 2] = [
+    ("arm64", compile::compile, 4),
+    ("x86-64", compile_x64::compile, 5),
+];
 
 fn bytecodes(instrs: &[Instruction]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -53,6 +65,98 @@ fn the_trampolines_assemble() {
     assert!(prefix.exit > 0 && prefix.exit < prefix.helper && prefix.helper < prefix.bytes.len());
     assert_eq!(prefix.bytes.len() % 4, 0);
     assert!(prefix.bytes.len() <= super::PREFIX);
+    let prefix = compile_x64::prefix();
+    assert!(prefix.exit > 0 && prefix.exit < prefix.helper && prefix.helper < prefix.bytes.len());
+    assert!(prefix.bytes.len() <= super::PREFIX);
+}
+
+/// Windows' unwind data for the x86-64 trampolines and code (ADR-036's notes of slice WS-J2b),
+/// byte for byte: the entry's prologue as `UWOP_PUSH_NONVOL` and `UWOP_ALLOC_SMALL` codes at the
+/// ends of its instructions (`push rbx` … `push r15`, `sub rsp, 40`), the helper trampoline's 80
+/// bytes chained to it, the body's chained info of no code, and the four sorted
+/// `RUNTIME_FUNCTION`s, the code's from the `int3` before it (slice WS-J2c). Tested as bytes on
+/// every system; registered on Windows on x86-64.
+#[test]
+fn the_x64_unwind_data_describes_the_trampolines_frames() {
+    let prefix = compile_x64::prefix();
+    let at = prefix.bytes.len().next_multiple_of(16);
+    let (code, end) = (super::PREFIX, super::PREFIX + (1 << 20));
+    let u = compile_x64::unwind_data(at, code, end);
+    let le = |w: usize| (w as u32).to_le_bytes();
+    // The entry's prologue as the encoder emits it: rbx, rbp, rdi, rsi (one byte each), r12 to
+    // r15 (two each), `sub rsp, 40` (four).
+    assert_eq!(
+        prefix.bytes[..16],
+        [
+            0x53, 0x55, 0x57, 0x56, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83,
+            0xEC, 0x28
+        ]
+    );
+    // The helper trampoline's first instruction, `sub rsp, 80`.
+    assert_eq!(
+        prefix.bytes[prefix.helper..prefix.helper + 4],
+        [0x48, 0x83, 0xEC, 0x50]
+    );
+    let mut want = vec![
+        // The entry's info: version 1, no flag, a prologue of 16 bytes, 9 codes (10 slots).
+        0x01, 16, 9, 0, //
+        16, 0x42, // sub rsp, 40: UWOP_ALLOC_SMALL, (40 - 8) / 8
+        12, 0xF0, // push r15
+        10, 0xE0, // push r14
+        8, 0xD0, // push r13
+        6, 0xC0, // push r12
+        4, 0x60, // push rsi
+        3, 0x70, // push rdi
+        2, 0x50, // push rbp
+        1, 0x30, // push rbx
+        0, 0, // the even slot
+        // The helper trampoline's: chained, a prologue of 4 bytes, 1 code (2 slots), the entry.
+        0x21, 4, 1, 0, //
+        4, 0x92, // sub rsp, 80: UWOP_ALLOC_SMALL, (80 - 8) / 8
+        0, 0,
+    ];
+    let entry = [le(0), le(prefix.helper), le(at)].concat();
+    want.extend_from_slice(&entry);
+    // The body's: chained, no prologue, no code.
+    want.extend_from_slice(&[0x21, 0, 0, 0]);
+    want.extend_from_slice(&entry);
+    assert_eq!(u.table, at + want.len());
+    assert_eq!(u.count, 4);
+    assert_eq!(u.bytes[..want.len()], want[..]);
+    // The table: each function's start, end and info.
+    let table = &u.bytes[want.len()..];
+    assert_eq!(table.len(), 4 * 12);
+    let word = |k: usize| u32::from_le_bytes(table[4 * k..4 * k + 4].try_into().unwrap()) as usize;
+    let (helper_info, body_info) = (at + 24, at + 24 + 20);
+    assert_eq!(
+        [word(0), word(1), word(2)],
+        [0, prefix.helper, at],
+        "the entry and the exit"
+    );
+    assert_eq!(
+        [word(3), word(5)],
+        [prefix.helper, helper_info],
+        "the helper's 80 bytes"
+    );
+    // The helper trampoline's `add rsp, 80` ends the second function and starts the third.
+    let free = word(4);
+    assert_eq!(prefix.bytes[free - 4..free], [0x48, 0x83, 0xC4, 0x50]);
+    assert_eq!(
+        [word(6), word(7), word(8)],
+        [free, prefix.bytes.len(), body_info],
+        "the rest of the helper trampoline"
+    );
+    // The compiled code's range begins at the `int3` the region writes before its first byte
+    // (slice WS-J2c, the follow-up review's note 1).
+    assert_eq!(
+        [word(9), word(10), word(11)],
+        [code - 1, end, body_info],
+        "the compiled code"
+    );
+    assert!(
+        at + u.bytes.len() < super::PREFIX,
+        "within the trampolines' page, below the int3"
+    );
 }
 
 /// The tag bytes compiled code tests are the records' first bytes (ADR-036 B.10).
@@ -97,42 +201,50 @@ fn the_entry_points_are_b1s_with_their_depths() {
         num_args: 0,
         literals: 1,
     };
-    let out = compile::compile(&info, false, 0x1000, 0x2000, helpers(), 0).unwrap();
-    let pcs: Vec<(u32, u32)> = out.entries.iter().map(|e| (e.pc, e.depth)).collect();
-    let decoded: Vec<u32> = {
-        let mut pcs = Vec::new();
-        let mut pc = 0;
-        while pc < code.len() {
-            pcs.push(pc as u32);
-            pc = Instruction::decode(&code, pc).unwrap().1;
+    for (arch, compile, branch) in ARCHITECTURES {
+        let out = compile(&info, false, 0x1000, 0x2000, helpers(), 0).unwrap();
+        let pcs: Vec<(u32, u32)> = out.entries.iter().map(|e| (e.pc, e.depth)).collect();
+        let decoded: Vec<u32> = {
+            let mut pcs = Vec::new();
+            let mut pc = 0;
+            while pc < code.len() {
+                pcs.push(pc as u32);
+                pc = Instruction::decode(&code, pc).unwrap().1;
+            }
+            pcs
+        };
+        // pc 0 (depth 0); the pc after the first push, whose check can miss (depth 1, finding 4 of
+        // the review of slice WS-J1a); the sendSpecial's own pc (depth 2) and the pc after it, the
+        // send's own (depth 1); the pc after the send (depth 1, the return).
+        assert_eq!(
+            pcs,
+            vec![
+                (decoded[0], 0),
+                (decoded[1], 1),
+                (decoded[2], 2),
+                (decoded[3], 1),
+                (decoded[4], 1)
+            ]
+        );
+        assert_eq!(out.max_depth, 2);
+        assert!(out.entries.iter().all(|e| e.entry == e.resume));
+        // Two send sites, each continuing at the entry point after it (slice WS-J1b).
+        let conts: Vec<(u32, u32)> = out.conts.iter().map(|c| (c.pc, c.depth)).collect();
+        assert_eq!(conts, vec![(decoded[3], 1), (decoded[4], 1)]);
+        for c in &out.conts {
+            let e = out.entries.iter().find(|e| e.pc == c.pc).unwrap();
+            assert_eq!(c.entry, e.entry);
         }
-        pcs
-    };
-    // pc 0 (depth 0); the pc after the first push, whose check can miss (depth 1, finding 4 of
-    // the review of slice WS-J1a); the sendSpecial's own pc (depth 2) and the pc after it, the
-    // send's own (depth 1); the pc after the send (depth 1, the return).
-    assert_eq!(
-        pcs,
-        vec![
-            (decoded[0], 0),
-            (decoded[1], 1),
-            (decoded[2], 2),
-            (decoded[3], 1),
-            (decoded[4], 1)
-        ]
-    );
-    assert_eq!(out.max_depth, 2);
-    assert!(out.entries.iter().all(|e| e.entry == e.resume));
-    // Two send sites, each continuing at the entry point after it (slice WS-J1b).
-    let conts: Vec<(u32, u32)> = out.conts.iter().map(|c| (c.pc, c.depth)).collect();
-    assert_eq!(conts, vec![(decoded[3], 1), (decoded[4], 1)]);
-    for c in &out.conts {
-        let e = out.entries.iter().find(|e| e.pc == c.pc).unwrap();
-        assert_eq!(c.entry, e.entry);
+        // Under the stress each entry's resumption lies past its stress exit.
+        let stressed = compile(&info, true, 0x1000, 0x2000, helpers(), 0).unwrap();
+        assert!(
+            stressed
+                .entries
+                .iter()
+                .all(|e| e.resume == e.entry + branch),
+            "{arch}"
+        );
     }
-    // Under the stress each entry's resumption lies past its stress exit.
-    let stressed = compile::compile(&info, true, 0x1000, 0x2000, helpers(), 0).unwrap();
-    assert!(stressed.entries.iter().all(|e| e.resume == e.entry + 4));
 }
 
 #[test]
@@ -146,38 +258,536 @@ fn unverified_and_unresolved_code_is_refused() {
             literals: 0,
         }
     }
-    // A pop of nothing.
-    let code = bytecodes(&[I::Pop, I::ReturnMethod]);
-    assert_eq!(
-        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
-        Some(CompileError::Unverified)
-    );
-    // Depths that disagree where two paths meet: true jumps over a push.
-    let code = bytecodes(&[
-        I::PushTrue,
-        I::JumpIfTrue(1),
-        I::PushNil,
-        I::PushNil,
-        I::ReturnMethod,
-    ]);
-    assert_eq!(
-        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
-        Some(CompileError::Unverified)
-    );
-    // A jump past the end.
-    let code = bytecodes(&[I::Jump(200), I::PushNil, I::ReturnMethod]);
-    assert_eq!(
-        compile::compile(&info(&code), false, 0, 0, helpers(), 0).err(),
-        Some(CompileError::Unresolved)
-    );
-    assert_eq!(
-        compile::compile(&info(&[]), false, 0, 0, helpers(), 0).err(),
-        Some(CompileError::Undecodable)
+    for (_, compile, _) in ARCHITECTURES {
+        // A pop of nothing.
+        let code = bytecodes(&[I::Pop, I::ReturnMethod]);
+        assert_eq!(
+            compile(&info(&code), false, 0, 0, helpers(), 0).err(),
+            Some(CompileError::Unverified)
+        );
+        // Depths that disagree where two paths meet: true jumps over a push.
+        let code = bytecodes(&[
+            I::PushTrue,
+            I::JumpIfTrue(1),
+            I::PushNil,
+            I::PushNil,
+            I::ReturnMethod,
+        ]);
+        assert_eq!(
+            compile(&info(&code), false, 0, 0, helpers(), 0).err(),
+            Some(CompileError::Unverified)
+        );
+        // A jump past the end.
+        let code = bytecodes(&[I::Jump(200), I::PushNil, I::ReturnMethod]);
+        assert_eq!(
+            compile(&info(&code), false, 0, 0, helpers(), 0).err(),
+            Some(CompileError::Unresolved)
+        );
+        assert_eq!(
+            compile(&info(&[]), false, 0, 0, helpers(), 0).err(),
+            Some(CompileError::Undecodable)
+        );
+    }
+}
+
+/// Generated methods (slice WS-J2a): straight-line code over every instruction, conditional
+/// jumps over balanced bodies, loops, jumps over unreached code and every return, with indexes
+/// now and then beyond the method's temporaries or literals.
+mod generated {
+    use mt_bytecode::{Instruction, SpecialSelector};
+
+    pub(super) struct Rng(pub(super) u64);
+
+    impl Rng {
+        pub(super) fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        pub(super) fn below(&mut self, n: u64) -> u64 {
+            if n == 0 { 0 } else { self.next() % n }
+        }
+    }
+
+    /// What each instruction does to the operand stack: operands it takes, operands it leaves.
+    fn effect(ins: &Instruction) -> (u32, u32) {
+        use Instruction as I;
+        match *ins {
+            I::StoreReceiverVariable(_)
+            | I::StoreTemporary(_)
+            | I::StoreOuterTemporary { .. }
+            | I::StoreGlobal(_) => (1, 1),
+            I::PopStoreReceiverVariable(_)
+            | I::PopStoreTemporary(_)
+            | I::PopStoreOuterTemporary { .. }
+            | I::PopStoreGlobal(_)
+            | I::PopBindTemporary(_)
+            | I::Pop
+            | I::JumpIfTrue(_)
+            | I::JumpIfFalse(_)
+            | I::ReturnMethod
+            | I::ReturnBlock
+            | I::ReturnNonLocal => (1, 0),
+            I::Dup => (1, 2),
+            I::SendSpecial(_) => (2, 1),
+            I::Send { arity, .. } | I::SuperSend { arity, .. } => (u32::from(arity) + 1, 1),
+            I::CreateBlock { copied, .. } => (u32::from(copied), 1),
+            I::Jump(_) | I::JumpBackward(_) => (0, 0),
+            _ => (0, 1),
+        }
+    }
+
+    pub(super) struct Gen {
+        pub(super) rng: Rng,
+        pub(super) temps: u16,
+        pub(super) literals: u16,
+    }
+
+    impl Gen {
+        /// One instruction (no jump, no return) at `depth`, appended: the depth after it.
+        fn one(&mut self, depth: u32, out: &mut Vec<u8>) -> u32 {
+            use Instruction as I;
+            let (t, l) = (self.temps, self.literals.max(1));
+            let r = &mut self.rng;
+            let wild = r.below(40) == 0;
+            let tn = if wild {
+                t + r.below(3) as u16
+            } else {
+                r.below(u64::from(t.max(1))) as u16
+            };
+            let ln = if wild {
+                l + r.below(3) as u16
+            } else {
+                r.below(u64::from(l)) as u16
+            };
+            let temp = t > 0 || wild;
+            loop {
+                let (level, index) = (r.below(3) as u16, r.below(5) as u16);
+                let ins = match r.below(28) {
+                    0 if temp => I::PushTemporary(tn),
+                    1 => I::PushReceiverVariable(r.below(10) as u16),
+                    2 => I::PushLiteral(ln),
+                    3 => I::PushGlobal(ln),
+                    4 => I::PushOuterTemporary { level, index },
+                    5 => I::PushSelf,
+                    6 => I::PushNil,
+                    7 => I::PushTrue,
+                    8 => I::PushFalse,
+                    9 if r.below(4) == 0 => I::PushThisContext,
+                    10 if depth >= 1 && temp => I::StoreTemporary(tn),
+                    11 if depth >= 1 && temp => I::PopStoreTemporary(tn),
+                    12 if depth >= 1 && temp => I::PopBindTemporary(tn),
+                    13 if depth >= 1 => I::StoreReceiverVariable(r.below(10) as u16),
+                    14 if depth >= 1 => I::PopStoreReceiverVariable(r.below(10) as u16),
+                    15 if depth >= 1 => I::StoreOuterTemporary { level, index },
+                    16 if depth >= 1 => I::PopStoreOuterTemporary { level, index },
+                    17 if depth >= 1 && r.below(3) == 0 => I::StoreGlobal(ln),
+                    18 if depth >= 1 && r.below(3) == 0 => I::PopStoreGlobal(ln),
+                    19 | 20 if depth >= 2 => {
+                        I::SendSpecial(SpecialSelector::ALL[r.below(14) as usize])
+                    }
+                    21 | 22 => {
+                        let arity = r.below(4) as u16;
+                        if depth < u32::from(arity) + 1 {
+                            continue;
+                        }
+                        if r.below(4) == 0 {
+                            I::SuperSend {
+                                selector: ln,
+                                arity,
+                            }
+                        } else {
+                            I::Send {
+                                selector: ln,
+                                arity,
+                            }
+                        }
+                    }
+                    23 => {
+                        let copied = if r.below(6) == 0 {
+                            r.below(u64::from(depth) + 1) as u16
+                        } else {
+                            0
+                        };
+                        I::CreateBlock { block: ln, copied }
+                    }
+                    24 | 25 if depth >= 1 => I::Pop,
+                    26 if depth >= 1 => I::Dup,
+                    // A large operand: a long encoding.
+                    27 if r.below(8) == 0 => I::PushLiteral(300 + r.below(200) as u16),
+                    _ => continue,
+                };
+                let (takes, leaves) = effect(&ins);
+                ins.encode(out);
+                return depth - takes + leaves;
+            }
+        }
+
+        /// `len` pieces of code that leave `depth` as they found it.
+        fn balanced(&mut self, depth: u32, len: u32, nest: u32, out: &mut Vec<u8>) {
+            use Instruction as I;
+            let mut d = depth;
+            for _ in 0..len {
+                match self.rng.below(12) {
+                    0 if nest > 0 => {
+                        I::PushTrue.encode(out);
+                        let mut body = Vec::new();
+                        let inner = 1 + self.rng.below(6) as u32;
+                        self.balanced(d, inner, nest - 1, &mut body);
+                        let over = body.len() as u16;
+                        if self.rng.below(2) == 0 {
+                            I::JumpIfTrue(over).encode(out);
+                        } else {
+                            I::JumpIfFalse(over).encode(out);
+                        }
+                        out.extend_from_slice(&body);
+                    }
+                    1 if nest > 0 => {
+                        let start = out.len();
+                        let inner = 1 + self.rng.below(6) as u32;
+                        self.balanced(d, inner, nest - 1, out);
+                        // The jump's distance counts its own bytes, whose form depends on it.
+                        let mut back = (out.len() - start + 2) as u16;
+                        loop {
+                            let mut j = Vec::new();
+                            I::JumpBackward(back).encode(&mut j);
+                            let want = (out.len() + j.len() - start) as u16;
+                            if want == back {
+                                out.extend_from_slice(&j);
+                                break;
+                            }
+                            back = want;
+                        }
+                    }
+                    2 if nest > 0 => {
+                        let mut dead = Vec::new();
+                        let mut dd = d;
+                        for _ in 0..1 + self.rng.below(3) {
+                            dd = self.one(dd, &mut dead);
+                        }
+                        I::Jump(dead.len() as u16).encode(out);
+                        out.extend_from_slice(&dead);
+                    }
+                    _ => d = self.one(d, out),
+                }
+            }
+            for _ in depth..d {
+                I::Pop.encode(out);
+            }
+            for _ in d..depth {
+                I::PushNil.encode(out);
+            }
+        }
+
+        /// A method: a balanced body, then a return of any kind or none.
+        pub(super) fn method(&mut self) -> Vec<u8> {
+            use Instruction as I;
+            let mut out = Vec::new();
+            let len = if self.rng.below(30) == 0 {
+                400 + self.rng.below(800)
+            } else {
+                1 + self.rng.below(40)
+            };
+            self.balanced(0, len as u32, 3, &mut out);
+            match self.rng.below(5) {
+                0 => {}
+                1 => [I::PushSelf, I::ReturnBlock]
+                    .iter()
+                    .for_each(|i| i.encode(&mut out)),
+                2 => [I::PushNil, I::ReturnNonLocal]
+                    .iter()
+                    .for_each(|i| i.encode(&mut out)),
+                _ => [I::PushSelf, I::ReturnMethod]
+                    .iter()
+                    .for_each(|i| i.encode(&mut out)),
+            }
+            out
+        }
+    }
+}
+
+/// Both template sets give every generated method the same answer (slice WS-J2a): refused alike,
+/// or compiled with the same entry points at the same `pc`s and depths, the same continuations
+/// (bound alike) and the same deepest point; the x86-64 code's entries and continuations inside
+/// its bytes, each stress exit one branch long — so `lib.rs`'s contract holds for x86-64's code
+/// as for arm64's, whatever template a method meets.
+#[test]
+fn both_architectures_give_every_method_the_same_entry_points() {
+    use generated::{Gen, Rng};
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let (mut compiled, mut refused) = (0, 0);
+    for _ in 0..3000 {
+        let temps = rng.below(7) as u16;
+        let args = rng.below(u64::from(temps) + 1) as u16;
+        let literals = rng.below(40) as u16;
+        let stress = rng.below(3) == 0;
+        let sites = rng.below(1 << 20) as u32;
+        let code = Gen {
+            rng: Rng(rng.next() | 1),
+            temps,
+            literals,
+        }
+        .method();
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: temps,
+            num_args: args,
+            literals: usize::from(literals),
+        };
+        let (exit, helper) = (0x7F00_1000_0040, 0x7F00_1000_0100);
+        let arm = compile::compile(&info, stress, exit, helper, helpers(), sites);
+        let x64 = compile_x64::compile(&info, stress, exit, helper, helpers(), sites);
+        let (arm, x64) = match (arm, x64) {
+            (Ok(arm), Ok(x64)) => (arm, x64),
+            (arm, x64) => {
+                assert_eq!(arm.err(), x64.err(), "{code:?}");
+                refused += 1;
+                continue;
+            }
+        };
+        compiled += 1;
+        let at =
+            |o: &Output| -> Vec<(u32, u32)> { o.entries.iter().map(|e| (e.pc, e.depth)).collect() };
+        assert_eq!(at(&arm), at(&x64), "{code:?}");
+        let conts = |o: &Output| -> Vec<(u32, u32, bool)> {
+            o.conts
+                .iter()
+                .map(|c| (c.pc, c.depth, c.entry == u32::MAX))
+                .collect()
+        };
+        assert_eq!(conts(&arm), conts(&x64), "{code:?}");
+        assert_eq!(arm.max_depth, x64.max_depth);
+        let len = x64.bytes.len() as u32;
+        for e in &x64.entries {
+            assert!(e.entry < len && e.resume < len);
+            let stress_exit = if stress { 5 } else { 0 };
+            assert_eq!(e.resume, e.entry + stress_exit, "{code:?}");
+        }
+        for c in x64.conts.iter().filter(|c| c.entry != u32::MAX) {
+            assert!(
+                x64.entries
+                    .iter()
+                    .any(|e| e.entry == c.entry && e.pc == c.pc)
+            );
+        }
+    }
+    assert!(
+        compiled > 2500 && refused > 0,
+        "{compiled} compiled, {refused} refused"
     );
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-mod arm64 {
+/// A `jumpBackward` to `start` appended to `code`: its distance counts its own bytes, whose
+/// form depends on the distance.
+fn jump_back(code: &mut Vec<u8>, start: usize) {
+    let mut back = (code.len() + 2 - start) as u16;
+    loop {
+        let mut j = Vec::new();
+        Instruction::JumpBackward(back).encode(&mut j);
+        let want = (code.len() + j.len() - start) as u16;
+        if want == back {
+            code.extend_from_slice(&j);
+            return;
+        }
+        back = want;
+    }
+}
+
+/// A method of the golden listing: its name, bytecodes, temporaries, arguments, literals and
+/// whether with the exit stress.
+type Golden = (&'static str, Vec<u8>, u16, u16, usize, bool);
+
+/// The methods of the golden listing: every template (each special selector, every send and
+/// store kind, the jumps, a loop, unreached code, an exit, a block's creation, a return) without
+/// the exit stress, and a loop with sends and a block's return under it.
+fn golden_methods() -> Vec<Golden> {
+    use Instruction as I;
+    let enc = |instrs: &[I], out: &mut Vec<u8>| instrs.iter().for_each(|i| i.encode(out));
+    let mut every = Vec::new();
+    enc(
+        &[
+            I::PushTemporary(0),
+            I::PopStoreTemporary(1),
+            I::PushReceiverVariable(2),
+            I::StoreReceiverVariable(1),
+            I::PopStoreReceiverVariable(0),
+            I::PushLiteral(0),
+            I::PushGlobal(1),
+            I::PopBindTemporary(2),
+            I::StoreTemporary(0),
+            I::Pop,
+            I::PushOuterTemporary { level: 1, index: 0 },
+            I::PushOuterTemporary { level: 2, index: 1 },
+            I::StoreOuterTemporary { level: 1, index: 2 },
+            I::PopStoreOuterTemporary { level: 2, index: 0 },
+            I::PushSelf,
+            I::PushNil,
+            I::PushTrue,
+            I::PushFalse,
+            I::Dup,
+            I::Pop,
+            I::Pop,
+            I::Pop,
+            I::Pop,
+            I::Pop,
+        ],
+        &mut every,
+    );
+    for s in SpecialSelector::ALL {
+        enc(
+            &[
+                I::PushTemporary(0),
+                I::PushTemporary(1),
+                I::SendSpecial(s),
+                I::Pop,
+            ],
+            &mut every,
+        );
+    }
+    enc(
+        &[
+            I::Send {
+                selector: 2,
+                arity: 0,
+            },
+            I::PushTemporary(0),
+            I::Send {
+                selector: 3,
+                arity: 1,
+            },
+            I::PushTemporary(0),
+            I::PushTemporary(1),
+            I::SuperSend {
+                selector: 2,
+                arity: 2,
+            },
+            I::CreateBlock {
+                block: 3,
+                copied: 0,
+            },
+            I::Pop,
+        ],
+        &mut every,
+    );
+    let mut body = Vec::new();
+    enc(&[I::PushNil, I::Pop], &mut body);
+    enc(
+        &[I::PushTrue, I::JumpIfFalse(body.len() as u16)],
+        &mut every,
+    );
+    every.extend_from_slice(&body);
+    enc(
+        &[I::PushFalse, I::JumpIfTrue(body.len() as u16)],
+        &mut every,
+    );
+    every.extend_from_slice(&body);
+    let start = every.len();
+    every.extend_from_slice(&body);
+    jump_back(&mut every, start);
+    enc(&[I::Jump(body.len() as u16)], &mut every);
+    every.extend_from_slice(&body);
+    enc(&[I::PushThisContext, I::Pop, I::ReturnMethod], &mut every);
+
+    // The loop: `[t0 < t1] whileTrue: [self foo]. ^ self` in a block.
+    let mut looping = Vec::new();
+    let mut inner = Vec::new();
+    enc(
+        &[
+            I::PushSelf,
+            I::Send {
+                selector: 0,
+                arity: 0,
+            },
+            I::Pop,
+        ],
+        &mut inner,
+    );
+    let start = looping.len();
+    enc(
+        &[
+            I::PushTemporary(0),
+            I::PushTemporary(1),
+            I::SendSpecial(SpecialSelector::Less),
+        ],
+        &mut looping,
+    );
+    enc(&[I::JumpIfFalse(0)], &mut looping);
+    let over = looping.len();
+    looping.extend_from_slice(&inner);
+    jump_back(&mut looping, start);
+    // The conditional jump's distance, now that the loop's end is known (a jump's operand is
+    // two bytes, whatever its distance).
+    let mut patched = Vec::new();
+    I::JumpIfFalse((looping.len() - over) as u16).encode(&mut patched);
+    looping[over - patched.len()..over].copy_from_slice(&patched);
+    enc(&[I::PushSelf, I::ReturnBlock], &mut looping);
+    vec![
+        ("every template", every, 3, 1, 4, false),
+        ("a loop under the exit stress", looping, 2, 2, 1, true),
+    ]
+}
+
+/// The x86-64 golden listing (`crates/mt-jit/golden/x64.lst`; ADR-036's notes of slice WS-J2a):
+/// the trampolines and [`golden_methods`] as the encoder writes them, compared with the file,
+/// which `tools/x64_golden_check.py` checks against the system's assembler. With
+/// `MANYTALK_UPDATE_GOLDEN=1` the test rewrites the file. Not in the builds that observe every
+/// store, whose stores are jumps to the interpreter.
+#[test]
+fn the_x64_golden_listing_holds() {
+    if mt_heap::STORE_SITE_OBSERVED {
+        return;
+    }
+    let methods = golden_methods();
+    let infos: Vec<(&str, MethodInfo<'_>, bool)> = methods
+        .iter()
+        .map(|(name, code, temps, args, literals, stress)| {
+            let info = MethodInfo {
+                bytecodes: code,
+                num_temps: *temps,
+                num_args: *args,
+                literals: *literals,
+            };
+            (*name, info, *stress)
+        })
+        .collect();
+    let helpers = Helpers {
+        create_block: 0x7F12_3456_7000,
+        send: 0x7F12_3456_8000,
+    };
+    let text = compile_x64::listing(&infos, 0x7F00_1000_0040, 0x7F00_1000_0100, helpers);
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/golden/x64.lst");
+    if std::env::var_os("MANYTALK_UPDATE_GOLDEN").is_some() {
+        std::fs::write(path, &text).expect("the golden listing written");
+        return;
+    }
+    // A checkout may have turned the line ends into the system's.
+    let golden = std::fs::read_to_string(path)
+        .expect("the golden listing (MANYTALK_UPDATE_GOLDEN=1 writes it)")
+        .replace("\r\n", "\n");
+    if golden != text {
+        let (k, (want, got)) = golden
+            .lines()
+            .zip(text.lines())
+            .enumerate()
+            .find(|(_, (a, b))| a != b)
+            .unwrap_or((0, ("(lengths differ)", "")));
+        panic!(
+            "the x86-64 code differs from crates/mt-jit/golden/x64.lst at line {}: {want:?} != \
+             {got:?} (MANYTALK_UPDATE_GOLDEN=1 rewrites it; tools/x64_golden_check.py checks it)",
+            k + 1
+        );
+    }
+}
+
+/// The tests that run compiled code: where the JIT compiles, macOS on arm64 and Windows on
+/// x86-64 (slice WS-J2a).
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(windows, target_arch = "x86_64")
+))]
+mod running {
     use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
     use mt_bytecode::Instruction;
     use mt_core::Oop;
@@ -187,7 +797,6 @@ mod arm64 {
 
     use std::sync::atomic::AtomicU64;
 
-    use crate::a64::{Asm, R};
     use crate::{EXIT_RESULT, EXIT_STEP_CONTEXT, Jit, Lookup, MethodInfo, Region, Runtime, View};
 
     /// A safe runtime as a careless one might be (the review of slice WS-J1a): its `create_block`
@@ -238,7 +847,7 @@ mod arm64 {
     /// `createBlock` then `pushes` pushes and `pushThisContext` (an exit), run on a frame of no
     /// method: the exit's cause and the value stack's length.
     fn careless_run(clone_stack: bool, views: u32, pushes: usize) -> (u32, usize) {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut jit = Jit::new(region);
         let mut code = Vec::new();
         Instruction::CreateBlock {
@@ -317,7 +926,7 @@ mod arm64 {
         for k in 0..100 {
             heap.set_slot(next, k, sentinel);
         }
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut jit = Jit::new(region);
         let mut code = Vec::new();
         // Slot 11 + 29 = 40, below the byte object's SIZE (80, in bytes).
@@ -417,7 +1026,7 @@ mod arm64 {
     /// `send` of literal 0 with no argument, then `pushThisContext` (an exit), on a frame of no
     /// method: the exit's cause, the value stack's length and the frames' count.
     fn careless_send(pushes: usize, frame: bool) -> (u32, usize, usize) {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut jit = Jit::new(region);
         let mut code = Vec::new();
         Instruction::PushSelf.encode(&mut code);
@@ -477,7 +1086,7 @@ mod arm64 {
     /// code's space is not taken back — until the worker's flag is clear.
     #[test]
     fn the_flush_takes_the_code_back_only_when_no_worker_executes_it() {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut a = Jit::new(std::sync::Arc::clone(&region));
         let mut b = Jit::new(std::sync::Arc::clone(&region));
         let mut code = Vec::new();
@@ -593,7 +1202,7 @@ mod arm64 {
     /// losing the step: `atomic:`'s mode switch, a park, an error).
     #[test]
     fn a_send_that_ends_the_run_during_a_flush_still_answers_result() {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut rt = EndingSender {
             heap: Heap::new(HeapConfig::default()),
             epoch: AtomicU64::new(0),
@@ -661,7 +1270,7 @@ mod arm64 {
     /// context's flush count; the callee's frame stays at `pc` 0, nothing run in it.
     #[test]
     fn a_swapped_jit_cannot_make_compiled_code_run_code_the_flush_took_back() {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut a = Jit::new(std::sync::Arc::clone(&region));
         let mut stale = Jit::new(std::sync::Arc::clone(&region));
         let compile = |jit: &mut Jit, hash: u32, code: &[u8]| -> u32 {
@@ -728,7 +1337,7 @@ mod arm64 {
     /// `isb` before its next entry, whatever it synchronised on the thread it came from.
     #[test]
     fn a_jit_moved_to_another_thread_synchronises_it_afresh() {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut jit = Jit::new(region);
         jit.on_this_thread();
         jit.isb = false;
@@ -798,7 +1407,7 @@ mod arm64 {
     /// thread did with the JIT meanwhile.
     #[test]
     fn a_helper_returning_into_code_synchronises_its_own_thread() {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut rt = ThreadHopper {
             heap: Heap::new(HeapConfig::default()),
             epoch: AtomicU64::new(0),
@@ -844,14 +1453,480 @@ mod arm64 {
         );
     }
 
-    /// `mov w0, #42; ret` written and published, called (C.5 item 2).
+    /// The region's unwind data on Windows on x86-64 (ADR-036's notes of slice WS-J2b, the
+    /// review's should-fix): a stack walk from a helper that compiled code called passes the
+    /// trampolines and reaches the Rust frames that entered the code.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    mod unwinding {
+        use super::*;
+        use crate::lock;
+
+        use std::ffi::c_void;
+        use std::ptr::null_mut;
+
+        // Windows' unwinder, as debuggers, crash reports and Rust's backtraces walk a stack.
+        // `RtlCaptureStackBackTrace` walks code in images alone: it stops at the region even with
+        // the table registered (visit 1 of slice WS-J2b).
+        #[link(name = "kernel32", kind = "raw-dylib")]
+        unsafe extern "system" {
+            /// `VOID RtlCaptureContext(PCONTEXT ContextRecord)`.
+            fn RtlCaptureContext(context_record: *mut Context);
+            /// `PRUNTIME_FUNCTION RtlLookupFunctionEntry(DWORD64 ControlPc, PDWORD64 ImageBase,
+            /// PUNWIND_HISTORY_TABLE HistoryTable)`.
+            fn RtlLookupFunctionEntry(
+                control_pc: u64,
+                image_base: *mut u64,
+                history_table: *mut c_void,
+            ) -> *const c_void;
+            /// `PEXCEPTION_ROUTINE RtlVirtualUnwind(DWORD HandlerType, DWORD64 ImageBase,
+            /// DWORD64 ControlPc, PRUNTIME_FUNCTION FunctionEntry, PCONTEXT ContextRecord, PVOID
+            /// *HandlerData, PDWORD64 EstablisherFrame, PKNONVOLATILE_CONTEXT_POINTERS
+            /// ContextPointers)`.
+            fn RtlVirtualUnwind(
+                handler_type: u32,
+                image_base: u64,
+                control_pc: u64,
+                function_entry: *const c_void,
+                context_record: *mut Context,
+                handler_data: *mut *mut c_void,
+                establisher_frame: *mut u64,
+                context_pointers: *mut c_void,
+            ) -> *mut c_void;
+        }
+
+        /// x64's `CONTEXT`: 1232 bytes, 16-aligned; the walk reads its `Rip`, at offset 0xF8.
+        #[repr(C, align(16))]
+        struct Context([u8; 1232]);
+
+        /// The calling thread's return addresses, innermost first, as Windows' unwinder walks them
+        /// (`RtlLookupFunctionEntry`, `RtlVirtualUnwind`): at most 64, ending at an address no
+        /// function entry describes.
+        fn capture() -> Vec<usize> {
+            let mut context = Context([0; 1232]);
+            // SAFETY: a buffer of `CONTEXT`'s size and alignment, which the call fills.
+            unsafe { RtlCaptureContext(&mut context) };
+            let mut frames = Vec::new();
+            while frames.len() < 64 {
+                let pc = u64::from_le_bytes(context.0[0xF8..0x100].try_into().unwrap());
+                if pc == 0 {
+                    break;
+                }
+                frames.push(pc as usize);
+                let mut base = 0u64;
+                // SAFETY: a lookup of an address, which reads the tables alone; no history table.
+                let entry = unsafe { RtlLookupFunctionEntry(pc, &mut base, null_mut()) };
+                if entry.is_null() {
+                    break;
+                }
+                let (mut data, mut frame) = (null_mut(), 0u64);
+                // SAFETY: the entry the lookup answered for `pc`, and the context of this thread's
+                // live stack at that frame, which the call moves to its caller's; no handler runs
+                // (`UNW_FLAG_NHANDLER`), no context pointers are asked for.
+                unsafe {
+                    RtlVirtualUnwind(
+                        0,
+                        base,
+                        pc,
+                        entry,
+                        &mut context,
+                        &mut data,
+                        &mut frame,
+                        null_mut(),
+                    )
+                };
+            }
+            frames
+        }
+
+        /// A runtime whose `create_block`, which compiled code calls through the helper
+        /// trampoline, captures the stack it runs on.
+        struct Tracing {
+            heap: Heap,
+            epoch: AtomicU64,
+            trace: Vec<usize>,
+        }
+
+        impl Runtime for Tracing {
+            fn view(&mut self) -> Option<View<'_>> {
+                let int = |v| Oop::small_integer(v).unwrap();
+                Some(View {
+                    heap: self.heap.jit_view()?,
+                    nil: int(0),
+                    true_object: int(1),
+                    false_object: int(2),
+                    methods: &[],
+                    code_epoch: &self.epoch,
+                })
+            }
+
+            fn create_block(&mut self, process: &mut Process, _literal: u32) -> bool {
+                self.trace = capture();
+                process.stack.push(Oop::small_integer(7).unwrap());
+                true
+            }
+        }
+
+        /// The stack below this function, captured before it enters compiled code; the stack the
+        /// helper's call captured; the region's first address and size.
+        #[inline(never)]
+        fn enter_and_trace() -> (Vec<usize>, Vec<usize>, usize, usize) {
+            let below = capture();
+            let region = Region::new(1 << 20, false).expect("a code region");
+            let (base, len) = (region.trampoline, lock(&region.code).len());
+            let mut jit = Jit::new(region);
+            let mut code = Vec::new();
+            Instruction::CreateBlock {
+                block: 0,
+                copied: 0,
+            }
+            .encode(&mut code);
+            Instruction::PushThisContext.encode(&mut code);
+            let info = MethodInfo {
+                bytecodes: &code,
+                num_temps: 0,
+                num_args: 0,
+                literals: 1,
+            };
+            let idx = add(&mut jit, 4321);
+            jit.compile(idx, &info).unwrap();
+            let at = jit.entry(idx, 0, false).expect("an entry at pc 0");
+            let receiver = Oop::small_integer(1).unwrap();
+            let mut process = Process::new(
+                1,
+                receiver,
+                AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+            );
+            process.stack.push(receiver);
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+            let mut rt = Tracing {
+                heap: Heap::new(HeapConfig::default()),
+                epoch: AtomicU64::new(0),
+                trace: Vec::new(),
+            };
+            let (cause, _) = jit
+                .run(&mut process, &mut rt, at, 1_000_000)
+                .expect("entered");
+            assert_eq!(cause, EXIT_STEP_CONTEXT, "pushThisContext exits");
+            (below, std::mem::take(&mut rt.trace), base, len)
+        }
+
+        #[test]
+        fn a_stack_walk_from_a_helper_passes_the_trampolines_into_the_rust_test() {
+            let (below, deep, base, len) = std::hint::black_box(enter_and_trace());
+            // The helper's return address into the helper trampoline.
+            let in_region = deep
+                .iter()
+                .position(|&a| a >= base && a < base + len)
+                .unwrap_or_else(|| panic!("no frame in the region {base:#x}: {deep:x?}"));
+            // Three return addresses among this test's callers: the first walk's frames 3 to 5
+            // (its frames 0 to 2 hold at most `capture`'s, `enter_and_trace`'s and this test's
+            // own, as inlining decides). The walk from the helper must reach them past the region,
+            // in order; a walk cut at 64 frames at its far end still holds them.
+            assert!(below.len() >= 6, "a short walk: {below:x?}");
+            let tail = &below[3..6];
+            assert!(
+                deep[in_region + 1..].windows(3).any(|w| w == tail),
+                "the walk from the helper did not reach this test past the region: below \
+                 {below:x?}, from the helper {deep:x?}, region {base:#x} + {len:#x}"
+            );
+        }
+
+        /// `CONTEXT`'s integer register `n` (the encoding's numbering, `rax` 0 to `r15` 15) at
+        /// 0x78 + 8n, `Rip` (16 here) at 0xF8.
+        fn word(c: &Context, n: usize) -> u64 {
+            u64::from_le_bytes(c.0[0x78 + 8 * n..0x80 + 8 * n].try_into().unwrap())
+        }
+
+        fn set_word(c: &mut Context, n: usize, v: u64) {
+            c.0[0x78 + 8 * n..0x80 + 8 * n].copy_from_slice(&v.to_le_bytes());
+        }
+
+        const RSP: usize = 4;
+        const RIP: usize = 16;
+        /// The entry's pushes in their order: rbx, rbp, rdi, rsi, r12 to r15.
+        const PUSHED: [usize; 8] = [3, 5, 7, 6, 12, 13, 14, 15];
+        const NAMES: [&str; 8] = ["rbx", "rbp", "rdi", "rsi", "r12", "r13", "r14", "r15"];
+
+        /// A stack in this thread's own, 16-aligned; the entry's depth at word [`AT`], room for
+        /// the helper trampoline's 80 bytes below it.
+        #[repr(C, align(16))]
+        struct Stack([u64; 48]);
+        const AT: usize = 16;
+
+        /// Where an instruction runs: `rsp`'s bytes above the entry's depth (the 40 bytes taken
+        /// below the pushes) and how many of the eight registers, in their push order, are on the
+        /// stack.
+        #[derive(Clone, Copy, Debug)]
+        struct Depth {
+            bytes: i64,
+            pushed: usize,
+        }
+
+        const ENTERED: Depth = Depth {
+            bytes: 0,
+            pushed: 8,
+        };
+
+        /// Each of `instructions` (offset, text) with its depth, the trampolines' as their own
+        /// text moves `rsp` from the entry's first byte — `push`, `pop`, `sub rsp` and `add rsp`
+        /// —, every instruction after an unconditional jump or a `ret` at the entry's depth: the
+        /// exit, the helper trampoline and its abort path are each reached from compiled code or
+        /// the helper trampoline's tail, at that depth.
+        fn depths(instructions: &[(u32, String)], first: Depth) -> Vec<(u32, String, Depth)> {
+            let mut at = first;
+            let mut out = Vec::new();
+            for (offset, text) in instructions {
+                out.push((*offset, text.clone(), at));
+                let arg = |prefix: &str| text.strip_prefix(prefix).map(str::to_string);
+                if let Some(r) = arg("push ") {
+                    assert_eq!(NAMES[at.pushed], r, "the entry's push order");
+                    at.pushed += 1;
+                    at.bytes -= 8;
+                } else if let Some(r) = arg("pop ") {
+                    at.pushed -= 1;
+                    assert_eq!(NAMES[at.pushed], r, "the exit's pop order");
+                    at.bytes += 8;
+                } else if let Some(n) = arg("sub rsp, ") {
+                    at.bytes -= n.parse::<i64>().unwrap();
+                } else if let Some(n) = arg("add rsp, ") {
+                    at.bytes += n.parse::<i64>().unwrap();
+                } else if text == "ret" || text.starts_with("jmp ") || text.contains("} jmp ") {
+                    at = ENTERED;
+                } else {
+                    assert!(
+                        !text.contains("rsp") || text.contains("[rsp + "),
+                        "an instruction that moves rsp: {text}"
+                    );
+                }
+            }
+            out
+        }
+
+        /// One synthetic unwind from the instruction at `pc` at `depth`: `None` when it reaches
+        /// the frame that entered the region, else what it answered.
+        fn unwind_from(base: usize, pc: usize, depth: Depth, ret: u64) -> Option<String> {
+            const VALUE: u64 = 0x5A5A_0000_0000_0000;
+            const JUNK: u64 = 0xDEAD_0000_0000_0000;
+            let mut stack = Stack([0; 48]);
+            for (k, w) in stack.0.iter_mut().enumerate() {
+                *w = JUNK | 0x100 | k as u64;
+            }
+            // The entry's frame: the return address above the eight pushes, the last pushed
+            // lowest, 40 bytes below them.
+            stack.0[AT + 13] = ret;
+            let mut context = Context([0; 1232]);
+            // `ContextFlags`: `CONTEXT_FULL` (control, integer, floating point).
+            context.0[0x30..0x34].copy_from_slice(&0x0010_000Bu32.to_le_bytes());
+            for (k, &r) in PUSHED.iter().enumerate() {
+                let value = VALUE | ((r as u64) << 8);
+                if k < depth.pushed {
+                    stack.0[AT + 12 - k] = value;
+                    set_word(&mut context, r, JUNK | 0x200 | r as u64);
+                } else {
+                    set_word(&mut context, r, value);
+                }
+            }
+            // The address from the whole buffer's pointer, whose provenance covers every word
+            // the unwinder reads, not one element's.
+            let entered = stack.0.as_ptr().wrapping_add(AT) as usize;
+            let rsp = entered.wrapping_add_signed(depth.bytes as isize);
+            set_word(&mut context, RSP, rsp as u64);
+            set_word(&mut context, RIP, pc as u64);
+            let mut image = 0u64;
+            // SAFETY: a lookup of an address, which reads the registered tables alone.
+            let entry = unsafe { RtlLookupFunctionEntry(pc as u64, &mut image, null_mut()) };
+            if entry.is_null() || image != base as u64 {
+                return Some(format!("no function entry (image {image:#x})"));
+            }
+            let (mut data, mut frame) = (null_mut(), 0u64);
+            // SAFETY: the entry the lookup answered for `pc`, and a context whose `rsp` points into
+            // `stack`, a live buffer of this thread's stack holding every word the unwind may read
+            // (the entry's frame and the helper trampoline's 80 bytes below it); no handler is
+            // named, no context pointers are asked for.
+            unsafe {
+                RtlVirtualUnwind(
+                    0,
+                    image,
+                    pc as u64,
+                    entry,
+                    &mut context,
+                    &mut data,
+                    &mut frame,
+                    null_mut(),
+                )
+            };
+            let got_rip = word(&context, RIP);
+            let got_rsp = word(&context, RSP) as usize;
+            let want_rsp = &raw const stack.0[AT + 14] as usize;
+            let wrong: Vec<String> = PUSHED
+                .iter()
+                .enumerate()
+                .filter(|&(_, &r)| word(&context, r) != VALUE | ((r as u64) << 8))
+                .map(|(k, &r)| format!("{} {:#x}", NAMES[k], word(&context, r)))
+                .collect();
+            if got_rip == ret && got_rsp == want_rsp && wrong.is_empty() {
+                return None;
+            }
+            Some(format!(
+                "rip {got_rip:#x} (want {ret:#x}), rsp {:+} bytes from the return address's \
+                 slot above (want 8), wrong registers {wrong:?}",
+                got_rsp as isize - want_rsp as isize + 8
+            ))
+        }
+
+        /// The follow-up review's note 3 (slice WS-J2c): a synthetic `RtlVirtualUnwind` from every
+        /// instruction of the region — the entry's prologue and body, the exit's write-back and
+        /// epilogue, the helper trampoline inside its 80 bytes and its tail (the abort path's
+        /// jump to the exit's restoring half among it), and both golden methods compiled as the
+        /// first code of a region, a jump back to the first one's first byte among them (note 1)
+        /// — reaches the frame that entered the region. Each unwind starts from a stack built as
+        /// the entry builds its frame below a return address into this test: the eight
+        /// callee-saved registers where its pushes put them, its 40 bytes, inside the helper
+        /// trampoline 80 more, `rsp` at the instruction's depth; a register not yet pushed or
+        /// already popped is in the context, its slot junk, a pushed one the other way round.
+        /// One unwind must answer the return address as `rip`, the word above it as `rsp` and
+        /// every register's value.
+        #[test]
+        fn every_instruction_of_the_region_unwinds_to_the_frame_that_entered_it() {
+            let ret = capture as fn() -> Vec<usize> as usize as u64;
+            let mut image = 0u64;
+            // SAFETY: a lookup of an address, which reads the tables alone.
+            let caller = unsafe { RtlLookupFunctionEntry(ret, &mut image, null_mut()) };
+            assert!(
+                !caller.is_null(),
+                "the return address lies in this test's image"
+            );
+            let mut failures = Vec::new();
+            let mut tried = 0usize;
+            let mut back_to_first_byte = 0usize;
+            for (name, code, temps, args, literals, stress) in crate::tests::golden_methods() {
+                let region = Region::new(1 << 20, stress).expect("a code region");
+                let base = region.trampoline;
+                let (bytes, prefix) = crate::compile_x64::prefix_instructions();
+                let info = MethodInfo {
+                    bytecodes: &code,
+                    num_temps: temps,
+                    num_args: args,
+                    literals,
+                };
+                let (method, listed) = crate::compile_x64::compiled_instructions(
+                    &info,
+                    stress,
+                    region.exit,
+                    region.helper,
+                    crate::helper_addresses(),
+                    0,
+                );
+                let mut jit = Jit::new(std::sync::Arc::clone(&region));
+                let idx = add(&mut jit, 0x5ca1_ab1e);
+                jit.compile(idx, &info).unwrap();
+                let code_at = base + crate::PREFIX;
+                // SAFETY: the published part of a live region, readable through its executable
+                // view: the trampolines, the unwind data and the `int3` (the first page), then
+                // the one method compiled (`Jit::compile` appends at the first 16-byte boundary
+                // above the page).
+                let live = unsafe {
+                    (
+                        std::slice::from_raw_parts(base as *const u8, bytes.len()),
+                        *((code_at - 1) as *const u8),
+                        std::slice::from_raw_parts(code_at as *const u8, method.len()),
+                    )
+                };
+                assert_eq!(live.0, &bytes[..], "the live trampolines");
+                assert_eq!(live.1, crate::compile_x64::INT3, "the int3 before the code");
+                assert_eq!(
+                    live.2,
+                    &method[..],
+                    "{name}: the live code is the listing's"
+                );
+                let mut all = depths(
+                    &prefix,
+                    Depth {
+                        bytes: 104,
+                        pushed: 0,
+                    },
+                )
+                .into_iter()
+                .map(|(offset, text, depth)| (base + offset as usize, text, depth))
+                .collect::<Vec<_>>();
+                for (offset, text) in &listed {
+                    assert!(
+                        !text.contains("rsp")
+                            && !text.starts_with("push")
+                            && !text.starts_with("pop")
+                            && !text.starts_with("call")
+                            && text != "ret",
+                        "{name}: compiled code moves rsp: {text}"
+                    );
+                    let at = *offset as usize;
+                    if method[at] == 0xE9 {
+                        let rel = i32::from_le_bytes(method[at + 1..at + 5].try_into().unwrap());
+                        if (at + 5).wrapping_add_signed(rel as isize) == 0 {
+                            back_to_first_byte += 1;
+                        }
+                    }
+                    all.push((code_at + at, format!("{name}: {text}"), ENTERED));
+                }
+                for (pc, text, depth) in all {
+                    tried += 1;
+                    if let Some(answer) = unwind_from(base, pc, depth, ret) {
+                        failures.push(format!(
+                            "region+{:#x} `{text}` at {depth:?}: {answer}",
+                            pc - base
+                        ));
+                    }
+                }
+            }
+            assert!(
+                back_to_first_byte > 0,
+                "no jump back to a first method's first byte was tried"
+            );
+            assert!(
+                failures.is_empty(),
+                "{} of {tried} unwinds missed the frame that entered the region:\n{}",
+                failures.len(),
+                failures[..failures.len().min(40)].join("\n")
+            );
+        }
+    }
+
+    /// A function of no arguments answering `n`: arm64's `mov w0, #n; ret`, x86-64's
+    /// `mov eax, n; ret`.
+    fn answering(n: u16) -> Vec<u8> {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let mut a = crate::a64::Asm::new();
+            a.movz(crate::a64::R(0), n, 0);
+            a.ret();
+            a.finish().unwrap();
+            a.bytes()
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            let mut a = crate::x64::Asm::new();
+            a.mov_imm(crate::x64::regs::RAX, u64::from(n));
+            a.ret();
+            a.finish().unwrap();
+            a.bytes()
+        }
+    }
+
+    /// A function answering 42 written and published, called (C.5 item 2).
+    ///
+    /// No serialising step (B.6's `isb` or `cpuid`) before the calls (the review's note 6, slice
+    /// WS-J2b). On arm64, `sys_icache_invalidate`, which `publish` calls, makes the range coherent
+    /// for this thread (Apple's documentation, C.2). On x86-64 the Intel SDM (Vol. 3A 11.6) asks
+    /// for a serialising instruction when code is changed through another linear address than the
+    /// one it is fetched from, as the writable view is; the test does without it because the code
+    /// is written once, at addresses this thread has never fetched from, so no fetched or
+    /// prefetched instruction there can be stale. The other thread of
+    /// [`published_code_runs_and_another_thread_runs_it_while_this_one_writes`] runs only code
+    /// published before it was spawned. The JIT itself takes B.6's step before running new code.
     fn published_42() -> (CodeRegion, usize) {
-        let mut region = CodeRegion::new(1 << 16).expect("a MAP_JIT region");
-        let mut a = Asm::new();
-        a.movz(R(0), 42, 0);
-        a.ret();
-        a.finish().unwrap();
-        let bytes = a.bytes();
+        let mut region = CodeRegion::new(1 << 16).expect("a code region");
+        let bytes = answering(42);
         region.write(0, &bytes).unwrap();
         region.publish(bytes.len()).unwrap();
         let at = region.base();
@@ -860,8 +1935,9 @@ mod arm64 {
 
     fn call(at: usize) -> u64 {
         // SAFETY: `at` is code published in a live region (written with the thread's protection
-        // off, then on, made coherent) that follows the C calling convention: no arguments, the
-        // answer in `x0`, nothing else written, `ret` at the end.
+        // off, then on, or through the writable view; made coherent) that follows the C calling
+        // convention: no arguments, the answer in `x0` or `rax`, nothing else written, `ret` at
+        // the end.
         unsafe {
             let f = std::mem::transmute::<usize, unsafe extern "C" fn() -> u64>(at);
             f()
@@ -885,11 +1961,7 @@ mod arm64 {
                 calls
             })
         };
-        let mut a = Asm::new();
-        a.movz(R(0), 7, 0);
-        a.ret();
-        a.finish().unwrap();
-        let bytes = a.bytes();
+        let bytes = answering(7);
         for k in 1..2000usize {
             let off = 16 * k;
             region.write(off, &bytes).unwrap();
@@ -900,8 +1972,9 @@ mod arm64 {
         assert!(runner.join().unwrap() > 0);
     }
 
-    /// C.5 item 4: a store into the region by a thread whose protection is on faults (W^X), in a
-    /// child process: this test binary run again for the store alone.
+    /// C.5 item 4: a store into the region by a thread whose protection is on faults (W^X) —
+    /// on Windows, a store into the executable view —, in a child process: this test binary run
+    /// again for the store alone.
     #[test]
     fn a_store_into_the_region_with_the_protection_on_faults() {
         if std::env::var_os("MT_JIT_WX_CHILD").is_some() {
@@ -916,7 +1989,7 @@ mod arm64 {
         let status = std::process::Command::new(exe)
             .args([
                 "--exact",
-                "tests::arm64::a_store_into_the_region_with_the_protection_on_faults",
+                "tests::running::a_store_into_the_region_with_the_protection_on_faults",
                 "--nocapture",
             ])
             .env("MT_JIT_WX_CHILD", "1")
@@ -924,9 +1997,19 @@ mod arm64 {
             .stderr(std::process::Stdio::null())
             .status()
             .unwrap();
-        use std::os::unix::process::ExitStatusExt;
-        assert!(
-            status.signal().is_some(),
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert!(
+                status.signal().is_some(),
+                "the store did not fault: {status:?}"
+            );
+        }
+        // The child ends with the exception's code, `STATUS_ACCESS_VIOLATION`.
+        #[cfg(windows)]
+        assert_eq!(
+            status.code().map(|c| c as u32),
+            Some(0xC000_0005),
             "the store did not fault: {status:?}"
         );
     }

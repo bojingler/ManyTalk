@@ -305,8 +305,11 @@ cross"), a request to `Actor current` never completes, and each evaluation is a 
 `Task` or an `ActorControl` an earlier evaluation created refuses a later one with
 `OwnershipError` ("only the principal of a task may cancel it"). In the evaluation that creates
 them, take the handles that travel — `task observation`, `task cancellation`, `control
-reference` — or create, use and close in one evaluation. The executor is the reference executor
-(`image_info` says so).
+reference` — or create, use and close in one evaluation. `image_info`'s `executor` and `workers`
+say what runs the image: the plugin's server runs the reference executor — one worker, every
+scheduling decision drawn from seed 1 —, where parallel work is correct but gains no speed; an
+entry of the user's own may run the parallel executor (`--parallel`, `--workers N`;
+`manytalk:workflow`, section 11).
 
 ## References
 

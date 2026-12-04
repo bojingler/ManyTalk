@@ -898,7 +898,7 @@ correctly within the slice, WS-J0C reports what it has, and the go/no-go reads m
 | T0 (D164, question 7) | The interpreter's two fixes: the frame's bytecodes located once per activation, the decode inlined or driven by a table; the flag-off rows at two layouts | S to M | the release machine; holds for its rows under E.8's rule | decided (D164) |
 | WS-J0C | The spike (E) and C.5's macOS probe | M | the release machine: at most three holds | nothing beyond this record |
 | J1 | `Plain` on arm64 behind `--jit on` or `off` (off by default) and `MANYTALK_JIT`; `mt-jit` with G1's arm64 encoder and A.5's templates; the region through `mt-platform` (C.2, C.4); B's mechanisms and tests; the differential, the exit stress, GC stress and the bypass test in `scripts/check.sh`; the flag-off guard rows at two layouts and the rows with the JIT on; `docs/cli.md`; the amendments below. In three parts: J1a the crate, `mt-core`'s stack and the frame record (B.10), the region, `run_jit` with its entry points, the templates without sends (every send an exit); J1b inline caches, linked frames and returns, the closures' activations, the region's flush (A.4); J1c the oracle, the stresses, the gates and the readings | J1a M, J1b M to L, J1c M: together L to XL, above the engine plan's first estimate (L) | the release machine; quiet holds for the readings | decided by D164 (questions 1 and 5: the generator, the crates, the foreign functions) |
-| J2 | x86-64: its templates and encoder; Windows' region (C.3) and its views (B.7); Windows on arm64 kept compiling; the gates on Windows with the JIT on | M to L | the administrator's Windows machine: a build and suite visit (about two hours) and a readings visit (about three hours), each told a day ahead; the Linux machine optional, untimed, for the x86-64 templates' tests | the visits |
+| J2 | x86-64: its templates and encoder; Windows' region (C.3) and its views (B.7); Windows on arm64 kept compiling; the gates on Windows with the JIT on | M to L | the administrator's Windows machine: a build and suite visit (about two hours) and a readings visit (about three hours), each told a day ahead (D169: an untimed visit whenever the machine is available, the administrator told while it runs; the readings visit on a reserved machine); the Linux machine optional, untimed, for the x86-64 templates' tests | the visits |
 | J3 | The ownership test made cheap (a fifth of an attempt's time, WS-J0A), then the `InAttempt` mode compiled (D.3) | L | the release machine; its Windows run within J2's or J5's visit | question 3 |
 | J4 | Level 0: D.4 (b) recorded with its test, or D.4 (a) | S for (b), M to L for (a) | the release machine | question 3 |
 | J5 | The default's go/no-go: both release gates with the JIT on, §34.4's baseline with the JIT on and off, the release (a minor version) | M | the release machine; the administrator's Windows machine for its gate (about a day) | question 2; the go/no-go; the release |
@@ -1988,3 +1988,476 @@ reading stays unexplained (D75; the row is read beside). Beside (E.5): 128 to 13
 bytecode byte, 3.5 to 5.7 µs of compile time a method, exits nearly all the quantum's end, and
 primitives sent through the send helper 2 M times in `Float`, `object` and `Array`: the code's size
 and a primitive's send through the helper stay the levers after J1 that J1b's notes name.
+
+## Implementation notes (slice WS-J2a: the x86-64 half on the release machine, 2026-12-04)
+
+F's J2, its first part: the x86-64 encoder and templates, Windows' region and the access path,
+written and tested on the release machine (arm64), where no x86-64 code runs — no emulation is
+installed, and none may be (a system change). Built on the branch `ws-j2a` from main fbffa140.
+What runs code on x86-64 is the administrator's Windows machine's, at J2b's first visit.
+
+**The design, written before the templates** (2026-12-04 01:35; the brief's item 2: "Registers and
+the frame: your design, written into ADR-036's notes before code").
+
+- *The shape.* `crates/mt-jit/src/x64.rs`, the encoder (G1), beside `a64.rs`; the x86-64 templates
+  in `compile_x64.rs` beside `compile.rs`'s arm64 ones. What both share moves into `compile.rs`
+  once, mechanically: the decode, the operand depths, the entry points, the send sites and their
+  continuations, the exits by instruction, and the tables built from them — so that both
+  architectures give one method the same entry points with the same depths and the same
+  continuation records, and `lib.rs`'s contract (an entry is a byte offset with its `pc` and
+  depth) holds unchanged. The arm64 bytes are checked unchanged by the refactor (every byte of a
+  set of generated methods hashed before and after it). A build compiles with its target's
+  templates (`target_arch`); both sets compile, and are tested as bytes, on every system.
+- *The registers* (Microsoft's x64 convention: rbx, rbp, rdi, rsi, r12–r15 and xmm6–xmm15
+  callee-saved):
+
+  | Role | arm64 (J1a) | x86-64 |
+  |---|---|---|
+  | the context (`Ctx`) | x19 | rbx |
+  | the value stack's base | x20 | r12 |
+  | its top, the next free slot | x21 | r14 |
+  | the top frame record | x23 | r15 |
+  | the frame's temporaries | x24 | rsi |
+  | the quantum's budget left | x26 | rdi |
+  | the worker's attention word's address | x27 | r13 |
+  | scratch | x0–x17 | rax, rcx, rdx, r8–r11, rbp |
+  | an exit's cause, a helper's answer | x0 | rax |
+
+  The pinned seven are callee-saved, so a helper's Rust code keeps them; compiled code reloads
+  them after every helper call all the same (the stacks may move, B.10). rbp, saved by the entry,
+  is compiled code's eighth scratch register: the helper trampoline keeps its return point in its
+  own frame. `write_back` and `reload` clobber r10 and r11 alone, never rax. No vector register is
+  touched (xmm6–xmm15 need no save) and the direction flag is never set.
+- *The frame.* The entry `enter(ctx, target)` is Rust's `extern "C"`, Microsoft's on
+  `x86_64-pc-windows-msvc` (ctx in rcx, target in rdx, the cause answered in rax): it pushes the
+  eight callee-saved registers, takes 40 bytes more, so that rsp is 16-aligned, serialises when the
+  context asks (B.6, below), loads the pinned registers and jumps to `target`. Compiled code runs
+  at that rsp and never moves it. The exit writes the value stack's length and the budget back,
+  gives the 40 bytes back, pops and returns the cause.
+- *Helper calls.* Compiled code *jumps* to the helper trampoline (r10 the helper's address, r11
+  its return point by a `lea` relative to rip, the helper's arguments after the context in r8, r9,
+  rax and rdx). The trampoline takes 80 bytes — 32 of shadow space, the fifth and sixth arguments
+  at rsp+32 and rsp+40, the 16-byte answer at rsp+48, the return point at rsp+64 —, calls the
+  helper at a 16-aligned rsp with the answer's buffer in rcx and the context in rdx — Microsoft's
+  convention returns a 16-byte structure through a hidden first argument, which rustc's code for
+  the target confirms (the context, `kind`, `arity` in rdx, r8, r9; `site`, `depth` above the
+  shadow space) —, reads the answer, gives its 80 bytes back and either leaves through the exit's
+  restoring half with the cause (`ABORT`, B.1's flush) or serialises when asked and jumps to the
+  return point with the answer in rax. So the only `call`s are Rust's into the entry and the
+  trampoline's into a helper, each returned from once: methods, sends, returns and the helper
+  trampoline's own entry and return are jumps, no return address is ever written or left behind,
+  and C.3's CET note holds — CET's shadow stacks would run this code, though the shipped binary
+  asks for none.
+- *B.6 on x86-64*: `cpuid` (leaf 0), the serialising instruction of Intel's rule for
+  cross-modifying code (the SDM's "Handling Self- and Cross-Modifying Code": the executing
+  processor, having seen the writer's flag, executes a serialising instruction before the new
+  code), where arm64 executes `isb`: in the entry trampoline when the context asks, in the helper
+  trampoline when the helper's second word asks (rbx saved around it). Under a hypervisor `cpuid`
+  exits to it — at most once a quantum and once a mirrored record per worker; `serialize`
+  (CPUID.(7,0):EDX bit 14) is a later lever.
+- *The memory model* (B.9): x86-TSO's loads are acquire loads, so the epoch's `ldar` is a plain
+  `mov`; every compiled access of an object word is a plain aligned 64-bit `mov`, as on arm64.
+- *Encodings*: every branch to a label is the rel32 form (no relaxation: a later lever, the code's
+  size being J1b's lever already), absolute addresses by `movabs` and a jump through a register
+  (position-independent code, as arm64's `movz`/`movk`). The golden encodings: `x64.rs`'s test
+  `golden_encodings`, each form with its bytes and its Intel-syntax text, and a golden listing of
+  every instruction the trampolines and a set of compiled methods — every template, both stress
+  settings — emit, with its text (`crates/mt-jit/golden/x64.lst`, which `mt-jit`'s test regenerates
+  and compares, `MANYTALK_UPDATE_GOLDEN=1` rewriting it); `tools/x64_golden_check.py` assembles both
+  with the system's clang (`--target=x86_64-pc-windows-msvc`, `{disp32}` on every label branch, so
+  that the assembler chooses the encoder's forms) and compares the bytes, skipping where no
+  assembler for x86-64 is installed, as a64's does.
+- *Helpers' panics*: the region carries no unwind data on either system, so no unwinder may walk
+  the region's frames — Windows' would take each for a leaf function. *As built (2026-12-04
+  02:10), this bullet's first text corrected:* no `catch_unwind` is added, for no helper changes.
+  Every helper is an `extern "C"` function, and at that boundary rustc 1.99 for
+  `x86_64-pc-windows-msvc` emits its abort guard as a catch-all handler (a `catchpad [ptr null,
+  i32 64, ptr null]` that calls `panic_cannot_unwind`, read in the IR of a probe built for the
+  target), so the search phase of Windows' exception handling stops at the helper's own frame and
+  the process aborts there, as it does on arm64 (B.1's "a panic there aborts"), before any frame
+  of the region is unwound.
+- *The region* (C.3, C.4): one section backed by the paging file, `CreateFileMappingW` with
+  `PAGE_EXECUTE_READWRITE | SEC_COMMIT` (its whole size charged to the commit limit at once — 64 MiB
+  and a page by default —, backed as it is touched), mapped twice by `MapViewOfFileEx`, writable
+  (`FILE_MAP_WRITE`) for the compiler and executable (`FILE_MAP_READ | FILE_MAP_EXECUTE`) for the
+  workers, the handle closed; code written through the writable view above the published part,
+  `FlushInstructionCache` over the executable range at each publication, both views unmapped at the
+  drop (`UnmapViewOfFile`). The ACG test first: `GetProcessMitigationPolicy` with
+  `ProcessDynamicCodePolicy`, a set `ProhibitDynamicCode` — or error 1655 from any of the calls —
+  is C.1's refusal (one notice, interpreted). Behind `CodeRegion`'s contract as it stands (W^X:
+  no view is both writable and executable; write-once; coherence). The protection change (C.3's
+  second way) is recorded and built only if dual mapping fails at visit 1.
+- *B.7 on Windows*: compiled code reaches the reservation arm's words as the interpreter's views
+  do (ADR-027 B.1 (ii)), below the bump pointer, every word of which is committed. The JIT's view
+  of a space names its words' address and the address of the counter below which they are carved
+  — on the arm the reservation's own bump pointer (`Reservation`'s address of its counter, an
+  integer: safe code gets no reference to store through), for plain words the space's —, in words
+  as on macOS, so the compiled `locate` is one code on every system: the space's index and
+  `locate`'s two checks, the counter read at each access as the interpreter's operations borrow
+  theirs. A decommit gives back pages above the counter alone (`decommit_from`'s contract), so no
+  compiled access reaches one.
+- *Windows on arm64* (B.9): **the region is refused there** with C.1's notice, and everything
+  compiles for it — the arm64 templates and the dual mapping both, linted by `check.sh`. The
+  reason: no machine runs Windows on arm64 for its tests; turning it on is the region's one test
+  and a visit.
+- *Where `--jit on` compiles*: macOS on arm64 and, from this slice, Windows on x86-64; elsewhere
+  C.1's notice (Linux, where nothing ships; macOS on x86-64, no target; Windows on arm64, B.9).
+  `check.sh`'s JIT gates run on both systems that compile and skip elsewhere.
+- *The flag-off path does not change*: `run_for`, `exec`, the frame, the method cache, send and
+  return are untouched; `mt-heap`'s `jit_view` and `jit_body`, which the JIT alone calls, gain the
+  reservation arm.
+
+**What was built** (2026-12-04 02:10; the brief's items, the commits on `ws-j2a`):
+
+1. *The encoder* (G1): `x64.rs`, the forms the templates use and no other, LLVM's choice of each
+   encoding (the shortest displacement, `rax`'s short forms, the `D1` shift by one, the MR form of a
+   register move); 108 golden encodings in its test and the golden listing of 4 459 instructions,
+   every one of which `tools/x64_golden_check.py` finds equal to what the release machine's clang
+   assembles from its text (`scripts/check.sh` lane P, beside a64's; its own tests in
+   `tools/tests/test_x64_golden_check.py`).
+2. *The templates*: `compile_x64.rs`, everything `compile.rs` compiles for arm64 — the polls and
+   step counts, the inline barrier and `emit_ref_store` (with B.5's miss on the verifying build),
+   the special selectors' fast paths, the sends through the inline caches and the interpreter's
+   send, the returns through the continuations, the block creation and the literal and outer
+   variable accesses —, on the trampolines of the design above. *The refactor of `compile.rs`,
+   mechanical:* the decode, the operand depths, the entry points, the send sites, each instruction's
+   exit and the entry and continuation tables move out of the arm64 emitter into functions both
+   architectures call (`analyse`, `Analysis`, `tables`, `exit_cause`, `is_poll`, `can_miss`), and
+   the layout constants become `pub(crate)`; nothing else changes, and every byte compiled for
+   20 000 generated methods hashed the same before and after each step (19 973 compiled, 27
+   refused). The test `both_architectures_give_every_method_the_same_entry_points` compiles 3 000
+   generated methods with both and finds the same refusals, entry points (`pc` and depth),
+   continuation records and deepest points, each x86-64 entry's resume point its exit stress's
+   5-byte branch past it; `lib.rs` takes the templates of its target (`use compile_x64 as templates`
+   on x86-64) and changes in no other line of code.
+3. *The calling convention*: as designed — Microsoft's x64; the only `call`s are Rust's into the
+   entry and the helper trampoline's into a helper, each paired with its `ret`; methods, sends,
+   returns and helper calls link by jumps.
+4. *The region*: as designed; two Windows tests,
+   `the_writable_view_writes_what_the_executable_view_reads` and
+   `a_process_that_prohibits_dynamic_code_is_refused_the_region` (a child process turns its own
+   Arbitrary Code Guard on, then asks for a region: refused, with the reason the notice prints). The
+   protection-change fallback is not built; visit 1 decides whether it is needed.
+5. *B.7*: as designed — `mt-heap`'s `jit_view` names each space's words and its counter on both arms
+   (`Space::jit_addresses`; the reservation's `carved_address`, in the measuring build `placement`'s
+   type too), and `jit_body` compiles on every system.
+6. *Windows on arm64*: refused, as designed; `scripts/check.sh` lints both Windows targets with and
+   without every feature, as before.
+7. *Turning it on*: an x86-64 build compiles with the x86-64 templates, so `--jit on` runs compiled
+   code on Windows on x86-64 once the region is given; elsewhere C.1's notice says "the JIT compiles
+   for macOS on arm64 and Windows on x86-64 alone". `scripts/check.sh`'s JIT gates run on `Darwin
+   arm64` and on Git for Windows' `MINGW64_NT-… x86_64` (or MSYS's, Cygwin's), and skip elsewhere
+   with that notice.
+
+*What the release machine tests and what waits for visit 1.* On the Mac every x86-64 byte is tested
+as bytes — the goldens, the listing, the entry points against arm64's —, never run. Every test that
+runs compiled code is compiled where the JIT compiles (macOS on arm64, Windows on x86-64):
+`mt-jit`'s `tests::running` (published code run while another thread writes, the flush, a `Jit`
+moved between threads, a helper's synchronisation, careless runtimes, the store into the region that
+must fault: `STATUS_ACCESS_VIOLATION` on Windows), the special selectors' templates against the
+interpreter's model (`compile_x64::tests`, Windows on x86-64), `mt-interp`'s and `manytalk`'s
+`tests/jit.rs`. **The flag-off path is unchanged**: `run_for`, `exec`, the frame, the method cache,
+the send and the return; `Header0::SEND_PRELUDE_MASK` and `send_prelude` untouched; no dependency.
+
+**Visit 1** (J2b; the administrator's Windows machine, Git for Windows' bash in a clone of the
+branch, toolchain 1.99.1, x86-64; about two hours with the clone, the builds and the work
+directory's removal). In order; a failure of step 1 makes the rest moot — bring its output back:
+
+1. `cargo test -p mt-core -p mt-platform -p mt-jit -p mt-process -p mt-interp -p manytalk`: all
+   pass. The first x86-64 code executed is `published_42`'s and the special selectors' (an illegal
+   instruction, `0xC000001D`, or an access violation there points at an encoding or the frame, which
+   the listing names byte by byte); then the trampolines and the helpers' convention (`mt-interp`'s
+   `tests/jit.rs`), cpuid's paths (the thread moves), the region's two tests and W^X's child.
+2. `cargo build --release -p manytalk`, `cargo build -p manytalk`, `./target/debug/manytalk build
+   corpus -o target/check-level0/kernel.mtimage`; then with `M=./target/release/manytalk`,
+   `I=target/check-level0/kernel.mtimage`: `MANYTALK_JIT_STATS=stderr $M run --image $I --parallel
+   --jit on --eval '(1 to: 100000) inject: 0 into: [:a :b | a + b]'` answers `5000050000`, with no
+   line "the JIT is off" and one `jit-stats:` line whose `compiled` and `entries` are above 0.
+3. The suite with the JIT on against the reference executor (B.8): `$M test --image $I --coverage -o
+   ref.json`; `MANYTALK_JIT_STATS=on.stats $M test --image $I --parallel --jit on --coverage -o
+   on.json`; the same with `--workers 1` (`w1`) and with `--zeroed-semispaces` (`zs`, B.7's plain
+   arm beside the reservation's); `python3 -B tools/level0_diff.py results --complete-pair ref.json
+   on.json --complete-pair ref.json w1.json --complete-pair ref.json zs.json --jit-stats
+   on.stats,w1.stats,zs.stats`: every outcome equal, every run compiled and entered code (about
+   18 700 methods compiled and millions of entries on the release machine). About 2 min a run.
+4. The exit stress, the flush and moving collections (B.1, A.4, B.2): `MANYTALK_JIT_STRESS=exit
+   MANYTALK_JIT_CODE_BUDGET=1M MANYTALK_GC_STRESS=10000 MANYTALK_JIT_STATS=stress.stats $M test
+   --image $I --parallel --jit on --gc-frozen-code off --timeout 60 --coverage -o stress.json`,
+   paired with `ref.json` as above with `--jit-count stress.stats flushes 1000 --jit-count
+   stress.stats exit_stress 1 --jit-ratio stress.stats exit_stress entries 0.9 --jit-count
+   stress.stats gc_stress 1`. About 200 s on the release machine.
+5. B.5's bypass test, the region's write guard and GC stress on the verifying binary:
+   `CARGO_TARGET_DIR=target/barrier-verify cargo build --release -p manytalk --features
+   manytalk/barrier-verify,manytalk/heap-verify,manytalk/frozen-verify`, then
+   `MANYTALK_GC_STRESS=10000 MANYTALK_JIT_STATS=verify.stats
+   ./target/barrier-verify/release/manytalk test --image $I --parallel --jit on --gc-compact always
+   --gc-frozen-code on --timeout 60 --coverage -o verify.json`, paired with `--jit-count
+   verify.stats gc_stress 1`.
+6. `scripts/check.sh` whole: its JIT gates run on Windows on x86-64 now — steps 3 to 5 as one step,
+   with the stage-6 soak's selection, the Level 0 workloads and E.5's rows —, every other gate as
+   before; the step must not print "the JIT's gates skip".
+7. `cargo build --target aarch64-pc-windows-msvc -p manytalk` still builds (B.9).
+
+The `jit-stats:` lines of steps 2 to 5 are the visit's record of the counts. What the visit proves:
+the encodings, the frame and Microsoft's convention as the processor executes them, the dual mapping
+with W^X and the guard's test, B.6's `cpuid` paths, B.7 on both of Windows' arms, and compiled
+code's outcomes equal to the interpreter's under every stress check.sh runs on the Mac.
+
+**The review's findings, fixed on `ws-j2b`** (slice WS-J2b, 2026-12-04; the independent review of
+b404578b found nothing to fix before a merge, one should-fix and five notes). *The design, written
+before the code* (04:59):
+
+- *Unwind data for the region* (the should-fix). Windows' unwinder finds no function entry for an
+  address in the region and takes its frame for a leaf's (the return address at `rsp`), so a stack
+  walk from compiled code, or from a helper below it, reads the entry frame's unwritten bytes: crash
+  reports and debuggers show garbage, and no walk reaches the Rust frames that entered the code.
+  The region now registers a function table when it is made (`RtlAddFunctionTable`, kernel32's,
+  `raw-dylib`) and removes it before it is unmapped (`RtlDeleteFunctionTable`). Every address of
+  the region has one of two frame shapes, compiled code never moving `rsp`: the entry's — eight
+  pushes and 40 bytes — and, inside the helper trampoline, 80 bytes more. Four `RUNTIME_FUNCTION`s,
+  sorted, their offsets from the executable view's base:
+  1. the entry and the exit (the region's start to the helper trampoline): the primary
+     `UNWIND_INFO`, the entry's prologue in Microsoft's codes — `UWOP_PUSH_NONVOL` for rbx, rbp,
+     rdi, rsi and r12 to r15, `UWOP_ALLOC_SMALL` for the 40 bytes, each at the end of its
+     instruction as the encoder placed it, so that the codes cannot drift from the bytes —; the
+     exit's write-back runs at the entry's depth, and its `add rsp, 40`, pops and `ret` are the
+     epilogue the unwinder recognises;
+  2. the helper trampoline up to its `add rsp, 80`: a secondary `UNWIND_INFO`
+     (`UNW_FLAG_CHAININFO`), `UWOP_ALLOC_SMALL` 80 at the end of its `sub rsp, 80`, chained to the
+     first, so that a helper's return address there unwinds the 80 bytes, then the entry's frame;
+  3. the rest of the helper trampoline (the answer's dispatch, `cpuid`, the jumps back and to the
+     exit), at the entry's depth: an `UNWIND_INFO` of no code chained to the first;
+  4. the compiled code, from the end of the trampolines' page to the region's end, every method,
+     block and continuation at the entry's depth: the third's `UNWIND_INFO`.
+
+  The infos and the table lie in the trampolines' page after their bytes (a `RUNTIME_FUNCTION`
+  names its info by a 32-bit offset above the base), written and published with them, never
+  written again: the flush keeps that page. No handler is named — the region handles no exception;
+  a walk passes through it. `mt-platform`'s `CodeRegion` gains `register_unwind`, on Windows on
+  x86-64 alone and `unsafe` (its caller vouches for the table), and its drop the removal;
+  `compile_x64`'s `unwind_data` builds the bytes, tested as bytes on every system; `Region::new`
+  registers them on Windows on x86-64. The test: a runtime's `create_block`, called through the
+  helper trampoline from compiled code, captures the thread's stack (`RtlCaptureStackBackTrace`,
+  one more kernel32 function, declared in the test alone), and the frames below the test's own
+  function, captured before it entered the code, must follow a return address in the region: the
+  walk passes the trampolines and reaches the Rust test. *As built* (visit 1 below):
+  `RtlCaptureStackBackTrace` walks code in images alone and stopped at the region with the table
+  registered, so the test walks as the unwinder does for debuggers and Rust's backtraces —
+  `RtlCaptureContext`, then `RtlLookupFunctionEntry` and `RtlVirtualUnwind` frame by frame — and
+  looks for three of its callers' frames after the region's.
+- *The 1655 path* (note 4): the ACG child test also asks for the mapping with the policy read
+  skipped (a test-only path of `imp::map`), so that the system's own refusal of the mapping, error
+  1655, gives C.1's reason too — beside the policy read's, which it gave before.
+- *`check.sh`* (note 5): the JIT's gates decide by rustc's host triple (`rustc -vV`), not `uname
+  -sm`: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` run them; x64 Git emulated on Windows
+  on arm64 answers `MINGW64_NT-… x86_64`, but its toolchain is `aarch64-pc-windows-msvc`: it skips,
+  as everything else does, the skip line naming the triple.
+- *The two tests that run code directly* (note 6), `published_42`'s and the special selectors':
+  each states why it needs no serialising step. The Intel SDM (Vol. 3A 11.6) asks for one when
+  code is changed through another linear address than the one it is fetched from, as the writable
+  view is; the tests write their code once, at addresses the running thread has never fetched
+  from, so no fetched or prefetched instruction there can be stale, and the second thread of
+  `published_42`'s test runs only code published before it was spawned. The JIT itself takes B.6's
+  step (`cpuid`) before running new code. (The integrator corrected this reason after the
+  follow-up review: the slice first gave the SDM's same-address case, which the dual mapping is
+  not.)
+- *The send's second read of the method pair* (note 3): left, and said in the code. arm64 keeps the
+  two words in registers from the check to the stores; x86-64 has none free there (rax, rcx, rdx, r8
+  to r11 and rbp all carry the send's state), and matching it would reorder the checks, which is not
+  mechanical. Nothing writes the pair between the reads: the table's pairs are written at an index
+  added before any inline cache names it, and a collection, which may clear them, runs in a stop
+  that compiled code does not reach between the two reads — so the second read gives the first's
+  value.
+
+**Visit 1 (WS-J2b)** (2026-12-04; the administrator's Windows machine, x86-64, Git for Windows' bash
+in a clone of the branch; rustc 1.99.1 (58cf8f9c3 2026-10-13), the toolchain `1.99.1` named by
+`RUSTUP_TOOLCHAIN` — the clone's `rust-toolchain.toml` picks `stable`, the same rustc, whose
+installation there lacks the ARM64 standard library that `check.sh`'s lint of both Windows targets
+needs). Two runs: the seven items above on b404578b, 04:16 to 05:30, the x86-64 half's first
+execution — **every item passed at the first run, and no fix was needed** —; then, after the
+review's findings were fixed (above), the same on the fixed tip with the review's three additions,
+07:55 to 09:16.
+
+*The first run*, on b404578b:
+
+1. The six crates' tests in debug: 787 passed, none failed, 3 ignored (`export`'s largest class on
+   the debug binary, `fixpoint`'s whole corpus, `mt-platform`'s test that needs an elevated token);
+   21 minutes with the debug build. x86-64 code ran in `mt-jit`'s `tests::running` (all ten,
+   `published_42` first; the W^X child ended with `0xC0000005` as asserted) and
+   `compile_x64::tests`' special selectors against the interpreter's model, `mt-platform`'s two
+   region tests (the ACG child refused, as asserted), `mt-interp`'s `tests/jit.rs` (all eight: the
+   region is asserted there, so none returns early; their counts — more than 50 methods compiled,
+   100 entries, 100 helper sends, 20 inline-cache fills and 1 000 stress exits — asserted) and
+   `manytalk`'s (all three; `MANYTALK_JIT_STATS`' fills, entries and compilations asserted above
+   10). None of the JIT's tests skipped.
+2. The release build (38 s), the image (`ace79b38…`, the release machine's), and the eval:
+   `5000050000`, no notice, `compiled=49 … entries=2254` — the release machine's counts exactly.
+3. The image suite, `--parallel --jit on` (63 workers), `--workers 1 --jit on` and `--parallel
+   --zeroed-semispaces --jit on`: each 2 009 passed, 0 failed, 130 skipped in 57 to 60 s, every one
+   of the 2 139 outcomes the reference executor's (96 s); 20 869 or 20 870 methods compiled, 6.3 to
+   6.5 M entries, two flushes each.
+4. The exit stress under a 1M budget and GC stress: 2 009 passed in 284 s, every outcome the
+   oracle's; 6.8 M compilations, 44 674 flushes, stress exits 0.99892 of the 3.75 G entries, 2 553
+   collections forced.
+5. The verifying binary: 2 009 passed in 108 s, every outcome the oracle's; "no store bypassed the
+   site", "no store into the region, every outward slot listed"; 20 866 compiled, 67.6 M entries, 2
+   532 collections forced.
+6. `scripts/check.sh` whole: all gates passed in 39.5 minutes (04:50 to 05:30), no line "the JIT's
+   gates skip". The JIT's step (308 s): the image suite under `--parallel --jit on`, the stress lane
+   and the verifying binary, 2 139 outcomes each, and the soak's selection over seeds 1..20, 1 055,
+   every one the oracle's; E.5's rows, 45 workload runs, every final state the oracle's; 20 869
+   methods compiled and 6.5 M entries in the parallel run, 44 908 flushes and stress exits 0.99888
+   of 3.75 G entries in the stress lane, 2 549 and 2 533 collections forced.
+7. `cargo build --target aarch64-pc-windows-msvc -p manytalk` builds (13 s; `pe_imports`: arm64,
+   PE32+, an 8 MiB stack reserve).
+
+*The ACG check*: the policy is read and the region mapped. `GetProcessMitigationPolicy` read through
+`Get-ProcessMitigation -Id` of a running `manytalk.exe` gives `ProcessDynamicCodePolicy` off (no
+per-image Exploit Protection entry, the system default unset), and that process compiled and entered
+code; a probe of the same calls in a process of its own read the policy (the call answers 1,
+`ProhibitDynamicCode` 0) and made the section and both views. Dual mapping works there, so C.3's
+protection change stays unbuilt. *Windows on arm64*: its refusal cannot run on this machine, which
+runs x86-64 code alone — the ARM64 build links there but none of it executes, and no machine runs
+Windows on arm64 for the tests (B.9). *C.1's notice*: none, in any run with the JIT on — `--workers
+1`, `--parallel`, `MANYTALK_JIT=on`, the options before the command, `verify --fixpoint --parallel
+--jit on` (796 methods compiled) and `check.sh`'s probe. The arm64 bytes and the flag-off path are
+as J2a left them: the first run changed no code.
+
+*The fixes*, one commit each on `ws-j2b`, as designed above: the region's unwind data (1221fa70;
+`compile_x64::unwind_data`, tested byte for byte on every system, `CodeRegion::register_unwind` and
+the drop's removal, `Region::new` registering them on Windows on x86-64, and the Windows test that
+walks the stack from a helper called by compiled code into the Rust test), the ACG child through
+error 1655 (a7b022ca), `check.sh` by rustc's host triple (485e8e47), the two direct-execution tests'
+reasons (64371c1a) and the send's second read stated (57cda2e0). The second run's first step failed
+once, at 07:55: the stack-walk test's walk (`RtlCaptureStackBackTrace`) stopped at the region's
+frame. A scratch walk showed the table right — `RtlLookupFunctionEntry` answered the region's
+entries, the live bytes were `unwind_data`'s, and `RtlVirtualUnwind` went from the helper's frame
+through the trampolines (`rsp` up by 0xC0: 80, 40, the eight pushes and the return address) and
+every Rust frame to `RtlUserThreadStart` —; `RtlCaptureStackBackTrace` walks code in images alone.
+The test now walks as the unwinder does for debuggers and Rust's backtraces (14a176da, after
+a092a244 made its check robust to inlining): it passes in debug and in release, and fails with the
+registration skipped. The run was stopped and started again on that tip. No code byte changed: the
+arm64 compiler's output over J2a's 20 000 generated methods hashes as before (`ok=19973 errs=27
+hash=8012fdc0f6e8f00c`) and the x86-64 golden listing is unchanged. The flag-off path is unchanged;
+against b404578b the crates differ in `mt-jit` (`compile_x64.rs`: the trampolines' marks,
+`unwind_data`, comments; `lib.rs`: `Region::new`; `tests.rs`) and `mt-platform` (`code_region.rs`:
+`register_unwind`, the drop, `map_reading_policy`, the ACG test) alone.
+
+*The second run*, on the fixed tip (14a176da), 08:00 to 09:16, every exit status recorded whole in
+hex, each `0x0` but where said: `cargo test -p mt-jit -- --test-threads 1 --nocapture` first, 25
+passed, the stack walk and the unwind data's bytes among them; item 1 in debug, 789 passed, none
+failed, 3 ignored (J2a's 787 and the two new tests), 21 minutes, the ACG child refused at the policy
+read and, the read skipped, by the mapping's error 1655, each with C.1's reason; item 1 in release,
+`0x65`: 785 passed, 4 ignored (the debug run's but `export`'s largest class, which ran, and the two
+tests of the browser stub a release build does not read) and **one failure that is not the JIT's**:
+`statement.rs`'s `every_primitive_the_image_uses_is_implemented` names `afterCommit` unimplemented.
+`PrimitiveRegistry::is_implemented` compares function addresses with the placeholder
+`not_implemented`, whose body `transactions::prim_after_commit` shares (`Ok(PrimResult::Fail)`), and
+Microsoft's linker folds identical functions in a release build — main fbffa140's release binary's
+map lists both at one address —, so the test and `manytalk inspect`'s report on Windows' release
+builds are wrong while dispatch is not; a debug build and macOS's linker do not fold. The fix
+belongs to the interpreter's registry, outside this slice and its flag-off rule, and is left to a
+slice of its own. Items 2 to 5 and 7 as in the first run: `5000050000` with `compiled=49 …
+entries=2254`; the suite under `--jit on` at 63 workers, at one and with zeroed semispaces in 57 to
+60 s, the exit stress (284 s, 44 872 flushes, stress exits 0.99888 of 3.75 G entries, 2 550
+collections forced) and the verifying binary (105 s, 2 534), each of the 2 139 outcomes the
+reference executor's; the ARM64 build. `scripts/check.sh` whole, last, 08:37 to 09:16: all gates
+passed, the JIT's gates run where rustc's host triple is `x86_64-pc-windows-msvc` (no skip line),
+their step (327 s) with every outcome and final state the oracle's as in the first run (44 828
+flushes, stress exits 0.99887). The Windows work directory was removed at 09:16, nothing left
+running.
+
+*The flag-off guard rows* (the quiet window's addendum: W5's rows and rule, main fbffa140 against
+b404578b, the JIT off, medians of five, arms alternating, the reference executor and one worker):
+one hold, 05:36 to 06:00, all twenty rows at both layouts, 400 timed runs, none repeated, the
+readings 0.22 to 0.47 %. None reads above 1.03 at both layouts; `Float` reads 1.100 and 1.092 at L1
+alone (0.992 and 0.989 at L0), a layout's effect by W5's rule. The readings wait in the slice's
+records for visit 2's section of `RESULTS.md`.
+
+*The follow-up review* (2026-12-04, of the fixes, b404578b to 4b8cc167): no must-fix and no
+should-fix. The unwind data was checked by hand against the decoded trampolines: the four function
+ranges, their codes, the chaining, alignment and offsets; the table lies in the page a flush never
+rewinds and is deleted before the unmapping. Three notes are left for the readings visit's slice:
+(1) the compiled code's range begins at `PREFIX`, the first method's first byte, which that
+method's loop jumps back to, and Windows' unwinder takes a jump to a function's start for a tail
+call — a debugger or profiler stopped on that very instruction would see a wrong stack, faults
+are unaffected; an `int3` at `PREFIX`, or the range begun a byte earlier, removes it; (2) the
+reason the two tests give for running without a serialising step cited the SDM's same-address case
+(corrected by the integrator, above); (3) the stack-walk test covers a helper's return address
+only, not the exit's epilogue, the helper trampoline's tail or compiled code itself, which a
+synthetic `RtlVirtualUnwind` test would.
+
+**WS-J2c** (2026-12-04; the review's two notes, J2's readings visit; the branch `ws-j2c` from main
+21490851). *Note 1, the code's unwind range* (12:50): the fourth `RUNTIME_FUNCTION` begins a byte
+before `PREFIX`, at an `int3` (`0xCC`) that `Region::new` writes as the trampolines' page's last
+byte (offset 4095) on Windows on x86-64, so that no method's first byte begins a function. In the
+bytes it changes that one byte and the table's fourth start (4095 for 4096): no trampoline byte and
+no compiled byte (the x86-64 golden listing unchanged; the arm64 compiler's output over J2a's
+20 000 generated methods `ok=19973 errs=27 hash=8012fdc0f6e8f00c`, unchanged). On this machine the
+case did not arise: with the range begun at `PREFIX` again in a scratch build (the unwind bytes'
+test failing, so the variant compiled), the test below unwound from the first method's jump back
+to its first byte to the entering frame all the same — the unwinder of Windows 11 build
+26300.10075 did not take that jump for a tail call, the documented rule the review cited, perhaps
+because the code's info is chained. The guard byte keeps the range right under either reading, for
+any unwinder that follows that rule.
+
+*Note 3, the synthetic unwind* (`tests::running::unwinding::
+every_instruction_of_the_region_unwinds_to_the_frame_that_entered_it`, Windows on x86-64): from
+every instruction of the trampolines (66, in each of two regions) and of both golden methods,
+each compiled as a region's first code (`a loop under the exit stress`, 530 instructions, its
+jump back to its first byte at `PREFIX` among them, and `every template`, 3 863), one
+`RtlLookupFunctionEntry` and one `RtlVirtualUnwind` from a context on the thread's own stack built
+as the entry builds its frame — a return address into the test's image, the eight callee-saved
+registers' values in their pushes' slots, the entry's 40 bytes, inside the helper trampoline 80
+more, `rsp` at the instruction's depth as the trampolines' own text moves it, a register not yet
+pushed or already popped in the context with junk in its slot and a pushed one the other way
+round. Each of the 4 525 unwinds must answer the return address as `rip`, the word above it as
+`rsp` and every register's value. It covers the entry's prologue, the exit's write-back and
+epilogue (the unwinder emulating the `add rsp, 40`, the pops and the `ret` from each of them), the
+helper trampoline inside its 80 bytes and its tail — the abort path's rel32 `jmp` to the exit's
+restoring half, from the third function into the first, among it —, and compiled code with every
+jump form it uses (rel32 inside a method, `jmp rcx` to the trampolines, `jmp rax` and `jmp rbp`
+to code a helper or a continuation names, `jmp qword ptr [rcx + 16]` through an inline cache).
+It passed at its first run on Windows; with the registration skipped (scratch) all 4 525 missed,
+no function entry found.
+
+*The Windows runs* (untimed, beside the administrator's other work, 12:45 to 13:30, on 79ead872;
+every exit status recorded whole, in hex, each `0x0` but where said): `cargo test -p mt-jit --
+--test-threads 1`, 26 passed, the stack walk and the synthetic unwind among them; the six crates'
+tests in debug, 790 passed, none failed, 3 ignored (visit 1's three); in release `0x65`, 786
+passed, 4 ignored and the one failure visit 1 named, `every_primitive_the_image_uses_is_implemented`
+(`afterCommit`, the linker's folding of `prim_after_commit` into `not_implemented`; still on main,
+not the JIT's); the release build, the image (`ace79b38…`, visit 1's) and the eval, `5000050000`
+with `compiled=49 … entries=2254`, no notice; the image suite under the reference executor (2 009
+passed, 130 skipped) and under `--jit on` at 63 workers, at one and with zeroed semispaces (58.7
+to 61.3 s; 20 869 to 20 871 methods compiled, 6.25 to 6.49 M entries, two flushes each), every one
+of the 6 417 outcomes the reference executor's (`tools/level0_diff.py results`); the exit stress
+under a 1M budget and GC stress (293 s; 6.86 M compilations, 44 913 flushes, stress exits 0.99887
+of 3.75 G entries, 2 555 collections forced), every outcome the oracle's. No run with the JIT on
+printed C.1's notice. On the release machine the arm64 compiler's output over J2a's 20 000
+generated methods hashes as before and the flag-off path is unchanged (`git diff 21490851 --
+crates`: `mt-jit`'s `compile_x64.rs`, `lib.rs` and `tests.rs` alone).
+
+*The independent review* (2026-12-04, of 79ead872 and 42f985f0): no must-fix — the `int3` and the
+range are right, the test sound and complete for the three places. Fixed in e04cf553: the comments
+say that an unwinder *may* take the jump for a tail call, by the documented rule; `unwind_data`
+asserts the real constraint, its bytes ending below the `int3` (`Region::new`'s check of it goes);
+the synthetic stack's address takes its provenance from the whole buffer; the unwind bytes' test
+drops a constant compared with itself; `docs/architecture.md` says what the test covers. On the
+release machine fmt, both golden checks, clippy for macOS and both Windows targets with and
+without `--all-features`, rustdoc and the six crates' tests passed (777 passed, 2 ignored, before
+the review; `mt-jit`'s 24 after it), and on Windows `mt-jit`'s tests one thread at a time on
+e04cf553 after the readings, 26 passed, `0x0`.
+
+*The readings* (RESULTS.md's section "J2: the JIT on the administrator's Windows machine (WS-J2b,
+WS-J2c)"; the rule in the slice's records before any timed number: W5's rows on one worker, the JIT
+off against `--jit on` in one binary of 79ead872 at L0 and L1, `Plain` and the two programs at 15
+workers besides, D55's floor rule first and D150's form after 30 minutes): one hold, 17:01 to
+17:34, under D55's floor rule (met after 61 s; the readings around the runs a median of 0.85 %,
+120 of 322 runs repeated after a mark). **No row flagged**: the JIT on reads below the JIT off in
+every row at both layouts and both worker counts — `loop` 0.048, `SmallInteger` 0.050, `send` 0.067,
+`Plain` 0.30, `Array` 0.38, json 0.40, the compiler 0.52, `object` 0.55, `garbage` 0.80 to 0.83,
+`Float` 0.86 —, and every run's answer was the reference executor's. Fifteen workers read as one.
+The counts are arm64's to the count (methods, bytecode, entries, helper sends, exits; json's helper
+sends 5 apart), x86-64's code 1.2 times arm64's bytes; the loops' larger gain than on the release
+machine and the compile times (7.6 to 11.8 µs a method) were not looked into (D75).

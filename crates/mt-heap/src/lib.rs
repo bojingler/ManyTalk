@@ -2526,56 +2526,51 @@ impl Heap {
         self.slot.attention()
     }
 
-    /// The view the JIT's compiled code reads (ADR-036 B.3, B.7; [`JitView`]); `None` on Windows'
-    /// reservation arm, whose words compiled code reaches through views (slice J2's).
+    /// The view the JIT's compiled code reads (ADR-036 B.3, B.7; [`JitView`]). On Windows'
+    /// reservation arm (slice WS-J2a) each space's words are named as the interpreter's views
+    /// borrow them: the reservation's first word and its own bump pointer, below which every word
+    /// is committed, so that compiled code's `locate` reaches no word a decommit gave back. `None`
+    /// for no system today (an `Option` for a heap that could give compiled code no view).
     pub fn jit_view(&self) -> Option<JitView<'_>> {
-        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        {
-            None
-        }
-        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
-        {
-            let mut spaces = [[0usize; 2]; SPACES];
-            for (k, space) in self.shared.spaces.iter().enumerate() {
+        let mut spaces = [[0usize; 2]; SPACES];
+        for (k, space) in self.shared.spaces.iter().enumerate() {
+            #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+            {
                 spaces[k] = [
                     space.words.as_ptr() as usize,
                     std::ptr::from_ref(&space.bump) as usize,
                 ];
             }
-            Some(JitView {
-                attention: std::ptr::from_ref(self.slot.attention_word()) as usize,
-                base: self.shared.spaces[0].base,
-                spaces,
-                heap: std::marker::PhantomData,
-            })
+            #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+            {
+                spaces[k] = space.jit_addresses();
+            }
         }
+        Some(JitView {
+            attention: std::ptr::from_ref(self.slot.attention_word()) as usize,
+            base: self.shared.spaces[0].base,
+            spaces,
+            heap: std::marker::PhantomData,
+        })
     }
 
     /// The body words of the pointer object `oop` (a format whose body holds oops), as the JIT's
     /// compiled code reads them (ADR-036 B.2; slice WS-J1b: the code table's methods, held by a
     /// weak object): a shared borrow of the heap's own words, so that compiled code given its
-    /// address and length reads only words the object holds; `None` for anything else, and on
-    /// Windows' reservation arm (slice J2's, as [`Heap::jit_view`]). Valid until the next
-    /// collection, which may move the object: compiled code takes it again after every point at
-    /// which one may run.
+    /// address and length reads only words the object holds; `None` for anything else. Valid until
+    /// the next collection, which may move the object: compiled code takes it again after every
+    /// point at which one may run.
     pub fn jit_body(&self, oop: Oop) -> Option<&[AtomicU64]> {
-        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        {
-            let _ = oop;
-            None
+        if !self.shared.contains(oop) {
+            return None;
         }
-        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
-        {
-            if !self.shared.contains(oop) {
-                return None;
-            }
-            let (space, i, shape) = self.shared.object(oop);
-            if !shape.format.holds_oops() {
-                return None;
-            }
-            let start = i + shape.body_offset;
-            space.words.get(start..start.checked_add(shape.len)?)
+        // On the reservation's arm the space's view lends the words below its bump pointer.
+        let (space, i, shape) = self.shared.object(oop);
+        if !shape.format.holds_oops() {
+            return None;
         }
+        let start = i + shape.body_offset;
+        space.words.get(start..start.checked_add(shape.len)?)
     }
 
     /// Adds a worker slot and answers its id (an attach point for another thread;

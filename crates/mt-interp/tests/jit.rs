@@ -249,13 +249,18 @@ fn answers(setting: u8) -> Vec<String> {
     DOITS.iter().map(|d| session.eval(d)).collect()
 }
 
-/// Skips a test where the system gives no executable region (off macOS on arm64: slice J2); on
-/// macOS on arm64 the region must be given.
+/// Skips a test where the system gives no executable region (elsewhere than macOS on arm64 and
+/// Windows on x86-64, where the JIT compiles); there the region must be given (ADR-036 C.2, and
+/// C.3 since slice WS-J2a).
 fn region_available() -> bool {
     let given = mt_jit::Region::new(mt_jit::REGION_BYTES, false).is_ok();
     assert!(
-        given || !cfg!(all(target_os = "macos", target_arch = "aarch64")),
-        "macOS on arm64 gives the JIT its region (ADR-036 C.2)"
+        given
+            || !cfg!(any(
+                all(target_os = "macos", target_arch = "aarch64"),
+                all(windows, target_arch = "x86_64")
+            )),
+        "macOS on arm64 and Windows on x86-64 give the JIT its region (ADR-036 C.2, C.3)"
     );
     given
 }

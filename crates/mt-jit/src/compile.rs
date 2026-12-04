@@ -70,23 +70,23 @@ const ROOM: R = R(11);
 const ENTRY_AFTER_MISS: bool = true;
 
 /// Bytes of header before an object's body (H0, H1; ADR-001).
-const BODY: u32 = (mt_heap::HEADER_WORDS * 8) as u32;
+pub(crate) const BODY: u32 = (mt_heap::HEADER_WORDS * 8) as u32;
 /// `locate`'s shift and span (`mt-heap`'s): the space is `offset >> SPACE_SHIFT`, below
 /// `SPACES_IN_SPAN`.
-const SPACE_SHIFT: u32 = mt_heap::SPACE_SHIFT;
-const SPACES_IN_SPAN: u32 = (mt_heap::LOCATE_SPAN >> mt_heap::SPACE_SHIFT) as u32;
+pub(crate) const SPACE_SHIFT: u32 = mt_heap::SPACE_SHIFT;
+pub(crate) const SPACES_IN_SPAN: u32 = (mt_heap::LOCATE_SPAN >> mt_heap::SPACE_SHIFT) as u32;
 /// A word's byte offset within its space.
-const OFFSET_MASK: u64 = mt_heap::SPACE_STRIDE - 1;
+pub(crate) const OFFSET_MASK: u64 = mt_heap::SPACE_STRIDE - 1;
 /// H0's format kind, class index and SIZE fields, from `mt-core`'s constants (the integrator's
 /// note: a header change on either side changes the compiled check with it).
-const FORMAT_SHIFT: u32 = Header0::FORMAT_SHIFT;
-const FORMAT_WIDTH: u32 = Header0::FORMAT_MASK.count_ones();
-const CLASS_SHIFT: u32 = Header0::CLASS_SHIFT;
-const CLASS_WIDTH: u32 = Header0::CLASS_MASK.count_ones();
-const SIZE_SHIFT: u32 = Header0::SIZE_SHIFT;
-const SIZE_WIDTH: u32 = Header0::SIZE_MASK.count_ones();
+pub(crate) const FORMAT_SHIFT: u32 = Header0::FORMAT_SHIFT;
+pub(crate) const FORMAT_WIDTH: u32 = Header0::FORMAT_MASK.count_ones();
+pub(crate) const CLASS_SHIFT: u32 = Header0::CLASS_SHIFT;
+pub(crate) const CLASS_WIDTH: u32 = Header0::CLASS_MASK.count_ones();
+pub(crate) const SIZE_SHIFT: u32 = Header0::SIZE_SHIFT;
+pub(crate) const SIZE_WIDTH: u32 = Header0::SIZE_MASK.count_ones();
 /// The format kinds whose body words are oops, as bits by kind (`Format::holds_oops`).
-const OOP_KINDS: u64 = {
+pub(crate) const OOP_KINDS: u64 = {
     let mut bits = 0u64;
     let mut k = 0;
     while k < Format::ALL.len() {
@@ -98,7 +98,7 @@ const OOP_KINDS: u64 = {
     bits
 };
 /// The authority caches' ways (ADR-002): a tag's way is its low bits.
-const CACHE_WAYS: u64 = mt_authority::CACHE_WAYS as u64;
+pub(crate) const CACHE_WAYS: u64 = mt_authority::CACHE_WAYS as u64;
 const _: () = assert!(CACHE_WAYS.is_power_of_two());
 const _: () = assert!(
     Header0::FORMAT_MASK >> FORMAT_SHIFT == (1 << FORMAT_WIDTH) - 1,
@@ -110,17 +110,17 @@ const _: () = assert!(
 );
 
 /// The value stack's header offsets (`mt_core::Stack<Oop>`).
-const STACK_BASE: u32 = Stack::<Oop>::BASE_OFFSET as u32;
-const STACK_LEN: u32 = Stack::<Oop>::LEN_OFFSET as u32;
-const STACK_CAP: u32 = Stack::<Oop>::CAP_OFFSET as u32;
+pub(crate) const STACK_BASE: u32 = Stack::<Oop>::BASE_OFFSET as u32;
+pub(crate) const STACK_LEN: u32 = Stack::<Oop>::LEN_OFFSET as u32;
+pub(crate) const STACK_CAP: u32 = Stack::<Oop>::CAP_OFFSET as u32;
 /// The frame stack's header offsets (`mt_process::FrameStack`: the records' `Stack<Frame>`
 /// first, then the generation counter).
-const FRAMES_BASE: u32 = Stack::<Frame>::BASE_OFFSET as u32;
-const FRAMES_LEN: u32 = Stack::<Frame>::LEN_OFFSET as u32;
-const FRAMES_CAP: u32 = Stack::<Frame>::CAP_OFFSET as u32;
-const FRAMES_GENERATION: u32 = FrameStack::GENERATION_OFFSET as u32;
+pub(crate) const FRAMES_BASE: u32 = Stack::<Frame>::BASE_OFFSET as u32;
+pub(crate) const FRAMES_LEN: u32 = Stack::<Frame>::LEN_OFFSET as u32;
+pub(crate) const FRAMES_CAP: u32 = Stack::<Frame>::CAP_OFFSET as u32;
+pub(crate) const FRAMES_GENERATION: u32 = FrameStack::GENERATION_OFFSET as u32;
 /// A frame record's size.
-const FRAME_SIZE: u64 = std::mem::size_of::<Frame>() as u64;
+pub(crate) const FRAME_SIZE: u64 = std::mem::size_of::<Frame>() as u64;
 
 // The frame record's fields compiled sends and returns write and read together (B.10; ADR-003's
 // amendment of slice WS-J1a): checked here, so that a change of the record's layout changes the
@@ -240,6 +240,7 @@ pub(crate) struct Prefix {
 ///   restoring half with the cause in `x1` — [`EXIT_FLUSHED`](crate::EXIT_FLUSHED), or
 ///   [`EXIT_RESULT`](crate::EXIT_RESULT) when the helper's call ended the run —, never returning
 ///   into compiled code (the helper wrote the process's state and the budget already).
+#[cfg_attr(target_arch = "x86_64", allow(dead_code))]
 pub(crate) fn prefix() -> Prefix {
     let mut a = Asm::new();
     a.stp_pre(R(29), R(30), SP, -96);
@@ -377,7 +378,7 @@ fn successors(ins: &Instruction, next: u32) -> (Option<u32>, Option<u32>) {
 
 /// Whether the instruction is a send site: it has an ordinal, an inline cache's number and a
 /// continuation.
-fn is_site(ins: &Instruction) -> bool {
+pub(crate) fn is_site(ins: &Instruction) -> bool {
     matches!(
         ins,
         Instruction::Send { .. } | Instruction::SuperSend { .. } | Instruction::SendSpecial(_)
@@ -1176,19 +1177,93 @@ fn give_back(a: &mut Asm, give: u32) {
     }
 }
 
-/// Compiles `info`'s bytecodes; `stress` compiles B.1's exit stress (every entry point exits once
-/// before it runs), `exit` is the trampoline's exit, `helper` the helper trampoline, `sites` the
-/// first send site's number in the inline caches.
-pub(crate) fn compile(
-    info: &MethodInfo<'_>,
-    stress: bool,
-    exit: usize,
-    helper: usize,
-    helpers: Helpers,
-    sites: u32,
-) -> Result<Output, CompileError> {
+/// The instructions left to the interpreter, with their exit's cause: A.5's "always" row, the
+/// ones the templates do not compile — `createBlock` with copied values, which the interpreter
+/// refuses too —, and an index the method does not have (`temps` temporaries, `literals`
+/// literals).
+fn exit_cause(ins: &Instruction, temps: usize, literals: usize) -> Option<u32> {
     use Instruction as I;
-    debug_assert!(bitmask_imm(OFFSET_MASK).is_some());
+    match *ins {
+        I::ReturnNonLocal => Some(EXIT_STEP_NONLOCAL),
+        I::PushThisContext => Some(EXIT_STEP_CONTEXT),
+        I::StoreGlobal(_) | I::PopStoreGlobal(_) => Some(EXIT_STEP_STORE),
+        I::Send { selector, .. } | I::SuperSend { selector, .. } => {
+            (usize::from(selector) >= literals).then_some(EXIT_STEP_SEND)
+        }
+        I::CreateBlock { block, copied } => {
+            (copied != 0 || usize::from(block) >= literals).then_some(EXIT_STEP_INSTR)
+        }
+        I::PushLiteral(n) | I::PushGlobal(n) => {
+            (usize::from(n) >= literals).then_some(EXIT_STEP_INSTR)
+        }
+        I::PushTemporary(n)
+        | I::StoreTemporary(n)
+        | I::PopStoreTemporary(n)
+        | I::PopBindTemporary(n) => (usize::from(n) >= temps).then_some(EXIT_STEP_INSTR),
+        I::PushOuterTemporary { level, .. }
+        | I::StoreOuterTemporary { level, .. }
+        | I::PopStoreOuterTemporary { level, .. } => (level == 0).then_some(EXIT_STEP_INSTR),
+        _ => None,
+    }
+}
+
+/// Whether the instruction polls (B.3): `send`, `superSend`, `sendSpecial`, `jumpBackward`.
+fn is_poll(ins: &Instruction) -> bool {
+    use Instruction as I;
+    matches!(
+        ins,
+        I::SendSpecial(_) | I::JumpBackward(_) | I::Send { .. } | I::SuperSend { .. }
+    )
+}
+
+/// The instructions whose check can miss (an exit at the instruction, executed by the
+/// interpreter), after which an entry point lets compiled code take over at once.
+fn can_miss(ins: &Instruction) -> bool {
+    use Instruction as I;
+    matches!(
+        ins,
+        I::PushTemporary(_)
+            | I::StoreTemporary(_)
+            | I::PopStoreTemporary(_)
+            | I::PopBindTemporary(_)
+            | I::PushReceiverVariable(_)
+            | I::StoreReceiverVariable(_)
+            | I::PopStoreReceiverVariable(_)
+            | I::PushLiteral(_)
+            | I::PushGlobal(_)
+            | I::PushOuterTemporary { .. }
+            | I::StoreOuterTemporary { .. }
+            | I::PopStoreOuterTemporary { .. }
+    )
+}
+
+/// A method's bytecodes as every architecture's templates compile them (shared since slice
+/// WS-J2a, so that arm64's and x86-64's give one method the same entry points with the same
+/// depths and the same continuations): the decoded instructions — each with its `pc` and the `pc`
+/// after it —, each `pc`'s instruction, the operand depth before each instruction (`None` where
+/// no path from `pc` 0 reaches it) and the deepest, the entry points (B.1) and the jumps' targets.
+pub(crate) struct Analysis {
+    pub(crate) instrs: Vec<(u32, Instruction, u32)>,
+    pub(crate) index_of: Vec<Option<usize>>,
+    pub(crate) depth: Vec<Option<u32>>,
+    pub(crate) max_depth: u32,
+    pub(crate) is_entry: Vec<bool>,
+    pub(crate) is_target: Vec<bool>,
+    temps: usize,
+    literals: usize,
+}
+
+impl Analysis {
+    /// The exit's cause of an instruction left to the interpreter ([`exit_cause`]).
+    pub(crate) fn exit_cause(&self, ins: &Instruction) -> Option<u32> {
+        exit_cause(ins, self.temps, self.literals)
+    }
+}
+
+/// Decodes `info`'s bytecodes and finds their depths, entry points and jumps' targets
+/// ([`Analysis`]); a method that does not decode or verify is refused.
+pub(crate) fn analyse(info: &MethodInfo<'_>) -> Result<Analysis, CompileError> {
+    use Instruction as I;
     let code = info.bytecodes;
     let mut instrs = Vec::new();
     let mut pc = 0usize;
@@ -1207,58 +1282,6 @@ pub(crate) fn compile(
     let (depth, max_depth) = depths(&instrs, &index_of)?;
     let temps = usize::from(info.num_temps);
     let literals = info.literals;
-    let is_poll = |ins: &Instruction| {
-        matches!(
-            ins,
-            I::SendSpecial(_) | I::JumpBackward(_) | I::Send { .. } | I::SuperSend { .. }
-        )
-    };
-    // The instructions left to the interpreter, with their exit's cause: A.5's "always" row, the
-    // ones the templates do not compile — `createBlock` with copied values, which the interpreter
-    // refuses too —, and an index the method does not have.
-    let exit_cause = |ins: &Instruction| -> Option<u32> {
-        match *ins {
-            I::ReturnNonLocal => Some(EXIT_STEP_NONLOCAL),
-            I::PushThisContext => Some(EXIT_STEP_CONTEXT),
-            I::StoreGlobal(_) | I::PopStoreGlobal(_) => Some(EXIT_STEP_STORE),
-            I::Send { selector, .. } | I::SuperSend { selector, .. } => {
-                (usize::from(selector) >= literals).then_some(EXIT_STEP_SEND)
-            }
-            I::CreateBlock { block, copied } => {
-                (copied != 0 || usize::from(block) >= literals).then_some(EXIT_STEP_INSTR)
-            }
-            I::PushLiteral(n) | I::PushGlobal(n) => {
-                (usize::from(n) >= literals).then_some(EXIT_STEP_INSTR)
-            }
-            I::PushTemporary(n)
-            | I::StoreTemporary(n)
-            | I::PopStoreTemporary(n)
-            | I::PopBindTemporary(n) => (usize::from(n) >= temps).then_some(EXIT_STEP_INSTR),
-            I::PushOuterTemporary { level, .. }
-            | I::StoreOuterTemporary { level, .. }
-            | I::PopStoreOuterTemporary { level, .. } => (level == 0).then_some(EXIT_STEP_INSTR),
-            _ => None,
-        }
-    };
-    // The instructions whose check can miss (an exit at the instruction, executed by the
-    // interpreter), after which an entry point lets compiled code take over at once.
-    let can_miss = |ins: &Instruction| {
-        matches!(
-            ins,
-            I::PushTemporary(_)
-                | I::StoreTemporary(_)
-                | I::PopStoreTemporary(_)
-                | I::PopBindTemporary(_)
-                | I::PushReceiverVariable(_)
-                | I::StoreReceiverVariable(_)
-                | I::PopStoreReceiverVariable(_)
-                | I::PushLiteral(_)
-                | I::PushGlobal(_)
-                | I::PushOuterTemporary { .. }
-                | I::StoreOuterTemporary { .. }
-                | I::PopStoreOuterTemporary { .. }
-        )
-    };
     // Entry points (B.1), at reached instructions alone.
     let mut is_entry = vec![false; code.len() + 1];
     let mut is_target = vec![false; code.len() + 1];
@@ -1269,7 +1292,7 @@ pub(crate) fn compile(
         }
         if is_site(&ins)
             || matches!(ins, I::JumpIfTrue(_) | I::JumpIfFalse(_))
-            || exit_cause(&ins).is_some()
+            || exit_cause(&ins, temps, literals).is_some()
             || (ENTRY_AFTER_MISS && can_miss(&ins))
         {
             is_entry[next as usize] = true;
@@ -1289,6 +1312,84 @@ pub(crate) fn compile(
             *e = false;
         }
     }
+    Ok(Analysis {
+        instrs,
+        index_of,
+        depth,
+        max_depth,
+        is_entry,
+        is_target,
+        temps,
+        literals,
+    })
+}
+
+/// The entry points' table and the send sites' continuations of compiled code (shared since
+/// slice WS-J2a): every entry point whose label `at` answers — its entry's and its resumption's
+/// byte offsets — with the depth there, sorted by `pc`; and each site's continuation, the entry
+/// point at the `pc` after it (`site_nexts`, by ordinal; bound where the site is reached), else
+/// none.
+pub(crate) fn tables(
+    an: &Analysis,
+    site_nexts: &[u32],
+    at: impl Fn(usize) -> Option<(u32, u32)>,
+) -> (Vec<OutEntry>, Vec<OutCont>) {
+    let mut entries = Vec::new();
+    for (pc, e) in an.is_entry.iter().enumerate() {
+        if !*e {
+            continue;
+        }
+        let Some(d) = an.index_of[pc].and_then(|k| an.depth[k]) else {
+            continue;
+        };
+        let Some((entry, resume)) = at(pc) else {
+            continue;
+        };
+        entries.push(OutEntry {
+            pc: pc as u32,
+            entry,
+            resume,
+            depth: d,
+        });
+    }
+    let conts = site_nexts
+        .iter()
+        .map(|&next| {
+            entries.binary_search_by_key(&next, |e| e.pc).ok().map_or(
+                OutCont {
+                    entry: u32::MAX,
+                    pc: next,
+                    depth: 0,
+                },
+                |k| OutCont {
+                    entry: entries[k].entry,
+                    pc: next,
+                    depth: entries[k].depth,
+                },
+            )
+        })
+        .collect();
+    (entries, conts)
+}
+
+/// Compiles `info`'s bytecodes; `stress` compiles B.1's exit stress (every entry point exits once
+/// before it runs), `exit` is the trampoline's exit, `helper` the helper trampoline, `sites` the
+/// first send site's number in the inline caches.
+#[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+pub(crate) fn compile(
+    info: &MethodInfo<'_>,
+    stress: bool,
+    exit: usize,
+    helper: usize,
+    helpers: Helpers,
+    sites: u32,
+) -> Result<Output, CompileError> {
+    use Instruction as I;
+    debug_assert!(bitmask_imm(OFFSET_MASK).is_some());
+    let an = analyse(info)?;
+    let code_len = info.bytecodes.len();
+    let (instrs, depth, is_entry, is_target) = (&an.instrs, &an.depth, &an.is_entry, &an.is_target);
+    let max_depth = an.max_depth;
     let mut cx = Cx {
         a: Asm::new(),
         helpers,
@@ -1300,8 +1401,8 @@ pub(crate) fn compile(
         stubs: Vec::new(),
         method_exit: Label(0),
         fatal: Label(0),
-        labels: vec![None; code.len() + 1],
-        resume: vec![None; code.len() + 1],
+        labels: vec![None; code_len + 1],
+        resume: vec![None; code_len + 1],
     };
     cx.method_exit = cx.a.label();
     cx.fatal = cx.a.label();
@@ -1335,7 +1436,7 @@ pub(crate) fn compile(
             cx.a.bind(r);
             cx.resume[pc as usize] = Some(r);
         }
-        if let Some(cause) = exit_cause(&ins) {
+        if let Some(cause) = an.exit_cause(&ins) {
             let s = cx.step_stub(pc, cause);
             cx.a.b(s);
             cx.pending = 0;
@@ -1558,7 +1659,7 @@ pub(crate) fn compile(
         }
     }
     // Falling off the end: the interpreter's decode at the end answers what it answers.
-    let end = cx.step_stub(code.len() as u32, EXIT_STEP_INSTR);
+    let end = cx.step_stub(code_len as u32, EXIT_STEP_INSTR);
     cx.a.b(end);
     let stubs = std::mem::take(&mut cx.stubs);
     for s in stubs {
@@ -1581,44 +1682,11 @@ pub(crate) fn compile(
     cx.a.mov_imm(T16, cx.exit as u64);
     cx.a.br(T16);
     cx.a.finish().map_err(|_| CompileError::Unresolved)?;
-    let mut entries = Vec::new();
-    for (pc, e) in is_entry.iter().enumerate() {
-        if !*e {
-            continue;
-        }
-        let (Some(l), Some(k)) = (cx.labels[pc], index_of[pc]) else {
-            continue;
-        };
-        let (Some(at), Some(d)) = (cx.a.offset_of(l), depth[k]) else {
-            continue;
-        };
+    let (entries, conts) = tables(&an, &site_nexts, |pc| {
+        let at = cx.a.offset_of(cx.labels[pc]?)?;
         let resume = cx.resume[pc].and_then(|r| cx.a.offset_of(r)).unwrap_or(at);
-        entries.push(OutEntry {
-            pc: pc as u32,
-            entry: 4 * at,
-            resume: 4 * resume,
-            depth: d,
-        });
-    }
-    // Each site's continuation: the entry point at the `pc` after it (bound where the site is
-    // reached), else none.
-    let conts = site_nexts
-        .iter()
-        .map(|&next| {
-            entries.binary_search_by_key(&next, |e| e.pc).ok().map_or(
-                OutCont {
-                    entry: u32::MAX,
-                    pc: next,
-                    depth: 0,
-                },
-                |k| OutCont {
-                    entry: entries[k].entry,
-                    pc: next,
-                    depth: entries[k].depth,
-                },
-            )
-        })
-        .collect();
+        Some((4 * at, 4 * resume))
+    });
     Ok(Output {
         bytes: cx.a.bytes(),
         entries,
@@ -1627,70 +1695,127 @@ pub(crate) fn compile(
     })
 }
 
+#[cfg(all(
+    test,
+    any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    )
+))]
+/// The interpreter's `special_fast_path` (`mt-interp`'s `exec.rs`), as the model: `None` for
+/// the send.
+pub(crate) fn special_model(s: SpecialSelector, a: Oop, b: Oop, t: Oop, f: Oop) -> Option<Oop> {
+    use SpecialSelector as S;
+    let boolean = |v: bool| if v { t } else { f };
+    match s {
+        S::Identical | S::NotIdentical => {
+            let identical = if a == b {
+                true
+            } else if a.is_immediate() && b.is_immediate() {
+                false
+            } else {
+                return None;
+            };
+            Some(boolean(identical == (s == S::Identical)))
+        }
+        _ => {
+            let (x, y) = (a.small_integer_value()?, b.small_integer_value()?);
+            let int = |v: Option<i64>| v.and_then(Oop::small_integer);
+            let floor_mod = |x: i64, y: i64| {
+                let r = x % y;
+                if r != 0 && ((r < 0) != (y < 0)) {
+                    r + y
+                } else {
+                    r
+                }
+            };
+            let floor_div = |x: i64, y: i64| {
+                let q = x.checked_div(y)?;
+                let r = x % y;
+                Some(if r != 0 && ((r < 0) != (y < 0)) {
+                    q - 1
+                } else {
+                    q
+                })
+            };
+            match s {
+                S::Plus => int(x.checked_add(y)),
+                S::Minus => int(x.checked_sub(y)),
+                S::Times => int(x.checked_mul(y)),
+                S::Divide => (y != 0 && x % y == 0)
+                    .then(|| int(x.checked_div(y)))
+                    .flatten(),
+                S::IntegerDivide => (y != 0)
+                    .then(|| floor_div(x, y))
+                    .flatten()
+                    .and_then(Oop::small_integer),
+                S::Modulo => (y != 0).then(|| int(Some(floor_mod(x, y)))).flatten(),
+                S::Less => Some(boolean(x < y)),
+                S::Greater => Some(boolean(x > y)),
+                S::LessOrEqual => Some(boolean(x <= y)),
+                S::GreaterOrEqual => Some(boolean(x >= y)),
+                S::Equal => Some(boolean(x == y)),
+                S::NotEqual => Some(boolean(x != y)),
+                S::Identical | S::NotIdentical => None,
+            }
+        }
+    }
+}
+
+/// The operands the special selectors' templates are tried on, against [`special_model`]: the
+/// SmallInteger range's edges, characters, a reference, the null word and generated integers.
+#[cfg(all(
+    test,
+    any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    )
+))]
+pub(crate) fn special_values() -> Vec<Oop> {
+    let int = |v: i64| Oop::small_integer(v).unwrap();
+    let mut values: Vec<Oop> = [
+        0i64,
+        1,
+        -1,
+        2,
+        -2,
+        3,
+        7,
+        -7,
+        100,
+        1 << 31,
+        -(1 << 31),
+        (1 << 40) + 3,
+        Oop::SMALL_INTEGER_MAX,
+        Oop::SMALL_INTEGER_MIN,
+        Oop::SMALL_INTEGER_MAX - 1,
+        Oop::SMALL_INTEGER_MIN + 1,
+        1 << 61,
+        -(1 << 61),
+    ]
+    .into_iter()
+    .map(int)
+    .collect();
+    values.extend([
+        Oop::character(65).unwrap(),
+        Oop::character(66).unwrap(),
+        Oop::from_raw(0x2_0000),
+        Oop::NULL,
+    ]);
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    for _ in 0..200 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        values.push(int((x as i64) >> 1 >> (x % 50)));
+    }
+    values
+}
+
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 mod tests {
     use super::*;
     use crate::Ctx;
-
-    /// The interpreter's `special_fast_path` (`mt-interp`'s `exec.rs`), as the model: `None` for
-    /// the send.
-    fn model(s: SpecialSelector, a: Oop, b: Oop, t: Oop, f: Oop) -> Option<Oop> {
-        use SpecialSelector as S;
-        let boolean = |v: bool| if v { t } else { f };
-        match s {
-            S::Identical | S::NotIdentical => {
-                let identical = if a == b {
-                    true
-                } else if a.is_immediate() && b.is_immediate() {
-                    false
-                } else {
-                    return None;
-                };
-                Some(boolean(identical == (s == S::Identical)))
-            }
-            _ => {
-                let (x, y) = (a.small_integer_value()?, b.small_integer_value()?);
-                let int = |v: Option<i64>| v.and_then(Oop::small_integer);
-                let floor_mod = |x: i64, y: i64| {
-                    let r = x % y;
-                    if r != 0 && ((r < 0) != (y < 0)) {
-                        r + y
-                    } else {
-                        r
-                    }
-                };
-                let floor_div = |x: i64, y: i64| {
-                    let q = x.checked_div(y)?;
-                    let r = x % y;
-                    Some(if r != 0 && ((r < 0) != (y < 0)) {
-                        q - 1
-                    } else {
-                        q
-                    })
-                };
-                match s {
-                    S::Plus => int(x.checked_add(y)),
-                    S::Minus => int(x.checked_sub(y)),
-                    S::Times => int(x.checked_mul(y)),
-                    S::Divide => (y != 0 && x % y == 0)
-                        .then(|| int(x.checked_div(y)))
-                        .flatten(),
-                    S::IntegerDivide => (y != 0)
-                        .then(|| floor_div(x, y))
-                        .flatten()
-                        .and_then(Oop::small_integer),
-                    S::Modulo => (y != 0).then(|| int(Some(floor_mod(x, y)))).flatten(),
-                    S::Less => Some(boolean(x < y)),
-                    S::Greater => Some(boolean(x > y)),
-                    S::LessOrEqual => Some(boolean(x <= y)),
-                    S::GreaterOrEqual => Some(boolean(x >= y)),
-                    S::Equal => Some(boolean(x == y)),
-                    S::NotEqual => Some(boolean(x != y)),
-                    S::Identical | S::NotIdentical => None,
-                }
-            }
-        }
-    }
 
     /// The template of `s` wrapped as `f(a, b, ctx) -> result or 0` (0, the null word, for the
     /// send), `x19` saved around it.
@@ -1738,43 +1863,7 @@ mod tests {
         let (t, f) = (Oop::from_raw(0x1_0000), Oop::from_raw(0x1_0008));
         ctx.true_object = t.raw();
         ctx.false_object = f.raw();
-        let int = |v: i64| Oop::small_integer(v).unwrap();
-        let mut values: Vec<Oop> = [
-            0i64,
-            1,
-            -1,
-            2,
-            -2,
-            3,
-            7,
-            -7,
-            100,
-            1 << 31,
-            -(1 << 31),
-            (1 << 40) + 3,
-            Oop::SMALL_INTEGER_MAX,
-            Oop::SMALL_INTEGER_MIN,
-            Oop::SMALL_INTEGER_MAX - 1,
-            Oop::SMALL_INTEGER_MIN + 1,
-            1 << 61,
-            -(1 << 61),
-        ]
-        .into_iter()
-        .map(int)
-        .collect();
-        values.extend([
-            Oop::character(65).unwrap(),
-            Oop::character(66).unwrap(),
-            Oop::from_raw(0x2_0000),
-            Oop::NULL,
-        ]);
-        let mut x = 0x9E37_79B9_7F4A_7C15u64;
-        for _ in 0..200 {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            values.push(int((x as i64) >> 1 >> (x % 50)));
-        }
+        let values = special_values();
         let mut at = 0;
         for s in SpecialSelector::ALL {
             let f_at = template(&mut region, at, s);
@@ -1789,7 +1878,7 @@ mod tests {
                 for &b in &values {
                     // SAFETY: as above; `ctx` lives across the call.
                     let got = unsafe { fun(a.raw(), b.raw(), &raw mut ctx) };
-                    let want = model(s, a, b, t, f).map_or(0, Oop::raw);
+                    let want = special_model(s, a, b, t, f).map_or(0, Oop::raw);
                     assert_eq!(got, want, "{s:?} {a:?} {b:?}");
                 }
             }
