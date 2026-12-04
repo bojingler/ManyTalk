@@ -692,8 +692,13 @@ fn the_x64_golden_listing_holds() {
     }
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-mod arm64 {
+/// The tests that run compiled code: where the JIT compiles, macOS on arm64 and Windows on
+/// x86-64 (slice WS-J2a).
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(windows, target_arch = "x86_64")
+))]
+mod running {
     use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
     use mt_bytecode::Instruction;
     use mt_core::Oop;
@@ -703,7 +708,6 @@ mod arm64 {
 
     use std::sync::atomic::AtomicU64;
 
-    use crate::a64::{Asm, R};
     use crate::{EXIT_RESULT, EXIT_STEP_CONTEXT, Jit, Lookup, MethodInfo, Region, Runtime, View};
 
     /// A safe runtime as a careless one might be (the review of slice WS-J1a): its `create_block`
@@ -754,7 +758,7 @@ mod arm64 {
     /// `createBlock` then `pushes` pushes and `pushThisContext` (an exit), run on a frame of no
     /// method: the exit's cause and the value stack's length.
     fn careless_run(clone_stack: bool, views: u32, pushes: usize) -> (u32, usize) {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut jit = Jit::new(region);
         let mut code = Vec::new();
         Instruction::CreateBlock {
@@ -833,7 +837,7 @@ mod arm64 {
         for k in 0..100 {
             heap.set_slot(next, k, sentinel);
         }
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut jit = Jit::new(region);
         let mut code = Vec::new();
         // Slot 11 + 29 = 40, below the byte object's SIZE (80, in bytes).
@@ -933,7 +937,7 @@ mod arm64 {
     /// `send` of literal 0 with no argument, then `pushThisContext` (an exit), on a frame of no
     /// method: the exit's cause, the value stack's length and the frames' count.
     fn careless_send(pushes: usize, frame: bool) -> (u32, usize, usize) {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut jit = Jit::new(region);
         let mut code = Vec::new();
         Instruction::PushSelf.encode(&mut code);
@@ -993,7 +997,7 @@ mod arm64 {
     /// code's space is not taken back — until the worker's flag is clear.
     #[test]
     fn the_flush_takes_the_code_back_only_when_no_worker_executes_it() {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut a = Jit::new(std::sync::Arc::clone(&region));
         let mut b = Jit::new(std::sync::Arc::clone(&region));
         let mut code = Vec::new();
@@ -1109,7 +1113,7 @@ mod arm64 {
     /// losing the step: `atomic:`'s mode switch, a park, an error).
     #[test]
     fn a_send_that_ends_the_run_during_a_flush_still_answers_result() {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut rt = EndingSender {
             heap: Heap::new(HeapConfig::default()),
             epoch: AtomicU64::new(0),
@@ -1177,7 +1181,7 @@ mod arm64 {
     /// context's flush count; the callee's frame stays at `pc` 0, nothing run in it.
     #[test]
     fn a_swapped_jit_cannot_make_compiled_code_run_code_the_flush_took_back() {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut a = Jit::new(std::sync::Arc::clone(&region));
         let mut stale = Jit::new(std::sync::Arc::clone(&region));
         let compile = |jit: &mut Jit, hash: u32, code: &[u8]| -> u32 {
@@ -1244,7 +1248,7 @@ mod arm64 {
     /// `isb` before its next entry, whatever it synchronised on the thread it came from.
     #[test]
     fn a_jit_moved_to_another_thread_synchronises_it_afresh() {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut jit = Jit::new(region);
         jit.on_this_thread();
         jit.isb = false;
@@ -1314,7 +1318,7 @@ mod arm64 {
     /// thread did with the JIT meanwhile.
     #[test]
     fn a_helper_returning_into_code_synchronises_its_own_thread() {
-        let region = Region::new(1 << 20, false).expect("a MAP_JIT region");
+        let region = Region::new(1 << 20, false).expect("a code region");
         let mut rt = ThreadHopper {
             heap: Heap::new(HeapConfig::default()),
             epoch: AtomicU64::new(0),
@@ -1360,14 +1364,31 @@ mod arm64 {
         );
     }
 
-    /// `mov w0, #42; ret` written and published, called (C.5 item 2).
+    /// A function of no arguments answering `n`: arm64's `mov w0, #n; ret`, x86-64's
+    /// `mov eax, n; ret`.
+    fn answering(n: u16) -> Vec<u8> {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let mut a = crate::a64::Asm::new();
+            a.movz(crate::a64::R(0), n, 0);
+            a.ret();
+            a.finish().unwrap();
+            a.bytes()
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            let mut a = crate::x64::Asm::new();
+            a.mov_imm(crate::x64::regs::RAX, u64::from(n));
+            a.ret();
+            a.finish().unwrap();
+            a.bytes()
+        }
+    }
+
+    /// A function answering 42 written and published, called (C.5 item 2).
     fn published_42() -> (CodeRegion, usize) {
-        let mut region = CodeRegion::new(1 << 16).expect("a MAP_JIT region");
-        let mut a = Asm::new();
-        a.movz(R(0), 42, 0);
-        a.ret();
-        a.finish().unwrap();
-        let bytes = a.bytes();
+        let mut region = CodeRegion::new(1 << 16).expect("a code region");
+        let bytes = answering(42);
         region.write(0, &bytes).unwrap();
         region.publish(bytes.len()).unwrap();
         let at = region.base();
@@ -1376,8 +1397,9 @@ mod arm64 {
 
     fn call(at: usize) -> u64 {
         // SAFETY: `at` is code published in a live region (written with the thread's protection
-        // off, then on, made coherent) that follows the C calling convention: no arguments, the
-        // answer in `x0`, nothing else written, `ret` at the end.
+        // off, then on, or through the writable view; made coherent) that follows the C calling
+        // convention: no arguments, the answer in `x0` or `rax`, nothing else written, `ret` at
+        // the end.
         unsafe {
             let f = std::mem::transmute::<usize, unsafe extern "C" fn() -> u64>(at);
             f()
@@ -1401,11 +1423,7 @@ mod arm64 {
                 calls
             })
         };
-        let mut a = Asm::new();
-        a.movz(R(0), 7, 0);
-        a.ret();
-        a.finish().unwrap();
-        let bytes = a.bytes();
+        let bytes = answering(7);
         for k in 1..2000usize {
             let off = 16 * k;
             region.write(off, &bytes).unwrap();
@@ -1416,8 +1434,9 @@ mod arm64 {
         assert!(runner.join().unwrap() > 0);
     }
 
-    /// C.5 item 4: a store into the region by a thread whose protection is on faults (W^X), in a
-    /// child process: this test binary run again for the store alone.
+    /// C.5 item 4: a store into the region by a thread whose protection is on faults (W^X) —
+    /// on Windows, a store into the executable view —, in a child process: this test binary run
+    /// again for the store alone.
     #[test]
     fn a_store_into_the_region_with_the_protection_on_faults() {
         if std::env::var_os("MT_JIT_WX_CHILD").is_some() {
@@ -1432,7 +1451,7 @@ mod arm64 {
         let status = std::process::Command::new(exe)
             .args([
                 "--exact",
-                "tests::arm64::a_store_into_the_region_with_the_protection_on_faults",
+                "tests::running::a_store_into_the_region_with_the_protection_on_faults",
                 "--nocapture",
             ])
             .env("MT_JIT_WX_CHILD", "1")
@@ -1440,9 +1459,19 @@ mod arm64 {
             .stderr(std::process::Stdio::null())
             .status()
             .unwrap();
-        use std::os::unix::process::ExitStatusExt;
-        assert!(
-            status.signal().is_some(),
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert!(
+                status.signal().is_some(),
+                "the store did not fault: {status:?}"
+            );
+        }
+        // The child ends with the exception's code, `STATUS_ACCESS_VIOLATION`.
+        #[cfg(windows)]
+        assert_eq!(
+            status.code().map(|c| c as u32),
+            Some(0xC000_0005),
             "the store did not fault: {status:?}"
         );
     }
