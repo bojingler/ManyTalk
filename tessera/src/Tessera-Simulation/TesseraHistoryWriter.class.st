@@ -117,8 +117,8 @@ TesseraHistoryWriter >> key: aKey [
 
 { #category : #writing }
 TesseraHistoryWriter >> linesFor: aHistory log: aLog entries: someEntries configuration: aConfiguration voters: aCount [
-	"The history's lines: the header; the invocations, replies, drops and faults in the order of their time (and of their record at one time); then the committed entries. Version 2's header adds the home's first reservations and the retirement intervals to the profile."
-	| var timed var seq lines var profile |
+	"The history's lines: the header; the invocations, replies, drops and faults in the order of their time (and of their record at one time); then the committed entries. Version 2's header adds the home's first reservations and the retirement intervals to the profile. The header names the operation specification of the home's root and its initial state (operationsOf:)."
+	| var timed var seq lines var profile operations |
 	timed := OrderedCollection new.
 	aHistory doWithIndex: [ :each :i | | pairs |
 		pairs := self eventPairs: each.
@@ -133,11 +133,12 @@ TesseraHistoryWriter >> linesFor: aHistory log: aLog entries: someEntries config
 			'effectIds' -> (self value: { aConfiguration lowEffect. aConfiguration highEffect }).
 			'retireMicros' -> aConfiguration retireAfter.
 			'inclusionLagMicros' -> aConfiguration inclusionLag } ].
+	operations := self operationsOf: aConfiguration rootClass.
 	lines := OrderedCollection new.
 	lines add: (self object: {
-		'format' -> 'tessera-history'. 'version' -> version. 'operations' -> 'stock-1'.
+		'format' -> 'tessera-history'. 'version' -> version. 'operations' -> operations first.
 		'timeline' -> aConfiguration timeline. 'home' -> aConfiguration home.
-		'initial' -> (self object: { 'count' -> 0 }). 'voters' -> aCount. 'maxBatch' -> 1.
+		'initial' -> operations last. 'voters' -> aCount. 'maxBatch' -> 1.
 		'profile' -> (self object: profile) }) text.
 	seq := 0.
 	timed do: [ :each |
@@ -300,4 +301,12 @@ TesseraHistoryWriter >> recordOfVersion2: aPayload [
 	code = 76 ifTrue: [ ^ self object: { 'control' -> 'compact'. 'session' -> (aPayload at: 3). 'disposition' -> ((aPayload at: 4) = 2 ifTrue: [ 'hadAdmissions' ] ifFalse: [ 'noAdmissions' ]) } ].
 	code = 79 ifTrue: [ ^ self object: { 'kind' -> ((aPayload at: 3) = 1 ifTrue: [ 'oids' ] ifFalse: [ 'effectIds' ]). 'number' -> (aPayload at: 5). 'range' -> (self value: { aPayload at: 6. aPayload at: 7 }) } ].
 	^ TesseraEncodingError new signal: 'no record of the history format for code ' , code printString
+]
+
+{ #category : #writing }
+TesseraHistoryWriter >> operationsOf: aRootClassName [
+	"{ name. initial state } of the operation specification (tessera/docs/history-format.md) that a home rooted in aRootClassName runs: stock-1 for TESSERA §1.2's stock (count 0), shop-1 for the shop of the simulated cases' receipts, coalescing, allocation and ranges (no items). Another root has none the checker knows: its name, so that the checker says so rather than recomputing another specification's results."
+	aRootClassName = #TesseraStock ifTrue: [ ^ { 'stock-1'. self object: { 'count' -> 0 } } ].
+	aRootClassName = #TesseraShopFixture ifTrue: [ ^ { 'shop-1'. self object: { 'items' -> (self object: #()) } } ].
+	^ { 'root:' , aRootClassName asString. self object: #() }
 ]
