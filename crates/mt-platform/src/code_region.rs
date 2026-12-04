@@ -437,6 +437,15 @@ mod imp {
 
     /// The executable view's first byte and the writable view's.
     pub(super) fn map(len: usize) -> Result<(usize, usize), Refused> {
+        map_reading_policy(len, true)
+    }
+
+    /// [`map`], the ACG test's policy read skipped where `read_policy` is false: the ACG child
+    /// test's way to the mapping's own refusal, error 1655 (the review's note 4, slice WS-J2b).
+    pub(super) fn map_reading_policy(
+        len: usize,
+        read_policy: bool,
+    ) -> Result<(usize, usize), Refused> {
         // ADR-036 B.9 (slice WS-J2a): no machine runs Windows on arm64's tests; what follows
         // compiles for it all the same.
         if cfg!(target_arch = "aarch64") {
@@ -446,19 +455,24 @@ mod imp {
             ));
         }
         let mut policy = 0u32;
-        // SAFETY: the process's pseudo-handle, and a buffer of the 4 bytes
-        // `PROCESS_MITIGATION_DYNAMIC_CODE_POLICY` is (one `DWORD` of flags), which the call
-        // writes and nothing else reads meanwhile.
-        let read = unsafe {
-            GetProcessMitigationPolicy(
-                GetCurrentProcess(),
-                PROCESS_DYNAMIC_CODE_POLICY,
-                ptr::from_mut(&mut policy).cast(),
-                size_of::<u32>(),
-            )
+        let read = if read_policy {
+            // SAFETY: the process's pseudo-handle, and a buffer of the 4 bytes
+            // `PROCESS_MITIGATION_DYNAMIC_CODE_POLICY` is (one `DWORD` of flags), which the call
+            // writes and nothing else reads meanwhile.
+            let answer = unsafe {
+                GetProcessMitigationPolicy(
+                    GetCurrentProcess(),
+                    PROCESS_DYNAMIC_CODE_POLICY,
+                    ptr::from_mut(&mut policy).cast(),
+                    size_of::<u32>(),
+                )
+            };
+            answer != 0
+        } else {
+            false
         };
         // A call that fails tells nothing: the mapping's own answer says it then.
-        if read != 0 && policy & PROHIBIT_DYNAMIC_CODE != 0 {
+        if read && policy & PROHIBIT_DYNAMIC_CODE != 0 {
             return Err(acg());
         }
         let size = len as u64;
@@ -650,7 +664,9 @@ mod tests {
     /// A process whose Arbitrary Code Guard prohibits dynamic code is refused the region, with
     /// the reason C.1's notice prints (C.3; slice WS-J2a), in a child process: this test binary
     /// run again, which turns the guard on for itself (`SetProcessMitigationPolicy`, irreversible
-    /// for the process) and asks for a region.
+    /// for the process) and asks for a region — refused at the policy read —, then (the review's
+    /// note 4, slice WS-J2b) asks for the mapping with the policy read skipped, so that the
+    /// system's own refusal, error 1655 (`ERROR_DYNAMIC_CODE_BLOCKED`), gives the same reason.
     #[test]
     #[cfg(all(windows, target_arch = "x86_64"))]
     fn a_process_that_prohibits_dynamic_code_is_refused_the_region() {
@@ -677,6 +693,12 @@ mod tests {
             assert_ne!(set, 0, "{}", std::io::Error::last_os_error());
             let refusal = CodeRegion::new(1 << 16).expect_err("the guard refuses the region");
             assert!(refusal.0.contains("Arbitrary Code Guard"), "{refusal}");
+            // The mapping itself, the policy unread: the system answers 1655.
+            let refusal = imp::map_reading_policy(1 << 16, false)
+                .expect_err("the guard refuses the mapping itself");
+            assert!(refusal.0.contains("Arbitrary Code Guard"), "{refusal}");
+            let notice = format!("manytalk: the JIT is off: {refusal} (ADR-036 C.1)");
+            println!("the notice: {notice}");
             return;
         }
         let exe = std::env::current_exe().unwrap();
@@ -687,7 +709,11 @@ mod tests {
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(
-            out.status.success() && stdout.contains("1 passed"),
+            out.status.success()
+                && stdout.contains("1 passed")
+                && stdout.contains(
+                    "the notice: manytalk: the JIT is off: the process prohibits dynamic code"
+                ),
             "the child: {:?}\n{stdout}\n{}",
             out.status,
             String::from_utf8_lossy(&out.stderr)
