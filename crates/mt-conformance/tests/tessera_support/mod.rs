@@ -7,11 +7,12 @@
 //!
 //! - [`json`]: a JSON reader of its own (ADR-007);
 //! - [`history`]: the format's JSON Lines, versions 1 and 2, into Rust values, malformed input an
-//!   error naming the line;
+//!   error naming the line; the operation specifications `stock-1` and `shop-1`;
 //! - [`tce`]: edition 16's canonical encoding, for receipts and the digests of keys (R1, R2, R6,
 //!   R7);
 //! - [`sha384`]: edition 16's `H` (R0), for the digests of keys, bindings and queries;
-//! - [`oracle`]: the oracle of TESSERA §7.2 for one home and `stock-1`.
+//! - [`oracle`]: the oracle of TESSERA §7.2 for one home and `stock-1` or `shop-1`, with stale
+//!   reads (§2.3) and the invocation `close` (§1.4, §1.5).
 
 #![allow(dead_code)]
 

@@ -1,13 +1,17 @@
-//! The oracle of TESSERA §7.2 (L2129–L2150) for one home, the operation specification `stock-1`
-//! of `tessera/docs/history-format.md`, and the durable-status order of §1.4.
+//! The oracle of TESSERA §7.2 (L2129–L2150) for one home, the operation specifications `stock-1`
+//! and `shop-1` of `tessera/docs/history-format.md`, and the durable-status order of §1.4.
 //!
 //! **What it takes as given.** The operation specification, the invocations with their keys,
 //! bindings and arguments, and the committed log as the evidence that §7.2 lets it use: the order
 //! of the home's transitions (each entry advances the home revision by one), what was published
 //! and allocated, and so what is spent at a revision (§1.1.1, L2149). It never takes a logged
 //! answer as an expected result (L2131): every outcome, read, status and receipt is computed again
-//! from `stock-1` over the log's order and compared with what the log records and with what each
-//! caller received.
+//! from the operation specification over the log's order and compared with what the log records
+//! and with what each caller received. Where the specification leaves a part open (the detail of
+//! a `shop-1` rejection it does not fix, the OID a new object is published under), the recorded
+//! part is taken and checked for what the specification does fix: a new object's reference names
+//! the object its transition publishes, under an OID no earlier transition published, inside the
+//! reservations held when the transition commits.
 //!
 //! **What it finds.** One serial history explaining every authoritative response (§0.1): the log's
 //! order, in which each authoritative response is given a position — a completion answers the
@@ -29,14 +33,24 @@
 //! carries a committed position below its own index, and that one term's ticks read a timer that
 //! does not run back; that each inclusion names a cut entry and a qualifying set of voters; and
 //! that the home's reservations are numbered in order, never given out again, disjoint, and hold
-//! every allocation block.
+//! every allocation block. A `close` answered `closed` stands where the session's close commits
+//! (§1.5 'Closing a session'), so that no key of the session runs after a caller has seen it closed,
+//! and an uncertified close names the caller of the home's session record, if it has one (§1.4 'A
+//! caller's close').
+//!
+//! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
+//! the revision it names, which the committed log holds, in the home's timeline and the run's one
+//! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A
+//! stale read proposes no entry, so no logged observation answers one, and a query that would
+//! store is answered `MutationRequiresRequest`.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use super::history::{
-    Binding, Body, Disposition, EffectRecord, Entry, History, Key, Observation, Oid, Op, Outcome,
-    Query, QueryRef, RangeKind, Record, Response, Retired, RetiredKey, Value, hex,
+    Binding, Body, Disposition, EffectRecord, Entry, History, Initial, Key, Observation, Oid, Op,
+    Outcome, Position, Query, QueryRef, RangeKind, Record, Response, Retired, RetiredKey, Value,
+    hex,
 };
 use super::sha384::sha384;
 use super::tce::{self, Tce};
@@ -58,13 +72,15 @@ pub enum Check {
     /// A completion that no delivery could have run: none presented its binding, only lookups
     /// did, or every one was refused; or one under a closed session.
     Admission,
-    /// A recorded outcome that `stock-1` does not give at its position.
+    /// A recorded outcome that the operation specification does not give at its position.
     Outcome,
-    /// The outbox: each committed sale exactly one instruction, in order, none for a rejection.
+    /// The outbox: each committed request the instructions its specification gives (a `stock-1`
+    /// sale one, a `shop-1` shipment one), in order, none for a rejection.
     Outbox,
     /// A receipt that differs from the key's other receipts, or from what it must hold (R7).
     Receipt,
-    /// A response whose content `stock-1` does not give, or of a kind its op cannot have.
+    /// A response whose content the operation specification does not give, or of a kind its op
+    /// cannot have.
     Response,
     /// `Committed` or `Rejected` to a binding that did not run, or `RequestIdConflict` to the one
     /// that did.
@@ -100,7 +116,14 @@ pub enum Check {
     /// A reservation out of order, given out again or overlapping another, or a block outside
     /// every reservation of the home (§1.1.1).
     Reservation,
-    /// Outside what the oracle can decide (an operation `stock-1` does not define).
+    /// A stale read whose answer is not the query's at the revision it names, or that its minimum
+    /// position, its timeline or its lineage forbids (§2.3).
+    StaleRead,
+    /// A close that the requester could not ask for: uncertified, from a caller other than the one
+    /// the home's session record names (§1.4 'A caller's close', §1.5).
+    Closure,
+    /// Outside what the oracle can decide (an operation specification it does not know, or an
+    /// operation the specification does not define).
     Unsupported,
 }
 
@@ -132,6 +155,8 @@ impl Check {
             Check::Ledger => "ledger",
             Check::Checkpoint => "checkpoint",
             Check::Reservation => "reservation",
+            Check::StaleRead => "stale-read",
+            Check::Closure => "closure",
             Check::Unsupported => "unsupported",
         }
     }
@@ -232,7 +257,7 @@ impl Delivery {
         match &self.op {
             Op::Request { key, binding } => Some((key, binding, false)),
             Op::Lookup { key, binding } => Some((key, binding, true)),
-            Op::Query(_) => None,
+            Op::Query(_) | Op::ReadStale { .. } | Op::Close { .. } => None,
         }
     }
 
@@ -266,9 +291,19 @@ struct Completion {
     index: u64,
     revision: u64,
     binding: Binding,
-    /// The outcome `stock-1` gives (where the oracle could compute one), else the recorded one.
+    /// The outcome the operation specification gives (where the oracle could compute one; with the
+    /// recorded part where the specification leaves one open), else the recorded one.
     outcome: Outcome,
     effects: Vec<EffectRecord>,
+}
+
+/// The state of the home's root as its operation specification states it, the outbox apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum State {
+    /// `stock-1`: the count.
+    Stock(i128),
+    /// `shop-1`: each label's count.
+    Shop(BTreeMap<String, i128>),
 }
 
 /// A key's durable status at a position (§1.4), as the log's prefix before it establishes it.
@@ -311,7 +346,7 @@ impl Status {
     }
 }
 
-/// What `stock-1` gives a strict query at a position.
+/// What the operation specification gives a strict query at a position.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum QueryOutcome {
     Read(Value),
@@ -319,18 +354,36 @@ enum QueryOutcome {
         reason: u32,
         detail: Value,
     },
+    /// The query fails, its answer not fixed by the specification (`shop-1`'s `countOf:` of an
+    /// absent label).
+    FailsAnyDetail,
     /// The receiver is not published: `NotYetPublished` or `ObjectGone`, by the position named.
     Unpublished,
     MutationRequiresRequest,
     Unsupported(String),
 }
 
-/// What `stock-1` gives a keyed request at a position.
+/// What the operation specification gives a keyed request at a position.
 enum RequestOutcome {
-    Outcome(Outcome, i128),
+    /// The outcome, and the state after it.
+    Outcome(Outcome, State),
+    /// Rejected with this reason, the detail not fixed by the specification (`shop-1`'s `ship:of:`
+    /// of an absent label); nothing changes.
+    RejectedAnyDetail(u32),
+    /// Committed with no instruction and the state unchanged, publishing exactly `objects` new
+    /// objects; the result is `result`, or without one a live reference to the one object
+    /// published (`shop-1`'s `publishPriceList:of:` and `publishNew:count:`).
+    Publishes {
+        objects: usize,
+        result: Option<Value>,
+    },
     Unpublished,
     Unsupported(String),
 }
+
+/// The largest result `shop-1`'s `bytesOfSize:` is evaluated for: an entry's bound of 1 MiB
+/// (Appendix A), beyond which no entry can record the result.
+const LARGEST_BYTES: i128 = 1 << 20;
 
 fn sold_out() -> Value {
     Value::Array(vec![
@@ -352,6 +405,44 @@ fn ship(order: &Value) -> Value {
     Value::Array(vec![Value::Sym("shipOrder".into()), order.clone()])
 }
 
+/// `shop-1`'s detail of a shipment of more than is held.
+fn not_enough(label: &str) -> Value {
+    Value::Array(vec![
+        Value::Sym("signal".into()),
+        Value::Sym("Error".into()),
+        Value::Str(format!("not enough {label}")),
+    ])
+}
+
+/// `shop-1`'s instruction of a shipment.
+fn shipment(label: &str, n: i128) -> Value {
+    Value::Array(vec![
+        Value::Sym("ship".into()),
+        Value::Str(label.into()),
+        Value::Int(n),
+    ])
+}
+
+/// What an operation specification does not define, for a finding.
+fn unsupported(spec: &str, what: &str, selector: &str, args: &[Value]) -> String {
+    format!(
+        "{spec} defines no {what} {selector} with {} argument(s) {:?}",
+        args.len(),
+        args.iter().map(ToString::to_string).collect::<Vec<_>>()
+    )
+}
+
+/// The state, for a finding.
+fn describe_state(state: &State) -> String {
+    match state {
+        State::Stock(count) => format!("count {count}"),
+        State::Shop(items) => {
+            let items: Vec<String> = items.iter().map(|(l, n)| format!("{l:?}: {n}")).collect();
+            format!("items {{{}}}", items.join(", "))
+        }
+    }
+}
+
 fn describe(o: &Outcome) -> String {
     match o {
         Outcome::Committed { result, effects } => {
@@ -371,6 +462,9 @@ struct Item {
     what: String,
     /// The key and the status it reports, for a keyed response.
     reports: Option<(Key, Reports)>,
+    /// What it reports stands from its first candidate on, so that at a bound past it the response
+    /// stands at the bound and raises nothing (`closed`: the session stays closed, §1.5).
+    standing: bool,
 }
 
 /// The durable status an authoritative response to a keyed delivery reports.
@@ -487,7 +581,8 @@ struct Oracle<'h> {
     /// The log, in order, with each entry's `seq`.
     log: Vec<(u64, &'h Entry)>,
     base: u64,
-    count_before: Vec<i128>,
+    /// The state before each entry of the log, in order, and after the last.
+    states: Vec<State>,
     root: Option<Oid>,
     published: HashMap<Oid, u64>,
     blocks: Vec<Block>,
@@ -524,7 +619,7 @@ impl<'h> Oracle<'h> {
             deliveries: Vec::new(),
             log: Vec::new(),
             base: 0,
-            count_before: Vec::new(),
+            states: Vec::new(),
             root: None,
             published: HashMap::new(),
             blocks: Vec::new(),
@@ -565,9 +660,10 @@ impl<'h> Oracle<'h> {
 
     fn header(&mut self) -> bool {
         let hd = &self.h.header;
-        if hd.operations != "stock-1" {
+        if matches!(hd.initial, Initial::Unknown) {
             let msg = format!(
-                "the operation specification {:?} is not stock-1",
+                "the operation specification {:?} is not one the checker knows (stock-1, shop-1): it cannot \
+                 compute the results again (§7.2, L2131)",
                 hd.operations
             );
             self.reject(Check::Unsupported, None, msg);
@@ -698,9 +794,16 @@ impl<'h> Oracle<'h> {
         self.log.get(usize::try_from(i).ok()?).map(|(_, e)| *e)
     }
 
-    fn count_at(&self, revision: u64) -> Option<i128> {
+    /// The state before the entry at `revision`, which a strict observation there reads; for the
+    /// revision after the last, the state after the log.
+    fn state_before(&self, revision: u64) -> Option<&State> {
         let i = revision.checked_sub(self.base)?;
-        self.count_before.get(usize::try_from(i).ok()?).copied()
+        self.states.get(usize::try_from(i).ok()?)
+    }
+
+    /// The last revision of the log, if it has an entry.
+    fn last_revision(&self) -> Option<u64> {
+        self.log.last().map(|(_, e)| e.revision)
     }
 
     fn published_at(&self, oid: &Oid, position: u64) -> bool {
@@ -766,7 +869,11 @@ impl<'h> Oracle<'h> {
 
     fn replay(&mut self) {
         let hd = &self.h.header;
-        let mut count = hd.initial_count;
+        let mut state = match &hd.initial {
+            Initial::Count(n) => State::Stock(*n),
+            Initial::Items(items) => State::Shop(items.clone()),
+            Initial::Unknown => unreachable!("the header refuses an unknown specification"),
+        };
         let mut prev: Option<&Entry> = None;
         let mut batch_requests = 0u64;
         let log = self.log.clone();
@@ -821,7 +928,7 @@ impl<'h> Oracle<'h> {
                     self.reject(Check::LogOrder, seq, msg);
                 }
             }
-            self.count_before.push(count);
+            self.states.push(state.clone());
             let r = e.revision;
             match &e.record {
                 Record::AllocationBlock {
@@ -885,8 +992,8 @@ impl<'h> Oracle<'h> {
                     changed,
                     effects,
                 } => {
-                    count = self.completion(
-                        raw, e, key, binding, outcome, published, changed, effects, count,
+                    state = self.completion(
+                        raw, e, key, binding, outcome, published, changed, effects, &state,
                     );
                 }
                 Record::StrictObservation(Observation::Status { key, .. }) => {
@@ -934,6 +1041,7 @@ impl<'h> Oracle<'h> {
             }
             prev = Some(e);
         }
+        self.states.push(state);
     }
 
     /// `H(TCE(KEY))` of a key at the header's timeline and home (R0, R6).
@@ -1290,10 +1398,11 @@ impl<'h> Oracle<'h> {
         published: &[Oid],
         changed: &[Oid],
         effects: &[EffectRecord],
-        count: i128,
-    ) -> i128 {
+        state: &State,
+    ) -> State {
         let r = e.revision;
         let s = Some(seq);
+        let spec = self.h.header.operations.clone();
         if let Some(c) = self.completions.get(key) {
             let msg = format!(
                 "key {key} applied at revision {} and again at revision {r}",
@@ -1307,7 +1416,7 @@ impl<'h> Oracle<'h> {
                 );
                 self.reject(Check::Retirement, s, msg);
             }
-            return count;
+            return state.clone();
         }
         if let Some((rc, _)) = self.closed.get(&key.session) {
             let msg = format!(
@@ -1323,36 +1432,45 @@ impl<'h> Oracle<'h> {
             let msg = "a binding whose live reference carries another timeline than its key's is malformed (§1.1.1)";
             self.reject(Check::Admission, s, msg.into());
         }
-        let (outcome, after) = match self.evaluate_request(binding, count, r - 1) {
+        let (outcome, after) = match self.evaluate_request(binding, state, r - 1) {
             RequestOutcome::Outcome(expected, after) => {
-                if let Outcome::Rejected {
-                    reason: reason @ (10 | 11),
-                    ..
-                } = recorded
+                if !self.unpublished_where_published(s, binding, recorded) && expected != *recorded
                 {
-                    let name = if *reason == 10 {
-                        "NotYetPublished"
-                    } else {
-                        "ObjectGone"
-                    };
                     let msg = format!(
-                        "{name} for the receiver {}, which the prefix shows published at revision {} (§1.1.1, L2149)",
-                        binding.receiver,
-                        self.published
-                            .get(&binding.receiver)
-                            .copied()
-                            .unwrap_or_default()
-                    );
-                    self.reject(Check::Spent, s, msg);
-                } else if expected != *recorded {
-                    let msg = format!(
-                        "the log records {} for key {key} at revision {r}; stock-1 gives {} with count {count}",
+                        "the log records {} for key {key} at revision {r}; {spec} gives {} with {}",
                         describe(recorded),
-                        describe(&expected)
+                        describe(&expected),
+                        describe_state(state)
                     );
                     self.reject(Check::Outcome, s, msg);
                 }
                 (expected, after)
+            }
+            RequestOutcome::RejectedAnyDetail(reason) => {
+                let expected = match recorded {
+                    Outcome::Rejected { reason: q, .. } if *q == reason => recorded.clone(),
+                    _ => {
+                        if !self.unpublished_where_published(s, binding, recorded) {
+                            let msg = format!(
+                                "the log records {} for key {key} at revision {r}; {spec} gives a rejection with reason \
+                                 {reason}, its detail not fixed, with {}",
+                                describe(recorded),
+                                describe_state(state)
+                            );
+                            self.reject(Check::Outcome, s, msg);
+                        }
+                        Outcome::Rejected {
+                            reason,
+                            detail: Value::Nil,
+                        }
+                    }
+                };
+                (expected, state.clone())
+            }
+            RequestOutcome::Publishes { objects, result } => {
+                let expected =
+                    self.publication(s, r, key, binding, recorded, published, objects, result);
+                (expected, state.clone())
             }
             RequestOutcome::Unpublished => {
                 let expected = match recorded {
@@ -1382,11 +1500,11 @@ impl<'h> Oracle<'h> {
                         self.expected_unpublished(binding.receiver, r)
                     }
                 };
-                (expected, count)
+                (expected, state.clone())
             }
             RequestOutcome::Unsupported(why) => {
                 self.reject(Check::Unsupported, s, why);
-                (recorded.clone(), count)
+                (recorded.clone(), state.clone())
             }
         };
         match recorded {
@@ -1423,7 +1541,7 @@ impl<'h> Oracle<'h> {
             && expected_effects.len() != recorded_effects.len()
         {
             let msg = format!(
-                "{} instructions recorded where stock-1 gives {} (each committed sale exactly one)",
+                "{} instructions recorded where {spec} gives {}",
                 recorded_effects.len(),
                 expected_effects.len()
             );
@@ -1477,17 +1595,172 @@ impl<'h> Oracle<'h> {
         after
     }
 
-    /// `stock-1` for a keyed request, against the state after revision `prior`.
-    fn evaluate_request(&self, b: &Binding, count: i128, prior: u64) -> RequestOutcome {
+    /// `NotYetPublished` or `ObjectGone` recorded for a receiver the prefix shows published, if it
+    /// is: reported as a fact the committed prefix contradicts (§1.1.1, L2149).
+    fn unpublished_where_published(
+        &mut self,
+        s: Option<u64>,
+        binding: &Binding,
+        recorded: &Outcome,
+    ) -> bool {
+        let Outcome::Rejected {
+            reason: reason @ (10 | 11),
+            ..
+        } = recorded
+        else {
+            return false;
+        };
+        let name = if *reason == 10 {
+            "NotYetPublished"
+        } else {
+            "ObjectGone"
+        };
+        let msg = format!(
+            "{name} for the receiver {}, which the prefix shows published at revision {} (§1.1.1, L2149)",
+            binding.receiver,
+            self.published
+                .get(&binding.receiver)
+                .copied()
+                .unwrap_or_default()
+        );
+        self.reject(Check::Spent, s, msg);
+        true
+    }
+
+    /// A completion of a request that publishes `objects` new objects and changes no state
+    /// (`shop-1`'s `publishNew:count:` and `publishPriceList:of:`): it commits with no instruction,
+    /// publishes exactly that many, and answers `result`, or without one a live reference to the
+    /// one object it publishes, in the home's timeline, under an OID that no earlier transition
+    /// published and that lies inside the home's reservations held when it commits (§1.1.1). The
+    /// outcome returned is the one the specification gives, with the OID the completion publishes.
+    #[allow(clippy::too_many_arguments)]
+    fn publication(
+        &mut self,
+        s: Option<u64>,
+        r: u64,
+        key: &Key,
+        binding: &Binding,
+        recorded: &Outcome,
+        published: &[Oid],
+        objects: usize,
+        result: Option<Value>,
+    ) -> Outcome {
+        let hd = &self.h.header;
+        let (spec, timeline, version) = (hd.operations.clone(), hd.timeline, hd.version);
+        let op = binding.selector.clone();
+        let mut findings: Vec<String> = Vec::new();
+        if published.len() != objects {
+            findings.push(format!(
+                "key {key} at revision {r} publishes {} object(s); {spec}'s {op} publishes {objects} new one(s)",
+                published.len()
+            ));
+        }
+        let truth = match (&result, published) {
+            (Some(v), _) => v.clone(),
+            (None, [one]) => Value::Ref {
+                oid: *one,
+                timeline,
+            },
+            (None, _) => match recorded {
+                Outcome::Committed { result, .. } => result.clone(),
+                Outcome::Rejected { .. } => Value::Nil,
+            },
+        };
+        match (recorded, &result) {
+            (Outcome::Rejected { .. }, _) => findings.push(format!(
+                "the log records {} for key {key} at revision {r}; {spec}'s {op} always commits",
+                describe(recorded)
+            )),
+            (Outcome::Committed { result: got, .. }, Some(want)) => {
+                if got != want {
+                    findings.push(format!(
+                        "the log records the result {got} for key {key} at revision {r}; {spec}'s {op} gives {want}"
+                    ));
+                }
+            }
+            (
+                Outcome::Committed {
+                    result: Value::Ref { oid, timeline: t },
+                    ..
+                },
+                None,
+            ) => {
+                if *t != timeline {
+                    findings.push(format!(
+                        "the result of key {key} is a live reference of timeline {t}, not the home's timeline {timeline} \
+                         (§1.1.1)"
+                    ));
+                }
+                if !published.contains(oid) {
+                    findings.push(format!(
+                        "the result of key {key} names OID {oid}, which its transition does not publish: {spec}'s {op} \
+                         answers a reference to the object it publishes"
+                    ));
+                }
+                if let Some(first) = self.published.get(oid) {
+                    findings.push(format!(
+                        "the result of key {key} names OID {oid}, published by the transition of revision {first}: \
+                         {spec}'s {op} publishes its object under a fresh OID (§1.1.1)"
+                    ));
+                }
+                let serial = oid.serial();
+                if version >= 2 && !covered(&self.oid_ranges, serial, serial) {
+                    findings.push(format!(
+                        "the result of key {key} names OID {oid} (serial {serial}), outside the home's reservations of \
+                         OIDs held when its transition commits, {:?} (§1.1.1)",
+                        self.oid_ranges
+                    ));
+                }
+            }
+            (Outcome::Committed { result: got, .. }, None) => findings.push(format!(
+                "the log records the result {got} for key {key} at revision {r}; {spec}'s {op} answers a live reference \
+                 to the object it publishes"
+            )),
+        }
+        for msg in findings {
+            self.reject(Check::Outcome, s, msg);
+        }
+        Outcome::Committed {
+            result: truth,
+            effects: Vec::new(),
+        }
+    }
+
+    /// Whether the operation allocates nothing, so that it is never refused with
+    /// `AllocationExhausted` (§1.1.1, §2.5): `stock-1`'s `replenish:` and
+    /// `sellOneThenChangeMindFor:`, and `shop-1`'s `bytesOfSize:`. `shop-1`'s `stock:count:` may
+    /// publish an object of the map's representation for a new label, which `shop-1` leaves open.
+    fn allocates_nothing(&self, b: &Binding) -> bool {
+        match self.h.header.initial {
+            Initial::Count(_) => matches!(
+                b.selector.as_str(),
+                "replenish:" | "sellOneThenChangeMindFor:"
+            ),
+            Initial::Items(_) => b.selector == "bytesOfSize:",
+            Initial::Unknown => false,
+        }
+    }
+
+    /// The operation specification for a keyed request, against `state`, the state after revision
+    /// `prior`.
+    fn evaluate_request(&self, b: &Binding, state: &State, prior: u64) -> RequestOutcome {
         if !self.published_at(&b.receiver, prior) {
             return RequestOutcome::Unpublished;
         }
         if Some(b.receiver) != self.root {
             return RequestOutcome::Unsupported(format!(
-                "stock-1 defines no object {} beside its stock",
-                b.receiver
+                "{} defines no object {} beside its root",
+                self.h.header.operations, b.receiver
             ));
         }
+        match state {
+            State::Stock(count) => Self::stock_request(b, *count),
+            State::Shop(items) => Self::shop_request(b, items),
+        }
+    }
+
+    /// `stock-1` for a keyed request, with the count `count`.
+    fn stock_request(b: &Binding, count: i128) -> RequestOutcome {
         let sale = |order: &Value| {
             if count < 1 {
                 RequestOutcome::Outcome(
@@ -1495,7 +1768,7 @@ impl<'h> Oracle<'h> {
                         reason: 1,
                         detail: sold_out(),
                     },
-                    count,
+                    State::Stock(count),
                 )
             } else {
                 RequestOutcome::Outcome(
@@ -1503,7 +1776,7 @@ impl<'h> Oracle<'h> {
                         result: Value::Int(count - 1),
                         effects: vec![ship(order)],
                     },
-                    count - 1,
+                    State::Stock(count - 1),
                 )
             }
         };
@@ -1513,7 +1786,7 @@ impl<'h> Oracle<'h> {
                     result: Value::Int(count + n),
                     effects: Vec::new(),
                 },
-                count + n,
+                State::Stock(count + n),
             ),
             ("sellOneFor:", [order]) => sale(order),
             ("<block>", [.., order]) => sale(order),
@@ -1522,19 +1795,86 @@ impl<'h> Oracle<'h> {
                     reason: 1,
                     detail: changed_mind(),
                 },
-                count,
+                State::Stock(count),
             ),
-            (sel, args) => RequestOutcome::Unsupported(format!(
-                "stock-1 defines no request {sel} with {} argument(s) {:?}",
-                args.len(),
-                args.iter().map(ToString::to_string).collect::<Vec<_>>()
-            )),
+            (sel, args) => {
+                RequestOutcome::Unsupported(unsupported("stock-1", "request", sel, args))
+            }
         }
     }
 
-    /// `stock-1` for a strict query at the position `p` of its observation or `NoOp`.
+    /// `shop-1` for a keyed request, with the counts `items`: `stock: label count: n` adds `n` to
+    /// the label's count (an absent label from 0) and answers the count afterwards; `ship: n of:
+    /// label` is rejected with reason 1 for an absent label (its detail not fixed) or a count below
+    /// `n` (detail `not enough <label>`), and otherwise takes `n`, enqueues `[#ship, label, n]` and
+    /// answers its ordinal, 1; `publishNew: label count: n` publishes one new object and answers a
+    /// live reference to it; `publishPriceList: c of: s` publishes `c` new objects and answers `c`;
+    /// `bytesOfSize: n` answers `n` zero bytes. Only `stock:count:` and `ship:of:` change the state.
+    fn shop_request(b: &Binding, items: &BTreeMap<String, i128>) -> RequestOutcome {
+        let state = || State::Shop(items.clone());
+        let with = |label: &str, count: i128| {
+            let mut next = items.clone();
+            next.insert(label.to_string(), count);
+            State::Shop(next)
+        };
+        match (b.selector.as_str(), b.args.as_slice()) {
+            ("stock:count:", [Value::Str(label), Value::Int(n)]) if *n >= 0 => {
+                let after = items.get(label).copied().unwrap_or(0) + n;
+                RequestOutcome::Outcome(
+                    Outcome::Committed {
+                        result: Value::Int(after),
+                        effects: Vec::new(),
+                    },
+                    with(label, after),
+                )
+            }
+            ("ship:of:", [Value::Int(n), Value::Str(label)]) if *n >= 0 => match items.get(label) {
+                None => RequestOutcome::RejectedAnyDetail(1),
+                Some(held) if held < n => RequestOutcome::Outcome(
+                    Outcome::Rejected {
+                        reason: 1,
+                        detail: not_enough(label),
+                    },
+                    state(),
+                ),
+                Some(held) => RequestOutcome::Outcome(
+                    Outcome::Committed {
+                        result: Value::Int(1),
+                        effects: vec![shipment(label, *n)],
+                    },
+                    with(label, held - n),
+                ),
+            },
+            ("publishNew:count:", [Value::Str(_), Value::Int(_)]) => RequestOutcome::Publishes {
+                objects: 1,
+                result: None,
+            },
+            ("publishPriceList:of:", [Value::Int(c), Value::Int(size)])
+                if *c >= 0 && *size >= 0 && usize::try_from(*c).is_ok() =>
+            {
+                RequestOutcome::Publishes {
+                    objects: *c as usize,
+                    result: Some(Value::Int(*c)),
+                }
+            }
+            ("bytesOfSize:", [Value::Int(n)]) if (0..=LARGEST_BYTES).contains(n) => {
+                RequestOutcome::Outcome(
+                    Outcome::Committed {
+                        result: Value::Bytes(vec![0; *n as usize]),
+                        effects: Vec::new(),
+                    },
+                    state(),
+                )
+            }
+            (sel, args) => RequestOutcome::Unsupported(unsupported("shop-1", "request", sel, args)),
+        }
+    }
+
+    /// The operation specification for a strict query at the position `p` of its observation or
+    /// `NoOp`, against the state before the entry at `p`; a stale read at revision `r` is
+    /// evaluated so at `r + 1`.
     fn evaluate_query(&self, q: &Query, p: u64) -> QueryOutcome {
-        let Some(count) = self.count_at(p) else {
+        let Some(state) = self.state_before(p) else {
             return QueryOutcome::Unsupported(format!("revision {p} is outside the committed log"));
         };
         if !self.published_at(&q.receiver, p - 1) {
@@ -1542,10 +1882,50 @@ impl<'h> Oracle<'h> {
         }
         if Some(q.receiver) != self.root {
             return QueryOutcome::Unsupported(format!(
-                "stock-1 defines no object {} beside its stock",
-                q.receiver
+                "{} defines no object {} beside its root",
+                self.h.header.operations, q.receiver
             ));
         }
+        match state {
+            State::Stock(count) => Self::stock_query(q, *count),
+            State::Shop(items) => Self::shop_query(q, items),
+        }
+    }
+
+    /// `shop-1` for a strict query: `countOf: label` answers the label's count and fails for an
+    /// absent label (its answer not fixed); a request that would store fails where its evaluation
+    /// fails before storing, and stops with `MutationRequiresRequest` otherwise (§2.3).
+    fn shop_query(q: &Query, items: &BTreeMap<String, i128>) -> QueryOutcome {
+        match (q.selector.as_str(), q.args.as_slice()) {
+            ("countOf:", [Value::Str(label)]) => match items.get(label) {
+                Some(n) => QueryOutcome::Read(Value::Int(*n)),
+                None => QueryOutcome::FailsAnyDetail,
+            },
+            ("stock:count:", [Value::Str(_), Value::Int(n)]) if *n >= 0 => {
+                QueryOutcome::MutationRequiresRequest
+            }
+            ("ship:of:", [Value::Int(n), Value::Str(label)]) if *n >= 0 => match items.get(label) {
+                None => QueryOutcome::FailsAnyDetail,
+                Some(held) if held < n => QueryOutcome::Fails {
+                    reason: 1,
+                    detail: not_enough(label),
+                },
+                Some(_) => QueryOutcome::MutationRequiresRequest,
+            },
+            ("publishNew:count:", [Value::Str(_), Value::Int(_)]) => {
+                QueryOutcome::MutationRequiresRequest
+            }
+            ("publishPriceList:of:", [Value::Int(c), Value::Int(size)])
+                if *c >= 1 && *size >= 0 =>
+            {
+                QueryOutcome::MutationRequiresRequest
+            }
+            (sel, args) => QueryOutcome::Unsupported(unsupported("shop-1", "query", sel, args)),
+        }
+    }
+
+    /// `stock-1` for a strict query, with the count `count`.
+    fn stock_query(q: &Query, count: i128) -> QueryOutcome {
         match (q.selector.as_str(), q.args.as_slice()) {
             ("count", []) => QueryOutcome::Read(Value::Int(count)),
             ("replenish:", [_]) => QueryOutcome::MutationRequiresRequest,
@@ -1558,7 +1938,7 @@ impl<'h> Oracle<'h> {
                 reason: 1,
                 detail: changed_mind(),
             },
-            (sel, _) => QueryOutcome::Unsupported(format!("stock-1 defines no query {sel}")),
+            (sel, args) => QueryOutcome::Unsupported(unsupported("stock-1", "query", sel, args)),
         }
     }
 
@@ -1719,7 +2099,8 @@ impl<'h> Oracle<'h> {
                         }
                         other => {
                             let msg = format!(
-                                "a read observation at revision {r} logs {result}; stock-1 gives {other:?}"
+                                "a read observation at revision {r} logs {result}; {} gives {other:?}",
+                                self.h.header.operations
                             );
                             self.reject(Check::Observation, Some(seq), msg);
                         }
@@ -1752,6 +2133,7 @@ impl<'h> Oracle<'h> {
         let mut receipts: HashMap<Key, Vec<(u64, Vec<u8>)>> = HashMap::new();
         let mut retired_sessions: HashMap<u64, Vec<(u64, u64, Option<Disposition>)>> =
             HashMap::new();
+        let mut lineages: Vec<(u64, u64)> = Vec::new();
         for i in 0..self.deliveries.len() {
             let d = &self.deliveries[i];
             let Some((rseq, resp)) = d.reply.clone() else {
@@ -1759,6 +2141,8 @@ impl<'h> Oracle<'h> {
             };
             let s = Some(rseq);
             let invoke = d.seq;
+            let requester = d.caller.clone();
+            let mut standing = false;
             let candidates: Option<(Vec<u64>, String)> = match d.op.clone() {
                 Op::Request { key, binding } | Op::Lookup { key, binding } => {
                     let lookup = matches!(d.op, Op::Lookup { .. });
@@ -1898,16 +2282,11 @@ impl<'h> Oracle<'h> {
                         }
                         Response::NotAdmitted { reason } => {
                             let name = reason.split('(').next().unwrap_or(reason);
-                            if name == "AllocationExhausted"
-                                && matches!(
-                                    binding.selector.as_str(),
-                                    "replenish:" | "sellOneThenChangeMindFor:"
-                                )
-                            {
+                            if name == "AllocationExhausted" && self.allocates_nothing(&binding) {
                                 let msg = format!(
-                                    "NotAdmitted(AllocationExhausted) for {}, which allocates nothing in stock-1 (§2.5: work \
+                                    "NotAdmitted(AllocationExhausted) for {}, which allocates nothing in {} (§2.5: work \
                                      that allocates nothing is never refused with it)",
-                                    binding.selector
+                                    binding.selector, self.h.header.operations
                                 );
                                 self.reject(Check::NotAdmitted, s, msg);
                             }
@@ -1925,9 +2304,22 @@ impl<'h> Oracle<'h> {
                         | Response::Malformed
                         | Response::Unauthorized
                         | Response::Redirect => None,
+                        Response::Unavailable => {
+                            let what = if lookup { "status lookup" } else { "request" };
+                            let msg = format!(
+                                "Unavailable to a {what} of key {key}: a response to an attempt or a lookup is \
+                                 authoritative, OutcomeUnknown or NotAdmitted, and one whose authoritative lookup cannot \
+                                 be completed is answered OutcomeUnknown (§1.4, 'One meaning per response', rule 5); \
+                                 Unavailable is a read's or a facility's, and no substitute for OutcomeUnknown (§1.4)"
+                            );
+                            self.reject(Check::Response, s, msg);
+                            None
+                        }
                         other => {
-                            let msg =
-                                format!("the query response {} to a keyed delivery", other.name());
+                            let msg = format!(
+                                "the response {} to a keyed delivery, which its op cannot have",
+                                other.name()
+                            );
                             self.reject(Check::Response, s, msg);
                             None
                         }
@@ -1960,9 +2352,80 @@ impl<'h> Oracle<'h> {
                             Some((p, format!("{} for query {}", resp.name(), q.selector)))
                         }
                     }
-                    Response::Unavailable | Response::Redirect => None,
+                    Response::Unavailable
+                    | Response::Redirect
+                    | Response::Malformed
+                    | Response::Unauthorized => None,
                     other => {
-                        let msg = format!("the keyed response {} to a query", other.name());
+                        let msg = format!(
+                            "the response {} to a strict query, which its op cannot have",
+                            other.name()
+                        );
+                        self.reject(Check::Response, s, msg);
+                        None
+                    }
+                },
+                Op::ReadStale { query: q, minimum } => {
+                    match &resp {
+                        Response::Stale {
+                            result,
+                            revision,
+                            timeline,
+                            lineage,
+                        } => {
+                            lineages.push((rseq, *lineage));
+                            self.stale_answer(
+                                rseq, &q, minimum, result, *revision, *timeline, *lineage,
+                            );
+                        }
+                        Response::QueryFailed { .. } | Response::MutationRequiresRequest => {
+                            self.stale_failure(rseq, &q, minimum, &resp);
+                        }
+                        Response::NoCachedValue
+                        | Response::Unavailable
+                        | Response::Redirect
+                        | Response::Malformed
+                        | Response::Unauthorized => {}
+                        other => {
+                            let msg = format!(
+                                "the response {} to a stale read, which its op cannot have (§2.3: a stale read proposes \
+                                 no entry and is not an authoritative response)",
+                                other.name()
+                            );
+                            self.reject(Check::Response, s, msg);
+                        }
+                    }
+                    None
+                }
+                Op::Close { session, certified } => match &resp {
+                    Response::Closed => {
+                        let closes = self.closes_of(session);
+                        if closes.is_empty() {
+                            let msg = format!(
+                                "closed for session {session}, which no close in the committed log closes (§1.5 'Closing a \
+                                 session')"
+                            );
+                            self.reject(Check::Unexplained, s, msg);
+                            None
+                        } else {
+                            if !certified {
+                                self.close_evidence(rseq, &requester, session, closes[0]);
+                            }
+                            standing = true;
+                            Some((closes, format!("closed for session {session}")))
+                        }
+                    }
+                    Response::NotAdmitted { .. }
+                    | Response::OutcomeUnknown
+                    | Response::Unavailable
+                    | Response::Redirect
+                    | Response::Malformed
+                    | Response::Unauthorized => None,
+                    other => {
+                        let msg = format!(
+                            "the response {} to a close, which its op cannot have",
+                            other.name()
+                        );
                         self.reject(Check::Response, s, msg);
                         None
                     }
@@ -1986,7 +2449,21 @@ impl<'h> Oracle<'h> {
                         candidates,
                         what,
                         reports,
+                        standing,
                     });
+                }
+            }
+        }
+        // The format's history is of one recovery lineage: the run restores nothing (§2.3: a stale
+        // reply names the lineage it read).
+        if let Some(&(_, first)) = lineages.first() {
+            for (seq, lineage) in lineages {
+                if lineage != first {
+                    let msg = format!(
+                        "a stale read names recovery lineage {lineage}, an earlier one {first}: the history is of one \
+                         lineage, and a reply names the lineage it read (§2.3)"
+                    );
+                    self.reject(Check::StaleRead, Some(seq), msg);
                 }
             }
         }
@@ -2068,8 +2545,9 @@ impl<'h> Oracle<'h> {
         };
         if !matches {
             let msg = format!(
-                "{} for key {key}, where stock-1 gives {} at revision {crev}",
+                "{} for key {key}, where {} gives {} at revision {crev}",
                 resp.name(),
+                self.h.header.operations,
                 describe(&coutcome)
             );
             self.reject(Check::Response, s, msg);
@@ -2129,7 +2607,8 @@ impl<'h> Oracle<'h> {
             }
             other => {
                 let msg = format!(
-                    "a read at revision {r} answered {result}; stock-1 gives {other:?} there"
+                    "a read at revision {r} answered {result}; {} gives {other:?} there",
+                    self.h.header.operations
                 );
                 self.reject(Check::Read, s, msg);
                 None
@@ -2137,9 +2616,148 @@ impl<'h> Oracle<'h> {
         }
     }
 
+    /// The revisions of the log's closes of `session`, in order (§1.5 'Closing a session').
+    fn closes_of(&self, session: u64) -> Vec<u64> {
+        self.log
+            .iter()
+            .filter(
+                |(_, e)| matches!(e.record, Record::SessionClose { session: s } if s == session),
+            )
+            .map(|(_, e)| e.revision)
+            .collect()
+    }
+
+    /// A close answered `closed` that the requester asks for without the identity authority's
+    /// certification: it needs the home's session record, or a verified statement of the
+    /// session's issuance, naming the requester (§1.4 'A caller's close'; §1.5 'Evidence for
+    /// closing a session at a home': a request to close from any other caller is refused as
+    /// unauthorized). The record is committed with the first outcome under the session (§1.4 'A
+    /// session at a home'); the format carries no statement of issuance, so a close of a session
+    /// the home has no record of before its first close is taken to rest on one.
+    fn close_evidence(&mut self, rseq: u64, requester: &str, session: u64, first_close: u64) {
+        let record = self
+            .completions
+            .iter()
+            .filter(|(k, c)| k.session == session && c.revision < first_close)
+            .min_by_key(|(_, c)| c.revision)
+            .map(|(k, c)| (k.caller.clone(), c.revision));
+        if let Some((owner, revision)) = record
+            && owner != requester
+        {
+            let msg = format!(
+                "closed for session {session} at the request of {requester:?}, without the authority's certification, \
+                 where the home's session record, committed at revision {revision}, names {owner:?}: a request to close \
+                 from any other caller is refused as unauthorized (§1.4 'A caller's close', §1.5)"
+            );
+            self.reject(Check::Closure, Some(rseq), msg);
+        }
+    }
+
+    /// A stale read's answer (§2.3, 'Stale reads'): the query's result against the home's state at
+    /// one revision `r`, committed and applied, so held by the committed log, in the home's
+    /// timeline; with a minimum position, in its lineage and timeline at a revision no lower than
+    /// its revision (otherwise the replica answers `NoCachedValue`). A stale read stores nothing: a
+    /// query that would store is answered `MutationRequiresRequest`, never a result.
+    #[allow(clippy::too_many_arguments)]
+    fn stale_answer(
+        &mut self,
+        rseq: u64,
+        q: &Query,
+        minimum: Option<Position>,
+        result: &Value,
+        r: u64,
+        timeline: u64,
+        lineage: u64,
+    ) {
+        let s = Some(rseq);
+        let home_timeline = self.h.header.timeline;
+        if timeline != home_timeline {
+            let msg = format!(
+                "a stale read of timeline {timeline}, where the home's state is of timeline {home_timeline} (§2.3)"
+            );
+            self.reject(Check::StaleRead, s, msg);
+        }
+        if let Some(m) = minimum {
+            if m.lineage != lineage || m.timeline != timeline {
+                let msg = format!(
+                    "a stale read answered in lineage {lineage} and timeline {timeline}, where its minimum position is of \
+                     lineage {} and timeline {}: a replica answers only in that lineage and timeline, and otherwise \
+                     NoCachedValue (§2.3)",
+                    m.lineage, m.timeline
+                );
+                self.reject(Check::StaleRead, s, msg);
+            }
+            if r < m.revision {
+                let msg = format!(
+                    "a stale read answered at revision {r}, below its minimum revision {}: a replica answers at a \
+                     revision no lower, and otherwise NoCachedValue (§2.3)",
+                    m.revision
+                );
+                self.reject(Check::StaleRead, s, msg);
+            }
+        }
+        let held = self
+            .last_revision()
+            .is_some_and(|last| (self.base..=last).contains(&r));
+        if !held {
+            let msg = format!(
+                "a stale read at revision {r}, which the committed log does not hold: the state read is at a revision \
+                 committed and applied (§2.3)"
+            );
+            self.reject(Check::StaleRead, s, msg);
+            return;
+        }
+        match self.evaluate_query(q, r + 1) {
+            QueryOutcome::Read(v) if v == *result => {}
+            QueryOutcome::Unsupported(why) => self.reject(Check::Unsupported, s, why),
+            other => {
+                let msg = format!(
+                    "a stale read at revision {r} answered {result}; {} gives {other:?} at that revision (§2.3: the \
+                     query's result against the state at one revision)",
+                    self.h.header.operations
+                );
+                self.reject(Check::StaleRead, s, msg);
+            }
+        }
+    }
+
+    /// A stale read answered with a failure or `MutationRequiresRequest`: the query fails so at a
+    /// revision the committed log holds, no lower than the minimum revision given (§2.3); a
+    /// minimum of another timeline is answered `NoCachedValue`.
+    fn stale_failure(&mut self, rseq: u64, q: &Query, minimum: Option<Position>, resp: &Response) {
+        let s = Some(rseq);
+        let home_timeline = self.h.header.timeline;
+        if let Some(m) = minimum
+            && m.timeline != home_timeline
+        {
+            let msg = format!(
+                "{} for a stale read whose minimum position is of timeline {}, not the home's {home_timeline}: a replica \
+                 answers it NoCachedValue (§2.3)",
+                resp.name(),
+                m.timeline
+            );
+            self.reject(Check::StaleRead, s, msg);
+            return;
+        }
+        let low = self.base.max(minimum.map_or(0, |m| m.revision));
+        let fails = self
+            .last_revision()
+            .is_some_and(|last| (low..=last).any(|r| self.query_fails_so(q, r + 1, resp)));
+        if !fails {
+            let msg = format!(
+                "{} for the stale read of {}, which fails so at no revision of the committed log from revision {low} on \
+                 (§2.3: the query's answer against the state at one revision, no lower than a minimum given)",
+                resp.name(),
+                q.selector
+            );
+            self.reject(Check::StaleRead, s, msg);
+        }
+    }
+
     fn query_fails_so(&self, q: &Query, p: u64, resp: &Response) -> bool {
         match (self.evaluate_query(q, p), resp) {
             (QueryOutcome::MutationRequiresRequest, Response::MutationRequiresRequest) => true,
+            (QueryOutcome::FailsAnyDetail, Response::QueryFailed { .. }) => true,
             (
                 QueryOutcome::Fails { reason, detail },
                 Response::QueryFailed {
@@ -2194,8 +2812,8 @@ impl<'h> Oracle<'h> {
     /// R7's `RCPT = [22, KEY, H(TCE(BIND)), homeRevision, manifestIdentity, outcome, effects]`:
     /// the key's timeline, home, session and token (a String as its UTF-8 bytes), in version 2
     /// its caller identity (the UTF-8 of `caller`), the binding's digest, the completion's
-    /// revision, the outcome `stock-1` gives, and the completion's effect IDs in order. The
-    /// manifest identity is checked for its length only.
+    /// revision, the outcome the operation specification gives, and the completion's effect IDs in
+    /// order. The manifest identity is checked for its length only.
     fn receipt_holds(&self, key: &Key, c: &Completion, bytes: &[u8]) -> Result<(), String> {
         let t = tce::decode(bytes).map_err(|e| format!("not canonical TCE-1 ({e})"))?;
         let Tce::Array(parts) = t else {
@@ -2360,6 +2978,7 @@ impl<'h> Oracle<'h> {
                                 setter = Setter::Response(n);
                             }
                         }
+                        None if it.standing => {}
                         None => {
                             let after = bound[n].0 + 1;
                             let regressed = it

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Writes the fixtures of `tests/tessera_oracle.rs` (slice tessera-checker): small histories in the
 format of `tessera/docs/history-format.md`, one per case of TESSERA §7.2's oracle paragraph
-(L2133-L2149) and per broken variant of L2450-L2477 that one home in Phase 0a can show, and for
-version 2 of the format (slice tessera-history-v2) one per check of §1.5 and §1.1.1 that it adds.
+(L2133-L2149) and per broken variant of L2450-L2477 that one home in Phase 0a can show, for
+version 2 of the format (slice tessera-history-v2) one per check of §1.5 and §1.1.1 that it adds,
+and (slice tessera-history-v2b) for the operation specification `shop-1`, the invocation `close`
+and stale reads (§2.3).
 
-A history is written in version 1 unless it holds an entry that only version 2 knows (`V2_TYPES`),
-or asks for version 2: then its header is version 2's, with the home's first reservations and the
-scaled intervals (`V2_PROFILE`). Retirements and compactions are written as §1.5 allows them: after
+A history is written in version 1 unless it holds an entry or an invocation that only version 2
+knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
+home's first reservations and the scaled intervals (`V2_PROFILE`). Retirements and compactions are written as §1.5 allows them: after
 a checkpoint's cut and its verified inclusion on two voters or more, and a tick that credits
 `T_retire` (60 s, scaled as Appendix A allows) and the rate bound 1.01 since the inclusion's tick.
 
@@ -165,6 +167,7 @@ class Hist:
         self.version = 1
         self.profile_v2 = dict(V2_PROFILE)
         self.reading = 1_000_000
+        self.next_oid = 3
 
     def ev(self, d: dict) -> int:
         seq = len(self.events) + 1
@@ -309,9 +312,41 @@ class Hist:
     def read(self, result: int, query=None) -> tuple[int, int]:
         return self.entry("strictObservation", {"observation": "read", "query": query or COUNT, "result": result})
 
+    def entries_last(self):
+        """Moves every entry after every other event, as a harness that fetches the committed log at
+        the end of its run writes them, keeping each group's order; renumbers `seq` and the marks."""
+        order = [e for e in self.events if e["kind"] != "entry"] + [e for e in self.events if e["kind"] == "entry"]
+        renumber = {e["seq"]: i + 1 for i, e in enumerate(order)}
+        for e in order:
+            e["seq"] = renumber[e["seq"]]
+            if "time" not in e and e["kind"] != "entry":
+                e["time"] = 1000 * e["seq"]
+        self.events = order
+        self.marks = {name: renumber.get(seq, seq) for name, seq in self.marks.items()}
+
+    def stale(self, conn: int, attempt: str, query: dict, minimum=None, node: int = 2) -> int:
+        """A stale read (§2.3): `minimum` is (revision,) of lineage 1 in the home's timeline, or a
+        full position dict, or None."""
+        if isinstance(minimum, int):
+            minimum = {"lineage": 1, "timeline": TIMELINE, "revision": minimum}
+        return self.ev({"kind": "invoke", "caller": "reader", "connection": conn, "attempt": attempt,
+                        "op": "readStale", "node": node, "query": query, "minimum": minimum})
+
+    def close_request(self, caller: str, conn: int, attempt: str, session: int, certified: bool) -> int:
+        """An invocation `close` (version 2): `caller` the requester."""
+        return self.ev({"kind": "invoke", "caller": caller, "connection": conn, "attempt": attempt, "op": "close",
+                        "node": 1, "session": session, "certified": certified})
+
+    def new_oid(self) -> str:
+        o = oid(self.next_oid)
+        self.next_oid += 1
+        return o
+
     def write(self, name: str):
         header = dict(self.header)
-        if self.version == 2 or any(e["kind"] == "entry" and e["type"] in V2_TYPES for e in self.events):
+        if self.version == 2 or any(
+                (e["kind"] == "entry" and e["type"] in V2_TYPES) or (e["kind"] == "invoke" and e["op"] == "close")
+                for e in self.events):
             header["version"] = 2
             header["profile"] = {**header["profile"], **self.profile_v2}
         with open(os.path.join(HERE, name), "w", encoding="utf-8") as f:
@@ -1355,6 +1390,228 @@ def r_v2_header_t_retire_too_short(h: Hist):
     h.version = 2
     h.preamble()
     h.mark("reject", 0)
+
+
+# ----- slice tessera-history-v2b: shop-1, the invocation close, stale reads (§1.4, §1.5, §2.3) ----
+
+ITEMS = oid(2)
+NOT_FOUND = [{"sym": "signal"}, {"sym": "KeyNotFound"}, "key not found"]
+
+
+def shop_preamble(h: Hist):
+    """A home whose root is `shop-1`'s shop with no items: its installation publishes the root and
+    its map of items; then the leader's block."""
+    h.header["operations"] = "shop-1"
+    h.header["initial"] = {"items": {}}
+    h.version = 2
+    h.entry("installation", {"root": ROOT, "published": [ROOT, ITEMS]})
+    h.block()
+
+
+def shop_request(h: Hist, caller: str, conn: int, token: str, selector: str, args: list, outcome: tuple,
+                 published=None, session: int = 5) -> tuple[dict, dict, int]:
+    """A request of the shop that commits or is rejected, with its reply; returns its key, binding and
+    the completion's seq."""
+    k, b = key(caller, session, token), binding(selector, args)
+    h.invoke(caller, conn, token, "request", k, b)
+    changed = [] if outcome[0] == "rejected" or selector.startswith("publish") or selector == "bytesOfSize:" \
+        else [ITEMS]
+    seq, _ = h.complete(k, b, outcome, published=published, changed=changed)
+    h.reply(conn, token, h.resp(k))
+    return k, b, seq
+
+
+@fixture
+def a_shop_1(h: Hist):
+    """shop-1: stock of a new label (publishing an object of the map's representation, which shop-1
+    leaves open) and of a held one; a shipment with its instruction and ordinal; a shipment of more
+    than is held and one of an absent label (its detail not fixed), both rejected; a new object
+    published under a fresh OID of the leader's block and answered as a live reference; a price list
+    of two objects; zero bytes; AllocationExhausted for work that allocates; a read of a count, a
+    query of an absent label that fails (its NoOp), and a retry answered from a status observation."""
+    shop_preamble(h)
+    shop_request(h, "alice", 1, "w-1", "stock:count:", ["widget", 3], ("committed", 3, []), published=[h.new_oid()])
+    shop_request(h, "alice", 1, "w-2", "stock:count:", ["widget", 2], ("committed", 5, []))
+    k, b, _ = shop_request(h, "alice", 1, "s-1", "ship:of:", [2, "widget"],
+                           ("committed", 1, [[{"sym": "ship"}, "widget", 2]]))
+    shop_request(h, "alice", 1, "s-2", "ship:of:", [9, "widget"],
+                 ("rejected", 1, [{"sym": "signal"}, {"sym": "Error"}, "not enough widget"]))
+    shop_request(h, "alice", 1, "s-3", "ship:of:", [1, "gadget"], ("rejected", 1, NOT_FOUND))
+    item = h.new_oid()
+    shop_request(h, "bob", 2, "p-1", "publishNew:count:", ["item-1", 1], ("committed", ref(item), []),
+                 published=[item])
+    shop_request(h, "bob", 2, "p-2", "publishPriceList:of:", [2, 100], ("committed", 2, []),
+                 published=[h.new_oid(), h.new_oid()])
+    shop_request(h, "bob", 2, "z-1", "bytesOfSize:", [4], ("committed", {"hex": "00000000"}, []))
+    kx, bx = key("bob", 5, "p-3"), binding("publishNew:count:", ["item-2", 1])
+    h.invoke("bob", 2, "p-3", "request", kx, bx)
+    h.reply(2, "p-3", {"kind": "notAdmitted", "reason": "AllocationExhausted"})
+    count_of = {"receiver": ROOT, "selector": "countOf:", "args": ["widget"]}
+    h.invoke("carol", 3, "q-1", "query", query=count_of)
+    _, r = h.read(3, query=count_of)
+    h.reply(3, "q-1", {"kind": "read", "result": 3, "revision": r})
+    h.invoke("carol", 3, "q-2", "query", query={"receiver": ROOT, "selector": "countOf:", "args": ["gadget"]})
+    h.entry("noOp", {})
+    h.reply(3, "q-2", {"kind": "queryFailed", "reason": 1, "detail": NOT_FOUND})
+    h.invoke("alice", 4, "s-1b", "request", k, b)
+    h.status(k, 1)
+    h.reply(4, "s-1b", h.resp(k))
+
+
+@fixture
+def r_shop_1_stock_result_off(h: Hist):
+    """shop-1: stock of a held label answering a count other than the label's count afterwards."""
+    shop_preamble(h)
+    shop_request(h, "alice", 1, "w-1", "stock:count:", ["widget", 3], ("committed", 3, []), published=[h.new_oid()])
+    _, _, seq = shop_request(h, "alice", 1, "w-2", "stock:count:", ["widget", 2], ("committed", 4, []))
+    h.mark("reject", seq)
+
+
+@fixture
+def r_shop_1_ships_more_than_held(h: Hist):
+    """shop-1: a shipment of more than the label holds committed, where it is rejected (not enough)."""
+    shop_preamble(h)
+    shop_request(h, "alice", 1, "w-1", "stock:count:", ["widget", 3], ("committed", 3, []), published=[h.new_oid()])
+    _, _, seq = shop_request(h, "alice", 1, "s-1", "ship:of:", [5, "widget"],
+                             ("committed", 1, [[{"sym": "ship"}, "widget", 5]]))
+    h.mark("reject", seq)
+
+
+@fixture
+def r_shop_1_reference_outside_reservations(h: Hist):
+    """shop-1, §1.1.1: a new object answered as a reference to an OID outside the home's reservations
+    held when its transition commits."""
+    shop_preamble(h)
+    stray = oid((1 << 20) + 7)
+    _, _, seq = shop_request(h, "bob", 2, "p-1", "publishNew:count:", ["item-1", 1], ("committed", ref(stray), []),
+                             published=[stray])
+    h.mark("reject", seq)
+
+
+def closing_preamble(h: Hist) -> tuple[dict, dict]:
+    """bob's session 6 recorded at the home by a replenishment (its session record names bob)."""
+    h.preamble()
+    k = replenish(h, 1, 1, caller="bob", session=6, token="restock-b", conn=2)
+    return k, binding("replenish:", [1])
+
+
+@fixture
+def a_v2_close(h: Hist):
+    """§1.4 'A caller's close', §1.5 'Closing a session': bob closes his recorded session; a gap
+    token of it answers ClosedSession and the completed key its receipt; bob's second close finds it
+    closed and commits nothing; the authority's certified close of a session the home never saw; and
+    a close the home cannot verify, refused with SessionUnverified."""
+    kb, bb = closing_preamble(h)
+    h.close_request("bob", 3, "c-1", 6, False)
+    h.close(6)
+    h.reply(3, "c-1", {"kind": "closed"})
+    gap, gb = sale("bob", 6, "order-gap")
+    h.invoke("bob", 2, "b-2", "lookup", gap, gb)
+    h.status(gap, 3)
+    h.reply(2, "b-2", {"kind": "closedSession"})
+    h.invoke("bob", 2, "b-3", "lookup", kb, bb)
+    h.status(kb, 1)
+    h.reply(2, "b-3", h.resp(kb))
+    h.close_request("bob", 3, "c-2", 6, False)
+    h.reply(3, "c-2", {"kind": "closed"})
+    h.close_request("authority", 4, "c-3", 9, True)
+    h.close(9)
+    h.reply(4, "c-3", {"kind": "closed"})
+    h.close_request("yves", 5, "c-4", 11, False)
+    h.reply(5, "c-4", {"kind": "notAdmitted", "reason": "SessionUnverified"})
+
+
+@fixture
+def r_v2_completes_after_closed_received(h: Hist):
+    """§1.5 'Closing a session', §0.1: a request of bob's session invoked after its close was
+    answered closed runs, at a revision before the close (the log written at the run's end)."""
+    closing_preamble(h)
+    h.close_request("bob", 3, "c-1", 6, False)
+    h.reply(3, "c-1", {"kind": "closed"})
+    k, b = sale("bob", 6, "order-late")
+    h.invoke("bob", 2, "b-2", "request", k, b)
+    seq, _ = h.complete(k, b, ("committed", 0, [ship("order-late")]))
+    h.mark("reject", seq)
+    h.reply(2, "b-2", h.resp(k))
+    h.close(6)
+    h.entries_last()
+
+
+@fixture
+def r_v2_close_by_another_caller(h: Hist):
+    """§1.4 'A caller's close', §1.5 'Evidence for closing a session at a home': carol's close of
+    bob's recorded session, without the authority's certification, answered closed."""
+    closing_preamble(h)
+    h.close_request("carol", 3, "c-1", 6, False)
+    h.close(6)
+    h.mark("reject", h.reply(3, "c-1", {"kind": "closed"}))
+
+
+@fixture
+def r_v2_closed_without_close(h: Hist):
+    """§1.5: closed for a session that no close in the committed log closes."""
+    closing_preamble(h)
+    h.close_request("authority", 3, "c-1", 6, True)
+    h.mark("reject", h.reply(3, "c-1", {"kind": "closed"}))
+
+
+def stale_preamble(h: Hist) -> tuple[int, int]:
+    """Two replenishments: count 1 at the first's revision, 3 at the second's."""
+    h.preamble()
+    replenish(h, 1, 1)
+    r1 = h.revision
+    replenish(h, 2, 3, token="restock-2")
+    return r1, h.revision
+
+
+def stale_reply(h: Hist, conn: int, attempt: str, result, revision: int, lineage: int = 1) -> int:
+    return h.reply(conn, attempt, {"kind": "stale", "result": result, "revision": revision, "timeline": TIMELINE,
+                                   "lineage": lineage})
+
+
+@fixture
+def a_stale_reads(h: Hist):
+    """§2.3 'Stale reads': without a minimum, a lagging replica answers an older state than the
+    caller's own write; with the write's revision as minimum, NoCachedValue, then the state that
+    holds it; a read whose query would store, MutationRequiresRequest; one refused under load."""
+    r1, r2 = stale_preamble(h)
+    h.stale(5, "r-1", COUNT)
+    stale_reply(h, 5, "r-1", 1, r1)
+    h.stale(5, "r-2", COUNT, minimum=r2)
+    h.reply(5, "r-2", {"kind": "noCachedValue"})
+    h.stale(5, "r-3", COUNT, minimum=r2, node=1)
+    stale_reply(h, 5, "r-3", 3, r2)
+    h.stale(5, "r-4", {"receiver": ROOT, "selector": "replenish:", "args": [1]})
+    h.reply(5, "r-4", {"kind": "mutationRequiresRequest"})
+    h.stale(5, "r-5", COUNT, minimum={"lineage": 2, "timeline": TIMELINE, "revision": r1})
+    h.reply(5, "r-5", {"kind": "noCachedValue"})
+    h.stale(5, "r-6", COUNT)
+    h.reply(5, "r-6", {"kind": "unavailable"})
+
+
+@fixture
+def r_stale_read_wrong_state(h: Hist):
+    """§2.3: a stale read answering a count its revision does not have (the later state at the
+    earlier revision)."""
+    r1, _ = stale_preamble(h)
+    h.stale(5, "r-1", COUNT)
+    h.mark("reject", stale_reply(h, 5, "r-1", 3, r1))
+
+
+@fixture
+def r_stale_read_below_minimum(h: Hist):
+    """§2.3 'A minimum position': a stale read answered at a revision below its minimum."""
+    r1, r2 = stale_preamble(h)
+    h.stale(5, "r-1", COUNT, minimum=r2)
+    h.mark("reject", stale_reply(h, 5, "r-1", 1, r1))
+
+
+@fixture
+def r_stale_read_that_stores(h: Hist):
+    """§2.3: a stale read of a query that would store, answered with the state after storing."""
+    _, r2 = stale_preamble(h)
+    h.stale(5, "r-1", {"receiver": ROOT, "selector": "replenish:", "args": [1]})
+    h.mark("reject", stale_reply(h, 5, "r-1", 4, r2))
 
 
 def main():

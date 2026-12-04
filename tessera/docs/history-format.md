@@ -29,6 +29,13 @@ compaction, the ledger of elapsed time, checkpoints, further reservations; TESSE
   out, including those a compaction of the log dropped during the run.
 - **A key's caller and token** are fixed as the bytes of the `KEY` record (below), because a
   retirement names a key by the digest of that record.
+- **The invocation `close`** and its reply `closed` (below): a request to close a session at the
+  home, from its caller or relaying the identity authority's certification (§1.4 'A caller's
+  close', §1.5 'Closing a session'). A version 1 history holds neither.
+
+**In both versions** the header's `operations` names one of the operation specifications below,
+`stock-1` or `shop-1`, and `initial` is that specification's starting state; and a stale read
+(`readStale`, §2.3) is answered `stale`, `noCachedValue` or one of a query's refusals, as below.
 
 ## The file
 
@@ -45,7 +52,11 @@ entry also carries `time`, the simulated time it happened at, for the reader; th
              "retireMicros": 60000000, "inclusionLagMicros": 12800000}}
 ```
 
-- `operations` names the operation specification below; `initial` its starting state.
+- `operations` names the operation specification, `stock-1` or `shop-1` (below), and `initial` its
+  starting state in that specification's form: `{"count": n}` for `stock-1`, `{"items": {label:
+  count, ...}}` for `shop-1` (each count a non-negative Integer; `{}` for a shop with no items). A
+  checker computes every result again from the specification (§7.2, L2131), so it refuses a history
+  whose `operations` it does not know as one it cannot decide, without reading its `initial`.
 - `voters` is the group's size (1 in a one-replica run); `maxBatch` the batch bound (§7.1).
 - `profile` gives the allocation values in force; a gate run may shrink them (Appendix A).
 - Version 2: `oids` and `effectIds` are the first ranges the identity authority reserved to the
@@ -84,12 +95,36 @@ written as hex. A receipt's `KEY` holds the same bytes.
 - `node` is the replica the delivery was handed to.
 - `op` is `request` (a keyed request), `lookup` (a status lookup of `key` presenting `binding`),
   `query` (a strict query, with `query` in place of `key` and `binding`: `{"receiver", "selector",
-  "args"}`) or `readStale` (a stale read, §2.3: `query` as a strict query's, and `minimum`, the
-  minimum position `{"lineage", "timeline", "revision"}` or `null`).
+  "args"}`), `readStale` (a stale read, §2.3: `query` as a strict query's, and `minimum`, the
+  minimum position `{"lineage", "timeline", "revision"}` or `null`, always present) or, in version
+  2, `close` (below).
+- A position's `lineage` is the recovery lineage (§6.4.3) as an unsigned integer; a run restores
+  nothing, so one history has one lineage. Its `timeline` and `revision` are the header's timeline
+  and a home revision.
 - `attempt` is the delivery's attempt ID (§1.4: fresh per delivery). `connection` is the channel
   the reply comes back on.
 - A block request names its operation as `"selector": "<block>"` and `"block": "<the code
   identity's hex>"`.
+
+**The invocation `close`** (version 2): a request to close a session at the home.
+
+```json
+{"seq": 7, "time": 12000, "kind": "invoke", "caller": "authority", "connection": 5,
+ "attempt": "d5", "op": "close", "node": 1, "session": 1002, "certified": true}
+```
+
+- `caller` is the requester: the session's own caller, or `authority`, relaying the identity
+  authority's certification that the session is closed at the authority.
+- `session` is the session to close; it has no key and no binding.
+- `certified` (always present) is `true` where the close rests on the authority's certification:
+  the home closes any session on it, recorded there or not, and runs no timer of its own (§1.5
+  'Evidence for closing a session at a home'). `false` is a caller's request, which needs the
+  home's session record, or a statement of the session's issuance that the leader verifies, naming
+  the requester (§1.4 'A caller's close'); the format carries no statement, and a request that has
+  neither is refused (`notAdmitted` with `SessionUnverified`, or `unauthorized` for another caller).
+- Its reply is `closed`, or one of the refusals below. A close commits a `sessionControl` `close`
+  entry; a close of a session already closed commits nothing more (§1.5: a later `SessionClose`
+  changes nothing).
 
 **`reply`**: a reply the caller received. A reply the network dropped is not a `reply`; see
 `dropped`.
@@ -100,7 +135,21 @@ written as hex. A receipt's `KEY` holds the same bytes.
               "receipt": {"hex": "..."}, "effects": [[{"sym": "shipOrder"}, "order-a"]]}}
 ```
 
-`response.kind` is one of the following:
+`response.kind` is one of the following. Which kinds answer which `op`:
+
+| `op` | Its answers |
+|---|---|
+| `request` | `committed`, `rejected`, `requestIdConflict`, `closedSession`, `retiredRequest`, `sessionRetired`; `outcomeUnknown`, `notAdmitted`, `bindingNotRetained`, `redirect`, `malformed`, `unauthorized` |
+| `lookup` | those of `request`, and `unrecorded` |
+| `query` | `read`, `queryFailed`, `mutationRequiresRequest`; `unavailable`, `redirect`, `malformed`, `unauthorized` |
+| `readStale` | `stale`, `queryFailed`, `mutationRequiresRequest`; `noCachedValue`, `unavailable`, `redirect`, `malformed`, `unauthorized` |
+| `close` | `closed`; `notAdmitted`, `outcomeUnknown`, `unavailable`, `redirect`, `malformed`, `unauthorized` |
+
+A keyed delivery is never answered `unavailable`: a response to an attempt or a lookup is
+authoritative, `outcomeUnknown` or `notAdmitted`, and one whose lookup cannot be completed is
+answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a substitute for
+`OutcomeUnknown`").
+
 - `committed` and `rejected`: with `revision`, `receipt` (the canonical bytes of the RCPT,
   edition 16 R7), and either `result` or `reason` (R7's number, 1 to 11) and `detail`. The
   instructions a committed request enqueued are its entry's `effects`; the receipt names their
@@ -110,9 +159,14 @@ written as hex. A receipt's `KEY` holds the same bytes.
 - `outcomeUnknown`.
 - `redirect`: with `leader`, the voter the replica last heard of as leader, or `null` (§2.3: a
   follower redirects; the delivery proposed nothing).
-- `notAdmitted`: with `reason` (a string, e.g. `"QueueFull"`, `"LimitExceeded(transitionBytes)"`,
-  `"AllocationExhausted"`).
-- `bindingNotRetained`, `malformed`, `unauthorized`.
+- `notAdmitted`: with `reason`, a string, the reason the specification names, with a bound in
+  parentheses: `"QueueFull"`, `"LimitExceeded(transitionBytes)"`, `"LimitExceeded(resultBytes)"`
+  (Appendix A, 'Bound exceeded'), `"AllocationExhausted"` (§1.1.1), `"ResourceExhausted"` (§2.4:
+  the general normal budget full), `"BindingNotRetained"` (§6.2), `"SessionUnverified"` (§1.4 'A
+  session at a home', and for a `close`, §1.5). It says that this delivery proposed nothing and will
+  not execute (§1.4). A reason that §1.4 requires recorded is never a refusal.
+- `bindingNotRetained`, `malformed`, `unauthorized`. `bindingNotRetained` means what `notAdmitted`
+  with `"BindingNotRetained"` means.
 - `closedSession` (§1.4 rule 4): the key's session is closed at the home and the key has no
   completion.
 - `retiredRequest` (§1.4 rule 2): with `disposition`, `"wasCommitted"` or `"wasRejected"`, the
@@ -121,13 +175,27 @@ written as hex. A receipt's `KEY` holds the same bytes.
 - `sessionRetired` (§1.4 rule 1): with `disposition`, `"noAdmissions"`, `"hadAdmissions"` or
   `null`, the session's disposition from the record of the compaction that retired it, or none
   once that record is dropped (§1.5).
-- For a query: `read` (with `result` and `revision`), `queryFailed` (with `reason` and `detail`),
-  `unavailable` and `mutationRequiresRequest`.
-- For a stale read: `stale` (with `result`, and the state it was read at: `revision`, `timeline`,
-  `lineage`; §2.3: the query's result at that revision of the serial history, never an entry not
-  committed or two revisions mixed), `noCachedValue` (the replica has not reached the minimum
-  position, or it names another lineage or timeline), and a query's other answers. A stale read
-  proposes no entry.
+- For a query: `read` (with `result` and `revision`, the revision of its logged observation),
+  `queryFailed` (with `reason` and `detail`; its `NoOp` orders it, §2.3), `mutationRequiresRequest`
+  (the query would store: a query stores nothing, §2.3; its `NoOp` orders it), and `unavailable`
+  (§2.3: a strict read unable to meet its contract, or §2.4's `Unavailable(resourceExhausted)`; the
+  format writes no reason). None of `unavailable` says anything of the home's state.
+- For a stale read (§2.3 'Stale reads'): `stale`, with `result` and the state it was read at,
+  `revision`, `timeline` and `lineage`: the query's result against the home's state at that
+  revision, which is committed and applied, so in the log, in the home's timeline; never an entry
+  not committed, nor two revisions mixed; with a `minimum`, in its lineage and timeline at a
+  revision no lower than its revision. `noCachedValue`: the replica holds no applied state of the home at the
+  minimum position, or the minimum names another lineage or timeline, or the replica lacks the code;
+  it says nothing of the state. And a query's `queryFailed` and `mutationRequiresRequest`, the
+  query's answer at one revision the replica holds, no lower than the minimum, which the reply does
+  not name, and `unavailable` (§2.3: a bound passed, or the replica refuses under load). A stale
+  read proposes no entry, is not coalesced, and stands outside every order (§2.3): no logged
+  observation answers it, and a query that would store is answered `mutationRequiresRequest`,
+  never a result. Without a minimum it may read an older state than its caller has seen.
+- For a close (version 2): `closed`, the home has committed the session's close (a
+  `sessionControl` `close` entry in the log), or had committed it before. It stands where the close
+  commits: no key of the session is admitted after it (§1.5 'Closing a session'), and a key with no
+  completion answers `closedSession` until the session is compacted (§1.4 rule 4).
 
 **`dropped`**: the harness dropped a reply (or a delivery) on its way, so the caller saw nothing.
 `{"seq", "kind": "dropped", "connection", "attempt", "what": "reply" | "delivery"}`. It is there
@@ -138,8 +206,9 @@ for the reader; the checker must not need it.
 "corrupt" | "rebuild" | "diverge", "node": 1, "detail": "..."}`: `corrupt` is storage handing back
 other bytes for an acknowledged entry (§2.1), `rebuild` a stopped voter rebuilt from its peers,
 `diverge` a replica's applied version of an object made to differ, which the next transition that
-changes it finds (§2.1). A checker must
-not rely on these either.
+changes it finds (§2.1). A simulated case may name other faults it injects (the histories show,
+among others, `withhold`, `authority`, `suspend` and `damageCheckpoint`), with `node` a voter or
+`null`. A checker must not rely on these either.
 
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be
 committed. The log is evidence where §7.2 says the oracle decides from the committed prefix (an
@@ -211,10 +280,46 @@ This is TESSERA §1.2's example, as `Tessera-Examples` runs it.
   "signal"}, {"sym": "Error"}, "the buyer changed their mind"]`; nothing changes.
 - **Query `count`:** answers `count`.
 
+## The operation specification `shop-1`
+
+The shop of the implementing session's simulated cases (receipts, coalescing, allocation, further
+ranges), in the implementing session's statement.
+- **State:** `items`, a map from a label (a String) to a count (a non-negative Integer), empty at
+  the opening (`"initial": {"items": {}}`); the outbox, an ordered list of instructions.
+- **`stock: label count: n`** (request): an absent label is added with count `n`; a present one's
+  count grows by `n`. The result is the label's count afterwards. What it publishes is left open:
+  the histories show an absent label's stock publishing one object of the map's representation, from
+  the leader's block, and a present label's none.
+- **`ship: n of: label`** (request): an absent label is an application failure (rejected, reason
+  1, its detail not fixed here). A count below `n` is an application failure, rejected with reason
+  1 and detail `[{"sym": "signal"}, {"sym": "Error"}, "not enough <label>"]`; nothing changes.
+  Otherwise the count shrinks by `n`, the instruction `[{"sym": "ship"}, label, n]` goes to the
+  outbox in the same transition, and the result is the instruction's ordinal among the request's
+  effects, 1.
+- **`publishNew: label count: n`** (request): publishes one new deeply immutable object (§1.1.3)
+  under a fresh OID from the leader's block; the state above does not change. The result is a live
+  reference to it, `{"ref": "<oid hex>", "timeline": <the home's>}`: an OID published by no earlier
+  transition, inside the reservations held when the transition commits, and the one OID the
+  completion's `published` names.
+- **`publishPriceList: c of: s`** (request): publishes `c` new deeply immutable objects of about
+  `s` bytes each; the state does not change; the result is `c`.
+- **`bytesOfSize: n`** (request): the state does not change; the result is `n` zero bytes,
+  `{"hex": "00…"}` (at 65,527 bytes its `RES` is the result bound, §7.2's largest receipt).
+- **Query `countOf: label`**: the label's count; for an absent label the query fails (its answer
+  not fixed here).
+- As a query, a request that would store (`stock:count:`, `ship:of:` that would ship, the two
+  publications) stops with `mutationRequiresRequest` (§2.3); `ship:of:` fails as its request is
+  rejected.
+- Work that allocates nothing is never refused with `AllocationExhausted` (§1.1.1, §2.5):
+  `bytesOfSize:` allocates nothing; `ship:of:` takes an effect ID, the publications OIDs.
+
+## Keys
+
 A key runs at most once (§1.4). A retry of a key presenting its binding gets the key's recorded
 response, receipt byte for byte; one presenting another binding gets `requestIdConflict`. Once
 the key is retired, every delivery of it gets `retiredRequest` (§1.4 rule 2), and it never runs
-again (§1.5).
+again (§1.5). Once its session is closed, a key with no completion is never admitted, and answers
+`closedSession` until the session is compacted (§1.4 rule 4, §1.5).
 
 ## How the histories are made
 
