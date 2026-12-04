@@ -9,7 +9,10 @@ and commands, the branch's hood items H1 to H13 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
-## TM5 — Phase 0b, several homes (in progress)
+## TM5 — Phase 0b's staging, several homes (in progress)
+
+The staging half of Phase 0b, with several homes in a group and several groups in the simulated
+world (decisions T49 to T52; ADR-T01's notes of TM5).
 
 ### Under the hood
 

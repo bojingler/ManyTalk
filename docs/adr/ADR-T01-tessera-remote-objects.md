@@ -3199,3 +3199,88 @@ now only `deploying.md` said not to.
   named the directory canonical, in its verbatim form (`\\?\C:\…`); it now names the directory
   as it was given, as `data_directory`'s errors do.
 
+
+## Implementation notes of TM5 (Phase 0b's staging, several homes; from 2026-12-04)
+
+TM5's design round (2026-12-04 07:00 to 07:55): the session read §1.2, §2.3, §2.5, §6.2, §7.1,
+§7.2's staging cases, §7.8 and Appendix A, beside an agent's requirements extract and an agent's
+survey of the tree.
+
+**Decided by the administrator (2026-12-04, about 07:55):**
+
+- **T49, the scope.** TM5 builds the staging half of Phase 0b (L2045) on the open stub suite,
+  TS-0. The trust half (enrollment, renewal, key rotation, the rises of the floor and the floor
+  statements after the first, revocation, re-attestation, and relayed signed statements of
+  staging) stays in TM7, where H8 brings real signatures. A rise of the floor comes in TM5 as
+  the stub suite refusing a signer from a point on, which is how §7.8 models it (L2788). TM5
+  claims "Phase 0b's staging", never "Phase 0b".
+- **T50, several groups.** The simulated world hosts several groups over the same three nodes,
+  with a static directory from home to group and a transport between groups. The cases that
+  need a silent or loaded other group run with a second group (finding 1 below), and the
+  conformance report and MT-P0-1 state that as a gate configuration beyond P0-default-22's one
+  group.
+- **T51, the cache.** The optional cache of verified objects and facts (§1.2 rule 8, L515) is
+  built, within the 12 MiB of staging memory beside the places, evictable when no attempt holds
+  an entry, and dropped on a rise of the floor; §7.2's cache variants run. (The session had
+  recommended leaving it out.)
+- **T52, across processes.** One run: two homes of one group on three node processes, one
+  staging a declared read from the other. Several groups across processes wait.
+
+**Findings against the text** (for the administrator; not acted on):
+
+1. **One group, and cases that need two.** P0-default-22 has one group of three voters (L3257)
+   and up to 64 homes (L3258), and Phase 0b adds "more than one home in the group" (L2045). In
+   one group every home has the same leader, which is a replica, and so a supplier, of every
+   home. Yet §7.2 declares objects "whose only suppliers are a group that does not answer"
+   (L2248, L2252), §1.2 has a home whose leader cannot be reached while the staging home's can
+   (L461), and §7.8 loads "the home of an object" while "another home" stages (L2804). None of
+   these can happen within one group. The port runs them with a second group (T50).
+2. **`NotYetPublished` on an observation: 0b or Phase 3?** Row L2115 assigns "`NotYetPublished`
+   on an observation of publication" to Phase 3; L2045 and row L2097 put observations of
+   publication in 0b, and the one-timeline cases L2264–2303 need them. The port reads 0b.
+3. **The dependency set and staged reads.** The transition charge counts 32 bytes for each
+   object of the turn's dependency set (L589, L3274); whether a staged object of another home
+   that the turn reads belongs to it is not said. The port keeps no read set (difference 4):
+   its dependency set is what the entry records, staged objects are not recorded, and they are
+   not charged.
+4. **`CrossHomeTransaction`'s home.** L357 and L2363 say the rejection identifies the mutable
+   object and its home; REJ reason 3's detail is a qualified reference alone (A1 L277). The port
+   encodes what A1 says.
+5. **Which revision a `NotYetPublished` or `ObjectGone` of the turn's own home names**: "the
+   position of the read" (L463, L2224) or "the revision at which the turn is recorded" (L467).
+   They can differ after a change of leader (L249, L2225, L2266). Since 0a the port names the
+   applied revision that the evaluation read (`TesseraHome>>unpublished:`).
+6. **No entry type for an observation of publication** (L918, L928; OBS has kinds 1 and 2, A1
+   L299), and L973 makes it no compared record: the port's history format gains a record of its
+   own.
+7. **"At most twice"** (L460) leaves out the further waits after a floor refusal that L457 and
+   L967 count. Wording only.
+8. Collected members appear in cases of a step in which deletion is disabled (L2296, L2297,
+   L2300; L3311, L482). The port skips those parts and says so.
+
+**What the port decides itself:**
+
+- **Batches stay off** in the implementation (`maxBatch = 1`; optional for Phase 0 conformance,
+  L2082, L2110). The batch reruns of §7.2 and §7.8 run in the model, as in TM4.
+- **A supplier is a replica of the object's group,** reached through one message path whether it
+  is the stager's own replica of that home or another machine's. The stager prefers its own
+  replica and falls back to the others, so that a lagging replica and a fetch's least revision
+  (L458) are exercised within one group too.
+- **Staged objects are decoded into read-only copies for the turn,** held per attempt apart from
+  the home table, which takes no other home's OID. Inside the turn a reference to a staged OID
+  materializes as that copy, one form per OID (D's rule), and every other reference to another
+  home's object as a stand-in that answers from what staging found (§1.2 rule 7). A write into a
+  staged copy is an `ImmutabilityViolation` at commit, found in the write set (H2).
+- **Deadlines, probes and the timing of observations** use the log port's `wakeAfter:token:`:
+  simulated ticks in the world, the monotonic clock in a node.
+- **C.4's second actor.** Since TM2 the attempt queue is an object inside the home's actor, not
+  an actor of its own; TM5 keeps it so and gives it the places and each attempt's state.
+- **No hood change is foreseen.** One that appears becomes a slice of its own.
+
+**The slices,** in order (the ROADMAP lists what each brings): 5a several homes in one group,
+with the history format's version 3 and its checker; 5b declared reads and tests within one
+group; 5c several groups; 5d the deadline, places, silence, probes and early shedding; 5e
+observations of publication and lookups; 5f the cache; 5g a rise of the floor; 5h strict
+queries with declared dependencies; 5i the run across processes; then the close-out with
+MT-P0-1's version 2 and a conformance report for 0b's staging. §7.8's staging model is written
+beside them, apart from the implementation (T27's rule).

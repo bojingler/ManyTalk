@@ -23,7 +23,8 @@ Appendix B are beyond this plan's horizon.
   says what was tested; the checker written apart accepts the history of every simulated group
   case and of both gate runs across processes. The pages and the plugin teach modelling, requests,
   testing and running nodes, and the plugin's examples are checked in the project's image.
-- Next is TM5, Phase 0b: several homes, declared dependencies and staging.
+- TM5 is under way (from 2026-12-04): Phase 0b's staging, with several homes in a group and
+  several groups in the simulated world (T49 to T52).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -35,7 +36,7 @@ Appendix B are beyond this plan's horizon.
 | TM2 | Three replicas, simulated in one image | §8's decisive test, the election cases, §2.2's crash case | done 2026-12-01 |
 | TM3 | Three processes on one machine | §8's decisive test across processes | done 2026-12-02 |
 | TM4 | Phase 0a complete | §7.2 and §7.3 for 0a | done 2026-12-04 |
-| TM5 | Phase 0b: several homes | the staging model of §7.8 | |
+| TM5 | Phase 0b's staging: several homes | §7.8's staging model; §7.2's staging cases | in progress |
 | TM6 | Phase 0c | the outbox lifecycle against the test journal and recipient | |
 | TM7 | The security layer (§6.5) | the `TS` vectors, the two-peer run of §7.10 | |
 | TM8 | The merge with `main` | one full check on the exact tree; the hood as separate commits | the administrator's call |
@@ -52,14 +53,33 @@ Appendix B are beyond this plan's horizon.
   period, a close's evidence beyond the session's record, the inclusion lag itself (no wall time
   in a history), and the details `shop-1` leaves open.
 
-## TM5: Phase 0b, several homes
+## TM5: Phase 0b's staging, several homes
 
-- Declared dependencies (`reading:` and `testing:`).
-- Staging by closure bundle, with the supplier's statements verified through the trust seam.
-- Staging places, the deadline, observations of publication, and early shedding.
-- §7.2's staging cases, among them those moved here by name:
-  - `UndeclaredRead` from a deposed leader;
-  - a leader replaced between an attempt's staging and its evaluation.
+The staging half of Phase 0b (T49). The trust layer's half (enrollment, renewal, key rotation,
+the rises of the floor after the first, revocation, re-attestation, relayed signed statements)
+is TM7's; a rise of the floor comes in TM5 as the stub suite refusing a signer. It brings, in
+this order:
+
+- several homes in one group: a checkpoint per home, the group's log compacted through the
+  lowest cut of its homes, administrative `HomeCreate`, a static directory, the history format's
+  version 3 with the checker for it;
+- declared dependencies (`reading:` and `testing:`) and their staging by closure bundle before
+  the slot, the supplier's statements checked through the trust seam, the staged-byte bound,
+  `UndeclaredRead` and `CrossHomeTransaction`;
+- several groups in the simulated world (T50), so that a supplier's group can be silent or
+  loaded while the staging home's is not;
+- the staging deadline, staging places, probes and early shedding;
+- observations of publication and lookups at the identity authority, attempts that await
+  publication, `NotYetPublished` and `ObjectGone` for another home's objects;
+- the optional cache of verified objects and facts (T51);
+- a rise of the floor that drops what was staged under a refused signer;
+- strict queries with declared dependencies;
+- one run across processes: two homes of one group on three node processes (T52);
+- §7.8's staging model in stateright, written apart from the implementation.
+
+§7.2's staging cases come with these, among them those moved here by name: `UndeclaredRead` from
+a deposed leader, and a leader replaced between an attempt's staging and its evaluation. The
+batch reruns run in the model; the implementation keeps `maxBatch = 1`.
 
 ## TM6: Phase 0c
 
