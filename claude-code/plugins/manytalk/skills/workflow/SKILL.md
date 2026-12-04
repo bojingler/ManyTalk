@@ -8,7 +8,8 @@ description: >-
   manytalk test --project. Use first, before reading, changing, evaluating or testing code in a
   ManyTalk application project (a project.st at its root), and whenever a tool's reply is
   refused, stale, closed or not written, carries notices of other writers' changes, or is
-  dependenciesChanged, declined or awaitingApproval.
+  dependenciesChanged, declined or awaitingApproval; and when the user asks for more workers, the
+  parallel executor or the JIT in the image.
 allowed-tools:
   - mcp__plugin_manytalk_image__image_info
   - mcp__plugin_manytalk_image__inspect
@@ -213,7 +214,7 @@ Which tool for what:
   what changed on disk into the image call `adopt_changes`, which asks the user (section 10); a
   package's `package.st` is taken in too, its requirements and comment as `define_package` would
   set them. After an edit of `project.st`, of a package's policies or `#globals`, or a package
-  added or removed on disk, reconnect the server in `/mcp` (an attached server: ask the user to
+  added or removed on disk, ask the user to reconnect the server in `/mcp` (an attached server: to
   restart it); change a loaded package's record with `define_package` on its base.
 
 ## 5. Limits, cancelling and long work
@@ -400,3 +401,48 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   the user, report the change to the user and ask what to do; never act on it unasked.
 - **Between turns** the plugin's prompt hook may add a reminder such as "2 changes by other
   writers to code that workspace 3 depends on": call a tool naming that workspace to read them.
+
+## 11. The executor: more workers, the JIT
+
+`image_info`'s `executor` and `workers` say what runs the image. The plugin's server passes no
+runtime option, and the plugin has none for one: the reference executor, one worker for every
+process, task scope, parallel collection and actor, every scheduling decision drawn from seed 1,
+and no JIT. Concurrent code is correct there but gains no speed: never judge its speed in this
+image. When the user asks for more workers or the JIT, the guide's section 5.2
+(`docs/claude-code.md` in the release) is the procedure:
+
+1. Ask the user to commit first, or show them `git status`: the new server builds a fresh image
+   from the files, and what only this image holds is gone.
+2. Write the entry under `mcpServers` in the project's `.mcp.json`, beside what is there (if an
+   entry of the project's own already serves it, change its `args`):
+
+   ```json
+   "manytalk": {
+     "command": "manytalk",
+     "args": ["mcp", "--project", "${CLAUDE_PROJECT_DIR:-.}", "--writer", "ClaudeMCP",
+              "--workers", "4"],
+     "timeout": 1560000
+   }
+   ```
+
+   `--workers N` or `--parallel`; `--jit on` only beside one of them, never alone (a usage error:
+   the server does not start). `command` is the plugin's binary; add `--browser on` or
+   `--watch on`, or the user's own `--writer`, where they set the plugin's options so.
+3. Copy the plugin's hooks — `checkpoint` at `Stop` and at `UserPromptSubmit`, `notices` at
+   `UserPromptSubmit` — into the project's `.claude/settings.json` with `"server": "manytalk"`
+   (the guide's section 5.1 has the block), merged beside what is there.
+4. Tell the user what is theirs, and that nothing changes until they do it: turn
+   `plugin:manytalk:image` off in `/mcp` (or disable the plugin for themselves,
+   `claude plugin disable manytalk@manytalk --scope local` and `/reload-plugins`, which takes these
+   skills along); approve the new project server when Claude Code asks; then **Reconnect**
+   `manytalk` in `/mcp`, or, if `/mcp` does not list it, start a new session. You cannot reconnect
+   a server. Never edit Claude Code's own state (`~/.claude.json`), and never stop a server
+   process yourself.
+5. Afterwards the tools are `mcp__manytalk__<tool>`. Call `image_info` there: `executor`
+   `parallel`, the `workers`, `readOnly` null. When `readOnly` names `process <pid> — manytalk mcp,
+   over stdio …`, a server before still runs and holds the project: tell the user to end that
+   process; the new server then takes writing over within seconds.
+
+A later change of the workers is the entry's `args` changed and a Reconnect. Back to the plugin's
+server: remove the entry and the copied hooks, and ask the user to turn it on again in `/mcp` and
+reconnect it, or to start a new session.

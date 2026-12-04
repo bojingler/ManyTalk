@@ -151,6 +151,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **The Claude Code guide says that the plugin's server runs the reference executor, and how to
+  have more workers** (the administrator's decision D170; slice WS-CC4). The plugin passes
+  `manytalk mcp` no runtime option and has no option for one, so its image runs on one worker,
+  every scheduling decision drawn from seed 1, where parallel work gains no speed and the JIT is
+  not available; `image_info`'s `executor` and `workers` say so. The guide's new section 5.2 — and
+  `docs/cli.md`'s `mcp` section, which points there — gives the change: an entry of one's own in
+  the project's `.mcp.json` with `--workers N` or `--parallel` (and `--jit on` beside either), the
+  plugin's server turned off in `/mcp`, the hooks copied, then a Reconnect or a new session; the
+  user may ask Claude in the session to write the entry and the hooks, and then reconnects. It
+  states what a run showed: a Reconnect takes a changed entry, and a server that outlives it
+  leaves the new one read-only until it is ended. The workflow skill teaches Claude the same steps
+  (its section 11), and the concurrency skill says which executor the live image runs. No
+  manifest, option or behaviour changed.
 - **`docs/web-tools.md` in two parts, with a screenshot of each tab** (the administrator's request
   of 2026-12-02; slice WS-K57). *Using the tools*, for the user of the page: starting and stopping
   the server, the URL and its token, the main menu as a table, and one section per tab — Browser,
