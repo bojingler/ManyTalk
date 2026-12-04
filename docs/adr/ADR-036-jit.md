@@ -2186,3 +2186,63 @@ The `jit-stats:` lines of steps 2 to 5 are the visit's record of the counts. Wha
 the encodings, the frame and Microsoft's convention as the processor executes them, the dual mapping
 with W^X and the guard's test, B.6's `cpuid` paths, B.7 on both of Windows' arms, and compiled
 code's outcomes equal to the interpreter's under every stress check.sh runs on the Mac.
+
+**The review's findings, fixed on `ws-j2b`** (slice WS-J2b, 2026-12-04; the independent review of
+b404578b found nothing to fix before a merge, one should-fix and five notes). *The design, written
+before the code* (04:59):
+
+- *Unwind data for the region* (the should-fix). Windows' unwinder finds no function entry for an
+  address in the region and takes its frame for a leaf's (the return address at `rsp`), so a stack
+  walk from compiled code, or from a helper below it, reads the entry frame's unwritten bytes: crash
+  reports and debuggers show garbage, and no walk reaches the Rust frames that entered the code.
+  The region now registers a function table when it is made (`RtlAddFunctionTable`, kernel32's,
+  `raw-dylib`) and removes it before it is unmapped (`RtlDeleteFunctionTable`). Every address of
+  the region has one of two frame shapes, compiled code never moving `rsp`: the entry's — eight
+  pushes and 40 bytes — and, inside the helper trampoline, 80 bytes more. Four `RUNTIME_FUNCTION`s,
+  sorted, their offsets from the executable view's base:
+  1. the entry and the exit (the region's start to the helper trampoline): the primary
+     `UNWIND_INFO`, the entry's prologue in Microsoft's codes — `UWOP_PUSH_NONVOL` for rbx, rbp,
+     rdi, rsi and r12 to r15, `UWOP_ALLOC_SMALL` for the 40 bytes, each at the end of its
+     instruction as the encoder placed it, so that the codes cannot drift from the bytes —; the
+     exit's write-back runs at the entry's depth, and its `add rsp, 40`, pops and `ret` are the
+     epilogue the unwinder recognises;
+  2. the helper trampoline up to its `add rsp, 80`: a secondary `UNWIND_INFO`
+     (`UNW_FLAG_CHAININFO`), `UWOP_ALLOC_SMALL` 80 at the end of its `sub rsp, 80`, chained to the
+     first, so that a helper's return address there unwinds the 80 bytes, then the entry's frame;
+  3. the rest of the helper trampoline (the answer's dispatch, `cpuid`, the jumps back and to the
+     exit), at the entry's depth: an `UNWIND_INFO` of no code chained to the first;
+  4. the compiled code, from the end of the trampolines' page to the region's end, every method,
+     block and continuation at the entry's depth: the third's `UNWIND_INFO`.
+
+  The infos and the table lie in the trampolines' page after their bytes (a `RUNTIME_FUNCTION`
+  names its info by a 32-bit offset above the base), written and published with them, never
+  written again: the flush keeps that page. No handler is named — the region handles no exception;
+  a walk passes through it. `mt-platform`'s `CodeRegion` gains `register_unwind`, on Windows on
+  x86-64 alone and `unsafe` (its caller vouches for the table), and its drop the removal;
+  `compile_x64`'s `unwind_data` builds the bytes, tested as bytes on every system; `Region::new`
+  registers them on Windows on x86-64. The test: a runtime's `create_block`, called through the
+  helper trampoline from compiled code, captures the thread's stack (`RtlCaptureStackBackTrace`,
+  one more kernel32 function, declared in the test alone), and the frames below the test's own
+  function, captured before it entered the code, must follow a return address in the region: the
+  walk passes the trampolines and reaches the Rust test.
+- *The 1655 path* (note 4): the ACG child test also asks for the mapping with the policy read
+  skipped (a test-only path of `imp::map`), so that the system's own refusal of the mapping, error
+  1655, gives C.1's reason too — beside the policy read's, which it gave before.
+- *`check.sh`* (note 5): the JIT's gates decide by rustc's host triple (`rustc -vV`), not `uname
+  -sm`: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` run them; x64 Git emulated on Windows
+  on arm64 answers `MINGW64_NT-… x86_64`, but its toolchain is `aarch64-pc-windows-msvc`: it skips,
+  as everything else does, the skip line naming the triple.
+- *The two tests that run code directly* (note 6), `published_42`'s and the special selectors':
+  each states why it needs no serialising step. On x86-64 one thread writes the code and runs it —
+  the Intel SDM's self-modifying code (Vol. 3A 8.1.3, its first option: a jump to the new code,
+  here the call through a pointer; the processor detects the store by its physical address, the
+  store through the writable view included) —, and the second thread of `published_42`'s test runs
+  only code published before it was spawned. `cpuid` belongs where another thread wrote the code,
+  as B.6 places it.
+- *The send's second read of the method pair* (note 3): left, and said in the code. arm64 keeps the
+  two words in registers from the check to the stores; x86-64 has none free there (rax, rcx, rdx, r8
+  to r11 and rbp all carry the send's state), and matching it would reorder the checks, which is not
+  mechanical. Nothing writes the pair between the reads: the table's pairs are written at an index
+  added before any inline cache names it, and a collection, which may clear them, runs in a stop
+  that compiled code does not reach between the two reads — so the second read gives the first's
+  value.
