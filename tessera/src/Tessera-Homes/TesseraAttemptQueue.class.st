@@ -1,10 +1,10 @@
 "I am a leader's attempt queue with its waiting groups (TESSERA §6.2, 'Retries are entries, so attempts are coalesced by key'): a request key has at most two groups, its attempt in progress and its status lookups, a query key one; each group holds one position, in the order the groups were formed, and at most positionBound positions are held (P0-default-22: 1,024); a group holds at most groupBound members (64). join:digest:kind:key:head: places a delivery: it joins its group (#joined), forms one with a position of its own (#formed), or finds no room (#groupFull, #queueFull), which the home answers as §6.2 says. A group that stages nothing is ready at once; an attempt that declares objects of other homes waits at its position for a staging place, stages, and is ready once its staging is complete (TesseraWaitingGroup staging; §1.2 rules 3 to 8, TM5's slice 5b3). placesFor: gives the free places to the groups that wait for one in the order of their positions (rule 8), and next is the ready group with the earliest position (§2.5 claim 2: an attempt that stages does not hold up the ready ones behind it). A fetch is named by a token of mine (nextToken), unique for the queue's life, so that a reply to a fetch of a group that has gone, or of an earlier attempt of the same key, finds no staging that waits for it and is discarded (stagingOf:); so is a staging's pass, which the wake of its deadline names, so that a wake for a pass that has gone finds none (stagingOfPass:; TM5's slice 5b3b), and a probe (TM5's slice 5d2). No attempt awaits another machine in the slot, so a full queue refuses the delivery itself, unless an attempt waits at its position for another home's observation holding no place: then the one of those with the latest position gives way (latestAwaiting; TesseraHome giveWay; §6.2, 'A full queue'; TM5's slice 5e3b). An attempt whose session closes before it proposes leaves its group to the key's lookups, joining their group or becoming it at its position (convertToLookup:; §6.2, 'When a session closes'; TM5's slice 5e3c). The home decides which group a delivery joins (TesseraHome receive:), since that depends on its applied state.
 
-What the places did (TM5's slice 5d1), leader memory as I am: holds keeps the records of the last 64 holds given up (TesseraStaging holdReleasedAt:, noteHold:), from which a run reports how long a place was held, beside the staging deadline and the evaluation that followed (§7.2 L2263), and how long an attempt waited for one; discarded counts the replies discarded unread because no staging or probe awaited them (noteDiscarded; §1.2 rule 6, 'The staging deadline'). probes is the leader's record of its probes and of the attempts it shed early (TesseraProbes; §1.2 rule 8; TM5's slice 5d2). publications holds the requests for observations of publication that other homes sent, which take no position of mine (TesseraPublicationRequests; §2.3, 'No queue'; TM5's slice 5e1). requester is the record of the requests for observations of publication this leader sent to other homes, at most one outstanding to each, named by tokens of mine so that they order among the passes of the stagings (TesseraObservationRequester; §2.3, 'One request at a time from a staging home'; TM5's slice 5e2)."
+What the places did (TM5's slice 5d1), leader memory as I am: holds keeps the records of the last 64 holds given up (TesseraStaging holdReleasedAt:, noteHold:), from which a run reports how long a place was held, beside the staging deadline and the evaluation that followed (§7.2 L2263), and how long an attempt waited for one; discarded counts the replies discarded unread because no staging or probe awaited them (noteDiscarded; §1.2 rule 6, 'The staging deadline'). probes is the leader's record of its probes and of the attempts it shed early (TesseraProbes; §1.2 rule 8; TM5's slice 5d2). publications holds the requests for observations of publication that other homes sent, which take no position of mine (TesseraPublicationRequests; §2.3, 'No queue'; TM5's slice 5e1). requester is the record of the requests for observations of publication this leader sent to other homes, at most one outstanding to each, named by tokens of mine so that they order among the passes of the stagings (TesseraObservationRequester; §2.3, 'One request at a time from a staging home'; TM5's slice 5e2). workDue says that a tick of the ledger was proposed while the home's entry was unresolved (TesseraHome wakeWhileEntryWaits:; §1.2, a tick takes no part in the slot), so that the retirements and compactions it may have made due wait for the slot and are taken before its next group (noteWorkDue, takeWorkDue; TesseraHome serveNext; TM5's slice 5e5a). ahead keeps the log positions { index. term } of the home's entries its voter appended that nobody waits for — ticks and inclusion records (noteAhead:) —, so that an entry the leader proposes after them names the revision it will be applied at, every applied entry advancing the revision (aheadAfter:term:; TesseraHome nextRevision; decision T17; TM5's slice 5e5a)."
 Class {
 	#name : #TesseraAttemptQueue,
 	#superclass : #IdentityObject,
-	#instVars : [ 'positions', 'groups', 'positionBound', 'groupBound', 'tokens', 'holds', 'discarded', 'probes', 'publications', 'requester' ],
+	#instVars : [ 'positions', 'groups', 'positionBound', 'groupBound', 'tokens', 'holds', 'discarded', 'probes', 'publications', 'requester', 'workDue', 'ahead' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -63,7 +63,9 @@ TesseraAttemptQueue >> setPositions: aPositionBound groupsOf: aGroupBound [
 	discarded := 0.
 	probes := TesseraProbes empty.
 	publications := TesseraPublicationRequests empty.
-	requester := TesseraObservationRequester empty
+	requester := TesseraObservationRequester empty.
+	workDue := false.
+	ahead := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -179,4 +181,31 @@ TesseraAttemptQueue >> convertToLookup: aGroup [
 		^ positions remove: aGroup ifAbsent: [ nil ] ].
 	aGroup becomeLookup.
 	groups at: (self slotOf: #lookup key: aGroup keyDigest) put: aGroup
+]
+
+{ #category : #serving }
+TesseraAttemptQueue >> noteWorkDue [
+	"A tick was proposed while the home's entry was unresolved (TesseraHome wakeWhileEntryWaits:): what it may have made due — retirements, compactions — takes the slot before its next group (takeWorkDue; TM5's slice 5e5a)."
+	workDue := true
+]
+
+{ #category : #serving }
+TesseraAttemptQueue >> takeWorkDue [
+	"Whether a tick proposed while an entry was unresolved may have made work due that takes the slot (noteWorkDue); answered once."
+	workDue == true ifFalse: [ ^ false ].
+	workDue := false.
+	^ true
+]
+
+{ #category : #serving }
+TesseraAttemptQueue >> aheadAfter: anIndex term: aTerm [
+	"How many of the entries noted ahead (noteAhead:after:) are of aTerm, the leader's, and lie past anIndex, the index the home applied through: entries of the home in its log before any entry the leader proposes now, not applied yet (TesseraHome nextRevision). Changes nothing, so that a turn's evaluation may ask inside its transaction."
+	^ ahead count: [ :each | each last = aTerm and: [ each first > anIndex ] ]
+]
+
+{ #category : #serving }
+TesseraAttemptQueue >> noteAhead: aPosition after: anIndex [
+	"The voter appended an entry of the home that nobody waits for — a tick, an inclusion record — at aPosition { index. term }, or appended nothing (nil): the entries the leader proposes later are applied after it (aheadAfter:term:). Those through anIndex, the index the home applied through, and those of another term, which a later term's readiness entry follows or a new leader dropped, are forgotten."
+	aPosition ifNil: [ ^ self ].
+	ahead := (ahead select: [ :each | each last = aPosition last and: [ each first > anIndex ] ]) , { aPosition }
 ]

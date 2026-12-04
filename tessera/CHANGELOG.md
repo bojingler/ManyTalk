@@ -331,6 +331,66 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   that `manytalk test`, which takes every `test*` selector of a class's chain, no longer runs
   `TesseraSeveralGroupsTest`'s eleven cases again under `TesseraLookupTest`.
 
+### Observations under load, and ticks while an entry waits (slice 5e5a)
+
+- **Observations under load** (§2.3, 'No queue', 'Within two entries', 'Coalesced'; §7.2 L2289,
+  L2290; `TesseraObservationLoadTest`): the home B's attempt queue is kept full of its own
+  callers' ready attempts, a restock delivered every four ticks, more often than B commits (the
+  `QueueFull` refusals are the evidence), for longer than ten staging deadlines, while keys at A,
+  and at a further home C of the second group, declare OIDs of B under which nothing is
+  published. Each is decided `Rejected(NotYetPublished)` at its first attempt, each request is
+  answered by an observation within two of B's state-dependent entries, the requests A sent are
+  the requests B received, and B's queue is at its limit at each receipt but for the one position
+  a commit may have freed. B's leader keeps with each request the ticks and the positions held at
+  its receipt: `TesseraHome publicationRecords` gives `{ revision. requests answered. most slot
+  entries since a receipt. most ticks since a receipt. fewest positions held at a receipt }`, the
+  ticks apart from the entries (`TesseraPublicationRequests` version 2). The scales — nine
+  positions, A's deadline 100 ms (`TesseraSeveralGroupsCase secondDeadlineMicros`, a second as
+  before), B's ticks 128 ms, 24 keys from each of A and C in place of a thousand — are a gate
+  run's (`docs/profile.md`).
+- **A tick while an entry waits** (§1.2: a tick takes no part in the slot and may be proposed
+  while an entry of the home is unresolved; §1.5: at least once in every tick interval while
+  anything waits). L2289's run with B's commits slowed found that a home whose queue stays full
+  appended no tick at all: its turn waits for its entry, the simulated world put off every event
+  of a replica whose proposal waits, and a turn that ends with work left was served again before
+  the wake it had put off. A wake of the ledger's schedule that falls due while the turn waits
+  now reaches that turn on its proposal's reply cell — in the simulated world with the baton
+  (`TesseraWorld wakeWaiting:token:`, given back by `yieldWaitingFrom:incarnation:`), in a node's
+  process while the cell is empty (`TesseraNodeLoop wakeWaitingProposal:`) — through the ports'
+  `propose:home:payload:whileWaiting:`, which replaces `propose:home:payload:` (the one-replica
+  log's ignores the block). The home proposes the tick (`TesseraHome wakeWhileEntryWaits:`), and
+  the retirements and compactions it may make due take the slot before its next group
+  (`takeDueWork`; `TesseraAttemptQueue` version 2, `workDue`). Other wakes still wait for the
+  turn's end.
+- **Retirement and session compaction are counted entries** (§1.2's state-dependent entries,
+  §2.3, 'Within two entries'): RET and SRT take the slot as TRN, OBV, NOP, SCL and OBP do, so they
+  are counted as they are applied, and an observation of publication that is due takes the slot
+  before each of them (`TesseraHome observeIfDue`, from `retireDue` and `compactDue`). Before, a
+  request received in the turn after an observation, which served a group, could see a wake
+  commit a retirement before its own observation, which then came third, and the record did not
+  count the retirement. No case of its own yet: T_retire is at least 60 s in a gate run.
+- **The revision an entry names counts what the leader appended ahead of it** (§2.3; decision T17:
+  every applied entry advances the home's revision, ticks and inclusion records too). With ticks
+  proposed while an entry waits, the run with B's commits slowed found an OBP naming a revision
+  other than the one it was applied at: a tick appended before it advanced the revision first.
+  The proposal of a tick or an inclusion record now answers its position `{ index. term }`, or
+  nil where nothing was appended (the ports' `proposeTickFor:` and `proposeInclusion:`; in the
+  simulated world `proposeTick:replica:incarnation:replyTo:` and its inclusion's form, in a node's
+  process `#tick` and `#inclusion` on a reply cell), the leader's queue keeps those past the
+  applied index (`TesseraAttemptQueue` version 3, `ahead`, `noteAhead:after:`,
+  `aheadAfter:term:`), and `TesseraHome nextRevision` — the applied revision, one, and those of
+  the leader's term still to apply — is the revision of an OBP, of a strict query's and a status
+  lookup's OBV, and of a turn's `Rejected(NotYetPublished)` for an OID that no home holds.
+- **What the simulated world puts off for a waiting replica waits apart** (`TesseraWorld` version 3,
+  `deferred`): an event for a replica whose turn waits for its proposal — a notice to apply, a
+  wake other than the ledger's, an opening, an armed crash point, a test's probe or checkpoint —
+  was scheduled again a tick later, and again, so that every tick a slow commit waited cost the
+  run an event for each one put off: the slowed L2289 case took 15,164 events and ran past
+  the reference executor's step budget. Such events are now kept in the order they came
+  (`putOff:for:`) and scheduled a tick after the proposal is answered or the voter crashes
+  (`releasePutOff:`), the tick at which trying again first found the proposal gone: the same
+  case takes 5,299 events, with the same observations, ticks, commits and refusals.
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the

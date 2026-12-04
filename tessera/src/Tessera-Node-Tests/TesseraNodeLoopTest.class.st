@@ -85,7 +85,8 @@ TesseraNodeLoopTest >> testAStoppedLoopIsAnsweredByThePortItself [
 	port := (addresses at: 1) newPort.
 	self assert: port committedIndex equals: 0.
 	self assert: (port leaderTermFor: nil) equals: #notLeader.
-	self should: [ port propose: #noOp home: 1 payload: #[] ] raise: TesseraCrash
+	self assert: (port proposeTickFor: 1) equals: nil.
+	self should: [ port propose: #noOp home: 1 payload: #[] whileWaiting: [ :token | nil ] ] raise: TesseraCrash
 ]
 
 { #category : #tests }

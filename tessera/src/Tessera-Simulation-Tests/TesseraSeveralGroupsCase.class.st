@@ -1,4 +1,4 @@
-"The ground the tests of several groups in one simulated world stand on (TM5's slice 5c; T50, a gate configuration beyond P0-default-22's one group), abstract, with no tests of its own, so that each case runs once (TesseraSeveralGroupsTest, TesseraLookupTest): two groups of three voters on the same three machines (groupCount), the shop fixture of Tessera-Homes-Tests at the root of a home in each. setUp opens the case's home in the first group, then a second (second, its root secondRoot, a stand-in of it secondTarget) in the second group, whose staging deadline is one second, so that a staging that nothing answers ends within a run of the cases. The helpers publish the first home's catalogue (publishCatalogue), fetch from a replica of a home (fetch:at:home:, replicaOf:on:), submit or deliver at the second group's homes (atSecond:with:reading:token:attempt:, submitToSecond:, deliver:toSecondGroupHome:, deliver:operation:toSecondGroupHome:), ask the second group's leader's replica of a home for a report or a record (askSecondGroupHome:selector:), and have the first group lose its quorum keeping one supplier (loseFirstGroupsQuorumKeepingTheSupplierOf:)."
+"The ground the tests of several groups in one simulated world stand on (TM5's slice 5c; T50, a gate configuration beyond P0-default-22's one group), abstract, with no tests of its own, so that each case runs once (TesseraSeveralGroupsTest, TesseraLookupTest, TesseraObservationLoadTest): two groups of three voters on the same three machines (groupCount), the shop fixture of Tessera-Homes-Tests at the root of a home in each. setUp opens the case's home in the first group, then a second (second, its root secondRoot, a stand-in of it secondTarget) in the second group, whose staging deadline is one second (secondDeadlineMicros, which a case under load scales), so that a staging that nothing answers ends within a run of the cases. The helpers publish the first home's catalogue (publishCatalogue), fetch from a replica of a home (fetch:at:home:, replicaOf:on:), submit or deliver at the second group's homes (atSecond:with:reading:token:attempt:, submitToSecond:, deliver:toSecondGroupHome:, deliver:operation:toSecondGroupHome:), ask the second group's leader's replica of a home for a report or a record (askSecondGroupHome:selector:), and have the first group lose its quorum keeping one supplier (loseFirstGroupsQuorumKeepingTheSupplierOf:)."
 Class {
 	#name : #TesseraSeveralGroupsCase,
 	#superclass : #TesseraGroupCase,
@@ -87,7 +87,7 @@ TesseraSeveralGroupsCase >> rootClass [
 { #category : #running }
 TesseraSeveralGroupsCase >> setUp [
 	super setUp.
-	second := (self newHomeConfigurationInGroup: ((self ask: #groupNames) at: 2)) withStagedBytes: TesseraProfile gateStagedBytes places: 4 deadline: 1000000.
+	second := (self newHomeConfigurationInGroup: ((self ask: #groupNames) at: 2)) withStagedBytes: TesseraProfile gateStagedBytes places: 4 deadline: self secondDeadlineMicros.
 	secondRoot := self openHome: second.
 	secondTarget := RemoteStandIn for: (Smalltalk at: self rootClass) oid: secondRoot oid timeline: 1
 ]
@@ -100,4 +100,10 @@ TesseraSeveralGroupsCase >> submitToSecond: anAttempt [
 	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { anAttempt. #submit:. self leaderOfGroup: 2. second home. self now. replies reference } asReadOnlyCopy) observation value.
 	self runFor: 3000.
 	^ self responseOn: replies
+]
+
+{ #category : #running }
+TesseraSeveralGroupsCase >> secondDeadlineMicros [
+	"The second home's staging deadline: one second, so that a staging that nothing answers ends within a run of the cases; a case under load scales it, and reports it (TesseraObservationLoadTest)."
+	^ 1000000
 ]

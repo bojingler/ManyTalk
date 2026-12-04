@@ -1,4 +1,4 @@
-"I am a home replica's port to its voter in a simulated world (the TESSERA session's TM2 world design), an object of the home's actor. Every call names my replica, { node. home } (TesseraWorld replicaOf:home:; several homes in one group since TM5's slice 5a2), and the incarnation of its voter. A question to the voter is a message to the world with a reply cell, a SharedQueue the home then waits on: propose:home:payload: (the home yields the baton while its entry waits; answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint, committedIndex, entriesFrom: (the committed entries, every home's, verified, or #compacted when the voter's log dropped some of them with a compacted prefix), blocksOf:after: (the payloads of a home's allocation blocks in the voter's log after an index, committed or not, or #compacted: a new leader takes its block above them, TesseraHome ensureReady), and for full checkpoints (TM4's slice 4b) storeCheckpoint:home:cut:, holders and storedCheckpointOf: (the copy of a home the voter's store holds; a copy per home since TM5's slice 5a1). reply:delivery:, yield and crashed tell the world without waiting, and so do the ledger's proposeTickFor: and wakeAfter:token: (§1.5), proposeInclusion: and compactThrough: (the voter's store drops its log's prefix through an inclusion record's cut, TM4's slice 4b2), and wantRange:, a request for a further range of the home's reservations that the world carries to the identity authority, its answer coming back as worldRangeGranted: (TM4's slice 4f5), and fetch:home:token:, a staging's fetch that the world carries to a replica of the fetched object's home on my voter, its answer coming back as worldFetched:token: (TM5's slice 5b3); groupOf: asks the world for the group the static directory places a home in. Crash points are armed in me (arm:) and checked here (crashPoint:), so that the home asks nothing of the world from inside a transaction, where an actor's send is refused."
+"I am a home replica's port to its voter in a simulated world (the TESSERA session's TM2 world design), an object of the home's actor. Every call names my replica, { node. home } (TesseraWorld replicaOf:home:; several homes in one group since TM5's slice 5a2), and the incarnation of its voter. A question to the voter is a message to the world with a reply cell, a SharedQueue the home then waits on: propose:home:payload:whileWaiting: (the home yields the baton while its entry waits; answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost; a wake of the ledger's schedule that falls due meanwhile comes on the same cell with the baton, { #wake. token }, and goes to the block, after which the baton goes back with the entry still waiting, since a tick may be proposed while an entry of the home is unresolved, TM5's slice 5e5a), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint, committedIndex, entriesFrom: (the committed entries, every home's, verified, or #compacted when the voter's log dropped some of them with a compacted prefix), blocksOf:after: (the payloads of a home's allocation blocks in the voter's log after an index, committed or not, or #compacted: a new leader takes its block above them, TesseraHome ensureReady), and for full checkpoints (TM4's slice 4b) storeCheckpoint:home:cut:, holders and storedCheckpointOf: (the copy of a home the voter's store holds; a copy per home since TM5's slice 5a1). proposeTickFor:, the ledger's tick (§1.5), and proposeInclusion: are questions too, answered at once with the position the voter appended the entry at, or nil, nobody waiting for its commit, so that the home's next entry names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a). reply:delivery:, yield and crashed tell the world without waiting, and so do the ledger's wakeAfter:token: (§1.5) and compactThrough: (the voter's store drops its log's prefix through an inclusion record's cut, TM4's slice 4b2), and wantRange:, a request for a further range of the home's reservations that the world carries to the identity authority, its answer coming back as worldRangeGranted: (TM4's slice 4f5), and fetch:home:token:, a staging's fetch that the world carries to a replica of the fetched object's home on my voter, its answer coming back as worldFetched:token: (TM5's slice 5b3); groupOf: asks the world for the group the static directory places a home in. Crash points are armed in me (arm:) and checked here (crashPoint:), so that the home asks nothing of the world from inside a transaction, where an actor's send is refused."
 Class {
 	#name : #TesseraWorldLogPort,
 	#superclass : #IdentityObject,
@@ -55,17 +55,6 @@ TesseraWorldLogPort >> leaderTermFor: aTermOrNil [
 	^ self ask: #leaderTermOf:incarnation:replyTo: with: { replica. incarnation }
 ]
 
-{ #category : #proposing }
-TesseraWorldLogPort >> propose: aType home: aHome payload: someBytes [
-	"Propose to the voter through the world and wait: { index. term } once committed; TesseraLeadershipLost when the voter left leadership first (#lost); TesseraLogExhausted when the voter's store has no room left for the entry's storage class (#exhausted, §2.4), nothing appended; TesseraCrash when this replica's incarnation is gone (#crashed), which ends its turn."
-	| answer |
-	answer := self ask: #propose:home:payload:replica:incarnation:replyTo: with: { aType. aHome. someBytes. replica. incarnation }.
-	answer = #lost ifTrue: [ ^ TesseraLeadershipLost new signal: 'node ' , node printString , ' left leadership before its entry committed' ].
-	answer = #exhausted ifTrue: [ ^ TesseraLogExhausted new signal: (TesseraProfile storageClassOf: aType) ].
-	answer = #crashed ifTrue: [ ^ TesseraCrash new signal: 'node ' , node printString , ' is gone' ].
-	^ answer
-]
-
 { #category : #world }
 TesseraWorldLogPort >> reply: aResponse delivery: anId [
 	world send: #reply:delivery:replica:incarnation: withArguments: { aResponse. anId. replica. incarnation } asReadOnlyCopy
@@ -84,8 +73,8 @@ TesseraWorldLogPort >> yieldServing: aBoolean [
 
 { #category : #ticks }
 TesseraWorldLogPort >> proposeTickFor: aHome [
-	"Have the voter, as leader, append a tick of aHome's ledger (§1.5), taking its commit index and then its timer's reading as it does; nobody waits for its commit, which the replica applies as it applies every entry."
-	world send: #proposeTick:replica:incarnation: withArguments: { aHome. replica. incarnation } asReadOnlyCopy
+	"Have the voter, as leader, append a tick of aHome's ledger (§1.5), taking its commit index and then its timer's reading as it does; answers the tick's position { index. term }, or nil where nothing was appended (TesseraWorld proposeTick:replica:incarnation:replyTo:). Nobody waits for its commit, which the replica applies as it applies every entry."
+	^ self ask: #proposeTick:replica:incarnation:replyTo: with: { aHome. replica. incarnation }
 ]
 
 { #category : #ticks }
@@ -111,8 +100,8 @@ TesseraWorldLogPort >> holders [
 
 { #category : #checkpoints }
 TesseraWorldLogPort >> proposeInclusion: someFields [
-	"Have the voter, as leader, append an inclusion record (INC) for someFields { home. cut. C. holders }, taking its commit index and then its timer's reading as it does (the record carries a tick, §1.5); nobody waits for its commit."
-	world send: #proposeInclusion:replica:incarnation: withArguments: { someFields asReadOnlyCopy. replica. incarnation } asReadOnlyCopy
+	"Have the voter, as leader, append an inclusion record (INC) for someFields { home. cut. C. holders }, taking its commit index and then its timer's reading as it does (the record carries a tick, §1.5); answers its position { index. term }, or nil where nothing was appended. Nobody waits for its commit."
+	^ self ask: #proposeInclusion:replica:incarnation:replyTo: with: { someFields asReadOnlyCopy. replica. incarnation }
 ]
 
 { #category : #checkpoints }
@@ -191,4 +180,21 @@ TesseraWorldLogPort >> lookUp: someOids token: aToken [
 	"A staging leader's lookup at the identity authority of OIDs whose ranges no home it knows holds (§1.2 rule 5, 'An OID that no home holds'; TM5's slice 5e4a), which the world carries to the case's authority (TesseraWorld lookUp:token:replica:incarnation:); its answer, a TesseraLookupAnswer, or #closed where its channel closes, comes back as the home's worldLookedUp:token:."
 	world send: #lookUp:token:replica:incarnation: withArguments: { someOids asArray asReadOnlyCopy. aToken. replica. incarnation } asReadOnlyCopy.
 	^ nil
+]
+
+{ #category : #proposing }
+TesseraWorldLogPort >> propose: aType home: aHome payload: someBytes whileWaiting: aBlock [
+	"Propose to the voter through the world and wait: { index. term } once committed; TesseraLeadershipLost when the voter left leadership first (#lost); TesseraLogExhausted when the voter's store has no room left for the entry's storage class (#exhausted, §2.4), nothing appended; TesseraCrash when this replica's incarnation is gone (#crashed), which ends its turn. While the entry waits, the world may hand the waiting turn a wake of the ledger's schedule, { #wake. token }, with the baton (TesseraWorld wakeWaiting:token:): aBlock takes the token, since a tick may be proposed while an entry of the home is unresolved (§1.2; TM5's slice 5e5a), and the baton goes back with the entry still waiting (yieldWaitingFrom:incarnation:)."
+	| queue var answer |
+	queue := SharedQueue new: 2.
+	world send: #propose:home:payload:replica:incarnation:replyTo: withArguments: { aType. aHome. someBytes. replica. incarnation. queue reference } asReadOnlyCopy.
+	answer := queue next.
+	[ (answer isKindOf: Symbol) not and: [ answer first = #wake ] ] whileTrue: [
+		aBlock value: answer last.
+		world send: #yieldWaitingFrom:incarnation: withArguments: { replica. incarnation } asReadOnlyCopy.
+		answer := queue next ].
+	answer = #lost ifTrue: [ ^ TesseraLeadershipLost new signal: 'node ' , node printString , ' left leadership before its entry committed' ].
+	answer = #exhausted ifTrue: [ ^ TesseraLogExhausted new signal: (TesseraProfile storageClassOf: aType) ].
+	answer = #crashed ifTrue: [ ^ TesseraCrash new signal: 'node ' , node printString , ' is gone' ].
+	^ answer
 ]

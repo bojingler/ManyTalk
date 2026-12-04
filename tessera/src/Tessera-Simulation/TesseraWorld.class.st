@@ -1,4 +1,4 @@
-"I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, corrupt, rebuild, a reply dropped, a crash point armed, checkpoint storage withheld or a copy damaged, a supplier silenced, slowed or made to sign one member to a reply, a voter's acknowledgments slowed, a machine's credential renewed, the floor raised), and the homes of its groups: for each home open (openHome:replyTo:) one TesseraHome actor per voter of its group, its replica, which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a replica — deliveries (invoke:operation:node:home:at:replyTo:), a notice to apply through an index, the answer to its proposal, its voter's election (#led), a wake it asked for, a test's probe or checkpoint — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one replica works at a time and a run is a pure function of its script and seed under both executors. A delivery reaches a free replica at once; one that arrives while the replica's turn waits for its proposal waits in the replica's inbox and is received with the others after that turn, so that §6.2's waiting groups form (TesseraHome worldServe:); a replica is served again while groups wait in its queue. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first; a replica whose incarnation is gone is answered #crashed, so that no turn waits for an answer that never comes (a reply cell is polled). Each voter has a timer for the ledger of elapsed time (§1.5; clocks: { origin. base. rate }): its reading in whole microseconds, one simulated tick a millisecond, started again at each boot, its rate an exact number a script sets (timerRate:node:at:). A home's tick (proposeTick:replica:incarnation:) and inclusion record (proposeInclusion:replica:incarnation:) are appended by its voter as leader, which takes its commit index and then its timer's reading; nobody waits for their commit. A replica asks to be woken after a delay (wake:incarnation:after:token:). Full checkpoints (TM4's slice 4b): a voter's store keeps a copy of each home (storeCheckpoint:home:cut:replica:incarnation:replyTo:), the voter says who holds which (holdersOf:incarnation:replyTo:), a fresh replica loads its home's copy (storedCheckpointOf:replica:incarnation:replyTo:, noted #restored); after an inclusion record the store drops its log's prefix through the cut as far as every home's copy covers it (compactThrough:replica:incarnation:, noted #compacted; TM4's slice 4b2), a replica whose entries were dropped is answered #compacted and goes on from its copy, and a voter that takes a leader's checkpoints in place of entries is noted #installed; bases lists every store's base and bytes. The inclusion lag (§1.5; TM4's slice 4c) is measured as entries first commit (seen): each completion waits (unincluded) from its commit until an inclusion record of its home whose cut covers it commits, and the time it waited is kept (lags; inclusionLags answers the largest, how many were measured and how many still wait) — a bound from above, since verified inclusion is the record's tick, read before it commits. history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults; committedLog, the first group's whole committed log: the entries a voter's compaction dropped, kept as the first store to drop them held them (archive; TM4's slice 4g), then the committed entries after the base of the voter that committed most, so that a history holds every entry from the first.
+"I am the behaviour of the actor that is a simulated deployment's world (the TESSERA session's TM2 world design): simulated time and its events (TesseraEventQueue), the network between the voters — every message an event delivered after a delay the seeded generator draws, lost when its link is cut or its destination is down —, the voters' Raft (TesseraRaftNode, plain objects over their TesseraMemoryStore, which a crash keeps), their timers, the faults a script schedules (crash, restart, partition, heal, corrupt, rebuild, a reply dropped, a crash point armed, checkpoint storage withheld or a copy damaged, a supplier silenced, slowed or made to sign one member to a reply, a voter's acknowledgments slowed, a machine's credential renewed, the floor raised), and the homes of its groups: for each home open (openHome:replyTo:) one TesseraHome actor per voter of its group, its replica, which reaches its voter through a TesseraWorldLogPort. Nothing runs until runUntil:replyTo: says how far: I then take the events due by then in order and answer on the caller's queue when none is left before that time. An event for a replica — deliveries (invoke:operation:node:home:at:replyTo:), a notice to apply through an index, the answer to its proposal, its voter's election (#led), a wake it asked for, a test's probe or checkpoint — hands it the baton: I take no further event until it yields (by waiting for its proposal, or at the end of its turn) or crashes, so that one replica works at a time and a run is a pure function of its script and seed under both executors. An event for a replica whose turn waits for its proposal is put off until that turn is over — kept apart in the order it came (putOff:for:, deferred) and scheduled a tick after the proposal is answered or the voter crashes (releasePutOff:), not tried again every tick, which made a slow commit cost a run an event for every tick it waited (TM5's slice 5e5a) —, except a wake of the ledger's schedule, which goes to the waiting turn on its proposal's reply cell with the baton, since a tick may be proposed while an entry of the home is unresolved; the baton comes back by yieldWaitingFrom:incarnation:, the proposal still waiting (wakeWaiting:token:; §1.2, §1.5; TM5's slice 5e5a). A delivery reaches a free replica at once; one that arrives while the replica's turn waits for its proposal waits in the replica's inbox and is received with the others after that turn, so that §6.2's waiting groups form (TesseraHome worldServe:); a replica is served again while groups wait in its queue. A proposal is answered { index. term } once its entry commits, or #lost when its voter leaves leadership first; a replica whose incarnation is gone is answered #crashed, so that no turn waits for an answer that never comes (a reply cell is polled). Each voter has a timer for the ledger of elapsed time (§1.5; clocks: { origin. base. rate }): its reading in whole microseconds, one simulated tick a millisecond, started again at each boot, its rate an exact number a script sets (timerRate:node:at:). A home's tick (proposeTick:replica:incarnation:) and inclusion record (proposeInclusion:replica:incarnation:) are appended by its voter as leader, which takes its commit index and then its timer's reading; nobody waits for their commit, and the replica is answered the position each was appended at, or nil (…replyTo:), so that the entry it proposes next names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a). A replica asks to be woken after a delay (wake:incarnation:after:token:). Full checkpoints (TM4's slice 4b): a voter's store keeps a copy of each home (storeCheckpoint:home:cut:replica:incarnation:replyTo:), the voter says who holds which (holdersOf:incarnation:replyTo:), a fresh replica loads its home's copy (storedCheckpointOf:replica:incarnation:replyTo:, noted #restored); after an inclusion record the store drops its log's prefix through the cut as far as every home's copy covers it (compactThrough:replica:incarnation:, noted #compacted; TM4's slice 4b2), a replica whose entries were dropped is answered #compacted and goes on from its copy, and a voter that takes a leader's checkpoints in place of entries is noted #installed; bases lists every store's base and bytes. The inclusion lag (§1.5; TM4's slice 4c) is measured as entries first commit (seen): each completion waits (unincluded) from its commit until an inclusion record of its home whose cut covers it commits, and the time it waited is kept (lags; inclusionLags answers the largest, how many were measured and how many still wait) — a bound from above, since verified inclusion is the record's tick, read before it commits. history answers what the callers sent and received, and what was dropped; log, the voters' notices and the faults; committedLog, the first group's whole committed log: the entries a voter's compaction dropped, kept as the first store to drop them held them (archive; TM4's slice 4g), then the committed entries after the base of the voter that committed most, so that a history holds every entry from the first.
 
 Several homes in one group (TM5's slice 5a2): a replica is named by its key { node. home } (replicaOf:home:). Its replica actor, its waiting proposal and its inbox are kept by that key (homes, pending, inboxes), the baton (busy) is held by one replica, and the events for a replica name it ({ #deliver. replica. delivery }, #serve, #apply, #arm, #answer, #led, #wake, #rangeGrant, #fetched, #observed, #probe, #checkpoint, #floor), while a voter's events (#net, #timer, #validate and the leases') name the voter; a suspension puts off both kinds for the voter (nodeOfEvent:). A world log port names its replica in every call. A voter's commit tells each replica on it to apply, its election tells each (#led), its loss of leadership answers each one's waiting proposal #lost, and its crash ends all of them. openHome:replyTo: opens a further home in its group, refusing one open already (#alreadyOpen), gives every voter of the group that is up its replica, and tells each of the group's stores the group's homes (TesseraMemoryStore homes:), so that a compaction keeps what each home still needs (L1020); the homes are kept by id (configurations) and in the order they opened (homeOrder, homesOpen). Before its replicas exist, a home is recorded in the deployment's static directory (directory, a TesseraDirectory; TM5's slice 5a3, §1.1.2's second step: the identity authority issued its ID, the directory records its group, then the group commits its creation): in the group its configuration names, at placement generation 1, a configuration of a group I do not host answered #otherGroup and a home past the profile's 64 #refused; directory reads it ({ home. group. generation } each). The selectors that name no home — invoke:operation:node:at:replyTo:, homeOf:, arm:node:at:, probe:node:at:, checkpoint:at:, the fault #diverge — mean the home opened first (firstHome), and the history is that home's (its configuration; the history's next version, TM5's slice 5a4, names every home).
 
@@ -18,7 +18,7 @@ Renewals and a rise of the floor (TM5's slice 5e4b; §6.5.3; §1.2 rule 5, 'When
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -69,7 +69,7 @@ TesseraWorld >> canReach: aNode from: anotherNode [
 
 { #category : #faults }
 TesseraWorld >> crash: aNode [
-	"The voter's process ends, every replica on it and its lease holder with it: its store keeps what it acknowledged; a proposal waiting at one of its replicas is answered #crashed, which ends the abandoned replica's turn without effect, the deliveries waiting for them are lost, the channel of every request for observations they hold closes (closeObservation:; TM5's slice 5e2), and the baton, if one of them held it, is free."
+	"The voter's process ends, every replica on it and its lease holder with it: its store keeps what it acknowledged; a proposal waiting at one of its replicas is answered #crashed, which ends the abandoned replica's turn without effect, and what was put off for it comes a tick later, to be dropped there (releasePutOff:), the deliveries waiting for them are lost, the channel of every request for observations they hold closes (closeObservation:; TM5's slice 5e2), and the baton, if one of them held it, is free."
 	| replicas |
 	(nodes at: aNode ifAbsent: [ nil ]) ifNotNil: [ :node | node crash ].
 	nodes removeKey: aNode ifAbsent: [ nil ].
@@ -78,6 +78,7 @@ TesseraWorld >> crash: aNode [
 	leases ifNotNil: [ leases crash: aNode ].
 	replicas do: [ :each |
 		(pending removeKey: each ifAbsent: [ nil ]) ifNotNil: [ :proposal | (SharedQueue on: (proposal at: 3)) nextPut: #crashed ].
+		self releasePutOff: each.
 		self loseInboxOf: each ].
 	((observing keys select: [ :id | (observing at: id) notNil and: [ (observing at: id) first = aNode ] ]) asArray sorted: [ :a :b | a <= b ]) do: [ :id | self closeObservation: id ].
 	(busy notNil and: [ busy first = aNode ]) ifTrue: [ busy := nil ]
@@ -326,7 +327,7 @@ TesseraWorld >> arm: aName node: aNode at: aTime [
 
 { #category : #homes }
 TesseraWorld >> hand: anEvent [
-	"{ #deliver. replica. delivery }: the delivery reaches the replica, and is lost where its voter is down or the replica is not there. A free replica receives it at once, with whatever waited in its inbox, and holds the baton until it yields; while the replica's turn waits for its proposal the delivery waits in its inbox, and is received with the others that arrived meanwhile once that turn is over (yieldFrom:incarnation:more:)."
+	"{ #deliver. replica. delivery }: the delivery reaches the replica, and is lost where its voter is down or the replica is not there. A free replica receives it at once, with whatever waited in its inbox, and holds the baton until it yields; while the replica's turn waits for its proposal the delivery waits in its inbox, and is received with the others that arrived meanwhile once that turn is over (yieldFrom:incarnation:more:); an opening is put off until then (putOff:for:)."
 	| replica node id entry home |
 	replica := anEvent at: 2.
 	node := replica first.
@@ -335,7 +336,7 @@ TesseraWorld >> hand: anEvent [
 	home := homes at: replica ifAbsent: [ nil ].
 	(home notNil and: [ self isUp: node ]) ifFalse: [ ^ self note: { time. #undelivered. id. node } of: id ].
 	(entry at: 2) = #open ifTrue: [
-		(pending includesKey: replica) ifTrue: [ ^ self schedule: anEvent after: 1 ].
+		(pending includesKey: replica) ifTrue: [ ^ self putOff: anEvent for: replica ].
 		busy := replica.
 		^ home send: #worldOpen: withArguments: { id } asReadOnlyCopy ].
 	(self inboxOf: replica) add: id.
@@ -363,21 +364,21 @@ TesseraWorld >> answerCaller: anEvent [
 
 { #category : #homes }
 TesseraWorld >> notify: aReplica applyThrough: anIndex [
-	"Tell the replica that its voter's log committed through anIndex; it holds the baton while it applies. A replica whose turn waits for its proposal is told a tick later: it applies through its own entry in that turn."
+	"Tell the replica that its voter's log committed through anIndex; it holds the baton while it applies. A replica whose turn waits for its proposal is told a tick after that proposal is answered (putOff:for:): it applies through its own entry in that turn."
 	| home |
 	home := homes at: aReplica ifAbsent: [ ^ self ].
 	(self isUp: aReplica first) ifFalse: [ ^ self ].
-	(pending includesKey: aReplica) ifTrue: [ ^ self schedule: { #apply. aReplica. anIndex } after: 1 ].
+	(pending includesKey: aReplica) ifTrue: [ ^ self putOff: { #apply. aReplica. anIndex } for: aReplica ].
 	busy := aReplica.
 	home send: #worldApplyThrough: withArguments: { anIndex } asReadOnlyCopy
 ]
 
 { #category : #faults }
 TesseraWorld >> arm: aName at: aReplica [
-	"Arm the crash point in the replica, which holds the baton while it does; a replica whose turn waits for its proposal is armed a tick later."
+	"Arm the crash point in the replica, which holds the baton while it does; a replica whose turn waits for its proposal is armed a tick after that proposal is answered (putOff:for:)."
 	| home |
 	home := homes at: aReplica ifAbsent: [ ^ self ].
-	(pending includesKey: aReplica) ifTrue: [ ^ self schedule: { #arm. aReplica. aName } after: 1 ].
+	(pending includesKey: aReplica) ifTrue: [ ^ self putOff: { #arm. aReplica. aName } for: aReplica ].
 	busy := aReplica.
 	home send: #worldArm: withArguments: { aName } asReadOnlyCopy
 ]
@@ -408,9 +409,10 @@ TesseraWorld >> answerProposalOf: aReplica with: aValue [
 
 { #category : #homes }
 TesseraWorld >> answerHome: anEvent [
-	"{ #answer. replica. incarnation. queue. value }: the replica's proposal answered — it waits no more, and holds the baton again —, unless its incarnation is gone."
+	"{ #answer. replica. incarnation. queue. value }: the replica's proposal answered — it waits no more, and holds the baton again; what was put off for it comes a tick later (releasePutOff:) —, unless its incarnation is gone."
 	(self isCurrent: (anEvent at: 2) incarnation: (anEvent at: 3)) ifFalse: [ ^ self ].
 	pending removeKey: (anEvent at: 2) ifAbsent: [ nil ].
+	self releasePutOff: (anEvent at: 2).
 	busy := anEvent at: 2.
 	(SharedQueue on: (anEvent at: 4)) nextPut: (anEvent at: 5)
 ]
@@ -538,11 +540,11 @@ TesseraWorld >> yieldFrom: aReplica incarnation: anIncarnation more: aBoolean [
 
 { #category : #faults }
 TesseraWorld >> probe: aBoolean at: aReplica [
-	"A gate run's probe of the ledger alone: the replica schedules ticks as if something waited (aBoolean true), or not; it holds the baton while it does, a tick later when its turn waits for its proposal."
+	"A gate run's probe of the ledger alone: the replica schedules ticks as if something waited (aBoolean true), or not; it holds the baton while it does, a tick after its proposal is answered when its turn waits for one (putOff:for:)."
 	| home |
 	home := homes at: aReplica ifAbsent: [ ^ self ].
 	(self isUp: aReplica first) ifFalse: [ ^ self ].
-	(pending includesKey: aReplica) ifTrue: [ ^ self schedule: { #probe. aReplica. aBoolean } after: 1 ].
+	(pending includesKey: aReplica) ifTrue: [ ^ self putOff: { #probe. aReplica. aBoolean } for: aReplica ].
 	busy := aReplica.
 	home send: #worldProbe: withArguments: { aBoolean } asReadOnlyCopy
 ]
@@ -571,11 +573,13 @@ TesseraWorld >> setRate: aRate of: aNode [
 
 { #category : #homes }
 TesseraWorld >> tellHome: anEvent selector: aSelector arguments: someArguments [
-	"{ kind. replica. incarnation ... }: hand the replica the baton and send it aSelector, unless the incarnation is gone; a replica whose turn waits for its proposal is told a tick later."
+	"{ kind. replica. incarnation ... }: hand the replica the baton and send it aSelector, unless the incarnation is gone; a replica whose turn waits for its proposal is told a tick after that proposal is answered (putOff:for:), except a wake of the ledger's schedule, which goes to the waiting turn (wakeWaiting:token:; TM5's slice 5e5a)."
 	| replica |
 	replica := anEvent at: 2.
 	(self isCurrent: replica incarnation: (anEvent at: 3)) ifFalse: [ ^ self ].
-	(pending includesKey: replica) ifTrue: [ ^ self schedule: anEvent after: 1 ].
+	(pending includesKey: replica) ifTrue: [
+		(anEvent first = #wake and: [ self wakeWaiting: replica token: (anEvent at: 4) ]) ifTrue: [ ^ self ].
+		^ self putOff: anEvent for: replica ].
 	busy := replica.
 	(homes at: replica) send: aSelector withArguments: someArguments asReadOnlyCopy
 ]
@@ -609,11 +613,11 @@ TesseraWorld >> checkpoint: aNode at: aTime [
 
 { #category : #faults }
 TesseraWorld >> checkpointAt: aReplica [
-	"The replica commits a checkpoint where its voter leads, holding the baton while it does; a tick later when its turn waits for its proposal."
+	"The replica commits a checkpoint where its voter leads, holding the baton while it does; a tick after its proposal is answered when its turn waits for one (putOff:for:)."
 	| home |
 	home := homes at: aReplica ifAbsent: [ ^ self ].
 	(self isUp: aReplica first) ifFalse: [ ^ self ].
-	(pending includesKey: aReplica) ifTrue: [ ^ self schedule: { #checkpoint. aReplica } after: 1 ].
+	(pending includesKey: aReplica) ifTrue: [ ^ self putOff: { #checkpoint. aReplica } for: aReplica ].
 	busy := aReplica.
 	home send: #worldCheckpoint withArguments: #()
 ]
@@ -916,11 +920,11 @@ TesseraWorld >> propose: aType home: aHome payload: someBytes replica: aReplica 
 
 { #category : #ports }
 TesseraWorld >> proposeInclusion: someFields replica: aReplica incarnation: anIncarnation [
-	"A leader's inclusion record (INC, TesseraHomeEntries inclusionHome:cut:sum:holders:committed:reading:): its voter, as leader, takes its commit index and then its timer's reading as it appends it, since the record carries a tick (§1.5); someFields { home. cut. C. holders }. Nobody waits for its commit; a voter that does not lead appends nothing, nor one whose store has no room left in the reclamation reserve (§2.4; noted { time. node. #exhausted. #checkpointControl }), and the replica asks again when it next asks whether the copies qualify."
+	"A leader's inclusion record (INC, TesseraHomeEntries inclusionHome:cut:sum:holders:committed:reading:): its voter, as leader, takes its commit index and then its timer's reading as it appends it, since the record carries a tick (§1.5); someFields { home. cut. C. holders }; answers its position { index. term }, or nil where nothing was appended. Nobody waits for its commit; a voter that does not lead appends nothing, nor one whose store has no room left in the reclamation reserve (§2.4; noted { time. node. #exhausted. #checkpointControl }), and the replica asks again when it next asks whether the copies qualify."
 	| node actions payload position |
-	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
+	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ nil ].
 	node := nodes at: aReplica first.
-	node isLeader ifFalse: [ ^ self ].
+	node isLeader ifFalse: [ ^ nil ].
 	leases ifNotNil: [ leases advance: aReplica first ].
 	payload := TesseraHomeEntries inclusionHome: someFields first cut: (someFields at: 2) sum: (someFields at: 3) holders: (someFields at: 4) committed: node commitIndex reading: (self readingOf: aReplica first).
 	actions := OrderedCollection new.
@@ -929,17 +933,18 @@ TesseraWorld >> proposeInclusion: someFields replica: aReplica incarnation: anIn
 		do: [ :e |
 			(e isKindOf: TesseraLogExhausted) ifTrue: [ log add: { time. aReplica first. #exhausted. #checkpointControl } ].
 			e return: nil ].
-	position ifNil: [ ^ self ].
-	self perform: actions from: aReplica first
+	position ifNil: [ ^ nil ].
+	self perform: actions from: aReplica first.
+	^ position
 ]
 
 { #category : #ports }
 TesseraWorld >> proposeTick: aHome replica: aReplica incarnation: anIncarnation [
-	"A replica's tick (§1.5): its voter, as leader, takes its commit index and then its timer's reading, in that order, and appends the tick (TCK, TesseraHomeEntries) in its term. Nobody waits for its commit, and the replica keeps the baton. A voter that does not lead, or a replica whose incarnation is gone, proposes nothing; a voter whose store has no room left in the readiness reserve appends nothing (§2.4; noted { time. node. #exhausted. #tick }), and the replica's next wake asks again."
+	"A replica's tick (§1.5): its voter, as leader, takes its commit index and then its timer's reading, in that order, and appends the tick (TCK, TesseraHomeEntries) in its term; answers its position { index. term }, or nil where nothing was appended. Nobody waits for its commit, and the replica keeps the baton. A voter that does not lead, or a replica whose incarnation is gone, proposes nothing; a voter whose store has no room left in the readiness reserve appends nothing (§2.4; noted { time. node. #exhausted. #tick }), and the replica's next wake asks again."
 	| node actions payload position |
-	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
+	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ nil ].
 	node := nodes at: aReplica first.
-	node isLeader ifFalse: [ ^ self ].
+	node isLeader ifFalse: [ ^ nil ].
 	leases ifNotNil: [ leases advance: aReplica first ].
 	payload := TesseraHomeEntries tickHome: aHome committed: node commitIndex reading: (self readingOf: aReplica first).
 	actions := OrderedCollection new.
@@ -948,8 +953,9 @@ TesseraWorld >> proposeTick: aHome replica: aReplica incarnation: anIncarnation 
 		do: [ :e |
 			(e isKindOf: TesseraLogExhausted) ifTrue: [ log add: { time. aReplica first. #exhausted. #tick } ].
 			e return: nil ].
-	position ifNil: [ ^ self ].
-	self perform: actions from: aReplica first
+	position ifNil: [ ^ nil ].
+	self perform: actions from: aReplica first.
+	^ position
 ]
 
 { #category : #homes }
@@ -1144,6 +1150,7 @@ TesseraWorld >> setSeed: aSeed groups: aGroupCount voters: aCount timing: aTimin
 	directory := TesseraDirectory new.
 	homes := Dictionary new.
 	pending := Dictionary new.
+	deferred := Dictionary new.
 	deliveries := Dictionary new.
 	nextDelivery := 0.
 	dropped := Set new.
@@ -1295,4 +1302,51 @@ TesseraWorld >> raiseFloor: someFloorBytes [
 	homes keysDo: [ :replica |
 		(self isUp: replica first) ifTrue: [
 			events add: { #floor. replica. incarnations at: replica first. someFloorBytes } asReadOnlyCopy at: time ] ]
+]
+
+{ #category : #homes }
+TesseraWorld >> wakeWaiting: aReplica token: aToken [
+	"A wake of the ledger's schedule, { epoch. offset }, for a replica whose turn waits for its proposal: handed to the waiting turn on the proposal's reply cell, with the baton, since a tick may be proposed while an entry of the home is unresolved (§1.2, §1.5; TesseraWorldLogPort propose:home:payload:whileWaiting:; TM5's slice 5e5a). The baton comes back by yieldWaitingFrom:incarnation:, the proposal still waiting. Whether it went: no other wake goes so, nor one to a proposal already answered, whose answer is due."
+	| proposal |
+	(aToken first isKindOf: Symbol) ifTrue: [ ^ false ].
+	proposal := pending at: aReplica.
+	proposal size > 3 ifTrue: [ ^ false ].
+	busy := aReplica.
+	(SharedQueue on: (proposal at: 3)) nextPut: { #wake. aToken } asReadOnlyCopy.
+	^ true
+]
+
+{ #category : #ports }
+TesseraWorld >> yieldWaitingFrom: aReplica incarnation: anIncarnation [
+	"A replica whose proposal waits has taken a wake of the ledger's schedule (wakeWaiting:token:): the baton is free again, its proposal still waiting, and the run goes on."
+	(busy = aReplica and: [ self isCurrent: aReplica incarnation: anIncarnation ]) ifTrue: [ busy := nil ].
+	self pump
+]
+
+{ #category : #ports }
+TesseraWorld >> proposeTick: aHome replica: aReplica incarnation: anIncarnation replyTo: aQueue [
+	"proposeTick:replica:incarnation:, its position, read-only so that it crosses to the replica, or nil answered at once on aQueue: the replica counts the entries of its home appended ahead of the slot, so that the entry it proposes next names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a)."
+	| position |
+	position := self proposeTick: aHome replica: aReplica incarnation: anIncarnation.
+	(SharedQueue on: aQueue) nextPut: (position ifNotNil: [ :found | found asReadOnlyCopy ])
+]
+
+{ #category : #ports }
+TesseraWorld >> proposeInclusion: someFields replica: aReplica incarnation: anIncarnation replyTo: aQueue [
+	"proposeInclusion:replica:incarnation:, its position, read-only, or nil answered at once on aQueue, as a tick's is (proposeTick:replica:incarnation:replyTo:; TM5's slice 5e5a)."
+	| position |
+	position := self proposeInclusion: someFields replica: aReplica incarnation: anIncarnation.
+	(SharedQueue on: aQueue) nextPut: (position ifNotNil: [ :found | found asReadOnlyCopy ])
+]
+
+{ #category : #homes }
+TesseraWorld >> putOff: anEvent for: aReplica [
+	"Keep an event for a replica whose turn waits for its proposal, after those kept before it, until the proposal is answered or the replica's voter crashes (releasePutOff:). Before, such an event was scheduled again a tick later, and again, so that every tick a slow commit waited cost the run an event for each one put off (TM5's slice 5e5a)."
+	(deferred at: aReplica ifAbsentPut: [ OrderedCollection new ]) add: anEvent
+]
+
+{ #category : #homes }
+TesseraWorld >> releasePutOff: aReplica [
+	"The replica's proposal is answered, or its voter crashed: the events put off for it (putOff:for:) are scheduled a tick from now in the order they came, the tick at which trying each again every tick first found the proposal gone; each is looked at then as when it first came — put off again if the replica waits for a further proposal, dropped if its incarnation or its home is gone."
+	(deferred removeKey: aReplica ifAbsent: [ ^ self ]) do: [ :each | self schedule: each after: 1 ]
 ]

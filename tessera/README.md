@@ -46,7 +46,9 @@ way to another delivery on a full queue, and ends `ClosedSession` when its sessi
 OID that no home holds is looked up at the identity authority, and a send to it is recorded
 `NotYetPublished` at the turn's own home; every answer is kept with the record of what answered,
 and a rise of the floor drops the answers it refuses and asks for them again, or ends an attempt
-that staged a member under a refused credential before it is evaluated.
+that staged a member under a refused credential before it is evaluated; under a full queue
+of the home's own work, each request is still answered within two of its entries, and the home's
+ledger ticks while its entry waits.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

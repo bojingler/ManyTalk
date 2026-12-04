@@ -194,8 +194,10 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
 - **Observations of publication** (§2.3): deliver a `TesseraObservationRequest` as
   `#observePublication:` to the object's home; the answer (`TesseraObservationAnswer`, `codeOf:`)
   reads the state at the observation's revision, and `publicationReport` and
-  `publicationRecords` show coalescing and the entries between a receipt and its observation.
-  `TesseraPublicationTest` is the example.
+  `publicationRecords` show coalescing, the entries between a receipt and its observation, the
+  ticks apart, and the positions held at each receipt. `TesseraPublicationTest` is the example;
+  under load, `TesseraObservationLoadTest` (a checkpoint qualified first where the ledger must
+  tick: nothing waits on elapsed time before one).
 - **Awaiting publication** (§1.2 rule 5): declare an unpublished OID of another home
   (`unusedOidOf:`) and send to it; expect `NotYetPublished`, or `ObjectGone` after a change of
   leader, at the revision `publicationRevisionsOf:` gives (`unpublished:oid:home:position:`,

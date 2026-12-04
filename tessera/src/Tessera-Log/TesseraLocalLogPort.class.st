@@ -1,4 +1,4 @@
-"I am a home replica's port to its group's log when the log is TM1's one-replica TesseraLocalLog actor (the TESSERA session's TM2 world design: a home reaches its log through a port, so that the same home runs over the local log and over a simulated group of replicas). Each of my messages is a request to the log actor, answered at once: propose:home:payload: answers { index. term } of the committed entry; beginTerm, the new term; committedIndex; entriesFrom:, the committed entries from an index, verified; blocksOf:after: answers none, since the one replica commits each entry as it appends it; crashPoint: answers #continue, since a local log injects no faults. The one-replica log keeps no ledger of elapsed time and no checkpoint (TM4's slices 4a and 4b): proposeTickFor:, wakeAfter:token:, proposeInclusion: and compactThrough: do nothing, storeCheckpoint:home:cut: is #refused, holders none and storedCheckpointOf: nil."
+"I am a home replica's port to its group's log when the log is TM1's one-replica TesseraLocalLog actor (the TESSERA session's TM2 world design: a home reaches its log through a port, so that the same home runs over the local log and over a simulated group of replicas). Each of my messages is a request to the log actor, answered at once: propose:home:payload:whileWaiting: answers { index. term } of the committed entry, and its block, which takes a wake of the ledger's schedule that falls due while an entry waits on another port, is not used, since the one replica commits at once (TM5's slice 5e5a); beginTerm, the new term; committedIndex; entriesFrom:, the committed entries from an index, verified; blocksOf:after: answers none, since the one replica commits each entry as it appends it; crashPoint: answers #continue, since a local log injects no faults. The one-replica log keeps no ledger of elapsed time and no checkpoint (TM4's slices 4a and 4b): proposeTickFor: and proposeInclusion: do nothing and answer no position (nil), wakeAfter:token: and compactThrough: do nothing, storeCheckpoint:home:cut: is #refused, holders none and storedCheckpointOf: nil."
 Class {
 	#name : #TesseraLocalLogPort,
 	#superclass : #IdentityObject,
@@ -30,11 +30,6 @@ TesseraLocalLogPort >> crashPoint: aName [
 { #category : #reading }
 TesseraLocalLogPort >> entriesFrom: anIndex [
 	^ (log request: #entriesFrom: with: anIndex) observation value
-]
-
-{ #category : #proposing }
-TesseraLocalLogPort >> propose: aType home: aHome payload: someBytes [
-	^ (log request: #propose:home:payload: withArguments: { aType. aHome. someBytes } asReadOnlyCopy) observation value
 ]
 
 { #category : #initialization }
@@ -74,14 +69,14 @@ TesseraLocalLogPort >> holders [
 
 { #category : #checkpoints }
 TesseraLocalLogPort >> proposeInclusion: someFields [
-	"Nothing: no manifest qualifies on TM1's one-replica log (storeCheckpoint:home:cut:)."
-	^ self
+	"Nothing, so nil, no position: no manifest qualifies on TM1's one-replica log (storeCheckpoint:home:cut:)."
+	^ nil
 ]
 
 { #category : #checkpoints }
 TesseraLocalLogPort >> proposeTickFor: aHome [
-	"Nothing: on TM1's one-replica log nothing waits on elapsed time (storeCheckpoint:home:cut:), so its home never ticks."
-	^ self
+	"Nothing, so nil, no position: on TM1's one-replica log nothing waits on elapsed time (storeCheckpoint:home:cut:), so its home never ticks."
+	^ nil
 ]
 
 { #category : #checkpoints }
@@ -148,4 +143,10 @@ TesseraLocalLogPort >> fetch: aFetch home: aHome token: aToken supplier: aTurn [
 TesseraLocalLogPort >> lookUp: someOids token: aToken [
 	"#unsupported: TM1's one-replica log reaches no identity authority, so a staging that awaits a lookup ends as an unstaged dependency (TesseraHome requestLookups; §1.2 rule 5, 'An OID that no home holds')."
 	^ #unsupported
+]
+
+{ #category : #proposing }
+TesseraLocalLogPort >> propose: aType home: aHome payload: someBytes whileWaiting: aBlock [
+	"Propose to the one-replica log, which commits at once: no wake falls due while the entry waits, so aBlock is not used."
+	^ (log request: #propose:home:payload: withArguments: { aType. aHome. someBytes } asReadOnlyCopy) observation value
 ]

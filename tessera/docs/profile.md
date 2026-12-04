@@ -181,7 +181,11 @@ staged-byte bound, the staging places and the staging deadline of a home's confi
 `TesseraSeveralGroupsTest`: a deadline of 1 s; `TesseraStagingTimeTest`: a deadline of 1 s, the
 profile's 10 s scaled by a tenth, with §7.2's reply times of 4 s and 2 s scaled alike to 0.4 s and
 0.2 s, a supplier slower than the deadline at 2 s, and an attempt queue of nine positions;
-`TesseraProbeTest`: a deadline of 1 s and an attempt queue of nine positions). One configuration
+`TesseraProbeTest`: a deadline of 1 s and an attempt queue of nine positions;
+`TesseraObservationLoadTest`, §7.2 L2289 and L2290: the loaded home's attempt queue of nine
+positions and its tick interval of 128 ms at a rate bound of 101/100, the staging homes' deadline of
+100 ms, so that ten deadlines are a second, a restock every four ticks as the load, ten keys in
+L2289, and 24 keys from each of two homes in L2290 in place of a thousand). One configuration
 goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts
 two groups of three voters on the same three machines, so that a supplier's group can be down while
 the staging home's is not; its second group's voters hold no leases, since the identity authority's

@@ -1164,8 +1164,9 @@ its first slice (allocation by term, above):
   other turn, and its proposal stays waiting until the answer is delivered (two deadlocks the
   first runs found taught both rules).
 - **The home's ports** (`TesseraLocalLogPort` over TM1's log, `TesseraWorldLogPort`, found by a
-  `TesseraWorldAddress`): `propose:home:payload:`, `leaderTermFor:`, `leaderHint`,
-  `committedIndex`, `entriesFrom:`, `crashPoint:`. The home applies every committed entry in index
+  `TesseraWorldAddress`): `propose:home:payload:whileWaiting:` (`propose:home:payload:` until
+  TM5's slice 5e5a, below), `leaderTermFor:`, `leaderHint`, `committedIndex`, `entriesFrom:`,
+  `crashPoint:`. The home applies every committed entry in index
   order (`applyThrough:`), so a new leader applies the inherited prefix before its block; a
   follower answers a redirect; a proposal whose voter leaves leadership answers an attempt or a
   status lookup `OutcomeUnknown` (§2.5) and a strict query `Unavailable` — a read that cannot give
@@ -3821,3 +3822,59 @@ its lookup answers only, its leases and statements of issuance staying under the
 raised floor reaches the homes' replicas that are up — not the lease holders, nor a replica that
 boots later, which starts from its configuration's floor. Lookups are counted apart from
 observations (`TesseraHome lookupReport`).
+
+**Slice 5e5a, observations under load (2026-12-04).** §2.3, 'No queue', 'Within two entries',
+'Coalesced'; §7.2 L2289, L2290. `TesseraObservationLoadTest` keeps a home's attempt queue full of
+its own callers' ready attempts while two other homes' keys await publication there; the leader
+keeps with each request the ticks and the positions held at its receipt, and the record of an
+observation gives the most ticks since a receipt apart from the most slot entries
+(`TesseraPublicationRequests` version 2). Three findings of the run changed the home and the ports,
+and a fourth the simulated world.
+First, a home whose queue stays full appended no tick at all — measured, ticks committed until
+the queue filled and none until it drained, though something waited on elapsed time: its turn
+waits in `commit:type:` for its entry, the simulated world put off every event of a replica whose
+proposal waits, and a turn that ends with work left was served again before the put-off wake.
+§1.2 says a tick takes no part in the slot and may be proposed while an entry of the home is
+unresolved, and §1.5 asks for one at least in every tick interval while anything waits; so a wake
+of the ledger's schedule (its token `{ epoch. offset }`) that falls due while the turn waits now
+reaches that turn on its proposal's reply cell, as `{ #wake. token }`: in the simulated world
+with the baton (`TesseraWorld wakeWaiting:token:`), which the turn gives back by
+`yieldWaitingFrom:incarnation:`, its proposal still waiting; in a node's process only while the
+cell is empty, so that the answer finds room (`TesseraNodeLoop wakeWaitingProposal:`, a cell of
+two). The ports' `propose:home:payload:whileWaiting: aBlock` hands each such token to the block
+and goes on waiting; the one-replica log, which commits at once, ignores it. The home's block
+(`wakeWhileEntryWaits:`) proposes the tick, asks for the next wake and notes in its queue that
+work is due (`TesseraAttemptQueue` version 2, `workDue`); the slot takes it — the retirements and
+compactions the tick may make due (`takeDueWork`) — after a due observation and before its next
+group (`serveNext`). The other wakes (a checkpoint's, a qualification's, a staging deadline, a
+probe's) still wait for the turn's end; in the simulated world a replica that stays busy still
+starves them, a node's mailbox does not. Second, retirement and session compaction are
+state-dependent entries (§1.2 names retirement and session closure), so §2.3 counts them; the
+home counted neither. A request received in the turn after an observation, which serves a group
+since an observation may not follow an observation, stays held into the next turn, and a wake
+that came first committed a retirement without observing, so that the observation came third.
+RET and SRT are now counted as they are applied, and an observation that is due takes the slot
+before each of them (`observeIfDue`, from `retireDue` and `compactDue`); no case shows it yet,
+since T_retire is at least 60 s in a gate run. Third, with ticks proposed while the turn waits,
+the run with B's commits slowed found an OBP whose payload named a revision other than the one it
+was applied at: a tick appended after the last applied entry and before the observation advanced
+the revision first. Every applied entry advances it (T17), and §1.2 lists the tick among the
+transitions that are not state-dependent, which leaves T17 as it stands; so the leader must know
+its own log. The proposal of a tick or an inclusion record now answers its position
+`{ index. term }`, or nil where nothing was appended (the simulated world's `…replyTo:` forms; a
+node loop's `#tick` and `#inclusion` on a reply cell; nil from the one-replica log), the queue
+keeps those past the applied index (`TesseraAttemptQueue` version 3, `ahead`), and every payload
+that names the revision it will be applied at takes `TesseraHome nextRevision` — the applied
+revision, one, and the entries noted ahead of the leader's term past the applied index: an OBP, a
+strict query's and a status lookup's OBV, and the position of a turn's `Rejected(NotYetPublished)`
+for an OID that no home holds. Fourth, the slowed case ran past the reference executor's step
+budget: an event for a replica whose turn waits for its proposal was scheduled again every tick
+until the turn was over, so that a commit slowed by 60 ticks cost 60 events for each event put
+off (15,164 events against 4,946 for the same run at full speed). The world now keeps such events
+apart, in the order they came (`TesseraWorld` version 3, `putOff:for:`), and schedules them a tick
+after the proposal is answered or the voter crashes (`releasePutOff:`), the tick at which trying
+again first found the proposal gone; the slowed case takes 5,299 events and gives the same
+observations, ticks, commits and refusals. The scales — nine positions, a
+deadline of 100 ms, 128 ms ticks, 24 keys from each of two homes in place of a thousand — are in
+`tessera/docs/profile.md`. Not yet: `k` as a configuration value and the rounds of requests
+(5e5b), the fetch window (5e5c).

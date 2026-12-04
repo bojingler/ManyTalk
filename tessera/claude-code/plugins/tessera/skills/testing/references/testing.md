@@ -173,10 +173,15 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   its answer is a `TesseraObservationAnswer` (`codeOf:` an OID: `#published`, `#unpublished`,
   `#spent`; `revision`, `credential`), a follower's a redirect. The leader replica answers
   `publicationReport` — `{ received. observations. replaced. fillers }` — and
-  `publicationRecords` — `{ revision. requests answered. most slot entries since a receipt }` —;
-  the committed log's OBP entries (record 77) give each observation's index and revision. To have
-  requests coalesce, deliver them while an evaluation holds the slot. `TesseraPublicationTest` is
-  the example;
+  `publicationRecords` — `{ revision. requests answered. most slot entries since a receipt. most
+  ticks since a receipt. fewest positions held at a receipt }`, the ticks apart from the entries,
+  as §7.2 L2289 reports them —; the committed log's OBP entries (record 77) give each
+  observation's index and revision. To have requests coalesce, deliver them while an evaluation
+  holds the slot. `TesseraPublicationTest` is the example; under load, `TesseraObservationLoadTest`
+  keeps the home's queue full of its callers' ready attempts, delivered more often than it commits
+  (QueueFull refusals are the evidence), and qualifies a checkpoint first where the run needs the
+  ledger to tick (a retirement delay runs only from a qualified checkpoint, so a short run
+  otherwise has nothing that waits on elapsed time);
 - test attempts that await publication (§1.2 rule 5): declare an OID of another home under which
   nothing is published — `unusedOidOf:` gives the last OID of a home's latest block — and send to
   it, test its flag, or leave it alone. The rejection names the observation's revision, which
