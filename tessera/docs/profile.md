@@ -57,7 +57,8 @@ IDs it took stay burned (§1.1.1).
 | `maxBatch` | 1 request an entry | — | `maxBatch` |
 | Attempt queue | 1,024 positions a home | `NotAdmitted(QueueFull)` | `attemptQueuePositions` |
 | Coalescing | 64 members a waiting group (difference 14) | `NotAdmitted(QueueFull)` | `waitingAttemptsPerKey` |
-| Staged bytes, fact charge, evidence, staging deadline and memory, dependency set | not enabled before Phase 0b | — | — |
+| Staged bytes, fact charge | 1 MiB a binding (the gate staging scale 256 KiB); 256 bytes an object, which a closure bundle's member counts beside its size (TM5's slice 5b2) | `NotAdmitted(LimitExceeded(stagedBytes))` once staging is built (slice 5b3) | `stagedBytes`, `gateStagedBytes`, `factCharge` |
+| Evidence, staging deadline and memory, dependency set | not enabled before Phase 0b's slice 5b3 | — | — |
 | Code closure | not enabled: no `CodeControl` (difference 19) | — | — |
 
 **Client retry.** Appendix A's: the same key, backoff from 50 ms to 5 s. The port's callers: the

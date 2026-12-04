@@ -340,3 +340,12 @@ TesseraShopFixture >> spinGuarded [
 	sold := 7.
 	^ [ [ self spin ] on: Exception do: [ :e | e return: -1 ] ] ensure: [ sold := -1 ]
 ]
+
+{ #category : #staging }
+TesseraShopFixture >> publishCatalogue: aCount of: aSize [
+	"TM5's slice 5b2: a deeply immutable catalogue, published with the turn and answered as a live reference — a shelf whose contents are a new Array of aCount entries, each a shelf of its index whose contents are a new Array of aSize bytes and a leaf, a shelf of its index with no contents —, so that a supplier's bundle of it runs breadth-first (§1.2 rule 5): 2 + 3 × aCount objects."
+	| entries |
+	entries := Array new: aCount.
+	1 to: aCount do: [ :i | entries at: i put: (TesseraShelfFixture label: i contents: { ByteArray new: aSize. TesseraShelfFixture label: i contents: nil }) ].
+	^ (TesseraShelfFixture label: 'catalogue' contents: entries) publishDeeplyImmutable
+]

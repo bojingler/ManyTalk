@@ -26,9 +26,12 @@ three node processes, each over its own files, with their leaders killed and res
 history. TM4, Phase 0a, is complete (2026-12-04; ADR-T01's notes of milestone TM4): it is claimed
 under the port's profile MT-P0-1 ([docs/profile.md](docs/profile.md)) in the conformance report
 [docs/conformance-0a.md](docs/conformance-0a.md), with retirement and the ledger of elapsed time,
-session lifetime, compaction, the profile's bounds and fencing mechanism 3. The design record is
-[ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package with
-its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
+session lifetime, compaction, the profile's bounds and fencing mechanism 3. TM5, Phase 0b's
+staging, is under way: several homes share one group (with the history format's version 3 and the
+checker for it), a request declares what it reads at other homes, and a replica supplies what a
+stager fetches as a closure bundle under a statement of type 14; staging itself is next. The
+design record is [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far,
+each package with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
 | Package | What it holds |
 |---|---|

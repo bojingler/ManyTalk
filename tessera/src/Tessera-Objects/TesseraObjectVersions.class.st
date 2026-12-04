@@ -68,3 +68,27 @@ TesseraObjectVersions class >> refuse: aString [
 TesseraObjectVersions class >> shapeOf: aVersion [
 	^ (self check: aVersion) at: 4
 ]
+
+{ #category : #reading }
+TesseraObjectVersions class >> referencesOf: aVersion [
+	"The OIDs aVersion's stored references [6, oid] name, each once, in canonical order: the named fields in ascending order of their identifiers' canonical bytes (R0's order of a map), then the indexed values in order, a tuple's elements in order where a value is one — so that a supplier's breadth-first walk of a closure is the same at every replica (§1.2 rule 5)."
+	| named found |
+	named := self namedOf: aVersion.
+	found := OrderedCollection new.
+	((named keys asArray collect: [ :each | { TesseraTce encode: each. each } ])
+		sorted: [ :a :b | (TesseraRecords isBytes: b first before: a first) not ])
+			do: [ :pair | self referencesIn: (named at: pair last) into: found ].
+	(self formatOf: aVersion) = 1 ifTrue: [ (self indexedOf: aVersion) do: [ :each | self referencesIn: each into: found ] ].
+	^ found asArray
+]
+
+{ #category : #reading }
+TesseraObjectVersions class >> referencesIn: aValue into: aCollection [
+	"Add the OID of a stored reference, or of each one a tuple holds, unless aCollection has it."
+	(aValue isArray and: [ aValue notEmpty ]) ifFalse: [ ^ aCollection ].
+	aValue first = 6 ifTrue: [
+		(aCollection includes: (aValue at: 2)) ifFalse: [ aCollection add: (aValue at: 2) ].
+		^ aCollection ].
+	aValue first = 5 ifTrue: [ (aValue at: 2) do: [ :each | self referencesIn: each into: aCollection ] ].
+	^ aCollection
+]

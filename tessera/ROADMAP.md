@@ -24,7 +24,10 @@ Appendix B are beyond this plan's horizon.
   case and of both gate runs across processes. The pages and the plugin teach modelling, requests,
   testing and running nodes, and the plugin's examples are checked in the project's image.
 - TM5 is under way (from 2026-12-04): Phase 0b's staging, with several homes in a group and
-  several groups in the simulated world (T49 to T52).
+  several groups in the simulated world (T49 to T52). Built: several homes in one group with the
+  history format's version 3 and its checker (slice 5a), declarations in requests and the supplier
+  of closure bundles (slices 5b1, 5b2). Next: staging at the leader and evaluation on what was
+  staged (5b3, 5b4).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

@@ -78,6 +78,17 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   (edition 16 BIND-09). A declaration of the turn's own home stages nothing and costs nothing;
   one of another home is answered `NotAdmitted(UnstagedDependency)` until slice 5b3 stages it,
   and never recorded against the key.
+- **A replica supplies what a stager fetches** (slice 5b2; §1.2 rules 4 and 5): `TesseraHome
+  answerFetch:` answers a fetch of a root OID with a byte limit from the replica's applied state,
+  leader or follower, as a `TesseraBundle`: the closure bundle — the root, then what it reaches
+  breadth-first, each member counted at its size plus the fact charge, every OID not sent listed
+  as omitted —, a mutable root's fact alone, a root's size where it does not fit or the limit is
+  zero, nothing published, or declined. Its items are edition 16's of a statement of staged
+  objects and facts (type 14), each with the revision that published its object, which the home
+  now records and a checkpoint carries (position 25 of its content). The replica's machine signs
+  the statement; in the simulated world a fetch is a delivery the replica answers outside its
+  queue, signed on the way back with the voter's credential as a replica of the group, and the
+  history notes none of it. `TesseraProfile` gains the staged-byte bound and the fact charge.
 
 ### Under the hood
 

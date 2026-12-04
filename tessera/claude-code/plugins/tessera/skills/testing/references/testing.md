@@ -116,6 +116,13 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `historyLines` then writes the format's version 3, which names every home, each invocation's
   and each entry's. A voter compacts its log only through a cut every home's copy covers.
   `TesseraSeveralHomesTest` is the example;
+- fetch from a replica as a stager does (§1.2 rule 5): the world's
+  `fetch:node:home:at:replyTo:` delivers `{ rootOid. limit. leastRevision }` to a replica of the
+  object's home, leader or follower, which answers at once from its applied state; a
+  `TesseraBundle` comes back, signed by the voter's machine where it carries objects
+  (`supplierCredentialOf:home:` is the credential its statement verifies for), and the history
+  notes none of it. `TesseraStagingTest` is the example; the supplier's answers on one home in one
+  image are `TesseraSupplierTest`'s;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

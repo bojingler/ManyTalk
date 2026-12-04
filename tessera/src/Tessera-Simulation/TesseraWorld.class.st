@@ -4,7 +4,9 @@ Several homes in one group (TM5's slice 5a2): a replica is named by its key { no
 
 Under fencing mechanism 3 (TM4's slice 4f3): told before it starts to use an identity authority actor (useAuthority:seed:timing:), a world holds its voters' leases through a TesseraWorldLeases (leases), which gives each voter incarnation a lease holder as its fence at boot, keeps the holders' timers up to date before each call of a voter (deliveries, timers, proposals, ticks, inclusion records) and services them after it, and carries the authority's traffic as events of their own (#leaseRequest, #leasePropose, #leaseGrants, #leaseGrant, #leaseDue; a replica's requests for further ranges, #rangeRequest and #rangeGrant, TM4's slice 4f5), timed by the authority's clock (the #authority timer, from time 0 at rate 1) and by delays from a generator of its own, so that a run without an authority draws and schedules exactly what it did before. Inspectors: leases, leaseTraffic, fenceViolations (the oracle's), validationCount, authorityLog; eventsHandled counts every event taken, for the cost of simulated time (4f's Q4). spawnSeed:voters:timing:delays: spawns a world with Raft timing and delays of a test's choosing (the lease cases' Raft × 100).
 
-A voter's machine may be suspended ({ #suspend. node. ticks }; §7.6 L2694, L1696): every event for the voter or its replicas — a message to it, its timers, its replicas' deliveries, notices and wakes, its holder's grants and wakes — that falls due before the resume is put off to the resume, in order (suspended), while its timer counts on, as a timer that counts through sleep does; on resuming, its holder reads the time that passed. The node faults of the lease cases (TM4's slice 4f3): { #stallValidation. node. ticks } defers the voter's validation for a while (TesseraRaftNode deferValidation:, then revalidate at { #validate. node. incarnation }; 4f's Q10, L2681–L2683); { #refuseSigner. node } has the voter's holder refuse the authority's key from now on and at every boot (L2394's rule through TS-0); and two broken variants that the oracle must catch, { #keepLeaseAcrossRestart. node } (the voter's next incarnation takes over its lease, L2385) and { #measureFromLastSending. node } (its holders measure a lease from its request's last sending, L2701)."
+A voter's machine may be suspended ({ #suspend. node. ticks }; §7.6 L2694, L1696): every event for the voter or its replicas — a message to it, its timers, its replicas' deliveries, notices and wakes, its holder's grants and wakes — that falls due before the resume is put off to the resume, in order (suspended), while its timer counts on, as a timer that counts through sleep does; on resuming, its holder reads the time that passed. The node faults of the lease cases (TM4's slice 4f3): { #stallValidation. node. ticks } defers the voter's validation for a while (TesseraRaftNode deferValidation:, then revalidate at { #validate. node. incarnation }; 4f's Q10, L2681–L2683); { #refuseSigner. node } has the voter's holder refuse the authority's key from now on and at every boot (L2394's rule through TS-0); and two broken variants that the oracle must catch, { #keepLeaseAcrossRestart. node } (the voter's next incarnation takes over its lease, L2385) and { #measureFromLastSending. node } (its holders measure a lease from its request's last sending, L2701).
+
+Fetches (TM5's slice 5b2; §1.2 rules 4 and 5): fetch:node:home:at:replyTo: delivers a stager's fetch { rootOid. limit. leastRevision } to a replica of the object's home as a caller's delivery travels (#deliver, the inbox), and the replica answers it at once from its applied state, leader or follower, outside its queue (TesseraHome answerFetch:); an answer with objects is signed on its way back by the voter's machine (reply:delivery:replica:incarnation:), with its credential as a replica of my group (supplierCredentialOf:home:, issued as the identity authority issues one at initialization, under TS-0; groupNumber, 1 while I run one group). A fetch is no caller's invocation: the history notes none of it (note:of:)."
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
@@ -329,7 +331,7 @@ TesseraWorld >> hand: anEvent [
 	id := anEvent at: 3.
 	entry := deliveries at: id.
 	home := homes at: replica ifAbsent: [ nil ].
-	(home notNil and: [ self isUp: node ]) ifFalse: [ ^ history add: { time. #undelivered. id. node } ].
+	(home notNil and: [ self isUp: node ]) ifFalse: [ ^ self note: { time. #undelivered. id. node } of: id ].
 	(entry at: 2) = #open ifTrue: [
 		(pending includesKey: replica) ifTrue: [ ^ self schedule: anEvent after: 1 ].
 		busy := replica.
@@ -344,8 +346,8 @@ TesseraWorld >> answerCaller: anEvent [
 	"{ #reply. delivery. response }: the reply reaches its caller's queue, unless the script dropped it."
 	| entry |
 	entry := deliveries at: (anEvent at: 2).
-	(dropped includes: (anEvent at: 2)) ifTrue: [ ^ history add: { time. #dropped. anEvent at: 2 } ].
-	history add: { time. #reply. anEvent at: 2. anEvent at: 3 }.
+	(dropped includes: (anEvent at: 2)) ifTrue: [ ^ self note: { time. #dropped. anEvent at: 2 } of: (anEvent at: 2) ].
+	self note: { time. #reply. anEvent at: 2. anEvent at: 3 } of: (anEvent at: 2).
 	(SharedQueue on: (entry at: 1)) nextPut: (anEvent at: 3)
 ]
 
@@ -512,7 +514,7 @@ TesseraWorld >> inboxOf: aReplica [
 { #category : #homes }
 TesseraWorld >> loseInboxOf: aReplica [
 	"The deliveries waiting for a replica whose voter went down are lost."
-	(inboxes removeKey: aReplica ifAbsent: [ #() ]) do: [ :each | history add: { time. #undelivered. each. aReplica first } ]
+	(inboxes removeKey: aReplica ifAbsent: [ #() ]) do: [ :each | self note: { time. #undelivered. each. aReplica first } of: each ]
 ]
 
 { #category : #ports }
@@ -952,9 +954,13 @@ TesseraWorld >> replicasOf: aNode [
 
 { #category : #ports }
 TesseraWorld >> reply: aResponse delivery: anId replica: aReplica incarnation: anIncarnation [
-	"A replica's response to a delivery, on the network to its caller."
+	"A replica's response to a delivery, on the network to its caller. A supplier's answer with objects to a fetch is signed on the way by the replica's machine (supplierCredentialOf:home:, the statement of staged objects and facts, edition 16 R9.3 type 14), as a node signs what its replicas supply."
+	| response |
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
-	self schedule: { #reply. anId. aResponse } after: (delays first + (random nextBelow: delays last - delays first + 1))
+	response := ((aResponse isKindOf: TesseraBundle) and: [ aResponse hasObjects ])
+		ifTrue: [ aResponse signedBy: (self supplierCredentialOf: aReplica first home: aReplica last) group: self groupNumber suite: TesseraOpenSuite open ]
+		ifFalse: [ aResponse ].
+	self schedule: { #reply. anId. response } after: (delays first + (random nextBelow: delays last - delays first + 1))
 ]
 
 { #category : #homes }
@@ -997,4 +1003,44 @@ TesseraWorld >> wantRange: aRequest replica: aReplica incarnation: anIncarnation
 TesseraWorld >> directory [
 	"{ home. group. placement generation } of every home the deployment's static directory records, in the order recorded (TesseraDirectory entries), read-only."
 	^ directory entries
+]
+
+{ #category : #callers }
+TesseraWorld >> note: aRecord of: aDelivery [
+	"Add aRecord of aDelivery to the history, unless the delivery is a stager's fetch (fetch:node:home:at:replyTo:): the history records what callers sent and received, and a fetch is between a stager and a supplier, no caller's (§1.2 rule 5)."
+	((deliveries at: aDelivery) at: 2) = #fetch: ifTrue: [ ^ aRecord ].
+	^ history add: aRecord
+]
+
+{ #category : #callers }
+TesseraWorld >> fetch: aFetch node: aNode home: aHome at: aTime replyTo: aQueue [
+	"A stager's fetch { rootOid. limit. leastRevision } (§1.2 rule 5; TM5's slice 5b2) reaching aNode's replica of aHome at aTime, as a caller's delivery does; the replica answers it at once from its applied state, leader or follower, outside its queue (TesseraHome answerFetch:), its machine signs an answer with objects (reply:delivery:replica:incarnation:), and the TesseraBundle comes back on aQueue after the network's delay. A fetch is no caller's invocation: the history notes none of it (note:of:). Answers the delivery's number."
+	| id |
+	id := self newDelivery: { aQueue. #fetch:. aFetch. aNode. aHome }.
+	events add: { #deliver. self replicaOf: aNode home: aHome. id } at: aTime.
+	^ id
+]
+
+{ #category : #trust }
+TesseraWorld >> supplierCredentialOf: aNode home: aHome [
+	"The machine credential of aNode's machine as a replica of my group (role [1, groupNumber], edition 16 R9.3), under which it signs what its replicas supply: issued as the identity authority issues one out of band at initialization (TesseraAuthority issueCredentialFor:roles:publicKey:), of the deployment, lineage, suite and epoch of the authority's credential the home's configuration carries, under the open suite TS-0, which signs nothing (TM7 replaces the suite)."
+	| issuer machine |
+	issuer := TesseraCredential fromSigned: (configurations at: aHome) credential.
+	machine := ('node-' , aNode printString) utf8Encoded.
+	^ TesseraCredential fromSigned: (TesseraOpenSuite open
+		signRecord: (TesseraTrustRecords
+			machineCredentialSuite: issuer suiteNumber
+			deployment: issuer deployment
+			lineage: issuer lineage
+			epoch: issuer epoch
+			machine: machine
+			roles: { TesseraTrustRecords replicaOfGroup: self groupNumber }
+			publicKey: ('TS-0 ' , machine utf8Decoded) utf8Encoded)
+		privateKey: #[])
+]
+
+{ #category : #trust }
+TesseraWorld >> groupNumber [
+	"My group's number, which a replica's role names ([1, group]) and a supplier's statement its subject: 1, the group the identity authority's genesis record names (TesseraAuthority, AGEN), while a world runs one group."
+	^ 1
 ]

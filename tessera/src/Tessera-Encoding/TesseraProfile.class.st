@@ -312,3 +312,21 @@ TesseraProfile class >> homesBound [
 	"Appendix A, Homes: at most 64 homes, created at the image's initialization or by an administrative HomeCreate, under a static directory with fixed placement (TesseraDirectory)."
 	^ 64
 ]
+
+{ #category : #staging }
+TesseraProfile class >> factCharge [
+	"Appendix A, Fact charge: 256 bytes for each object a binding declares or its declared closure holds, room for a staged fact and its verification record (§1.2 rules 5 and 6). A member of a closure bundle counts toward the fetch's limit at its encoded size plus this (TesseraHome answerFetch:)."
+	^ 256
+]
+
+{ #category : #staging }
+TesseraProfile class >> stagedBytes [
+	"Appendix A, Staged bytes per binding: at most 1 MiB for what one binding declares, each member of its declared closure at its encoded size plus the fact charge, one fact charge for an object declared for testing or staged as a fact alone (§1.2 rule 6). The gate staging scale is 256 KiB (gateStagedBytes)."
+	^ 1024 * 1024
+]
+
+{ #category : #staging }
+TesseraProfile class >> gateStagedBytes [
+	"Appendix A, Staging scale for gate runs: a staged-byte bound of 256 KiB with four staging places, which the cases of §7.2 that name it and the staging model of §7.8 run under."
+	^ 256 * 1024
+]

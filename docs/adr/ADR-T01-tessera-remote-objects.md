@@ -3405,3 +3405,35 @@ them and refuses an object named twice). The home already admitted a declaration
 and refused every other with `NotAdmitted(UnstagedDependency)` (`refusalOfBinding:`); that stays
 so until 5b3, now with a test. The declarations count in the transition charge as TM1 made them
 (the dependency charge, edition 16 R5.5).
+
+**Slice 5b2, the supplier (2026-12-04).** A replica answers a stager's fetch `{ rootOid. limit.
+leastRevision }` from its applied committed prefix, leader or follower (`TesseraHome
+answerFetch:`), with a `TesseraBundle`, a value: `#declined` where the OID is not of its home or
+its revision is below the least one; `#nothingPublished` at its revision, which has no signed form
+(R9.3) and decides nothing; otherwise edition 16's items of a statement of type 14 in ascending
+order of OID — `[2, oid, publishedAt]` for a mutable root, no byte sent; `[3, oid, publishedAt,
+size]` for an immutable root that does not fit, or a fetch of limit zero; else the closure bundle,
+the root and then breadth-first what it reaches (`TesseraObjectVersions referencesOf:`, named
+fields in the order of their identifiers' bytes, then indexed values), each `[1, oid,
+publishedAt, H(TCE(OBJ))]` with its OBJ bytes as a member and counted at its size plus the fact
+charge (`TesseraProfile factCharge`, 256), until the closure is complete or the next object
+would pass the limit. Every referenced OID not sent is listed as omitted: another home's object
+always, and from the first object that does not fit on, the rest. `completed` holds where the
+root and its whole closure were sent. `publishedAt` is new applied state: the home table records
+the revision of the entry that first installed each OID (`notePublished:at:`; never moved, since
+§1.1.3 allows no in-place conversion), and the checkpoint content carries it as **CKC position
+25**, `[[oid, revision], ...]` in OID order (`publications`); a content of 24 positions, written
+before, dates every object to its cut's revision, the latest it can have been published at. The
+statement (`TesseraBundle signedBy:group:suite:`) has subject `[timeline, home, group]`, fence
+`[5, revision]` and body `[count, H(TCE(items))]`, TS-STMT-03's form, and verifies through
+`TesseraStatement verifiedWith:signer:floor:roleKind:` for a credential with the role `[1,
+group]`. The machine signs, not the replica: in the simulated world a fetch is a delivery
+(`fetch:node:home:at:replyTo:`) that the replica answers at once outside its queue, as a stale
+read; the world signs an answer with objects on its way back with the voter's machine credential
+(`supplierCredentialOf:home:`, issued as the authority issues one at initialization, of the
+authority credential's deployment, lineage and epoch, under TS-0), for its group, number 1 while
+a world runs one group (`groupNumber`); and the history, which records what callers send and
+receive, notes nothing of a fetch (`note:of:`). Not yet: a bundle's member that references
+another home's object, which a turn publishes only once that object's flag is staged (§1.1.3 for
+a declared receiver; slice 5b4), and the omission of members of the stager's own home, which
+rule 5 allows.

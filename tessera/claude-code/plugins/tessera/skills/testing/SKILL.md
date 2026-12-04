@@ -163,6 +163,11 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   `#otherGroup`, `#refused` past 64 homes, `#noLeader`); address it with the world's
   `invoke:operation:node:home:at:replyTo:`, `homeOf:home:`, `checkpoint:home:at:`. The selectors
   that name no home mean the first. `TesseraSeveralHomesTest` is the example.
+- **Fetches** (§1.2 rule 5): the world's `fetch:node:home:at:replyTo:` delivers a stager's fetch
+  `{ rootOid. limit. leastRevision }` to a replica of the object's home, which answers it at once
+  with a `TesseraBundle`, signed by the voter's machine where it carries objects
+  (`supplierCredentialOf:home:`); the history notes none of it. `TesseraStagingTest` and
+  `TesseraSupplierTest` are the examples.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first
