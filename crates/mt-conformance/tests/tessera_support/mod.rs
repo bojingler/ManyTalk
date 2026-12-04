@@ -6,13 +6,14 @@
 //! on what assumptions, and how to run it on a directory of histories.
 //!
 //! - [`json`]: a JSON reader of its own (ADR-007);
-//! - [`history`]: the format's JSON Lines, versions 1 and 2, into Rust values, malformed input an
+//! - [`history`]: the format's JSON Lines, versions 1 to 3, into Rust values, malformed input an
 //!   error naming the line; the operation specifications `stock-1` and `shop-1`;
-//! - [`tce`]: edition 16's canonical encoding, for receipts and the digests of keys (R1, R2, R6,
-//!   R7);
+//! - [`tce`]: edition 16's canonical encoding, for receipts and the digests of keys, bindings
+//!   (with their declared dependencies) and queries (R1, R2, R6, R7);
 //! - [`sha384`]: edition 16's `H` (R0), for the digests of keys, bindings and queries;
 //! - [`oracle`]: the oracle of TESSERA §7.2 for one home and `stock-1` or `shop-1`, with stale
-//!   reads (§2.3) and the invocation `close` (§1.4, §1.5).
+//!   reads (§2.3) and the invocation `close` (§1.4, §1.5); in version 3 for each home of a group
+//!   and the group's log that binds them (§1.1.2).
 
 #![allow(dead_code)]
 

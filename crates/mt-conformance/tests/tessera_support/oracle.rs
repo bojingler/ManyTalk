@@ -1,5 +1,7 @@
 //! The oracle of TESSERA §7.2 (L2129–L2150) for one home, the operation specifications `stock-1`
-//! and `shop-1` of `tessera/docs/history-format.md`, and the durable-status order of §1.4.
+//! and `shop-1` of `tessera/docs/history-format.md`, and the durable-status order of §1.4; and for
+//! version 3 of the format, several homes in one group (§1.1.2), the same for each home and the
+//! checks of the group's log that binds them ([`check`]).
 //!
 //! **What it takes as given.** The operation specification, the invocations with their keys,
 //! bindings and arguments, and the committed log as the evidence that §7.2 lets it use: the order
@@ -37,6 +39,14 @@
 //! (§1.5 'Closing a session'), so that no key of the session runs after a caller has seen it closed,
 //! and an uncertified close names the caller of the home's session record, if it has one (§1.4 'A
 //! caller's close').
+//!
+//! **What version 3 adds** (§1.1.2): each home is checked over its own history — its entries, the
+//! invocations addressed to it and their replies — so that its results, keys, revisions (from 1),
+//! allocation, retirements, ticks, checkpoints and closed sessions are its own, and its creation
+//! (`homeCreate`) is its first entry other than its allocation blocks; across the homes, every
+//! entry and invocation names a listed home, the log is one sequence of indices with one term and
+//! one home at each, and no OID or effect ID is of two homes. Declared dependencies are read,
+//! encoded and compared (two bindings that differ in them alone are two bindings), nothing more.
 //!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
@@ -222,7 +232,7 @@ impl fmt::Display for Verdict {
 }
 
 /// Checks a history: in versions 1 and 2 its one home; in version 3 each home and the group's log
-/// that binds them ([`check_group`]).
+/// that binds them (`check_group`).
 pub fn check(h: &History) -> Verdict {
     if h.header.version >= 3 {
         return check_group(h);
@@ -291,8 +301,8 @@ fn check_group(h: &History) -> Verdict {
                         Check::Delivery,
                         seq,
                         format!(
-                            "an invocation addressed to home {home}, which the header's homes do not list \
-                             {listed:?}"
+                            "an invocation addressed to home {home}, which the header's homes do \
+                             not list {listed:?}"
                         ),
                     ),
                 }
@@ -315,9 +325,9 @@ fn check_group(h: &History) -> Verdict {
                     Check::Delivery,
                     seq,
                     format!(
-                        "a reply on connection {connection} for attempt {attempt}, which no unanswered \
-                         delivery carried there (§1.4: each connection carries the response to its own \
-                         delivery)"
+                        "a reply on connection {connection} for attempt {attempt}, which no \
+                         unanswered delivery carried there (§1.4: each connection carries the \
+                         response to its own delivery)"
                     ),
                 ),
             },
@@ -326,24 +336,26 @@ fn check_group(h: &History) -> Verdict {
                     && p.home != e.home
                 {
                     // Within one home the oracle of that home checks the order; here, between
-                    // entries of two homes: one index sequence, one term and one home at each index.
+                    // entries of two homes: one index sequence, one term and one home at each
+                    // index.
                     let mut wrong = Vec::new();
                     if e.index < p.index {
                         wrong.push(format!(
-                            "index {} of home {} after index {} of home {}: the group's log is one sequence \
-                             of indices",
+                            "index {} of home {} after index {} of home {}: the group's log is \
+                             one sequence of indices",
                             e.index, e.home, p.index, p.home
                         ));
                     } else if e.index == p.index {
                         wrong.push(format!(
-                            "index {} holds entries of homes {} and {}: an entry carries transitions of one \
-                             home (§1.2 'Home batches')",
+                            "index {} holds entries of homes {} and {}: an entry carries \
+                             transitions of one home (§1.2 'Home batches')",
                             e.index, p.home, e.home
                         ));
                     }
                     if e.term < p.term {
                         wrong.push(format!(
-                            "term {} after term {}: the group's terms do not decrease along its log",
+                            "term {} after term {}: the group's terms do not decrease along \
+                             its log",
                             e.term, p.term
                         ));
                     }
@@ -384,10 +396,11 @@ fn check_group(h: &History) -> Verdict {
                         match first_by.get(&id) {
                             Some(&(other, r)) if other != e.home => {
                                 let msg = format!(
-                                    "{what} {id} at home {} (revision {}), which home {other} has at revision {r}: \
-                                     the identity authority reserves disjoint ranges to homes, no ID is \
-                                     allocated twice across homes, and an object belongs to the one home whose \
-                                     commit published it (§1.1.1, §1.1.2)",
+                                    "{what} {id} at home {} (revision {}), which home {other} \
+                                     has at revision {r}: the identity authority reserves \
+                                     disjoint ranges to homes, no ID is allocated twice across \
+                                     homes, and an object belongs to the one home whose commit \
+                                     published it (§1.1.1, §1.1.2)",
                                     e.home, e.revision
                                 );
                                 reject(&mut v, Check::Allocation, seq, msg);
@@ -447,8 +460,9 @@ fn check_group(h: &History) -> Verdict {
         for &(seq, lineage) in &lineages[1..] {
             if lineage != first {
                 let msg = format!(
-                    "a stale read names recovery lineage {lineage}, a stale read of another home {first}: the \
-                     history is of one lineage, and a reply names the lineage it read (§2.3)"
+                    "a stale read names recovery lineage {lineage}, a stale read of another home \
+                     {first}: the history is of one lineage, and a reply names the lineage it read \
+                     (§2.3)"
                 );
                 reject(&mut v, Check::StaleRead, seq, msg);
             }
@@ -1330,8 +1344,8 @@ impl<'h> Oracle<'h> {
         let home = self.h.header.home;
         if first && e.revision != 1 {
             let msg = format!(
-                "the home's first entry is at revision {}: a home's revision is its own, 1 at its first entry \
-                 and advanced by each entry of the home alone (the format, version 3)",
+                "the home's first entry is at revision {}: a home's revision is its own, 1 at its \
+                 first entry and advanced by each entry of the home alone (the format, version 3)",
                 e.revision
             );
             self.reject(Check::LogOrder, s, msg);
@@ -1348,9 +1362,9 @@ impl<'h> Oracle<'h> {
             }
             (record, None) => {
                 let msg = format!(
-                    "an entry of type {} of home {home} at revision {} before the home's creation: homeCreate is \
-                     its first entry other than its allocation blocks, and no completion or observation of the \
-                     home precedes it (§1.1.2, §2.1)",
+                    "an entry of type {} of home {home} at revision {} before the home's creation: \
+                     homeCreate is its first entry other than its allocation blocks, and no \
+                     completion or observation of the home precedes it (§1.1.2, §2.1)",
                     record_type(record),
                     e.revision
                 );
@@ -2127,8 +2141,8 @@ impl<'h> Oracle<'h> {
     fn of_another_home(&self, oid: &Oid) -> Option<String> {
         self.foreign.get(oid).map(|home| {
             format!(
-                "a send to {oid}, an object of home {home}: what a send to another home's object gives (§1.1.4) \
-                 is Phase 0b's, which the oracle does not decide"
+                "a send to {oid}, an object of home {home}: what a send to another home's object \
+                 gives (§1.1.4) is Phase 0b's, which the oracle does not decide"
             )
         })
     }

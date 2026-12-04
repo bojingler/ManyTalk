@@ -45,6 +45,17 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   refuses more than 64 homes. The simulated world records every home it opens, and refuses a
   configuration of another group. A group case makes a further home's configuration from the
   identity authority's facts of it, as a node does.
+- **The checker reads version 3 of the history format** (slice 5a4, tessera-checker-v3; §1.1.2,
+  T27): written apart from the implementation, from the format and the specification alone, it
+  reads the header's `homes`, an invocation's `home`, a binding's and a query's `declared`
+  (edition 16's R6, which receipts and read observations now encode) and `placementControl`
+  `homeCreate`, and refuses in each version what the version does not know — version 3's
+  `notAdmitted` reasons `UnstagedDependency` and `LimitExceeded(stagedBytes)` among them. It
+  checks each home over its own history (its keys, revisions from 1, allocation, retirements,
+  ticks, checkpoints and closed sessions, its creation first after its blocks), and across the
+  homes the group's one log: listed homes, one term and one home at each index, and no OID or
+  effect ID of two homes. Fourteen new fixtures, three accepted, nine rejected and two the reader
+  refuses; `TESSERA_HISTORIES` reads every version ([checker.md](docs/checker.md)).
 
 ### Under the hood
 

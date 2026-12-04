@@ -27,7 +27,8 @@
 //! The header's `operations` names the operation specification, `stock-1` or `shop-1`, and its
 //! `initial` the starting state, read by the specification: `{"count": n}` for `stock-1`,
 //! `{"items": {label: count, ...}}` for `shop-1`. The `initial` of a specification the reader does
-//! not know is not read; the oracle refuses such a history (or such a home) as one it cannot decide.
+//! not know is not read; the oracle refuses such a history (or such a home) as one it cannot
+//! decide.
 //!
 //! Where the format leaves a form open, the reader takes each that the specification allows: a
 //! committed reply and a committed outcome may leave out their instructions (the entry's

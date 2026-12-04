@@ -227,7 +227,8 @@ macro_rules! malformed {
         #[test]
         fn $test() {
             let err = check_file(&fixture($file)).expect_err($file);
-            assert!(err.contains(&format!(": line {}: ", $line)), "{} at line {}: {err}", $file, $line);
+            let at = format!(": line {}: ", $line);
+            assert!(err.contains(&at), "{} at line {}: {err}", $file, $line);
         }
     )*};
 }
@@ -495,29 +496,30 @@ fn what_version_3_and_the_others_do_not_know_names_its_line() {
     let root = "00000000000000020000000000000001";
     let invoke = |home: &str, declared: &str| {
         format!(
-            "{{\"seq\": 1, \"kind\": \"invoke\", \"caller\": \"alice\", \"connection\": 1, \"attempt\": \"a\", \
-             \"op\": \"request\",{home} \"key\": {{\"caller\": \"alice\", \"session\": 5, \"token\": \"t\"}}, \
-             \"binding\": {{\"receiver\": \"{root}\", \"selector\": \"replenish:\", \"args\": [1]{declared}}}}}"
+            "{{\"seq\": 1, \"kind\": \"invoke\", \"caller\": \"alice\", \"connection\": 1, \
+             \"attempt\": \"a\", \"op\": \"request\",{home} \"key\": {{\"caller\": \"alice\", \
+             \"session\": 5, \"token\": \"t\"}}, \"binding\": {{\"receiver\": \"{root}\", \
+             \"selector\": \"replenish:\", \"args\": [1]{declared}}}}}"
         )
     };
     let query = |declared: &str| {
         format!(
-            "{{\"seq\": 1, \"kind\": \"invoke\", \"caller\": \"dave\", \"connection\": 1, \"attempt\": \"q\", \
-             \"op\": \"query\", \"home\": 2, \"query\": {{\"receiver\": \"{root}\", \"selector\": \"count\", \
-             \"args\": []{declared}}}}}"
+            "{{\"seq\": 1, \"kind\": \"invoke\", \"caller\": \"dave\", \"connection\": 1, \
+             \"attempt\": \"q\", \"op\": \"query\", \"home\": 2, \"query\": {{\"receiver\": \
+             \"{root}\", \"selector\": \"count\", \"args\": []{declared}}}}}"
         )
     };
     let placement = |control: &str| {
         format!(
-            "{{\"seq\": 1, \"kind\": \"entry\", \"index\": 1, \"term\": 1, \"home\": 2, \"type\": \
-             \"placementControl\", \"revision\": 1, \"record\": {{\"control\": \"{control}\", \"root\": \
-             \"{root}\", \"published\": [\"{root}\"]}}}}"
+            "{{\"seq\": 1, \"kind\": \"entry\", \"index\": 1, \"term\": 1, \"home\": 2, \
+             \"type\": \"placementControl\", \"revision\": 1, \"record\": {{\"control\": \
+             \"{control}\", \"root\": \"{root}\", \"published\": [\"{root}\"]}}}}"
         )
     };
     let refusal = |reason: &str| {
         format!(
-            "{{\"seq\": 1, \"kind\": \"reply\", \"connection\": 1, \"attempt\": \"a\", \"response\": \
-             {{\"kind\": \"notAdmitted\", \"reason\": \"{reason}\"}}}}"
+            "{{\"seq\": 1, \"kind\": \"reply\", \"connection\": 1, \"attempt\": \"a\", \
+             \"response\": {{\"kind\": \"notAdmitted\", \"reason\": \"{reason}\"}}}}"
         )
     };
     let homes_at = v3.find(", \"homes\": ").expect("the homes");

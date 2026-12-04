@@ -5,26 +5,28 @@ the implementation"; the branch's decision T27): the oracle of §7.2 and the exe
 §7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
 `spec/TESSERA-A1-edition-16.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format
-([history-format.md](history-format.md), versions 1 and 2) alone. Its authors read no line of the
+([history-format.md](history-format.md), versions 1 to 3) alone. Its authors read no line of the
 Smalltalk. It lives in `crates/mt-conformance`:
 
 | File | What |
 |---|---|
 | `tests/tessera_support/json.rs` | a JSON reader of its own (ADR-007: no JSON crate) |
-| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 and 2, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
-| `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY`, for receipts (R7), read observations (R8) and retirements |
+| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 3, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
+| `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
-| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1` |
+| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, and in version 3 for each home of the group and the log that binds them |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
-| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected; `*-v2-*` for the checks version 2 adds, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
+| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 
 Scope: Phase 0a — one home in one group of three voters (or one), the operation specifications
 `stock-1` and `shop-1`, `maxBatch` a parameter (default 1); stale reads (§2.3); and from TM4, with
 version 2 of the format, the home's retirement, session closure (with the invocation `close`) and
 compaction, its ledger of elapsed time and checkpoints, and its further reservations (§1.5,
-§1.1.1). A history whose `operations` names another specification is refused as unsupported: the
-oracle cannot compute its results again (§7.2, L2131).
+§1.1.1); and from TM5, with version 3, several homes in one group (§1.1.2), each checked over its
+own history, with bindings and queries that carry declared dependencies (below, 'Several homes').
+A history whose `operations` names another specification, or a home of one, is refused as
+unsupported: the oracle cannot compute its results again (§7.2, L2131).
 
 ## Running it on a directory of histories
 
@@ -33,7 +35,8 @@ TESSERA_HISTORIES=/path/to/histories cargo test -p mt-conformance --test tessera
     histories_in_tessera_histories -- --nocapture
 ```
 
-Every `*.jsonl` under the directory, recursively, is read and checked; each verdict is printed, and
+Every `*.jsonl` under the directory, recursively, is read and checked, whatever its version; each
+verdict is printed, and
 the test fails naming every history rejected, with each finding: the check, the event (`seq`), and
 why. With `TESSERA_HISTORIES` unset the test passes with a note. The fixtures and the model run
 with `cargo test -p mt-conformance --test tessera_oracle` and `--test tessera_model`; the fixtures
@@ -176,9 +179,57 @@ recorded part is taken, and what the specification fixes of it is checked.
 - **Allocation by term** (§1.1.1): each block is committed in its own term, above every earlier
   one; every effect ID and every OID a completion publishes comes from a block of the entry's term
   committed before it, and none twice.
-- **The log's own order**: one home, revisions consecutive, terms not decreasing, indices not
-  decreasing, the members of one entry (a batch) no more than `maxBatch` (§1.2), the keys of one
-  retirement no more than 256 (Appendix A: up to 256 records per control entry).
+- **The log's own order**: one home (in version 3, each home's entries), revisions consecutive,
+  terms not decreasing, indices not decreasing, the members of one entry (a batch) no more than
+  `maxBatch` (§1.2), the keys of one retirement no more than 256 (Appendix A: up to 256 records per
+  control entry).
+
+## Several homes (version 3)
+
+A group's homes share its log, its terms and its leader, and nothing else (§1.1.2: a home is the
+unit of strict atomicity). The oracle therefore checks each home of the header's `homes` by itself,
+with every check above, over the home's own history: the entries of the home, the invocations
+addressed to it (`home`) and their replies (a reply is its invocation's, by connection and attempt,
+as in every version). **Per home** means:
+
+- its results follow from its own operation specification and starting state, and a result that
+  only another home's state explains is the home's wrong outcome;
+- a key is its home's: `KEY`'s `homeId` is the home's (R6), so the same caller, session and token
+  at two homes are two keys, each with its completion, its receipt (whose `KEY` names its home) and
+  its status; a retirement names a key by its digest at its home;
+- its OIDs and effect IDs come from its own reservations (the header's first, its
+  `rangeReservation`s) and its own allocation blocks, of its own terms' leaders;
+- its retirements, ticks (and so its credited time), checkpoints, inclusions and closed sessions
+  are its own: a close at one home closes the session there alone (§1.5 'Closed here, and open
+  elsewhere');
+- an entry's `revision` is its home's: each home's first entry is at revision 1, and each entry of
+  the home advances it by one, leaving the other homes' revisions as they are; a reply, a minimum
+  position or a stale answer names a revision of its delivery's home;
+- its creation, `placementControl` `homeCreate`, is its first entry other than its allocation
+  blocks, once: no completion, observation or other entry of the home precedes it (check
+  `placement`; §1.1.2 'Creating a home', §2.1). It publishes the home's root, as an installation
+  does in versions 1 and 2;
+- real time is the home's: §0.1 asks "for each home" for one legal serial history respecting real
+  time, and the oracle places each home's responses on its own log.
+
+What binds the homes is checked across them: every entry and every invocation names a home the
+header lists; the log is one sequence of indices, with one term at each index and terms not
+decreasing, and an entry (a batch) carries transitions of one home (§1.2 'Home batches'); no OID is
+published, and no effect ID recorded, by two homes (§1.1.1: no ID is allocated twice across homes,
+the identity authority's ranges are disjoint; §1.1.2: an object belongs to the one home whose
+commit published it); and the stale reads of the whole history name one recovery lineage. A send
+to an object that another home published (a receiver of another home) is §1.1.4's, Phase 0b's, and
+refused as unsupported.
+
+**Declared dependencies.** A binding's and a query's `declared` (edition 16's R6, §1.2 rule 2) is
+read, carried and compared, and nothing else of it is checked: `BIND` and `QUERY` encode it, so a
+receipt's binding digest and a read observation's subject include it, and two bindings that differ
+in `declared` alone are different bindings (edition 16's `BIND-09`), so that a retry under the same
+key with another `declared` is answered `RequestIdConflict`. What a declared dependency allows a
+turn to read (`UndeclaredRead`, reason 9), its staging, and the observations of publication are
+slice 5b's. Version 3's refusals of a delivery, `notAdmitted` with `UnstagedDependency` or
+`LimitExceeded(stagedBytes)` (§1.2 rules 3 and 6), stand outside the order as every refusal does:
+the key they refuse does not run on them.
 
 The fixtures cover L2135, L2136, L2137, L2138–L2146, L2148 and L2149, §7.2's requirements
 L2153–L2157, and these broken variants of L2450–L2477: a read evaluated too early, validation before
@@ -200,6 +251,19 @@ cut entry and one on one voter, a block outside every reservation, a reservation
 order and one given again with another range, and a `T_retire` below 60 seconds; and the reader's
 refusals of what a history's version does not know. `gate/tm4-retirement.jsonl` is the gate run
 across processes in which a key retires (TM4's slice 4g), accepted.
+
+For version 3 (slice tessera-checker-v3) they cover two homes each committing its own from its own
+state, interleaved in the log, with a binding that declares a read of a version of the other home's
+root, a retry with other declared dependencies answered `RequestIdConflict`, the refusals
+`UnstagedDependency` and `LimitExceeded(stagedBytes)` and a strict read at each home; one caller's
+same session and token at both homes, both committed; and a retirement and a close at one home that
+leave the other home's key and session alone; and these seeded defects: a revision counted across
+homes, a sale at one home explained only by the other's state, a retry at one home answered with
+the other home's receipt, a completion publishing an OID of another home, an entry and an
+invocation naming a home the header does not list, a completion of a home before its `homeCreate`,
+a retry with other declared dependencies answered `Committed`, and `ClosedSession` at a home where
+the session is open; and the reader's refusals of an `installation` in version 3 and of version 3's
+fields and refusals in version 2, and of malformed `homes` and `declared`.
 
 For `shop-1`, the invocation `close` and stale reads (slice tessera-history-v2b) they cover a shop's
 stock, shipments (one refused for want of stock, one of an absent label), a new object, a price
@@ -249,7 +313,8 @@ an entry's evaluation left waiting, L2886) is found by the progress check alone.
 - **The format's evidence**: the entries are the complete committed log of the home through every
   revision a reply names, written once known committed, so the harness's `seq` of an entry is after
   its commit; in version 2, the whole log from its first entry, so that every completion, tick and
-  inclusion before a retirement or a compaction is in it. The `seq` order is real time (the format:
+  inclusion before a retirement or a compaction is in it; in version 3, the group's whole log, every
+  home's entries. The `seq` order is real time (the format:
   "a total order of observation").
 - **Readings the format leaves open**, decided from the specification:
   - An OID's serial, against a block's `serials`, is its low 64 bits big-endian; an effect ID is the
@@ -287,6 +352,14 @@ an entry's evaluation left waiting, L2886) is found by the progress check alone.
   - In a receipt, the key's token is the UTF-8 of a String token; the caller identity and the
     manifest identity are checked for their form only.
   - A failing query is confirmed by a `NoOp` at `maxBatch = 1`; with batches, by any entry.
+  - Version 3: the format gives a home's reservations by serial, and does not say how an OID names
+    its home; its own example gives two homes the same serials. The checker reads nothing of an
+    OID's high 64 bits: an OID is of the home whose transition published it, an ID is checked
+    against its own home's blocks and reservations by serial, and no OID or effect ID may be of two
+    homes as 16 bytes.
+  - Version 3: a declared dependency's entries are encoded in the order the history gives, the
+    request's; R6 requires that order to be the ascending order of the references' bytes, with no
+    reference twice, which the checker does not check.
 
 ## Not yet checked
 
@@ -313,9 +386,18 @@ an entry's evaluation left waiting, L2886) is found by the progress check alone.
   may credit.
 - `FencedIncomplete` (L2147) needs restoration, a separate gate (§7.1), and abandoned allocation
   incarnations, which spend a range, do not appear in the format.
-- Bindings with declared dependencies, other homes, staging, observations of publication and
-  queries across homes are Phase 0b's; certified coverage, retired ranges and the outbox lifecycle
-  0c's. Log-free reads are not in the format. A stale answer's revision shows that its entry had
+- Of declared dependencies, all but their reading, encoding and comparison: what one allows a turn
+  to read (`UndeclaredRead`, reason 9), its staging, observations of publication, sends and queries
+  to another home's objects (refused as unsupported), and the order and uniqueness of `declared`
+  (R6) are Phase 0b's (slice 5b and later); certified coverage, retired ranges and the outbox
+  lifecycle 0c's.
+- Across the homes of version 3: real time between homes (an entry answers only deliveries received
+  before its evaluation, §6.2, and the group's log orders the evaluations of all its homes, so a
+  response of one home received before a delivery to another bounds where that delivery is
+  answered); that the ticks of one leader read one timer across homes; that two homes' reservations
+  are disjoint (the format gives them by serial, and its example repeats them); and that the
+  group's indices leave no gap.
+- Log-free reads are not in the format. A stale answer's revision shows that its entry had
   committed before the reply was received; the oracle does not use that to order strict responses,
   since a stale read stands outside every order. Which replica answered a stale read, and whether it
   had applied the revision, are not checked beyond the log holding it; nor that a stale read
