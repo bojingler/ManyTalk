@@ -2224,7 +2224,11 @@ before the code* (04:59):
   helper trampoline from compiled code, captures the thread's stack (`RtlCaptureStackBackTrace`,
   one more kernel32 function, declared in the test alone), and the frames below the test's own
   function, captured before it entered the code, must follow a return address in the region: the
-  walk passes the trampolines and reaches the Rust test.
+  walk passes the trampolines and reaches the Rust test. *As built* (visit 1 below):
+  `RtlCaptureStackBackTrace` walks code in images alone and stopped at the region with the table
+  registered, so the test walks as the unwinder does for debuggers and Rust's backtraces —
+  `RtlCaptureContext`, then `RtlLookupFunctionEntry` and `RtlVirtualUnwind` frame by frame — and
+  looks for three of its callers' frames after the region's.
 - *The 1655 path* (note 4): the ACG child test also asks for the mapping with the policy read
   skipped (a test-only path of `imp::map`), so that the system's own refusal of the mapping, error
   1655, gives C.1's reason too — beside the policy read's, which it gave before.

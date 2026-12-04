@@ -2485,5 +2485,8 @@ unwind data â€” the trampolines' frames and compiled code at the entry's depth â
 `kernel32` functions, `RtlAddFunctionTable` and `RtlDeleteFunctionTable` (exported by kernel32
 and forwarded to ntdll, declared with `raw-dylib` as the others, x86-64 alone), so that Windows'
 stack walks, crash reports and debuggers pass through compiled code; a test of `mt-jit` declares
-`RtlCaptureStackBackTrace` to see a walk from a helper reach the test. The dual mapping worked at
-the first visit, so the protection change stays unbuilt (ADR-036's notes of slice WS-J2b).
+`RtlCaptureContext`, `RtlLookupFunctionEntry` and `RtlVirtualUnwind`, the unwinder's walk that
+debuggers and Rust's backtraces use, to see a walk from a helper reach the test
+(`RtlCaptureStackBackTrace` walks code in images alone and stops at the region). The dual mapping
+worked at the first visit, so the protection change stays unbuilt (ADR-036's notes of slice
+WS-J2b).

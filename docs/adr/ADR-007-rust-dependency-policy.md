@@ -408,9 +408,10 @@ would write ourselves.
   the table describes the region's frames truly, as Windows' unwinder trusts it), calls the
   registration's wrapper, itself an `unsafe fn` around the import; the drop removes the table
   before unmapping. `mt-jit` adds one block, `Region::new`'s call of `register_unwind` with the
-  table `compile_x64::unwind_data` built (safe code writing bytes), and one in its Windows test,
-  `RtlCaptureStackBackTrace` (declared in the test alone). The ACG test's second path (error
-  1655) adds none. No dependency.*
+  table `compile_x64::unwind_data` built (safe code writing bytes), and three in its Windows
+  test, which walks the stack as Windows' unwinder does — `RtlCaptureContext`,
+  `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, declared in the test alone. The ACG test's second
+  path (error 1655) adds none. No dependency.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

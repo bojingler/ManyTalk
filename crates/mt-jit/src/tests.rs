@@ -1458,30 +1458,81 @@ mod running {
         use super::*;
         use crate::lock;
 
+        use std::ffi::c_void;
+        use std::ptr::null_mut;
+
+        // Windows' unwinder, as debuggers, crash reports and Rust's backtraces walk a stack.
+        // `RtlCaptureStackBackTrace` walks code in images alone: it stops at the region even with
+        // the table registered (visit 1 of slice WS-J2b).
         #[link(name = "kernel32", kind = "raw-dylib")]
         unsafe extern "system" {
-            /// `WORD RtlCaptureStackBackTrace(DWORD FramesToSkip, DWORD FramesToCapture, PVOID
-            /// *BackTrace, PDWORD BackTraceHash)`: the calling thread's return addresses, walked
-            /// by Windows' unwinder.
-            fn RtlCaptureStackBackTrace(
-                frames_to_skip: u32,
-                frames_to_capture: u32,
-                back_trace: *mut *mut std::ffi::c_void,
-                back_trace_hash: *mut u32,
-            ) -> u16;
+            /// `VOID RtlCaptureContext(PCONTEXT ContextRecord)`.
+            fn RtlCaptureContext(context_record: *mut Context);
+            /// `PRUNTIME_FUNCTION RtlLookupFunctionEntry(DWORD64 ControlPc, PDWORD64 ImageBase,
+            /// PUNWIND_HISTORY_TABLE HistoryTable)`.
+            fn RtlLookupFunctionEntry(
+                control_pc: u64,
+                image_base: *mut u64,
+                history_table: *mut c_void,
+            ) -> *const c_void;
+            /// `PEXCEPTION_ROUTINE RtlVirtualUnwind(DWORD HandlerType, DWORD64 ImageBase,
+            /// DWORD64 ControlPc, PRUNTIME_FUNCTION FunctionEntry, PCONTEXT ContextRecord, PVOID
+            /// *HandlerData, PDWORD64 EstablisherFrame, PKNONVOLATILE_CONTEXT_POINTERS
+            /// ContextPointers)`.
+            fn RtlVirtualUnwind(
+                handler_type: u32,
+                image_base: u64,
+                control_pc: u64,
+                function_entry: *const c_void,
+                context_record: *mut Context,
+                handler_data: *mut *mut c_void,
+                establisher_frame: *mut u64,
+                context_pointers: *mut c_void,
+            ) -> *mut c_void;
         }
 
-        /// The calling thread's return addresses, innermost first.
+        /// x64's `CONTEXT`: 1232 bytes, 16-aligned; the walk reads its `Rip`, at offset 0xF8.
+        #[repr(C, align(16))]
+        struct Context([u8; 1232]);
+
+        /// The calling thread's return addresses, innermost first, as Windows' unwinder walks them
+        /// (`RtlLookupFunctionEntry`, `RtlVirtualUnwind`): at most 64, ending at an address no
+        /// function entry describes.
         fn capture() -> Vec<usize> {
-            let mut frames = [std::ptr::null_mut(); 62];
-            // SAFETY: a buffer of 62 pointers, which the call fills with at most 62; no hash.
-            let n = unsafe {
-                RtlCaptureStackBackTrace(0, 62, frames.as_mut_ptr(), std::ptr::null_mut())
-            };
-            frames[..usize::from(n)]
-                .iter()
-                .map(|&p| p as usize)
-                .collect()
+            let mut context = Context([0; 1232]);
+            // SAFETY: a buffer of `CONTEXT`'s size and alignment, which the call fills.
+            unsafe { RtlCaptureContext(&mut context) };
+            let mut frames = Vec::new();
+            while frames.len() < 64 {
+                let pc = u64::from_le_bytes(context.0[0xF8..0x100].try_into().unwrap());
+                if pc == 0 {
+                    break;
+                }
+                frames.push(pc as usize);
+                let mut base = 0u64;
+                // SAFETY: a lookup of an address, which reads the tables alone; no history table.
+                let entry = unsafe { RtlLookupFunctionEntry(pc, &mut base, null_mut()) };
+                if entry.is_null() {
+                    break;
+                }
+                let (mut data, mut frame) = (null_mut(), 0u64);
+                // SAFETY: the entry the lookup answered for `pc`, and the context of this thread's
+                // live stack at that frame, which the call moves to its caller's; no handler runs
+                // (`UNW_FLAG_NHANDLER`), no context pointers are asked for.
+                unsafe {
+                    RtlVirtualUnwind(
+                        0,
+                        base,
+                        pc,
+                        entry,
+                        &mut context,
+                        &mut data,
+                        &mut frame,
+                        null_mut(),
+                    )
+                };
+            }
+            frames
         }
 
         /// A runtime whose `create_block`, which compiled code calls through the helper
@@ -1569,7 +1620,7 @@ mod running {
             // Three return addresses among this test's callers: the first walk's frames 3 to 5
             // (its frames 0 to 2 hold at most `capture`'s, `enter_and_trace`'s and this test's
             // own, as inlining decides). The walk from the helper must reach them past the region,
-            // in order; a walk cut at 62 frames at its far end still holds them.
+            // in order; a walk cut at 64 frames at its far end still holds them.
             assert!(below.len() >= 6, "a short walk: {below:x?}");
             let tail = &below[3..6];
             assert!(
