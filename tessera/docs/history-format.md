@@ -149,7 +149,8 @@ written as hex. A receipt's `KEY` holds the same bytes.
   identity's hex>"`.
 - Version 3: `home` (always present), the home the delivery is addressed to; a `binding` and a
   `query` carry `declared`: `[{"mode": "read" | "test", "ref": "<oid hex>", "timeline": t}, ...]`
-  in the request's order, edition 16's `[kind, reference]` pairs (kind 1 a read, 2 a test), a read
+  in the binding's order, ascending by the references' canonical bytes (edition 16 R6), its
+  `[kind, reference]` pairs (kind 1 a read, 2 a test), a read
   of a version reference with `"revision"`, the home revision it names. Two bindings that differ in
   `declared` alone are different bindings (edition 16's BIND-09).
 
@@ -330,7 +331,15 @@ specification and initial state, its OIDs and effect IDs come from its own reser
 blocks, and a retirement, a tick, a checkpoint or an inclusion record is its home's. A session is
 the identity authority's, and its close at a home closes it at that home alone (§1.5 'Closing a
 session'). What binds the homes is the one log: every entry has one index and one term, whatever
-its home.
+its home, and an index holds one home's entry (a home batch carries one home's transitions, §1.2
+'Home batches'; the simulated runs write no batch).
+
+**OIDs and reservations.** An OID of the port names its home in its upper 64 bits and its serial
+in its lower 64 (the port's layout, ADR-T01 B.4), so two homes' reservations of the same
+serials, as the header's example shows, are disjoint ranges of OIDs (§1.1.1), and an OID's home
+is read from its upper half. Effect IDs are written the same way. A reader that resolves an OID
+to its home reads its upper half, and the header's `oids` and `effectIds` are serials of that
+home.
 
 ## The operation specification `stock-1`
 
