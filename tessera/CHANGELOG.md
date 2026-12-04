@@ -326,6 +326,10 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   issuer's next floor, handed to every replica). Not yet: the floors of the lease holders and of
   replicas that boot later, the authority's other statements under a renewed credential (TM7),
   and the cache's entries under a raised floor (5f).
+- **The ground of two groups is a case of its own** (`TesseraSeveralGroupsCase`, abstract, as
+  `TesseraStagingCase` is): `TesseraSeveralGroupsTest` and `TesseraLookupTest` both build on it, so
+  that `manytalk test`, which takes every `test*` selector of a class's chain, no longer runs
+  `TesseraSeveralGroupsTest`'s eleven cases again under `TesseraLookupTest`.
 
 ### Under the hood
 

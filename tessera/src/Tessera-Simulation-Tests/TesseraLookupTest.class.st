@@ -1,19 +1,13 @@
-"Lookups at the identity authority (TESSERA §1.2 rule 5, 'An OID that no home holds'; §7.2 L2271–L2287; TM5's slice 5e4a), and a rise of the floor during a wait or before an evaluation (§1.2 rule 5, 'Verification records', 'Records of answers'; §7.2 L2276, L2279, L2281, L2308; TM5's slice 5e4b), on the ground of TesseraSeveralGroupsTest — two groups on three machines, the case's home in the first, a second home (A) in the second —, whose own tests it does not run again (testSelectors).
+"Lookups at the identity authority (TESSERA §1.2 rule 5, 'An OID that no home holds'; §7.2 L2271–L2287; TM5's slice 5e4a), and a rise of the floor during a wait or before an evaluation (§1.2 rule 5, 'Verification records', 'Records of answers'; §7.2 L2276, L2279, L2281, L2308; TM5's slice 5e4b), on the ground of TesseraSeveralGroupsCase — two groups on three machines, the case's home in the first, a second home (A) in the second.
 
 An OID that no home holds is one whose key names a home the identity authority has issued (createHome) and reserved no range to, and which the deployment's directory does not place (unheldOid): the leader of A, finding no home its port places for the key, looks the OID up at the case's authority as soon as its attempt's staging begins (TesseraHome noteLookupsFor:), the world carrying the lookup with the authority's traffic (TesseraWorldLeases lookUp:token:replica:incarnation:); an answer of no range is staged as a fact, and a send to the object or a test of its flag is Rejected(NotYetPublished) naming the OID, A and the revision at which the turn is recorded. The world's faults { #withholdLookups. aBoolean } (the authority cannot be reached) and { #lookupAnsweredBy. node } (a machine not in the role of identity authority answers) make the cases of L2272's second bullet, L2280, and the repeats of L2283 and L2286; the range reserved afterwards, and the home opened under it (homeConfigurationOf:inGroup:), makes L2272's third and fourth bullets and L2277's answered late.
 
 A rise of the floor: { #renew. node } gives a machine a credential of the next epoch (#authority: the authority's, for its lookup answers), and { #raiseFloor. identities } hands every replica the issuer's next floor, revoking those credential identities, read from A's leader's records of its answers (answerRecordsAtA, L2281) or from the world (supplierCredentialOf:home:). A refused answer is dropped and asked for again, in a place or parked (L2279; holdsAtA, #answerDropped), and an attempt that staged a member under a refused credential ends UnstagedDependency before its evaluation, its retry staging again (L2308). Where the authority's first credential is revoked its statements of issuance are refused too, so Alice's session is recorded at A first (recordSessionAtA). L2276, which ADR-T01 B.4 turns into the own home's case, runs twice: an OID whose key names A is A's, never looked up, and decided by A's state at the slot, before and after the turn that publishes it (ownStateFirstPublishingFirst:)."
 Class {
 	#name : #TesseraLookupTest,
-	#superclass : #TesseraSeveralGroupsTest,
+	#superclass : #TesseraSeveralGroupsCase,
 	#category : 'Tessera-Simulation-Tests'
 }
-
-{ #category : #accessing }
-TesseraLookupTest class >> testSelectors [
-	"My own tests only: the tests of TesseraSeveralGroupsTest, whose ground I share, run in it."
-	^ (self selectors select: [ :each | (each beginsWith: 'test') and: [ each numArgs = 0 ] ]) asArray
-]
 
 { #category : #helpers }
 TesseraLookupTest >> atSecond: aSelector with: someArguments reading: someReads testing: someTests token: aToken attempt: anInteger [

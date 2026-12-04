@@ -167,7 +167,8 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   same three machines (voters 1 to 3, 4 to 6, …); `newHomeConfigurationInGroup:` (`ask:
   #groupNames`) makes a home of another group, `leaderOfGroup:` reads its leader, and a stager
   fetches from that group's replica on its own machine. Only the first group holds leases and
-  writes the history. `TesseraSeveralGroupsTest` is the example.
+  writes the history. Build on the abstract `TesseraSeveralGroupsCase` (a class with tests of its
+  own would have them run again in every subclass); `TesseraSeveralGroupsTest` is the example.
 - **Fetches** (§1.2 rule 5): the world's `fetch:node:home:at:replyTo:` delivers a stager's fetch
   `{ rootOid. limit. leastRevision }` to a replica of the object's home, which answers it at once
   with a `TesseraBundle`, signed by the voter's machine where it carries objects

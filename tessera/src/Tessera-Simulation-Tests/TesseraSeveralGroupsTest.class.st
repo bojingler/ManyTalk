@@ -1,78 +1,11 @@
-"Several groups in one simulated world (TM5's slice 5c; T50, a gate configuration beyond P0-default-22's one group): two groups of three voters on the same three machines (groupCount), the shop fixture of Tessera-Homes-Tests at the root of a home in each. setUp opens the case's home in the first group, then a second (second, its root secondRoot, a stand-in of it secondTarget) in the second group, whose staging deadline is one second, so that a staging that nothing answers ends within a run of the cases. The cases: each group elects its own leader and runs its own homes, which the static directory places; a staging at the second group's home reaches the first group's replicas, whose machines sign as replicas of either group; a staging from a group that does not answer ends at its deadline unstaged while the staging home's group goes on committing, a restarted group's replicas answer that nothing is published until its leader has committed an entry of its term, and then the key commits (the ground of §7.2's cases of a group that does not answer, L2248, which TM5's slice 5d runs); and a home of a group the world does not host is not opened.
+"Several groups in one simulated world (TM5's slice 5c; T50, a gate configuration beyond P0-default-22's one group), on the ground of TesseraSeveralGroupsCase: two groups of three voters on the same three machines, the case's home in the first group and a second home in the second, whose staging deadline is one second. The cases: each group elects its own leader and runs its own homes, which the static directory places; a staging at the second group's home reaches the first group's replicas, whose machines sign as replicas of either group; a staging from a group that does not answer ends at its deadline unstaged while the staging home's group goes on committing, a restarted group's replicas answer that nothing is published until its leader has committed an entry of its term, and then the key commits (the ground of §7.2's cases of a group that does not answer, L2248, which TM5's slice 5d runs); and a home of a group the world does not host is not opened.
 
 Awaiting the first home (TM5's slices 5e2 to 5e3c): a request for observations whose channel closes goes to the group's next leader; a fetch that a lagging supplier declines goes to another supplier (L2269), and with the answer just before the deadline the attempt gives up its place keeping the answer and is staged again (L2269's repeat). Where the first home's entries are slower than the deadline (the world's #slowAcks) or its group has lost its quorum, an attempt at a home of the second group gives up its place at its deadline and waits at its position: a key behind it that declares the second home's object commits meanwhile (L2302), it takes the first place that frees once the answer comes, within one deadline (L2254), on a full queue the one with the latest position gives way to a delivery the home can serve (L2282–L2283), and a session closed meanwhile ends it, answered ClosedSession by an observation (L2285–L2286). Those cases open homes of the second group of their own (deliver:toSecondGroupHome:, askSecondGroupHome:selector:)."
 Class {
 	#name : #TesseraSeveralGroupsTest,
-	#superclass : #TesseraGroupCase,
-	#instVars : [ 'second', 'secondRoot', 'secondTarget' ],
+	#superclass : #TesseraSeveralGroupsCase,
 	#category : 'Tessera-Simulation-Tests'
 }
-
-{ #category : #helpers }
-TesseraSeveralGroupsTest >> atSecond: aSelector with: someArguments reading: someReads token: aToken attempt: anInteger [
-	"Alice's attempt anInteger of aSelector at the second home's root, its binding declaring someReads for reading (§1.2 rule 2)."
-	^ Tessera attemptOn: secondTarget reading: someReads testing: #() requestId: (alice requestId: aToken) send: aSelector withArguments: someArguments attempt: anInteger
-]
-
-{ #category : #running }
-TesseraSeveralGroupsTest >> classNames [
-	^ #(#TesseraShopFixture #TesseraItemFixture #TesseraShelfFixture)
-]
-
-{ #category : #helpers }
-TesseraSeveralGroupsTest >> fetch: anOid at: aNode home: aHome [
-	"A stager's fetch of anOid from aNode's replica of aHome, through the world; the supplier's answer, or nil where none came back."
-	| replies |
-	replies := SharedQueue new: 4.
-	(world request: #fetch:node:home:at:replyTo: withArguments: { { anOid. TesseraProfile gateStagedBytes. 0 } asReadOnlyCopy. aNode. aHome. self now. replies reference } asReadOnlyCopy) observation value.
-	self runFor: 1000.
-	^ self responseOn: replies
-]
-
-{ #category : #running }
-TesseraSeveralGroupsTest >> groupCount [
-	"Two groups on the three machines (T50)."
-	^ 2
-]
-
-{ #category : #helpers }
-TesseraSeveralGroupsTest >> publishCatalogue [
-	"The first home's catalogue of three entries of eight bytes (TesseraShopFixture publishCatalogue:of:), committed in the first group and applied at its replicas: a stand-in of it."
-	| response |
-	response := self submit: (self attempt: #publishCatalogue:of: with: #(3 8) token: 'catalogue' session: alice attempt: 1) at: self leader.
-	self assert: (response notNil and: [ response isCommitted ]) description: 'not committed: ' , response printString.
-	self runFor: 1000.
-	^ RemoteStandIn for: (Smalltalk at: #TesseraShelfFixture) oid: response result oid timeline: 1
-]
-
-{ #category : #helpers }
-TesseraSeveralGroupsTest >> replicaOf: aHome on: aNode [
-	"aNode's replica of aHome, or nil where the voter runs none."
-	^ (world request: #homeOf:home: with: aNode with: aHome) observation value
-]
-
-{ #category : #running }
-TesseraSeveralGroupsTest >> rootClass [
-	^ #TesseraShopFixture
-]
-
-{ #category : #running }
-TesseraSeveralGroupsTest >> setUp [
-	super setUp.
-	second := (self newHomeConfigurationInGroup: ((self ask: #groupNames) at: 2)) withStagedBytes: TesseraProfile gateStagedBytes places: 4 deadline: 1000000.
-	secondRoot := self openHome: second.
-	secondTarget := RemoteStandIn for: (Smalltalk at: self rootClass) oid: secondRoot oid timeline: 1
-]
-
-{ #category : #helpers }
-TesseraSeveralGroupsTest >> submitToSecond: anAttempt [
-	"anAttempt delivered to the second group's leader's replica of the second home, the world run for a while; the response its caller received, or nil."
-	| replies |
-	replies := SharedQueue new: 4.
-	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { anAttempt. #submit:. self leaderOfGroup: 2. second home. self now. replies reference } asReadOnlyCopy) observation value.
-	self runFor: 3000.
-	^ self responseOn: replies
-]
 
 { #category : #tests }
 TesseraSeveralGroupsTest >> testAGroupThatDoesNotAnswerLeavesTheStagingUnstaged [
@@ -201,18 +134,6 @@ TesseraSeveralGroupsTest >> testAFetchALaggingSupplierDeclinesGoesToAnotherSuppl
 	self assert: #(1 1 0) equals: report
 ]
 
-{ #category : #helpers }
-TesseraSeveralGroupsTest >> deliver: anAttempt toSecondGroupHome: aHome [
-	"Have anAttempt delivered now to the second group's leader's replica of aHome, a home of that group, without running the world; answers the queue its response comes back on (responseOn:)."
-	^ self deliver: anAttempt operation: #submit: toSecondGroupHome: aHome
-]
-
-{ #category : #helpers }
-TesseraSeveralGroupsTest >> askSecondGroupHome: aHome selector: aSelector [
-	"aSelector asked of the second group's leader's replica of aHome, a home of that group (a report or a record, TesseraHome placeHolds or requesterReport)."
-	^ (((world request: #homeOf:home: with: (self leaderOfGroup: 2) with: aHome) observation value) request: aSelector) observation value
-]
-
 { #category : #tests }
 TesseraSeveralGroupsTest >> testAnAttemptThatAwaitsSlowEntriesGivesUpItsPlace [
 	"§7.2 L2302; §1.2 rule 5, 'Not a fetch, and not bounded by the deadline'; rule 8, 'The wait for a place' (TM5's slice 5e3a): the first home's entries are slower than the staging deadline — its group's followers acknowledge 2,500 ticks late, the world's #slowAcks — while its suppliers answer fetches at once. At a home of the second group with one staging place, a key that declares an OID of the first home under which nothing is published finds it unpublished, awaits the first home, and at its deadline gives up its place and waits at its position, its hold recorded #awaitingPublication. A key queued behind it that declares a small object of the second home takes the place, is staged and commits while the first still waits; the first is recorded Rejected(NotYetPublished) once the answer has arrived, in a pass of its own."
@@ -274,24 +195,6 @@ TesseraSeveralGroupsTest >> testBackFromAwaitingPublicationTakesTheFirstPlaceTha
 	Transcript show: 'back from awaiting publication: given a place after ' , (waited // 1000) printString , ' ms, the bound ' , (narrow stagingDeadline // 1000) printString , ' ms (1 place, the younger pass on a supplier slower than the deadline)'; cr.
 	self assert: waited > 0 description: 'no wait: the place was free'.
 	self assert: waited <= narrow stagingDeadline description: 'waited past one deadline: ' , waited printString
-]
-
-{ #category : #helpers }
-TesseraSeveralGroupsTest >> deliver: aRequest operation: anOperation toSecondGroupHome: aHome [
-	"Have aRequest delivered now as anOperation (#submit:, #query:, #lookUp:, #closeSession:) to the second group's leader's replica of aHome, a home of that group, without running the world; answers the queue its response comes back on (responseOn:)."
-	| replies |
-	replies := SharedQueue new: 4.
-	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { aRequest. anOperation. self leaderOfGroup: 2. aHome. self now. replies reference } asReadOnlyCopy) observation value.
-	^ replies
-]
-
-{ #category : #helpers }
-TesseraSeveralGroupsTest >> loseFirstGroupsQuorumKeepingTheSupplierOf: aNode [
-	"The first group loses its quorum (§7.2 L2282, L2285: 'B lose its quorum while one follower of B still answers fetches'): two of its three voters crash, and the one left is the voter on the machine of aNode, a voter of the second group, so that a staging at aNode's replicas fetches from it first (TesseraWorld fetch:home:token:supplier:replica:incarnation:). Answers the voter left."
-	| kept |
-	kept := (world request: #machineOf: with: aNode) observation value.
-	(#(1 2 3) reject: [ :each | each = kept ]) do: [ :each | self fault: { #crash. each } asReadOnlyCopy ].
-	^ kept
 ]
 
 { #category : #tests }

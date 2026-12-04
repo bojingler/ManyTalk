@@ -124,8 +124,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   is the first group's), and a stager fetches from the replica of the fetched home's group on its
   own machine, signed by one machine credential with a role for each group. The second group's
   voters hold no leases (the identity authority's genesis names one group), and the history,
-  the committed log and the inclusion lag are the first group's. `TesseraSeveralGroupsTest` is
-  the example;
+  the committed log and the inclusion lag are the first group's. `TesseraSeveralGroupsCase` is
+  the ground of two groups, abstract, so that a test class built on it runs only its own cases
+  (`manytalk test` takes every `test*` selector of the chain and no `testSelectors` override);
+  `TesseraSeveralGroupsTest` is the example;
 - fetch from a replica as a stager does (§1.2 rule 5): the world's
   `fetch:node:home:at:replyTo:` delivers `{ rootOid. limit. leastRevision }` to a replica of the
   object's home, leader or follower, which answers at once from its applied state; a
