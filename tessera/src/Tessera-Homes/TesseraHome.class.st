@@ -177,7 +177,7 @@ TesseraHome >> lookUp: anAttempt [
 
 { #category : #serving }
 TesseraHome >> open [
-	"Publish the home's root object (§1.1.2), after the readiness of a term and its block (ensureReady; only a leader opens its home): the root's creation is evaluated in a transaction the turn abandons and its versions installed from the committed entry, as every turn's (ADR-T01 C). The root is looked for again after the readiness: a new leader applies every entry before its block, an earlier leader's genesis among them, and must not publish a second root (slice 3c: nodes in processes open their home on whichever node leads). A home whose classes define what the walk over a turn's objects sends to them is refused (refusedClasses; TesseraObjectCodec walkSelectors, T47): that walk runs with the turn's step limit paused, where no method of an application may run."
+	"Publish the home's root object (§1.1.2), after the readiness of a term and its block (ensureReady; only a leader opens its home): the root's creation is evaluated in a transaction the turn abandons and its versions installed from the committed entry, as every turn's (ADR-T01 C). The entry is a PlacementControl transition, §2.1's type of HomeCreate (TM5's slice 5a4; an Installation, a move's transition, before). The root is looked for again after the readiness: a new leader applies every entry before its block, an earlier leader's genesis among them, and must not publish a second root (slice 3c: nodes in processes open their home on whichever node leads). A home whose classes define what the walk over a turn's objects sends to them is refused (refusedClasses; TesseraObjectCodec walkSelectors, T47): that walk runs with the turn's step limit paused, where no method of an application may run."
 	| entry refused |
 	refused := self refusedClasses.
 	refused isEmpty ifFalse: [ ^ TesseraEncodingError new signal: 'the home''s class ' , refused first first , ' defines ' , refused first last printString , ', which the home sends to the objects a turn publishes, freezes or copies with its step limit paused: a class of a home may not define it (TesseraObjectCodec walkSelectors)' ].
@@ -185,7 +185,7 @@ TesseraHome >> open [
 	self ensureReady ifNil: [ ^ TesseraEncodingError new signal: 'only the leader of its group opens a home' ].
 	root ifNotNil: [ ^ TesseraEncodingError new signal: 'the home is open already' ].
 	entry := [ Transaction atomic: [ self leaveWithGenesis ] ] on: TesseraTurnLeft do: [ :e | e return: e entry ].
-	self commit: entry type: #installation.
+	self commit: entry type: #placementControl.
 	^ self rootReference
 ]
 

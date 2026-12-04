@@ -611,7 +611,7 @@ TesseraHomeTest >> testANewTermCommitsItsBlockBeforeItAllocates [
 TesseraHomeTest >> testAnOidBurnedInItsTermIsNotYetPublishedUntilALaterTerm [
 	"§1.1.1, 'Spent OIDs', and §7.2's one-home repeat of 'Two runs, one prefix': a turn that took OIDs and was NotAdmitted burned them — the next turn takes none of them —; a send to one is Rejected(NotYetPublished) while its block is the current term's, and Rejected(ObjectGone) once a later term begins, decided from the applied prefix alone."
 	| genesis first refused replica |
-	genesis := TesseraTce decode: ((self ask: log to: #entriesFrom: with: 1) detect: [ :each | each type = #installation ]) payload.
+	genesis := TesseraTce decode: ((self ask: log to: #entriesFrom: with: 1) detect: [ :each | each type = #placementControl ]) payload.
 	first := genesis at: 5.
 	refused := self submit: #publishPriceList:of: with: #(3 400000) token: 't1'.
 	self assert: refused kind equals: #notAdmitted.

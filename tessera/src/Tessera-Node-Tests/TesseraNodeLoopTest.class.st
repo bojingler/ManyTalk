@@ -127,7 +127,7 @@ TesseraNodeLoopTest >> ask: aSelector with: someArguments at: aNode [
 
 { #category : #tests }
 TesseraNodeLoopTest >> testTheHomeOpensOnceOnWhicheverNodeLeads [
-	"Each node asks its own replica to open the home, as TesseraNodeMain's do, until every replica holds the root: one genesis, on whichever node leads (TesseraHome openIfLeading), and the same root everywhere."
+	"Each node asks its own replica to open the home, as TesseraNodeMain's do, until every replica holds the root: one genesis, a PlacementControl entry (§2.1's HomeCreate), on whichever node leads (TesseraHome openIfLeading), and the same root everywhere."
 	| var roots entries |
 	roots := #().
 	self assert: (self waitUntil: [
@@ -136,7 +136,7 @@ TesseraNodeLoopTest >> testTheHomeOpensOnceOnWhicheverNodeLeads [
 		millis: self patience) description: 'every replica holds the root'.
 	self assert: (roots collect: [ :each | each oid ]) asSet size equals: 1.
 	entries := self ask: #entriesFrom with: #(1) at: 1.
-	self assert: (entries select: [ :each | each type = #installation ]) size equals: 1
+	self assert: (entries select: [ :each | each type = #placementControl ]) size equals: 1
 ]
 
 { #category : #tests }

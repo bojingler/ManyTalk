@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 2)
+# The history format of TESSERA's gate runs (version 3)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -9,8 +9,8 @@ and this format, never from the Smalltalk.
 ## Versions
 
 The header's `version` names the version a history is written in. The checker reads versions 1
-and 2, and refuses in a history what its version does not know. A version 1 history keeps its
-meaning: nothing below changes a record, a response or a field of version 1.
+to 3, and refuses in a history what its version does not know. A history keeps the meaning of its
+version: nothing below changes a record, a response or a field of an earlier version.
 
 **What version 2 changes from version 1** (milestone TM4: retirement, session closure and
 compaction, the ledger of elapsed time, checkpoints, further reservations; TESSERA §1.5, §1.1.1):
@@ -33,7 +33,30 @@ compaction, the ledger of elapsed time, checkpoints, further reservations; TESSE
   home, from its caller or relaying the identity authority's certification (§1.4 'A caller's
   close', §1.5 'Closing a session'). A version 1 history holds neither.
 
-**In both versions** the header's `operations` names one of the operation specifications below,
+**What version 3 changes from version 2** (milestone TM5: several homes in one group; TESSERA
+§1.1.2):
+
+- **The header**: `"version": 3`, and `homes`, every home the run opened in the group, in the
+  order they opened: `{"home", "operations", "initial", "oids", "effectIds"}` each, its ID, the
+  operation specification its root runs and that specification's starting state, and its first
+  reservations as version 2's `profile` gave them. The header has no `home`, `operations` or
+  `initial`, and `profile` no `oids` or `effectIds`; the rest of `profile` holds for every home.
+- **Every invocation names its home**: `home`, one of the header's homes, the home its delivery is
+  addressed to, whatever its `op`. A reply is its invocation's, by `connection`.
+- **The entries are the group's log**: every home's committed entries, in one index sequence from
+  the log's first entry, each with its `home`, one of the header's. An entry's `revision` is its
+  home's: an entry of a home advances that home's revision by one, and leaves the others'.
+- **A home's creation** is an entry of type `placementControl` with the record `{"control":
+  "homeCreate", "root", "published"}` (§1.1.2 'Creating a home'; §2.1: `HomeCreate` is a
+  `PlacementControl` transition), where versions 1 and 2 write the same entry as `installation`
+  with the same `root` and `published`. Version 3 has no `installation`.
+- **A binding and a query carry `declared`**, edition 16's declared dependencies (BIND's and
+  QUERY's last element, §1.2 rule 2), always present, `[]` when the request declares nothing.
+- What stays a home's own: its keys, its operation specification and state, its allocation blocks
+  and reservations, its retirements, ticks, checkpoints and inclusion records, and the sessions
+  closed at it (below, 'Several homes').
+
+**In every version** the header's `operations` names one of the operation specifications below,
 `stock-1` or `shop-1`, and `initial` is that specification's starting state; and a stale read
 (`readStale`, §2.3) is answered `stale`, `noCachedValue` or one of a query's refusals, as below.
 
@@ -62,6 +85,19 @@ entry also carries `time`, the simulated time it happened at, for the reader; th
 - Version 2: `oids` and `effectIds` are the first ranges the identity authority reserved to the
   home, the configuration's, as `[low, high]` by serial (below), `low` ≤ `high`. They are the
   home's reservations number 1; `rangeReservation` entries add the others (§1.1.1).
+- Version 3: `homes` in place of `home`, `operations`, `initial`, `oids` and `effectIds`, as
+  above.
+
+```json
+{"format": "tessera-history", "version": 3, "timeline": 1, "voters": 3, "maxBatch": 1,
+ "profile": {"blockSerials": 16384, "blockEffects": 256, "reserveSerials": 10000,
+             "reserveEffects": 16, "retireMicros": 60000000, "inclusionLagMicros": 12800000},
+ "homes": [{"home": 2, "operations": "stock-1", "initial": {"count": 0},
+            "oids": [1, 1048576], "effectIds": [1, 65536]},
+           {"home": 3, "operations": "stock-1", "initial": {"count": 0},
+            "oids": [1, 1048576], "effectIds": [1, 65536]}]}
+```
+
 - Version 2: `retireMicros` is `T_retire` and `inclusionLagMicros` the inclusion lag bound, in
   microseconds, as the run used them (Appendix A: a gate run may scale `T_retire` to no less than
   60 seconds and may shorten the bound, and reports both). The timer's rate bound is Appendix A's,
@@ -76,8 +112,9 @@ as `{"hex": "<lowercase hex>"}`; an Array as a JSON array; `nil`, `true`, `false
 number §1.1.1's blocks and ranges count) the low 64 bits of those 128; a live reference is
 `{"ref": "<oid hex>", "timeline": 1}`.
 
-A request key is `{"caller", "session", "token"}`; the timeline and the home are the header's. In
-version 2 it stands for edition 16's `KEY = [10, timelineId, homeId, callerIdentity, sessionId,
+A request key is `{"caller", "session", "token"}`; the timeline is the header's, and the home the
+header's or, in version 3, that of the invocation or entry that holds the key. From version 2 it
+stands for edition 16's `KEY = [10, timelineId, homeId, callerIdentity, sessionId,
 token]` (R6) with `callerIdentity` the UTF-8 bytes of `caller`, and `token` the UTF-8 bytes of a
 String token or the bytes of a ByteArray one. Its **digest** is `H(TCE(KEY))` (R0), 48 bytes,
 written as hex. A receipt's `KEY` holds the same bytes.
@@ -105,6 +142,11 @@ written as hex. A receipt's `KEY` holds the same bytes.
   the reply comes back on.
 - A block request names its operation as `"selector": "<block>"` and `"block": "<the code
   identity's hex>"`.
+- Version 3: `home` (always present), the home the delivery is addressed to; a `binding` and a
+  `query` carry `declared`: `[{"mode": "read" | "test", "ref": "<oid hex>", "timeline": t}, ...]`
+  in the request's order, edition 16's `[kind, reference]` pairs (kind 1 a read, 2 a test), a read
+  of a version reference with `"revision"`, the home revision it names. Two bindings that differ in
+  `declared` alone are different bindings (edition 16's BIND-09).
 
 **The invocation `close`** (version 2): a request to close a session at the home.
 
@@ -226,7 +268,7 @@ compaction loses none.
 
 `record` by `type`, in both versions:
 - `allocationBlock`: `term`, `serials`, `effects` (each `[low, high]`, empty when low > high).
-- `installation`: `root` (oid) and `published` (the OIDs, the root among them).
+- `installation` (versions 1 and 2): `root` (oid) and `published` (the OIDs, the root among them).
 - `mutationCompletion`: `key`, `binding`, `outcome` (`{"kind": "committed", "result"}` or
   `{"kind": "rejected", "reason", "detail"}`; a committed request's instructions are the record's
   `effects`), `published` (OIDs of objects published),
@@ -241,7 +283,7 @@ compaction loses none.
   subject, and its `result` an outcome as a completion's is.
 - `noOp`: `{}`.
 
-`record` by `type`, in version 2 only:
+`record` by `type`, from version 2 on:
 - `retirement` (RET, §1.5 'Retirement'): `{"keys": [{"keyDigest", "key", "disposition"}, ...]}`,
   every key the retirement names, at least one: `keyDigest` the hex of the key's digest, which the
   retirement carries; `key` the key itself, where the history's log holds the key's completion (it
@@ -263,8 +305,24 @@ compaction loses none.
   The ranges of a kind are numbered 2, 3, … in order, the header's being 1; an entry that names a
   number already held again names the same range, and changes nothing.
 
+`record` by `type`, in version 3 only:
+- `placementControl`: `{"control": "homeCreate", "root", "published"}`, the home's creation
+  (§1.1.2): `root` its root's OID, `published` the OIDs it published, the root among them. It is
+  the home's first entry other than its allocation blocks.
+
 `revision` is the home revision the entry advanced the home to: every entry of the home advances
 it by one.
+
+## Several homes (version 3)
+
+A group's homes share its log, its terms and its leader, and nothing else (§1.1.2: a home is the
+unit of strict atomicity). A key names its home (`KEY`'s `homeId`), so the same caller, session
+and token at two homes are two keys; each home's results follow from its own operation
+specification and initial state, its OIDs and effect IDs come from its own reservations and
+blocks, and a retirement, a tick, a checkpoint or an inclusion record is its home's. A session is
+the identity authority's, and its close at a home closes it at that home alone (§1.5 'Closing a
+session'). What binds the homes is the one log: every entry has one index and one term, whatever
+its home.
 
 ## The operation specification `stock-1`
 
@@ -322,6 +380,10 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 `closedSession` until the session is compacted (§1.4 rule 4, §1.5).
 
 ## How the histories are made
+
+A simulated world's `historyLines` writes version 3 for a run of several homes (the cases of
+`TesseraSeveralHomesTest`) and version 2 for a run of one; `historyLinesOfVersion:` writes the
+version it is told.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history

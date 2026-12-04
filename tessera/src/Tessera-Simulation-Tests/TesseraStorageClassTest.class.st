@@ -121,7 +121,7 @@ TesseraStorageClassTest >> testAdmissionResumesOnceTheStorageIsGivenBack [
 
 { #category : #tests }
 TesseraStorageClassTest >> testTheSharesOfAStoreAndTheClassesOfEntries [
-	"Appendix A: of Q, 8 GiB, normal entries may fill up to the per-home quota, 1 GiB (the normal high-water mark of 70% being above it), reclamation control 10%, election and readiness 5%, recovery 15%; the per-home quota scales with Q. Retirement, session control and checkpoint control are reclamation; an allocation block and a tick readiness; requests, observations, a NoOp and the installation normal."
+	"Appendix A: of Q, 8 GiB, normal entries may fill up to the per-home quota, 1 GiB (the normal high-water mark of 70% being above it), reclamation control 10%, election and readiness 5%, recovery 15%; the per-home quota scales with Q. Retirement, session control and checkpoint control are reclamation; an allocation block and a tick readiness; requests, observations, a NoOp, a home's creation (PlacementControl) and an installation normal."
 	| q |
 	q := TesseraProfile storageQuota.
 	self assert: (TesseraProfile storageShareOf: #normal quota: q) equals: TesseraProfile homeQuota.
@@ -131,7 +131,7 @@ TesseraStorageClassTest >> testTheSharesOfAStoreAndTheClassesOfEntries [
 	self assert: (TesseraProfile storageShareOf: #normal quota: 16000) equals: 2000.
 	#(#retirement #sessionControl #checkpointControl) do: [ :each | self assert: (TesseraProfile storageClassOf: each) equals: #reclamation ].
 	#(#allocationBlock #tick) do: [ :each | self assert: (TesseraProfile storageClassOf: each) equals: #readiness ].
-	#(#mutationCompletion #strictObservation #noOp #installation) do: [ :each | self assert: (TesseraProfile storageClassOf: each) equals: #normal ]
+	#(#mutationCompletion #strictObservation #noOp #placementControl #installation) do: [ :each | self assert: (TesseraProfile storageClassOf: each) equals: #normal ]
 ]
 
 { #category : #tests }

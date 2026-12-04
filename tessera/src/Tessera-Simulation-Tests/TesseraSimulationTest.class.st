@@ -185,3 +185,24 @@ TesseraSimulationTest >> testAHomesInclusionCompactsAsFarAsEveryCopyCovers [
 	self assert: (store compactThrough: 8 home: 1 by: 1) equals: 6.
 	self assert: (store termAt: 6) equals: 1
 ]
+
+{ #category : #tests }
+TesseraSimulationTest >> testTheHistoryWritersVersionThreeCarriesDeclaredDependencies [
+	"TM5's slice 5a4: the history format's version 3 writes a binding's declared dependencies (edition 16's BIND, §1.2 rule 2) — a read of a live reference, a test, a read of a version reference with the home revision it names — in the binding's order; versions 1 and 2 write none."
+	| here read tested older binding three two |
+	here := TesseraQualifiedReference timeline: 1 oid: (TesseraOids oidOfHome: 1 serial: 1).
+	read := TesseraOids oidOfHome: 2 serial: 1.
+	tested := TesseraOids oidOfHome: 2 serial: 2.
+	older := TesseraOids oidOfHome: 2 serial: 3.
+	binding := TesseraRecords bindingReceiver: here operation: (TesseraRecords sendOperation: #replenish:) arguments: #(1) preconditions: #() declared: (TesseraRecords declared: {
+		TesseraRecords read: (TesseraQualifiedReference timeline: 1 oid: read).
+		TesseraRecords test: (TesseraQualifiedReference timeline: 1 oid: tested).
+		TesseraRecords read: (TesseraVersionReference timeline: 1 oid: older revision: 7) }).
+	three := ((TesseraHistoryWriter new version: 3; yourself) binding: binding) text.
+	two := ((TesseraHistoryWriter new version: 2; yourself) binding: binding) text.
+	self assert: (three includesSubstring: '{"mode":"read","ref":"' , (TesseraTce hexOf: read) , '","timeline":1}').
+	self assert: (three includesSubstring: '{"mode":"test","ref":"' , (TesseraTce hexOf: tested) , '","timeline":1}').
+	self assert: (three includesSubstring: '{"mode":"read","ref":"' , (TesseraTce hexOf: older) , '","timeline":1,"revision":7}').
+	self assert: ((TesseraHistoryWriter new version: 3; yourself) binding: (TesseraRecords bindingReceiver: here operation: (TesseraRecords sendOperation: #count) arguments: #() preconditions: #() declared: #())) text equals: '{"receiver":"' , (TesseraTce hexOf: here oid) , '","selector":"count","args":[],"declared":[]}'.
+	self deny: (two includesSubstring: '"declared"')
+]

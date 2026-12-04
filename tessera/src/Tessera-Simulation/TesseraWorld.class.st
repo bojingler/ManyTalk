@@ -446,7 +446,7 @@ TesseraWorld >> crashedFrom: aReplica incarnation: anIncarnation [
 
 { #category : #inspecting }
 TesseraWorld >> history [
-	"What the callers sent and received: { time. #invoke. delivery. node. operation. request }, { time. #reply. delivery. response }, { time. #dropped. delivery }, { time. #undelivered. delivery. node }, read-only."
+	"What the callers sent and received: { time. #invoke. delivery. node. operation. request. home } (the home's opening { time. #invoke. delivery. leader. #open }), { time. #reply. delivery. response }, { time. #dropped. delivery }, { time. #undelivered. delivery. node }, read-only."
 	^ (history collect: [ :each | each asReadOnlyCopy ]) asArray asReadOnlyCopy
 ]
 
@@ -480,8 +480,8 @@ TesseraWorld >> committedLog [
 
 { #category : #inspecting }
 TesseraWorld >> historyLines [
-	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27)."
-	^ (TesseraHistoryWriter new linesFor: history log: log entries: self committedLog configuration: configuration voters: voters size) asReadOnlyCopy
+	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). A run of one home is written in the format's version 2, one of several homes in its version 3 (TM5's slice 5a4), which names each home."
+	^ self historyLinesOfVersion: (homeOrder size > 1 ifTrue: [ 3 ] ifFalse: [ 2 ])
 ]
 
 { #category : #homes }
@@ -799,8 +799,12 @@ TesseraWorld >> endStall: anEvent [
 
 { #category : #inspecting }
 TesseraWorld >> historyLinesOfVersion: anInteger [
-	"The run as a history in the format's version anInteger (historyLines writes version 2, the format's current one; version 1 as the checker read it before TM4's slice 4g)."
-	^ ((TesseraHistoryWriter new version: anInteger; yourself) linesFor: history log: log entries: self committedLog configuration: configuration voters: voters size) asReadOnlyCopy
+	"The run as a history in the format's version anInteger: version 1 as the checker read it before TM4's slice 4g, version 2 for one home (TM4), version 3 for every home open in the group, in the order they opened (TM5's slice 5a4). Versions 1 and 2 write the home opened first; before any opened, the world's configuration."
+	| homes |
+	homes := homeOrder isEmpty
+		ifTrue: [ { configuration } ]
+		ifFalse: [ homeOrder asArray collect: [ :each | configurations at: each ] ].
+	^ ((TesseraHistoryWriter new version: anInteger; yourself) linesFor: history log: log entries: self committedLog configurations: homes voters: voters size) asReadOnlyCopy
 ]
 
 { #category : #ports }
@@ -865,10 +869,10 @@ TesseraWorld >> homesOpen [
 
 { #category : #callers }
 TesseraWorld >> invoke: aRequest operation: aSelector node: aNode home: aHome at: aTime replyTo: aQueue [
-	"A caller hands aNode's replica of aHome a delivery at aTime — aSelector #submit: or #lookUp: with an attempt, #query: with a query's bytes —; its response comes back on aQueue unless dropped. Answers the delivery's number."
+	"A caller hands aNode's replica of aHome a delivery at aTime — aSelector #submit: or #lookUp: with an attempt, #query: with a query's bytes —; its response comes back on aQueue unless dropped. Answers the delivery's number. The history notes { time. #invoke. delivery. node. operation. request. home }."
 	| id |
 	id := self newDelivery: { aQueue. aSelector. aRequest. aNode. aHome }.
-	history add: { aTime. #invoke. id. aNode. aSelector. aRequest }.
+	history add: { aTime. #invoke. id. aNode. aSelector. aRequest. aHome }.
 	events add: { #deliver. self replicaOf: aNode home: aHome. id } at: aTime.
 	^ id
 ]

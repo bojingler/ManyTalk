@@ -157,9 +157,16 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   (`ResourceExhausted`), a lookup or a retry of a recorded key `#outcomeUnknown`, a query
   `#unavailable` (`resourceExhausted`); `storage` reads each
   store's bytes by class, and the world's log notes `#exhausted`.
+- **Several homes** (§1.1.2): `newHomeConfiguration` has the case's authority issue a further
+  home and its ranges, `openHome:` records it in the world's static directory (`ask:
+  #directory`) and opens it in the same group, answering its root or a refusal (`#alreadyOpen`,
+  `#otherGroup`, `#refused` past 64 homes, `#noLeader`); address it with the world's
+  `invoke:operation:node:home:at:replyTo:`, `homeOf:home:`, `checkpoint:home:at:`. The selectors
+  that name no home mean the first. `TesseraSeveralHomesTest` is the example.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
-  `historyLines` is the run as the checker's history, in the format's version 2, the log from
-  its first entry (the world keeps what a compaction drops).
+  `historyLines` is the run as the checker's history, in the format's version 2 for one home and
+  version 3 for several (each invocation and entry naming its home), the log from its first
+  entry (the world keeps what a compaction drops).
 
 A run is a function of its seed (`seed`) and its script, under both executors, so a failure
 repeats. TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`.

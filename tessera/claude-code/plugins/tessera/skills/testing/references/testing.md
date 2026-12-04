@@ -112,13 +112,15 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   every voter then runs a replica of each home, and both homes' entries share the one log.
   Address a home with the world's
   `invoke:operation:node:home:at:replyTo:`, `homeOf:home:` and `checkpoint:home:at:`; the
-  world's selectors that name no home, and the helpers above, mean the home opened first, and
-  `historyLines` is that home's. A voter compacts its log only through a cut every home's copy
-  covers. `TesseraSeveralHomesTest` is the example;
+  world's selectors that name no home, and the helpers above, mean the home opened first.
+  `historyLines` then writes the format's version 3, which names every home, each invocation's
+  and each entry's. A voter compacts its log only through a cut every home's copy covers.
+  `TesseraSeveralHomesTest` is the example;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
-  version 2, with the log from its first entry (the world keeps what a compaction drops), so a
-  run that retires, closes and compacts goes to the checker too.
+  version 2 for one home (version 3 for several), with the log from its first entry (the world
+  keeps what a compaction drops), so a run that retires, closes and compacts goes to the checker
+  too.
 
 A run is a function of its seed and its script, under both executors, so a failure repeats.
 TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`. The history goes to

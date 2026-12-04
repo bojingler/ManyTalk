@@ -230,7 +230,7 @@ TesseraProfile class >> recoveryReserve [
 
 { #category : #storage }
 TesseraProfile class >> storageClassOf: aType [
-	"The storage class of a log entry of type aType (§2.4: normal admission must not consume what is reserved for control transitions; Appendix A, Normal admission and Reserves): #reclamation for the control transitions that reclaim (Retirement, SessionControl, CheckpointControl), #readiness for a term's allocation block, a further range of the home's reservations (TM4's slice 4f5) and the ledger's ticks (election and readiness), #normal for everything else — requests and their rejections, observations, a query's NoOp, the home's installation. Recovery and checkpoint staging are the store's checkpoint copies, which are not entries."
+	"The storage class of a log entry of type aType (§2.4: normal admission must not consume what is reserved for control transitions; Appendix A, Normal admission and Reserves): #reclamation for the control transitions that reclaim (Retirement, SessionControl, CheckpointControl), #readiness for a term's allocation block, a further range of the home's reservations (TM4's slice 4f5) and the ledger's ticks (election and readiness), #normal for everything else — requests and their rejections, observations, a query's NoOp, the home's creation (PlacementControl, §2.1's HomeCreate). Recovery and checkpoint staging are the store's checkpoint copies, which are not entries."
 	(#(#retirement #sessionControl #checkpointControl) includes: aType) ifTrue: [ ^ #reclamation ].
 	(#(#allocationBlock #rangeReservation #tick) includes: aType) ifTrue: [ ^ #readiness ].
 	^ #normal

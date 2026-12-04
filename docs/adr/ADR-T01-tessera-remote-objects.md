@@ -3366,3 +3366,22 @@ for field, the configuration `setUp` built by hand. The third step is not yet th
 home's open commits its root as an `Installation` entry, where §2.1 types `HomeCreate` as a
 `PlacementControl` transition. The history format and the checker key on that type, so it is
 retyped with the format's version 3 (slice 5a4).
+
+**Slice 5a4, the history format's version 3 (2026-12-04).** A history of several homes needs
+what version 2 left to its header: the home. Version 3 (`tessera/docs/history-format.md`) lists
+the group's homes in its header in the order they opened, each with the operation specification
+its root runs, its initial state and its first reservations; the rest of the profile holds for
+every home. Every invocation names the home its delivery is addressed to, and the entries are the
+group's log, every home's in one index sequence, each with its home and its home's revision. A
+binding and a query carry edition 16's `declared` (BIND's and QUERY's last element, §1.2 rule 2),
+which slice 5b fills: `[{"mode": "read" | "test", "ref", "timeline"}, ...]`, a version
+reference's read with its `revision`. The home's creation is retyped: the home's open committed
+its root as an `Installation`, which §2.1 lists among a move's transitions, where it types
+`HomeCreate` as `PlacementControl`. The log's entry now has that type, and version 3 writes it as
+`placementControl` with the record `{"control": "homeCreate", "root", "published"}`; versions 1
+and 2 still write the record as `installation`, whatever type the log gives it, so the process
+gate's histories, version 2, read as before. `TesseraHistoryWriter` writes version 3 when told
+(`version: 3`); the world's `historyLines` writes it for a run of several homes and version 2 for
+one, and the world's history notes each invocation's home as its seventh element. The checker's
+reading of version 3 and its oracle per home are written apart (T27), from the format and the
+specification alone.

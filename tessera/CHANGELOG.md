@@ -45,6 +45,16 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   refuses more than 64 homes. The simulated world records every home it opens, and refuses a
   configuration of another group. A group case makes a further home's configuration from the
   identity authority's facts of it, as a node does.
+- **The history format's version 3** (slice 5a4; §1.1.2, §2.1, T27): a history of several homes
+  lists them in its header, each with its operation specification, initial state and first
+  reservations; every invocation names its home; the entries are the group's log, each with its
+  home and that home's revision; a binding and a query carry their declared dependencies
+  (`declared`). A simulated run of several homes is written in it, a run of one in version 2 as
+  before.
+- **A home's creation is a `PlacementControl` entry** (slice 5a4; §2.1): the home's open
+  committed its root as an `Installation`, a move's transition in §2.1, which types `HomeCreate`
+  as `PlacementControl`. Version 3 writes it as `placementControl` (`homeCreate`); versions 1
+  and 2 still write `installation`, so the process gate's histories read as before.
 
 ### Under the hood
 
