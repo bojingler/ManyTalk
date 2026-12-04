@@ -149,6 +149,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   flag-off path is unchanged; ADR-036's notes of the slice list both runs, ADR-007 and ADR-024
   the two functions.
 
+- **The JIT on the administrator's Windows machine: the readings, and the review's two notes**
+  (ADR-036 F's J2; slice WS-J2c, its readings visit). The compiled code's unwind range now begins
+  at an `int3` the region writes just before its first byte, so that no method's first byte begins
+  a function, which Windows' unwinder may take a jump back to for a tail call (the follow-up
+  review's note 1; no trampoline or compiled byte changes). A new Windows test unwinds by
+  `RtlVirtualUnwind` from every instruction of the trampolines and of two compiled methods — the
+  entry's prologue, the exit's epilogue, the helper trampoline and its tail, every jump form
+  compiled code uses — and finds each unwind reaching the frame that entered the region (note 3).
+  On Windows on x86-64 the six crates' tests, the image suite under `--jit on` against the
+  reference executor and the exit stress ran again on the slice's tip, every outcome the reference
+  executor's (ADR-036's notes of the slice list them with their exit statuses).
+  J2's readings visit read W5's rows on one worker, the JIT off against `--jit on` in one binary at
+  two layouts, `Plain` and the two programs at 15 workers besides, in one hold under the machine's
+  floor rule: no row flagged, the JIT on below the JIT off in every row — `loop` 0.048 of its time,
+  `send` 0.067, `Plain` 0.30, json 0.40, the compiler 0.52, `Float` 0.86 —, every answer the
+  reference executor's, and the JIT's counts those of arm64.
+  `crates/mt-conformance/benches/RESULTS.md` gains the section "J2: the JIT on the administrator's
+  Windows machine (WS-J2b, WS-J2c)", J2b's flag-off guard rows beside these readings. The arm64
+  bytes and the flag-off path are unchanged.
+
 ### Changed
 
 - **The Claude Code guide says that the plugin's server runs the reference executor, and how to

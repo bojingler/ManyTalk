@@ -2381,8 +2381,9 @@ no compiled byte (the x86-64 golden listing unchanged; the arm64 compiler's outp
 case did not arise: with the range begun at `PREFIX` again in a scratch build (the unwind bytes'
 test failing, so the variant compiled), the test below unwound from the first method's jump back
 to its first byte to the entering frame all the same — the unwinder of Windows 11 build
-26300.10075 did not take that jump for a tail call, the rule the review cited. The guard byte keeps
-the range right under either reading, for any unwinder that follows that rule.
+26300.10075 did not take that jump for a tail call, the documented rule the review cited, perhaps
+because the code's info is chained. The guard byte keeps the range right under either reading, for
+any unwinder that follows that rule.
 
 *Note 3, the synthetic unwind* (`tests::running::unwinding::
 every_instruction_of_the_region_unwinds_to_the_frame_that_entered_it`, Windows on x86-64): from
@@ -2420,3 +2421,27 @@ of 3.75 G entries, 2 555 collections forced), every outcome the oracle's. No run
 printed C.1's notice. On the release machine the arm64 compiler's output over J2a's 20 000
 generated methods hashes as before and the flag-off path is unchanged (`git diff 21490851 --
 crates`: `mt-jit`'s `compile_x64.rs`, `lib.rs` and `tests.rs` alone).
+
+*The independent review* (2026-12-04, of 79ead872 and 42f985f0): no must-fix — the `int3` and the
+range are right, the test sound and complete for the three places. Fixed in e04cf553: the comments
+say that an unwinder *may* take the jump for a tail call, by the documented rule; `unwind_data`
+asserts the real constraint, its bytes ending below the `int3` (`Region::new`'s check of it goes);
+the synthetic stack's address takes its provenance from the whole buffer; the unwind bytes' test
+drops a constant compared with itself; `docs/architecture.md` says what the test covers. On the
+release machine fmt, both golden checks, clippy for macOS and both Windows targets with and
+without `--all-features`, rustdoc and the six crates' tests passed (777 passed, 2 ignored, before
+the review; `mt-jit`'s 24 after it), and on Windows `mt-jit`'s tests one thread at a time on
+e04cf553 after the readings, 26 passed, `0x0`.
+
+*The readings* (RESULTS.md's section "J2: the JIT on the administrator's Windows machine (WS-J2b,
+WS-J2c)"; the rule in the slice's records before any timed number: W5's rows on one worker, the JIT
+off against `--jit on` in one binary of 79ead872 at L0 and L1, `Plain` and the two programs at 15
+workers besides, D55's floor rule first and D150's form after 30 minutes): one hold, 17:01 to
+17:34, under D55's floor rule (met after 61 s; the readings around the runs a median of 0.85 %,
+120 of 322 runs repeated after a mark). **No row flagged**: the JIT on reads below the JIT off in
+every row at both layouts and both worker counts — `loop` 0.048, `SmallInteger` 0.050, `send` 0.067,
+`Plain` 0.30, `Array` 0.38, json 0.40, the compiler 0.52, `object` 0.55, `garbage` 0.80 to 0.83,
+`Float` 0.86 —, and every run's answer was the reference executor's. Fifteen workers read as one.
+The counts are arm64's to the count (methods, bytecode, entries, helper sends, exits; json's helper
+sends 5 apart), x86-64's code 1.2 times arm64's bytes; the loops' larger gain than on the release
+machine and the compile times (7.6 to 11.8 µs a method) were not looked into (D75).
