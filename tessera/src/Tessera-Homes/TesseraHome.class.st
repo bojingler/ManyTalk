@@ -1783,10 +1783,10 @@ TesseraHome >> outboxChargeOf: someEffects key: aKey binding: aBinding outcome: 
 
 { #category : #queue }
 TesseraHome >> exhaustedResponseFor: aGroup [
-	"How the members of a group are answered when the voter's store has no room left for its entry's storage class, so that nothing was appended (§2.4, 'When general compaction is blocked and the general normal budget is full'; TesseraLogExhausted): a group of lookups or a query, a logged read, Unavailable(resourceExhausted) — a retry of a recorded key waiting with the lookups too, which a read answers —; an attempt or a close, a write, NotAdmitted(ResourceExhausted) under §1.4, the port's name, since §2.4 names none for writes. Neither records anything; the caller sends again under the same key, and is admitted once a checkpoint has let the store drop its log's prefix."
-	^ (#(#lookup #query) includes: aGroup kind)
-		ifTrue: [ TesseraResponse unavailable: #resourceExhausted ]
-		ifFalse: [ TesseraResponse notAdmitted: #ResourceExhausted ]
+	"How the members of a group are answered when the voter's store has no room left for its entry's storage class, so that nothing was appended (§2.4, 'When general compaction is blocked and the general normal budget is full'; TesseraLogExhausted): a query, a logged read, Unavailable(resourceExhausted) as §2.4 says for reads; a group of lookups — a retry of a recorded key waiting with the lookups too — OutcomeUnknown, since a status lookup belongs to an identified request and §1.4 governs it: the home could not give an authoritative response to this lookup (rule 5, and L781: Unavailable is no substitute for OutcomeUnknown on an identified mutating request); an attempt or a close, a write, NotAdmitted(ResourceExhausted) under §1.4, the port's name, since §2.4 names none for writes. None records anything; the caller sends again under the same key, and is admitted once a checkpoint has let the store drop its log's prefix. (The checker written apart found the lookup answered Unavailable, TM4's slice 4g.)"
+	aGroup kind = #query ifTrue: [ ^ TesseraResponse unavailable: #resourceExhausted ].
+	aGroup kind = #lookup ifTrue: [ ^ TesseraResponse outcomeUnknown ].
+	^ TesseraResponse notAdmitted: #ResourceExhausted
 ]
 
 { #category : #evaluating }

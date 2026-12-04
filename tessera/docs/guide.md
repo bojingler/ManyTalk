@@ -109,8 +109,9 @@ not identical under both executors). A turn with effects is
 also refused, `NotAdmitted(OutboxBacklogExceeded)`, when its outbox items do not fit what is left
 of the home's outbox quota (32 MiB of pending items, §2.4); a turn without effects is not. The
 group's storage is shared out by class (§2.4): requests and reads may fill an eighth of each
-voter's store, and past it a request is `NotAdmitted(ResourceExhausted)` and a read
-`Unavailable(resourceExhausted)` until a checkpoint lets the voters drop their logs' prefix;
+voter's store, and past it a request is `NotAdmitted(ResourceExhausted)`, a status lookup
+`OutcomeUnknown` and a query `Unavailable(resourceExhausted)` until a checkpoint lets the voters
+drop their logs' prefix;
 retirement, closing sessions and a new leader's readiness have shares of their own. A turn's
 cost grows with what it writes, not with the size of its home (ADR-T01's TM2 notes).
 

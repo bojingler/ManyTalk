@@ -254,9 +254,23 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   one term's readings never running back, nothing credited across terms); inclusions (a cut
   before them, at least two distinct voters); the home's reservations (§1.1.1: numbered in
   order, disjoint, every block inside them); `T_retire` scaled to no less than 60 s (Appendix A)
-  ([docs/checker.md](docs/checker.md), 68 fixtures). The writer now writes version 2 by
-  default, for the simulated runs and the runs across processes; the retirement run's history
-  is a fixture the checker accepts, and `a_key_retires_across_processes` has it judged.
+  ([docs/checker.md](docs/checker.md)). A second pass gives it the shop's operations
+  (`shop-1`, which the header now names for a home rooted in the shop, where it said `stock-1`
+  for every run), a session's close and its answer `closed` (§1.4 rule 4, §1.5: the requester,
+  the certification, nothing of the session run after the close) and stale reads (§2.3: the
+  state at the revision answered, never below a minimum given), and the format describes every
+  response kind the runs give (80 fixtures). The writer writes version 2 by default, for the
+  simulated runs and the runs across processes; both gate runs across processes have their
+  histories judged, and `export_histories.py --every` writes the history of each of the 77
+  simulated group cases, each in a process of its own, all of which the checker accepts.
+- **Fixed: a status lookup refused for storage is `OutcomeUnknown`** (found by the checker
+  written apart; §1.4 rule 5, L781): past the normal share a lookup was answered
+  `Unavailable(resourceExhausted)`, as a query is; a lookup belongs to an identified request,
+  and the home that cannot give its authoritative status answers `OutcomeUnknown`. A query keeps
+  `Unavailable(resourceExhausted)` (§2.4, L1041).
+- **Fixed: a large value's history was written in quadratic time**: the history writer, and
+  `TesseraTce hexOf:`, built their text one concatenation a character, so the history of the
+  largest receipt (a result at the bound) did not finish; with a `StringBuilder` it takes 12 s.
 - **The turn's work bound** (Appendix A, Turn work; edition 16 §1.3, R5.5; G item 3; T47): a
   request's preconditions and operation, and a query's evaluation, run under the profile's
   1,000,000 steps; a turn that goes past them is `NotAdmitted(LimitExceeded(turnWork))` (a query

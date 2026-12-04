@@ -56,7 +56,7 @@ TesseraStorageClassTest >> fillAt: aNode [
 
 { #category : #tests }
 TesseraStorageClassTest >> testNormalAdmissionStopsAtItsShareAndSparesTheReserves [
-	"§2.4 and §7.3 'Checkpoints withheld', with checkpoint storage taken from every voter: the home admits until the normal share is in fact full, then refuses a write — NotAdmitted(ResourceExhausted), nothing recorded — and a logged read — Unavailable(resourceExhausted) —, the normal entries never past their share. What is reserved is not spent on them: a closure, reclamation control, commits from its own share, and a new leader's allocation block, readiness, from its own, after which the new leader refuses a sale as the old one did. The replicas agree."
+	"§2.4 and §7.3 'Checkpoints withheld', with checkpoint storage taken from every voter: the home admits until the normal share is in fact full, then refuses a write — NotAdmitted(ResourceExhausted), nothing recorded —, a status lookup — OutcomeUnknown, §1.4 rule 5: a lookup belongs to an identified request — and a logged read — Unavailable(resourceExhausted) —, the normal entries never past their share. What is reserved is not spent on them: a closure, reclamation control, commits from its own share, and a new leader's allocation block, readiness, from its own, after which the new leader refuses a sale as the old one did. The replicas agree."
 	| leader filled mine var read next refusedThere carol |
 	leader := self leader.
 	self withholdAll: true.
@@ -68,10 +68,9 @@ TesseraStorageClassTest >> testNormalAdmissionStopsAtItsShareAndSparesTheReserve
 	self assert: filled last text equals: #ResourceExhausted.
 	self assert: (self lookUp: (self attempt: #sellOneFor: with: { filled at: 2 } token: (filled at: 2) session: alice attempt: 2) at: leader) kind equals: #unrecorded.
 	1 to: 100 do: [ :i |
-		(read isNil or: [ read kind ~= #unavailable ]) ifTrue: [
+		(read isNil or: [ read kind ~= #outcomeUnknown ]) ifTrue: [
 			read := self lookUp: (self attempt: #sellOneFor: with: { 'u' , i printString } token: 'u' , i printString session: alice attempt: 1) at: leader ] ].
-	self assert: read kind equals: #unavailable.
-	self assert: read text equals: #resourceExhausted.
+	self assert: read kind equals: #outcomeUnknown.
 	self assert: (self queryAt: leader selector: #count with: #()) kind equals: #unavailable.
 	mine := self storageAt: leader.
 	self assert: (mine at: 2) <= (self share: #normal).

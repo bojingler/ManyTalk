@@ -2267,9 +2267,12 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     or less.
   - **Answers.** A refused entry is not appended (`TesseraLogExhausted`, the world's and the
     node loop's `#exhausted`). The home answers a write `NotAdmitted(ResourceExhausted)` — the
-    port's name: §2.4 says "apply §1.4 to writes" and names none — and a logged read, a lookup
-    or a query, `Unavailable(resourceExhausted)` (L1041); a retry waiting with a lookup is
-    answered as the lookup is. The IDs a refused evaluation took stay burned. Control work
+    port's name: §2.4 says "apply §1.4 to writes" and names none — and a logged read, a query,
+    `Unavailable(resourceExhausted)` (L1041); a status lookup `OutcomeUnknown` (§1.4 rule 5: a
+    lookup belongs to an identified request, and L781 makes `Unavailable` no substitute for
+    `OutcomeUnknown` there; the lookup answered `Unavailable` until 4g, when the checker written
+    apart refused it); a retry waiting with a lookup is answered as the lookup is.
+    The IDs a refused evaluation took stay burned. Control work
     refused waits: a checkpoint, a retirement or a compaction is asked for again at the next
     wake, an INC when the copies are next asked after, a tick at the next tick; no evidence is
     dropped (L1041). A leader whose block its readiness share cannot hold is unready and answers
@@ -2283,7 +2286,8 @@ conformance report. The administrator decided its open questions on 2026-12-02:
   - **Tested** (`TesseraStorageClassTest`, Q of 16,000 bytes: a normal share of 2,000,
     reclamation 1,600, readiness 800): with checkpoint storage withheld from every voter, sales
     commit until the normal share is in fact full, the next is `NotAdmitted(ResourceExhausted)`
-    and unrecorded, lookups then answer `Unavailable(resourceExhausted)`, a query too; a closure
+    and unrecorded, lookups then answer `OutcomeUnknown`, a query
+    `Unavailable(resourceExhausted)`; a closure
     commits from the reclamation share and a new leader's block from the readiness share, and
     the new leader refuses the sale as the old one did; with the storage given back a checkpoint
     qualifies, the voters compact and the refused sale commits under its key; the profile's
@@ -2735,9 +2739,33 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     again must name the same range. The retirement run across processes is a fixture it accepts
     unchanged. The writer then writes version 2 by default (`TesseraHistoryWriter`,
     `TesseraNodeCaller`), and `a_key_retires_across_processes` has its history judged.
+  - **Every simulated run judged** (2026-12-04 01:2x to 03:xx). `export_histories.py --every`
+    writes the history of each of the 77 simulated group cases. The first pass's checker
+    accepted 50; the rest named the shop's requests, which no operation specification held
+    (every header said `stock-1`, whatever the root), a session's close (an invocation the format
+    had never defined) and stale reads (which its reader refused). The writer now names the
+    root's specification (`operationsOf:`, `stock-1` or `shop-1`), and a second pass of the agent
+    (branch `tessera-history-v2b`) gave the checker `shop-1` as the session stated it, the close
+    and its answer `closed` (§1.4 rule 4, §1.5: the requester, the certification, nothing of the
+    session run after its close), stale reads (§2.3, L1000–L1008) and every response kind the
+    runs give. Its one refusal of the 77 was a finding against the home: a status lookup past
+    the normal storage share answered `Unavailable(resourceExhausted)`, where §1.4 rule 5 and
+    L781 ask for `OutcomeUnknown` (§2.4's "use `Unavailable` … for reads" is a query's, and
+    lists retry lookups apart from strict reads); fixed in `TesseraHome exhaustedResponseFor:`.
+    Where the brief and the specification differed the agent followed the specification: no
+    rule makes a stale read newer than an earlier one on its connection without a minimum
+    (L1008).
+  - **Found on the way.** The history writer built its text, and `TesseraTce hexOf:` its hex,
+    one concatenation a character: the largest receipt's history (a result at the bound) did not
+    finish in three minutes; with a `StringBuilder` it takes 12 s. And a simulated case's
+    `tearDown` stops none of its world's actors: 77 cases in one process slowed down until one
+    starved, which the test runner, a process per test, never shows; the exporter runs each case
+    in a process of its own. A `tearDown` that stops its world is left for later.
   - **Not yet.** The disposition period (the header names neither it nor the disposition
-    bound); range closes and retired ranges (0c); the evidence for a close; the inclusion lag
-    itself (no wall time in the history).
+    bound); range closes and retired ranges (0c); the evidence for a close beyond the session's
+    record; the inclusion lag itself (no wall time in the history). The shop's statement leaves
+    open what `stock:count:` publishes, and the details of a shipment of an absent label and of
+    `countOf:` for one.
 - **The turn's work bound** (H3's use, both parts; 2026-12-03 07:5x to 13:xx; edition 16 §1.3,
   R5.4, R5.5; Appendix A, Turn work; G item 3; T47). The preconditions and the operation of a
   request run under `Transaction stepLimit: TesseraProfile turnWork key: turn workKey during:`

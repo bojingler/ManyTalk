@@ -1,9 +1,9 @@
-# Conformance report: Phase 0a (draft)
+# Conformance report: Phase 0a
 
 TESSERA §7 asks a conformance report to identify what it claims and on what it rests. This is the
 port's report for Phase 0a, the first of Phase 0's three steps (§7.1): one home in one group, its
-history and its answers. It is a draft: the values marked *(to be measured)* come from the gate
-runs of milestone TM4's last slice, and the report is complete once they are in.
+history and its answers. Its measured values come from the gate runs of milestone TM4's last
+slice (2026-12-03 and 04).
 
 **This report is a claim about one implementation**, the port of TESSERA to ManyTalk on the branch
 `TESSERA`. It makes no claim of performance (§7.9). As Appendix A.1 says of edition 16, the
@@ -95,7 +95,12 @@ L820–821). Largest lag measured:
 
 - **The oracle of §7.2 and the executable model of §7.8** ([checker.md](checker.md)), written apart
   from the implementation (T27), in Rust: the oracle checks every gate history in the history
-  format ([history-format.md](history-format.md)); the model, on `stateright`, checks authority,
+  format's version 2 ([history-format.md](history-format.md)) — the operations' results computed
+  again (`stock-1`, `shop-1`), the classes of response and the order of a key's statuses, the
+  real-time order, admission and closes, retirement under §1.5's four conditions with its
+  disposition, compaction, the ledger's ticks, checkpoints' inclusions on a qualifying set of
+  voters, the home's reservations and allocations, stale reads and the outbox; the model, on
+  `stateright`, checks authority,
   no duplicate application, exact outcomes and outbox, exact responses, the status order, real
   time, reads and allocation in every reachable state, and progress under its published fairness
   assumption. Its bounds and assumptions are those [checker.md](checker.md) lists.
@@ -105,13 +110,25 @@ L820–821). Largest lag measured:
 
 ## What was tested
 
-*(The commit, and the counts of its run, to be filled.)* Every test of the project from its files
-under both of ManyTalk's executors; on a simulated group of three under mechanism 3, the decisive
-test of §8 and the receipt, coalescing, allocation, recovery, stale-read, retirement, session,
-storage-class, lease and further-range cases of §7.2, §7.3 and §7.6 that 0a enables; across three
-node processes and the identity authority's process on one machine, the decisive test of §8
-(TM3's gate) under the authority's leases, and the authority's outages; every history checked by
-the oracle.
+The commit that carries this text, on the branch `TESSERA`, under one full `scripts/check.sh` on
+its exact tree before it was pushed (the branch's rule, T21, T33); the counts are those of
+2026-12-04's runs of the same code:
+
+- every test of the project from its files under both of ManyTalk's executors: 400 tests, 373
+  passed and 27 skipped under the reference executor, 399 passed and 1 skipped under the parallel
+  one with 15 workers (the reference executor's 26 extra skips are the node and authority loops'
+  cases, which run in real time and so in the image and under the parallel executor, not under
+  the reference executor's virtual clock; the one skip under both is a power loss, which cannot
+  be injected into real files);
+- on a simulated group of three under mechanism 3, 122 tests: the decisive test of §8 and the
+  receipt, coalescing, allocation, recovery, stale-read, retirement, session, storage-class,
+  lease, ledger, checkpoint and further-range cases of §7.2, §7.3 and §7.6 that 0a enables; the
+  history of each of the 77 group cases (`export_histories.py --every`) is accepted by the
+  oracle;
+- across three node processes and the identity authority's process on one machine, 8 tests: the
+  decisive test of §8 (TM3's gate) under the authority's leases, the authority's outages, and a
+  key that retires; both gate runs' histories accepted by the oracle;
+- the oracle's own 89 tests (80 histories, accepted and seeded with defects) and the model's.
 
 ## Disabled
 
