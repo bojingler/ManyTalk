@@ -153,7 +153,6 @@ fn the_x64_unwind_data_describes_the_trampolines_frames() {
         [code - 1, end, body_info],
         "the compiled code"
     );
-    assert_eq!(compile_x64::INT3, 0xCC);
     assert!(
         at + u.bytes.len() < super::PREFIX,
         "within the trampolines' page, below the int3"
@@ -1729,7 +1728,9 @@ mod running {
                     set_word(&mut context, r, value);
                 }
             }
-            let entered = &raw const stack.0[AT] as usize;
+            // The address from the whole buffer's pointer, whose provenance covers every word
+            // the unwinder reads, not one element's.
+            let entered = stack.0.as_ptr().wrapping_add(AT) as usize;
             let rsp = entered.wrapping_add_signed(depth.bytes as isize);
             set_word(&mut context, RSP, rsp as u64);
             set_word(&mut context, RIP, pc as u64);

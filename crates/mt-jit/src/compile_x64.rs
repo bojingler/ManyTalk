@@ -234,11 +234,13 @@ pub(crate) const INT3: u8 = 0xCC;
 /// 3. the rest of the helper trampoline, at the entry's depth: no code, chained to the first;
 /// 4. the compiled code, every method, block and continuation at the entry's depth (compiled code
 ///    never moves `rsp`): the third's info, from the byte before `code`, an [`INT3`] the region
-///    writes there, to `end`. Windows' unwinder takes a `jmp` to a function's first byte for a
-///    tail call, an epilogue (a recursive one): begun at `code`, the range would make the first
-///    method compiled, which lies there, unwind as if it had returned at each jump back to its
-///    first byte — a loop's, the follow-up review's note 1 —, reading the entry's spare bytes for
-///    a return address. Begun a byte earlier, its first byte is a guard nothing jumps to.
+///    writes there, to `end`. By the documented epilogue rule an unwinder may take a `jmp` to a
+///    function's first byte for a tail call, an epilogue (a recursive one): begun at `code`, the
+///    range would let the first method compiled, which lies there, unwind as if it had returned
+///    at each jump back to its first byte — a loop's, the follow-up review's note 1 —, reading the
+///    entry's spare bytes for a return address. (Windows 11's unwinder, build 26300, did not take
+///    that jump for one, perhaps because the code's info is chained: ADR-036's notes of slice
+///    WS-J2c.) Begun a byte earlier, the range's first byte is a guard nothing jumps to.
 ///
 /// No handler is named: the region handles no exception, and a stack walk passes through it to
 /// the Rust frame that called the entry. Every other jump in the region keeps the unwinder out of
@@ -314,6 +316,10 @@ pub(crate) fn unwind_data(at: usize, code: usize, end: usize) -> Unwind {
     for word in functions.iter().flatten() {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
+    assert!(
+        at + bytes.len() < code,
+        "the unwind data ends below the int3 before the code"
+    );
     Unwind {
         bytes,
         table,
