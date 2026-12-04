@@ -61,9 +61,9 @@
 #![allow(unsafe_code)]
 
 pub mod a64;
-pub mod x64;
 mod compile;
 mod compile_x64;
+pub mod x64;
 
 // The templates a build runs (ADR-036's notes of slice WS-J2a): x86-64's on x86-64, arm64's
 // elsewhere; both compile, and are tested as bytes, on every system.
@@ -643,8 +643,8 @@ pub enum SendOutcome {
 /// with the value stack's length written back and the process's steps synchronised, and read the
 /// stacks again afterwards.
 pub trait Runtime {
-    /// What compiled code reads of the runtime now ([`View`]); `None` where the heap gives
-    /// compiled code no view (Windows' reservation arm, slice J2's), and no code is entered.
+    /// What compiled code reads of the runtime now ([`View`]); `None` where the runtime gives
+    /// compiled code no view now, and no code is entered.
     fn view(&mut self) -> Option<View<'_>>;
 
     /// `createBlock` of block literal `literal` in the top frame, its closure pushed, as the

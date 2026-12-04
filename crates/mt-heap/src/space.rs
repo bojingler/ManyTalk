@@ -604,6 +604,19 @@ mod words {
         }
     }
 
+    /// The addresses the JIT's compiled code reads (ADR-036 B.7 on Windows; slice WS-J2a): the
+    /// first word's and the bump pointer's — the reservation's own, or the space's for plain
+    /// words —, as [`carved`] borrows them.
+    pub(super) fn jit_addresses(words: &Words, bump: &AtomicUsize) -> [usize; 2] {
+        match words {
+            Words::Reserved(reservation) => [
+                reservation.carved_words().as_ptr() as usize,
+                reservation.carved_address(),
+            ],
+            Words::Plain(words) => [words.as_ptr() as usize, std::ptr::from_ref(bump) as usize],
+        }
+    }
+
     /// The bump pointer: the reservation's own, or the space's for plain words.
     #[inline]
     pub(super) fn top(words: &Words, bump: &AtomicUsize) -> usize {
@@ -1126,6 +1139,14 @@ impl Space {
     #[inline]
     pub(crate) fn top(&self) -> usize {
         words::top(&self.words, &self.bump)
+    }
+
+    /// The JIT's view of the space on the reservation's arm (ADR-036 B.7 on Windows; slice
+    /// WS-J2a): its first word's address and its bump pointer's, below which every word is
+    /// committed ([`crate::JitView`]).
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn jit_addresses(&self) -> [usize; 2] {
+        words::jit_addresses(&self.words, &self.bump)
     }
 
     /// Whether `addr` lies in this space's address range.

@@ -184,8 +184,7 @@ impl WorkerSlot {
     }
 
     /// The attention word itself, whose address the JIT's compiled code polls (ADR-036 B.3;
-    /// [`crate::JitView`]; none on Windows' reservation arm, slice J2's).
-    #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+    /// [`crate::JitView`]).
     pub(crate) fn attention_word(&self) -> &AtomicU32 {
         &self.attention
     }

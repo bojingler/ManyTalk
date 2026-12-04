@@ -53,9 +53,12 @@
 //!   decision D164 (5); slice WS-J1a) — on macOS on arm64 one `MAP_JIT` region (`mmap`, `munmap`),
 //!   written with the calling thread's write protection off for the copy alone
 //!   (`pthread_jit_write_protect_np`, after `pthread_jit_write_protect_supported_np`) and made
-//!   coherent when published (`sys_icache_invalidate`), under a contract that keeps W^X;
-//!   elsewhere refused ([`Refused`]), the JIT then off with one notice (Windows' dual mapping is
-//!   slice J2's).
+//!   coherent when published (`sys_icache_invalidate`), under a contract that keeps W^X; on
+//!   Windows on x86-64 (C.3; slice WS-J2a) one section mapped twice, writable and executable
+//!   (`CreateFileMappingW`, `MapViewOfFileEx`, `CloseHandle`, `FlushInstructionCache`,
+//!   `UnmapViewOfFile`), after the ACG test (`GetProcessMitigationPolicy`, `GetCurrentProcess`);
+//!   elsewhere — Windows on arm64 too (B.9) — refused ([`Refused`]), the JIT then off with one
+//!   notice.
 //! - [`descriptor_limit`]: the soft limit on the process's open descriptors, which bounds the
 //!   connections a served port lets wait for their request (ADR-035 C.5, D.3; slice WS-RJ3) — no
 //!   foreign function: `/proc/self/limits` read as a file on Linux, `ulimit -n` of `/bin/sh -c`
