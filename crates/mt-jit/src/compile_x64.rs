@@ -106,11 +106,29 @@ pub(crate) fn prefix() -> Prefix {
     prefix_with(Asm::new()).0
 }
 
-fn prefix_with(mut a: Asm) -> (Prefix, Asm) {
+/// The bytes the entry trampoline takes below its pushes, so that `rsp` is 16-aligned.
+const ENTRY_ALLOC: u8 = 40;
+/// The bytes the helper trampoline takes: shadow space, two arguments, the answer, its return
+/// point.
+const HELPER_ALLOC: u8 = 80;
+
+/// Where Windows' unwind data looks in the trampolines ([`unwind_data`]): the end of each
+/// instruction of the entry's prologue with the register it saves (`None` for the allocation), and
+/// the ends of the helper trampoline's `sub rsp, 80` and `add rsp, 80`.
+struct Marks {
+    prologue: Vec<(u32, Option<Reg>)>,
+    helper_alloc_end: u32,
+    helper_free_end: u32,
+}
+
+fn prefix_with(mut a: Asm) -> (Prefix, Asm, Marks) {
+    let mut prologue = Vec::new();
     for r in [RBX, RBP, RDI, RSI, R12, R13, R14, R15] {
         a.push(r);
+        prologue.push((a.pos(), Some(r)));
     }
-    a.alu_imm(Alu::Sub, Size::Q, RSP, 40);
+    a.alu_imm(Alu::Sub, Size::Q, RSP, i32::from(ENTRY_ALLOC));
+    prologue.push((a.pos(), None));
     a.mov(RBP, RDX);
     a.mov(R10, RCX);
     let go = a.label();
@@ -126,7 +144,7 @@ fn prefix_with(mut a: Asm) -> (Prefix, Asm) {
     write_back(&mut a);
     let restore = a.label();
     a.bind(restore);
-    a.alu_imm(Alu::Add, Size::Q, RSP, 40);
+    a.alu_imm(Alu::Add, Size::Q, RSP, i32::from(ENTRY_ALLOC));
     for r in [R15, R14, R13, R12, RSI, RDI, RBP, RBX] {
         a.pop(r);
     }
@@ -134,7 +152,8 @@ fn prefix_with(mut a: Asm) -> (Prefix, Asm) {
     let helper = a.pos() as usize;
     let abort = a.label();
     let done = a.label();
-    a.alu_imm(Alu::Sub, Size::Q, RSP, 80);
+    a.alu_imm(Alu::Sub, Size::Q, RSP, i32::from(HELPER_ALLOC));
+    let helper_alloc_end = a.pos();
     a.store(Size::Q, m(RSP, 64), R11);
     a.store(Size::Q, m(RSP, 32), RAX);
     a.store(Size::Q, m(RSP, 40), RDX);
@@ -144,7 +163,8 @@ fn prefix_with(mut a: Asm) -> (Prefix, Asm) {
     a.load(Size::Q, RAX, m(RSP, 48));
     a.load(Size::Q, RDX, m(RSP, 56));
     a.load(Size::Q, R11, m(RSP, 64));
-    a.alu_imm(Alu::Add, Size::Q, RSP, 80);
+    a.alu_imm(Alu::Add, Size::Q, RSP, i32::from(HELPER_ALLOC));
+    let helper_free_end = a.pos();
     // The answer is `ABORT` (all ones).
     a.alu_imm(Alu::Cmp, Size::Q, RAX, -1);
     a.jcc(Cond::E, abort);
@@ -171,7 +191,120 @@ fn prefix_with(mut a: Asm) -> (Prefix, Asm) {
             helper,
         },
         a,
+        Marks {
+            prologue,
+            helper_alloc_end,
+            helper_free_end,
+        },
     )
+}
+
+/// Windows' unwind data for a region whose trampolines are [`prefix`]'s ([`unwind_data`]).
+#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+pub(crate) struct Unwind {
+    /// The `UNWIND_INFO`s and the function table, to be written at the offset given.
+    pub(crate) bytes: Vec<u8>,
+    /// The function table's offset in the region.
+    pub(crate) table: usize,
+    /// Its `RUNTIME_FUNCTION`s.
+    pub(crate) count: u32,
+}
+
+/// `UNWIND_INFO`'s flag: a secondary info, the primary's `RUNTIME_FUNCTION` after its codes.
+const UNW_FLAG_CHAININFO: u8 = 4;
+/// `UWOP_PUSH_NONVOL`: a push of the register its operation info names.
+const UWOP_PUSH_NONVOL: u8 = 0;
+/// `UWOP_ALLOC_SMALL`: 8 to 128 bytes taken from `rsp`, `(size - 8) / 8` in its operation info.
+const UWOP_ALLOC_SMALL: u8 = 2;
+
+/// Windows' unwind data for the region (ADR-036's notes of slice WS-J2b), written at offset `at`
+/// (4-aligned, above the trampolines' bytes), its compiled code from offset `code` to `end`:
+/// four `RUNTIME_FUNCTION`s, sorted, their offsets from the region's base —
+///
+/// 1. the entry and the exit, from 0 to the helper trampoline: the entry's prologue (its eight
+///    pushes and [`ENTRY_ALLOC`] bytes) in `UWOP_PUSH_NONVOL` and `UWOP_ALLOC_SMALL` codes at their
+///    instructions' ends; the exit's `add rsp`, pops and `ret` are the epilogue Windows' unwinder
+///    recognises;
+/// 2. the helper trampoline up to the end of its `add rsp, 80`: [`HELPER_ALLOC`] bytes after its
+///    first instruction, chained to the first;
+/// 3. the rest of the helper trampoline, at the entry's depth: no code, chained to the first;
+/// 4. the compiled code, every method, block and continuation at the entry's depth (compiled code
+///    never moves `rsp`): the third's info.
+///
+/// No handler is named: the region handles no exception, and a stack walk passes through it to
+/// the Rust frame that called the entry.
+#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+pub(crate) fn unwind_data(at: usize, code: usize, end: usize) -> Unwind {
+    let (prefix, _, marks) = prefix_with(Asm::new());
+    let helper = prefix.helper;
+    let trampolines = prefix.bytes.len();
+    assert!(
+        at.is_multiple_of(4) && at >= trampolines && code >= at && end > code,
+        "the unwind data's place"
+    );
+    let rva = |x: usize| u32::try_from(x).expect("a region below 4 GiB");
+    let byte = |x: u32| u8::try_from(x).expect("a prologue within 255 bytes");
+    let mut bytes = Vec::new();
+    // An `UNWIND_INFO`: version 1, its flags, the prologue's size, its codes (an even number of
+    // slots), the primary's `RUNTIME_FUNCTION` when chained.
+    let info =
+        |bytes: &mut Vec<u8>, prolog: u8, codes: &[(u8, u8, u8)], chain: Option<[u32; 3]>| {
+            let flags = if chain.is_some() {
+                UNW_FLAG_CHAININFO
+            } else {
+                0
+            };
+            bytes.extend_from_slice(&[1 | (flags << 3), prolog, codes.len() as u8, 0]);
+            for &(offset, op, op_info) in codes {
+                bytes.extend_from_slice(&[offset, op | (op_info << 4)]);
+            }
+            if codes.len() % 2 == 1 {
+                bytes.extend_from_slice(&[0, 0]);
+            }
+            for word in chain.into_iter().flatten() {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+        };
+    let entry_info = at;
+    let entry = [0, rva(helper), rva(entry_info)];
+    // The entry's codes, the prologue's last instruction first.
+    let codes: Vec<(u8, u8, u8)> = marks
+        .prologue
+        .iter()
+        .rev()
+        .map(|&(end, saved)| match saved {
+            Some(r) => (byte(end), UWOP_PUSH_NONVOL, r.0),
+            None => (byte(end), UWOP_ALLOC_SMALL, (ENTRY_ALLOC - 8) / 8),
+        })
+        .collect();
+    let entry_prolog = byte(marks.prologue.last().expect("a prologue").0);
+    info(&mut bytes, entry_prolog, &codes, None);
+    let helper_info = at + bytes.len();
+    let alloc = byte(marks.helper_alloc_end - helper as u32);
+    info(
+        &mut bytes,
+        alloc,
+        &[(alloc, UWOP_ALLOC_SMALL, (HELPER_ALLOC - 8) / 8)],
+        Some(entry),
+    );
+    let body_info = at + bytes.len();
+    info(&mut bytes, 0, &[], Some(entry));
+    let table = at + bytes.len();
+    let free = marks.helper_free_end as usize;
+    let functions = [
+        entry,
+        [rva(helper), rva(free), rva(helper_info)],
+        [rva(free), rva(trampolines), rva(body_info)],
+        [rva(code), rva(end), rva(body_info)],
+    ];
+    for word in functions.iter().flatten() {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    Unwind {
+        bytes,
+        table,
+        count: functions.len() as u32,
+    }
 }
 
 /// The pinned registers loaded from the context and the value stack's header (at entry, after
@@ -1338,7 +1471,7 @@ pub(crate) fn listing(
          # mt-jit's test the_x64_golden_listing_holds (MANYTALK_UPDATE_GOLDEN=1 rewrites it),\n\
          # checked against the system's assembler by tools/x64_golden_check.py.\n",
     );
-    let (_, a) = prefix_with(Asm::with_listing());
+    let (_, a, _) = prefix_with(Asm::with_listing());
     section(&mut out, "trampolines", &a);
     for (name, info, stress) in methods {
         let (_, a) = compile_with(Asm::with_listing(), info, *stress, exit, helper, helpers, 0)

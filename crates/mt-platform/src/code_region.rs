@@ -24,7 +24,10 @@
 //! that answers `ERROR_DYNAMIC_CODE_BLOCKED` (1655), is refused. The functions are kernel32's,
 //! declared by hand with `raw-dylib` as `windows.rs`'s are (ADR-024). **Windows on arm64** is
 //! refused before any call (ADR-036 B.9's choice of slice WS-J2a: no machine runs its tests),
-//! while the same calls compile for it.
+//! while the same calls compile for it. On x86-64 the JIT registers the region's unwind data
+//! ([`CodeRegion::register_unwind`]: `RtlAddFunctionTable`, removed by `RtlDeleteFunctionTable`
+//! before the views are unmapped), so that Windows' stack walks pass through compiled code
+//! (ADR-036's notes of slice WS-J2b).
 //!
 //! **Elsewhere** — macOS on x86-64 (no target), Linux (nothing ships for Linux) —
 //! [`CodeRegion::new`] answers [`Refused`] and the JIT stays off with one notice (C.1). A system
@@ -79,6 +82,10 @@ pub struct CodeRegion {
     len: usize,
     /// The bytes published so far, from the base.
     published: usize,
+    /// The address of the function table registered for the region's unwind data, 0 for none
+    /// (Windows on x86-64: [`register_unwind`](Self::register_unwind)).
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    unwind: usize,
 }
 
 impl CodeRegion {
@@ -94,6 +101,8 @@ impl CodeRegion {
             write_base,
             len,
             published: 0,
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            unwind: 0,
         })
     }
 
@@ -165,12 +174,56 @@ impl CodeRegion {
         }
         Ok(())
     }
+
+    /// Registers the region's unwind data with Windows (ADR-036's notes of slice WS-J2b): the
+    /// function table of `count` `RUNTIME_FUNCTION`s at offset `table`, their offsets from the
+    /// region's base (`RtlAddFunctionTable`), removed before the region is unmapped
+    /// (`RtlDeleteFunctionTable`, at the drop). Once a region; refused where the table does not lie
+    /// in the published part or the system refuses it.
+    ///
+    /// # Safety
+    ///
+    /// The table's entries are sorted and disjoint, each names a range inside the region and an
+    /// `UNWIND_INFO` in the published part, and the infos describe the frames of the code at those
+    /// addresses truly: Windows' unwinder trusts them when it walks a stack through the region.
+    /// The table and the infos are never rewound ([`rewind`](Self::rewind) keeps them) while the
+    /// region lives.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    pub unsafe fn register_unwind(&mut self, table: usize, count: u32) -> Result<(), Refused> {
+        let end = (count as usize)
+            .checked_mul(12)
+            .and_then(|bytes| table.checked_add(bytes));
+        if self.unwind != 0
+            || count == 0
+            || !table.is_multiple_of(4)
+            || end.is_none_or(|e| e > self.published)
+        {
+            return Err(Refused(
+                "the code region's unwind table lies outside its published part".to_string(),
+            ));
+        }
+        // SAFETY: the function's contract; the table lies in the published part, readable through
+        // the executable view, and stays there until the drop removes it.
+        if !unsafe { imp::add_function_table(self.base + table, count, self.base) } {
+            return Err(Refused(
+                "the system refused the code region's unwind table (RtlAddFunctionTable)"
+                    .to_string(),
+            ));
+        }
+        self.unwind = self.base + table;
+        Ok(())
+    }
 }
 
 impl Drop for CodeRegion {
     fn drop(&mut self) {
         // The region's own parts, returned once; whoever executes its code keeps the region alive
-        // meanwhile (the JIT owns it and drops it after its last entry).
+        // meanwhile (the JIT owns it and drops it after its last entry). Its unwind data first, so
+        // that no stack walk reads the table once the views are gone.
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if self.unwind != 0 {
+            imp::delete_function_table(self.unwind);
+        }
         imp::unmap(self.base, self.write_base, self.len);
     }
 }
@@ -333,6 +386,21 @@ mod imp {
         ) -> i32;
     }
 
+    // The region's unwind data on x86-64 (slice WS-J2b): kernel32's exports, forwarded to ntdll.
+    #[cfg(target_arch = "x86_64")]
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        /// `BOOLEAN RtlAddFunctionTable(PRUNTIME_FUNCTION FunctionTable, DWORD EntryCount,
+        /// DWORD64 BaseAddress)`.
+        fn RtlAddFunctionTable(
+            function_table: *const c_void,
+            entry_count: u32,
+            base_address: u64,
+        ) -> u8;
+        /// `BOOLEAN RtlDeleteFunctionTable(PRUNTIME_FUNCTION FunctionTable)`.
+        fn RtlDeleteFunctionTable(function_table: *const c_void) -> u8;
+    }
+
     /// `ProcessDynamicCodePolicy` (`PROCESS_MITIGATION_POLICY`'s 2).
     const PROCESS_DYNAMIC_CODE_POLICY: i32 = 2;
     /// `PROCESS_MITIGATION_DYNAMIC_CODE_POLICY`'s first flag, `ProhibitDynamicCode`: ACG.
@@ -462,6 +530,26 @@ mod imp {
         // its end); the call changes no memory, only the processor's view of the instructions. A
         // failure (never seen) leaves the bytes as written, which x86-64 executes coherently.
         let _ = unsafe { FlushInstructionCache(GetCurrentProcess(), at as *const c_void, len) };
+    }
+
+    /// Registers the function table at `table` for the code at and above `base`.
+    ///
+    /// # Safety
+    ///
+    /// [`CodeRegion::register_unwind`]'s contract.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) unsafe fn add_function_table(table: usize, count: u32, base: usize) -> bool {
+        // SAFETY: the caller's contract: a table of `count` sorted entries describing the region's
+        // frames truly, readable until `delete_function_table` removes it.
+        unsafe { RtlAddFunctionTable(table as *const c_void, count, base as u64) != 0 }
+    }
+
+    /// Removes the function table `add_function_table` registered at `table`.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn delete_function_table(table: usize) {
+        // SAFETY: the table registered once by `add_function_table`, still readable (the region's
+        // drop removes it before unmapping); a failure leaves nothing to undo: ignored.
+        let _ = unsafe { RtlDeleteFunctionTable(table as *const c_void) };
     }
 
     pub(super) fn unmap(base: usize, write_base: usize, _len: usize) {

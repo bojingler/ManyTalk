@@ -401,6 +401,16 @@ would write ourselves.
     calls published code as the arm64 test does (its two blocks). `Reservation::carved_address`
     gives `mt-heap`'s safe `JitView` the address of the reservation's bump pointer as an integer,
     so that `mt-heap` adds none.*
+  *Note 2026-12-04 (ADR-036's notes of slice WS-J2b; the review of b404578b):* the region's
+  unwind data on Windows on x86-64 adds two `kernel32` functions to `mt-platform`'s
+  `code_region.rs`, `RtlAddFunctionTable` and `RtlDeleteFunctionTable` (`raw-dylib`, x86-64
+  alone), in three blocks: `CodeRegion::register_unwind`, an `unsafe fn` (its caller vouches that
+  the table describes the region's frames truly, as Windows' unwinder trusts it), calls the
+  registration's wrapper, itself an `unsafe fn` around the import; the drop removes the table
+  before unmapping. `mt-jit` adds one block, `Region::new`'s call of `register_unwind` with the
+  table `compile_x64::unwind_data` built (safe code writing bytes), and one in its Windows test,
+  `RtlCaptureStackBackTrace` (declared in the test alone). The ACG test's second path (error
+  1655) adds none. No dependency.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

@@ -2480,4 +2480,10 @@ default (`MANYTALK_JIT_CODE_BUDGET`). Windows on arm64 compiles the arm and refu
 bump pointer as an integer, for the JIT's view (ADR-036 B.7). macOS's and Linux's builds are
 unchanged: the JIT runs there as before. The protection-change fallback (C.3's second way) is
 recorded, not built, unless the dual mapping fails at the first visit (ADR-036's notes of the
-slice).
+slice). *Slice WS-J2b (2026-12-04; the review of b404578b):* on x86-64 the region registers its
+unwind data — the trampolines' frames and compiled code at the entry's depth — with two more
+`kernel32` functions, `RtlAddFunctionTable` and `RtlDeleteFunctionTable` (exported by kernel32
+and forwarded to ntdll, declared with `raw-dylib` as the others, x86-64 alone), so that Windows'
+stack walks, crash reports and debuggers pass through compiled code; a test of `mt-jit` declares
+`RtlCaptureStackBackTrace` to see a walk from a helper reach the test. The dual mapping worked at
+the first visit, so the protection change stays unbuilt (ADR-036's notes of slice WS-J2b).

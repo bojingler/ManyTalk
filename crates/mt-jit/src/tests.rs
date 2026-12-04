@@ -70,6 +70,92 @@ fn the_trampolines_assemble() {
     assert!(prefix.bytes.len() <= super::PREFIX);
 }
 
+/// Windows' unwind data for the x86-64 trampolines and code (ADR-036's notes of slice WS-J2b),
+/// byte for byte: the entry's prologue as `UWOP_PUSH_NONVOL` and `UWOP_ALLOC_SMALL` codes at the
+/// ends of its instructions (`push rbx` … `push r15`, `sub rsp, 40`), the helper trampoline's 80
+/// bytes chained to it, the body's chained info of no code, and the four sorted
+/// `RUNTIME_FUNCTION`s. Tested as bytes on every system; registered on Windows on x86-64.
+#[test]
+fn the_x64_unwind_data_describes_the_trampolines_frames() {
+    let prefix = compile_x64::prefix();
+    let at = prefix.bytes.len().next_multiple_of(16);
+    let (code, end) = (super::PREFIX, super::PREFIX + (1 << 20));
+    let u = compile_x64::unwind_data(at, code, end);
+    let le = |w: usize| (w as u32).to_le_bytes();
+    // The entry's prologue as the encoder emits it: rbx, rbp, rdi, rsi (one byte each), r12 to
+    // r15 (two each), `sub rsp, 40` (four).
+    assert_eq!(
+        prefix.bytes[..16],
+        [
+            0x53, 0x55, 0x57, 0x56, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83,
+            0xEC, 0x28
+        ]
+    );
+    // The helper trampoline's first instruction, `sub rsp, 80`.
+    assert_eq!(
+        prefix.bytes[prefix.helper..prefix.helper + 4],
+        [0x48, 0x83, 0xEC, 0x50]
+    );
+    let mut want = vec![
+        // The entry's info: version 1, no flag, a prologue of 16 bytes, 9 codes (10 slots).
+        0x01, 16, 9, 0, //
+        16, 0x42, // sub rsp, 40: UWOP_ALLOC_SMALL, (40 - 8) / 8
+        12, 0xF0, // push r15
+        10, 0xE0, // push r14
+        8, 0xD0, // push r13
+        6, 0xC0, // push r12
+        4, 0x60, // push rsi
+        3, 0x70, // push rdi
+        2, 0x50, // push rbp
+        1, 0x30, // push rbx
+        0, 0, // the even slot
+        // The helper trampoline's: chained, a prologue of 4 bytes, 1 code (2 slots), the entry.
+        0x21, 4, 1, 0, //
+        4, 0x92, // sub rsp, 80: UWOP_ALLOC_SMALL, (80 - 8) / 8
+        0, 0,
+    ];
+    let entry = [le(0), le(prefix.helper), le(at)].concat();
+    want.extend_from_slice(&entry);
+    // The body's: chained, no prologue, no code.
+    want.extend_from_slice(&[0x21, 0, 0, 0]);
+    want.extend_from_slice(&entry);
+    assert_eq!(u.table, at + want.len());
+    assert_eq!(u.count, 4);
+    assert_eq!(u.bytes[..want.len()], want[..]);
+    // The table: each function's start, end and info.
+    let table = &u.bytes[want.len()..];
+    assert_eq!(table.len(), 4 * 12);
+    let word = |k: usize| u32::from_le_bytes(table[4 * k..4 * k + 4].try_into().unwrap()) as usize;
+    let (helper_info, body_info) = (at + 24, at + 24 + 20);
+    assert_eq!(
+        [word(0), word(1), word(2)],
+        [0, prefix.helper, at],
+        "the entry and the exit"
+    );
+    assert_eq!(
+        [word(3), word(5)],
+        [prefix.helper, helper_info],
+        "the helper's 80 bytes"
+    );
+    // The helper trampoline's `add rsp, 80` ends the second function and starts the third.
+    let free = word(4);
+    assert_eq!(prefix.bytes[free - 4..free], [0x48, 0x83, 0xC4, 0x50]);
+    assert_eq!(
+        [word(6), word(7), word(8)],
+        [free, prefix.bytes.len(), body_info],
+        "the rest of the helper trampoline"
+    );
+    assert_eq!(
+        [word(9), word(10), word(11)],
+        [code, end, body_info],
+        "the compiled code"
+    );
+    assert!(
+        at + u.bytes.len() <= super::PREFIX,
+        "within the trampolines' page"
+    );
+}
+
 /// The tag bytes compiled code tests are the records' first bytes (ADR-036 B.10).
 #[test]
 fn the_frame_records_tag_bytes_are_the_declared_ones() {
@@ -1362,6 +1448,139 @@ mod running {
             crate::thread_token(),
             "the helper claimed the JIT for this thread again"
         );
+    }
+
+    /// The region's unwind data on Windows on x86-64 (ADR-036's notes of slice WS-J2b, the
+    /// review's should-fix): a stack walk from a helper that compiled code called passes the
+    /// trampolines and reaches the Rust frames that entered the code.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    mod unwinding {
+        use super::*;
+        use crate::lock;
+
+        #[link(name = "kernel32", kind = "raw-dylib")]
+        unsafe extern "system" {
+            /// `WORD RtlCaptureStackBackTrace(DWORD FramesToSkip, DWORD FramesToCapture, PVOID
+            /// *BackTrace, PDWORD BackTraceHash)`: the calling thread's return addresses, walked
+            /// by Windows' unwinder.
+            fn RtlCaptureStackBackTrace(
+                frames_to_skip: u32,
+                frames_to_capture: u32,
+                back_trace: *mut *mut std::ffi::c_void,
+                back_trace_hash: *mut u32,
+            ) -> u16;
+        }
+
+        /// The calling thread's return addresses, innermost first.
+        fn capture() -> Vec<usize> {
+            let mut frames = [std::ptr::null_mut(); 62];
+            // SAFETY: a buffer of 62 pointers, which the call fills with at most 62; no hash.
+            let n = unsafe {
+                RtlCaptureStackBackTrace(0, 62, frames.as_mut_ptr(), std::ptr::null_mut())
+            };
+            frames[..usize::from(n)]
+                .iter()
+                .map(|&p| p as usize)
+                .collect()
+        }
+
+        /// A runtime whose `create_block`, which compiled code calls through the helper
+        /// trampoline, captures the stack it runs on.
+        struct Tracing {
+            heap: Heap,
+            epoch: AtomicU64,
+            trace: Vec<usize>,
+        }
+
+        impl Runtime for Tracing {
+            fn view(&mut self) -> Option<View<'_>> {
+                let int = |v| Oop::small_integer(v).unwrap();
+                Some(View {
+                    heap: self.heap.jit_view()?,
+                    nil: int(0),
+                    true_object: int(1),
+                    false_object: int(2),
+                    methods: &[],
+                    code_epoch: &self.epoch,
+                })
+            }
+
+            fn create_block(&mut self, process: &mut Process, _literal: u32) -> bool {
+                self.trace = capture();
+                process.stack.push(Oop::small_integer(7).unwrap());
+                true
+            }
+        }
+
+        /// The stack below this function, captured before it enters compiled code; the stack the
+        /// helper's call captured; the region's first address and size.
+        #[inline(never)]
+        fn enter_and_trace() -> (Vec<usize>, Vec<usize>, usize, usize) {
+            let below = capture();
+            let region = Region::new(1 << 20, false).expect("a code region");
+            let (base, len) = (region.trampoline, lock(&region.code).len());
+            let mut jit = Jit::new(region);
+            let mut code = Vec::new();
+            Instruction::CreateBlock {
+                block: 0,
+                copied: 0,
+            }
+            .encode(&mut code);
+            Instruction::PushThisContext.encode(&mut code);
+            let info = MethodInfo {
+                bytecodes: &code,
+                num_temps: 0,
+                num_args: 0,
+                literals: 1,
+            };
+            let idx = add(&mut jit, 4321);
+            jit.compile(idx, &info).unwrap();
+            let at = jit.entry(idx, 0, false).expect("an entry at pc 0");
+            let receiver = Oop::small_integer(1).unwrap();
+            let mut process = Process::new(
+                1,
+                receiver,
+                AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+            );
+            process.stack.push(receiver);
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+            let mut rt = Tracing {
+                heap: Heap::new(HeapConfig::default()),
+                epoch: AtomicU64::new(0),
+                trace: Vec::new(),
+            };
+            let (cause, _) = jit
+                .run(&mut process, &mut rt, at, 1_000_000)
+                .expect("entered");
+            assert_eq!(cause, EXIT_STEP_CONTEXT, "pushThisContext exits");
+            (below, std::mem::take(&mut rt.trace), base, len)
+        }
+
+        #[test]
+        fn a_stack_walk_from_a_helper_passes_the_trampolines_into_the_rust_test() {
+            let (below, deep, base, len) = std::hint::black_box(enter_and_trace());
+            assert!(deep.len() < 62, "the walk was cut at 62 frames: {deep:x?}");
+            // The helper's return address into the helper trampoline.
+            let in_region = deep
+                .iter()
+                .position(|&a| a >= base && a < base + len)
+                .unwrap_or_else(|| panic!("no frame in the region {base:#x}: {deep:x?}"));
+            // The frames from this test down, the same in both walks: everything below
+            // `enter_and_trace` (its own frame and `capture`'s, when not inlined, differ).
+            let common = below
+                .iter()
+                .rev()
+                .zip(deep.iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            assert!(
+                common + 2 >= below.len() && deep.len() - common > in_region,
+                "the walk from the helper did not reach this test past the region: below \
+                 {below:x?}, from the helper {deep:x?}, region {base:#x} + {len:#x}"
+            );
+        }
     }
 
     /// A function of no arguments answering `n`: arm64's `mov w0, #n; ret`, x86-64's
