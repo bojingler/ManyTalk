@@ -1972,3 +1972,115 @@ reading stays unexplained (D75; the row is read beside). Beside (E.5): 128 to 13
 bytecode byte, 3.5 to 5.7 µs of compile time a method, exits nearly all the quantum's end, and
 primitives sent through the send helper 2 M times in `Float`, `object` and `Array`: the code's size
 and a primitive's send through the helper stay the levers after J1 that J1b's notes name.
+
+## Implementation notes (slice WS-J2a: the x86-64 half on the release machine, 2026-12-04)
+
+F's J2, its first part: the x86-64 encoder and templates, Windows' region and the access path,
+written and tested on the release machine (arm64), where no x86-64 code runs — no emulation is
+installed, and none may be (a system change). Built on the branch `ws-j2a` from main fbffa140.
+What runs code on x86-64 is the administrator's Windows machine's, at J2b's first visit.
+
+**The design, written before the templates** (2026-12-04 01:35; the brief's item 2: "Registers and
+the frame: your design, written into ADR-036's notes before code").
+
+- *The shape.* `crates/mt-jit/src/x64.rs`, the encoder (G1), beside `a64.rs`; the x86-64 templates
+  in `compile_x64.rs` beside `compile.rs`'s arm64 ones. What both share moves into `compile.rs`
+  once, mechanically: the decode, the operand depths, the entry points, the send sites and their
+  continuations, the exits by instruction, and the tables built from them — so that both
+  architectures give one method the same entry points with the same depths and the same
+  continuation records, and `lib.rs`'s contract (an entry is a byte offset with its `pc` and
+  depth) holds unchanged. The arm64 bytes are checked unchanged by the refactor (every byte of a
+  set of generated methods hashed before and after it). A build compiles with its target's
+  templates (`target_arch`); both sets compile, and are tested as bytes, on every system.
+- *The registers* (Microsoft's x64 convention: rbx, rbp, rdi, rsi, r12–r15 and xmm6–xmm15
+  callee-saved):
+
+  | Role | arm64 (J1a) | x86-64 |
+  |---|---|---|
+  | the context (`Ctx`) | x19 | rbx |
+  | the value stack's base | x20 | r12 |
+  | its top, the next free slot | x21 | r14 |
+  | the top frame record | x23 | r15 |
+  | the frame's temporaries | x24 | rsi |
+  | the quantum's budget left | x26 | rdi |
+  | the worker's attention word's address | x27 | r13 |
+  | scratch | x0–x17 | rax, rcx, rdx, r8–r11, rbp |
+  | an exit's cause, a helper's answer | x0 | rax |
+
+  The pinned seven are callee-saved, so a helper's Rust code keeps them; compiled code reloads
+  them after every helper call all the same (the stacks may move, B.10). rbp, saved by the entry,
+  is compiled code's eighth scratch register: the helper trampoline keeps its return point in its
+  own frame. `write_back` and `reload` clobber r10 and r11 alone, never rax. No vector register is
+  touched (xmm6–xmm15 need no save) and the direction flag is never set.
+- *The frame.* The entry `enter(ctx, target)` is Rust's `extern "C"`, Microsoft's on
+  `x86_64-pc-windows-msvc` (ctx in rcx, target in rdx, the cause answered in rax): it pushes the
+  eight callee-saved registers, takes 40 bytes more, so that rsp is 16-aligned, serialises when the
+  context asks (B.6, below), loads the pinned registers and jumps to `target`. Compiled code runs
+  at that rsp and never moves it. The exit writes the value stack's length and the budget back,
+  gives the 40 bytes back, pops and returns the cause.
+- *Helper calls.* Compiled code *jumps* to the helper trampoline (r10 the helper's address, r11
+  its return point by a `lea` relative to rip, the helper's arguments after the context in r8, r9,
+  rax and rdx). The trampoline takes 80 bytes — 32 of shadow space, the fifth and sixth arguments
+  at rsp+32 and rsp+40, the 16-byte answer at rsp+48, the return point at rsp+64 —, calls the
+  helper at a 16-aligned rsp with the answer's buffer in rcx and the context in rdx — Microsoft's
+  convention returns a 16-byte structure through a hidden first argument, which rustc's code for
+  the target confirms (the context, `kind`, `arity` in rdx, r8, r9; `site`, `depth` above the
+  shadow space) —, reads the answer, gives its 80 bytes back and either leaves through the exit's
+  restoring half with the cause (`ABORT`, B.1's flush) or serialises when asked and jumps to the
+  return point with the answer in rax. So the only `call`s are Rust's into the entry and the
+  trampoline's into a helper, each returned from once: methods, sends, returns and the helper
+  trampoline's own entry and return are jumps, no return address is ever written or left behind,
+  and C.3's CET note holds — CET's shadow stacks would run this code, though the shipped binary
+  asks for none.
+- *B.6 on x86-64*: `cpuid` (leaf 0), the serialising instruction of Intel's rule for
+  cross-modifying code (the SDM's "Handling Self- and Cross-Modifying Code": the executing
+  processor, having seen the writer's flag, executes a serialising instruction before the new
+  code), where arm64 executes `isb`: in the entry trampoline when the context asks, in the helper
+  trampoline when the helper's second word asks (rbx saved around it). Under a hypervisor `cpuid`
+  exits to it — at most once a quantum and once a mirrored record per worker; `serialize`
+  (CPUID.(7,0):EDX bit 14) is a later lever.
+- *The memory model* (B.9): x86-TSO's loads are acquire loads, so the epoch's `ldar` is a plain
+  `mov`; every compiled access of an object word is a plain aligned 64-bit `mov`, as on arm64.
+- *Encodings*: every branch to a label is the rel32 form (no relaxation: a later lever, the code's
+  size being J1b's lever already), absolute addresses by `movabs` and a jump through a register
+  (position-independent code, as arm64's `movz`/`movk`). The golden encodings: `x64.rs`'s test
+  `golden_encodings`, each form with its bytes and its Intel-syntax text, and a golden listing of
+  every instruction the trampolines and a set of compiled methods — every template, both stress
+  settings — emit, with its text (`crates/mt-jit/golden/x64.lst`, which `mt-jit`'s test regenerates
+  and compares, `MANYTALK_UPDATE_GOLDEN=1` rewriting it); `tools/x64_golden_check.py` assembles both
+  with the system's clang (`--target=x86_64-pc-windows-msvc`, `{disp32}` on every label branch, so
+  that the assembler chooses the encoder's forms) and compares the bytes, skipping where no
+  assembler for x86-64 is installed, as a64's does.
+- *Helpers' panics*: the region carries no unwind data on either system, so a helper catches a
+  panic (`catch_unwind`) and aborts the process (B.1's "a panic there aborts"), so that no
+  unwinder walks the region's frames — Windows' would take each for a leaf function.
+- *The region* (C.3, C.4): one section backed by the paging file, `CreateFileMappingW` with
+  `PAGE_EXECUTE_READWRITE | SEC_COMMIT` (its whole size charged to the commit limit at once — 64 MiB
+  and a page by default —, backed as it is touched), mapped twice by `MapViewOfFileEx`, writable
+  (`FILE_MAP_WRITE`) for the compiler and executable (`FILE_MAP_READ | FILE_MAP_EXECUTE`) for the
+  workers, the handle closed; code written through the writable view above the published part,
+  `FlushInstructionCache` over the executable range at each publication, both views unmapped at the
+  drop (`UnmapViewOfFile`). The ACG test first: `GetProcessMitigationPolicy` with
+  `ProcessDynamicCodePolicy`, a set `ProhibitDynamicCode` — or error 1655 from any of the calls —
+  is C.1's refusal (one notice, interpreted). Behind `CodeRegion`'s contract as it stands (W^X:
+  no view is both writable and executable; write-once; coherence). The protection change (C.3's
+  second way) is recorded and built only if dual mapping fails at visit 1.
+- *B.7 on Windows*: compiled code reaches the reservation arm's words as the interpreter's views
+  do (ADR-027 B.1 (ii)), below the bump pointer, every word of which is committed. The JIT's view
+  of a space names its words' address and the address of the counter below which they are carved
+  — on the arm the reservation's own bump pointer (`Reservation`'s address of its counter, an
+  integer: safe code gets no reference to store through), for plain words the space's —, in words
+  as on macOS, so the compiled `locate` is one code on every system: the space's index and
+  `locate`'s two checks, the counter read at each access as the interpreter's operations borrow
+  theirs. A decommit gives back pages above the counter alone (`decommit_from`'s contract), so no
+  compiled access reaches one.
+- *Windows on arm64* (B.9): **the region is refused there** with C.1's notice, and everything
+  compiles for it — the arm64 templates and the dual mapping both, linted by `check.sh`. The
+  reason: no machine runs Windows on arm64 for its tests; turning it on is the region's one test
+  and a visit.
+- *Where `--jit on` compiles*: macOS on arm64 and, from this slice, Windows on x86-64; elsewhere
+  C.1's notice (Linux, where nothing ships; macOS on x86-64, no target; Windows on arm64, B.9).
+  `check.sh`'s JIT gates run on both systems that compile and skip elsewhere.
+- *The flag-off path does not change*: `run_for`, `exec`, the frame, the method cache, send and
+  return are untouched; `mt-heap`'s `jit_view` and `jit_body`, which the JIT alone calls, gain the
+  reservation arm.
