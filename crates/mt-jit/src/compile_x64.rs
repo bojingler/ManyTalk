@@ -782,6 +782,10 @@ impl Cx {
             m(R10, frame!(kind)),
             i32::from(FrameKind::METHOD_TAG),
         );
+        // The pair read again (arm64 keeps both words in the registers it checked them in; here
+        // none is free — the review's note 3, ADR-036's notes of slice WS-J2b): nothing writes it
+        // between the two reads — a pair is written at an index added before any cache names it,
+        // and only a collection, in a stop compiled code does not reach in between, clears it.
         a.load(Size::Q, RAX, m(R9, 0));
         a.store(Size::Q, m(R10, frame!(code)), RAX);
         a.load(Size::Q, RAX, m(R9, 8));
