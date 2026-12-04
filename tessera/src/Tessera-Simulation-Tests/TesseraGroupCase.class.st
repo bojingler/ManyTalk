@@ -114,29 +114,14 @@ TesseraGroupCase >> seed [
 
 { #category : #running }
 TesseraGroupCase >> setUp [
-	| homeId opened |
 	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'tessera-group' utf8Encoded ])) reference.
 	self prepare: authority.
-	homeId := (authority request: #createHome) observation value.
-	configuration := self configure: (TesseraHomeConfiguration
-		home: homeId
-		timeline: 1
-		group: 'group-sim' utf8Encoded
-		root: self rootClass
-		classes: self classNames
-		serials: (authority request: #reserveOidsFor:incarnation: with: homeId with: 1) observation value
-		effects: (authority request: #reserveEffectIdsFor:incarnation: with: homeId with: 1) observation value
-		manifest: (TesseraSha384 digestOf: 'tessera-group' utf8Encoded)
-		credential: (authority request: #credentialBytes) observation value
-		floor: (authority request: #floorBytes) observation value).
+	configuration := self newHomeConfiguration.
 	world := TesseraWorld spawnSeed: self seed voters: 3 timing: self timing delays: self delays.
 	self usesLeases ifTrue: [ (world request: #useAuthority:seed:timing: withArguments: { authority. self seed. self authorityTiming } asReadOnlyCopy) observation value ].
 	(world request: #startWithQuota: with: self storeQuota) observation value.
 	self runFor: self electionTicks.
-	opened := SharedQueue new: 4.
-	world send: #openHome:replyTo: withArguments: { configuration. opened reference } asReadOnlyCopy.
-	self runFor: self openTicks.
-	root := opened next.
+	root := self openHome: configuration.
 	target := RemoteStandIn for: (Smalltalk at: self rootClass) oid: root oid timeline: 1.
 	alice := TesseraSession issuedBy: authority to: 'alice' utf8Encoded.
 	bob := TesseraSession issuedBy: authority to: 'bob' utf8Encoded
@@ -295,4 +280,35 @@ TesseraGroupCase >> prepare: anAuthority [
 TesseraGroupCase >> historyLinesOfVersion: anInteger [
 	"The run so far, as the checker's history in the format's version anInteger (TesseraWorld historyLinesOfVersion:)."
 	^ (world request: #historyLinesOfVersion: with: anInteger) observation value
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> newHomeConfiguration [
+	"A further home of the case's deployment, as a home's creation begins (§1.1.2; TM5's slice 5a3): the identity authority issues its ID (createHome, AHOM) and its first reservations, and its configuration is made from the authority's facts of it (TesseraAuthority factsOfHome:), as a node makes one (TesseraNodeMain configurationFromFacts:root:classes:), in the world's group, of the case's root class, through configure:. openHome: then has the world record it in its directory and open it."
+	| homeId facts |
+	homeId := (authority request: #createHome) observation value.
+	(authority request: #reserveOidsFor:incarnation: with: homeId with: 1) observation value.
+	(authority request: #reserveEffectIdsFor:incarnation: with: homeId with: 1) observation value.
+	facts := (authority request: #factsOfHome: with: homeId) observation value.
+	^ self configure: (TesseraHomeConfiguration
+		home: (facts at: 3)
+		timeline: (facts at: 2)
+		group: 'group-sim' utf8Encoded
+		root: self rootClass
+		classes: self classNames
+		serials: (facts at: 4)
+		effects: (facts at: 5)
+		manifest: (TesseraSha384 digestOf: facts first)
+		credential: (facts at: 6)
+		floor: (facts at: 7))
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> openHome: aConfiguration [
+	"Have the world open aConfiguration's home in its group — recorded in its directory, a replica on every voter that is up, its creation committed by the leader's replica (TesseraWorld openHome:replyTo:) — and run for openTicks; answers the root's reference, or the world's refusal (#alreadyOpen, #otherGroup, #refused, #noLeader)."
+	| opened |
+	opened := SharedQueue new: 4.
+	world send: #openHome:replyTo: withArguments: { aConfiguration. opened reference } asReadOnlyCopy.
+	self runFor: self openTicks.
+	^ opened next
 ]

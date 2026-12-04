@@ -101,10 +101,13 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   its timer counting on), `{ #stallValidation. node. ticks }`, `{ #refuseSigner. node }` and
   the broken holders `{ #keepLeaseAcrossRestart. node }` and `{ #measureFromLastSending. node }`,
   which the oracle must catch; `TesseraLeaseTest` holds the lease cases;
-- open a second home in the same group (§1.1.2): create it and its ranges at the case's
-  authority, build its configuration as `setUp` does, and send the world `openHome:replyTo:`
-  again (a home open already answers `#alreadyOpen`); every voter then runs a replica of each
-  home, and both homes' entries share the one log. Address a home with the world's
+- open a second home in the same group (§1.1.2): `newHomeConfiguration` has the case's
+  authority issue a home and its ranges and makes its configuration from the authority's facts,
+  as `setUp` does for the first, and `openHome:` has the world record it in its static
+  directory (`ask: #directory`, `{ home. group. generation }` each) and open it, answering its
+  root or a refusal (`#alreadyOpen`, `#otherGroup`, `#refused` past 64 homes, `#noLeader`);
+  every voter then runs a replica of each home, and both homes' entries share the one log.
+  Address a home with the world's
   `invoke:operation:node:home:at:replyTo:`, `homeOf:home:` and `checkpoint:home:at:`; the
   world's selectors that name no home, and the helpers above, mean the home opened first, and
   `historyLines` is that home's. A voter compacts its log only through a cut every home's copy

@@ -3350,3 +3350,19 @@ homes' copies (`compactThrough:home:by:`, in both stores), provided the store's 
 home covers the cut, as TM4 required of its one home. With one home this is the rule as before;
 with several it is the ROADMAP's "lowest cut of its homes". A node process still
 runs one home until the run across processes (slice 5i), so its loop keeps `compactThrough:by:`.
+
+**Slice 5a3, a home's creation and the directory (2026-12-04).** §1.1.2 creates a home in three
+steps: the identity authority issues its `homeId`, the directory records its group and placement
+generation 1, and the group commits its creation. The authority already issued IDs (AHOM),
+reserved ranges per home and answered `homeOfOid:` for any of them. The slice adds the
+directory: `TesseraDirectory`, Phase 0's static directory (Appendix A: fixed placement, at most
+64 homes, `TesseraProfile homesBound`), which records a home once, in its group, at generation 1,
+and refuses a home recorded already or past the bound (`TesseraDirectoryRefused`). The world
+keeps one and records a home in it before the home's replicas exist; it answers `#otherGroup`
+for a configuration of another group (one group until slice 5c) and `#refused` for a home the
+directory refuses. A group case makes each home's configuration from the authority's facts of
+it (`factsOfHome:`), as a node does (`newHomeConfiguration`); for the first home that is, field
+for field, the configuration `setUp` built by hand. The third step is not yet the spec's: the
+home's open commits its root as an `Installation` entry, where §2.1 types `HomeCreate` as a
+`PlacementControl` transition. The history format and the checker key on that type, so it is
+retyped with the format's version 3 (slice 5a4).

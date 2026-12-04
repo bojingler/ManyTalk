@@ -306,3 +306,9 @@ TesseraProfile class >> furtherRangeBlocks [
 	"Appendix A, Identity reservations: a home asks for more when fewer than 2^16 OIDs or 2^10 effect IDs remain unused, which is four blocks of each; a gate run's shrunk blocks shrink the threshold with them (TesseraHome askForFurtherRanges)."
 	^ 4
 ]
+
+{ #category : #homes }
+TesseraProfile class >> homesBound [
+	"Appendix A, Homes: at most 64 homes, created at the image's initialization or by an administrative HomeCreate, under a static directory with fixed placement (TesseraDirectory)."
+	^ 64
+]

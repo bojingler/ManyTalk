@@ -40,6 +40,11 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   copies, where its copy of that home covers the cut (`compactThrough:home:by:`). Before, two
   homes that checkpointed at different times kept the log from ever being compacted again.
   With one home nothing changes.
+- **A static directory** (slice 5a3; §1.1.2, Appendix A): `TesseraDirectory` records each
+  home's group at placement generation 1 before its creation commits, never moves it, and
+  refuses more than 64 homes. The simulated world records every home it opens, and refuses a
+  configuration of another group. A group case makes a further home's configuration from the
+  identity authority's facts of it, as a node does.
 
 ### Under the hood
 

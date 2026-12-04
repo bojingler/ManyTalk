@@ -36,24 +36,9 @@ TesseraSeveralHomesTest >> replicaOf: aHome at: aNode [
 
 { #category : #running }
 TesseraSeveralHomesTest >> setUp [
-	| homeId opened |
 	super setUp.
-	homeId := (authority request: #createHome) observation value.
-	second := self configure: (TesseraHomeConfiguration
-		home: homeId
-		timeline: 1
-		group: 'group-sim' utf8Encoded
-		root: self rootClass
-		classes: self classNames
-		serials: (authority request: #reserveOidsFor:incarnation: with: homeId with: 1) observation value
-		effects: (authority request: #reserveEffectIdsFor:incarnation: with: homeId with: 1) observation value
-		manifest: (TesseraSha384 digestOf: 'tessera-group' utf8Encoded)
-		credential: (authority request: #credentialBytes) observation value
-		floor: (authority request: #floorBytes) observation value).
-	opened := SharedQueue new: 4.
-	world send: #openHome:replyTo: withArguments: { second. opened reference } asReadOnlyCopy.
-	self runFor: self openTicks.
-	secondRoot := opened next.
+	second := self newHomeConfiguration.
+	secondRoot := self openHome: second.
 	secondTarget := RemoteStandIn for: (Smalltalk at: self rootClass) oid: secondRoot oid timeline: 1
 ]
 
@@ -175,4 +160,27 @@ TesseraSeveralHomesTest >> testAFollowerDownWhileBothHomesCompactInstallsBothCop
 	self assert: (self digestsOf: second home) asSet size equals: 1.
 	self assert: (self digestsOf: second home) size equals: 3.
 	self assert: (self countOf: second home at: self leader) equals: 8
+]
+
+{ #category : #tests }
+TesseraSeveralHomesTest >> testTheDirectoryRecordsBothHomesAndTheAuthorityResolvesTheirObjects [
+	"§1.1.2's three steps for each home (TM5's slice 5a3): the identity authority issued its ID and ranges, the directory recorded it in the group at placement generation 1, the group committed its creation; the authority's range reservations resolve each root to its home (homeOfOid:). A configuration of another group is not opened here."
+	| homeId other |
+	self assert: ((self ask: #directory) collect: [ :each | each asArray ]) asArray equals: { { configuration home. 'group-sim' utf8Encoded. 1 }. { second home. 'group-sim' utf8Encoded. 1 } }.
+	self assert: (authority request: #homeOfOid: with: root oid) observation value equals: configuration home.
+	self assert: (authority request: #homeOfOid: with: secondRoot oid) observation value equals: second home.
+	homeId := (authority request: #createHome) observation value.
+	other := TesseraHomeConfiguration
+		home: homeId
+		timeline: 1
+		group: 'group-other' utf8Encoded
+		root: self rootClass
+		classes: self classNames
+		serials: (authority request: #reserveOidsFor:incarnation: with: homeId with: 1) observation value
+		effects: (authority request: #reserveEffectIdsFor:incarnation: with: homeId with: 1) observation value
+		manifest: second manifest
+		credential: second credential
+		floor: second floor.
+	self assert: (self openHome: other) equals: #otherGroup.
+	self assert: (self ask: #directory) size equals: 2
 ]
