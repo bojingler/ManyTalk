@@ -3737,4 +3737,10 @@ with the evaluation and the request delivered together (its order at the object'
 commits on the retry after the group's restart, since the retry awaits the first home's
 observation in place of ending `UnstagedDependency`. Not yet: L2266's repeat at the own home and
 its runs through the checker (with the checker's slice for rejections that name another home);
-L2269's repeat with an answer just before the deadline, which needs 5e3's parking.
+L2269's repeat with an answer just before the deadline, which needs 5e3's parking. The checker (slice
+tessera-checker-5e2, T27) decides a rejection at A that names B from B's log: the position is an
+observation of publication of B committed before A's entry and after a delivery that could run the
+key, nothing is published under the OID there through it, `ObjectGone` exactly where it is spent,
+and an OID found spent is never published later (checks `observed`, `spent`, `never-published`).
+The history format writes a send to another home's object as a request whose receiver is of that
+home; a case that sends to an argument has no form in it yet, so L2266's runs are not checked.

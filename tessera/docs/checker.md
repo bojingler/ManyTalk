@@ -25,7 +25,9 @@ version 2 of the format, the home's retirement, session closure (with the invoca
 compaction, its ledger of elapsed time and checkpoints, and its further reservations (§1.5,
 §1.1.1); and from TM5, with version 3, several homes in one group (§1.1.2), each checked over its
 own history, with bindings and queries that carry declared dependencies (below, 'Several homes'),
-and from slice 5e1 observations of publication (§2.3).
+from slice 5e1 observations of publication (§2.3), and from slice 5e2 the rejections
+`NotYetPublished` and `ObjectGone` at one home that name another home and rest on its observation
+of publication (§1.2 rule 5).
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2131).
 
@@ -196,6 +198,27 @@ recorded part is taken, and what the specification fixes of it is checked.
   entries of the group's other homes are not counted. That a home makes at most one for every two
   of its state-dependent entries, and one more (L972 'Coalesced'), follows from it. Like every
   entry it comes after its home's creation (check `placement`).
+- **Rejections naming another home** (version 3, TM5's slice 5e2; §1.2 rule 5 'By an observation of
+  publication at its home', §2.3, §7.2 L2149 and L2265–L2268): a completion at home `A` recorded
+  `NotYetPublished` (10) or `ObjectGone` (11) whose detail, R7's `[qualified reference, homeId,
+  position]`, names a home `B` other than `A` and a position `p` is decided from `B`'s log, since "a
+  checker that holds the log finds the same answers from the revision" (§2.3 'What it records'). The
+  detail names the binding's receiver `x` in the turn's timeline; `x` is of `B`, its upper 64 bits
+  naming `B` (the format's 'Several homes'); and the binding declares `x`, for reading or for
+  testing (a send to a cross-home object that the request does not declare is `UndeclaredRead`, rule
+  7, and the fact is staged only for an OID that the request declares, rule 5); where one of these
+  fails, check `outcome`. `B` is a home of the header, whose log the history holds (otherwise
+  unsupported: a home of another group, §1.1.2). `B`'s entry at revision `p` is an observation of
+  publication, committed before `A`'s entry in the log, and seen committed after the first
+  invocation of a delivery that could have run the key (a request presenting its binding, not
+  refused): its request is sent after the attempt's staging began, which follows the delivery's
+  arrival, and it answers no request received after its evaluation (check `observed`). Nothing is
+  published under `x` in `B`'s state through `p`, and the reason is 11 exactly where the prefix of
+  `B` through `p` shows `x` spent, in a block of a term earlier than the term of `B`'s entry at `p`
+  (§1.1.1; check `spent`). An OID that such a rejection finds spent is never published at `B`
+  afterwards (check `never-published`, at `B`'s entry that publishes it; §1.1.1 'Spent OIDs':
+  nothing ever will be). A rejection naming `A` itself keeps the rule of 'Spent, from the revision'
+  above: the home's own state at the serialization point.
 
 ## Several homes (version 3)
 
@@ -232,7 +255,8 @@ published, and no effect ID recorded, by two homes (§1.1.1: no ID is allocated 
 the identity authority's ranges are disjoint; §1.1.2: an object belongs to the one home whose
 commit published it); and the stale reads of the whole history name one recovery lineage. A send
 to an object that another home published (a receiver of another home) is §1.1.4's, Phase 0b's, and
-refused as unsupported.
+refused as unsupported, unless it is recorded `NotYetPublished` or `ObjectGone` naming that home,
+which the other home's log decides (above, 'Rejections naming another home').
 
 **Declared dependencies.** A binding's and a query's `declared` (edition 16's R6, §1.2 rule 2) is
 read, carried and compared, and nothing else of it is checked: `BIND` and `QUERY` encode it, so a
@@ -240,7 +264,8 @@ receipt's binding digest and a read observation's subject include it, and two bi
 in `declared` alone are different bindings (edition 16's `BIND-09`), so that a retry under the same
 key with another `declared` is answered `RequestIdConflict`. What a declared dependency allows a
 turn to read (`UndeclaredRead`, reason 9) and its staging are slice 5b's; of the observations of
-publication the oracle checks what the log shows (above, from slice 5e1). Version 3's refusals of
+publication the oracle checks what the log shows (above, from slice 5e1), and from slice 5e2 that
+a rejection resting on one names an OID the binding declares. Version 3's refusals of
 a delivery, `notAdmitted` with `UnstagedDependency` or `LimitExceeded(stagedBytes)` (§1.2 rules 3
 and 6), stand outside the order as every refusal does: the key they refuse does not run on them.
 
@@ -284,6 +309,18 @@ home's observation beside it in the log and another after its own completion, no
 caller; and this seeded defect: two observations of one home with only a tick of the home and a
 completion of the other home between them; and the reader's refusal of the record in versions 1
 and 2.
+
+For rejections naming another home (TM5's slice 5e2) they cover a send at one home to an OID of
+the other home's block not given out, `NotYetPublished` on the other home's observation of
+publication, a retry, and a delayed delivery after the OID's publication answered alike (L2265,
+L2268); `NotYetPublished` before the other home's change of leader and `ObjectGone` after, one of
+them declared for testing alone (L2266); and both kinds on one observation beside a rejection that
+names the home itself; and these seeded defects: a rejection resting on the other home's `noOp`,
+on an observation after it in the log, and on one seen committed before the key's delivery was
+invoked; `NotYetPublished` for an OID published at or before the observation and for one spent
+there, `ObjectGone` for one not spent; an OID the binding does not declare; an OID whose upper
+half names another home than the one named; an OID found spent and published afterwards; and a
+home the header does not list, refused as unsupported.
 
 For `shop-1`, the invocation `close` and stale reads (slice tessera-history-v2b) they cover a shop's
 stock, shipments (one refused for want of stock, one of an absent label), a new object, a price
@@ -372,11 +409,28 @@ an entry's evaluation left waiting, L2886) is found by the progress check alone.
   - In a receipt, the key's token is the UTF-8 of a String token; the caller identity and the
     manifest identity are checked for their form only.
   - A failing query is confirmed by a `NoOp` at `maxBatch = 1`; with batches, by any entry.
-  - Version 3: the format gives a home's reservations by serial, and does not say how an OID names
-    its home; its own example gives two homes the same serials. The checker reads nothing of an
-    OID's high 64 bits: an OID is of the home whose transition published it, an ID is checked
-    against its own home's blocks and reservations by serial, and no OID or effect ID may be of two
-    homes as 16 bytes.
+  - Version 3: the format gives a home's reservations by serial and, from TM5's slice 5a4, reads
+    an OID's home from its upper 64 bits ('Several homes'). The checker reads them only for a
+    rejection that names another home (TM5's slice 5e2), whose OID must name that home there; it
+    does not require the serial in that home's reservations, which the identity authority may
+    have extended before the home's log records it (§1.1.1). Otherwise an OID is of the home whose
+    transition published it, an ID is checked against its own home's blocks and reservations by
+    serial, and no OID or effect ID may be of two homes as 16 bytes.
+  - Version 3, a rejection naming another home: the OID its detail names is the binding's
+    receiver, the one object the operation specifications send to (a flag test or
+    `publishDeeplyImmutable` of another object does not occur in them). It is declared by a live
+    reference in the turn's timeline, for reading or for testing (§1.2 rule 7: a send to an object
+    declared for testing alone "is decided first by what staging found"); a version reference
+    (Phase 2) does not declare it, and no closure holds an unpublished OID (a frozen graph
+    references only published objects, §1.1.3, and Phase 0 deletes nothing).
+  - Version 3: of rule 5's "whose request the staging home's leader sent after the attempt's
+    staging began" the format shows only the entry's `seq`, after its commit: the observation must
+    be seen committed after the first invocation of a delivery that could have run the key. An
+    observation evaluated after that invocation but before the attempt's staging began is not
+    caught; the format writes neither the request nor the start of staging.
+  - Version 3: a rejection naming a home the header does not list (a home of another group: a
+    world of several groups writes its first group's history) cannot be decided and is refused as
+    unsupported.
   - Version 3: a declared dependency's entries are encoded in the order the history gives, the
     request's; R6 requires that order to be the ascending order of the references' bytes, with no
     reference twice, which the checker does not check.
@@ -417,20 +471,23 @@ an entry's evaluation left waiting, L2886) is found by the progress check alone.
   so none of these is checked: that an observation answers every request received before its
   evaluation and none after (L972), within two entries of the request's arrival (L971); one
   request at a time from a staging home, no queue position, and the rounds' bound (L963–L969).
-  Nor is a rejection at another home that rests on an observation tied to the observation's entry
-  (`NotYetPublished` or `ObjectGone` naming the object's home and the position of an observation of
-  publication there, §1.2 rule 5 L456, §7.2 L2265): the oracle reads an unpublished receiver as
-  one of the home's own, whose fact is the home's state at the serialization point (above, 'Spent,
-  from the revision'), and computes the request's outcome without its declared dependencies, so a
-  history holding such a rejection is rejected (check `outcome`). The other home's log would decide
-  it: its entry at that position an observation of publication, the OID not published there, and
-  spent or not by the prefix through it (§1.1.1).
+  A rejection that rests on one at another home is decided from the observation's entry (above,
+  from slice 5e2), and only as far as the format shows (above, 'Readings the format leaves open').
+- Of the rejections `NotYetPublished` and `ObjectGone` (§1.2 rule 5): a strict query's failure
+  with either naming another home (§2.3 'Queries that read across homes') is not decided: it is
+  refused as unsupported where that home publishes the OID in the history, and rejected
+  (`unexplained`) otherwise. A rejection naming the turn's own home for an OID whose upper half
+  names another home, the lookup at the identity authority of 'An OID that no home holds', keeps
+  the own home's rule and its blocks by serial. That an attempt which declared an OID published at
+  the other home is not rejected (L2267, L2269: the fetch names the answer's revision) is a
+  completion of a send to another home's object, §1.1.4's, refused as unsupported.
 - Across the homes of version 3: real time between homes (an entry answers only deliveries received
   before its evaluation, §6.2, and the group's log orders the evaluations of all its homes, so a
   response of one home received before a delivery to another bounds where that delivery is
-  answered); that the ticks of one leader read one timer across homes; that two homes' reservations
-  are disjoint (the format gives them by serial, and its example repeats them); and that the
-  group's indices leave no gap.
+  answered), beyond a rejection's observation at another home seen committed after the key's
+  first delivery that could run it (from slice 5e2); that the ticks of one leader read one timer
+  across homes; that two homes' reservations are disjoint (the format gives them by serial, and
+  its example repeats them); and that the group's indices leave no gap.
 - Log-free reads are not in the format. A stale answer's revision shows that its entry had
   committed before the reply was received; the oracle does not use that to order strict responses,
   since a stale read stands outside every order. Which replica answered a stale read, and whether it

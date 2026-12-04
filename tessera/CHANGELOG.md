@@ -227,6 +227,16 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   own home and its logs given to the checker; L2269's repeat with the answer just before the
   deadline, and an attempt that gives up its place at the deadline and awaits publication at its
   position (slice 5e3).
+- **The checker judges rejections that name another home** (slice tessera-checker-5e2, written
+  apart from the implementation, T27; §1.2 rule 5; §2.3 'What it records'): a completion at home
+  A recorded `NotYetPublished` or `ObjectGone` whose detail names another home B and a position is
+  decided from B's log. The detail names the receiver, of B by its upper 64 bits and declared by
+  the binding; B's entry at the position is an observation of publication, committed before A's
+  entry and after a delivery that could run the key (check `observed`); nothing is published under
+  the OID there through it, and the reason is `ObjectGone` exactly where the OID is spent (check
+  `spent`); an OID found spent is never published at B later (check `never-published`). Thirteen
+  fixtures. The format models a send to another home's object as a request whose receiver is of
+  that home, so the simulated world's cases, which send to an argument, are not yet given to it.
 
 ### Under the hood
 
