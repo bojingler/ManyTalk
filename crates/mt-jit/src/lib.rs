@@ -1500,10 +1500,9 @@ fn helper_addresses() -> Helpers {
 
 /// A helper's answer, in `x0` and `x1` (AAPCS64 returns a 16-byte composite in two registers;
 /// Microsoft's x64 convention through a buffer whose address the caller passes first, which the
-/// helper trampoline reads into `rax` and `rdx`):
-/// the cause, a code address or 0 to go on, or [`ABORT`]; and 1 for an `isb` before compiled code
-/// goes on (B.6) — after [`ABORT`] the exit's cause ([`EXIT_RESULT`] when the run ended,
-/// [`EXIT_FLUSHED`] else).
+/// helper trampoline reads into `rax` and `rdx`): the cause, a code address or 0 to go on, or
+/// [`ABORT`]; and 1 for an `isb` (`cpuid` on x86-64) before compiled code goes on (B.6) — after
+/// [`ABORT`] the exit's cause ([`EXIT_RESULT`] when the run ended, [`EXIT_FLUSHED`] else).
 #[repr(C)]
 pub(crate) struct Answer {
     a: u64,
