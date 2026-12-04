@@ -143,3 +143,9 @@ TesseraLocalLogPort >> fetch: aFetch home: aHome token: aToken supplier: aTurn [
 	"#unsupported, as fetch:home:token: answers: TM1's one-replica log reaches no replica of another home, and so no other supplier of one (TM5's slice 5e2b)."
 	^ #unsupported
 ]
+
+{ #category : #staging }
+TesseraLocalLogPort >> lookUp: someOids token: aToken [
+	"#unsupported: TM1's one-replica log reaches no identity authority, so a staging that awaits a lookup ends as an unstaged dependency (TesseraHome requestLookups; §1.2 rule 5, 'An OID that no home holds')."
+	^ #unsupported
+]

@@ -269,6 +269,38 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   `TesseraAttemptQueue convertToLookup:`); a retry after the closure joins no attempt. Not yet:
   the same with lookups at the identity authority (5e4).
 
+### Lookups at the identity authority (slice 5e4a)
+
+- **An OID that no home holds is looked up at the authority** (§1.2 rule 5, 'An OID that no home
+  holds'; §7.2 L2272, L2277, L2278, L2280, L2284, L2287): an OID's key names its only possible home
+  (ADR-T01 B.4), so the leader's cache of range reservation records is its port's directory, and
+  an OID whose key names neither a home the directory places nor its own home is looked up as soon
+  as the attempt knows of it — when its staging begins, and when a bundle names such a member —,
+  never behind a fetch (`TesseraHome noteLookupsFor:`, `TesseraStaging takeLookupsWhere:`).
+  Lookups are sent as requests for observations are: one outstanding at a time, naming whole
+  attempts in the order of their positions (`requestLookups`, `oidsAwaitedBy:`), each awaited
+  outside the deadline and at the attempt's position. An answer is accepted only from a machine in
+  the role of identity authority, under the floor (`isLookupAnswer:`); anything else is refused and
+  asked again. One that names a home puts the OID back to be fetched from it; one that finds no
+  reserved range is staged as the fact `{ #answered. #noRange. home. nil }`, on which a send to the
+  object, or a test of its flag, is `Rejected(NotYetPublished)` naming the OID, the turn's own home
+  and the revision at which the turn is recorded (`stagedRead:in:`); a turn that declares the OID
+  and does not send to it is evaluated as any other. A staging awaiting a lookup parks at its
+  deadline as one awaiting an observation does, gives way in a full queue, and ends when its
+  session closes. New: `TesseraLookupAnswer`; `TesseraStaging` version 6 adds `lookups` and
+  `lookedUp`; the ports' `lookUp:token:` (`#unsupported` in a one-replica log and a node's
+  process); the simulated world carries lookups with the authority's traffic
+  (`TesseraWorldLeases` version 2, `lookUp:token:replica:incarnation:`), and its faults
+  `{ #withholdLookups. aBoolean }` and `{ #lookupAnsweredBy. node }` make the authority
+  unreachable, or have another machine answer. `TesseraLookupTest`: the rejection and its retry,
+  the flag test, the key that does not send (L2272); the wait while the authority cannot be
+  reached (L2272); a range reserved afterwards leaves the first key decided, and a new key follows
+  §1.1.4 (L2272); a lookup answered late is kept and staged again with no second lookup (L2277);
+  the lookup is sent when staging begins, not behind a held-back fetch (L2278); only the authority
+  answers (L2280); the repeats of L2283 and L2286 with lookups. Not yet (5e4b): the floor during a
+  wait (L2279), the report of the records of answers (L2281), and L2276, which the key's naming
+  of its home turns into the own home's case.
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the

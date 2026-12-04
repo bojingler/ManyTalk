@@ -2,13 +2,15 @@
 
 A home's requests for further ranges travel the same way (TM4's slice 4f5; TesseraHome askForFurtherRanges): want:replica:incarnation: sends { #rangeRequest. replica. incarnation. { home. kind. number } } to the authority after a network delay, which answers the range of that number (TesseraAuthority range:of:for:incarnation:), and { #rangeGrant. replica. incarnation. { kind. number. range } } arrives back at the replica that asked (TesseraHome worldRangeGranted:) after another, the replica named by its key { node. home } (TesseraWorld replicaOf:home:; TM5's slice 5a2); a refusal — the authority down, a number past the next — is noted with the replica's node and lost, and the home asks again before its next turn.
 
+So do a staging leader's lookups at the identity authority (§1.2 rule 5, 'An OID that no home holds'; TM5's slice 5e4a; TesseraHome requestLookups): lookUp:token:replica:incarnation: sends { #lookupRequest. replica. incarnation. { oids. token } } to the authority after a network delay, drawn from a generator of their own (lookupRandom), so that a case that makes lookups draws nothing more from the leases'; the authority answers each OID from its committed state as it arrives (TesseraAuthority homeOfOid:), and { #lookedUp. replica. incarnation. answer. token } arrives back after another, the answer a TesseraLookupAnswer under the authority's credential (TesseraHome worldLookedUp:token:). A lookup that reaches the authority while it is down, or while lookups are withheld (withholdLookups:, §7.2 L2287's case: the authority cannot be reached), is held (heldLookups) and answered once they are no longer withheld, or at the next lookup that reaches it up: the attempt waits at its position meanwhile. answerLookupsAs: has the machine of a voter answer in the authority's place, under its own machine credential (TesseraWorld supplierCredentialOf:home:; L2280: an answer from a machine not in the role of identity authority is refused). lookupLog notes { time. #lookupAnswered or #lookupHeld. node. number of OIDs } for each.
+
 The authority's faults (the world's inject:): authority: #stop ends the authority's process — its actor crashes in place (TesseraAuthority crash), what waited and what was outstanding is lost, and the events of its traffic then in flight that belong to the authority itself (a proposal, a transition's record) carry the epoch before and are dropped; the requests that reach it while it is down are refused and lost, and the holders ask again on their backoff. authority: #start restarts it on its journal (§7.2 L2384–L2386, §7.6 L2693, L2695, L2697). withhold:grants: withholds the grants given out to one voter, so that it runs out of lease while the others renew (§7.6 L2700's first half, the one group of Phase 0). withholdRanges: has the authority answer no request for a range while it goes on granting leases (§7.2 L2411's case; withholdsRanges). A voter's variants (variants), kept across its boots: refuseSigner: has its holders refuse the authority's key (a TS-0 suite that refuses it), which ends the lease it holds and every later one (L2394's rule; T38); and two broken variants for the oracle to catch (broken:at:), #keepLease — its next incarnation takes over the lease its last one held (kept), measured on a timer started again, against L1697 (L2385) — and #fromLastSending — its holders measure a lease from its request's last sending (L2701).
 
-The oracle (the run's clock, which no voter sees; L2694, L2701, L2544): every validation is checked as it is drained, in the event that made it, against its request's grant — one the authority committed (else #unrecorded), sent by the voter's present incarnation (else #fromEarlierIncarnation: a lease kept across a restart, L2385), and before that grant's guard ends on the authority's clock, the grant's reading plus Δ_guard (else #afterGuard); the grant last found for each voter is kept (checked), since its validations come under one lease at a time. Every grant a transition gives out must answer a request that arrived before its proposal (else #addedAfterProposal; L2697: what arrives meanwhile waits for the next; arrivals are numbered in order, sequence, proposedAt). Every report a voter sends after a call (audit:from:) names no more than its last validation made eligible (records): an append's acknowledgment or hint no index beyond it, or beyond the log's base (else #reportBeyondEligible), and a vote is granted only as the validated vote (else #voteNotValidated; L1685). And beside the leader's commit index the run records when a majority's validated records first agree on an index (#eligibleMajority in the world's log, majority; §7.3 L2519: the run records both). Inspectors: leases ({ node. live. remaining. request } of every holder), traffic ({ requests. transitions. grants }), violations (takeViolations clears them, for a case that provokes some), validationCount, log."
+The oracle (the run's clock, which no voter sees; L2694, L2701, L2544): every validation is checked as it is drained, in the event that made it, against its request's grant — one the authority committed (else #unrecorded), sent by the voter's present incarnation (else #fromEarlierIncarnation: a lease kept across a restart, L2385), and before that grant's guard ends on the authority's clock, the grant's reading plus Δ_guard (else #afterGuard); the grant last found for each voter is kept (checked), since its validations come under one lease at a time. Every grant a transition gives out must answer a request that arrived before its proposal (else #addedAfterProposal; L2697: what arrives meanwhile waits for the next; arrivals are numbered in order, sequence, proposedAt). Every report a voter sends after a call (audit:from:) names no more than its last validation made eligible (records): an append's acknowledgment or hint no index beyond it, or beyond the log's base (else #reportBeyondEligible), and a vote is granted only as the validated vote (else #voteNotValidated; L1685). And beside the leader's commit index the run records when a majority's validated records first agree on an index (#eligibleMajority in the world's log, majority; §7.3 L2519: the run records both). Inspectors: leases ({ node. live. remaining. request } of every holder), traffic ({ requests. transitions. grants }), violations (takeViolations clears them, for a case that provokes some), validationCount, log, lookupLog."
 Class {
 	#name : #TesseraWorldLeases,
 	#superclass : #IdentityObject,
-	#instVars : [ 'world', 'authority', 'facts', 'credential', 'floor', 'holders', 'timing', 'random', 'epoch', 'proposal', 'dues', 'traffic', 'granted', 'validations', 'violations', 'log', 'checked', 'arrivals', 'sequence', 'proposedAt', 'senders', 'records', 'majority', 'withheld', 'variants', 'kept', 'withholdsRanges' ],
+	#instVars : [ 'world', 'authority', 'facts', 'credential', 'floor', 'holders', 'timing', 'random', 'epoch', 'proposal', 'dues', 'traffic', 'granted', 'validations', 'violations', 'log', 'checked', 'arrivals', 'sequence', 'proposedAt', 'senders', 'records', 'majority', 'withheld', 'variants', 'kept', 'withholdsRanges', 'lookupRandom', 'withholdsLookups', 'heldLookups', 'lookupAnswerer', 'lookupLog' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -149,7 +151,8 @@ TesseraWorldLeases >> handle: anEvent [
 	kind = #leaseGrants ifTrue: [ ^ self commit: (anEvent at: 3) in: (anEvent at: 2) ].
 	kind = #leaseGrant ifTrue: [ ^ self grantArrives: anEvent ].
 	kind = #leaseDue ifTrue: [ ^ self dueAt: anEvent ].
-	kind = #rangeRequest ifTrue: [ ^ self rangeRequestArrives: anEvent ]
+	kind = #rangeRequest ifTrue: [ ^ self rangeRequestArrives: anEvent ].
+	kind = #lookupRequest ifTrue: [ ^ self lookupArrives: anEvent ]
 ]
 
 { #category : #inspecting }
@@ -256,7 +259,12 @@ TesseraWorldLeases >> setWorld: aWorld authority: anAuthority seed: aSeed timing
 	withheld := Set new.
 	variants := Dictionary new.
 	kept := Dictionary new.
-	withholdsRanges := false
+	withholdsRanges := false.
+	lookupRandom := TesseraSeededRandom seed: aSeed + 104729.
+	withholdsLookups := false.
+	heldLookups := OrderedCollection new.
+	lookupAnswerer := nil.
+	lookupLog := OrderedCollection new
 ]
 
 { #category : #inspecting }
@@ -330,7 +338,7 @@ TesseraWorldLeases >> timing: someTiming [
 
 { #category : #faults }
 TesseraWorldLeases >> authority: aSymbol [
-	"#stop: the authority's process ends — its actor crashes in place, what waited and what was outstanding is lost, and its own events then in flight (a proposal, a transition's record) are dropped, since they carry the epoch before; #start: it restarts on its journal (§7.2 L2384–L2386, §7.6 L2693, L2695, L2697)."
+	"#stop: the authority's process ends — its actor crashes in place, what waited and what was outstanding is lost, and its own events then in flight (a proposal, a transition's record) are dropped, since they carry the epoch before; #start: it restarts on its journal (§7.2 L2384–L2386, §7.6 L2693, L2695, L2697), and the lookups that reached it while it was down are answered (releaseHeldLookups; TM5's slice 5e4a)."
 	aSymbol = #stop ifTrue: [
 		self ask: #crash with: #().
 		epoch := epoch + 1.
@@ -338,7 +346,8 @@ TesseraWorldLeases >> authority: aSymbol [
 		^ log add: { world now. #authorityStopped } asReadOnlyCopy ].
 	aSymbol = #start ifTrue: [
 		self ask: #restart with: #().
-		^ log add: { world now. #authorityStarted } asReadOnlyCopy ]
+		log add: { world now. #authorityStarted } asReadOnlyCopy.
+		^ self releaseHeldLookups ]
 ]
 
 { #category : #faults }
@@ -401,4 +410,72 @@ TesseraWorldLeases >> withholdRanges: aBoolean [
 TesseraWorldLeases >> want: aRequest replica: aReplica incarnation: anIncarnation [
 	"A home replica's request for a further range, { home. kind. number } (TesseraHome askForFurtherRanges): sent to the authority, arriving after a network delay (TM4's slice 4f5), and carrying the replica { node. home } that asked (TesseraWorld replicaOf:home:), so that the grant comes back to it."
 	world schedule: { #rangeRequest. aReplica. anIncarnation. aRequest } asReadOnlyCopy after: self delay
+]
+
+{ #category : #lookups }
+TesseraWorldLeases >> lookupDelay [
+	"A network delay between a staging leader and the authority for a lookup, from the lookups' own generator (lookupRandom), within the leases' delays but never under one tick, so that a lookup whose answer is refused and asked again at once moves the world's time (TM5's slice 5e4a)."
+	^ ((timing at: 1) max: 1) + (lookupRandom nextBelow: ((timing at: 2) max: 1) - ((timing at: 1) max: 1) + 1)
+]
+
+{ #category : #lookups }
+TesseraWorldLeases >> lookUp: someOids token: aToken replica: aReplica incarnation: anIncarnation [
+	"A staging leader's lookup at the identity authority (TesseraHome requestLookups; §1.2 rule 5, 'The lookup'; TM5's slice 5e4a): sent to the authority, arriving after a network delay, carrying the replica { node. home } that asked, so that the answer comes back to it."
+	world schedule: { #lookupRequest. aReplica. anIncarnation. { someOids asArray asReadOnlyCopy. aToken } asReadOnlyCopy } asReadOnlyCopy after: self lookupDelay
+]
+
+{ #category : #lookups }
+TesseraWorldLeases >> lookupArrives: anEvent [
+	"{ #lookupRequest. replica. incarnation. { oids. token } } at the authority: held while lookups are withheld or the authority is down (heldLookups); otherwise, after any held before it, answered from the authority's committed state now, each OID with the home whose reserved range holds it or nil (TesseraAuthority homeOfOid:), under the authority's credential — or the machine credential of the voter that answers in its place (answerLookupsAs:) —, sent back as { #lookedUp. replica. incarnation. answer. token } after a network delay (TM5's slice 5e4a)."
+	| request answers signer |
+	request := anEvent at: 4.
+	withholdsLookups ifTrue: [ ^ self holdLookup: anEvent ].
+	answers := [ request first collect: [ :oid | { oid. self ask: #homeOfOid: with: { oid } } asReadOnlyCopy ] ]
+		on: TesseraAuthorityRefused
+		do: [ :e | e return: nil ].
+	answers isNil ifTrue: [ ^ self holdLookup: anEvent ].
+	signer := lookupAnswerer isNil
+		ifTrue: [ credential ]
+		ifFalse: [ (world supplierCredentialOf: lookupAnswerer home: (anEvent at: 2) last) signed ].
+	lookupLog add: { world now. #lookupAnswered. (anEvent at: 2) first. request first size } asReadOnlyCopy.
+	world
+		schedule: { #lookedUp. anEvent at: 2. anEvent at: 3. TesseraLookupAnswer answers: answers credential: signer. request last } asReadOnlyCopy
+		after: self lookupDelay.
+	self releaseHeldLookups
+]
+
+{ #category : #lookups }
+TesseraWorldLeases >> holdLookup: anEvent [
+	"Keep a lookup that reached the authority while it could not answer, to be answered once it can (releaseHeldLookups)."
+	lookupLog add: { world now. #lookupHeld. (anEvent at: 2) first. (anEvent at: 4) first size } asReadOnlyCopy.
+	heldLookups add: anEvent
+]
+
+{ #category : #lookups }
+TesseraWorldLeases >> releaseHeldLookups [
+	"Each lookup held, in the order it arrived, arrives again now (lookupArrives:), unless lookups are still withheld."
+	| held |
+	(withholdsLookups or: [ heldLookups isEmpty ]) ifTrue: [ ^ self ].
+	held := heldLookups asArray.
+	heldLookups := OrderedCollection new.
+	held do: [ :each | world schedule: each after: 0 ]
+]
+
+{ #category : #faults }
+TesseraWorldLeases >> withholdLookups: aBoolean [
+	"While aBoolean is true the authority answers no lookup, which it holds (§7.2 L2287's case: the authority cannot be reached); set false, the lookups held are answered (TM5's slice 5e4a)."
+	withholdsLookups := aBoolean.
+	self releaseHeldLookups
+]
+
+{ #category : #faults }
+TesseraWorldLeases >> answerLookupsAs: aNode [
+	"From now on the machine that runs voter aNode answers lookups in the authority's place, under its own machine credential, nil the authority again (§7.2 L2280: an answer from a machine not in the role of identity authority is refused, and no fact staged from it; TM5's slice 5e4a)."
+	lookupAnswerer := aNode
+]
+
+{ #category : #inspecting }
+TesseraWorldLeases >> lookupLog [
+	"{ time. #lookupAnswered or #lookupHeld. node. number of OIDs } for each lookup that reached the authority, in order (TM5's slice 5e4a)."
+	^ lookupLog asArray asReadOnlyCopy
 ]

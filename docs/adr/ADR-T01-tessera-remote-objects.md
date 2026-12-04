@@ -3265,6 +3265,17 @@ survey of the tree.
    else to admit, would make no entry and never answer. The port commits a NoOp then, and only
    then, so that the next entry can be the observation (slice 5e1); the text does not say whether
    that is meant, or whether a second observation may follow when nothing else waits.
+10. **A lookup when the OID names its home.** §1.2 rule 5 looks an OID up at the authority where
+    neither the cache of range reservation records nor the home's state holds a range for it, and
+    §7.2 L2272–L2278 reserve a range to a home after a lookup found it in none. Here an OID's key
+    names its home (B.4), and the authority reserves a home's ranges only under its key, so an OID
+    can only ever be published by the home its key names. The port's cache is the directory: a
+    lookup is made only for a key that names no home the directory places and not the turn's own
+    home (slice 5e4a). An OID of a placed home outside its ranges is decided by that home's
+    observation, `NotYetPublished` naming it, which is true there; one of the own home's key is
+    decided by the own state at the slot, so L2276 ("own state first") holds with no lookup; and
+    L2278's second variant (a range reserved to `B` that neither the cache nor the state holds,
+    `B` placed) has no form while the cache is the live directory.
 
 **What the port decides itself:**
 
@@ -3763,3 +3774,28 @@ delivery; an attempt back from awaiting that waits for a place no longer gives w
 group of lookups, whose observation answers `ClosedSession` (§6.2, 'When a session closes'); the
 closures that the authority certifies take the same path at the slot. Not yet: lookups at the
 identity authority, and the repeats of L2283 and L2286 that rest on them (5e4).
+
+**Slice 5e4a, lookups at the identity authority (2026-12-04).** §1.2 rule 5, 'An OID that no home
+holds': where the key of a declared OID, or of a member a bundle names, names neither a home the
+port's directory places nor the turn's own home (finding 10), the leader moves it from the
+staging's work to its lookups at once, before any probe or fetch of the pass, and sends a lookup
+as it sends a request for observations: one outstanding at a time, naming whole attempts in the
+order of their positions within k OIDs, recorded by the same requester under the destination
+`#authority`. A lookup is awaited as an observation is: the staging is not complete while one is
+outstanding, parks at its deadline, gives way on a full queue and ends with its session. The
+answer, `TesseraLookupAnswer`, gives each OID's home or nil, read from the authority's committed
+state when the lookup arrives (`TesseraAuthority homeOfOid:`), under the answering machine's
+credential; the leader accepts it only in role 2 and under its floor, and otherwise closes the
+lookup and sends it again at once. A home puts the OID back to be fetched from it; nil stages the
+fact `{ #answered. #noRange. ownHome. nil }` at one fact charge, and a send or a flag test on it
+is `Rejected(NotYetPublished)` naming the OID, the turn's own home and the revision at which the
+turn is recorded: the next after the applied state the turn runs on, since the home has one
+unresolved entry at a time. Each answer is kept for the attempt (`lookedUp`), so that a parked
+attempt staged again makes no second lookup. A one-replica log and a node's process carry no
+lookup (`#unsupported`, an unstaged dependency, as a fetch there is). The simulated world carries
+lookups with the authority's traffic in `TesseraWorldLeases`, with delays from a generator of their
+own, so that a case without lookups draws what it drew before, and never under one tick, so that
+an answer refused and asked again moves the world's time; `#withholdLookups` holds them, as an
+authority that cannot be reached, and `#lookupAnsweredBy` has a voter's machine answer under its
+own credential. Not yet (5e4b): a floor raised during the wait (L2279), the records of answers in
+the report (L2281), and lookups counted apart from observations in the requester's report.

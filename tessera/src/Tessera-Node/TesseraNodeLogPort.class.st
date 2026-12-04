@@ -174,3 +174,9 @@ TesseraNodeLogPort >> fetch: aFetch home: aHome token: aToken supplier: aTurn [
 	"#unsupported, as fetch:home:token: answers: a node's process carries no fetch to another home's replica before staging across processes (T52), and so none to another supplier of one (TM5's slice 5e2b)."
 	^ #unsupported
 ]
+
+{ #category : #staging }
+TesseraNodeLogPort >> lookUp: someOids token: aToken [
+	"#unsupported: a node's process carries no lookup to the identity authority before TM5's slice that takes staging across processes (T52), so a staging that awaits one ends as an unstaged dependency (TesseraHome requestLookups; §1.2 rule 5, 'An OID that no home holds')."
+	^ #unsupported
+]

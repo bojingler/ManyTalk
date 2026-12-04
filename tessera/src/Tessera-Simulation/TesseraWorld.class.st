@@ -129,17 +129,18 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #rangeGrant ifTrue: [ ^ self tellHome: anEvent selector: #worldRangeGranted: arguments: { anEvent at: 4 } ].
 	anEvent first = #fetched ifTrue: [ ^ self tellHome: anEvent selector: #worldFetched:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #observed ifTrue: [ ^ self tellHome: anEvent selector: #worldObserved:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
+	anEvent first = #lookedUp ifTrue: [ ^ self tellHome: anEvent selector: #worldLookedUp:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #probe ifTrue: [ ^ self probe: (anEvent at: 3) at: (anEvent at: 2) ].
 	anEvent first = #rate ifTrue: [ ^ self setRate: (anEvent at: 3) of: (anEvent at: 2) ].
 	anEvent first = #checkpoint ifTrue: [ ^ self checkpointAt: (anEvent at: 2) ].
 	anEvent first = #validate ifTrue: [ ^ self endStall: anEvent ].
-	(leases notNil and: [ #(#leaseRequest #leasePropose #leaseGrants #leaseGrant #leaseDue #rangeRequest) includes: anEvent first ]) ifTrue: [ ^ leases handle: anEvent ].
+	(leases notNil and: [ #(#leaseRequest #leasePropose #leaseGrants #leaseGrant #leaseDue #rangeRequest #lookupRequest) includes: anEvent first ]) ifTrue: [ ^ leases handle: anEvent ].
 	^ log add: { time. #unknownEvent. anEvent }
 ]
 
 { #category : #faults }
 TesseraWorld >> inject: aFault [
-	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the applied version of an object in the node's replica of the home opened first no longer matches, as a diverged replica's would), { #withhold. node. aBoolean } (§7.3: the node's checkpoint storage taken away, or given back), { #damageCheckpoint. node } (storage hands back other bytes for every copy it holds), { #suspend. node. ticks } (the voter's machine suspended: its events put off to the resume, its timer counting on; §7.6 L2694), { #stallValidation. node. ticks } (its validation deferred for a while; 4f's Q10), { #silenceSupplier. node. home } and { #answerFetches. node. home } (the node's replica of the home answers no stager's fetch from now on, each lost, or answers them again; §1.2 rule 6, a supplier that does not answer; TM5's slice 5b3b), { #slowSupplier. node. home. ticks. bytes } (from now on the replica's answer to a stager's fetch that carries more than bytes bytes of members arrives ticks later than the network's delay — an answer with no members, as a probe's is, comes at once —, ticks 0 ending it; §1.2 rule 6, 'Bytes and time are two bounds'; TM5's slice 5d1), { #signEach. node. home. aBoolean } (the replica's machine signs one member to a reply, or a whole reply again: the replica answers a fetch with its root alone and the rest omitted; TM5's slice 5d1) and { #slowAcks. node. ticks } (every acknowledgment the voter sends takes ticks more than the network's delay from now on, ticks 0 ending it: its group's entries slower than the staging deadline while its suppliers answer at once; §7.2 L2246, L2302; TM5's slice 5e3a). Under leases (TM4's slice 4f3; TesseraWorldLeases): { #authority. #stop } and { #authority. #start } (the identity authority's process ends, and starts again on its journal), { #authorityRate. aRate } (the authority's clock runs at aRate from now, §7.6 L2694), { #withholdGrant. node. aBoolean } (the grants given out to the node lost from now on, or no longer), { #withholdRanges. aBoolean } (the authority answers no request for a range, while it goes on granting leases; TM4's slice 4f5, L2411), { #refuseSigner. node } (its holders refuse the authority's key, L2394), and the broken variants { #keepLeaseAcrossRestart. node } (L2385) and { #measureFromLastSending. node } (L2701)."
+	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the applied version of an object in the node's replica of the home opened first no longer matches, as a diverged replica's would), { #withhold. node. aBoolean } (§7.3: the node's checkpoint storage taken away, or given back), { #damageCheckpoint. node } (storage hands back other bytes for every copy it holds), { #suspend. node. ticks } (the voter's machine suspended: its events put off to the resume, its timer counting on; §7.6 L2694), { #stallValidation. node. ticks } (its validation deferred for a while; 4f's Q10), { #silenceSupplier. node. home } and { #answerFetches. node. home } (the node's replica of the home answers no stager's fetch from now on, each lost, or answers them again; §1.2 rule 6, a supplier that does not answer; TM5's slice 5b3b), { #slowSupplier. node. home. ticks. bytes } (from now on the replica's answer to a stager's fetch that carries more than bytes bytes of members arrives ticks later than the network's delay — an answer with no members, as a probe's is, comes at once —, ticks 0 ending it; §1.2 rule 6, 'Bytes and time are two bounds'; TM5's slice 5d1), { #signEach. node. home. aBoolean } (the replica's machine signs one member to a reply, or a whole reply again: the replica answers a fetch with its root alone and the rest omitted; TM5's slice 5d1) and { #slowAcks. node. ticks } (every acknowledgment the voter sends takes ticks more than the network's delay from now on, ticks 0 ending it: its group's entries slower than the staging deadline while its suppliers answer at once; §7.2 L2246, L2302; TM5's slice 5e3a). Under leases (TM4's slice 4f3; TesseraWorldLeases): { #authority. #stop } and { #authority. #start } (the identity authority's process ends, and starts again on its journal), { #authorityRate. aRate } (the authority's clock runs at aRate from now, §7.6 L2694), { #withholdGrant. node. aBoolean } (the grants given out to the node lost from now on, or no longer), { #withholdRanges. aBoolean } (the authority answers no request for a range, while it goes on granting leases; TM4's slice 4f5, L2411), { #refuseSigner. node } (its holders refuse the authority's key, L2394), { #withholdLookups. aBoolean } (the authority answers no lookup, which it holds, or answers those held; §7.2 L2287; TM5's slice 5e4a), { #lookupAnsweredBy. node } (the node's machine answers lookups in the authority's place, under its own credential, nil the authority again; L2280), and the broken variants { #keepLeaseAcrossRestart. node } (L2385) and { #measureFromLastSending. node } (L2701)."
 	log add: { time. #fault } , aFault.
 	aFault first = #crash ifTrue: [ ^ self crash: (aFault at: 2) ].
 	aFault first = #restart ifTrue: [ ^ self boot: (aFault at: 2) ].
@@ -178,6 +179,8 @@ TesseraWorld >> inject: aFault [
 	aFault first = #withholdGrant ifTrue: [ ^ leases withhold: (aFault at: 2) grants: (aFault at: 3) ].
 	aFault first = #withholdRanges ifTrue: [ ^ leases withholdRanges: (aFault at: 2) ].
 	aFault first = #refuseSigner ifTrue: [ ^ leases refuseSigner: (aFault at: 2) ].
+	aFault first = #withholdLookups ifTrue: [ ^ leases withholdLookups: (aFault at: 2) ].
+	aFault first = #lookupAnsweredBy ifTrue: [ ^ leases answerLookupsAs: (aFault at: 2) ].
 	aFault first = #keepLeaseAcrossRestart ifTrue: [ ^ leases broken: #keepLease at: (aFault at: 2) ].
 	aFault first = #measureFromLastSending ifTrue: [ ^ leases broken: #fromLastSending at: (aFault at: 2) ]
 ]
@@ -786,7 +789,7 @@ TesseraWorld >> nodeOfEvent: anEvent [
 	"The voter an event is for — a message's destination, the voter named by a timer or a holder's event, or the voter of the replica an event for a replica names — or nil for the world's own (faults, callers' replies, the authority's traffic)."
 	anEvent first = #net ifTrue: [ ^ anEvent at: 3 ].
 	(#(#timer #leaseGrant #leaseDue #validate) includes: anEvent first) ifTrue: [ ^ anEvent at: 2 ].
-	(#(#deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #rangeGrant #fetched #observed) includes: anEvent first) ifTrue: [ ^ (anEvent at: 2) first ].
+	(#(#deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #rangeGrant #fetched #observed #lookedUp) includes: anEvent first) ifTrue: [ ^ (anEvent at: 2) first ].
 	^ nil
 ]
 
@@ -1264,4 +1267,19 @@ TesseraWorld >> fetch: aFetch home: aHome token: aToken supplier: aTurn replica:
 	id := self newDelivery: { { #stager. aReplica. anIncarnation. aToken } asReadOnlyCopy. #fetch:. (signsEach includes: supplier) ifTrue: [ (aFetch , #(#eachSigned)) asReadOnlyCopy ] ifFalse: [ aFetch ]. supplier first. aHome }.
 	fetches add: { time. #fetch. id. supplier. aFetch first. aFetch at: 2 }.
 	self schedule: { #deliver. supplier. id } after: (delays first + (random nextBelow: delays last - delays first + 1))
+]
+
+{ #category : #homes }
+TesseraWorld >> lookUp: someOids token: aToken replica: aReplica incarnation: anIncarnation [
+	"A staging replica's lookup at the identity authority (TesseraHome requestLookups; §1.2 rule 5, 'An OID that no home holds'; TM5's slice 5e4a): carried to the authority with the leases' traffic (TesseraWorldLeases lookUp:token:replica:incarnation:), its answer delivered to the replica as worldLookedUp:token:. A world with no authority loses it, and the attempt waits at its position, as it does while the authority cannot be reached."
+	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
+	leases ifNil: [ ^ log add: { time. #lookupLost. aReplica first. someOids size } ].
+	leases lookUp: someOids token: aToken replica: aReplica incarnation: anIncarnation
+]
+
+{ #category : #inspecting }
+TesseraWorld >> lookupLog [
+	"The lookups at the identity authority and what became of them as they reached it, in order (TesseraWorldLeases lookupLog; TM5's slice 5e4a): { time. #lookupAnswered or #lookupHeld. node. number of OIDs }; empty without an authority."
+	leases isNil ifTrue: [ ^ #() ].
+	^ leases lookupLog
 ]

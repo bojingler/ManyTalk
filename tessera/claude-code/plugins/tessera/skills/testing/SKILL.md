@@ -205,7 +205,9 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   (`{ #slowAcks. node. ticks }`) or its quorum lost, the attempt gives up its place at its deadline
   and waits at its position (`placeHolds` outcome `#awaitingPublication`); a full queue ends the
   latest such attempt `NotAdmitted(QueueFull)`, and a session closed meanwhile answers it
-  `ClosedSession`.
+  `ClosedSession`. An OID of a home the authority issued with no range is looked up at the
+  authority (`TesseraLookupTest`); `{ #withholdLookups. aBoolean }` makes the authority
+  unreachable and `{ #lookupAnsweredBy. node }` has another machine answer.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first

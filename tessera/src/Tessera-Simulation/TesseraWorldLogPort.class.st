@@ -185,3 +185,10 @@ TesseraWorldLogPort >> fetch: aFetch home: aHome token: aToken supplier: aTurn [
 	world send: #fetch:home:token:supplier:replica:incarnation: withArguments: { aFetch. aHome. aToken. aTurn. replica. incarnation } asReadOnlyCopy.
 	^ nil
 ]
+
+{ #category : #staging }
+TesseraWorldLogPort >> lookUp: someOids token: aToken [
+	"A staging leader's lookup at the identity authority of OIDs whose ranges no home it knows holds (§1.2 rule 5, 'An OID that no home holds'; TM5's slice 5e4a), which the world carries to the case's authority (TesseraWorld lookUp:token:replica:incarnation:); its answer, a TesseraLookupAnswer, or #closed where its channel closes, comes back as the home's worldLookedUp:token:."
+	world send: #lookUp:token:replica:incarnation: withArguments: { someOids asArray asReadOnlyCopy. aToken. replica. incarnation } asReadOnlyCopy.
+	^ nil
+]

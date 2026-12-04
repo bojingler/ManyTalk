@@ -6,11 +6,13 @@ Awaiting publication (rule 5, 'An object under whose OID nothing is published'; 
 
 Another supplier (rule 5, 'After an answer shows an OID published': a supplier answers a fetch that names a least revision only from an applied state at or above it, declines it otherwise, 'and the stager then fetches it from another supplier of the home'; TM5's slice 5e2b): declines counts, for each OID, the suppliers that declined it so; a decline puts the fetch back at the front of work (declined:kind:), and the next fetch of the OID asks the home's port for the supplier after the last that declined (supplierTurnOf:), never sending the attempt back to await the home.
 
-Past the deadline (rule 5, 'Not a fetch, and not bounded by the deadline'; rule 8, 'The wait for a place'; TM5's slice 5e3a): at my deadline I am not refused where every fetch is answered and only observations are outstanding, or where every fetch still unanswered was made after an answer that arrived in this pass (mayAwaitPastDeadline; answeredMark is a token of the queue taken when the last answer that served this pass arrived, answeredIn:). Then I give up my place and what I staged, and keep my position, began, my answers — the facts { #answered. … }, revisions and the OIDs still awaited — and declared, the work my binding declares (parkAt:, parked): a parked staging holds no place and needs none while it awaits an answer (isParked, isAwaiting), and needs one again at its position once every answer has come, at once where none is outstanding. The pass it takes then starts again from declared, its answers staged as facts at one fact charge each and covering their OIDs, every fetch from a home naming the revision an answer showed (takePlace:). The record of a hold given up so has the outcome #awaitingPublication, or #answerKept where every answer had come. Where the queue is full, the parked staging with the latest position that still awaits ends NotAdmitted(QueueFull), and its attempt with it (TesseraHome giveWay; §6.2, 'A full queue'; TM5's slice 5e3b); one that waits for a place again does not. When my attempt's session closes before it proposes, I end at once, outcome #closed, giving up my place and what I staged and awaiting nothing more (closedAt:; §6.2, 'When a session closes'; TM5's slice 5e3c)."
+Past the deadline (rule 5, 'Not a fetch, and not bounded by the deadline'; rule 8, 'The wait for a place'; TM5's slice 5e3a): at my deadline I am not refused where every fetch is answered and only observations are outstanding, or where every fetch still unanswered was made after an answer that arrived in this pass (mayAwaitPastDeadline; answeredMark is a token of the queue taken when the last answer that served this pass arrived, answeredIn:). Then I give up my place and what I staged, and keep my position, began, my answers — the facts { #answered. … }, revisions and the OIDs still awaited — and declared, the work my binding declares (parkAt:, parked): a parked staging holds no place and needs none while it awaits an answer (isParked, isAwaiting), and needs one again at its position once every answer has come, at once where none is outstanding. The pass it takes then starts again from declared, its answers staged as facts at one fact charge each and covering their OIDs, every fetch from a home naming the revision an answer showed (takePlace:). The record of a hold given up so has the outcome #awaitingPublication, or #answerKept where every answer had come. Where the queue is full, the parked staging with the latest position that still awaits ends NotAdmitted(QueueFull), and its attempt with it (TesseraHome giveWay; §6.2, 'A full queue'; TM5's slice 5e3b); one that waits for a place again does not. When my attempt's session closes before it proposes, I end at once, outcome #closed, giving up my place and what I staged and awaiting nothing more (closedAt:; §6.2, 'When a session closes'; TM5's slice 5e3c).
+
+Lookups at the identity authority (rule 5, 'An OID that no home holds'; TM5's slice 5e4a): an OID whose key names no home the leader's port places, and not the staging home, has no supplier until a lookup names its home. The home moves each such item of work to lookups, oid to its kind, as soon as I know of it — when my staging begins, and when a bundle names such a member —, never behind a fetch (takeLookupsWhere:), and I await it at once (awaitedLookups, isAwaiting). lookedUp keeps each answer, the home or #none, so that no OID is looked up twice in an attempt (lookedUp:home:ownHome:): a home puts the OID back into work, to be fetched from it; none stages the fact { #answered. #noRange. the staging home. nil } at one fact charge, on which a send or a flag test is Rejected(NotYetPublished) naming the turn's own home and revision, unless the home's state then holds the OID's range (TesseraHome stagedRead:in:). A parked staging keeps both."
 Class {
 	#name : #TesseraStaging,
 	#superclass : #IdentityObject,
-	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt', 'began', 'unpublished', 'revisions', 'declines', 'declared', 'parked', 'answeredMark' ],
+	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt', 'began', 'unpublished', 'revisions', 'declines', 'declared', 'parked', 'answeredMark', 'lookups', 'lookedUp' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -137,6 +139,8 @@ TesseraStaging >> setWork: someWork bound: aByteCount [
 	declared := someWork asArray asReadOnlyCopy.
 	parked := false.
 	answeredMark := nil.
+	lookups := Dictionary new.
+	lookedUp := Dictionary new.
 	someWork do: [ :each | self want: each first kind: each last ]
 ]
 
@@ -304,8 +308,8 @@ TesseraStaging >> awaitedHomes [
 
 { #category : #awaiting }
 TesseraStaging >> isAwaiting [
-	"Whether an OID a reply found unpublished still waits for an answer, so that my staging is not complete (§1.2 rule 5: evaluated 'once everything that it declares is staged or answered for')."
-	^ unpublished notEmpty
+	"Whether an OID a reply found unpublished still waits for an answer, or an OID still waits for a lookup at the identity authority, so that my staging is not complete (§1.2 rule 5: evaluated 'once everything that it declares is staged or answered for'; TM5's slices 5e2 and 5e4a)."
+	^ unpublished notEmpty or: [ lookups notEmpty ]
 ]
 
 { #category : #awaiting }
@@ -398,7 +402,7 @@ TesseraStaging >> isParked [
 
 { #category : #ending }
 TesseraStaging >> closedAt: aReading [
-	"My attempt's session closed before it proposed (§6.2, 'When a session closes'; TM5's slice 5e3c): I end at aReading of the leader's monotonic timer, giving up my place and what I staged and awaiting nothing more; answers the record of my hold, its outcome #ClosedSession, or nil where I held no place."
+	"My attempt's session closed before it proposed (§6.2, 'When a session closes'; TM5's slice 5e3c): I end at aReading of the leader's monotonic timer, giving up my place and what I staged and awaiting nothing more, observations and lookups alike; answers the record of my hold, its outcome #ClosedSession, or nil where I held no place."
 	| record |
 	record := placed isNil
 		ifTrue: [ nil ]
@@ -407,8 +411,52 @@ TesseraStaging >> closedAt: aReading [
 	outstanding := Dictionary new.
 	work := OrderedCollection new.
 	unpublished := Dictionary new.
+	lookups := Dictionary new.
 	members := Dictionary new.
 	placed := nil.
 	parked := false.
 	^ record
+]
+
+{ #category : #lookups }
+TesseraStaging >> takeLookupsWhere: aBlock [
+	"Move each item of work whose OID's home satisfies aBlock — a key that names no home the leader's port places, and not the staging home's —, and that no lookup has answered in this attempt, to lookups, to be awaited at once (§1.2 rule 5, 'The lookup': 'It waits for no fetch first, because nothing can be fetched for such an OID until a lookup names its home'; TM5's slice 5e4a). Answers whether any was moved."
+	| moving homes |
+	outcome ifNotNil: [ ^ false ].
+	homes := Dictionary new.
+	moving := work select: [ :each |
+		(lookedUp includesKey: each first) not and: [
+			homes at: (TesseraOids homeOf: each first) ifAbsent: [ homes at: (TesseraOids homeOf: each first) put: (aBlock value: (TesseraOids homeOf: each first)) ] ] ].
+	moving isEmpty ifTrue: [ ^ false ].
+	work := work reject: [ :each | moving includes: each ].
+	moving do: [ :each | lookups at: each first put: (((lookups at: each first ifAbsent: [ nil ]) = #read) ifTrue: [ #read ] ifFalse: [ each last ]) ].
+	^ true
+]
+
+{ #category : #lookups }
+TesseraStaging >> awaitedLookups [
+	"The OIDs I await a lookup of at the identity authority, in the order of their encodings (TM5's slice 5e4a)."
+	outcome ifNotNil: [ ^ #() ].
+	^ (lookups keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ]) asReadOnlyCopy
+]
+
+{ #category : #lookups }
+TesseraStaging >> isAwaitingLookup: anOid [
+	^ outcome isNil and: [ lookups includesKey: anOid ]
+]
+
+{ #category : #lookups }
+TesseraStaging >> lookedUp: anOid home: aHome ownHome: anOwnHome [
+	"A lookup's answer for anOid, which I await (§1.2 rule 5, 'The fact'; TM5's slice 5e4a): aHome, whose reserved range holds it, puts it back at the front of work, to be fetched from that home — a parked staging reaches it again from what it declares when it takes a place (takePlace:) —; nil, no reserved range, stages the fact { #answered. #noRange. anOwnHome. nil } at one fact charge (answered:code:home:revision:). Either is kept (lookedUp), so that the OID is not looked up again in this attempt."
+	| kind |
+	kind := lookups removeKey: anOid ifAbsent: [ ^ self ].
+	lookedUp at: anOid put: (aHome ifNil: [ #none ]).
+	aHome ifNil: [ ^ self answered: anOid code: #noRange home: anOwnHome revision: nil ].
+	parked ifFalse: [ work addFirst: { anOid. kind } asReadOnlyCopy ]
+]
+
+{ #category : #lookups }
+TesseraStaging >> lookupAnswerOf: anOid [
+	"The home a lookup gave for anOid in this attempt, #none where it found no reserved range, nil where none answered (TM5's slice 5e4a)."
+	^ lookedUp at: anOid ifAbsent: [ nil ]
 ]

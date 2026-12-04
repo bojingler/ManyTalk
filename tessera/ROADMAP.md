@@ -34,7 +34,9 @@ Appendix B are beyond this plan's horizon.
   await an observation with the decision `NotYetPublished` or `ObjectGone` (5e2), and the fetch
   that a lagging supplier declines made again of another supplier (5e2b), and an attempt that
   awaits publication at its position past its deadline, giving way on a full queue and ended by
-  its session's closure (5e3). Next: lookups at the identity authority (5e4).
+  its session's closure (5e3), and lookups at the identity authority of OIDs that no home holds,
+  decided `NotYetPublished` at the turn's own home (5e4a). Next: the floor during a wait and the
+  records of answers in the report (5e4b).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

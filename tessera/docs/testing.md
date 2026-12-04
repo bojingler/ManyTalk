@@ -200,6 +200,18 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   closed meanwhile is a `TesseraSessionClose` delivered as `#closeSession:`
   (`deliver:operation:toSecondGroupHome:`). The 5e3 cases of `TesseraSeveralGroupsTest` are the
   examples;
+- test a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'): an OID
+  that no home holds is one of a home the authority issued (`authority request: #createHome`)
+  and reserved no range to, which the directory does not place (`TesseraLookupTest unheldHome`,
+  `oidOf:serial:`); a key at a home that declares it is looked up when its staging begins. The
+  world's fault `{ #withholdLookups. true }` makes the authority unreachable (lookups are held, and
+  answered once it is `false` again), and `{ #lookupAnsweredBy. node }` has that voter's machine
+  answer in its place, under a credential the leader refuses (`nil` ends it). `lookupLog` (the
+  world's) notes each lookup that reached the authority, `#lookupAnswered` or `#lookupHeld`. To
+  reserve the range afterwards and open the home under it, use
+  `homeConfigurationOf:inGroup:` and `openHome:`; the root it publishes is serial 1. A send to an
+  OID found in no range is recorded `NotYetPublished` naming the turn's own home and the response's
+  `revision`. The cases of `TesseraLookupTest` are the examples;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world
