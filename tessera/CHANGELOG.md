@@ -58,6 +58,16 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   as `PlacementControl`. Version 3 writes it as `placementControl` (`homeCreate`); versions 1
   and 2 still write `installation`, so the process gate's histories read as before.
 
+### Declared dependencies (slice 5b)
+
+- **A request declares what it reads at other homes** (slice 5b1; §1.2 rule 2): `Tessera
+  atomicOn:reading:testing:requestId:do:` and its send form fill the binding's declared
+  dependencies, objects for reading and objects whose flag alone the turn tests. The declarations
+  are part of the binding, so a retry with other declarations is a `TesseraRequestIdConflict`
+  (edition 16 BIND-09). A declaration of the turn's own home stages nothing and costs nothing;
+  one of another home is answered `NotAdmitted(UnstagedDependency)` until slice 5b3 stages it,
+  and never recorded against the key.
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the

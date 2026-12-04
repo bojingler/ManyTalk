@@ -50,6 +50,11 @@ Tessera atomicOn: stock requestId: id do: [
   is `Tessera atomicOn: stock requestId: id send: #sellOneFor: withArguments: { anOrderId }`.
 - `Tessera atomicOn:requestId:provided:do:` adds preconditions, blocks that must answer `true`;
   one that does not records a rejection.
+- `Tessera atomicOn: order reading: { priceList } testing: { catalog } requestId: id do: [ … ]`
+  (and its send form) declares what the turn reads at another home and whose flag alone it tests
+  (§1.2 rule 2). The declarations are part of the binding: a retry with other declarations is a
+  `TesseraRequestIdConflict`. A declaration of the turn's own home costs nothing; one of another
+  home is answered `NotAdmitted(UnstagedDependency)` until staging is built (TM5).
 
 ## The rules of a turn
 
@@ -58,7 +63,7 @@ Tessera atomicOn: stock requestId: id do: [
 | Change the home's objects freely | the turn runs in a transaction that is abandoned; its change is committed as an entry and applied by every replica |
 | No I/O, clock, entropy, spawn or message to another actor: refused, the request `NotAdmitted` | a turn must be replayable |
 | Effects only through `Tessera outbox enqueue: aValue` (a value or a live reference) | each becomes an outbox item recorded with the change |
-| No message to another home's object: recorded as `Rejected(UndeclaredRead)` | declared dependencies come later (staging) |
+| No message to another home's object it did not declare: recorded as `Rejected(UndeclaredRead)` | a turn reads at another home only what its request declared (`reading:`), staged before it runs |
 | A clean block: no `self`, `super`, instance or class-side variable, `thisContext`, outer `var` cell or non-local return (`isClean`); otherwise `CleanBlockError` before sending | it is rebuilt at the home from its code and captured values |
 | Answer a value or a remote object; anything else is recorded as a rejection | only values and remote objects leave a home |
 | `publishDeeplyImmutable`, `deeplyImmutableCopy`, `isDeeplyImmutable` for immutable graphs | TESSERA §1.1.3 |

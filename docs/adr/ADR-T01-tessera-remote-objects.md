@@ -3385,3 +3385,23 @@ gate's histories, version 2, read as before. `TesseraHistoryWriter` writes versi
 one, and the world's history notes each invocation's home as its seventh element. The checker's
 reading of version 3 and its oracle per home are written apart (T27), from the format and the
 specification alone.
+
+**Slice 5b, declared dependencies within one group: its split (2026-12-04).** Staging (§1.2 rules
+3 to 8) comes in four steps, each a commit: 5b1 the declarations in the façade; 5b2 the supplier,
+a replica that answers a fetch with a closure bundle or a statement of size and flag, under a
+statement of type 14 through the trust seam; 5b3 staging at the leader, with the attempt's
+state in the queue (waiting for one of the staging places, staging, ready), the slot to the
+earliest ready attempt (§2.5 claim 2), rule 4's verification, the staged-byte bound and the
+deadline; 5b4 the evaluation on what was staged, with `UndeclaredRead` and
+`CrossHomeTransaction`. Within one group a supplier is a replica of another home of the group,
+the voter's own preferred. An OID under which nothing is published needs an observation of
+publication (slice 5e) to decide anything; until then such a declaration stays unstaged.
+
+**Slice 5b1, declarations in the façade (2026-12-04).** `Tessera
+atomicOn:reading:testing:requestId:do:` and `atomicOn:reading:testing:requestId:send:withArguments:`
+(with a raw `attemptOn:` form) build the binding's declared dependencies from stand-ins or
+qualified references (`declaredReading:testing:`, over `TesseraRecords declared:`, which orders
+them and refuses an object named twice). The home already admitted a declaration of its own home
+and refused every other with `NotAdmitted(UnstagedDependency)` (`refusalOfBinding:`); that stays
+so until 5b3, now with a test. The declarations count in the transition charge as TM1 made them
+(the dependency charge, edition 16 R5.5).

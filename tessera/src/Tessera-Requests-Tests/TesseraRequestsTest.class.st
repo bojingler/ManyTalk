@@ -337,3 +337,31 @@ TesseraRequestsTest >> testAPreconditionPastTheWorkBoundIsNotAdmitted [
 	self assert: text = 'not admitted: LimitExceeded(turnWork)' description: 'NotAdmitted at each attempt'.
 	self assert: (shop countOf: 'widget') equals: 2
 ]
+
+{ #category : #tests }
+TesseraRequestsTest >> testARequestDeclaresObjectsOfItsOwnHome [
+	"TESSERA §1.2 rule 2 (TM5's slice 5b1): a request declares a deeply immutable object of its own home for reading and its root for its flag alone. A declaration of the turn's own home stages nothing and costs nothing, so the request runs as one that declares nothing, and the turn reads the declared object. A retry under the key answers the recorded result; one with other declarations, or none, is a RequestIdConflict, since two bindings that differ in their declarations alone differ (edition 16 BIND-09). The block form declares as the send form does."
+	| catalog |
+	catalog := self on: root request: 'c1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	self assert: (Tessera atomicOn: root reading: { catalog } testing: { root } requestId: (session requestId: 'd1') send: #stock:count: withArguments: { 'widget'. 5 }) equals: 5.
+	self assert: (Tessera atomicOn: root reading: { catalog } testing: { root } requestId: (session requestId: 'd1') send: #stock:count: withArguments: { 'widget'. 5 }) = 5 description: 'the retry answers the recorded result'.
+	self assert: (root countOf: 'widget') equals: 5.
+	self should: [ Tessera atomicOn: root reading: #() testing: { root } requestId: (session requestId: 'd1') send: #stock:count: withArguments: { 'widget'. 5 } ] raise: TesseraRequestIdConflict.
+	self should: [ self on: root request: 'd1' send: #stock:count: with: { 'widget'. 5 } ] raise: TesseraRequestIdConflict.
+	self assert: (Tessera atomicOn: root reading: { catalog } testing: #() requestId: (session requestId: 'd2') send: #isImmutable: withArguments: { catalog }) description: 'the turn reads the declared object'.
+	self assert: (Tessera atomicOn: root reading: { catalog } testing: { root } requestId: (session requestId: 'd3') do: [ 7 ]) equals: 7
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testADeclarationOfAnotherHomesObjectIsNotYetStaged [
+	"TESSERA §1.2 rule 3, until TM5's slice 5b3 stages declared dependencies: a request that declares another home's object, for reading or for testing, is answered NotAdmitted(UnstagedDependency) and never evaluated, so the façade signals TesseraUnavailable once its deliveries run out. A refusal is never recorded against the key (§1.4), so the key runs afterwards under another binding."
+	| other foreign read tested |
+	other := self openShop.
+	foreign := self on: other request: 'c1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	read := [ Tessera atomicOn: root reading: { foreign } testing: #() requestId: (session requestId: 'x1') send: #stock:count: withArguments: { 'widget'. 2 }. nil ] on: TesseraUnavailable do: [ :e | e return: e messageText ].
+	self assert: (read notNil and: [ read includesSubstring: 'UnstagedDependency' ]) description: 'a declaration for reading'.
+	tested := [ Tessera atomicOn: root reading: #() testing: { other } requestId: (session requestId: 'x1') send: #stock:count: withArguments: { 'widget'. 2 }. nil ] on: TesseraUnavailable do: [ :e | e return: e messageText ].
+	self assert: (tested notNil and: [ tested includesSubstring: 'UnstagedDependency' ]) description: 'a declaration for testing'.
+	self assert: (self on: root request: 'x1' send: #stock:count: with: { 'widget'. 2 }) = 2 description: 'the refusals recorded nothing against the key'.
+	self assert: (root countOf: 'widget') equals: 2
+]
