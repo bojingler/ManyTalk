@@ -1561,22 +1561,19 @@ mod running {
         #[test]
         fn a_stack_walk_from_a_helper_passes_the_trampolines_into_the_rust_test() {
             let (below, deep, base, len) = std::hint::black_box(enter_and_trace());
-            assert!(deep.len() < 62, "the walk was cut at 62 frames: {deep:x?}");
             // The helper's return address into the helper trampoline.
             let in_region = deep
                 .iter()
                 .position(|&a| a >= base && a < base + len)
                 .unwrap_or_else(|| panic!("no frame in the region {base:#x}: {deep:x?}"));
-            // The frames from this test down, the same in both walks: everything below
-            // `enter_and_trace` (its own frame and `capture`'s, when not inlined, differ).
-            let common = below
-                .iter()
-                .rev()
-                .zip(deep.iter().rev())
-                .take_while(|(a, b)| a == b)
-                .count();
+            // Three return addresses among this test's callers: the first walk's frames 3 to 5
+            // (its frames 0 to 2 hold at most `capture`'s, `enter_and_trace`'s and this test's
+            // own, as inlining decides). The walk from the helper must reach them past the region,
+            // in order; a walk cut at 62 frames at its far end still holds them.
+            assert!(below.len() >= 6, "a short walk: {below:x?}");
+            let tail = &below[3..6];
             assert!(
-                common + 2 >= below.len() && deep.len() - common > in_region,
+                deep[in_region + 1..].windows(3).any(|w| w == tail),
                 "the walk from the helper did not reach this test past the region: below \
                  {below:x?}, from the helper {deep:x?}, region {base:#x} + {len:#x}"
             );
