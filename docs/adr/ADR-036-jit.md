@@ -2370,3 +2370,53 @@ reason the two tests give for running without a serialising step cited the SDM's
 (corrected by the integrator, above); (3) the stack-walk test covers a helper's return address
 only, not the exit's epilogue, the helper trampoline's tail or compiled code itself, which a
 synthetic `RtlVirtualUnwind` test would.
+
+**WS-J2c** (2026-12-04; the review's two notes, J2's readings visit; the branch `ws-j2c` from main
+21490851). *Note 1, the code's unwind range* (12:50): the fourth `RUNTIME_FUNCTION` begins a byte
+before `PREFIX`, at an `int3` (`0xCC`) that `Region::new` writes as the trampolines' page's last
+byte (offset 4095) on Windows on x86-64, so that no method's first byte begins a function. In the
+bytes it changes that one byte and the table's fourth start (4095 for 4096): no trampoline byte and
+no compiled byte (the x86-64 golden listing unchanged; the arm64 compiler's output over J2a's
+20 000 generated methods `ok=19973 errs=27 hash=8012fdc0f6e8f00c`, unchanged). On this machine the
+case did not arise: with the range begun at `PREFIX` again in a scratch build (the unwind bytes'
+test failing, so the variant compiled), the test below unwound from the first method's jump back
+to its first byte to the entering frame all the same — the unwinder of Windows 11 build
+26300.10075 did not take that jump for a tail call, the rule the review cited. The guard byte keeps
+the range right under either reading, for any unwinder that follows that rule.
+
+*Note 3, the synthetic unwind* (`tests::running::unwinding::
+every_instruction_of_the_region_unwinds_to_the_frame_that_entered_it`, Windows on x86-64): from
+every instruction of the trampolines (66, in each of two regions) and of both golden methods,
+each compiled as a region's first code (`a loop under the exit stress`, 530 instructions, its
+jump back to its first byte at `PREFIX` among them, and `every template`, 3 863), one
+`RtlLookupFunctionEntry` and one `RtlVirtualUnwind` from a context on the thread's own stack built
+as the entry builds its frame — a return address into the test's image, the eight callee-saved
+registers' values in their pushes' slots, the entry's 40 bytes, inside the helper trampoline 80
+more, `rsp` at the instruction's depth as the trampolines' own text moves it, a register not yet
+pushed or already popped in the context with junk in its slot and a pushed one the other way
+round. Each of the 4 525 unwinds must answer the return address as `rip`, the word above it as
+`rsp` and every register's value. It covers the entry's prologue, the exit's write-back and
+epilogue (the unwinder emulating the `add rsp, 40`, the pops and the `ret` from each of them), the
+helper trampoline inside its 80 bytes and its tail — the abort path's rel32 `jmp` to the exit's
+restoring half, from the third function into the first, among it —, and compiled code with every
+jump form it uses (rel32 inside a method, `jmp rcx` to the trampolines, `jmp rax` and `jmp rbp`
+to code a helper or a continuation names, `jmp qword ptr [rcx + 16]` through an inline cache).
+It passed at its first run on Windows; with the registration skipped (scratch) all 4 525 missed,
+no function entry found.
+
+*The Windows runs* (untimed, beside the administrator's other work, 12:45 to 13:30, on 79ead872;
+every exit status recorded whole, in hex, each `0x0` but where said): `cargo test -p mt-jit --
+--test-threads 1`, 26 passed, the stack walk and the synthetic unwind among them; the six crates'
+tests in debug, 790 passed, none failed, 3 ignored (visit 1's three); in release `0x65`, 786
+passed, 4 ignored and the one failure visit 1 named, `every_primitive_the_image_uses_is_implemented`
+(`afterCommit`, the linker's folding of `prim_after_commit` into `not_implemented`; still on main,
+not the JIT's); the release build, the image (`ace79b38…`, visit 1's) and the eval, `5000050000`
+with `compiled=49 … entries=2254`, no notice; the image suite under the reference executor (2 009
+passed, 130 skipped) and under `--jit on` at 63 workers, at one and with zeroed semispaces (58.7
+to 61.3 s; 20 869 to 20 871 methods compiled, 6.25 to 6.49 M entries, two flushes each), every one
+of the 6 417 outcomes the reference executor's (`tools/level0_diff.py results`); the exit stress
+under a 1M budget and GC stress (293 s; 6.86 M compilations, 44 913 flushes, stress exits 0.99887
+of 3.75 G entries, 2 555 collections forced), every outcome the oracle's. No run with the JIT on
+printed C.1's notice. On the release machine the arm64 compiler's output over J2a's 20 000
+generated methods hashes as before and the flag-off path is unchanged (`git diff 21490851 --
+crates`: `mt-jit`'s `compile_x64.rs`, `lib.rs` and `tests.rs` alone).
