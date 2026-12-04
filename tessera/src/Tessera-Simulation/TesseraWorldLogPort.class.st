@@ -166,3 +166,9 @@ TesseraWorldLogPort >> groupOf: aHome [
 	"The number of the group the deployment's static directory places aHome in, which a supplier's role names ([1, group]), or nil for a home it does not record (TesseraWorld groupOf:replyTo:)."
 	^ self ask: #groupOf:replyTo: with: { aHome }
 ]
+
+{ #category : #staging }
+TesseraWorldLogPort >> reading [
+	"My voter's monotonic timer in whole microseconds (TesseraWorld readingOf:replyTo:), from which the leader measures how long a staging place is held (TesseraStaging holdReleasedAt:; TM5's slice 5d1)."
+	^ self ask: #readingOf:replyTo: with: { node }
+]

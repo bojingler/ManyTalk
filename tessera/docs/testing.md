@@ -145,6 +145,15 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   read of a declared mutable object is recorded `Rejected(CrossHomeTransaction)`, a read of an
   undeclared one `Rejected(UndeclaredRead)`, and a store into a staged object
   `Rejected(ImmutabilityViolation)`, each naming the object;
+- measure time in staging (§1.2 rules 6 and 8): the world's faults `{ #slowSupplier. node. home.
+  ticks. bytes }` (an answer carrying more than `bytes` bytes of members arrives `ticks` later, an
+  answer with no members, as a probe's, at once; `ticks` 0 ends it) and `{ #signEach. node. home.
+  aBoolean }` (the machine signs one member to a reply, so that a chain arrives one member after
+  another) make a supplier slow; `ask: #fetchLog` lists the stagers' fetches and their answers, from
+  which the reply times follow, and the stager's leader replica answers `placeHolds` — `{ pass.
+  queued. taken. ended. released. outcome. members }` for each place it gave up, on its timer in
+  microseconds — and `discardedReplies`. Report what a case measures beside the deadline in force,
+  scaled as the gate runs say. `TesseraStagingTimeTest` is the example;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

@@ -180,6 +180,11 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   `Rejected(CrossHomeTransaction)`). A stager's configuration scales its staged-byte bound,
   places and deadline (`withStagedBytes:places:deadline:`), and the world's fault
   `#silenceSupplier` makes a supplier silent. `TesseraStagingTest` is the example.
+- **Time in staging** (§1.2 rules 6 and 8): the world's faults `#slowSupplier` (an answer with more
+  members' bytes than it names arrives later) and `#signEach` (one member to a reply) make a
+  supplier slow; `ask: #fetchLog` gives the reply times, and a stager's leader replica answers
+  `placeHolds` (when each place was taken, its fetching ended and it was given up) and
+  `discardedReplies`. `TesseraStagingTimeTest` is the example.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first

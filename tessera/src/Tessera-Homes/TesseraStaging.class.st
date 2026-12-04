@@ -1,8 +1,10 @@
-"I am the staging of one attempt's declared dependencies at its home's leader (TESSERA §1.2 rules 3 to 8; TM5's slice 5b3), leader memory, not home state: never logged, checkpointed or moved, and losing me loses no information (rule 8). work holds what is left to fetch, each { oid. kind }, #read for an object of another home that a read declaration covers — a declared root, or a member a bundle omitted —, #test for one declared for testing alone; wanted keeps the strongest kind asked of each OID, so that nothing is fetched twice. outstanding maps the token of each fetch on its way to { oid. kind }. What arrived and verified is staged: members, the canonical OBJ bytes of each staged object by its OID; facts, a mutable object's #mutable or an immutable root's { #immutable. size } (rule 5, 'Staged facts'); records, the verification record of the statement that covered each (rule 5, 'Verification records'); used, the bytes the bound counts — each member its encoded size plus the profile's fact charge, each fact one charge (rule 6) —, of bound in all. placed is nil until I hold a staging place (rule 8), and from the start of my staging the number of my pass, which the wake of my staging deadline names (rule 6; TesseraHome stagingDeadline:), until my attempt leaves the queue to be evaluated or ends. outcome is nil while I stage, #staged once nothing is left to fetch and no fetch is outstanding, or the response that ended my attempt: NotAdmitted(UnstagedDependency) — also at my deadline, which abandons every fetch still outstanding — or NotAdmitted(LimitExceeded(stagedBytes)) (rules 3 and 6). The home makes the fetches and verifies the answers (TesseraHome fetchNextFor:, fetched:token:); a reply whose token I do not await, a reply to an abandoned fetch among them, is discarded unread (awaits:)."
+"I am the staging of one attempt's declared dependencies at its home's leader (TESSERA §1.2 rules 3 to 8; TM5's slice 5b3), leader memory, not home state: never logged, checkpointed or moved, and losing me loses no information (rule 8). work holds what is left to fetch, each { oid. kind }, #read for an object of another home that a read declaration covers — a declared root, or a member a bundle omitted —, #test for one declared for testing alone; wanted keeps the strongest kind asked of each OID, so that nothing is fetched twice. outstanding maps the token of each fetch on its way to { oid. kind }. What arrived and verified is staged: members, the canonical OBJ bytes of each staged object by its OID; facts, a mutable object's #mutable or an immutable root's { #immutable. size } (rule 5, 'Staged facts'); records, the verification record of the statement that covered each (rule 5, 'Verification records'); used, the bytes the bound counts — each member its encoded size plus the profile's fact charge, each fact one charge (rule 6) —, of bound in all. placed is nil until I hold a staging place (rule 8), and from the start of my staging the number of my pass, which the wake of my staging deadline names (rule 6; TesseraHome stagingDeadline:), until my attempt leaves the queue to be evaluated or ends. outcome is nil while I stage, #staged once nothing is left to fetch and no fetch is outstanding, or the response that ended my attempt: NotAdmitted(UnstagedDependency) — also at my deadline, which abandons every fetch still outstanding — or NotAdmitted(LimitExceeded(stagedBytes)) (rules 3 and 6). The home makes the fetches and verifies the answers (TesseraHome fetchNextFor:, fetched:token:); a reply whose token I do not await, a reply to an abandoned fetch among them, is discarded unread (awaits:).
+
+The parts of a hold (rule 8, 'What a hold lasts'; TM5's slice 5d1): queuedAt, takenAt and endedAt are the leader's monotonic timer, in microseconds, when my attempt came to wait for a place (queuedAt:), when I took one (takePlace:at:) and when my fetching ended (endWith:at:), each nil where the home's log port has no timer (TesseraLocalLogPort reading). holdReleasedAt: answers the record of my hold once my place is given up, { pass. queued. taken. ended. released. outcome. members }: fetching runs from taken to ended, waiting ready and the evaluation from ended to released, and the wait for a place from queued to taken; outcome is #staged or the reason of the response that ended me, members the number of objects staged."
 Class {
 	#name : #TesseraStaging,
 	#superclass : #IdentityObject,
-	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome' ],
+	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -183,4 +185,35 @@ TesseraStaging >> memberVersions [
 TesseraStaging >> hasMember: anOid [
 	"Whether the bytes of the object of OID anOid are staged, a member of the declared closure that a turn may read (§1.2 rule 7) — not only its fact (isStagedOid:)."
 	^ members includesKey: anOid
+]
+
+{ #category : #places }
+TesseraStaging >> queuedAt: aReading [
+	"My attempt comes to wait for a staging place now, at aReading of the leader's monotonic timer, or nil where it has none (rule 8, 'The wait for a place'; TM5's slice 5d1)."
+	queuedAt := aReading
+]
+
+{ #category : #places }
+TesseraStaging >> takePlace: aPass at: aReading [
+	"Hold a staging place from aReading of the leader's monotonic timer on (takePlace:; rule 8, 'What a hold lasts'; TM5's slice 5d1)."
+	takenAt := aReading.
+	self takePlace: aPass
+]
+
+{ #category : #ending }
+TesseraStaging >> endWith: anOutcome at: aReading [
+	"End the staging (endWith:), its fetching ending at aReading of the leader's monotonic timer where it had not ended before (rule 8, 'What a hold lasts': fetching; TM5's slice 5d1)."
+	outcome ifNotNil: [ ^ self ].
+	endedAt := aReading.
+	self endWith: anOutcome
+]
+
+{ #category : #places }
+TesseraStaging >> holdReleasedAt: aReading [
+	"The record of my hold, my place given up at aReading of the leader's monotonic timer (rule 8, 'What a hold lasts'; TM5's slice 5d1), read-only: { pass. queued. taken. ended. released. outcome. members } — outcome #staged, the reason of the response that ended me, or nil while I still fetch."
+	^ { placed. queuedAt. takenAt. endedAt. aReading.
+		outcome == #staged
+			ifTrue: [ #staged ]
+			ifFalse: [ outcome ifNotNil: [ :response | response text ] ].
+		members size } asReadOnlyCopy
 ]

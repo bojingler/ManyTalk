@@ -3564,3 +3564,35 @@ home's leader does at the first delivery that needs its readiness. Until then it
 answer a fetch that nothing is published, so a staging from an idle restarted group ends
 `UnstagedDependency` again; the case asserts it, and the retry after a request at the restarted
 group's home commits.
+
+**Slice 5d1, time in staging (2026-12-04).** §7.2's cases of time and silence run on the simulated
+world with two further suppliers: a slow one (`{ #slowSupplier. node. home. ticks. bytes }`), whose
+answer that carries more members' bytes than the fault names arrives later than the network's delay
+— an answer with no members, as a probe's is, arrives at once, as L2253's supplier that answers
+every probe at once needs —, and one whose machine signs each member separately (`{ #signEach. node.
+home. aBoolean }`), which rule 6's 'Evidence awaiting verification' serves one statement to a reply:
+the fetch carries `#eachSigned`, and the supplier answers the root alone, the rest omitted, so that
+a chain is fetched one reply after another. The stager's leader measures its places on its monotonic
+timer, read through its log port (`reading`: the voter's timer in the world, the process's
+continuous clock on a node, none on TM1's log): each staging notes when its attempt came to wait,
+took its place and ended its fetching, and the attempt queue keeps the records of the last 64 holds
+given up (`TesseraHome placeHolds`, `{ pass. queued. taken. ended. released. outcome. members }`)
+and counts the replies discarded unread (`discardedReplies`); the world's fetch log gives the reply
+times (`fetchLog`). `TesseraStagingTimeTest`, at the gate's deadline of one second with §7.2's times
+scaled alike: a cold chain A → B → C from a supplier that signs each member and answers in 0.4 s
+ends at its deadline with two members staged, `UnstagedDependency` and never
+`LimitExceeded(stagedBytes)`, its place going to the next attempt in the order of the queue, and the
+third reply is discarded unread (L2233–L2235, L2262); with replies of 0.2 s the same request commits
+in one attempt (L2236); a supplier slower than the deadline on a large closure and quick on a small
+one holds a place no longer than the deadline, and a small closure queued behind it is staged and
+committed (L2259 without its probes, L2263); eight slow attempts at four places hold them for the
+whole deadline, four at a time, and a key behind them is given a place within two deadlines with the
+evaluations between (L2253 without probes: 1,980 ms against a bound of 2,000 ms); and keys whose
+supplier never answers take places in turn, each for no longer than the deadline, under retries too,
+while keys of a healthy home commit behind them (L2248–L2251). Each case writes what it measured to
+the Transcript beside the deadline (L2238, L2253, L2263). One fetch of an attempt is outstanding at
+a time, within the profile's fetch window of 16, and a reply carries one statement, within its
+evidence bound of 4 KiB. A place goes to the next attempt when the turn that held it is over, after
+its entry resolved, where rule 8 lets it go when the evaluation ends; a hold's record shows the
+difference as the time from its staging's end to its release. Not yet: probes and early shedding
+(5d2), and the cache of L2237 (5f).

@@ -156,3 +156,9 @@ TesseraNodeLogPort >> groupOf: aHome [
 	"nil until staging crosses processes (T52)."
 	^ nil
 ]
+
+{ #category : #staging }
+TesseraNodeLogPort >> reading [
+	"The process's monotonic timer in microseconds, which cannot be set or stepped (Appendix A, 'Elapsed-time evidence'), from which the leader measures how long a staging place is held (TesseraStaging holdReleasedAt:; TM5's slice 5d1)."
+	^ SystemClock continuousMicros
+]

@@ -33,7 +33,8 @@ stager fetches as a closure bundle under a statement of type 14, which a home's 
 and stages before the turn, within its staging places, bound and deadline, and the turn reads
 what was staged: a declared mutable object or an undeclared one rejects it as TESSERA says; the
 simulated world hosts several groups on the same machines, and a staging reaches another group's
-replicas. The design record is
+replicas; a staging place is held no longer than its deadline when suppliers are slow or silent,
+and a run reports its reply times and holds. The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 

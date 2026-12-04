@@ -888,7 +888,7 @@ TesseraHome >> place: aDelivery kind: aKind key: aKeyDigest digest: aDigest [
 
 { #category : #queue }
 TesseraHome >> serveNext [
-	"Serve the queue's first ready group, which leaves the queue (§6.2; §2.5 claim 2), giving up the staging place it held (§1.2 rule 8): its one entry — or the response of an attempt in progress that proposed none — answers every member, each by its digest; a leadership lost while its entry waits answers each as lostLeadershipResponseFor: says, an entry the voter's store has no room for as exhaustedResponseFor: says (§2.4). The places free then go to the groups that wait for one (stageWaiting). A crash point may end the turn before the replies."
+	"Serve the queue's first ready group, which leaves the queue (§6.2; §2.5 claim 2), giving up the staging place it held (§1.2 rule 8): its one entry — or the response of an attempt in progress that proposed none — answers every member, each by its digest; a leadership lost while its entry waits answers each as lostLeadershipResponseFor: says, an entry the voter's store has no room for as exhaustedResponseFor: says (§2.4). The record of the hold, released at the leader's timer's reading once the turn is over, is kept (TesseraAttemptQueue noteHold:; TM5's slice 5d1). The places free then go to the groups that wait for one (stageWaiting). A crash point may end the turn before the replies."
 	| group answers |
 	group := queue next.
 	group ifNil: [ ^ self ].
@@ -900,6 +900,7 @@ TesseraHome >> serveNext [
 				e return: (self every: group gets: (self lostLeadershipResponseFor: group)) ] ]
 		on: TesseraLogExhausted
 		do: [ :e | e return: (self every: group gets: (self exhaustedResponseFor: group)) ].
+	(group staging notNil and: [ group staging hasPlace ]) ifTrue: [ queue noteHold: (group staging holdReleasedAt: log reading) ].
 	self crashPoint: #beforeReply.
 	answers do: [ :each | self answer: each first with: each last ].
 	self stageWaiting
@@ -1902,10 +1903,11 @@ TesseraHome >> bundleOf: someItems members: someBytes omitted: someOids complete
 
 { #category : #staging }
 TesseraHome >> answerFetch: aFetch [
-	"A supplier's answer to a fetch { rootOid. limit. leastRevision } (§1.2 rule 5, 'Closure bundles'; TM5's slice 5b2), a TesseraBundle made from this replica's applied committed prefix, leader or follower, at its revision. Declined where the OID is not of this home, or the applied state is older than leastRevision; nothing published where no object is published under it (no signed form, R9.3); a mutable root is a fact alone, [2, oid, publishedAt], no byte of it sent (§1.2 'A mutable object'); an immutable root that does not fit the limit, or a fetch of limit zero, its size alone, [3, oid, publishedAt, size] ('An object that does not fit a fetch'). Otherwise the closure bundle: the root, then what it reaches in breadth-first order (TesseraObjectVersions referencesOf:), each counted at its encoded size plus the profile's fact charge, until the closure is complete or the next object would pass the limit; every referenced OID not sent is listed as omitted — another home's object always, and from the first that does not fit on, the rest. By §1.1.3 every member is deeply immutable; a reference to an object of this home that is not, which §1.1.3 rules out, is omitted too, so that no byte of a mutable object is ever sent."
-	| rootOid limit rootBytes rootVersion charge var used members items omitted waiting seen |
+	"A supplier's answer to a fetch { rootOid. limit. leastRevision } (§1.2 rule 5, 'Closure bundles'; TM5's slice 5b2), a TesseraBundle made from this replica's applied committed prefix, leader or follower, at its revision. Declined where the OID is not of this home, or the applied state is older than leastRevision; nothing published where no object is published under it (no signed form, R9.3); a mutable root is a fact alone, [2, oid, publishedAt], no byte of it sent (§1.2 'A mutable object'); an immutable root that does not fit the limit, or a fetch of limit zero, its size alone, [3, oid, publishedAt, size] ('An object that does not fit a fetch'). Otherwise the closure bundle: the root, then what it reaches in breadth-first order (TesseraObjectVersions referencesOf:), each counted at its encoded size plus the profile's fact charge, until the closure is complete or the next object would pass the limit; every referenced OID not sent is listed as omitted — another home's object always, and from the first that does not fit on, the rest. A fetch that carries #eachSigned as a fourth element is answered for a machine that signs each member separately, one statement to a reply (rule 6, 'Evidence awaiting verification'; TM5's slice 5d1): the root alone, the rest omitted, so that a chain is fetched one reply after another. By §1.1.3 every member is deeply immutable; a reference to an object of this home that is not, which §1.1.3 rules out, is omitted too, so that no byte of a mutable object is ever sent."
+	| rootOid limit eachSigned rootBytes rootVersion charge var used members items omitted waiting seen |
 	rootOid := aFetch first.
 	limit := aFetch at: 2.
+	eachSigned := aFetch size > 3 and: [ (aFetch at: 4) = #eachSigned ].
 	((table isOwnOid: rootOid) and: [ revision >= (aFetch at: 3) ]) ifFalse: [
 		^ TesseraBundle declinedAt: revision lineage: self lineage timeline: configuration timeline home: configuration home ].
 	rootBytes := versionBytes at: rootOid ifAbsent: [
@@ -1925,7 +1927,7 @@ TesseraHome >> answerFetch: aFetch [
 	[ waiting isEmpty ] whileFalse: [ | oid bytes |
 		oid := waiting removeFirst.
 		bytes := versionBytes at: oid.
-		used + bytes size + charge > limit
+		(used + bytes size + charge > limit or: [ eachSigned and: [ members notEmpty ] ])
 			ifTrue: [
 				omitted add: oid; addAll: waiting.
 				waiting removeAll: waiting copy ]
@@ -1948,7 +1950,7 @@ TesseraHome >> answerFetch: aFetch [
 
 { #category : #staging }
 TesseraHome >> stagingFor: aDelivery [
-	"The staging an attempt in progress needs (§1.2 rules 2, 3 and 5; TM5's slice 5b3), or nil where its binding declares nothing that needs staging: a TesseraStaging of every object of another home it declares — #read for reading, #test for testing alone — and of every member of another home that a read declaration of a deeply immutable object of this home reaches through this home's applied state (foreignReferencesFrom:), under the configuration's staged-byte bound (rule 6)."
+	"The staging an attempt in progress needs (§1.2 rules 2, 3 and 5; TM5's slice 5b3), or nil where its binding declares nothing that needs staging: a TesseraStaging of every object of another home it declares — #read for reading, #test for testing alone — and of every member of another home that a read declaration of a deeply immutable object of this home reaches through this home's applied state (foreignReferencesFrom:), under the configuration's staged-byte bound (rule 6). Its attempt comes to wait for a place now, on the leader's timer (rule 8, 'The wait for a place'; TesseraStaging queuedAt:)."
 	| binding work |
 	binding := self bindingFrom: aDelivery first binding.
 	binding ifNil: [ ^ nil ].
@@ -1958,7 +1960,9 @@ TesseraHome >> stagingFor: aDelivery [
 			ifTrue: [ each first = 1 ifTrue: [ (self foreignReferencesFrom: ((each at: 2) at: 3)) do: [ :oid | work add: { oid. #read } ] ] ]
 			ifFalse: [ work add: { (each at: 2) at: 3. each first = 1 ifTrue: [ #read ] ifFalse: [ #test ] } ] ].
 	work isEmpty ifTrue: [ ^ nil ].
-	^ TesseraStaging work: work bound: configuration stagedBytes
+	^ (TesseraStaging work: work bound: configuration stagedBytes)
+		queuedAt: log reading;
+		yourself
 ]
 
 { #category : #staging }
@@ -1984,23 +1988,23 @@ TesseraHome >> foreignReferencesFrom: anOid [
 
 { #category : #staging }
 TesseraHome >> stageWaiting [
-	"Give the free staging places — the configuration's number of them — to the groups that wait for one, in the order of their positions (§1.2 rule 8; TesseraAttemptQueue placesFor:), and begin their staging, each pass numbered by a token of the queue; a staging that is still fetching has the wake of its deadline asked for, the configuration's staging deadline from the start of its pass, on the leader's timer (rule 6; stagingDeadline:)."
+	"Give the free staging places — the configuration's number of them — to the groups that wait for one, in the order of their positions (§1.2 rule 8; TesseraAttemptQueue placesFor:), and begin their staging, each pass numbered by a token of the queue and its place taken at the leader's timer's reading (TesseraStaging takePlace:at:; TM5's slice 5d1); a staging that is still fetching has the wake of its deadline asked for, the configuration's staging deadline from the start of its pass, on the leader's timer (rule 6; stagingDeadline:)."
 	(queue placesFor: configuration stagingPlaces) do: [ :each | | pass |
 		pass := queue nextToken.
-		each staging takePlace: pass.
+		each staging takePlace: pass at: log reading.
 		self fetchNextFor: each staging.
 		each staging isComplete ifFalse: [ log wakeAfter: configuration stagingDeadline token: { #staging. pass } asReadOnlyCopy ] ]
 ]
 
 { #category : #staging }
 TesseraHome >> fetched: anAnswer token: aToken [
-	"The answer to the fetch named aToken (§1.2 rules 4 to 6): discarded unread where no staging waits for it — its group gone, its staging ended —; otherwise staged (stage:fetch:in:) and the staging's next fetch made, or the staging ended with the refusal the answer leads to."
+	"The answer to the fetch named aToken (§1.2 rules 4 to 6): discarded unread where no staging waits for it — its group gone, its staging ended at its deadline or otherwise —, neither verified nor held, and counted (TesseraAttemptQueue noteDiscarded; TM5's slice 5d1); otherwise staged (stage:fetch:in:) and the staging's next fetch made, or the staging ended with the refusal the answer leads to."
 	| staging work refusal |
 	staging := queue stagingOf: aToken.
-	staging ifNil: [ ^ self ].
+	staging ifNil: [ ^ queue noteDiscarded ].
 	work := staging received: aToken.
 	refusal := self stage: anAnswer fetch: work in: staging.
-	refusal ifNotNil: [ ^ staging endWith: refusal ].
+	refusal ifNotNil: [ ^ staging endWith: refusal at: log reading ].
 	self fetchNextFor: staging
 ]
 
@@ -2088,10 +2092,10 @@ TesseraHome >> worldFetched: anAnswer token: aToken [
 
 { #category : #staging }
 TesseraHome >> fetchNextFor: aStaging [
-	"Make the staging's next fetch, one at a time, or end it #staged once nothing is left to fetch and no fetch is outstanding (§1.2 rule 3). A fetch { rootOid. limit. leastRevision } of an object declared for reading names what the bound has left as its limit, so that the limits of an attempt's fetches together never exceed the bound (rule 6), and one of an object declared for testing alone a limit of zero (rule 5); it goes through the port to a replica of the OID's home (fetch:home:token:), its answer coming back as fetched:token:. What is staged already is not fetched again. A port that carries no fetch — TM1's one-replica log, a node's process — answers #unsupported, which ends the staging as an unstaged dependency."
+	"Make the staging's next fetch, one at a time, or end it #staged once nothing is left to fetch and no fetch is outstanding (§1.2 rule 3). A fetch { rootOid. limit. leastRevision } of an object declared for reading names what the bound has left as its limit, so that the limits of an attempt's fetches together never exceed the bound (rule 6), and one of an object declared for testing alone a limit of zero (rule 5); it goes through the port to a replica of the OID's home (fetch:home:token:), its answer coming back as fetched:token:. One fetch at a time is within the profile's fetch window of 16 replies unanswered or unverified (rule 6, 'Evidence awaiting verification'). What is staged already is not fetched again. A port that carries no fetch — TM1's one-replica log, a node's process — answers #unsupported, which ends the staging as an unstaged dependency. Each ending notes the leader's timer's reading (TesseraStaging endWith:at:; TM5's slice 5d1)."
 	[ aStaging isComplete or: [ aStaging hasOutstanding ] ] whileFalse: [ | next |
 		next := aStaging nextWork.
-		next ifNil: [ ^ aStaging endWith: #staged ].
+		next ifNil: [ ^ aStaging endWith: #staged at: log reading ].
 		(aStaging covers: next first kind: next last) ifFalse: [ | token |
 			token := queue nextToken.
 			aStaging sent: next token: token.
@@ -2099,7 +2103,7 @@ TesseraHome >> fetchNextFor: aStaging [
 				fetch: { next first. next last = #read ifTrue: [ aStaging remaining ] ifFalse: [ 0 ]. 0 } asReadOnlyCopy
 				home: (TesseraOids homeOf: next first)
 				token: token) == #unsupported
-				ifTrue: [ aStaging endWith: (TesseraResponse notAdmitted: #UnstagedDependency) ] ] ]
+				ifTrue: [ aStaging endWith: (TesseraResponse notAdmitted: #UnstagedDependency) at: log reading ] ] ]
 ]
 
 { #category : #admission }
@@ -2172,7 +2176,7 @@ TesseraHome >> stagingDeadline: aPass [
 	| staging |
 	staging := queue stagingOfPass: aPass.
 	(staging isNil or: [ staging isComplete ]) ifTrue: [ ^ self ].
-	staging endWith: (TesseraResponse notAdmitted: #UnstagedDependency)
+	staging endWith: (TesseraResponse notAdmitted: #UnstagedDependency) at: log reading
 ]
 
 { #category : #'staged reads' }
@@ -2281,4 +2285,16 @@ TesseraHome >> freezeReferent: aTimeline oid: anOid in: aTurn [
 	outcome := self stagedRead: (TesseraStagedRead timeline: aTimeline oid: anOid selector: #publishDeeplyImmutable) in: aTurn.
 	outcome first = #send ifFalse: [ ^ self ].
 	(self isDeeplyImmutable: outcome last in: aTurn) ifFalse: [ ^ self violate: (self referenceOf: outcome last) in: aTurn ]
+]
+
+{ #category : #staging }
+TesseraHome >> placeHolds [
+	"What this replica's staging places did while it led, leader memory (TesseraAttemptQueue holds; §1.2 rule 8; TM5's slice 5d1): the records of the last 64 holds given up, oldest first, each { pass. queued. taken. ended. released. outcome. members } on the leader's monotonic timer, in microseconds."
+	^ queue holds
+]
+
+{ #category : #staging }
+TesseraHome >> discardedReplies [
+	"How many replies to this replica's fetches were discarded unread, finding no staging that awaited them (TesseraAttemptQueue discarded; §1.2 rule 6; TM5's slice 5d1)."
+	^ queue discarded
 ]

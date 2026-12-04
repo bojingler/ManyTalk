@@ -172,13 +172,16 @@ record is ADR-T01 (its section G, and the notes of each milestone).
 
 ## Gate runs
 
-A gate run reports every value it scales. Those the port's tests scale: `T_retire`, `T_session`
-and the disposition period (no less than 60 s); the tick interval with `T_retire`; a voter's store
-quota; allocation blocks and ranges (`TesseraFurtherRangeTest`: ranges of 24 OIDs and 12 effect
-IDs, blocks of 2 and 1); leases across processes (20 s); Raft's timing in the lease cases (× 100);
-the staged-byte bound, the staging places and the staging deadline of a home's configuration
+A gate run reports every value it scales. Those the port's tests scale: `T_retire`, `T_session` and
+the disposition period (no less than 60 s); the tick interval with `T_retire`; a voter's store
+quota; allocation blocks and ranges (`TesseraFurtherRangeTest`: ranges of 24 OIDs and 12 effect IDs,
+blocks of 2 and 1); leases across processes (20 s); Raft's timing in the lease cases (× 100); the
+staged-byte bound, the staging places and the staging deadline of a home's configuration
 (`withStagedBytes:places:deadline:`; `TesseraStagingTest`: 512 bytes, one place, 1 ms and 500 ms;
-`TesseraSeveralGroupsTest`: a deadline of 1 s). One configuration goes beyond `P0-default-22`'s one
-group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts two groups of three voters on the
-same three machines, so that a supplier's group can be down while the staging home's is not; its
-second group's voters hold no leases, since the identity authority's genesis names one group.
+`TesseraSeveralGroupsTest`: a deadline of 1 s; `TesseraStagingTimeTest`: a deadline of 1 s, the
+profile's 10 s scaled by a tenth, with §7.2's reply times of 4 s and 2 s scaled alike to 0.4 s and
+0.2 s, a supplier slower than the deadline at 2 s, and an attempt queue of nine positions). One
+configuration goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated
+world hosts two groups of three voters on the same three machines, so that a supplier's group can be
+down while the staging home's is not; its second group's voters hold no leases, since the identity
+authority's genesis names one group.

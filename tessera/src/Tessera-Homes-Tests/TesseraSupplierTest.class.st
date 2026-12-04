@@ -229,3 +229,17 @@ TesseraSupplierTest >> breadthFirstFrom: aRoot in: someMembers [
 			((order includes: each) or: [ waiting includes: each ]) ifFalse: [ waiting add: each ] ] ].
 	^ order asArray
 ]
+
+{ #category : #tests }
+TesseraSupplierTest >> testAMachineThatSignsEachMemberIsServedOneMemberToAReply [
+	"§1.2 rule 6, 'Evidence awaiting verification' (TM5's slice 5d1): a fetch for a machine that signs each member separately, one statement to a reply (#eachSigned as its fourth element), is answered with the root alone, not complete, and every OID the root references listed as omitted — the catalogue's contents —, so that the stager fetches them one reply after another."
+	| catalogue whole one |
+	catalogue := self publishCatalogue.
+	whole := self fetch: catalogue limit: TesseraProfile stagedBytes.
+	one := self ask: home to: #answerFetch: with: { catalogue. TesseraProfile stagedBytes. 0. #eachSigned } asReadOnlyCopy.
+	self assert: one hasObjects.
+	self deny: one isComplete.
+	self assert: one members equals: (whole members copyFrom: 1 to: 1).
+	self assert: one omitted equals: (self sorted: (self oidsOf: (whole members copyFrom: 2 to: 2))).
+	self assert: one stagedBytes equals: whole members first size + TesseraProfile factCharge
+]

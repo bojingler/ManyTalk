@@ -125,3 +125,9 @@ TesseraLocalLogPort >> groupOf: aHome [
 	"nil: TM1's one-replica log knows no static directory."
 	^ nil
 ]
+
+{ #category : #staging }
+TesseraLocalLogPort >> reading [
+	"Nil: TM1's one-replica log has no timer, and no staging on it waits for a fetch (fetch:home:token:), so no place is held for any time worth measuring (TesseraStaging holdReleasedAt:; TM5's slice 5d1)."
+	^ nil
+]

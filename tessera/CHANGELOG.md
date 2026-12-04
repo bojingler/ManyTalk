@@ -136,6 +136,19 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   gains `groupCount`, `leaderOfGroup:` and `newHomeConfigurationInGroup:`; a run of one group is
   unchanged.
 
+### Time in staging (slice 5d1)
+
+- **Slow and silent suppliers, measured** (slice 5d1; §1.2 rules 6 and 8; §7.2 L2233–L2238,
+  L2248–L2253, L2259, L2262, L2263): the simulated world's suppliers can be slowed on large answers
+  (`#slowSupplier`) and made to sign one member to a reply (`#signEach`), so that a chain arrives
+  one member after another; a stager's leader keeps the record of each staging place it gave up, on
+  its monotonic timer, and counts the replies it discarded unread. `TesseraStagingTimeTest` shows
+  that a closure that fits the bound but not the deadline ends `NotAdmitted(UnstagedDependency)`,
+  never `LimitExceeded(stagedBytes)`, and gives its place to the next attempt in queue order; that a
+  reply after the deadline is discarded unread; that slow attempts hold places no longer than the
+  deadline and a key behind them waits within the bound; and that keys of a supplier that never
+  answers suspend nothing. Each run reports its reply times and holds beside the deadline.
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the

@@ -393,3 +393,17 @@ TesseraShopFixture >> publishShelfHolding: anObject [
 	"A new shelf whose contents are anObject, published deeply immutable: a frozen graph whose reference to an object of another home takes that object's flag from what was staged (TESSERA §1.1.3; TesseraStagingTest)."
 	^ (TesseraShelfFixture label: 'holder' contents: anObject) publishDeeplyImmutable
 ]
+
+{ #category : #staging }
+TesseraShopFixture >> publishChainOf: aCount [
+	"TM5's slice 5d1: a deeply immutable chain of aCount shelves, published with the turn and answered as a live reference to the first — each labelled with its place from 1 and holding the next as its contents, the last none —, so that each child's OID is learned only from its parent (§7.2 L2233, a cold chain A → B → C)."
+	^ ((aCount to: 1 by: -1) inject: nil into: [ :inner :each | TesseraShelfFixture label: each contents: inner ]) publishDeeplyImmutable
+]
+
+{ #category : #staging }
+TesseraShopFixture >> sumAlong: aShelf [
+	"The sum of the labels along a chain of shelves (publishChainOf:): a turn that reads every member of a declared closure of another home, one after another (TesseraStagingTimeTest; TM5's slice 5d1)."
+	^ aShelf contents isNil
+		ifTrue: [ aShelf label ]
+		ifFalse: [ aShelf label + (self sumAlong: aShelf contents) ]
+]
