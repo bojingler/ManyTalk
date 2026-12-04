@@ -87,9 +87,12 @@ L820–821). Largest lag measured:
   six cases that keep checkpoint storage. In the case that withholds it on two voters for 80 s
   (§7.3, "Checkpoints withheld"), 90.1 s from the commit, so at most 10.2 s from the storage's
   return, within the bound of that moment, which the case asserts.
-- **Across processes** (`a_key_retires_across_processes`), as the caller sees it, polling every
-  2 s, from the commit's answer to the first log it fetched that holds the inclusion record:
-  7.8 s (7,840 ms in the run of 2026-12-04 02:1x; 7.8 s in the two runs of 2026-12-03).
+- **Across processes** (`a_key_retires_across_processes`), as the caller sees it, from the
+  commit's answer to the first log it fetched that holds the inclusion record: 8.7 to 8.8 s
+  (8,757 and 8,730 ms in two runs of 2026-12-04 04:4x to 04:5x, the caller fetching the log every
+  100 ms). The earlier runs fetched
+  it every 2 s, which rounds up to the next fetch: 7.8 s in the two runs of 2026-12-03 and 7,840 ms
+  in that of 2026-12-04 02:1x.
 
 ## Models and checkers
 

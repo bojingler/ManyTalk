@@ -166,7 +166,9 @@ bound of 12.8 s); the caller commits a request and retries it every 2 s until it
 `retiredRequest` with the completion's disposition, retries it under another binding, which a
 retired key answers the same way, and reads that the request ran once. Because a node drops the
 log's prefix that a qualifying checkpoint covers, the caller keeps the committed log as the run
-goes (`collectEntriesFrom:`), merged by index, and refuses to write a history with a gap. It
+goes (`collectEntriesFrom:`, every 100 ms between the retries), merged by index, and refuses to
+write a history with a gap: fetched only every 2 s, a loaded machine once let the nodes compact
+entries before the caller had them. It
 runs without the step budget (`--no-step-limit`), as a caller waiting minutes must. The checker
 judges its history in the format's version 2: the retirement after the completion's verified
 inclusion and `T_retire` credited by the ledger (§1.5). With `TESSERA_KEEP_HISTORIES` set to a

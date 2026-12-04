@@ -211,7 +211,8 @@ A case of retirement starts the nodes with scaled intervals (`runNode:…scaled:
 60000000 12800000)`: ticks, `T_retire`, the inclusion lag bound, in microseconds; report them),
 retries a committed key every 2 s until it is answered `retiredRequest` with its disposition,
 and reads that it ran once. Nodes drop the log's prefix a qualifying checkpoint covers, so its
-caller keeps the log during the run (`collectEntriesFrom:`) and writes no history with a gap; a
+caller keeps the log during the run (`collectEntriesFrom:`, every 100 ms, not only at each
+retry) and writes no history with a gap; a
 caller that waits minutes runs with `--no-step-limit`. The checker judges the history (format
 version 2): a retirement stands only after verified inclusion and `T_retire` by the ledger.
 

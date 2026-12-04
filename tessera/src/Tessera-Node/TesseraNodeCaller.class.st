@@ -323,7 +323,7 @@ TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: 
 
 { #category : #'the retirement' }
 TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts deployment: aName root: aRootName classes: someNames scaled: someIntervals [
-	"TM4's slice 4g, the caller's side of a retirement across processes (§1.5 'Retirement', §1.4 rule 2), the nodes running a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }: replenish the stock by two under one key ('committed at node N'); then, every 2 s, keep the committed log every node gives (collectEntriesFrom:) and retry the key, which is answered by its recorded completion until it retires and then retiredRequest, without running, for at most four times T_retire; retry it once more; read the count; write the run as the checker's history in the format's version 2, from the log kept; answer the line 'retirement: …', with how long after the commit the caller first saw an inclusion record cover it. A key that does not retire is answered with what the log kept holds, for the reader."
+	"TM4's slice 4g, the caller's side of a retirement across processes (§1.5 'Retirement', §1.4 rule 2), the nodes running a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }: replenish the stock by two under one key ('committed at node N'); then retry the key every 2 s, which is answered by its recorded completion until it retires and then retiredRequest, without running, for at most four times T_retire, and between the retries keep the committed log every node gives (collectEntriesFrom:) every 100 ms, so that the prefix a qualifying checkpoint lets the nodes drop is fetched before they drop it (fetched every 2 s it was lost once, in the full check of 2026-12-04 04:30, the machine loaded); retry it once more; read the count; write the run as the checker's history in the format's version 2, from the log kept, which must run unbroken from the first entry to the read's (a gap otherwise); answer the line 'retirement: …', with how long after the commit the caller first saw an inclusion record cover it, to 100 ms. A key that does not retire is answered with what the log kept holds, for the reader."
 	| caller first committedAt deadline var retired var includedAt var last again read configuration entries |
 	caller := self ports: someClientPorts.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
@@ -338,9 +338,10 @@ TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts deployment: 
 	includedAt := nil.
 	last := nil.
 	[ retired isNil and: [ SystemClock monotonicMillis < deadline ] ] whileTrue: [ | response |
-		SystemClock sleepMillis: 2000.
-		1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
-		(includedAt isNil and: [ caller includesInclusionOf: 'tm4-retire' ]) ifTrue: [ includedAt := caller now ].
+		20 timesRepeat: [
+			SystemClock sleepMillis: 100.
+			1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
+			(includedAt isNil and: [ caller includesInclusionOf: 'tm4-retire' ]) ifTrue: [ includedAt := caller now ] ].
 		response := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 10000.
 		response isNil ifFalse: [ last := (response at: 2) kind ].
 		(response notNil and: [ (response at: 2) kind = #retiredRequest ]) ifTrue: [ retired := response ] ].
@@ -353,7 +354,8 @@ TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts deployment: 
 	read isNil ifTrue: [ ^ 'no node answered the read' ].
 	1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
 	entries := caller collectedEntries.
-	entries isNil ifTrue: [ ^ 'the log kept has a gap: a compaction dropped entries before they were fetched' ].
+	(entries isNil or: [ entries size < (read at: 2) revision ]) ifTrue: [
+		^ 'the log kept has a gap: a compaction dropped entries before they were fetched; the log kept: ' , caller collectedSummary , ', the read at revision ' , (read at: 2) revision printString ].
 	configuration := (((TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames)
 		withTicksOf: someIntervals first rateBound: TesseraProfile timerRateBound)
 		withRetirementAfter: (someIntervals at: 2) inclusionLag: (someIntervals at: 3)).

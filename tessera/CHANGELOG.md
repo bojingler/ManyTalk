@@ -281,6 +281,11 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   mutating retry of a recorded key, which a lookup's observation answers; the storage-class test
   asserts it too. A query keeps `Unavailable(resourceExhausted)` (§2.4, L1041). The administrator
   confirmed the reading on 2026-12-04 (ADR-T01's notes of TM4).
+- **Fixed: the retirement run across processes lost log entries on a loaded machine**: its caller
+  fetched the committed log only at its retries, every 2 s, and the nodes once compacted the
+  prefix an inclusion record covers in between, so the history held no retirement (the full
+  check of 2026-12-04 04:30). The caller fetches the log every 100 ms between the retries, and
+  reports a log kept short of the final read's revision as a gap.
 - **Fixed: a large value's history was written in quadratic time**: the history writer, and
   `TesseraTce hexOf:`, built their text one concatenation a character, so the history of the
   largest receipt (a result at the bound) did not finish; with a `StringBuilder` it takes 12 s.

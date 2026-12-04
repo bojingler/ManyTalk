@@ -2763,7 +2763,13 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     finish in three minutes; with a `StringBuilder` it takes 12 s. And a simulated case's
     `tearDown` stops none of its world's actors: 77 cases in one process slowed down until one
     starved, which the test runner, a process per test, never shows; the exporter runs each case
-    in a process of its own. A `tearDown` that stops its world is left for later.
+    in a process of its own. A `tearDown` that stops its world is left for later. And the full
+    check of 2026-12-04 04:30 failed the retirement run across processes: its caller fetched the
+    log only every 2 s, at its retries, and on the loaded machine the nodes compacted the prefix
+    an INC covers between two fetches, so the log it kept stopped at entry 4, before the INC and
+    the RET (the nodes' own logs agreed, compacted alike). Every later fetch asked for entry 5,
+    which no node had any more. The caller now fetches every 100 ms between the retries, and a
+    log kept that does not reach the final read's revision is reported as a gap.
   - **Not yet.** The disposition period (the header names neither it nor the disposition
     bound); range closes and retired ranges (0c); the evidence for a close beyond the session's
     record; the inclusion lag itself (no wall time in the history). The shop's statement leaves
