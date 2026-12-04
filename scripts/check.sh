@@ -387,12 +387,13 @@ mkdir -p "$jit_dir"
 jit_clean=(env -u MANYTALK_JIT -u MANYTALK_JIT_STRESS -u MANYTALK_JIT_CODE_BUDGET -u MANYTALK_JIT_STATS
     -u MANYTALK_GC_STRESS -u MANYTALK_GC_FROZEN_CODE)
 # Where the JIT runs is the system's, not the binary's word (the review of ee8c30a9, finding 2): on
-# macOS on arm64 and, since slice WS-J2a, on Windows on x86-64 (Git for Windows' bash says
-# MINGW64_NT-… x86_64) the gates never skip, and C.1's notice there fails the step; elsewhere they
-# skip.
-jit_system=$(uname -sm)
+# macOS on arm64 and, since slice WS-J2a, on Windows on x86-64 the gates never skip, and C.1's
+# notice there fails the step; elsewhere they skip. Since slice WS-J2b (the review of b404578b,
+# note 5) rustc's host triple decides, the target the gates' binaries are built for: x64 Git
+# emulated on Windows on arm64 says MINGW64_NT-… x86_64 over an arm64 toolchain.
+jit_system=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
 case $jit_system in
-    "Darwin arm64" | MINGW*" x86_64" | MSYS*" x86_64" | CYGWIN*" x86_64") jit_compiles=1 ;;
+    aarch64-apple-darwin | x86_64-pc-windows-msvc) jit_compiles=1 ;;
     *) jit_compiles=0 ;;
 esac
 jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$jit_image" --parallel --jit on --eval nil 2>&1 > /dev/null \
