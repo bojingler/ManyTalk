@@ -134,6 +134,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   at the first visit to the administrator's Windows machine (ADR-036's notes of the slice list
   its runs). The flag-off path is unchanged. `docs/cli.md` names where the JIT compiles; ADR-007
   and ADR-024 record the seven `kernel32` functions.
+- **The JIT's x86-64 half run on the administrator's Windows machine, with unwind data** (ADR-036
+  F's J2; slice WS-J2b, its first visit). J2a's visit list ran on Windows on x86-64 as written: the
+  six crates' tests (every test that runs compiled code among them, none skipped), the eval with
+  the release machine's counts, the image suite under `--jit on` at 63 workers, at one and with
+  zeroed semispaces, the exit stress under a 1M budget with GC stress and the verifying binary —
+  each outcome the reference executor's —, `scripts/check.sh` whole with the JIT's gates, and the
+  ARM64 build; the process's Arbitrary Code Guard is read and the region mapped, and no run with
+  the JIT on prints C.1's notice. After the independent review of J2a, the region registers its
+  unwind data on Windows on x86-64 (`RtlAddFunctionTable`, removed by `RtlDeleteFunctionTable`),
+  so that a stack walk from compiled code or a helper reaches the frames that entered it; the ACG
+  test also meets the system's own refusal (error 1655); `scripts/check.sh` decides where the
+  JIT's gates run by rustc's host triple. No code byte changed, the arm64 bytes are J2a's, and the
+  flag-off path is unchanged; ADR-036's notes of the slice list both runs, ADR-007 and ADR-024
+  the two functions.
 
 ### Changed
 
