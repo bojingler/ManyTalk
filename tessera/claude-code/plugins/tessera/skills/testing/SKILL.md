@@ -154,8 +154,8 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
 - **Storage**: `storeQuota` (a subclass's, Appendix A's Q scaled) shrinks each voter's store, so
   that the storage classes' shares fill (§2.4): normal entries an eighth of Q, reclamation
   control 10%, readiness 5%, each from its own; past its share a write answers `#notAdmitted`
-  (`ResourceExhausted`), a lookup `#outcomeUnknown`, a query `#unavailable`
-  (`resourceExhausted`); `storage` reads each
+  (`ResourceExhausted`), a lookup or a retry of a recorded key `#outcomeUnknown`, a query
+  `#unavailable` (`resourceExhausted`); `storage` reads each
   store's bytes by class, and the world's log notes `#exhausted`.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2, the log from

@@ -56,8 +56,8 @@ TesseraStorageClassTest >> fillAt: aNode [
 
 { #category : #tests }
 TesseraStorageClassTest >> testNormalAdmissionStopsAtItsShareAndSparesTheReserves [
-	"§2.4 and §7.3 'Checkpoints withheld', with checkpoint storage taken from every voter: the home admits until the normal share is in fact full, then refuses a write — NotAdmitted(ResourceExhausted), nothing recorded —, a status lookup — OutcomeUnknown, §1.4 rule 5: a lookup belongs to an identified request — and a logged read — Unavailable(resourceExhausted) —, the normal entries never past their share. What is reserved is not spent on them: a closure, reclamation control, commits from its own share, and a new leader's allocation block, readiness, from its own, after which the new leader refuses a sale as the old one did. The replicas agree."
-	| leader filled mine var read next refusedThere carol |
+	"§2.4 and §7.3 'Checkpoints withheld', with checkpoint storage taken from every voter: the home admits until the normal share is in fact full, then refuses a write — NotAdmitted(ResourceExhausted), nothing recorded —, a status lookup and a mutating retry of a key it recorded, which a status observation answers — OutcomeUnknown, §1.4 rule 5: both belong to an identified mutating request, whose authoritative lookup cannot be completed, and L781 makes Unavailable no substitute there (the administrator's reading of §2.4's 'reads', 2026-12-04) — and a strict read — Unavailable(resourceExhausted) —, the normal entries never past their share. What is reserved is not spent on them: a closure, reclamation control, commits from its own share, and a new leader's allocation block, readiness, from its own, after which the new leader refuses a sale as the old one did. The replicas agree."
+	| leader filled mine var read var retry next refusedThere carol |
 	leader := self leader.
 	self withholdAll: true.
 	self assert: (self submit: (self attempt: #replenish: with: #(50) token: 'r1' session: bob attempt: 1) at: leader) isCommitted.
@@ -71,6 +71,12 @@ TesseraStorageClassTest >> testNormalAdmissionStopsAtItsShareAndSparesTheReserve
 		(read isNil or: [ read kind ~= #outcomeUnknown ]) ifTrue: [
 			read := self lookUp: (self attempt: #sellOneFor: with: { 'u' , i printString } token: 'u' , i printString session: alice attempt: 1) at: leader ] ].
 	self assert: read kind equals: #outcomeUnknown.
+	1 to: 100 do: [ :i |
+		(retry isNil or: [ retry kind ~= #outcomeUnknown ]) ifTrue: [
+			retry := self sell: filled first first attempt: 1 + i at: leader.
+			retry kind = #outcomeUnknown ifFalse: [
+				self assert: retry isCommitted description: 'a retry of a recorded sale is answered its record while there is room' ] ] ].
+	self assert: retry kind equals: #outcomeUnknown.
 	self assert: (self queryAt: leader selector: #count with: #()) kind equals: #unavailable.
 	mine := self storageAt: leader.
 	self assert: (mine at: 2) <= (self share: #normal).

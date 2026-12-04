@@ -84,8 +84,8 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
 - shrink each voter's store (`storeQuota`, Appendix A's Q scaled, 64 MiB by default) to reach
   the storage classes' shares (§2.4): normal entries an eighth of Q, reclamation control 10%,
   readiness 5%, each from its own; past its share a write is answered `#notAdmitted`
-  (`ResourceExhausted`), a status lookup `#outcomeUnknown` and a query `#unavailable`
-  (`resourceExhausted`), and `storage` reads
+  (`ResourceExhausted`), a status lookup or a retry of a recorded key `#outcomeUnknown`, and a
+  query `#unavailable` (`resourceExhausted`), and `storage` reads
   each store's bytes by class (`{ node. normal. reclamation. readiness. used. quota }`); the
   world's `log` notes `#exhausted` with the entry's type;
 - the group runs under the leases of fencing mechanism 3 (§6.4.3), granted by the case's identity

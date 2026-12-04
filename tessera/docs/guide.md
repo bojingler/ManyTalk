@@ -106,15 +106,15 @@ The profile P0-default-22's bounds hold (`TesseraProfile`), and a turn that pass
 `NotAdmitted` and records nothing: at most sixteen effects or 64 KiB of encoded instructions, a
 result of 64 KiB, a transition charged 960 KiB (R5.5), an entry of 1 MiB, 1,000,000 steps of
 work (`LimitExceeded(turnWork)`; the port's steps, not edition 16's bytecodes, so the numbers are
-not identical under both executors). A turn with effects is
-also refused, `NotAdmitted(OutboxBacklogExceeded)`, when its outbox items do not fit what is left
-of the home's outbox quota (32 MiB of pending items, §2.4); a turn without effects is not. The
-group's storage is shared out by class (§2.4): requests and reads may fill an eighth of each
-voter's store, and past it a request is `NotAdmitted(ResourceExhausted)`, a status lookup
-`OutcomeUnknown` and a query `Unavailable(resourceExhausted)` until a checkpoint lets the voters
-drop their logs' prefix; retirement, closing sessions and a new leader's readiness have shares of
-their own. A turn's cost grows with what it writes, not with the size of its home
-([modelling.md](modelling.md)).
+not identical under both executors). A turn with effects is also refused,
+`NotAdmitted(OutboxBacklogExceeded)`, when its outbox items do not fit what is left of the home's
+outbox quota (32 MiB of pending items, §2.4); a turn without effects is not. The group's storage
+is shared out by class (§2.4): requests and reads may fill an eighth of each voter's store. Past
+it, until a checkpoint lets the voters drop their logs' prefix, a request is
+`NotAdmitted(ResourceExhausted)`, a status lookup or a retry of a request already recorded
+`OutcomeUnknown` (§1.4 rule 5), and a query `Unavailable(resourceExhausted)`. Retirement, closing
+sessions and a new leader's readiness have shares of their own. A turn's cost grows with what it
+writes, not with the size of its home ([modelling.md](modelling.md)).
 
 ## Where to go next
 

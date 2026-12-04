@@ -2271,7 +2271,9 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     `Unavailable(resourceExhausted)` (L1041); a status lookup `OutcomeUnknown` (§1.4 rule 5: a
     lookup belongs to an identified request, and L781 makes `Unavailable` no substitute for
     `OutcomeUnknown` there; the lookup answered `Unavailable` until 4g, when the checker written
-    apart refused it); a retry waiting with a lookup is answered as the lookup is.
+    apart refused it); a retry waiting with a lookup, a mutating retry of a key the applied state
+    records, is answered as the lookup is, `OutcomeUnknown`. The administrator confirmed this
+    reading on 2026-12-04 (TM4's notes).
     The IDs a refused evaluation took stay burned. Control work
     refused waits: a checkpoint, a retirement or a compaction is asked for again at the next
     wake, an INC when the copies are next asked after, a tick at the next tick; no evidence is
@@ -2750,8 +2752,9 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     session run after its close), stale reads (§2.3, L1000–L1008) and every response kind the
     runs give. Its one refusal of the 77 was a finding against the home: a status lookup past
     the normal storage share answered `Unavailable(resourceExhausted)`, where §1.4 rule 5 and
-    L781 ask for `OutcomeUnknown` (§2.4's "use `Unavailable` … for reads" is a query's, and
-    lists retry lookups apart from strict reads); fixed in `TesseraHome exhaustedResponseFor:`.
+    L781 ask for `OutcomeUnknown`; fixed in `TesseraHome exhaustedResponseFor:`. (§2.4's "use
+    `Unavailable` … for reads" seemed to cover the lookup; the administrator's answer is in TM4's
+    notes.)
     Where the brief and the specification differed the agent followed the specification: no
     rule makes a stale read newer than an earlier one on its connection without a minimum
     (L1008).
@@ -3122,6 +3125,18 @@ tree.
   `tearDown` that stops its world, stay open (the roadmap's "Left open by TM3 and TM4").
 - **Found by the checker written apart** and fixed: a status lookup refused for storage answered
   `Unavailable` where §1.4 rule 5 asks for `OutcomeUnknown` (4g, above).
+- **The administrator's answer on §2.4 L1041** (2026-12-04). Its "reads" meant every logged
+  read, and a retry lookup is one. But a retry lookup belongs to an identified mutating request,
+  so where its observation cannot be logged, §1.4 rule 5 asks for `OutcomeUnknown(id)`: "the
+  necessary authoritative lookup cannot be completed". And L781 says `Unavailable` "is not a
+  substitute for `OutcomeUnknown` on an identified mutating request". The same holds for a
+  mutating retry that a lookup's observation would answer. Two smaller gaps came with it: "or
+  equivalent" leaves a strict read's response undefined, and a refused write has no named reason,
+  where every other refusal §2.5 allows has a name and a condition (§2.5 L1107 lets §2.4's
+  refusals conform "while the budget is in fact full" without naming them). The home already
+  answered so (the storage-class test asserts the retry since this answer). The text's revision
+  is the administrator's; the port names the two meanwhile `Unavailable(resourceExhausted)` and
+  `NotAdmitted(ResourceExhausted)`, and follows the revised names when the text comes.
 - **Proposed** for the administrator and still open: TM3's two (`run --data-dir`'s lock, and
   files opened without following a link).
 - **Decisions** taken within TM4: the branch's T37 to T47.

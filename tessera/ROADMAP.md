@@ -127,3 +127,8 @@ are named in ADR-T01's notes of TM2:
 - Appendix A's coalescing row bounds waiting attempts per key, where §6.2 bounds each group;
 - §6.2 sheds past the group bound with `QueueFull`, which L1094 lets conform only while the queue
   is full.
+
+Answered: §2.4 L1041's "reads", raised in TM4. The administrator answered on 2026-12-04 (ADR-T01's
+notes of TM4): a retry lookup is a logged read, but §1.4 rule 5 makes it `OutcomeUnknown`, as the
+home answers. The revised text, which also names a strict read's response and a refused write's
+reason, is the administrator's; the port takes its names when it comes.

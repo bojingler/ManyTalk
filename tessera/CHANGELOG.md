@@ -277,8 +277,10 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
 - **Fixed: a status lookup refused for storage is `OutcomeUnknown`** (found by the checker
   written apart; §1.4 rule 5, L781): past the normal share a lookup was answered
   `Unavailable(resourceExhausted)`, as a query is; a lookup belongs to an identified request,
-  and the home that cannot give its authoritative status answers `OutcomeUnknown`. A query keeps
-  `Unavailable(resourceExhausted)` (§2.4, L1041).
+  and the home that cannot give its authoritative status answers `OutcomeUnknown`. So does a
+  mutating retry of a recorded key, which a lookup's observation answers; the storage-class test
+  asserts it too. A query keeps `Unavailable(resourceExhausted)` (§2.4, L1041). The administrator
+  confirmed the reading on 2026-12-04 (ADR-T01's notes of TM4).
 - **Fixed: a large value's history was written in quadratic time**: the history writer, and
   `TesseraTce hexOf:`, built their text one concatenation a character, so the history of the
   largest receipt (a result at the bound) did not finish; with a `StringBuilder` it takes 12 s.

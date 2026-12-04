@@ -73,7 +73,7 @@ A caller below the façade — a raw delivery (`Tessera attemptOn:…`), another
 | `#read` | yes | a strict query's result; `revision` its observation's | done |
 | `#queryFailed` | yes | the query failed, ordered after a `NoOp` | done |
 | `#mutationRequiresRequest` | yes | the query would change the home, ordered after a `NoOp` | use a request |
-| `#unavailable` | no | no service now; a deposed leader answers its queries so, and a home whose storage for logged reads is full answers a query `resourceExhausted` (§2.4; a status lookup it answers `#outcomeUnknown`, §1.4 rule 5) | read again later |
+| `#unavailable` | no | no service now; a deposed leader answers its queries so, and a home whose storage for logged reads is full answers a query `resourceExhausted` (§2.4; a status lookup, or a retry of a request it recorded, it answers `#outcomeUnknown`, §1.4 rule 5) | read again later |
 | `#stale` | — | a stale read's result at `revision` of one replica, `text` { timeline. lineage } (T25) | use it as of that revision |
 | `#noCachedValue` | no | the replica has not reached the minimum position asked | another replica, or later |
 

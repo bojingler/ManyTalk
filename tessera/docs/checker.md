@@ -278,9 +278,12 @@ an entry's evaluation left waiting, L2886) is found by the progress check alone.
     statement of issuance naming the requester, which the format does not carry.
   - A stale read's revision is one the log holds, from its first entry; revision 0, before the
     home's first entry, is no applied state (`noCachedValue`).
-  - A status lookup is not a read in §2.4's sense ("use `Unavailable(resourceExhausted)` or
-    equivalent for reads"): §1.4 governs it, and a lookup the home cannot complete is answered
-    `OutcomeUnknown` (rule 5).
+  - A status lookup is a logged read, but it belongs to an identified mutating request, and so
+    does a retry that a lookup's observation answers: §1.4 governs both, and one the home cannot
+    complete is answered `OutcomeUnknown` (rule 5; L781 makes `Unavailable` no substitute there).
+    §2.4's "use `Unavailable(resourceExhausted)` or equivalent for reads" is a strict read's. The
+    administrator confirmed this reading on 2026-12-04: "reads" there meant every logged read,
+    and the text is to be clarified.
   - In a receipt, the key's token is the UTF-8 of a String token; the caller identity and the
     manifest identity are checked for their form only.
   - A failing query is confirmed by a `NoOp` at `maxBatch = 1`; with batches, by any entry.
