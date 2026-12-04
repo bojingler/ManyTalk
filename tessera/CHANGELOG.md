@@ -27,6 +27,19 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   it changed — a damaged record is always checked — instead of at every read, so that the long
   simulated cases stay within `manytalk test`'s step budget under the reference executor; the
   project's tests take 66 s there where they took 85 s.
+- **Two homes in one simulated group** (slice 5a2; §1.1.2, T50): the simulated world opens
+  every home asked of it in its group, and each voter runs a replica of each, named
+  `{ node. home }`. A voter's commit, election, loss of leadership and crash reach all its
+  replicas. A test names the home it addresses (`invoke:operation:node:home:at:replyTo:`,
+  `homeOf:home:`, `checkpoint:home:at:`), and the world's selectors that name none mean the
+  home opened first, so TM2 to TM4's cases run unchanged. `TesseraSeveralHomesTest` runs two
+  homes: each commits its own, a crash and a restart, compaction, and a follower that installs
+  both homes' copies.
+- **A home's inclusion record compacts what every home's copy covers** (slice 5a2; L1020): the
+  voter drops its log's prefix through the least of the record's cut and the other homes'
+  copies, where its copy of that home covers the cut (`compactThrough:home:by:`). Before, two
+  homes that checkpointed at different times kept the log from ever being compacted again.
+  With one home nothing changes.
 
 ### Under the hood
 

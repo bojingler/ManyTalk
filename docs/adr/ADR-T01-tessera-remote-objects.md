@@ -3322,3 +3322,31 @@ waits that would have spent none of the budget were tried and dropped: a child t
 the test's place spends as much, and a wait that sleeps on the reference executor's virtual
 clock wakes only when nothing else can run, never while a home polls in its turn, as homes do
 between runs.
+
+**Slice 5a2, several homes in the simulated world (2026-12-04).** `TesseraWorld` hosts every
+home opened in its group. `openHome:replyTo:` opens one more each time, and a home open already
+is answered `#alreadyOpen`. It keeps the configuration by home (`configurations`, and
+`homeOrder` for the order homes opened), spawns the home's replica on every voter that is up,
+and tells every store the group's homes (`homes:`); a voter's boot spawns a replica of each
+home. A replica is named by the key `{ node. home }`, a read-only Array, which hashes by
+content: the replica actors, their waiting proposals, their inboxes and the baton are kept by
+it, and every event for a replica names it. A voter's own events (`#net`, `#timer`,
+`#validate`, the leases') keep naming the voter, and a suspension puts off both kinds by the
+voter. A voter's commit tells each of its replicas to apply, its election tells each, its loss
+of leadership answers each one's waiting proposal `#lost`, and its crash ends all of them; a
+crash point met in one replica crashes the voter. `TesseraWorldAddress` gains the home, and
+`TesseraWorldLogPort` names its replica in every call. The world's selectors that name no home
+mean the home opened first, so that the cases of TM2 to TM4 run unchanged: with one home the
+world draws nothing more and schedules the same events. A form that names the home stands
+beside each (`invoke:operation:node:home:at:replyTo:`, `homeOf:home:`, `checkpoint:home:at:`).
+The inclusion lag is measured per home: an inclusion record ends the wait of its own home's
+completions only. The history stays the first home's until the format's version 3 (slice 5a4).
+
+The two-home cases found a gap in 5a1's compaction. A store dropped its prefix only when every
+home's copy covered the inclusion record's cut; once two homes checkpoint at different times,
+the later home's record lies past the earlier home's copy, and the log was never compacted
+again. A home's inclusion record now compacts through the least of its cut and the other
+homes' copies (`compactThrough:home:by:`, in both stores), provided the store's own copy of that
+home covers the cut, as TM4 required of its one home. With one home this is the rule as before;
+with several it is the ROADMAP's "lowest cut of its homes". A node process still
+runs one home until the run across processes (slice 5i), so its loop keeps `compactThrough:by:`.

@@ -576,3 +576,21 @@ TesseraFileStoreTest >> testEachHomeOfTheGroupHasACopyOfItsOwn [
 	disk damage: (again checkpointPathOf: 2) at: 5.
 	self assert: (self storeWith: 200) isStopped
 ]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testAHomesInclusionCompactsAsFarAsEveryCopyCovers [
+	"TM5's slice 5a2 (L1020), as for TesseraMemoryStore: a home's inclusion record compacts the log where my copy of that home covers its cut, and only through the least cut of every home's copy; nothing while one home has none. A reopen finds the base."
+	| store again |
+	store := self fill: (self storeWith: 200) count: 7.
+	store homes: #(1 2).
+	store putCheckpoint: #[1 2] home: 1 cut: 3 by: #w.
+	self assert: (store compactThrough: 3 home: 1 by: #w) equals: 0.
+	store putCheckpoint: #[3 4] home: 2 cut: 6 by: #w.
+	self assert: (store compactThrough: 7 home: 2 by: #w) equals: 0.
+	self assert: (store compactThrough: 6 home: 2 by: #w) equals: 3.
+	store putCheckpoint: #[5 6] home: 1 cut: 7 by: #w.
+	self assert: (store compactThrough: 7 home: 1 by: #w) equals: 6.
+	again := self storeWith: 200.
+	self deny: again isStopped.
+	self assert: again base equals: 6
+]

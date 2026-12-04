@@ -166,3 +166,22 @@ TesseraSimulationTest >> testAStoreKeepsACopyPerHome [
 	self should: [ store coveredCut ] raise: TesseraLogFault.
 	self assert: store isStopped
 ]
+
+{ #category : #tests }
+TesseraSimulationTest >> testAHomesInclusionCompactsAsFarAsEveryCopyCovers [
+	"TM5's slice 5a2 (L1020): a home's inclusion record compacts the log where the store's copy of that home covers its cut, and only through the least cut of every home's copy; nothing while one home has none. So a later home's record compacts what the earlier one's copy covers."
+	| store |
+	store := TesseraMemoryStore node: 1 quota: 10000.
+	store attach: 1.
+	1 to: 8 do: [ :i | store append: (self entry: i term: 1 payload: #[1]) by: 1 ].
+	store homes: #(1 2).
+	store putCheckpoint: #[1] home: 1 cut: 3 by: 1.
+	self assert: (store compactThrough: 3 home: 1 by: 1) equals: 0.
+	store putCheckpoint: #[2] home: 2 cut: 6 by: 1.
+	self assert: (store compactThrough: 7 home: 2 by: 1) equals: 0.
+	self assert: (store compactThrough: 6 home: 2 by: 1) equals: 3.
+	self assert: (store compactThrough: 6 by: 1) equals: 3.
+	store putCheckpoint: #[1 1] home: 1 cut: 8 by: 1.
+	self assert: (store compactThrough: 8 home: 1 by: 1) equals: 6.
+	self assert: (store termAt: 6) equals: 1
+]

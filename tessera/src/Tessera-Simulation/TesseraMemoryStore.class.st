@@ -487,3 +487,15 @@ TesseraMemoryStore >> checkpointManifests [
 		(self checkpointManifestOf: home) ifNotNil: [ :manifest | found add: manifest ] ].
 	^ found asArray asReadOnlyCopy
 ]
+
+{ #category : #checkpoints }
+TesseraMemoryStore >> compactThrough: aCut home: aHome by: anIncarnation [
+	"Drop the entries through aCut, the cut of aHome's qualifying checkpoint (its inclusion record's, §1.5, §5.1), when my verified copy of aHome covers it, and only as far as the copy of every home of my group covers (coveredCut): through the least of aCut and the other homes' cuts, nothing while one home has no copy, so that the group's log keeps whatever one of its homes still needs (L1020; TM5's slice 5a2). Each home's inclusion record thus compacts what all have covered, whichever home checkpointed last; with one home this is compactThrough:by:. Answers my base."
+	| own covered |
+	self checkWriter: anIncarnation.
+	own := self checkpointManifestOf: aHome.
+	(own notNil and: [ (own at: 2) >= aCut ]) ifFalse: [ ^ base ].
+	covered := self coveredCut.
+	covered isNil ifTrue: [ ^ base ].
+	^ self compactThrough: (aCut min: covered) by: anIncarnation
+]
