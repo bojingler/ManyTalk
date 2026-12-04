@@ -13,10 +13,23 @@
 //! `unsafe extern "C"` block from `libSystem`, which every executable links, and called in one
 //! `unsafe` block with its `// SAFETY:` comment (ADR-007's amendment of slice WS-J1a).
 //!
-//! **Elsewhere** — Windows (its dual mapping, C.3, is slice J2's), macOS on x86-64, Linux (nothing
-//! ships for Linux) — [`CodeRegion::new`] answers [`Refused`] and the JIT stays off with one
-//! notice (C.1). A system that refuses the mapping (a hardened runtime without the `allow-jit`
-//! entitlement answers `EINVAL`, C.5 item 6) is refused the same way, never retried.
+//! **Windows** (C.3, C.4; slice WS-J2a): one section backed by the paging file
+//! (`CreateFileMappingW` with `PAGE_EXECUTE_READWRITE | SEC_COMMIT`, charged to the commit limit
+//! whole), mapped twice by `MapViewOfFileEx` — writable (`FILE_MAP_WRITE`) for the compiler and
+//! executable (`FILE_MAP_READ | FILE_MAP_EXECUTE`) for the workers — and its handle closed: no
+//! view is both writable and executable, for any thread. Code is written through the writable
+//! view, `FlushInstructionCache` makes each published range of the executable one coherent, both
+//! views are unmapped when dropped (`UnmapViewOfFile`). First the ACG test: a process whose
+//! `ProcessDynamicCodePolicy` prohibits dynamic code (`GetProcessMitigationPolicy`), or a call
+//! that answers `ERROR_DYNAMIC_CODE_BLOCKED` (1655), is refused. The functions are kernel32's,
+//! declared by hand with `raw-dylib` as `windows.rs`'s are (ADR-024). **Windows on arm64** is
+//! refused before any call (ADR-036 B.9's choice of slice WS-J2a: no machine runs its tests),
+//! while the same calls compile for it.
+//!
+//! **Elsewhere** — macOS on x86-64 (no target), Linux (nothing ships for Linux) —
+//! [`CodeRegion::new`] answers [`Refused`] and the JIT stays off with one notice (C.1). A system
+//! that refuses the mapping (a hardened runtime without the `allow-jit` entitlement answers
+//! `EINVAL`, C.5 item 6) is refused the same way, never retried.
 
 use std::fmt;
 
@@ -47,18 +60,21 @@ pub enum RegionError {
 ///
 /// # The contract (C.1, C.2)
 ///
-/// - **W^X.** The region is never writable and executable for one thread at once: `write`
-///   switches the calling thread's protection off for the copy and on again before it returns,
-///   and the copy is the standard library's, never code of the region. Other threads execute the
-///   region meanwhile, their protection untouched.
+/// - **W^X.** The region is never writable and executable for one thread at once: on macOS
+///   `write` switches the calling thread's protection off for the copy and on again before it
+///   returns, and the copy is the standard library's, never code of the region, other threads
+///   executing the region meanwhile, their protection untouched; on Windows `write` copies through
+///   a view that is not executable, and the view that executes is never writable.
 /// - **Write-once.** `write` refuses an offset below the published part, so no byte a thread may
 ///   execute changes.
 /// - **Coherence.** `publish` makes the instructions of the range coherent before it returns;
 ///   code is executed only after its publication (the caller's half: it enters the region only at
 ///   addresses below [`published`](Self::published), through its own `unsafe`).
 pub struct CodeRegion {
-    /// The region's first byte.
+    /// The region's first byte, where its code executes.
     base: usize,
+    /// Where its bytes are written: `base` on macOS, the writable view's first byte on Windows.
+    write_base: usize,
     /// Its size in bytes.
     len: usize,
     /// The bytes published so far, from the base.
@@ -72,9 +88,10 @@ impl CodeRegion {
         if len == 0 {
             return Err(Refused("an empty code region".to_string()));
         }
-        let base = imp::map(len)?;
+        let (base, write_base) = imp::map(len)?;
         Ok(CodeRegion {
             base,
+            write_base,
             len,
             published: 0,
         })
@@ -106,7 +123,8 @@ impl CodeRegion {
     }
 
     /// Writes `bytes` at offset `at`, at or above the published part, with the calling thread's
-    /// write protection off for the copy alone (the contract's W^X).
+    /// write protection off for the copy alone on macOS, through the writable view on Windows (the
+    /// contract's W^X).
     pub fn write(&mut self, at: usize, bytes: &[u8]) -> Result<(), RegionError> {
         if at < self.published {
             return Err(RegionError::Published);
@@ -114,7 +132,7 @@ impl CodeRegion {
         if at.checked_add(bytes.len()).is_none_or(|end| end > self.len) {
             return Err(RegionError::Full);
         }
-        imp::write(self.base + at, bytes);
+        imp::write(self.write_base + at, bytes);
         Ok(())
     }
 
@@ -153,7 +171,7 @@ impl Drop for CodeRegion {
     fn drop(&mut self) {
         // The region's own parts, returned once; whoever executes its code keeps the region alive
         // meanwhile (the JIT owns it and drops it after its last entry).
-        imp::unmap(self.base, self.len);
+        imp::unmap(self.base, self.write_base, self.len);
     }
 }
 
@@ -161,6 +179,7 @@ impl fmt::Debug for CodeRegion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CodeRegion")
             .field("base", &format_args!("{:#x}", self.base))
+            .field("write_base", &format_args!("{:#x}", self.write_base))
             .field("len", &self.len)
             .field("published", &self.published)
             .finish()
@@ -203,7 +222,8 @@ mod imp {
         fn sys_icache_invalidate(start: *mut c_void, len: usize);
     }
 
-    pub(super) fn map(len: usize) -> Result<usize, Refused> {
+    /// The mapping's first byte, where its code both executes and is written.
+    pub(super) fn map(len: usize) -> Result<(usize, usize), Refused> {
         // SAFETY: a call without arguments that answers whether the switch exists.
         if unsafe { pthread_jit_write_protect_supported_np() } != 1 {
             return Err(Refused(
@@ -229,7 +249,7 @@ mod imp {
                 std::io::Error::last_os_error()
             )));
         }
-        Ok(start as usize)
+        Ok((start as usize, start as usize))
     }
 
     pub(super) fn write(at: usize, bytes: &[u8]) {
@@ -252,7 +272,7 @@ mod imp {
         unsafe { sys_icache_invalidate(at as *mut c_void, len) };
     }
 
-    pub(super) fn unmap(base: usize, len: usize) {
+    pub(super) fn unmap(base: usize, _write_base: usize, len: usize) {
         // SAFETY: `base` and `len` are the mapping `map` made, returned once, from the region's
         // drop; nothing executes or reads the region afterwards (the JIT that owns it is gone).
         // A failure leaves the pages mapped, which nothing reaches: ignored, as `Mapping`'s is.
@@ -260,28 +280,221 @@ mod imp {
     }
 }
 
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(windows)]
+mod imp {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    use super::Refused;
+
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        /// `HANDLE GetCurrentProcess(void)`: the process's pseudo-handle, never closed.
+        fn GetCurrentProcess() -> *mut c_void;
+        /// `BOOL GetProcessMitigationPolicy(HANDLE hProcess, PROCESS_MITIGATION_POLICY
+        /// MitigationPolicy, PVOID lpBuffer, SIZE_T dwLength)`.
+        fn GetProcessMitigationPolicy(
+            h_process: *mut c_void,
+            mitigation_policy: i32,
+            lp_buffer: *mut c_void,
+            dw_length: usize,
+        ) -> i32;
+        /// `HANDLE CreateFileMappingW(HANDLE hFile, LPSECURITY_ATTRIBUTES
+        /// lpFileMappingAttributes, DWORD flProtect, DWORD dwMaximumSizeHigh, DWORD
+        /// dwMaximumSizeLow, LPCWSTR lpName)`: null on failure.
+        fn CreateFileMappingW(
+            h_file: *mut c_void,
+            lp_file_mapping_attributes: *const c_void,
+            fl_protect: u32,
+            dw_maximum_size_high: u32,
+            dw_maximum_size_low: u32,
+            lp_name: *const u16,
+        ) -> *mut c_void;
+        /// `LPVOID MapViewOfFileEx(HANDLE hFileMappingObject, DWORD dwDesiredAccess, DWORD
+        /// dwFileOffsetHigh, DWORD dwFileOffsetLow, SIZE_T dwNumberOfBytesToMap, LPVOID
+        /// lpBaseAddress)`: null on failure.
+        fn MapViewOfFileEx(
+            h_file_mapping_object: *mut c_void,
+            dw_desired_access: u32,
+            dw_file_offset_high: u32,
+            dw_file_offset_low: u32,
+            dw_number_of_bytes_to_map: usize,
+            lp_base_address: *mut c_void,
+        ) -> *mut c_void;
+        /// `BOOL UnmapViewOfFile(LPCVOID lpBaseAddress)`.
+        fn UnmapViewOfFile(lp_base_address: *const c_void) -> i32;
+        /// `BOOL CloseHandle(HANDLE hObject)`.
+        fn CloseHandle(h_object: *mut c_void) -> i32;
+        /// `BOOL FlushInstructionCache(HANDLE hProcess, LPCVOID lpBaseAddress, SIZE_T dwSize)`.
+        fn FlushInstructionCache(
+            h_process: *mut c_void,
+            lp_base_address: *const c_void,
+            dw_size: usize,
+        ) -> i32;
+    }
+
+    /// `ProcessDynamicCodePolicy` (`PROCESS_MITIGATION_POLICY`'s 2).
+    const PROCESS_DYNAMIC_CODE_POLICY: i32 = 2;
+    /// `PROCESS_MITIGATION_DYNAMIC_CODE_POLICY`'s first flag, `ProhibitDynamicCode`: ACG.
+    const PROHIBIT_DYNAMIC_CODE: u32 = 1;
+    /// `INVALID_HANDLE_VALUE`: a section backed by the paging file.
+    const INVALID_HANDLE_VALUE: *mut c_void = usize::MAX as *mut c_void;
+    const PAGE_EXECUTE_READWRITE: u32 = 0x40;
+    const SEC_COMMIT: u32 = 0x0800_0000;
+    const FILE_MAP_WRITE: u32 = 0x0002;
+    const FILE_MAP_READ: u32 = 0x0004;
+    const FILE_MAP_EXECUTE: u32 = 0x0020;
+    /// `ERROR_DYNAMIC_CODE_BLOCKED`: the process's ACG refused executable memory.
+    const ERROR_DYNAMIC_CODE_BLOCKED: i32 = 1655;
+
+    fn acg() -> Refused {
+        Refused(
+            "the process prohibits dynamic code (Windows' Arbitrary Code Guard, \
+             ProcessDynamicCodePolicy)"
+                .to_string(),
+        )
+    }
+
+    /// A refusal for the call `what`, which failed with the thread's last error.
+    fn failed(what: &str) -> Refused {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_DYNAMIC_CODE_BLOCKED) {
+            acg()
+        } else {
+            Refused(format!(
+                "the system refused a code region: {what} failed ({error})"
+            ))
+        }
+    }
+
+    /// The executable view's first byte and the writable view's.
+    pub(super) fn map(len: usize) -> Result<(usize, usize), Refused> {
+        // ADR-036 B.9 (slice WS-J2a): no machine runs Windows on arm64's tests; what follows
+        // compiles for it all the same.
+        if cfg!(target_arch = "aarch64") {
+            return Err(Refused(
+                "the JIT is not built for Windows on arm64 in this release (ADR-036 B.9)"
+                    .to_string(),
+            ));
+        }
+        let mut policy = 0u32;
+        // SAFETY: the process's pseudo-handle, and a buffer of the 4 bytes
+        // `PROCESS_MITIGATION_DYNAMIC_CODE_POLICY` is (one `DWORD` of flags), which the call
+        // writes and nothing else reads meanwhile.
+        let read = unsafe {
+            GetProcessMitigationPolicy(
+                GetCurrentProcess(),
+                PROCESS_DYNAMIC_CODE_POLICY,
+                ptr::from_mut(&mut policy).cast(),
+                size_of::<u32>(),
+            )
+        };
+        // A call that fails tells nothing: the mapping's own answer says it then.
+        if read != 0 && policy & PROHIBIT_DYNAMIC_CODE != 0 {
+            return Err(acg());
+        }
+        let size = len as u64;
+        // SAFETY: a new unnamed section backed by the paging file (no file handle, no security
+        // attributes, no name): it touches no memory of the process.
+        let section = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                ptr::null(),
+                PAGE_EXECUTE_READWRITE | SEC_COMMIT,
+                (size >> 32) as u32,
+                size as u32,
+                ptr::null(),
+            )
+        };
+        if section.is_null() {
+            return Err(failed("CreateFileMappingW"));
+        }
+        // SAFETY: views of the whole section just made, at addresses the system chooses (null
+        // hint): they replace no mapping of the process.
+        let writable =
+            unsafe { MapViewOfFileEx(section, FILE_MAP_WRITE, 0, 0, len, ptr::null_mut()) };
+        let refusal = writable
+            .is_null()
+            .then(|| failed("MapViewOfFileEx (writable)"));
+        let executable = if refusal.is_none() {
+            // SAFETY: as above.
+            unsafe {
+                MapViewOfFileEx(
+                    section,
+                    FILE_MAP_READ | FILE_MAP_EXECUTE,
+                    0,
+                    0,
+                    len,
+                    ptr::null_mut(),
+                )
+            }
+        } else {
+            ptr::null_mut()
+        };
+        let refusal = refusal.or_else(|| {
+            executable
+                .is_null()
+                .then(|| failed("MapViewOfFileEx (executable)"))
+        });
+        // SAFETY: the section's handle, closed once: the views keep the section alive. A failure
+        // leaves a handle nothing uses: ignored.
+        let _ = unsafe { CloseHandle(section) };
+        if let Some(refusal) = refusal {
+            if !writable.is_null() {
+                // SAFETY: the view just made, which nothing else knows of.
+                let _ = unsafe { UnmapViewOfFile(writable) };
+            }
+            return Err(refusal);
+        }
+        Ok((executable as usize, writable as usize))
+    }
+
+    pub(super) fn write(at: usize, bytes: &[u8]) {
+        // SAFETY: `CodeRegion::write` checked that the range lies inside the writable view `map`
+        // made and above its published part, whose bytes in the executable view no thread
+        // executes; the source is a borrowed slice of ordinary memory, which cannot overlap the
+        // view.
+        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len()) };
+    }
+
+    pub(super) fn make_coherent(at: usize, len: usize) {
+        // SAFETY: `at..at + len` lies inside the executable view (`CodeRegion::publish` checked
+        // its end); the call changes no memory, only the processor's view of the instructions. A
+        // failure (never seen) leaves the bytes as written, which x86-64 executes coherently.
+        let _ = unsafe { FlushInstructionCache(GetCurrentProcess(), at as *const c_void, len) };
+    }
+
+    pub(super) fn unmap(base: usize, write_base: usize, _len: usize) {
+        // SAFETY: the two views `map` made, unmapped once, from the region's drop; nothing executes
+        // or writes them afterwards (the JIT that owns the region is gone). A failure leaves a view
+        // mapped that nothing reaches: ignored, as the macOS arm's is.
+        unsafe {
+            let _ = UnmapViewOfFile(base as *const c_void);
+            let _ = UnmapViewOfFile(write_base as *const c_void);
+        }
+    }
+}
+
+#[cfg(not(any(all(target_os = "macos", target_arch = "aarch64"), windows)))]
 mod imp {
     use super::Refused;
 
-    pub(super) fn map(_len: usize) -> Result<usize, Refused> {
-        Err(Refused(if cfg!(windows) {
-            "Windows' executable memory comes with slice J2".to_string()
-        } else {
-            "the JIT compiles for arm64 on macOS alone".to_string()
-        }))
+    pub(super) fn map(_len: usize) -> Result<(usize, usize), Refused> {
+        Err(Refused(
+            "the JIT compiles for macOS on arm64 and Windows on x86-64 alone".to_string(),
+        ))
     }
 
     pub(super) fn write(_at: usize, _bytes: &[u8]) {
-        unreachable!("no region is made off macOS on arm64")
+        unreachable!("no region is made here")
     }
 
     pub(super) fn make_coherent(_at: usize, _len: usize) {
-        unreachable!("no region is made off macOS on arm64")
+        unreachable!("no region is made here")
     }
 
-    pub(super) fn unmap(_base: usize, _len: usize) {
-        unreachable!("no region is made off macOS on arm64")
+    pub(super) fn unmap(_base: usize, _write_base: usize, _len: usize) {
+        unreachable!("no region is made here")
     }
 }
 
@@ -290,11 +503,14 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ))]
     fn writes_go_above_the_published_part_and_within_the_region() {
-        let mut region = CodeRegion::new(1 << 16).expect("a MAP_JIT region (ADR-036 C.5 item 2)");
+        let mut region = CodeRegion::new(1 << 16).expect("a code region (ADR-036 C.5 item 2)");
         assert_eq!(region.published(), 0);
-        // `mov w0, #42; ret`, little-endian.
+        // arm64's `mov w0, #42; ret`, little-endian (never executed here).
         let code = [0x40, 0x05, 0x80, 0x52, 0xC0, 0x03, 0x5F, 0xD6];
         region.write(0, &code).unwrap();
         region.publish(code.len()).unwrap();
@@ -319,8 +535,27 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    fn the_region_is_refused_off_macos_on_arm64() {
+    #[cfg(not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    )))]
+    fn the_region_is_refused_where_the_jit_does_not_compile() {
         assert!(CodeRegion::new(1 << 16).is_err());
+    }
+
+    /// On Windows the two views are distinct, and what is written through the writable one reads
+    /// back through the executable one (C.3's dual mapping; slice WS-J2a).
+    #[test]
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn the_writable_view_writes_what_the_executable_view_reads() {
+        let mut region = CodeRegion::new(1 << 16).expect("a dual-mapped region (ADR-036 C.3)");
+        assert_ne!(region.base, region.write_base);
+        // `mov eax, 42; ret`.
+        let code = [0xB8, 0x2A, 0x00, 0x00, 0x00, 0xC3];
+        region.write(0, &code).unwrap();
+        region.publish(code.len()).unwrap();
+        // SAFETY: the executable view is mapped readable and `publish` covered these bytes.
+        let read = unsafe { std::slice::from_raw_parts(region.base() as *const u8, code.len()) };
+        assert_eq!(read, &code);
     }
 }
