@@ -54,9 +54,10 @@ Appendix B are beyond this plan's horizon.
   and an answer that a rise of the floor drops named again by the next request (5g, L2297's
   repeat). L2297's first part needs a member collected after a supplier applied the answer's
   revision, which a lagging replica cannot stand in for, and deletion is disabled at the gate
-  (ADR-T01, finding 8); L2275's cache of ranges is not built. Next: strict queries with declared
-  dependencies (5h), then the run across processes (5i); §7.8's staging model is written beside
-  them, apart from the implementation.
+  (ADR-T01, finding 8); L2275's cache of ranges is not built. §7.8's staging model runs on
+  `stateright`, written apart from the implementation, with every staging fault of its list
+  found. Next: strict queries with declared dependencies (5h), with their part of the model, then
+  the run across processes (5i).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

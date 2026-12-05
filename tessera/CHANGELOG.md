@@ -619,6 +619,19 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   or parked (5e4b, L2279), and the cache drops its refused entries (5f). §7.8's case of a rise
   (L2798) is the staging model's.
 
+### §7.8's staging model
+
+- **The executable model of §7.8's staging progress** (L2792–L2813; decision T27;
+  `crates/mt-conformance/tests/tessera_staging_model.rs`, on `stateright`), written from the
+  specification alone beside the 0a model: a staging home with its attempt queue, places and slot,
+  two supplier homes with a lagging follower, observations of publication and lookups, and the
+  deadline, rises of the floor, probes, a cache, a session's closure, a change of leader and
+  retries as events. Seventeen properties hold in every reachable state and progress holds per
+  key; 36 staging faults of §7.8's list and two failing dependencies each yield a counterexample.
+  Nineteen tests run in about 15 s (`cargo test -p mt-conformance --test tessera_staging_model`);
+  [docs/checker.md](docs/checker.md) describes it. Queries with declared dependencies come with
+  slice 5h. Five questions on the text for the administrator are ADR-T01's findings 11 to 15.
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the

@@ -3280,6 +3280,32 @@ survey of the tree.
     decided by the own state at the slot, so L2276 ("own state first") holds with no lookup; and
     L2278's second variant (a range reserved to `B` that neither the cache nor the state holds,
     `B` placed) has no form while the cache is the live directory.
+11. **Fact charges past the bound** (rule 6, L480–L481). Only a supplier's statement of a size
+    establishes that a binding does not fit, yet a fact charge can pass the bound as well: a
+    closure that fills the bound to within less than a charge, beside a declared OID under which
+    nothing is published, does not fit, and once the closure is staged no size statement can show
+    it, so every attempt ends `UnstagedDependency` and none is refused. Found by the staging model,
+    which takes such a charge as the report.
+12. **"What the bound has left"** (rule 6, L482). With several fetches out whose limits together
+    never exceed the bound, fit is independent of the order of replies only if a fetch's limit is
+    the bound less what is counted, not also less the other fetches' limits, for the decision that
+    a root does not fit. The port refuses on what the bound has left less what is counted (5e5c),
+    and the staging model reads it so.
+13. **A cached entry as evidence of size** (rules 6 and 8; L472, 'Staging keeps no statement').
+    Whether a cached member's record establishes that it does not fit is not said. The port does
+    not let it: a cached member that does not fit is fetched again, so `LimitExceeded` rests on a
+    live statement and a silent supplier gives `UnstagedDependency`, as without a cache (5f). The
+    staging model lets the record count. Both keep L2797, the outcome independent of the cache,
+    under the same supplier behaviour.
+14. **L2802 needs claim 1's premise.** "A key whose own supplier answers must commit" fails where
+    silent keys that keep retrying take every queue position the healthy key needs: it is refused
+    `QueueFull` on every attempt, as claim 1 (L2812) allows. The staging model found it as a
+    progress counterexample (four keys, three positions); the case should state the premise.
+15. **A rise of the floor after a lookup that named a home** (L2798; rule 5). "Dropped and asked
+    for again" would leave a fetch already sent to that home without its ground. The port drops
+    every refused answer, a lookup's that named a home too, gives up the place and with it every
+    fetch on its way, and looks the OID up again (5e4b); the staging model keeps a lookup's
+    mapping across a rise and drops only the answers that decide.
 
 **What the port decides itself:**
 
@@ -4096,3 +4122,27 @@ names X again. It does, since a request names what each staging awaits now
 sends a next request only for attempts the last one did not name, is not in the port.
 L2297's first part, a member collected after a supplier applied the answer's revision, needs
 deletion, which is disabled at the gate (finding 8). §7.8's rises (L2798) are the staging model's.
+
+**§7.8's staging model (2026-12-05; T27).** `crates/mt-conformance/tests/tessera_staging_model.rs`
+is the executable model of §7.8's staging progress (L2792–L2813) on `stateright`, written by an
+agent from the specification alone beside the 0a model. One staging home admits a few keys
+through a bounded attempt queue, its staging places and the slot; two supplier homes answer
+fetches from a leader replica and, where a case says so, a lagging follower, with closure bundles
+and size reports, and make observations of publication (§2.3); the identity authority answers
+lookups for an OID of no reserved range. The deadline, rises of the floor, probes, a cache with
+eviction, a session's closure, a change of leader, a publication, a reservation and retries are
+events of their own; the home's log is one committed log. Seventeen properties are checked in
+every reachable state, and progress per key over the graph restricted to the states in which the
+key is owed a decision, which is exact under weak fairness; the same check shows that rises of the
+floor without end keep no waiting attempt from a place (L2798). Fairness and dependencies are
+published in the file's header, and no case assumes a reply within the deadline, a cache's
+content, or a supplier that answers. Every staging fault of L2848–L2857, L2869–L2873 and L2843,
+and further ones of L2883–L2923 (36 in all), yields its counterexample, as do two variants of
+L2784 in which a dependency fails (a reservation given out again, a timer that stops). Nineteen
+tests run in about 15 s, the largest configuration at 288,722 states. Not modelled: queries with
+declared dependencies (L2810, L2811; with slice 5h), home batches, and the quantities of
+observations under load (L2804); the 0a model keeps retirement, compaction and allocation. Its
+questions on the text are findings 11 to 15. Its author noted that the 0a model's progress check
+looks for components of the whole graph in which a key is owed in every state, and so misses a
+fair cycle confined to owed states inside a larger component; whether "owed" can change within
+a component of the 0a model is still to be checked.
