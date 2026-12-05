@@ -3241,6 +3241,16 @@ survey of the tree.
 2. **`NotYetPublished` on an observation: 0b or Phase 3?** Row L2115 assigns "`NotYetPublished`
    on an observation of publication" to Phase 3; L2045 and row L2097 put observations of
    publication in 0b, and the one-timeline cases L2264–2303 need them. The port reads 0b.
+   *Answered* by the administrator on 2026-12-05, in the seventeenth draft of v1.5: the step
+   follows from what the observation is about. An object of the turn's own home needs none, the
+   home answering from its own state (0a); an object of another home of the same timeline, or an
+   OID no home holds, rests on an observation of publication or a lookup at the identity
+   authority (0b, as L2045, row L2097, the §7.2 cases and §7.8's staging model have it); an
+   object of a fork the turn's timeline has not yet imported belongs to Phase 3. Row L2115 is
+   narrowed to that last case; its condition, an edition whose staged facts carry their position
+   of publication, edition 16 already meets (`publishedAt`). No rule, value or encoding changes,
+   and the port's reading stands. The repository holds the fourteenth draft; the port takes the
+   seventeenth unedited when it comes.
 3. **The dependency set and staged reads.** The transition charge counts 32 bytes for each
    object of the turn's dependency set (L589, L3274); whether a staged object of another home
    that the turn reads belongs to it is not said. The port keeps no read set (difference 4):
