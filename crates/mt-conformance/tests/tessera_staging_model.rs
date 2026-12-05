@@ -327,6 +327,15 @@ enum Fault {
     /// §1.2 rule 5, 'Nothing else serves' (§7.2 L2269): a supplier's statement that nothing is
     /// published, from its applied state, taken as the fact.
     SupplierDecides,
+    // The variants in which a dependency's assumption fails (§7.8, L2784: "one variant in which
+    // the assumption fails, to show which guarantee falls with it"); no fault of the home.
+    /// The identity authority gives out again the range of an abandoned incarnation, which had
+    /// published an object under the OID that callers saw: the decision of an OID that no home
+    /// holds falls with it (L2784, §1.2 rule 5).
+    ReservationGivenAgain,
+    /// The leader's timer stops: no staging deadline passes, and a silent supplier's attempt
+    /// keeps its place; row 1 falls for every key behind it (L2784, rule 6).
+    TimerStops,
 }
 
 #[derive(Clone, Debug)]
@@ -425,6 +434,8 @@ struct Config {
     closes: u8,
     elections: u8,
     rises: u8,
+    /// Rises of the floor without end (unfair, never assumed to stop).
+    rises_forever: bool,
     dups: u8,
     /// Silent homes that may recover.
     recovers: u8,
@@ -457,6 +468,7 @@ impl Config {
             closes: 0,
             elections: 0,
             rises: 0,
+            rises_forever: false,
             dups: 0,
             recovers: 0,
             rumors: false,
@@ -533,22 +545,32 @@ enum St {
     Answered,
 }
 
-/// An answer that an attempt keeps across its passes (§1.2 rule 5), with the floor under which it
-/// was verified.
+/// An answer that an attempt keeps across its passes (§1.2 rule 5). `stale` where a rise of the
+/// floor has since refused the credential it verified under: kept so only under a fault. The
+/// floor itself is not kept: every rise refuses all that verified before it, so whether evidence
+/// verified before the last rise is all a step needs, and rises can recur without end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Ans {
     None,
-    Pub { r: u8, ep: u8 },
-    NotPub { r: u8, ep: u8 },
-    NoRange { ep: u8 },
+    Pub { r: u8, stale: bool },
+    NotPub { r: u8, stale: bool },
+    NoRange { stale: bool },
 }
 
 impl Ans {
-    fn epoch(self) -> Option<u8> {
+    fn refused(self) -> bool {
+        matches!(
+            self,
+            Ans::Pub { stale: true, .. } | Ans::NotPub { stale: true, .. } | Ans::NoRange { stale: true }
+        )
+    }
+
+    fn refuse(self) -> Ans {
         match self {
-            Ans::None => None,
-            Ans::Pub { ep, .. } | Ans::NotPub { ep, .. } => Some(ep),
-            Ans::NoRange { ep } => Some(ep),
+            Ans::None => Ans::None,
+            Ans::Pub { r, .. } => Ans::Pub { r, stale: true },
+            Ans::NotPub { r, .. } => Ans::NotPub { r, stale: true },
+            Ans::NoRange { .. } => Ans::NoRange { stale: true },
         }
     }
 
@@ -723,7 +745,6 @@ struct World {
     lag: [u8; 3],
     /// The authority has reserved the free range to B.
     range_b: bool,
-    floor: u8,
     speed: [Speed; 3],
 }
 
@@ -945,13 +966,15 @@ impl Staging {
             seen |= bit(o);
             let ob = self.ob(o);
             let fact = ans.is_some_and(|a| a[usize::from(o)].fact());
+            // The home's own state first (rule 5): an answer for an OID that A has come to hold
+            // counts nothing.
             match self.home(s, o) {
-                _ if fact => total += FACT,
                 Home::A => {
                     if self.published(s, o) {
                         stack.extend(ob.refs.iter().copied());
                     }
                 }
+                _ if fact => total += FACT,
                 Home::Nowhere => total += FACT,
                 _ => {
                     if !self.published(s, o) || !ob.immutable {
@@ -1038,6 +1061,15 @@ impl Staging {
         true
     }
 
+    /// Whether `key` has an attempt that waits for a staging place: owed a place (L2798, "rises
+    /// that recur without end among other keys must not keep a waiting attempt from a staging
+    /// place"; L2799).
+    fn waits(&self, s: &State, key: usize) -> bool {
+        s.ld.queue.iter().any(|a| {
+            a.kind == GroupKind::Attempt && usize::from(a.key) == key && a.stage == Stage::WaitPlace
+        })
+    }
+
     /// Whether `key` is owed a decision in `s` (above, 'progress').
     fn owed(&self, s: &State, key: usize) -> bool {
         if s.callers[key].decided {
@@ -1074,7 +1106,6 @@ impl Staging {
             return Ok(());
         }
         let ans = s.ld.queue[i].ans[oi];
-        let floor = s.world.floor;
         let home = self.resolve(s, &s.ld.queue[i], o);
         if self.ob(o).home == Home::Nowhere && home == Home::B {
             s.ld.queue[i].mapped |= bit(o);
@@ -1096,7 +1127,7 @@ impl Staging {
                 }
                 if self.fault(Fault::RangeCacheDecides) && s.ld.rcache == Some(RCache::NoRange) {
                     let a = &mut s.ld.queue[i];
-                    a.ans[oi] = Ans::NoRange { ep: floor };
+                    a.ans[oi] = Ans::NoRange { stale: false };
                     a.st[oi] = St::Answered;
                     return self.charge(s, i, FACT);
                 }
@@ -1207,7 +1238,6 @@ impl Staging {
         let key = s.ld.queue[i].key;
         let test = self.decl_kind(key, o) == Some(Kind::Test);
         let ob = self.ob(o).clone();
-        let floor = s.world.floor;
         if !self.published_at(s, o, applied) {
             // A statement that nothing is published decides nothing: it leads the attempt to
             // await an observation of publication (rule 5).
@@ -1220,7 +1250,7 @@ impl Staging {
                 let a = &mut s.ld.queue[i];
                 a.ans[oi] = Ans::NotPub {
                     r: applied,
-                    ep: floor,
+                    stale: false,
                 };
                 a.st[oi] = St::Answered;
                 return self.charge(s, i, FACT);
@@ -1324,11 +1354,7 @@ impl Staging {
                         return true;
                     }
                 }
-                St::Lookup => {
-                    if self.cfg.authority == Entries::Timely {
-                        return true;
-                    }
-                }
+                St::Lookup if self.cfg.authority == Entries::Timely => return true,
                 _ => {}
             }
         }
@@ -1336,7 +1362,7 @@ impl Staging {
     }
 
     fn deadline_enabled(&self, s: &State, a: &Att) -> bool {
-        if a.kind != GroupKind::Attempt || !a.holds || a.dl {
+        if a.kind != GroupKind::Attempt || !a.holds || a.dl || self.fault(Fault::TimerStops) {
             return false;
         }
         match a.stage {
@@ -1425,10 +1451,8 @@ impl Staging {
                         a.dl = false;
                     }
                 }
-                Stage::Parked => {
-                    if !a.st.iter().any(|x| matches!(x, St::Unpub | St::Lookup)) {
-                        a.stage = Stage::WaitPlace;
-                    }
+                Stage::Parked if !a.st.iter().any(|x| matches!(x, St::Unpub | St::Lookup)) => {
+                    a.stage = Stage::WaitPlace;
                 }
                 _ => {}
             }
@@ -1490,7 +1514,6 @@ impl Staging {
             return Vec::new();
         };
         let r = req.at.unwrap_or(s.world.rev[hi]);
-        let floor = s.world.floor;
         let targets: Vec<(u8, u8)> = if self.fault(Fault::AnswerServesLater) {
             let mut t = Vec::new();
             for a in &s.ld.queue {
@@ -1520,7 +1543,7 @@ impl Staging {
             };
             let fetching = s.ld.queue[i].stage == Stage::Fetching;
             if self.published_at(s, o, r) {
-                s.ld.queue[i].ans[oi] = Ans::Pub { r, ep: floor };
+                s.ld.queue[i].ans[oi] = Ans::Pub { r, stale: false };
                 if fetching {
                     let min = if self.fault(Fault::RefetchAny) { 0 } else { r };
                     self.send_fetch(s, i, o, min, true);
@@ -1528,7 +1551,7 @@ impl Staging {
                     s.ld.queue[i].st[oi] = St::None;
                 }
             } else {
-                s.ld.queue[i].ans[oi] = Ans::NotPub { r, ep: floor };
+                s.ld.queue[i].ans[oi] = Ans::NotPub { r, stale: false };
                 if fetching {
                     s.ld.queue[i].st[oi] = St::Answered;
                     if self.charge(s, i, FACT).is_err() && !ends.contains(&key) {
@@ -1546,7 +1569,6 @@ impl Staging {
     /// (rule 5, 'An OID that no home holds'). Returns the keys whose attempts end.
     fn look(&self, s: &mut State) -> Vec<u8> {
         let pairs = s.ld.lookup.take().unwrap_or_default();
-        let floor = s.world.floor;
         let mut ends = Vec::new();
         for (key, o) in pairs {
             let oi = usize::from(o);
@@ -1574,7 +1596,7 @@ impl Staging {
                 }
             } else {
                 s.ld.rcache = Some(RCache::NoRange);
-                s.ld.queue[i].ans[oi] = Ans::NoRange { ep: floor };
+                s.ld.queue[i].ans[oi] = Ans::NoRange { stale: false };
                 if fetching {
                     s.ld.queue[i].st[oi] = St::Answered;
                     if self.charge(s, i, FACT).is_err() && !ends.contains(&key) {
@@ -1902,9 +1924,7 @@ impl Staging {
         }
         for o in 0..self.nobj() {
             let oi = usize::from(o);
-            if a.st[oi] == St::Answered
-                && a.ans[oi].epoch().is_some_and(|ep| ep < s.world.floor)
-            {
+            if a.st[oi] == St::Answered && a.ans[oi].refused() {
                 s.broke |= PV;
             }
         }
@@ -2066,9 +2086,9 @@ impl Staging {
     /// answer it refuses is dropped and asked for again, the attempt keeping its position.
     /// Returns the attempts that end.
     fn rise(&self, s: &mut State) -> Vec<usize> {
-        s.rises -= 1;
-        s.world.floor += 1;
-        let floor = s.world.floor;
+        if !self.cfg.rises_forever {
+            s.rises -= 1;
+        }
         s.ld.cache = 0;
         s.ld.rcache = None;
         let keep = self.fault(Fault::KeepRefusedAnswer);
@@ -2087,14 +2107,15 @@ impl Staging {
                 ends.push(i);
                 continue;
             }
-            if keep {
-                continue;
-            }
             for o in 0..NOBJ {
-                if !a.ans[o].epoch().is_some_and(|ep| ep < floor) {
+                let was = a.ans[o];
+                if was == Ans::None || was.refused() {
                     continue;
                 }
-                let was = a.ans[o];
+                if keep {
+                    a.ans[o] = was.refuse();
+                    continue;
+                }
                 a.ans[o] = Ans::None;
                 match a.stage {
                     Stage::Fetching | Stage::Ready => {
@@ -2298,6 +2319,10 @@ impl Model for Staging {
             match ob.home {
                 Home::A => ast_pub |= bit(o as u8),
                 Home::B | Home::C => world_pub |= bit(o as u8),
+                // Published under an incarnation whose range the authority then gave out again.
+                Home::Nowhere if self.fault(Fault::ReservationGivenAgain) => {
+                    world_pub |= bit(o as u8);
+                }
                 Home::Nowhere => {}
             }
         }
@@ -2315,7 +2340,6 @@ impl Model for Staging {
                 rev: [0; 3],
                 lag: [0; 3],
                 range_b: false,
-                floor: 0,
                 speed: c.speed,
             },
             ld: Leader::new(c.keys.len(), true),
@@ -2448,7 +2472,7 @@ impl Model for Staging {
                 out.push(Action::Elect(false));
             }
         }
-        if s.rises > 0 {
+        if s.rises > 0 || c.rises_forever {
             out.push(Action::Rise);
         }
         for o in 0..self.nobj() {
@@ -2633,6 +2657,12 @@ fn fingerprint(s: &State) -> u64 {
 }
 
 fn progress(model: &Staging) -> Progress {
+    progress_of(model, Staging::owed)
+}
+
+/// The progress check for what `owed` names: no fair behaviour stays in a component in every state
+/// of which a key is owed it.
+fn progress_of(model: &Staging, owed: fn(&Staging, &State, usize) -> bool) -> Progress {
     let mut ids: HashMap<u64, u32> = HashMap::new();
     let mut states: Vec<State> = Vec::new();
     let mut edges: Vec<Vec<(Action, u32)>> = Vec::new();
@@ -2671,47 +2701,62 @@ fn progress(model: &Staging) -> Progress {
         edges[at] = out;
     }
     edges.resize_with(states.len(), Vec::new);
-    let sccs = tarjan(&edges);
     let mut stuck = Vec::new();
-    let keys = model.cfg.keys.len();
-    for comp in sccs {
-        let members: HashSet<u32> = comp.iter().copied().collect();
-        let owed: Vec<usize> = (0..keys)
-            .filter(|&k| comp.iter().all(|&v| model.owed(&states[v as usize], k)))
-            .collect();
-        if owed.is_empty() {
-            continue;
-        }
-        // Weakly fair behaviours can stay in the component only if every fair action enabled in
-        // all of its states is taken inside it.
-        let mut always: Option<HashSet<Action>> = None;
-        for &v in &comp {
-            let here: HashSet<Action> = edges[v as usize]
-                .iter()
-                .filter(|(a, _)| a.fair())
-                .map(|(a, _)| a.clone())
-                .collect();
-            always = Some(match always {
-                None => here,
-                Some(prev) => prev.intersection(&here).cloned().collect(),
-            });
-        }
-        let always = always.unwrap_or_default();
-        let inside: HashSet<&Action> = comp
+    for k in 0..model.cfg.keys.len() {
+        let owes: Vec<bool> = states.iter().map(|s| owed(model, s, k)).collect();
+        // The graph restricted to the states in which `k` is owed: a behaviour that keeps it owed
+        // for ever stays, from some point on, in one component of it. Under weak fairness the
+        // check of a whole component is exact: an action enabled throughout it and never taken
+        // inside it is enabled throughout every part of it too.
+        let sub: Vec<Vec<(Action, u32)>> = edges
             .iter()
-            .flat_map(|&v| {
-                edges[v as usize]
-                    .iter()
-                    .filter(|(_, t)| members.contains(t))
-                    .map(|(a, _)| a)
+            .enumerate()
+            .map(|(v, out)| {
+                if !owes[v] {
+                    return Vec::new();
+                }
+                out.iter()
+                    .filter(|(_, t)| owes[*t as usize])
+                    .cloned()
+                    .collect()
             })
             .collect();
-        if always.iter().all(|a| inside.contains(a)) {
-            stuck.push(format!(
-                "keys {owed:?} undecided in a fair component of {} state(s), e.g. {:?}",
-                comp.len(),
-                states[comp[0] as usize]
-            ));
+        for comp in tarjan(&sub) {
+            if !owes[comp[0] as usize] {
+                continue;
+            }
+            let members: HashSet<u32> = comp.iter().copied().collect();
+            // Weakly fair behaviours can stay in the component only if every fair action enabled
+            // in all of its states is taken inside it.
+            let mut always: Option<HashSet<Action>> = None;
+            for &v in &comp {
+                let here: HashSet<Action> = edges[v as usize]
+                    .iter()
+                    .filter(|(a, _)| a.fair())
+                    .map(|(a, _)| a.clone())
+                    .collect();
+                always = Some(match always {
+                    None => here,
+                    Some(prev) => prev.intersection(&here).cloned().collect(),
+                });
+            }
+            let always = always.unwrap_or_default();
+            let inside: HashSet<&Action> = comp
+                .iter()
+                .flat_map(|&v| {
+                    sub[v as usize]
+                        .iter()
+                        .filter(|(_, t)| members.contains(t))
+                        .map(|(a, _)| a)
+                })
+                .collect();
+            if always.iter().all(|a| inside.contains(a)) {
+                stuck.push(format!(
+                    "key {k} owed throughout a fair component of {} state(s), e.g. {:?}",
+                    comp.len(),
+                    states[comp[0] as usize]
+                ));
+            }
         }
     }
     Progress {
@@ -2855,7 +2900,9 @@ fn closure_across_homes() -> Config {
 
 /// L2794, L2795, §7.2 L2198: a retried key whose declared closure fits commits, staged once and
 /// evaluated once, with no fetch of anything undeclared; with a change of A's leader at any point
-/// (the entry kept or excluded, what was staged lost) and a rise of the floor.
+/// (the entry kept or excluded, what was staged lost) and a rise of the floor; and all at once
+/// with a second delivery, two places, a cache with eviction and a third key that declares the
+/// root's member, so that the cache and the order of replies vary what each attempt fetches.
 #[test]
 fn a_fitting_closure_commits_staged_once() {
     holds("closure across homes", closure_across_homes());
@@ -2865,6 +2912,16 @@ fn a_fitting_closure_commits_staged_once() {
     let mut cfg = closure_across_homes();
     cfg.rises = 1;
     holds("closure across homes, a rise of the floor", cfg);
+    let mut cfg = closure_across_homes();
+    cfg.keys.push(key(2, Op::Use, &[read(1)]));
+    cfg.queue = 3;
+    cfg.places = 2;
+    cfg.cache = true;
+    cfg.evicts = true;
+    cfg.dups = 1;
+    cfg.elections = 1;
+    cfg.rises = 1;
+    holds("closure across homes, all at once", cfg);
 }
 
 /// A chain `R → R1 → R2` at B, one member to a reply, that fits the bound, and a key H of C.
@@ -2948,6 +3005,10 @@ fn read_by_field() -> Config {
 #[test]
 fn a_read_chosen_by_local_state() {
     holds("read by field", read_by_field());
+    let mut cfg = read_by_field();
+    cfg.dups = 1;
+    cfg.elections = 1;
+    holds("read by field, a second delivery and a change of leader", cfg);
 }
 
 /// A key that reads a published object of B, and one that declares an OID of B under which
@@ -2970,6 +3031,48 @@ fn rotation() -> Config {
 #[test]
 fn invalidated_evidence() {
     holds("rises of the floor", rotation());
+    let mut cfg = rotation();
+    cfg.places = 2;
+    cfg.dups = 1;
+    cfg.cache = true;
+    holds("rises of the floor, two places, a cache", cfg);
+}
+
+/// Three keys of two homes, one place.
+fn churn() -> Config {
+    let objs = vec![obj(B, 1, &[]), obj(B, 1, &[]), obj(C, 1, &[])];
+    let keys = vec![
+        key(0, Op::Use, &[read(0)]),
+        key(1, Op::Use, &[read(1)]),
+        key(2, Op::Use, &[read(2)]),
+    ];
+    let mut cfg = Config::new(objs, keys);
+    cfg.rises_forever = true;
+    cfg
+}
+
+/// L2798: "Rises that recur without end among other keys must not keep a waiting attempt from a
+/// staging place." With rises that never stop, which row 1 does not assume, no key is owed a
+/// decision; every waiting attempt is still given a place (a fair component in which an attempt
+/// waits throughout is a counterexample), and every safety property holds.
+#[test]
+fn rises_without_end_keep_no_attempt_from_a_place() {
+    let started = std::time::Instant::now();
+    let found = safety(churn());
+    assert!(found.broken.is_empty(), "broken: {:?}\n{}", found.broken, found.paths.join("\n"));
+    let p = progress_of(&Staging { cfg: churn() }, Staging::waits);
+    assert_eq!(p.states, found.states);
+    assert!(p.stuck.is_empty(), "a waiting attempt is kept from a place:\n{}", p.stuck.join("\n"));
+    eprintln!(
+        "rises without end: {} states, every waiting attempt is given a place ({:.1?})",
+        p.states,
+        started.elapsed()
+    );
+    // L2869: with places given out of queue order, the same rises keep an attempt from a place.
+    let mut cfg = churn();
+    cfg.fault = Some(Fault::PlaceOutOfOrder);
+    let p = progress_of(&Staging { cfg }, Staging::waits);
+    assert!(!p.stuck.is_empty(), "PlaceOutOfOrder must keep a waiting attempt from a place");
 }
 
 /// Two keys that stage at B and one that declares nothing, one place.
@@ -2990,6 +3093,10 @@ fn three_in_line() -> Config {
 #[test]
 fn places_and_the_slot_in_order() {
     holds("three in line", three_in_line());
+    let mut cfg = three_in_line();
+    cfg.places = 2;
+    cfg.keys.push(key(3, Op::Use, &[read(0)]));
+    holds("four keys, three positions, two places", cfg);
 }
 
 /// Silent keys of C ahead of a key H of B, one place; probes and early shedding.
@@ -3020,6 +3127,33 @@ fn a_silent_supplier() {
     cfg.rumors = true;
     cfg.recovers = 1 << (C as usize);
     holds("silent supplier, a report and a recovery", cfg);
+    // The load premise of claim 1 (L2812): the load takes no more positions than the queue has.
+    let mut cfg = silent(true);
+    cfg.places = 2;
+    cfg.queue = 4;
+    cfg.keys.push(key(3, Op::Use, &[read(0)]));
+    holds("three silent attempts, two places, probes", cfg);
+    let mut cfg = silent(true);
+    cfg.speed[C as usize] = Speed::Late;
+    holds("late attempts ahead, not shed", cfg);
+    holds("the earliest back from awaiting", comes_back());
+}
+
+/// L2802: the attempt with the earliest position awaits publication at B, whose entries may come
+/// after the deadline, and comes back while younger attempts of a late home fetch in the place:
+/// it is given the next place, ahead of them (L), and commits.
+fn comes_back() -> Config {
+    let objs = vec![obj(B, 1, &[]).unpublished(), obj(C, 1, &[]), obj(C, 1, &[])];
+    let keys = vec![
+        key(0, Op::Use, &[read(0)]),
+        key(1, Op::Use, &[read(1)]),
+        key(2, Op::Use, &[read(2)]),
+    ];
+    let mut cfg = Config::new(objs, keys);
+    cfg.entries[B as usize] = Entries::Slow;
+    cfg.late_publish = bit(0);
+    cfg.speed[C as usize] = Speed::Late;
+    cfg
 }
 
 /// L2259, L2802 'Slow, not silent': B is slow on one large closure and answers probes and small
@@ -3051,6 +3185,12 @@ fn held_ready() -> Config {
 #[test]
 fn places_held_ready() {
     holds("held ready", held_ready());
+    let mut cfg = held_ready();
+    cfg.places = 2;
+    cfg.objs.push(obj(B, 1, &[]));
+    cfg.keys.push(key(2, Op::Use, &[read(2)]));
+    cfg.queue = 3;
+    holds("held ready, two places, three keys", cfg);
 }
 
 /// An OID that no home holds; the authority may reserve its range to A, or to B, whose home
@@ -3082,6 +3222,14 @@ fn an_oid_that_no_home_holds() {
     cfg.keys.truncate(1);
     cfg.closes = 1;
     holds("free range, a slow authority and a close", cfg);
+    let mut cfg = nowhere(true);
+    cfg.rises = 1;
+    cfg.authority = Entries::Slow;
+    holds("free range to A, a rise, a slow authority", cfg);
+    let mut cfg = nowhere(false);
+    cfg.rises = 1;
+    cfg.elections = 1;
+    holds("free range to B, a rise and a change of leader", cfg);
 }
 
 /// A key that declares an OID of B under which nothing is published, while B cannot make an entry
@@ -3146,6 +3294,15 @@ fn awaiting(entries: Entries) -> Config {
 fn awaiting_publication() {
     holds("awaiting, timely entries", awaiting(Entries::Timely));
     holds("awaiting, slow entries", awaiting(Entries::Slow));
+    let mut cfg = awaiting(Entries::Slow);
+    cfg.rises = 1;
+    cfg.dups = 1;
+    holds("awaiting, slow entries, a rise and a second delivery", cfg);
+    let mut cfg = awaiting(Entries::Timely);
+    cfg.elections = 1;
+    cfg.closes = 1;
+    cfg.keys[1].session = 1;
+    holds("awaiting, a change of leader and a close", cfg);
 }
 
 /// L2794 and claim 3, §7.2 L2243: a key declares an object `L` of A, not yet published, whose
@@ -3364,4 +3521,28 @@ fn the_progress_faults_are_found() {
             started.elapsed()
         );
     }
+}
+
+/// L2784: a variant for each dependency that the staging model leans on, in which its assumption
+/// fails, and the guarantee that falls with it: the decision of an OID that no home holds (P) when
+/// a reservation is given out again, and row 1 for the keys behind a silent supplier when the
+/// timer stops.
+#[test]
+fn the_dependency_variants_show_what_falls() {
+    let mut cfg = nowhere(false);
+    cfg.objs[0].published = true;
+    cfg.late_publish = 0;
+    cfg.reserve_b = false;
+    cfg.fault = Some(Fault::ReservationGivenAgain);
+    let checker = Staging { cfg }
+        .checker()
+        .finish_when(HasDiscoveries::AnyOf([P_].into_iter().collect()))
+        .spawn_bfs()
+        .join();
+    assert!(checker.discovery(P_).is_some(), "a reservation given again must break {P_}");
+    let mut cfg = silent(false);
+    cfg.fault = Some(Fault::TimerStops);
+    let p = progress(&Staging { cfg });
+    assert!(!p.stuck.is_empty(), "a stopped timer must leave a key behind a silent one undecided");
+    eprintln!("the dependency variants: {P_} falls; progress falls ({} states)", p.states);
 }
