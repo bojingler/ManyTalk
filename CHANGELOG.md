@@ -170,11 +170,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   bytes and the flag-off path are unchanged.
 - **Level 0 stays interpreted under the JIT, recorded with its tests** (ADR-036 D.4 (b), the
   administrator's decision D164 (3); slice WS-J4). `--level0` or `--level0=broad` beside `--jit on`
-  runs with no notice and no compiled code: `run_for` gives every quantum of a Level 0 session to
-  Level 0's modes before it tests the JIT, and `run_jit` is the only way into compiled code — a
-  block's activation, a primitive's sends, `perform:`, callbacks and the processes a program
-  creates all go through that dispatch (ADR-036's notes of the slice list each). Two tests read
-  the JIT's own counts at zero under both forms, in the interpreter and through the binary
+  runs with no compiled code and no notice of its own (where the system gives no code region, as on
+  Linux, the notice that the JIT is off still appears): `run_for` gives every quantum of a Level 0
+  session to Level 0's modes before it tests the JIT, and `run_jit` is the only way into compiled
+  code — a block's activation, a primitive's sends, `perform:`, callbacks and the processes a
+  program creates all go through that dispatch (ADR-036's notes of the slice list each). Two tests
+  read the JIT's own counts at zero under both forms, in the interpreter and through the binary
   (`MANYTALK_JIT_STATS`' `compiled=0`), while the same doits compile under `--jit on` alone; a
   seeded change that tests the JIT first fails both. `docs/cli.md` says what the two flags do
   together; ADR-022 and ADR-028 record the decision. No code path changed.

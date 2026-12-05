@@ -250,8 +250,8 @@ fn stat(line: &str, name: &str) -> Option<u64> {
 }
 
 /// ADR-036 D.4 (b), the administrator's decision D164 (question 3; slice WS-J4): `--level0` and
-/// `--level0=broad` beside `--jit on` run without compiled code, with no notice — `run_for` gives
-/// a Level 0 session's quanta to Level 0's modes before it looks at the JIT —: the answers are the
+/// `--level0=broad` beside `--jit on` run without compiled code — `run_for` gives a Level 0
+/// session's quanta to Level 0's modes before it looks at the JIT —: the answers are the
 /// reference executor's, and `MANYTALK_JIT_STATS`' line counts nothing compiled, entered or
 /// stepped by the JIT, on one worker and on four, for a doit that sends Level 0's candidates,
 /// `perform:`, and creates processes (a future, `parallelCollect:`'s children). `--jit on` alone

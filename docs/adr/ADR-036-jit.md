@@ -753,7 +753,8 @@ once bodies run faster. Question 3.
 *(b), as built by WS-J4* (2026-12-05; the implementation notes of slice WS-J4): `run_for` gives
 every quantum of a `--level0` session to Level 0's modes before it tests the JIT, and `run_jit` is
 the only way into compiled code, so a session under either form runs no compiled code with `--jit
-on` beside it, which the command line accepts without a notice. The tests that say so read the
+on` beside it, which the command line accepts without a notice of its own (C.1's notice that the
+JIT is off stays where the system gives no code region). The tests that say so read the
 JIT's own counts: `mt-interp`'s `jit::a_level0_session_runs_no_compiled_code` and `manytalk`'s
 `jit::a_level0_session_with_the_jit_on_runs_no_compiled_code`. (a) stays open for later.
 
@@ -2506,7 +2507,9 @@ Level 0 — fails both: the first with 212 methods compiled and 15 626 entries i
 the second at `compiled` under `--workers 1 --level0`.
 
 **The command line.** `--level0` (either form) with `--jit on` under the parallel executor is
-accepted and runs, with no notice and no usage error, interpreted: `docs/cli.md`'s `--jit` row and
-its section "The JIT" say so. Under the reference executor `--jit on` stays B.8's usage error,
-with `--level0` or without. No reading was taken: no flag-off path changed (`git diff 0a3e638f --
-crates` holds the two tests and three comments alone).
+accepted and runs interpreted, with no usage error and no notice of its own — C.1's notice that the
+JIT is off still appears where the system gives no code region, Linux for one —: `docs/cli.md`'s
+`--jit` row and its section "The JIT" say so. Under the reference executor `--jit on` stays B.8's
+usage error, with `--level0` or without. No reading was taken: no flag-off path changed (the
+slice's changes under `crates` are the two tests, three comments and `manytalk help`'s `--jit`
+text, which since the review names x86-64 on Windows and `--level0` too).
