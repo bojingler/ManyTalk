@@ -320,6 +320,14 @@ retry) and writes no history with a gap; a
 caller that waits minutes runs with `--no-step-limit`. The checker judges the history (format
 version 2): a retirement stands only after verified inclusion and `T_retire` by the ledger.
 
+A case of staging across homes (`staging_across_homes`) starts the authority with `homes: 2`
+and each node with a replica of each home (`runNode:…homes:scaled:`, `{ rootName. classNames }`
+each). Its caller names the home of every delivery (`TesseraNodeCaller atHome:`), declares reads
+(`submit:with:reading:token:as:within:`) and writes the history in version 3
+(`writeHistory:configurations:entries:`). Use roots whose operation specification the checker
+knows (`stock-1`, `shop-1`), or it cannot decide the history; a request that declares an
+object and sends to none commits whatever the staging found.
+
 ## What to assert
 
 - A retry under the same key answers the **same receipt** (§1.4), wherever it is sent; the

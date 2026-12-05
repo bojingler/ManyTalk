@@ -4239,6 +4239,18 @@ reply cell and waits on it, bounded below the caller's own wait; a home on a loc
 direct path, since nothing drives its turns. A node of one home names no home and answers staging
 #unsupported, as before.
 
+**Slice 5i3, staging across processes (2026-12-05; T52).** The run uses the shop of the simulated
+cases (`TesseraShopFixture`, the checker's `shop-1`) for both homes rather than an example of its
+own: the checker computes every result again from an operation specification it knows, and a
+declared read changes nothing that `shop-1` computes, so `stock:count:` declaring an object of the
+other home is decided by the checker as it stands; the staging itself is in the observation entries
+and the declared dependencies the history carries. The test packages are part of the project's
+image, so a node process runs the fixture. Each request at the second home declares one object and
+sends to none, so each commits whatever the staging found (§1.1.1 'A reference under which nothing
+is published'): the item is fetched, the unpublished OID observed at the first home, the OID of a
+home never issued looked up. The caller takes the homes' configurations from the facts the
+authority's process answers, since the history's header names every home's first reservations.
+
 **§7.8's staging model (2026-12-05; T27).** `crates/mt-conformance/tests/tessera_staging_model.rs`
 is the executable model of §7.8's staging progress (L2792–L2813) on `stateright`, written by an
 agent from the specification alone beside the 0a model. One staging home admits a few keys

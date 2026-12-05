@@ -62,7 +62,9 @@ Appendix B are beyond this plan's horizon.
   L2330–L2342), and §7.2's remaining query and staging cases run (5h3, L2318–L2324, L2345).
   §7.8's query model, written apart as well, checks the query cases (L2810, L2811). A node
   process runs a replica of each home of its group (5i1) and stages across them, with lookups at
-  the authority's process (5i2). Next: the run across processes (5i3).
+  the authority's process (5i2); a staged read, an observation and a lookup commit across
+  processes through a leader's crash, the checker accepting the history (5i3). Next: TM5's
+  close-out (the profile's version 2, the conformance statement for 0b).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

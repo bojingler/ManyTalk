@@ -1,8 +1,10 @@
-"I am a caller of a group of TESSERA nodes, in a process of its own granted their client ports (ports, by node id), and I keep what I send and receive as the checker's history (the branch's decision T27; tessera/docs/history-format.md). Every delivery goes over a connection of its own (deliver:operation:request:to:): once a connection is made it is recorded as an invocation at that node, and the answer, when one comes, as its reply; a delivery that finds no node listening is not recorded, since nothing reached the group. factsWithin: and sessionFor: ask for the home's facts and a caller's session (not recorded; sessions holds one statement per caller's name). submit:with:token:as:within: delivers a keyed request to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it; leader is the node that answered last with authority. submitWithoutReply:with:token:as: sends a request there and closes its connection without reading the answer: §8's lost reply, recorded as an invocation and a dropped reply. waitUntilGone:within: and waitUntilBack:within: note, for the reader, the end and the return of a node they see. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration (every node builds the same, TesseraNodeMain), my events in the order I saw them, then the committed entries a node gave (entriesFrom:). A run whose nodes compact their logs collects the committed entries while it runs (collectEntriesFrom:, collected, merged by index), so that the history holds the whole log although a node's log begins after its base (TM4's slice 4g). decisiveCaseWithPorts:deployment:root:classes: is TM3's gate, the caller's side; retirementCaseWithPorts:deployment:root:classes:scaled: is TM4's: a key that completes, retires and is answered retiredRequest across processes."
+"I am a caller of a group of TESSERA nodes, in a process of its own granted their client ports (ports, by node id), and I keep what I send and receive as the checker's history (the branch's decision T27; tessera/docs/history-format.md). Every delivery goes over a connection of its own (deliver:operation:request:to:): once a connection is made it is recorded as an invocation at that node, and the answer, when one comes, as its reply; a delivery that finds no node listening is not recorded, since nothing reached the group. factsWithin: and sessionFor: ask for the home's facts and a caller's session (not recorded; sessions holds one statement per caller's name). submit:with:token:as:within: delivers a keyed request to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it; leader is the node that answered last with authority. submitWithoutReply:with:token:as: sends a request there and closes its connection without reading the answer: §8's lost reply, recorded as an invocation and a dropped reply. waitUntilGone:within: and waitUntilBack:within: note, for the reader, the end and the return of a node they see. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration (every node builds the same, TesseraNodeMain), my events in the order I saw them, then the committed entries a node gave (entriesFrom:). A run whose nodes compact their logs collects the committed entries while it runs (collectEntriesFrom:, collected, merged by index), so that the history holds the whole log although a node's log begins after its base (TM4's slice 4g). decisiveCaseWithPorts:deployment:root:classes: is TM3's gate, the caller's side; retirementCaseWithPorts:deployment:root:classes:scaled: is TM4's: a key that completes, retires and is answered retiredRequest across processes.
+
+Several homes (TM5's slice 5i3, T52): atHome: names the home my deliveries go to from then on (TesseraNodeClient home:; home, nil for a node's first home), and my facts are then that home's, kept by home once factsWithin: has told them (homeFacts). Every invocation I record names its home, so that the run's history can be written in the format's version 3 (writeHistory:configurations:entries:). A request may declare objects of other homes for reading (submit:with:reading:token:as:within:, submitWithoutReply:with:reading:token:as:), its binding then carrying them (§1.2 rule 2); query:with:within: reads with arguments. stagingCaseWithPorts:authorityPort:deployment:homes: is TM5's staging across processes, the caller's side."
 Class {
 	#name : #TesseraNodeCaller,
 	#superclass : #IdentityObject,
-	#instVars : [ 'ports', 'facts', 'sessions', 'leader', 'history', 'faults', 'deliveries', 'attempts', 'origin', 'collected' ],
+	#instVars : [ 'ports', 'facts', 'sessions', 'leader', 'history', 'faults', 'deliveries', 'attempts', 'origin', 'collected', 'home', 'homeFacts' ],
 	#category : 'Tessera-Node'
 }
 
@@ -22,22 +24,24 @@ TesseraNodeCaller class >> rootAtPort: aPort within: someMillis [
 
 { #category : #delivering }
 TesseraNodeCaller >> ask: aBlock at: aNode [
-	"aBlock's answer over a connection of its own to node aNode, not recorded; nil when no connection is made, it breaks, or the node refuses the delivery."
+	"aBlock's answer over a connection of its own to node aNode, naming my home where I was told one (atHome:), not recorded; nil when no connection is made, it breaks, or the node refuses the delivery."
 	| client |
 	client := TesseraNodeClient connectToPort: (ports at: aNode).
 	client isNil ifTrue: [ ^ nil ].
+	client home: home.
 	^ [ [ aBlock value: client ] on: NetError, TesseraFrameError do: [ :e | e return: nil ] ] ensure: [ client close ]
 ]
 
 { #category : #delivering }
 TesseraNodeCaller >> deliver: aBlock operation: aSelector request: aRequest to: aNode [
-	"aBlock's answer over a connection of its own to node aNode, recorded: the invocation once the connection is made (aSelector, #submit:, #lookUp: or #query:, with aRequest, an attempt or a query's bytes), then the reply when a response comes. nil when no connection is made, it breaks, or the node refuses the delivery."
+	"aBlock's answer over a connection of its own to node aNode, naming my home where I was told one, recorded: the invocation once the connection is made (aSelector, #submit:, #lookUp: or #query:, with aRequest, an attempt or a query's bytes, and the home it goes to, homeId), then the reply when a response comes. nil when no connection is made, it breaks, or the node refuses the delivery."
 	| client id response |
 	client := TesseraNodeClient connectToPort: (ports at: aNode).
 	client isNil ifTrue: [ ^ nil ].
+	client home: home.
 	deliveries := deliveries + 1.
 	id := deliveries.
-	history add: { self now. #invoke. id. aNode. aSelector. aRequest } asReadOnlyCopy.
+	history add: { self now. #invoke. id. aNode. aSelector. aRequest. self homeId } asReadOnlyCopy.
 	response := [ [ aBlock value: client ] on: NetError, TesseraFrameError do: [ :e | e return: nil ] ] ensure: [ client close ].
 	response class == TesseraResponse ifTrue: [ history add: { self now. #reply. id. response } asReadOnlyCopy ].
 	^ response
@@ -57,7 +61,7 @@ TesseraNodeCaller >> facts [
 
 { #category : #delivering }
 TesseraNodeCaller >> factsWithin: someMillis [
-	"Ask the nodes in turn for the home's facts until one whose replica holds the root tells them; whether one did within someMillis."
+	"Ask the nodes in turn for the facts of my home until one whose replica holds the root tells them, kept for that home when I was told one (atHome:); whether one did within someMillis."
 	| var node deadline |
 	node := 1.
 	deadline := SystemClock monotonicMillis + someMillis.
@@ -65,6 +69,7 @@ TesseraNodeCaller >> factsWithin: someMillis [
 		told := self ask: [ :client | client hello ] at: node.
 		(told notNil and: [ (told at: 3) notNil ]) ifTrue: [
 			facts := told.
+			home isNil ifFalse: [ homeFacts at: home put: told ].
 			^ true ].
 		node := node \\ ports size + 1.
 		SystemClock sleepMillis: 100 ].
@@ -98,19 +103,8 @@ TesseraNodeCaller >> now [
 
 { #category : #delivering }
 TesseraNodeCaller >> query: aSelector within: someMillis [
-	"A strict query of the root delivered to the nodes in turn, following redirects, until one reads it (§2.3): { node. response }; nil when none does in someMillis."
-	| bytes var node deadline |
-	bytes := TesseraNodeClient queryFor: facts send: aSelector with: #().
-	node := 1.
-	deadline := SystemClock monotonicMillis + someMillis.
-	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | response |
-		response := self deliver: [ :client | client query: bytes references: #() ] operation: #query: request: bytes to: node.
-		(response notNil and: [ response kind = #read ]) ifTrue: [
-			leader := node.
-			^ { node. response } ].
-		node := self nodeAfter: node response: response.
-		SystemClock sleepMillis: 100 ].
-	^ nil
+	"A strict query of the root without arguments (query:with:within:)."
+	^ self query: aSelector with: #() within: someMillis
 ]
 
 { #category : #delivering }
@@ -133,7 +127,8 @@ TesseraNodeCaller >> setPorts: someClientPorts [
 	deliveries := 0.
 	attempts := 0.
 	origin := SystemClock monotonicMillis.
-	collected := Dictionary new
+	collected := Dictionary new.
+	homeFacts := Dictionary new
 ]
 
 { #category : #delivering }
@@ -207,42 +202,20 @@ TesseraNodeCaller class >> outcomeOf: aResponse [
 
 { #category : #delivering }
 TesseraNodeCaller >> attemptFor: aSelector with: someArguments token: aToken as: aCallerName [
-	"A fresh attempt of a keyed request under aCallerName's session and aToken: a new attempt ID for each delivery (§1.4)."
-	attempts := attempts + 1.
-	^ TesseraNodeClient attemptFor: facts send: aSelector with: someArguments caller: aCallerName statement: (sessions at: aCallerName) token: aToken attempt: attempts
+	"A fresh attempt of a keyed request under aCallerName's session and aToken, declaring nothing: a new attempt ID for each delivery (§1.4)."
+	^ self attemptFor: aSelector with: someArguments reading: #() token: aToken as: aCallerName
 ]
 
 { #category : #delivering }
 TesseraNodeCaller >> submit: aSelector with: someArguments token: aToken as: aCallerName within: someMillis [
-	"Deliver a keyed request of the send form to the root, under aCallerName's session and aToken, to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome — committed, rejected, a request ID conflict, a retired request (TM4's slice 4c) —: { node. response }; nil when none does in someMillis."
-	| var node deadline |
-	node := 1.
-	deadline := SystemClock monotonicMillis + someMillis.
-	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | attempt response |
-		attempt := self attemptFor: aSelector with: someArguments token: aToken as: aCallerName.
-		response := self deliver: [ :client | client submit: attempt ] operation: #submit: request: attempt to: node.
-		(response notNil and: [ #(#committed #rejected #requestIdConflict #retiredRequest) includes: response kind ]) ifTrue: [
-			leader := node.
-			^ { node. response } ].
-		node := self nodeAfter: node response: response.
-		SystemClock sleepMillis: 100 ].
-	^ nil
+	"Deliver a keyed request of the send form to the root, declaring nothing (submit:with:reading:token:as:within:)."
+	^ self submit: aSelector with: someArguments reading: #() token: aToken as: aCallerName within: someMillis
 ]
 
-{ #category : #delivering }
+{ #category : #'the gate' }
 TesseraNodeCaller >> submitWithoutReply: aSelector with: someArguments token: aToken as: aCallerName [
-	"Send a keyed request to the node that answered last with authority, and close its connection without reading the answer: §8's lost reply. The node runs the delivery all the same. Recorded as an invocation and a dropped reply; answers the node, or nil when no connection is made."
-	| node attempt client id |
-	node := leader ifNil: [ 1 ].
-	attempt := self attemptFor: aSelector with: someArguments token: aToken as: aCallerName.
-	client := TesseraNodeClient connectToPort: (ports at: node).
-	client isNil ifTrue: [ ^ nil ].
-	deliveries := deliveries + 1.
-	id := deliveries.
-	history add: { self now. #invoke. id. node. #submit:. attempt } asReadOnlyCopy.
-	[ [ client send: (TesseraWire submit: attempt) ] on: NetError do: [ :e | e return: nil ] ] ensure: [ client close ].
-	history add: { self now. #dropped. id } asReadOnlyCopy.
-	^ node
+	"Send a keyed request declaring nothing to the node that answered last with authority, without reading the answer (submitWithoutReply:with:reading:token:as:)."
+	^ self submitWithoutReply: aSelector with: someArguments reading: #() token: aToken as: aCallerName
 ]
 
 { #category : #delivering }
@@ -395,4 +368,130 @@ TesseraNodeCaller >> collectedSummary [
 TesseraNodeCaller >> entriesFrom: aNode after: anIndex [
 	"The committed entries after index anIndex as node aNode's replica has them (TesseraNodeClient entriesFrom:); nil when it gives none."
 	^ self ask: [ :client | client entriesFrom: anIndex + 1 ] at: aNode
+]
+
+{ #category : #'the staging' }
+TesseraNodeCaller class >> outcomeOfPair: aPairOrNil [
+	"outcomeOf: the response of a pair { node. response } that submit:… answered, or 'none' for nil."
+	aPairOrNil isNil ifTrue: [ ^ 'none' ].
+	^ self outcomeOf: (aPairOrNil at: 2)
+]
+
+{ #category : #'the staging' }
+TesseraNodeCaller class >> stagingCaseWithPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: someHomes [
+	"TM5's slice 5i3, the caller's side of staging across processes (§1.2 rules 2 to 5; T52): a group of two homes on three nodes, someHomes { rootName. classNames } each as the nodes run them (TesseraNodeMain runNode:…homes:scaled:), two shops (shop-1). At the first home alice publishes an item deeply immutable (§1.1.3); at the second, three requests that stock widgets each declare for reading an object of another home, which the leader stages before it admits them: the published item, fetched from its node's own replica of the first home; an OID of the first home's reservation under which nothing is published, observed there; an OID of a home the authority never issued, looked up at the authority's process. None sends to what it declares, so each commits (§1.1.1, 'A reference under which nothing is published'). Then bob's request declaring the item is sent to the leader and its reply lost, and the harness kills the leader on my line 'sent at node <n>', wherever its staging or its commit stands (§8); the retry commits once. The run's history goes out in the format's version 3, the header's homes built from the deployment's facts the authority's process answers."
+	| caller facts configurations first second published item unpublished unheld staged observed lookedUp x gadget gadgets widgets entries |
+	caller := self ports: someClientPorts.
+	facts := TesseraNodeMain askFactsAt: anAuthorityPort.
+	configurations := ((1 to: someHomes size) collect: [ :index | TesseraNodeMain configurationFromFacts: facts index: index root: (someHomes at: index) first classes: ((someHomes at: index) at: 2) ]) asArray.
+	first := configurations first home.
+	second := (configurations at: 2) home.
+	configurations do: [ :each |
+		caller atHome: each home.
+		(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root of home ' , each home printString ] ].
+	(#('alice' 'bob') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'no node issued the sessions' ].
+	caller atHome: first.
+	published := caller submit: #publishNew:count: with: #('catalogue' 1) token: 'publish' as: 'alice' within: 60000.
+	(published notNil and: [ (published at: 2) isCommitted ]) ifFalse: [ ^ 'the publication: ' , (self outcomeOfPair: published) ].
+	item := TesseraQualifiedReference timeline: 1 oid: (published at: 2) result oid.
+	unpublished := TesseraQualifiedReference timeline: 1 oid: (TesseraOids oidOfHome: first serial: configurations first highSerial).
+	unheld := TesseraQualifiedReference timeline: 1 oid: (TesseraOids oidOfHome: second + 50 serial: 1).
+	caller atHome: second.
+	staged := caller submit: #stock:count: with: #('widget' 2) reading: { item } token: 'staged' as: 'alice' within: 60000.
+	observed := caller submit: #stock:count: with: #('widget' 1) reading: { unpublished } token: 'observed' as: 'alice' within: 60000.
+	lookedUp := caller submit: #stock:count: with: #('widget' 1) reading: { unheld } token: 'looked-up' as: 'alice' within: 60000.
+	x := caller submitWithoutReply: #stock:count: with: #('gadget' 1) reading: { item } token: 'gadget' as: 'bob'.
+	x isNil ifTrue: [ ^ 'no node took the gadget' ].
+	Transcript show: 'sent at node ' , x printString; cr.
+	(caller waitUntilGone: x within: 60000) ifFalse: [ ^ 'node ' , x printString , ' did not end' ].
+	gadget := caller submit: #stock:count: with: #('gadget' 1) reading: { item } token: 'gadget' as: 'bob' within: 60000.
+	gadget isNil ifTrue: [ ^ 'no node answered the gadget''s retry' ].
+	gadgets := caller query: #countOf: with: #('gadget') within: 30000.
+	widgets := caller query: #countOf: with: #('widget') within: 30000.
+	(gadgets isNil or: [ widgets isNil ]) ifTrue: [ ^ 'no node answered the reads' ].
+	entries := caller entriesFrom: widgets first.
+	entries isNil ifTrue: [ ^ 'node ' , widgets first printString , ' gave no entries' ].
+	caller writeHistory: 'tm5-staging' configurations: configurations entries: entries.
+	^ 'staging: staged read ' , (self outcomeOfPair: staged) , '; observation ' , (self outcomeOfPair: observed) , '; lookup ' , (self outcomeOfPair: lookedUp) , '; leader ' , x printString , ' ended after a lost reply; retry at node ' , gadget first printString , ': ' , (self outcomeOfPair: gadget) , '; read gadget ' , (gadgets at: 2) result printString , ', widget ' , (widgets at: 2) result printString
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> atHome: aHome [
+	"Deliver to home aHome from now on, naming it in every delivery (TesseraNodeClient home:; nil: none, a node's first home), my facts then that home's once factsWithin: has told them (TM5's slice 5i3)."
+	home := aHome.
+	home isNil ifFalse: [ facts := homeFacts at: home ifAbsent: [ nil ] ]
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> attemptFor: aSelector with: someArguments reading: someReferences token: aToken as: aCallerName [
+	"A fresh attempt of a keyed request under aCallerName's session and aToken, its binding declaring someReferences (TesseraQualifiedReference each) for reading (§1.2 rule 2): a new attempt ID for each delivery (§1.4)."
+	attempts := attempts + 1.
+	^ TesseraNodeClient attemptFor: facts send: aSelector with: someArguments reading: someReferences caller: aCallerName statement: (sessions at: aCallerName) token: aToken attempt: attempts
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> homeId [
+	"The home my deliveries go to: the one I was told (atHome:), else the one my facts name; nil before either."
+	home isNil ifFalse: [ ^ home ].
+	facts isNil ifTrue: [ ^ nil ].
+	^ facts at: 2
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> query: aSelector with: someArguments within: someMillis [
+	"A strict query of the root with someArguments delivered to the nodes in turn, following redirects, until one reads it (§2.3): { node. response }; nil when none does in someMillis."
+	| bytes var node deadline |
+	bytes := TesseraNodeClient queryFor: facts send: aSelector with: someArguments.
+	node := 1.
+	deadline := SystemClock monotonicMillis + someMillis.
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | response |
+		response := self deliver: [ :client | client query: bytes references: #() ] operation: #query: request: bytes to: node.
+		(response notNil and: [ response kind = #read ]) ifTrue: [
+			leader := node.
+			^ { node. response } ].
+		node := self nodeAfter: node response: response.
+		SystemClock sleepMillis: 100 ].
+	^ nil
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> submit: aSelector with: someArguments reading: someReferences token: aToken as: aCallerName within: someMillis [
+	"Deliver a keyed request of the send form to the root, its binding declaring someReferences for reading, under aCallerName's session and aToken, to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome — committed, rejected, a request ID conflict, a retired request (TM4's slice 4c) —: { node. response }; nil when none does in someMillis."
+	| var node deadline |
+	node := 1.
+	deadline := SystemClock monotonicMillis + someMillis.
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | attempt response |
+		attempt := self attemptFor: aSelector with: someArguments reading: someReferences token: aToken as: aCallerName.
+		response := self deliver: [ :client | client submit: attempt ] operation: #submit: request: attempt to: node.
+		(response notNil and: [ #(#committed #rejected #requestIdConflict #retiredRequest) includes: response kind ]) ifTrue: [
+			leader := node.
+			^ { node. response } ].
+		node := self nodeAfter: node response: response.
+		SystemClock sleepMillis: 100 ].
+	^ nil
+]
+
+{ #category : #'the gate' }
+TesseraNodeCaller >> submitWithoutReply: aSelector with: someArguments reading: someReferences token: aToken as: aCallerName [
+	"Send a keyed request, its binding declaring someReferences for reading, to the node that answered last with authority, naming my home where I was told one, and close its connection without reading the answer: §8's lost reply. The node runs the delivery all the same. Recorded as an invocation and a dropped reply; answers the node, or nil when no connection is made."
+	| node attempt client id |
+	node := leader ifNil: [ 1 ].
+	attempt := self attemptFor: aSelector with: someArguments reading: someReferences token: aToken as: aCallerName.
+	client := TesseraNodeClient connectToPort: (ports at: node).
+	client isNil ifTrue: [ ^ nil ].
+	client home: home.
+	deliveries := deliveries + 1.
+	id := deliveries.
+	history add: { self now. #invoke. id. node. #submit:. attempt. self homeId } asReadOnlyCopy.
+	[ [ client send: (TesseraWire submit: attempt) ] on: NetError do: [ :e | e return: nil ] ] ensure: [ client close ].
+	history add: { self now. #dropped. id } asReadOnlyCopy.
+	^ node
+]
+
+{ #category : #history }
+TesseraNodeCaller >> writeHistory: aName configurations: someConfigurations entries: someEntries [
+	"Write the run's history of several homes on the Transcript between a line '>>> tessera-history aName' and a line '<<< tessera-history', in the format's version 3 (TM5's slice 5i3): the header's homes from someConfigurations, in the order the homes opened, every invocation naming its home."
+	Transcript show: '>>> tessera-history ' , aName; cr.
+	((TesseraHistoryWriter new version: 3; yourself) linesFor: history asArray log: faults asArray entries: someEntries configurations: someConfigurations voters: ports size) do: [ :line | Transcript show: line; cr ].
+	Transcript show: '<<< tessera-history'; cr
 ]

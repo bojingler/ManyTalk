@@ -413,7 +413,9 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 A simulated world's `historyLines` writes version 3 for a run of several homes (the cases of
 `TesseraSeveralHomesTest`) and version 2 for a run of one; `historyLinesOfVersion:` writes the
 version it is told. A world of several groups (TM5's slice 5c) writes its first group's history:
-that group's homes, voters and committed log.
+that group's homes, voters and committed log. Across processes, a node's caller writes version 3
+for a deployment of several homes (`TesseraNodeCaller writeHistory:configurations:entries:`;
+TM5's slice 5i3), naming each invocation's home.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history

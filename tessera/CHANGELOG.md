@@ -709,6 +709,26 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   `TesseraLeasedSeveralHomesNodeLoopTest` runs them again under leases with a lookup at the
   authority's process.
 
+### Staging across processes (slice 5i3)
+
+- **Staging across the homes of a group, across processes** (T52; `staging_across_homes` in
+  `crates/manytalk/tests/tessera_nodes.rs`). The identity authority's process makes a deployment
+  of two homes in one group, and three node processes run a replica of each. A caller in a fifth
+  process (`TesseraNodeCaller stagingCaseWithPorts:authorityPort:deployment:homes:`) publishes an
+  item deeply immutable at the first home, then sends the second home three requests that each
+  declare for reading an object of another home: the item, staged from the leader's own replica
+  of the first home; an OID of the first home under which nothing is published, observed there;
+  an OID of a home the authority never issued, looked up at the authority's process. None sends to
+  what it declares, so each commits (§1.1.1). A fourth request's reply is lost and the harness
+  kills the leader at once; the retry commits once. The checker accepts the run's history, which
+  the caller writes in the format's version 3.
+- `TesseraNodeCaller` names the home of each delivery (`atHome:`, its facts kept by home) and of
+  each invocation it records, declares reads (`submit:with:reading:token:as:within:` and the lost
+  reply's form; `TesseraNodeClient attemptFor:send:with:reading:caller:statement:token:attempt:`),
+  reads with arguments (`query:with:within:`) and writes version 3
+  (`writeHistory:configurations:entries:`). The harness starts nodes of several homes
+  (`Start`'s `homes`) and an authority of several (`start_authority_of`).
+
 ### §7.8's staging model
 
 - **The executable model of §7.8's staging progress** (L2792–L2813; decision T27;

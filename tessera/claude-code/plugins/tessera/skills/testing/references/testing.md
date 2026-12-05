@@ -398,6 +398,17 @@ judges its history in the format's version 2: the retirement after the completio
 inclusion and `T_retire` credited by the ledger (§1.5). With `TESSERA_KEEP_HISTORIES` set to a
 directory, the case keeps the history there, and the caller's line beside it.
 
+Its fifth case stages across the homes of a group (TM5's slice 5i3): the authority's process
+makes a deployment of two homes, each node runs a replica of each (`homes:`), and the caller
+names the home of each delivery (`TesseraNodeCaller atHome:`). It publishes an item at the first
+home, then sends the second home requests that declare for reading the item, an OID of the
+first home under which nothing is published, and an OID of a home never issued: the leader
+stages each (a fetch, an observation, a lookup at the authority's process) and each commits,
+since none sends to what it declares. A further request's reply is lost and the harness kills
+the leader; the retry commits once. The caller writes the history in the format's version 3
+(`writeHistory:configurations:entries:`). Both homes are the simulated cases' shop
+(`TesseraShopFixture`, `shop-1`), whose results the checker computes again.
+
 Run them with `cargo test -p manytalk --test tessera_nodes`. Their processes build their own
 images, so a run takes about three minutes, and the retirement case five.
 

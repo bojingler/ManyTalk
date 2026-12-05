@@ -31,6 +31,12 @@
 //! and asking for a session every 2 s, while the harness kills the authority for 5 s, for 30 s,
 //! and with every node, the nodes started again from the deployment's facts they keep.
 //!
+//! The last case is TM5's staging across processes (slice 5i3, the branch's decision T52): a
+//! deployment of two homes in one group, a replica of each on each of the three nodes; requests
+//! at the second home that declare for reading an object of the first, unpublished there, or of a
+//! home never issued are staged on the leader's node (fetched, observed, looked up at the
+//! authority's process) and commit, one of them through a lost reply and its leader's crash.
+//!
 //! The caller writes the run as a history in the format of `tessera/docs/history-format.md`: its
 //! invocations, replies and lost replies in the order it saw them, then the group's committed
 //! log as a node gives it. The checker written apart from the implementation
@@ -305,18 +311,21 @@ fn wait_for_line(
 type Ports<'a> = (&'a [u16], &'a [u16], u16);
 
 /// How a node starts: built from the project or from the image its first start built (`launch`),
-/// and with a gate run's scaled intervals (`{ tickMicros. retireMicros. inclusionLagMicros }` as
-/// a literal array) or the profile's.
+/// with a gate run's scaled intervals (`{ tickMicros. retireMicros. inclusionLagMicros }` as
+/// a literal array) or the profile's, and with one home, the example's stock, or the replicas of
+/// the deployment's homes a literal array names (`{ rootName. classNames }` each, TM5's slice 5i1).
 #[derive(Clone, Copy)]
 struct Start<'a> {
     built: bool,
     scaled: Option<&'a str>,
+    homes: Option<&'a str>,
 }
 
 /// A first start with the profile's intervals.
 const FIRST: Start<'static> = Start {
     built: false,
     scaled: None,
+    homes: None,
 };
 
 /// Starts the identity authority's process (TM4's slice 4f4) as a deployment starts it: a build
@@ -331,10 +340,23 @@ fn start_authority(
     built: bool,
     lines: &Sender<(usize, String)>,
 ) -> Child {
+    start_authority_of(tessera, corpus, dir, (port, 1), built, lines)
+}
+
+/// Starts the identity authority's process as `start_authority` does, for a deployment of
+/// `homes` homes in its one group (TM5's slice 5i1), listening on `port`.
+fn start_authority_of(
+    tessera: &Path,
+    corpus: &Path,
+    dir: &Path,
+    (port, homes): (u16, usize),
+    built: bool,
+    lines: &Sender<(usize, String)>,
+) -> Child {
     let data = dir.join("authority-data");
     let eval = format!(
         "TesseraAuthorityMain runAuthority: {port} deployment: 'tessera-tm3' voters: 3 \
-         leaseMillis: {LEASE_MILLIS}"
+         leaseMillis: {LEASE_MILLIS} homes: {homes}"
     );
     let more = [
         "--no-step-limit",
@@ -366,7 +388,11 @@ fn start_node(
     lines: &Sender<(usize, String)>,
 ) -> Child {
     let (peers, clients, authority) = ports;
-    let Start { built, scaled } = start;
+    let Start {
+        built,
+        scaled,
+        homes,
+    } = start;
     let data = dir.join(format!("node{id}-data"));
     let mut more = vec![
         "--no-step-limit".to_string(),
@@ -382,14 +408,20 @@ fn start_node(
     more.push("--connect".to_string());
     more.push(authority.to_string());
     more.push("--eval".to_string());
+    let what = match homes {
+        Some(homes) => format!(" homes: {homes} scaled: {}", scaled.unwrap_or("nil")),
+        None => format!(
+            " root: #TesseraStock classes: #(#TesseraStock){}",
+            scaled
+                .map(|intervals| format!(" scaled: {intervals}"))
+                .unwrap_or_default()
+        ),
+    };
     more.push(format!(
         "TesseraNodeMain runNode: {id} peerPorts: {} clientPorts: {} authorityPort: {authority} \
-         deployment: 'tessera-tm3' root: #TesseraStock classes: #(#TesseraStock){}",
+         deployment: 'tessera-tm3'{what}",
         literal(peers),
         literal(clients),
-        scaled
-            .map(|intervals| format!(" scaled: {intervals}"))
-            .unwrap_or_default()
     ));
     let more: Vec<&str> = more.iter().map(String::as_str).collect();
     let mut child = launch(tessera, corpus, dir, &format!("node{id}"), built, &more)
@@ -985,6 +1017,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
             Start {
                 built: true,
                 scaled: None,
+                homes: None,
             },
             &lines,
         );
@@ -1062,6 +1095,7 @@ fn a_key_retires_across_processes() {
     let scaled = Start {
         built: false,
         scaled: Some(RETIREMENT_SCALE),
+        homes: None,
     };
     for id in 1..=3 {
         let child = start_node(&tessera, &corpus, &dir, id, ports, scaled, &lines);
@@ -1153,6 +1187,170 @@ fn a_key_retires_across_processes() {
         std::fs::write(
             keep.join(format!("{name}.caller.txt")),
             answer.trim().trim_matches('\'').to_string() + "\n",
+        )
+        .expect("the caller's line is kept");
+    }
+    match tessera_support::check_file(&file) {
+        Ok(verdict) if verdict.accepted() => {
+            let verdict = verdict.to_string();
+            println!("the checker: {}", verdict.trim_end())
+        }
+        Ok(verdict) => panic!(
+            "the checker rejects the run's history: {verdict}\n{}",
+            history.join("\n")
+        ),
+        Err(error) => panic!("the run's history does not read: {error}"),
+    }
+    println!("the history: {} lines", history.len());
+    drop(processes);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The deployment's two homes in TM5's staging case, as each node runs a replica of each: two
+/// shops (`shop-1`, the fixture of the simulated cases), `{ rootName. classNames }` each.
+const SHOPS: &str = "#(#(#TesseraShopFixture #(#TesseraShopFixture #TesseraItemFixture \
+                     #TesseraShelfFixture)) #(#TesseraShopFixture #(#TesseraShopFixture \
+                     #TesseraItemFixture #TesseraShelfFixture)))";
+
+/// TM5's staging across processes (slice 5i3; T52): the identity authority's process makes a
+/// deployment of two homes in one group, and three node processes run a replica of each
+/// (`TesseraNodeMain runNode:…homes:scaled:`). The caller (`TesseraNodeCaller
+/// stagingCaseWithPorts:authorityPort:deployment:homes:`), granted the nodes' client ports and
+/// the authority's, publishes an item deeply immutable at the first home (§1.1.3), then sends the
+/// second home three requests that each declare for reading an object of another home (§1.2
+/// rules 2 to 5): the item, which the leader stages from its node's own replica of the first home
+/// under the node's machine credential; an OID of the first home under which nothing is
+/// published, observed there; and an OID of a home the authority never issued, looked up at the
+/// authority's process. None sends to what it declares, so each commits. A fourth request,
+/// declaring the item, is sent to the leader and its reply lost, and the harness kills the leader
+/// on the caller's line, wherever its staging or its commit stands (§8); the retry commits once.
+/// The run's history, in the format's version 3, is accepted by the checker written apart (T27).
+#[test]
+fn staging_across_homes() {
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let dir = scratch("staging");
+    let ports = free_ports(7);
+    let (peers, rest) = ports.split_at(3);
+    let (clients, authority) = rest.split_at(3);
+    let ports: Ports = (peers, clients, authority[0]);
+    let (lines, received) = std::sync::mpsc::channel();
+    let mut seen = Vec::new();
+    let mut processes = Processes(Vec::new());
+    let shops = Start {
+        built: false,
+        scaled: None,
+        homes: Some(SHOPS),
+    };
+    for id in 1..=3 {
+        let child = start_node(&tessera, &corpus, &dir, id, ports, shops, &lines);
+        processes.0.push(Some(child));
+    }
+    let child = start_authority_of(&tessera, &corpus, &dir, (authority[0], 2), false, &lines);
+    processes.0.push(Some(child));
+    let mut ready = BTreeSet::new();
+    while ready.len() < 4 {
+        let said = wait_for_line(
+            &received,
+            Duration::from_secs(300),
+            &mut seen,
+            |tag, line| {
+                let line = line.trim();
+                (tag == AUTHORITY && line == "tessera authority ready")
+                    || line == format!("tessera node {tag} ready")
+            },
+        );
+        let Some((id, _)) = said else {
+            panic!(
+                "the processes did not all start: {seen:#?}\n{}",
+                errors(&dir)
+            );
+        };
+        ready.insert(id);
+    }
+    // The caller, tagged 0, granted the three client ports and the authority's, whose facts give
+    // the history's homes.
+    let mut more = Vec::new();
+    for port in clients.iter().chain(authority) {
+        more.push("--connect".to_string());
+        more.push(port.to_string());
+    }
+    more.push("--no-step-limit".to_string());
+    more.push("--eval".to_string());
+    more.push(format!(
+        "TesseraNodeCaller stagingCaseWithPorts: {} authorityPort: {} \
+         deployment: 'tessera-tm3' homes: {SHOPS}",
+        literal(clients),
+        authority[0]
+    ));
+    let more: Vec<&str> = more.iter().map(String::as_str).collect();
+    let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
+        .stdout(Stdio::piped())
+        .stderr(error_file(&dir, "caller"))
+        .spawn()
+        .expect("the manytalk binary runs");
+    forward_lines(&mut caller, 0, &lines);
+    processes.0.push(Some(caller));
+    let ended = |tag: usize, line: &str| {
+        tag == 0 && (line.contains("'staging: ") || line.contains("'no ") || line.contains("'the "))
+    };
+    // The lost reply: the leader's process is killed at once.
+    let Some((_, sent)) = wait_for_line(
+        &received,
+        Duration::from_secs(600),
+        &mut seen,
+        |tag, line| ended(tag, line) || (tag == 0 && line.starts_with("sent at node ")),
+    ) else {
+        panic!("the caller sent nothing: {seen:#?}\n{}", errors(&dir));
+    };
+    assert!(
+        sent.starts_with("sent at node "),
+        "the caller's line: {sent}\n{seen:#?}\n{}",
+        errors(&dir)
+    );
+    let leader = node_after(&sent, "sent at node ");
+    kill_node(&mut processes, leader);
+    let Some((_, answer)) = wait_for_line(
+        &received,
+        Duration::from_secs(300),
+        &mut seen,
+        |tag, line| ended(tag, line) || (tag == 0 && line.contains("'node ")),
+    ) else {
+        panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
+    };
+    let answer = answer.trim().trim_matches('\'').to_string();
+    assert!(
+        answer.starts_with(&format!(
+            "staging: staged read committed 2; observation committed 3; lookup committed 4; \
+             leader {leader} ended after a lost reply; retry at node "
+        )) && answer.ends_with(": committed 1; read gadget 1, widget 4"),
+        "the caller's line: {answer}\n{seen:#?}\n{}",
+        errors(&dir)
+    );
+    println!("the caller, {answer}");
+    // The run's history, in the format's version 3: the checker written apart (T27) finds each
+    // home's results from its own operations, the observation of publication at the first home,
+    // and the lost reply's key run once. `TESSERA_KEEP_HISTORIES`, a directory, keeps a copy.
+    let Some((name, history)) = caller_history(&seen) else {
+        panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
+    };
+    assert!(
+        history
+            .first()
+            .is_some_and(|header| header.contains("\"version\":3")),
+        "the history is not of version 3: {}",
+        history.join("\n")
+    );
+    let file = dir.join(format!("{name}.jsonl"));
+    std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
+    if let Some(keep) = std::env::var_os("TESSERA_KEEP_HISTORIES") {
+        let keep = PathBuf::from(keep);
+        std::fs::create_dir_all(&keep).expect("the directory for histories");
+        std::fs::copy(&file, keep.join(format!("{name}.jsonl"))).expect("the history is kept");
+        std::fs::write(
+            keep.join(format!("{name}.caller.txt")),
+            answer.clone() + "\n",
         )
         .expect("the caller's line is kept");
     }
