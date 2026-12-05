@@ -50579,7 +50579,17 @@ integrator, who takes it to the administrator. The hold is the integrator's to b
 slice's code review, under D164 (8)'s rule on the release machine; WS-J0A's attempt rows with the
 JIT on and off are J3b3's readings, not these.
 
-*The readings*: not yet taken.
+**A first hold, void** (2026-12-05; its arms main `ca011c3f` and the review's fixes, `ea6b739f`,
+release builds of `git archive`s at L0 and L1, one image built byte for byte by every arm, every
+command under `--jit off` and `MANYTALK_JIT=off`). The slot opened at 13:20; no 60 s ran below
+5 %, so after 30 minutes the hold waited under D150's form and took the measuring lock at 13:54:07
+(the floor's median 5.26 %). From 14:00 a system media-analysis daemon ran at about three cores
+(total CPU 25 to 30 %), two settle guards in a row found no reading below 10 %, and the hold was
+void at 14:02:06, the lock released. It had read, under the reference executor, `loop` and `send`
+(five rounds) and `SmallInteger` (three): slice over base 0.968 and 0.978, 0.977 and 1.002, 0.973
+and 0.994 at L0 and L1, 106 of 118 runs marked — not readings under the rule, kept for the record.
+
+*The readings*: not yet taken; the hold is the integrator's to book again.
 
 ## Commands
 
