@@ -18,6 +18,7 @@ Smalltalk. It lives in `crates/mt-conformance`:
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
 | `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
+| `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2792–L2813) and its staging faults, on `stateright` (TM5) |
 
 Scope: Phase 0a — one home in one group of three voters (or one), the operation specifications
 `stock-1` and `shop-1`, `maxBatch` a parameter (default 1); stale reads (§2.3); and from TM4, with
@@ -42,7 +43,8 @@ Every `*.jsonl` under the directory, recursively, is read and checked, whatever 
 verdict is printed, and
 the test fails naming every history rejected, with each finding: the check, the event (`seq`), and
 why. With `TESSERA_HISTORIES` unset the test passes with a note. The fixtures and the model run
-with `cargo test -p mt-conformance --test tessera_oracle` and `--test tessera_model`; the fixtures
+with `cargo test -p mt-conformance --test tessera_oracle`, `--test tessera_model` and
+`--test tessera_staging_model`; the fixtures
 are rewritten by `python3 -B crates/mt-conformance/tests/fixtures/tessera/generate.py`.
 
 TM3's gate across processes (`crates/manytalk/tests/tessera_nodes.rs`) includes this module by
@@ -349,6 +351,40 @@ outbox, exact responses, the status order, real time, reads and allocation; and 
 1) over the reachable graph under the published fairness assumption. Each seeded defect yields a
 counterexample naming the property it breaks, and a seeded progress defect (members received after
 an entry's evaluation left waiting, L2886) is found by the progress check alone.
+
+## What the staging model checks
+
+[tessera_staging_model.rs](../../crates/mt-conformance/tests/tessera_staging_model.rs) models
+§7.8's staging progress (L2792–L2813) from the specification alone, and states it in its own
+words. One staging home A admits the attempts of a few keys through a bounded attempt queue, its
+staging places and the slot; two supplier homes B and C answer fetches from a leader replica and,
+where a case says so, a lagging follower, with closure bundles (or one member to a reply) and size
+reports, and make observations of publication (§2.3); the identity authority answers lookups for
+an OID of a range reserved to no home (§1.2 rule 5). The staging deadline, a rise of the floor,
+probes and their failure and ageing, a cache's eviction, a session's closure, a change of A's
+leader (what is staged lost, the entry kept or excluded), a publication, a reservation and a
+caller's retries are events of their own; A's log is a single committed log. It checks, in every
+reachable state: no evaluation before the declared closure is staged as A's state reaches it, and
+no fetch of anything undeclared (L2795); `LimitExceeded(stagedBytes)` only for a binding that does
+not fit, and a count toward the bound that is the binding's under every order of replies and cache
+content (L2797); the line of §1.4 (L2807); outcomes against a reference written apart from the
+leader's evaluation (the home's own state first); that a rejection `NotYetPublished` rests on a fact
+true at its position and no older than its attempt; no evidence used past a rise (L2798); no place
+held fetching past the deadline (L2801, L2802); places in queue order and the slot to the earliest
+ready attempt (L2799, L2800); one attempt of a key at a time (L2809); one evaluation for an attempt
+and one completion for a key; grown closures within claim 3's bound; early shedding exactly on rule
+8's conditions; the revision a fetch names after a published answer; no run for a key whose
+session closed first (L2806); and one attempt for a key whose replies all come within the deadline
+(L2801). Progress (§2.5 row 1) is checked for each key over the graph restricted to the states in
+which it is owed a decision, which is exact under weak fairness, and the same check shows that
+rises of the floor without end among other keys keep no waiting attempt from a place (L2798).
+Each staging fault of L2848–L2857 and L2869–L2873, L2843 (an answer that serves an attempt begun
+after its request), and further faults of L2883–L2923 is a switch whose run yields a counterexample
+naming the property it breaks, or a fair component that the progress check finds; two variants in
+which a dependency fails (a reservation given out again, a timer that stops) show what falls with
+each (L2784). Queries with declared dependencies (L2810, L2811), home batches, and the quantities of
+observations under load (L2804: `k`, the rounds of §2.3, "within two entries") are not modelled;
+the file's header lists all it leaves out, and its fairness and dependency assumptions.
 
 ## Assumptions
 
