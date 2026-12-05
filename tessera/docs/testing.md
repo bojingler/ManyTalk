@@ -296,6 +296,16 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   first. A dropped answer gives up the place at once (`placeHolds` outcome `#answerDropped`), and
   `lookupReport` (`{ sent. answered. closed }`) counts lookups apart from `requesterReport`. The
   cases of `TesseraLookupTest` are the examples;
+- test a strict query with declared dependencies (§2.3, 'Queries that read across homes';
+  §1.1.4; §7.2 L2313–L2317): build its QUERY with `declared`
+  (`TesseraRecords queryReceiver:operation:arguments:declared:` over `Tessera
+  declaredReading:testing:`) and deliver its bytes as `#query:` to the leader's replica of the home
+  (`invoke:operation:node:home:at:replyTo:`). Its attempt stages at its query key's position as a
+  request's does. A world query carries no classes for the stand-ins among its arguments, which
+  arrive as qualified references, so let it reach another home's object through a field of the
+  home (`TesseraShopFixture keep:`). Count each home's observations of strict reads and its
+  `NoOp`s in `ask: #committedLog` (`readsAt:`, `noOpsAt:`). `TesseraDeclaredQueryTest` is the
+  example;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

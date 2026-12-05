@@ -448,3 +448,35 @@ TesseraShopFixture >> publishLink: aLabel holding: anObject [
 	"TM5's slice 5e6: a deeply immutable shelf labelled aLabel whose contents are anObject — nil, or an object of another home this turn declares for reading —, published with the turn and answered as a live reference: a link of a chain that alternates between two homes (§7.2 L2300, 'A chain behind a lagging replica'), walked by sumAlong:."
 	^ (TesseraShelfFixture label: aLabel contents: anObject) publishDeeplyImmutable
 ]
+
+{ #category : #staging }
+TesseraShopFixture >> keep: anObject [
+	"Keep anObject, an object of another home, in a field of this home, where it is a stored reference; the turn sends nothing to it, so its request declares nothing (TESSERA §7.2 L2225; TesseraDeclaredQueryTest, TM5's slice 5h1)."
+	large := anObject.
+	^ true
+]
+
+{ #category : #staging }
+TesseraShopFixture >> keptLabelsAnd: aLabel [
+	"{ the sum of the labels of the kept shelf's entries (keep:). the count of aLabel } — a query whose path a field of this home chooses, which reads a shelf of another home and what it reaches, beside this home's own state (TESSERA §7.2 L2313–L2317; TesseraDeclaredQueryTest, TM5's slice 5h1)."
+	^ { self sumOfLabelsIn: large. self countOf: aLabel }
+]
+
+{ #category : #staging }
+TesseraShopFixture >> isKeptImmutable [
+	"The flag test of the object keep: kept (TESSERA §1.1.3; TesseraDeclaredQueryTest, TM5's slice 5h1)."
+	^ large isDeeplyImmutable
+]
+
+{ #category : #staging }
+TesseraShopFixture >> countOfKept: aLabel [
+	"The count of aLabel at the shop keep: kept, an object of another home (TESSERA §1.1.4: a query that reaches a declared mutable object fails with CrossHomeQuery; TesseraDeclaredQueryTest, TM5's slice 5h1)."
+	^ large countOf: aLabel
+]
+
+{ #category : #staging }
+TesseraShopFixture >> relabelKept [
+	"A store into the shelf keep: kept, which a query reads from its staged copy (TESSERA §1.1.4, R5.6: a query that would store stops with MutationRequiresRequest; TesseraDeclaredQueryTest, TM5's slice 5h1)."
+	large setLabel: 'relabelled' contents: large contents.
+	^ true
+]

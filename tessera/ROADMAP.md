@@ -56,8 +56,10 @@ Appendix B are beyond this plan's horizon.
   revision, which a lagging replica cannot stand in for, and deletion is disabled at the gate
   (ADR-T01, finding 8); L2275's cache of ranges is not built. §7.8's staging model runs on
   `stateright`, written apart from the implementation, with every staging fault of its list
-  found. Next: strict queries with declared dependencies (5h), with their part of the model, then
-  the run across processes (5i).
+  found. A strict query declares what it reads at other homes and is staged as a request is
+  (5h1, L2313–L2317). Next: which joined deliveries an evaluation of a query serves (5h2,
+  L2330–L2342), the remaining query cases (5h3) and their part of the model, then the run across
+  processes (5i).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

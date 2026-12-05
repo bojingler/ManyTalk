@@ -123,18 +123,6 @@ TesseraHome >> keyFrom: someBytes [
 ]
 
 { #category : #evaluating }
-TesseraHome >> leaveFromQuery: aQuery arguments: someArguments [
-	"Inside the transaction: evaluate the query under the turn's work bound (TesseraProfile turnWork, Transaction stepLimit:during:, as a request's evaluation), refuse it if it stored into a published object, and leave with its RES or its REJ."
-	| receiver answer |
-	receiver := table objectAt: ((aQuery at: 2) at: 3).
-	receiver ifNil: [ ^ self leaveWith: (self unpublished: (aQuery at: 2)) ].
-	answer := Transaction stepLimit: TesseraProfile turnWork during: [ self perform: (self selectorOf: aQuery) on: receiver with: someArguments ].
-	answer first = #failure ifTrue: [ ^ self leaveWith: answer last ].
-	self checkNoMutation.
-	^ self leaveWith: (self outcomeOf: answer last)
-]
-
-{ #category : #evaluating }
 TesseraHome >> leaveRejecting: aRejection key: aKey binding: aBinding [
 	"A recorded rejection writes no object and has no effect; it is charged the binding, its dependencies and the REJ (R5.5). The counters keep what was burned."
 	(TesseraRecords chargeOfBinding: aBinding dependencies: (aBinding at: 6) size objects: #() outcome: aRejection effects: #()) > TesseraProfile transitionBound
@@ -199,16 +187,6 @@ TesseraHome >> outcomeOf: anObject [
 	^ [ TesseraRecords result: anObject ] on: TesseraEncodingError do: [ :e | e return: (TesseraRecords applicationFailure: { #resultNotAValue. anObject class name asSymbol }) ]
 ]
 
-{ #category : #evaluating }
-TesseraHome >> perform: aSelector on: aReceiver with: someArguments [
-	"A strict query's evaluation: { #answer. the result } or { #failure. its REJ }; an outbox instruction or a publishing primitive refuses it as a store into a published object does (R5.6), the flag test is answered (queryAnswerTo:), a refusal passes on."
-	^ [ [ { #answer. aReceiver perform: aSelector withArguments: someArguments } ]
-		on: TesseraEnqueue, TesseraImmutability
-		do: [ :n | n resume: (self queryAnswerTo: n) ] ]
-		on: Error
-		do: [ :e | (self isRefusal: e) ifTrue: [ e pass ] ifFalse: [ e return: { #failure. self failureOf: e } ] ]
-]
-
 { #category : #serving }
 TesseraHome >> query: someBytes [
 	^ self query: someBytes references: #()
@@ -216,7 +194,7 @@ TesseraHome >> query: someBytes [
 
 { #category : #admission }
 TesseraHome >> queryFrom: someBytes [
-	"The QUERY (R6) of a strict query, or nil when it is malformed or names no object of this home."
+	"The QUERY (R6) of a strict query, or nil when it is malformed or names no object of this home. Its declared dependencies are checked as BIND's are (TesseraRecords checkDeclared:): each [kind, reference], kind 1 or 2, strictly ascending by the references' bytes (§2.3, 'Queries that read across homes'; TM5's slice 5h1)."
 	| query operation |
 	(someBytes class == ByteArray and: [ someBytes size <= TesseraProfile bindingBound ]) ifFalse: [ ^ nil ].
 	query := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
@@ -224,7 +202,8 @@ TesseraHome >> queryFrom: someBytes [
 	(self isOwnReference: (query at: 2)) ifFalse: [ ^ nil ].
 	operation := query at: 3.
 	(operation isArray and: [ operation size = 2 and: [ operation first = 1 and: [ (operation at: 2) class == ByteArray ] ] ]) ifFalse: [ ^ nil ].
-	((query at: 4) isArray and: [ (query at: 5) isArray and: [ (query at: 5) isEmpty ] ]) ifFalse: [ ^ nil ].
+	(query at: 4) isArray ifFalse: [ ^ nil ].
+	([ TesseraRecords checkDeclared: (query at: 5) ] on: TesseraEncodingError do: [ :e | e return: nil ]) ifNil: [ ^ nil ].
 	^ query
 ]
 
@@ -383,25 +362,8 @@ TesseraHome >> argumentOf: aStructure references: somePairs [
 
 { #category : #serving }
 TesseraHome >> query: someBytes references: somePairs [
-	"A strict query (§1.1.4: a send from outside any turn; §2.3), after the leader's readiness (§2.1; a replica that leads no term answers a redirect): evaluated in a transaction that is always abandoned, refused when it stored into a published object (R5.6, MutationRequiresRequest), and logged as a strict read whose observation embeds its result (OBS of kind 2) at the revision it will be applied at (nextRevision); a failure, or MutationRequiresRequest, is answered once a NoOp has committed in the observation's place (§2.3, 'A failure is ordered as a result is'), an Unavailable at once, since it is no answer. somePairs name the classes of the stand-ins among its arguments, as an attempt's references do."
-	| query arguments answer outcome |
-	query := self queryFrom: someBytes.
-	query ifNil: [ ^ TesseraResponse malformed: 'a query that is malformed or not of this home' ].
-	arguments := self argumentsOf: query references: somePairs.
-	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
-	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
-	answer := self evaluateLeaving: [ self leaveFromQuery: query arguments: arguments ].
-	(answer isKindOf: TesseraResponse) ifTrue: [
-		answer text = #MutationRequiresRequest ifTrue: [
-			self commitNoOp.
-			^ TesseraResponse mutationRequiresRequest ].
-		^ TesseraResponse unavailable: answer text ].
-	outcome := TesseraTce decode: answer.
-	outcome first = 21 ifTrue: [
-		self commitNoOp.
-		^ TesseraResponse queryFailed: answer ].
-	self commit: (TesseraTce encode: (TesseraHomeEntries observation: (TesseraRecords readObservationQuery: query revision: self nextRevision result: outcome))) type: #strictObservation.
-	^ self withReferences: (TesseraResponse read: answer revision: revision)
+	"A strict query served at once, with nothing staged for it (query:references:staging:): one that declares a dependency of another home is answered Unavailable(UnstagedDependency), as on a port that carries no fetch."
+	^ self query: someBytes references: somePairs staging: nil
 ]
 
 { #category : #evaluating }
@@ -726,13 +688,6 @@ TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding
 		expected: (self expectedVersionsOf: changed))
 ]
 
-{ #category : #evaluating }
-TesseraHome >> queryAnswerTo: aNotification [
-	"In a strict query (R5.6; §1.1.3, 'Context'): the flag test is answered; an outbox instruction or a publishing primitive is MutationRequiresRequest."
-	((aNotification isKindOf: TesseraImmutability) and: [ aNotification kind == #test ]) ifTrue: [ ^ self isDeeplyImmutable: aNotification object in: TesseraTurn new ].
-	^ TesseraNotAdmitted new signal: 'MutationRequiresRequest'
-]
-
 { #category : #applying }
 TesseraHome >> applyBlock: anEntry [
 	"BLK (§1.1.1): every replica records the block, which takes that part of the reservations for good; the leader of the block's term allocates from it. A block follows the earlier ones in the reservations, so a further block of a term extends the one before it."
@@ -895,17 +850,15 @@ TesseraHome >> receive: aDelivery [
 
 { #category : #queue }
 TesseraHome >> place: aDelivery kind: aKind key: aKeyDigest digest: aDigest [
-	"Join or form the delivery's group; where the queue or the group has no room, the delivery is shed: NotAdmitted(QueueFull) for a request (rules 5 and 6 of §1.4, as §6.2 sheds an attempt beyond the group bound), Unavailable for a query. An attempt in progress that forms its group with declared dependencies that need staging gets its staging (stagingFor:), and waits at its position for a staging place (stageWaiting; §1.2 rule 8). Where the queue is full and an attempt in it awaits publication holding no staging place, the one of those with the latest position gives way (giveWay; §6.2, 'A full queue'; TM5's slice 5e3b): it is ended unevaluated, recording nothing, its group answered NotAdmitted(QueueFull), and the delivery takes the freed position. The delivery itself is refused QueueFull only where no attempt so waits; a full group is refused as before."
+	"Join or form the delivery's group; where the queue or the group has no room, the delivery is shed: NotAdmitted(QueueFull) for a request (rules 5 and 6 of §1.4, as §6.2 sheds an attempt beyond the group bound), Unavailable for a query. An attempt in progress — of a request key, or of a query key (§2.3, 'Queries that read across homes'; TM5's slice 5h1) — that forms its group with declared dependencies that need staging gets its staging (stagingFor:), and waits at its position for a staging place (stageWaiting; §1.2 rule 8). Where the queue is full and an attempt in it awaits publication holding no staging place, the one of those with the latest position gives way (giveWay; §6.2, 'A full queue'; TM5's slice 5e3b): it is ended unevaluated, recording nothing, its group answered NotAdmitted(QueueFull), or Unavailable(QueueFull) for a query, and the delivery takes the freed position. The delivery itself is refused QueueFull only where no attempt so waits; a full group is refused as before."
 	| placed |
 	placed := queue join: (aDelivery at: 3) digest: aDigest kind: aKind key: aKeyDigest head: aDelivery.
 	placed == #joined ifTrue: [ ^ self ].
 	placed == #formed ifTrue: [
-		aKind == #attempt ifTrue: [ (queue groupAt: aKind key: aKeyDigest) staging: (self stagingFor: aDelivery) ].
+		(aKind == #attempt or: [ aKind == #query ]) ifTrue: [ (queue groupAt: aKind key: aKeyDigest) staging: (self stagingFor: aDelivery) ].
 		^ self stageWaiting ].
 	(placed == #queueFull and: [ self giveWay ]) ifTrue: [ ^ self place: aDelivery kind: aKind key: aKeyDigest digest: aDigest ].
-	self answer: (aDelivery at: 3) with: (aKind == #query
-		ifTrue: [ TesseraResponse unavailable: #QueueFull ]
-		ifFalse: [ TesseraResponse notAdmitted: #QueueFull ])
+	self answer: (aDelivery at: 3) with: (self refusal: #QueueFull of: aKind)
 ]
 
 { #category : #queue }
@@ -985,8 +938,8 @@ TesseraHome >> observeFor: aGroup [
 
 { #category : #queue }
 TesseraHome >> queryFor: aGroup [
-	"The query key's attempt in progress, on the query kept (query:): its one answer serves every member received before its evaluation (§6.2; in Phase 0a a query relies on no fact of another home)."
-	^ self every: aGroup gets: (self query: aGroup head first)
+	"The query key's attempt in progress, on the query kept and on what its staging staged (query:references:staging:; §2.3, 'Queries that read across homes'; TM5's slice 5h1): its one answer serves every member received before its evaluation (§6.2)."
+	^ self every: aGroup gets: (self query: aGroup head first references: #() staging: aGroup staging)
 ]
 
 { #category : #queue }
@@ -1049,16 +1002,17 @@ TesseraHome >> redirectQueue [
 
 { #category : #serving }
 TesseraHome >> readStale: someBytes minimum: aPositionOrNil [
-	"A stale read (§2.3, 'Stale reads'; decision T25): the query, in a strict query's canonical form, evaluated against this replica's applied state — committed entries only, at one revision, in one turn — outside the log and outside serialized admission: no readiness, no queue position, no entry, on a leader or a follower alike, each delivery on its own. A minimum position { lineage. timeline. revision } of another lineage or timeline, or past the revision applied here, is answered NoCachedValue at once, as is a replica that holds no state of the home yet. The reply names the revision, the timeline and the lineage it read. One code base per image (ADR-T01), so the manifest's code is always resident."
+	"A stale read (§2.3, 'Stale reads'; decision T25): the query, in a strict query's canonical form, evaluated against this replica's applied state — committed entries only, at one revision, in one turn — outside the log and outside serialized admission: no readiness, no queue position, no entry, on a leader or a follower alike, each delivery on its own. It declares no dependency of another home and stages nothing (§2.3, 'Only its home'): a query that declares one is malformed here, and one that reaches an object of another home fails as a strict query that did not declare it does. A minimum position { lineage. timeline. revision } of another lineage or timeline, or past the revision applied here, is answered NoCachedValue at once, as is a replica that holds no state of the home yet. The reply names the revision, the timeline and the lineage it read. One code base per image (ADR-T01), so the manifest's code is always resident."
 	| query arguments answer outcome |
 	query := self queryFrom: someBytes.
 	query ifNil: [ ^ TesseraResponse malformed: 'a query that is malformed or not of this home' ].
+	(query at: 5) isEmpty ifFalse: [ ^ TesseraResponse malformed: 'a stale read that declares dependencies; it stages nothing (TESSERA §2.3)' ].
 	arguments := self argumentsOf: query references: #().
 	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
 	root ifNil: [ ^ TesseraResponse noCachedValue ].
 	(aPositionOrNil isNil or: [ aPositionOrNil first = self lineage and: [ (aPositionOrNil at: 2) = configuration timeline and: [ (aPositionOrNil at: 3) <= revision ] ] ])
 		ifFalse: [ ^ TesseraResponse noCachedValue ].
-	answer := self evaluateLeaving: [ self leaveFromQuery: query arguments: arguments ].
+	answer := self evaluateLeaving: [ self leaveFromQuery: query arguments: arguments staging: nil ].
 	(answer isKindOf: TesseraResponse) ifTrue: [
 		answer text = #MutationRequiresRequest ifTrue: [ ^ TesseraResponse mutationRequiresRequest ].
 		^ TesseraResponse unavailable: answer text ].
@@ -1981,12 +1935,12 @@ TesseraHome >> answerFetch: aFetch [
 
 { #category : #staging }
 TesseraHome >> stagingFor: aDelivery [
-	"The staging an attempt in progress needs (§1.2 rules 2, 3 and 5; TM5's slice 5b3), or nil where its binding declares nothing that needs staging: a TesseraStaging of every object of another home it declares — #read for reading, #test for testing alone — and of every member of another home that a read declaration of a deeply immutable object of this home reaches through this home's applied state (foreignReferencesFrom:), under the configuration's staged-byte bound (rule 6). Its attempt comes to wait for a place now, on the leader's timer (rule 8, 'The wait for a place'; TesseraStaging queuedAt:)."
-	| binding work |
-	binding := self bindingFrom: aDelivery first binding.
-	binding ifNil: [ ^ nil ].
+	"The staging an attempt in progress needs (§1.2 rules 2, 3 and 5; TM5's slice 5b3), or nil where its request declares nothing that needs staging: a TesseraStaging of every object of another home it declares (declaredOf:) — #read for reading, #test for testing alone — and of every member of another home that a read declaration of a deeply immutable object of this home reaches through this home's applied state (foreignReferencesFrom:), under the configuration's staged-byte bound (rule 6). A strict query's attempt stages as a keyed request's does (§2.3, 'Queries that read across homes': 'they are staged in the same way'; TM5's slice 5h1). Its attempt comes to wait for a place now, on the leader's timer (rule 8, 'The wait for a place'; TesseraStaging queuedAt:)."
+	| declared work |
+	declared := self declaredOf: aDelivery.
+	declared ifNil: [ ^ nil ].
 	work := OrderedCollection new.
-	(binding at: 6) do: [ :each |
+	declared do: [ :each |
 		(self isOwnReference: (each at: 2))
 			ifTrue: [ each first = 1 ifTrue: [ (self foreignReferencesFrom: ((each at: 2) at: 3)) do: [ :oid | work add: { oid. #read } ] ] ]
 			ifFalse: [ work add: { (each at: 2) at: 3. each first = 1 ifTrue: [ #read ] ifFalse: [ #test ] } ] ].
@@ -2136,38 +2090,8 @@ TesseraHome >> fetchNextFor: aStaging [
 
 { #category : #admission }
 TesseraHome >> refusalOfBinding: aBinding staging: aStaging [
-	"Step 3 of serialized admission for the declared dependencies, at the serialization point (§1.2 rules 3 and 6): the response that ended the attempt's staging — NotAdmitted(LimitExceeded(stagedBytes)) or NotAdmitted(UnstagedDependency) —; NotAdmitted(UnstagedDependency) where a dependency that needs staging is not staged (unstagedOf:staging:), as on a port that carries no fetch; otherwise nil. A declared object of the turn's own home needs nothing, unless its closure reaches another home."
-	(aStaging notNil and: [ aStaging isComplete and: [ aStaging isStaged not ] ]) ifTrue: [ ^ aStaging outcome ].
-	(self unstagedOf: aBinding staging: aStaging) ifTrue: [ ^ TesseraResponse notAdmitted: #UnstagedDependency ].
-	^ nil
-]
-
-{ #category : #staging }
-TesseraHome >> unstagedOf: aBinding staging: aStaging [
-	"Whether a dependency aBinding declares needs staging that aStaging does not hold, at the serialization point (§1.2 rule 3; step 3 of serialized admission): an object of another home declared for testing without a staged fact or object, or a member of another home that a declared closure reaches — through this home's applied state, read now, and through the members staged — neither staged as an object nor answered for by the fact that it is mutable. A declared root of this home published after the staging began, whose closure reaches another home, is such a case: the retry stages that member."
-	| waiting seen |
-	waiting := OrderedCollection new.
-	seen := Dictionary new.
-	(aBinding at: 6) do: [ :each | | oid |
-		oid := (each at: 2) at: 3.
-		(self isOwnReference: (each at: 2))
-			ifTrue: [ each first = 1 ifTrue: [ waiting addAll: (self foreignReferencesFrom: oid) ] ]
-			ifFalse: [
-				each first = 1
-					ifTrue: [ waiting add: oid ]
-					ifFalse: [ (aStaging notNil and: [ aStaging covers: oid kind: #test ]) ifFalse: [ ^ true ] ] ] ].
-	[ waiting isEmpty ] whileFalse: [ | oid |
-		oid := waiting removeFirst.
-		(seen includesKey: oid) ifFalse: [ | bytes |
-			seen at: oid put: true.
-			(aStaging notNil and: [ aStaging covers: oid kind: #read ]) ifFalse: [ ^ true ].
-			bytes := aStaging memberBytesOf: oid.
-			bytes ifNotNil: [
-				(TesseraObjectVersions referencesOf: (TesseraTce decode: bytes)) do: [ :ref |
-					(table isOwnOid: ref)
-						ifTrue: [ waiting addAll: (self foreignReferencesFrom: ref) ]
-						ifFalse: [ waiting add: ref ] ] ] ] ].
-	^ false
+	"Step 3 of serialized admission for the dependencies aBinding declares (refusalOfDeclared:staging:)."
+	^ self refusalOfDeclared: (aBinding at: 6) staging: aStaging
 ]
 
 { #category : #serving }
@@ -2658,13 +2582,14 @@ TesseraHome >> isLagDecline: anAnswer of: anOid in: aStaging [
 
 { #category : #queue }
 TesseraHome >> giveWay [
-	"The queue is full: end, unevaluated, the attempt with the latest position that awaits publication holding no staging place (TesseraAttemptQueue latestAwaiting; §6.2, 'A full queue'; TM5's slice 5e3b), and answer whether one did. It records nothing; its group leaves the queue and every member is answered NotAdmitted(QueueFull) — the attempt never proposed, so no entry of it may resolve later (§1.4 rule 6 does not forbid NotAdmitted) —, and the stagings that await its OIDs keep theirs."
-	| victim |
+	"The queue is full: end, unevaluated, the attempt with the latest position that awaits publication holding no staging place (TesseraAttemptQueue latestAwaiting; §6.2, 'A full queue'; TM5's slice 5e3b), and answer whether one did. It records nothing; its group leaves the queue and every member is answered NotAdmitted(QueueFull), a query's Unavailable(QueueFull) (refusal:of:) — the attempt never proposed, so no entry of it may resolve later (§1.4 rule 6 does not forbid NotAdmitted) —, and the stagings that await its OIDs keep theirs."
+	| victim refusal |
 	victim := queue latestAwaiting.
 	victim ifNil: [ ^ false ].
 	queue remove: victim.
-	victim staging endWith: (TesseraResponse notAdmitted: #QueueFull) at: log reading.
-	(self every: victim gets: (TesseraResponse notAdmitted: #QueueFull)) do: [ :each | self answer: each first with: each last ].
+	refusal := self refusal: #QueueFull of: victim kind.
+	victim staging endWith: refusal at: log reading.
+	(self every: victim gets: refusal) do: [ :each | self answer: each first with: each last ].
 	^ true
 ]
 
@@ -2990,4 +2915,135 @@ TesseraHome >> cacheReport [
 TesseraHome >> evictCache [
 	"Evict every entry of the leader's cache, as the leader may at any time (§1.2 rule 8: 'The leader MAY evict any entry that no attempt holds, at any time'; §7.2 L2312: 'Evict every entry that no attempt holds, at arbitrary points'; TM5's slice 5f): no attempt holds one, since a staging keeps its own bytes and record of what it staged. Answers how many were evicted."
 	^ queue cache evictAll
+]
+
+{ #category : #staging }
+TesseraHome >> unstagedOfDeclared: someDeclared staging: aStaging [
+	"Whether a dependency of someDeclared, a binding's or a query's declared dependencies, needs staging that aStaging does not hold, at the serialization point (§1.2 rule 3; step 3 of serialized admission): an object of another home declared for testing without a staged fact or object, or a member of another home that a declared closure reaches — through this home's applied state, read now, and through the members staged — neither staged as an object nor answered for by the fact that it is mutable. A declared root of this home published after the staging began, whose closure reaches another home, is such a case: the retry stages that member."
+	| waiting seen |
+	waiting := OrderedCollection new.
+	seen := Dictionary new.
+	someDeclared do: [ :each | | oid |
+		oid := (each at: 2) at: 3.
+		(self isOwnReference: (each at: 2))
+			ifTrue: [ each first = 1 ifTrue: [ waiting addAll: (self foreignReferencesFrom: oid) ] ]
+			ifFalse: [
+				each first = 1
+					ifTrue: [ waiting add: oid ]
+					ifFalse: [ (aStaging notNil and: [ aStaging covers: oid kind: #test ]) ifFalse: [ ^ true ] ] ] ].
+	[ waiting isEmpty ] whileFalse: [ | oid |
+		oid := waiting removeFirst.
+		(seen includesKey: oid) ifFalse: [ | bytes |
+			seen at: oid put: true.
+			(aStaging notNil and: [ aStaging covers: oid kind: #read ]) ifFalse: [ ^ true ].
+			bytes := aStaging memberBytesOf: oid.
+			bytes ifNotNil: [
+				(TesseraObjectVersions referencesOf: (TesseraTce decode: bytes)) do: [ :ref |
+					(table isOwnOid: ref)
+						ifTrue: [ waiting addAll: (self foreignReferencesFrom: ref) ]
+						ifFalse: [ waiting add: ref ] ] ] ] ].
+	^ false
+]
+
+{ #category : #queue }
+TesseraHome >> refusal: aReason of: aKind [
+	"How an attempt of aKind that ends unevaluated for aReason is answered: a query Unavailable(aReason), since a query that cannot be served is given no answer and consumes no key (§2.3, 'Queries that read across homes': 'Neither is an answer'; TM5's slice 5h1); a keyed request NotAdmitted(aReason) (§1.4)."
+	aKind == #query ifTrue: [ ^ TesseraResponse unavailable: aReason ].
+	^ TesseraResponse notAdmitted: aReason
+]
+
+{ #category : #staging }
+TesseraHome >> declaredOf: aDelivery [
+	"The declared dependencies of a delivery { request. operation. delivery } (§1.2 rule 2; edition 16 R6), or nil where it is malformed: a strict query's, the fifth element of its QUERY (§2.3, 'Queries that read across homes'; TM5's slice 5h1), or a keyed request's, the sixth of its BIND."
+	| record |
+	record := (aDelivery at: 2) = #query:
+		ifTrue: [ self queryFrom: aDelivery first ]
+		ifFalse: [ self bindingFrom: aDelivery first binding ].
+	record ifNil: [ ^ nil ].
+	^ (aDelivery at: 2) = #query:
+		ifTrue: [ record at: 5 ]
+		ifFalse: [ record at: 6 ]
+]
+
+{ #category : #admission }
+TesseraHome >> refusalOfDeclared: someDeclared staging: aStaging [
+	"Step 3 of serialized admission for the declared dependencies someDeclared, a binding's or a query's, at the serialization point (§1.2 rules 3 and 6): the response that ended the attempt's staging — NotAdmitted(LimitExceeded(stagedBytes)) or NotAdmitted(UnstagedDependency) —; NotAdmitted(UnstagedDependency) where a dependency that needs staging is not staged (unstagedOfDeclared:staging:), as on a port that carries no fetch; otherwise nil. A declared object of the turn's own home needs nothing, unless its closure reaches another home. A query answers the reason as Unavailable (query:references:staging:)."
+	(aStaging notNil and: [ aStaging isComplete and: [ aStaging isStaged not ] ]) ifTrue: [ ^ aStaging outcome ].
+	(self unstagedOfDeclared: someDeclared staging: aStaging) ifTrue: [ ^ TesseraResponse notAdmitted: #UnstagedDependency ].
+	^ nil
+]
+
+{ #category : #evaluating }
+TesseraHome >> checkNoMutationIn: aTurn [
+	"A query that stored into a published object, or into its copy of a staged object of another home, which is deeply immutable, stops (R5.6; §1.1.4: a send from outside any turn 'is never a mutation')."
+	| changed |
+	changed := [ self changedVersionsOf: self writtenPublished ] on: TesseraEncodingError do: [ :e | e return: #(#unencodable) ].
+	changed isEmpty ifFalse: [ ^ TesseraNotAdmitted new signal: 'MutationRequiresRequest' ].
+	aTurn copies ifNil: [ ^ self ].
+	(aTurn copies keys anySatisfy: [ :oid | self is: (aTurn copies at: oid) changedSince: (aTurn originals at: (aTurn copies at: oid)) ])
+		ifTrue: [ ^ TesseraNotAdmitted new signal: 'MutationRequiresRequest' ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> queryAnswerTo: aNotification in: aTurn [
+	"In a strict query (R5.6; §1.1.3, 'Context'): a send to an object of another home, or to one named by a reference, is decided from what was staged for the query's attempt (stagedRead:in:; §2.3, 'Queries that read across homes'; TM5's slice 5h1) — except a publishing primitive, since a query never publishes —; the flag test is answered, a staged copy's too; an outbox instruction or a publishing primitive is MutationRequiresRequest."
+	(aNotification isKindOf: TesseraStagedRead) ifTrue: [
+		aNotification selector == #publishDeeplyImmutable ifTrue: [ ^ TesseraNotAdmitted new signal: 'MutationRequiresRequest' ].
+		^ self stagedRead: aNotification in: aTurn ].
+	((aNotification isKindOf: TesseraImmutability) and: [ aNotification kind == #test ]) ifTrue: [ ^ self isDeeplyImmutable: aNotification object in: aTurn ].
+	^ TesseraNotAdmitted new signal: 'MutationRequiresRequest'
+]
+
+{ #category : #evaluating }
+TesseraHome >> perform: aSelector on: aReceiver with: someArguments in: aTurn [
+	"A strict query's evaluation in aTurn: { #answer. the result } or { #failure. its REJ }; sends to objects of other homes, the flag test, outbox instructions and publishing primitives are answered by queryAnswerTo:in:, a refusal passes on."
+	^ [ [ { #answer. aReceiver perform: aSelector withArguments: someArguments } ]
+		on: TesseraEnqueue, TesseraImmutability, TesseraStagedRead
+		do: [ :n | n resume: (self queryAnswerTo: n in: aTurn) ] ]
+		on: Error
+		do: [ :e | (self isRefusal: e) ifTrue: [ e pass ] ifFalse: [ e return: { #failure. self failureOf: e } ] ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> leaveFromQuery: aQuery arguments: someArguments staging: aStaging [
+	"Inside the transaction: evaluate the query in a turn of its own (TesseraTurn) on what aStaging staged for its attempt, or on nothing (nil), under the turn's work bound (TesseraProfile turnWork, Transaction stepLimit:key:during:, as a request's evaluation; perform:on:with:in:), refuse it where it stored into a published object or into its copy of a staged object (checkNoMutationIn:; R5.6), and leave with its RES, or with its REJ: the first violation of its declarations the turn met (§1.2 rule 7: UndeclaredRead, CrossHomeQuery — R7 reason 3, as a turn's CrossHomeTransaction —, NotYetPublished, ObjectGone), even where the application caught its signal, as a turn's is recorded, or else the failure it ended with (§1.1.4; §2.3, 'Queries that read across homes'; TM5's slice 5h1)."
+	| receiver turn answer |
+	receiver := table objectAt: ((aQuery at: 2) at: 3).
+	receiver ifNil: [ ^ self leaveWith: (self unpublished: (aQuery at: 2)) ].
+	turn := TesseraTurn new.
+	turn staging: aStaging.
+	codec foreign: turn foreign.
+	answer := Transaction
+		stepLimit: TesseraProfile turnWork
+		key: turn workKey
+		during: [ self perform: (self selectorOf: aQuery) on: receiver with: someArguments in: turn ].
+	turn violation ifNotNil: [ :rejection | ^ self leaveWith: rejection ].
+	answer first = #failure ifTrue: [ ^ self leaveWith: answer last ].
+	self checkNoMutationIn: turn.
+	^ self leaveWith: (self outcomeOf: answer last)
+]
+
+{ #category : #serving }
+TesseraHome >> query: someBytes references: somePairs staging: aStaging [
+	"A strict query (§1.1.4: a send from outside any turn; §2.3), after the leader's readiness (§2.1; a replica that leads no term answers a redirect) and step 3 for its declared dependencies (refusalOfDeclared:staging:; §2.3, 'Queries that read across homes'; TM5's slice 5h1): a query whose staging ended, or that declares a dependency aStaging does not hold, is answered Unavailable(UnstagedDependency) or Unavailable(LimitExceeded(stagedBytes)) at once and logs nothing, since neither is an answer. Otherwise it is evaluated in a transaction that is always abandoned, on what aStaging staged (leaveFromQuery:arguments:staging:), refused when it stored into a published object or a staged copy (R5.6, MutationRequiresRequest), and logged as a strict read whose observation embeds its result (OBS of kind 2) at the revision it will be applied at (nextRevision); a failure, or MutationRequiresRequest, is answered once a NoOp has committed in the observation's place (§2.3, 'A failure is ordered as a result is'), and logs no observation; an Unavailable at once, since it is no answer. somePairs name the classes of the stand-ins among its arguments, as an attempt's references do."
+	| query arguments refusal answer outcome |
+	query := self queryFrom: someBytes.
+	query ifNil: [ ^ TesseraResponse malformed: 'a query that is malformed or not of this home' ].
+	arguments := self argumentsOf: query references: somePairs.
+	arguments ifNil: [ ^ TesseraResponse malformed: 'arguments that are not values' ].
+	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
+	refusal := self refusalOfDeclared: (query at: 5) staging: aStaging.
+	refusal ifNotNil: [ ^ TesseraResponse unavailable: refusal text ].
+	answer := self evaluateLeaving: [ self leaveFromQuery: query arguments: arguments staging: aStaging ].
+	(answer isKindOf: TesseraResponse) ifTrue: [
+		answer text = #MutationRequiresRequest ifTrue: [
+			self commitNoOp.
+			^ TesseraResponse mutationRequiresRequest ].
+		^ TesseraResponse unavailable: answer text ].
+	outcome := TesseraTce decode: answer.
+	outcome first = 21 ifTrue: [
+		self commitNoOp.
+		^ TesseraResponse queryFailed: answer ].
+	self commit: (TesseraTce encode: (TesseraHomeEntries observation: (TesseraRecords readObservationQuery: query revision: self nextRevision result: outcome))) type: #strictObservation.
+	^ self withReferences: (TesseraResponse read: answer revision: revision)
 ]

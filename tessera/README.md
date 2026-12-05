@@ -58,7 +58,9 @@ decides no later key, and a chain that alternates between two homes behind a lag
 awaited once, every fetch after the answer naming its revision; and a home's leader may keep a
 cache of the objects and facts it verified, from which it stages a later attempt with the same
 outcome and the same count toward the bound, and spares from early shedding an attempt whose
-declaration it holds.
+declaration it holds; and a strict query declares what it reads at other homes and is staged
+as a request is, failing as a turn would be recorded, or answered `Unavailable` where what it
+declares cannot be staged or does not fit.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

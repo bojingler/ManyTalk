@@ -619,6 +619,24 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   or parked (5e4b, L2279), and the cache drops its refused entries (5f). §7.8's case of a rise
   (L2798) is the staging model's.
 
+### Strict queries with declared dependencies (slice 5h1)
+
+- **A strict query declares its cross-home dependencies as a request does, and they are staged
+  in the same way** (§2.3, 'Queries that read across homes'; §1.1.4; §7.2 L2313–L2317;
+  `TesseraDeclaredQueryTest`). A home accepts QUERY's `declared` with BIND's checks, gives the
+  query key's attempt a staging at its position, and evaluates the query on what was staged, in a
+  turn of its own: a declared read reads the staged copy, a flag test is answered from the fact.
+  The query fails, once a `NoOp` has committed in the observation's place, with
+  `UndeclaredRead`, `CrossHomeQuery` (R7's reason 3, as a turn's `CrossHomeTransaction`),
+  `NotYetPublished` or `ObjectGone` where a turn would be recorded so, and stops with
+  `MutationRequiresRequest` where it would store, into a staged copy too. Where its dependencies
+  cannot be staged or do not fit it is answered `Unavailable(UnstagedDependency)` or
+  `Unavailable(LimitExceeded(stagedBytes))` at once and logs nothing; one that gives way on a full
+  queue is answered `Unavailable(QueueFull)`. A query served at once outside the queue (one home in
+  one image) stages nothing, so one that declares another home's object is answered
+  `Unavailable(UnstagedDependency)`; a stale read that declares dependencies is malformed (§2.3,
+  'Only its home'). Which joined deliveries one evaluation serves is slice 5h2.
+
 ### §7.8's staging model
 
 - **The executable model of §7.8's staging progress** (L2792–L2813; decision T27;

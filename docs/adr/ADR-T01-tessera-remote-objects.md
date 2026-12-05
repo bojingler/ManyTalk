@@ -4123,6 +4123,26 @@ sends a next request only for attempts the last one did not name, is not in the 
 L2297's first part, a member collected after a supplier applied the answer's revision, needs
 deletion, which is disabled at the gate (finding 8). §7.8's rises (L2798) are the staging model's.
 
+**Slice 5h1, strict queries with declared dependencies (2026-12-05).** §2.3, 'Queries that read
+across homes'; §1.1.4; §7.2 L2313–L2317. `queryFrom:` accepts QUERY's `declared` with BIND's checks,
+and a query key's attempt that forms its group gets a staging as a request key's does (`stagingFor:`
+over `declaredOf:`): it waits for a place, stages under the deadline, is probed, shed, parked and
+dropped by a rise as an attempt is. At the slot, step 3 runs over the query's declared dependencies
+(`refusalOfDeclared:staging:`), and a refusal is answered `Unavailable` with its reason, which logs
+nothing (`refusal:of:` for a query that gives way on a full queue). The query is then evaluated in a
+`TesseraTurn` of its own on the staging (`leaveFromQuery:arguments:staging:`, `queryAnswerTo:in:`),
+so that `stagedRead:in:` decides its sends to other homes' objects as a turn's: the first violation
+the turn met is its failure even where the application caught it, and the failure is answered after
+a `NoOp`. `CrossHomeQuery` is R7's reason 3, the reason a turn is recorded with: no encoding of a
+query's failure is logged (§2.3: "no failure needs an encoding"). A store into a staged copy, and
+`publishDeeplyImmutable` sent to another home's object, stop the query with
+`MutationRequiresRequest`. A query served at once outside the queue (`query:references:`, one home
+in one image) stages nothing; a stale read that declares dependencies is malformed. A world query
+carries no classes for the stand-ins among its arguments, which arrive as qualified references
+(D.4), so the tests reach another home's object through a field of the home. Which joined deliveries
+one evaluation serves (§6.2, 'What an evaluation of a query serves') is 5h2; until then every member
+received before the evaluation is answered by it.
+
 **§7.8's staging model (2026-12-05; T27).** `crates/mt-conformance/tests/tessera_staging_model.rs`
 is the executable model of §7.8's staging progress (L2792–L2813) on `stateright`, written by an
 agent from the specification alone beside the 0a model. One staging home admits a few keys
