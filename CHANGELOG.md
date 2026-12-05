@@ -186,8 +186,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a flush count leaves free, marks `InAttempt` code, so that a turn looks up again a frame stamped
   in the other mode and a compiled return into a caller of the other mode exits (B.10 amended).
   `run_for` sends an attempt's quanta to `run_in_attempt`, which runs `run_jit::<InAttempt>` with
-  the session's JIT on, outside Level 0 and where the templates compile the mode — macOS on arm64;
-  Windows on x86-64 runs attempts interpreted until slice J3b2 —, else the attempt's own
+  the session's JIT on and outside Level 0 — on arm64, and on x86-64 since slice J3b2 (below) —,
+  else the attempt's own
   interpreter; a quantum whose process enters or leaves an attempt without a mode switch ends and
   is dispatched again, and a worker without its JIT runs the mode's own interpreter, never
   `Plain`'s. `InAttempt` code compares the code epoch (ADR-019 B.10) with the attempt's inline —
@@ -216,6 +216,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `tx_costs`' attempts' sections, the eight `interp` rows, `Plain` among them, and WS-J0A's two
   programs) read 0.98 to 1.05 of main's at two layouts, no row above 1.03 at both (RESULTS.md's
   "J3b1: the flag-off guard rows (WS-J3b1)").
+- **The JIT compiles code inside a transaction's attempt on x86-64 too** (ADR-036 D.3 and F's J3,
+  its third part; slice WS-J3b2). WS-J3b1's arm64 templates are carried over to Windows on x86-64:
+  `InAttempt` code compares the attempt's code epoch at an inline cache's hit, after a backward
+  jump's poll and at a sealed binding's read, and tests the object of an instance variable's or an
+  outer temporary's store against the window, comparing `rax` with the context's words, a miss
+  calling the store helper through the helper trampoline as the other helpers do — the trampolines
+  and their unwind data are unchanged. `mt_jit::COMPILES_IN_ATTEMPT` goes away with x86-64's refusal
+  of the mode: attempts run compiled wherever the JIT runs. arm64's code, both modes, and x86-64's
+  `Plain` code are byte for byte what they were (45 000 generated methods hashed); with the JIT off
+  only x86-64's dispatch of an attempt's quantum changed, which now tests the JIT's flag as arm64's
+  has since J3b1. Tests: `mt-jit`'s attempt tests run on x86-64 (each failing under a seeded fault
+  of the x86-64 templates: the window, the give-back, each epoch compare), the cross-architecture
+  test compares both modes, the golden listing gains both golden methods in `InAttempt` (checked
+  against the system's assembler), a listing test counts the new compares and helper calls, and the
+  synthetic unwind test walks them. On the administrator's Windows machine: those tests,
+  `mt-interp --test jit` and `manytalk --test jit` (whose Level 0 test had asserted no `InAttempt`
+  code off arm64, a reader of the gate by architecture, corrected), in debug and release; the image
+  suite with `--jit on` paired with `--reference` by `tools/level0_diff.py`, every outcome the
+  oracle's at 63 workers and at one, `InAttempt` code entered (62 483 and 49 959 entries); and the
+  exit stress with GC stress, every outcome the oracle's (4 944 987 `InAttempt` entries, 45 172
+  flushes).
 
 ### Changed
 
