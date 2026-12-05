@@ -60,7 +60,9 @@ cache of the objects and facts it verified, from which it stages a later attempt
 outcome and the same count toward the bound, and spares from early shedding an attempt whose
 declaration it holds; and a strict query declares what it reads at other homes and is staged
 as a request is, failing as a turn would be recorded, or answered `Unavailable` where what it
-declares cannot be staged or does not fit.
+declares cannot be staged or does not fit; one evaluation serves the deliveries of a query key
+that arrived before every fact it relied on, which could have changed, was requested, and the
+others are served by the key's next attempt, staged afresh.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

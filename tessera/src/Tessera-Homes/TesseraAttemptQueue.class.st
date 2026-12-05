@@ -25,16 +25,17 @@ TesseraAttemptQueue >> hasReady [
 
 { #category : #placing }
 TesseraAttemptQueue >> join: aDelivery digest: aDigest kind: aKind key: aKeyDigest head: aRequestDelivery [
-	"Place a delivery in the group aKind of its key: #joined, #formed (a new group, holding the next position, with aRequestDelivery as its head), #groupFull or #queueFull."
-	| found group |
+	"Place a delivery in the group aKind of its key: #joined, #formed (a new group, holding the next position, with aRequestDelivery as its head), #groupFull or #queueFull. A member of a query key's group keeps a token of its arrival (nextToken), with which an evaluation serves only the members that arrived before every changeable fact it relied on was requested (TesseraWaitingGroup split:; §6.2, 'What an evaluation of a query serves'; TM5's slice 5h2)."
+	| found group arrival |
 	found := self groupAt: aKind key: aKeyDigest.
+	arrival := aKind == #query ifTrue: [ self nextToken ] ifFalse: [ nil ].
 	found ifNotNil: [
 		found size >= groupBound ifTrue: [ ^ #groupFull ].
-		found add: aDelivery digest: aDigest.
+		found add: aDelivery digest: aDigest arrival: arrival.
 		^ #joined ].
 	positions size >= positionBound ifTrue: [ ^ #queueFull ].
 	group := TesseraWaitingGroup kind: aKind key: aKeyDigest head: aRequestDelivery.
-	group add: aDelivery digest: aDigest.
+	group add: aDelivery digest: aDigest arrival: arrival.
 	groups at: (self slotOf: aKind key: aKeyDigest) put: group.
 	positions add: group.
 	^ #formed

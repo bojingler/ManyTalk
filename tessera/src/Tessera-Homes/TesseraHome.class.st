@@ -938,8 +938,14 @@ TesseraHome >> observeFor: aGroup [
 
 { #category : #queue }
 TesseraHome >> queryFor: aGroup [
-	"The query key's attempt in progress, on the query kept and on what its staging staged (query:references:staging:; §2.3, 'Queries that read across homes'; TM5's slice 5h1): its one answer serves every member received before its evaluation (§6.2)."
-	^ self every: aGroup gets: (self query: aGroup head first references: #() staging: aGroup staging)
+	"The query key's attempt in progress, on the query kept and on what its staging staged (query:references:staging:; §2.3, 'Queries that read across homes'; TM5's slice 5h1). Its evaluation serves a member, with its result or its failure, only where every fact of another home it relied on that could have changed since was requested after the member arrived (§6.2, 'What an evaluation of a query serves'; TesseraStaging requestsReliedOnConsulting:, TesseraWaitingGroup split:; TM5's slice 5h2); the others stay, the key's next attempt, staged afresh (requeue:of:). An attempt that ends without an evaluation — Unavailable, a redirect — answers every member alike (§6.2)."
+	| response split |
+	response := self query: aGroup head first references: #() staging: aGroup staging.
+	(aGroup staging isNil or: [ (#(#read #queryFailed #mutationRequiresRequest) includes: response kind) not ])
+		ifTrue: [ ^ self every: aGroup gets: response ].
+	split := aGroup split: (aGroup staging requestsReliedOnConsulting: (self consultedBy: response)).
+	self requeue: split last of: aGroup.
+	^ split first collect: [ :each | { each first. response } ]
 ]
 
 { #category : #queue }
@@ -2515,7 +2521,7 @@ TesseraHome >> observed: anAnswer token: aToken [
 
 { #category : #'awaiting publication' }
 TesseraHome >> answerStagings: anAnswer request: aToken [
-	"Give anAnswer, verified, to every staging still in progress that began before its request was sent (TesseraStaging beganBefore:; §1.2 rule 5: 'it serves no attempt that began after'), for each OID it awaits: published, the OID is fetched again at the answer's revision (TesseraStaging published:home:revision:record:); unpublished or spent, the answer is staged as a fact (answered:code:home:revision:record:). Each keeps the record of what answered, the credential identity and epoch of the home's leader's machine and the lineage, timeline and revision the answer gave, as the leader's record of its answers does (recordOfAnswer:lineage:timeline:position:; rule 5, 'Records of answers'; TM5's slice 5e4b). Then each staging that holds a place makes its next fetch, or ends #staged once it awaits nothing (fetchNextFor:), the answer's arrival noted for its deadline (answeredIn:); a parked staging that awaits nothing more comes to wait for a place again (queuedAt:; rule 8, 'The wait for a place'; TM5's slice 5e3a)."
+	"Give anAnswer, verified, to every staging still in progress that began before its request was sent (TesseraStaging beganBefore:; §1.2 rule 5: 'it serves no attempt that began after'), for each OID it awaits: published, the OID is fetched again at the answer's revision (TesseraStaging published:home:revision:record:); unpublished or spent, the answer is staged as a fact with aToken, its request's token, so that an evaluation of a query serves only the members that arrived before the request was sent (answered:code:home:revision:record:token:; §6.2, 'What an evaluation of a query serves'; TM5's slice 5h2). Each keeps the record of what answered, the credential identity and epoch of the home's leader's machine and the lineage, timeline and revision the answer gave, as the leader's record of its answers does (recordOfAnswer:lineage:timeline:position:; rule 5, 'Records of answers'; TM5's slice 5e4b). Then each staging that holds a place makes its next fetch, or ends #staged once it awaits nothing (fetchNextFor:), the answer's arrival noted for its deadline (answeredIn:); a parked staging that awaits nothing more comes to wait for a place again (queuedAt:; rule 8, 'The wait for a place'; TM5's slice 5e3a)."
 	| arrived record |
 	arrived := queue nextToken.
 	record := self recordOfAnswer: anAnswer credential lineage: anAnswer lineage timeline: anAnswer timeline position: anAnswer revision.
@@ -2527,7 +2533,7 @@ TesseraHome >> answerStagings: anAnswer request: aToken [
 				(staging isAwaitingOid: pair first) ifTrue: [
 					pair last = #published
 						ifTrue: [ staging published: pair first home: anAnswer home revision: anAnswer revision record: record ]
-						ifFalse: [ staging answered: pair first code: pair last home: anAnswer home revision: anAnswer revision record: record ] ] ].
+						ifFalse: [ staging answered: pair first code: pair last home: anAnswer home revision: anAnswer revision record: record token: aToken ] ] ].
 			staging hasPlace
 				ifTrue: [
 					staging answeredIn: arrived.
@@ -2690,7 +2696,7 @@ TesseraHome >> lookedUp: anAnswer token: aToken [
 
 { #category : #lookups }
 TesseraHome >> answerLookups: anAnswer request: aToken [
-	"Give anAnswer, verified, to every staging in progress that began before its lookup was sent (§1.2 rule 5, 'The lookup': it is made after the attempt's staging began; TesseraStaging beganBefore:; TM5's slice 5e4a): each OID it names that the staging awaits is answered (TesseraStaging lookedUp:home:ownHome:record:), a home putting it back to be fetched, none staging the fact, with the record of what answered — the credential identity and epoch of the authority's machine, and no lineage, timeline or position, which a lookup in Phase 0 does not give —, which the leader's record of its answers keeps too (rule 5, 'Records of answers'; TM5's slice 5e4b). A staging in a place takes the answer as one of its pass (answeredIn:, so that a fetch it leads to and its deadline do not refuse it, §1.2 rule 5, 'Not a fetch, and not bounded by the deadline') and goes on fetching; a parked one that awaits nothing more waits for a place again."
+	"Give anAnswer, verified, to every staging in progress that began before its lookup was sent (§1.2 rule 5, 'The lookup': it is made after the attempt's staging began; TesseraStaging beganBefore:; TM5's slice 5e4a): each OID it names that the staging awaits is answered (TesseraStaging lookedUp:home:ownHome:record:token:), a home putting it back to be fetched, none staging the fact with aToken, the lookup's token (§6.2, 'What an evaluation of a query serves'; TM5's slice 5h2), with the record of what answered — the credential identity and epoch of the authority's machine, and no lineage, timeline or position, which a lookup in Phase 0 does not give —, which the leader's record of its answers keeps too (rule 5, 'Records of answers'; TM5's slice 5e4b). A staging in a place takes the answer as one of its pass (answeredIn:, so that a fetch it leads to and its deadline do not refuse it, §1.2 rule 5, 'Not a fetch, and not bounded by the deadline') and goes on fetching; a parked one that awaits nothing more waits for a place again."
 	| arrived record |
 	arrived := queue nextToken.
 	record := self recordOfAnswer: anAnswer credential lineage: nil timeline: nil position: nil.
@@ -2699,7 +2705,7 @@ TesseraHome >> answerLookups: anAnswer request: aToken [
 		staging := each staging.
 		(staging notNil and: [ staging isComplete not and: [ staging beganBefore: aToken ] ]) ifTrue: [
 			anAnswer answers do: [ :pair |
-				(staging isAwaitingLookup: pair first) ifTrue: [ staging lookedUp: pair first home: pair last ownHome: configuration home record: record ] ].
+				(staging isAwaitingLookup: pair first) ifTrue: [ staging lookedUp: pair first home: pair last ownHome: configuration home record: record token: aToken ] ].
 			staging hasPlace
 				ifTrue: [
 					staging answeredIn: arrived.
@@ -3046,4 +3052,18 @@ TesseraHome >> query: someBytes references: somePairs staging: aStaging [
 		^ TesseraResponse queryFailed: answer ].
 	self commit: (TesseraTce encode: (TesseraHomeEntries observation: (TesseraRecords readObservationQuery: query revision: self nextRevision result: outcome))) type: #strictObservation.
 	^ self withReferences: (TesseraResponse read: answer revision: revision)
+]
+
+{ #category : #queue }
+TesseraHome >> consultedBy: aResponse [
+	"The OIDs whose staged facts that could change an evaluation answered aResponse may have used (§6.2, 'What an evaluation of a query serves': 'Its evaluation uses it'; TM5's slice 5h2). A send to, or a test of, an object that such a fact answers records the turn's first violation, NotYetPublished, REJ [21, 10, [reference, home, position]] with the live reference [7, timeline, oid] (unpublishedRead:code:home:position:in:), and the first violation is the evaluation's outcome: so a result used none, a failure the object a NotYetPublished names, and MutationRequiresRequest, which can stop an evaluation after the application caught such a violation, is taken to have used them all (#all)."
+	aResponse kind == #mutationRequiresRequest ifTrue: [ ^ #all ].
+	(aResponse kind == #queryFailed and: [ aResponse reason = 10 ]) ifFalse: [ ^ #() ].
+	^ { ((aResponse outcomeRecord at: 3) first) at: 3 }
+]
+
+{ #category : #queue }
+TesseraHome >> requeue: someMembers of: aGroup [
+	"someMembers, { delivery. digest } of deliveries of aGroup's query key that its evaluation could not serve, in the order received, stay (§6.2, 'What remains of a group'; TM5's slice 5h2): the earliest becomes the key's next attempt in progress, on the query kept, which is every member's query, since the query key names its digest; it takes a queue position then and is staged afresh (place:kind:key:digest:; §1.2 rule 3), and the others join it. aGroup gave up its position when it was taken for the slot, so one is free; where none were, they would be answered Unavailable(QueueFull), as a shed query is."
+	someMembers do: [ :each | self place: { aGroup head first. aGroup head at: 2. each first } kind: #query key: aGroup keyDigest digest: each last ]
 ]

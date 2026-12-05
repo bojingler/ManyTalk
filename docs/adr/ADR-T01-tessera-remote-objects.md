@@ -4143,6 +4143,26 @@ carries no classes for the stand-ins among its arguments, which arrive as qualif
 one evaluation serves (§6.2, 'What an evaluation of a query serves') is 5h2; until then every member
 received before the evaluation is answered by it.
 
+**Slice 5h2, which joined deliveries an evaluation of a query serves (2026-12-05).** §6.2, 'What an
+evaluation of a query serves' and 'What remains of a group'; §7.2 L2330–L2342. A member of a query
+key's group keeps the queue's token at its arrival (`TesseraWaitingGroup` `add:digest:arrival:`, a
+new class version with the `arrivals` field), and a staged fact that nothing is yet published under
+an OID — an observation's `#unpublished`, a lookup's `#noRange` — keeps the token of the request
+that obtained it, as the fifth element of its entry (`answered:code:home:revision:token:`;
+`answerStagings:request:` and `answerLookups:request:` pass it). After the evaluation,
+`requestsReliedOnConsulting:` collects the tokens of the changeable facts the attempt relied on:
+those its evaluation used, and those of OIDs declared for reading, whose fact decided whether the
+binding fits. What the evaluation used is read from its outcome (`consultedBy:`): a turn's first
+violation is its outcome, and a send to or test of an object such a fact answers records
+`NotYetPublished` naming it, so a result used none, a `NotYetPublished` failure the object it names,
+and `MutationRequiresRequest`, which can stop an evaluation after the application caught such a
+violation, is taken to have used them all — a member left unserved by that is served by the next
+attempt. `split:` serves the members that arrived before every such token; `requeue:of:` makes the
+earliest of the others the key's next attempt on the query kept, at a new position (the served group
+gave its own up when it took the slot), staged afresh, and the rest join it. An attempt that ends
+unevaluated answers every member alike. L2336's mutating repeat needed nothing new: a request key's
+members are answered from the completion.
+
 **§7.8's staging model (2026-12-05; T27).** `crates/mt-conformance/tests/tessera_staging_model.rs`
 is the executable model of §7.8's staging progress (L2792–L2813) on `stateright`, written by an
 agent from the specification alone beside the 0a model. One staging home admits a few keys

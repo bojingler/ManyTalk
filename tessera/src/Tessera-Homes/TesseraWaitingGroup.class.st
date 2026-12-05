@@ -1,8 +1,8 @@
-"I am one waiting group of a leader's attempt queue (TESSERA §6.2; TesseraAttemptQueue): kind #attempt (a request key's attempt in progress and the mutating deliveries joined to it), #lookup (a request key's status lookups, and the mutating deliveries of a key the applied state records) or #query (a query key's deliveries). head is the delivery whose request the leader keeps in full — { request. operation. delivery } — the attempt in progress, the group's first lookup, or the query; of every member, the head included, the leader keeps only { delivery. digest of its binding } (§6.2, 'What a member keeps'), in the order they were received. staging is nil for a group that stages nothing — it is ready at once —, and for an attempt in progress that declares objects of other homes the staging of its head's declared dependencies (TesseraStaging; §1.2 rules 3 to 8, TM5's slice 5b3): the group waits at its position for a staging place, then stages, and is ready once its staging is complete (isReady, needsPlace, holdsPlace). An attempt that gives up its place at its deadline to await publication needs none while it awaits (needsPlace; TM5's slice 5e3a); one whose session closes before it proposes becomes the key's group of lookups at its position, with every delivery joined to it, staging nothing (becomeLookup; §6.2, 'When a session closes'; TM5's slice 5e3c)."
+"I am one waiting group of a leader's attempt queue (TESSERA §6.2; TesseraAttemptQueue): kind #attempt (a request key's attempt in progress and the mutating deliveries joined to it), #lookup (a request key's status lookups, and the mutating deliveries of a key the applied state records) or #query (a query key's deliveries). head is the delivery whose request the leader keeps in full — { request. operation. delivery } — the attempt in progress, the group's first lookup, or the query; of every member, the head included, the leader keeps only { delivery. digest of its binding } (§6.2, 'What a member keeps'), in the order they were received, and arrivals, the queue's token at each one's arrival (nil where it is not kept), with which an evaluation of a query key serves only the members that arrived before every changeable fact it relied on was requested (split:; §6.2, 'What an evaluation of a query serves'; TM5's slice 5h2). staging is nil for a group that stages nothing — it is ready at once —, and for an attempt in progress — of a request key or of a query key (TM5's slice 5h1) — that declares objects of other homes the staging of its head's declared dependencies (TesseraStaging; §1.2 rules 3 to 8, TM5's slice 5b3): the group waits at its position for a staging place, then stages, and is ready once its staging is complete (isReady, needsPlace, holdsPlace). An attempt that gives up its place at its deadline to await publication needs none while it awaits (needsPlace; TM5's slice 5e3a); one whose session closes before it proposes becomes the key's group of lookups at its position, with every delivery joined to it, staging nothing (becomeLookup; §6.2, 'When a session closes'; TM5's slice 5e3c)."
 Class {
 	#name : #TesseraWaitingGroup,
 	#superclass : #IdentityObject,
-	#instVars : [ 'kind', 'keyDigest', 'head', 'members', 'staging' ],
+	#instVars : [ 'kind', 'keyDigest', 'head', 'members', 'staging', 'arrivals' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -13,7 +13,8 @@ TesseraWaitingGroup class >> kind: aKind key: aDigest head: aDelivery [
 
 { #category : #accessing }
 TesseraWaitingGroup >> add: aDelivery digest: aDigest [
-	members add: { aDelivery. aDigest }
+	"A member whose arrival is not kept (add:digest:arrival:)."
+	self add: aDelivery digest: aDigest arrival: nil
 ]
 
 { #category : #accessing }
@@ -48,7 +49,8 @@ TesseraWaitingGroup >> setKind: aKind key: aDigest head: aDelivery [
 	kind := aKind.
 	keyDigest := aDigest.
 	head := aDelivery.
-	members := OrderedCollection new
+	members := OrderedCollection new.
+	arrivals := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -90,4 +92,25 @@ TesseraWaitingGroup >> becomeLookup [
 	"My attempt ended unevaluated when its session closed: I am now the key's group of lookups, at my position, with every delivery joined to me, staging nothing (§6.2, 'When a session closes'; TM5's slice 5e3c; TesseraAttemptQueue convertToLookup:)."
 	kind := #lookup.
 	staging := nil
+]
+
+{ #category : #accessing }
+TesseraWaitingGroup >> add: aDelivery digest: aDigest arrival: aToken [
+	"A member, { delivery. digest of its binding }, that arrived when the queue's token was aToken (TesseraAttemptQueue nextToken), or nil."
+	members add: { aDelivery. aDigest }.
+	arrivals add: aToken
+]
+
+{ #category : #serving }
+TesseraWaitingGroup >> split: someTokens [
+	"{ the members an evaluation serves. the others }, each { delivery. digest } in the order received: a member is served only where every token of someTokens — of the requests for the facts the evaluation relied on that could have changed since — was issued after it arrived (§6.2, 'What an evaluation of a query serves'; TM5's slice 5h2). A member whose arrival is not kept is served."
+	| served others |
+	served := OrderedCollection new.
+	others := OrderedCollection new.
+	1 to: members size do: [ :i | | arrived |
+		arrived := arrivals at: i.
+		(arrived isNil or: [ (someTokens anySatisfy: [ :token | token < arrived ]) not ])
+			ifTrue: [ served add: (members at: i) ]
+			ifFalse: [ others add: (members at: i) ] ].
+	^ { served asArray. others asArray }
 ]

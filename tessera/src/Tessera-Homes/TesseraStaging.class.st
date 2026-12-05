@@ -331,18 +331,6 @@ TesseraStaging >> isAwaitingOid: anOid [
 ]
 
 { #category : #awaiting }
-TesseraStaging >> answered: anOid code: aCode home: aHome revision: aRevision [
-	"An answer of an observation of publication at aHome, at aRevision, shows nothing published under anOid, aCode #unpublished or #spent: staged as a fact at one fact charge, on which the decision rests (§1.2 rule 5; §7.2 L2270)."
-	unpublished removeKey: anOid ifAbsent: [ nil ].
-	unpublishedHomes := nil.
-	waiting remove: anOid ifAbsent: [ nil ].
-	(members includesKey: anOid) ifTrue: [ ^ self ].
-	(facts includesKey: anOid) ifFalse: [ used := used + TesseraProfile factCharge ].
-	facts at: anOid put: { #answered. aCode. aHome. aRevision } asReadOnlyCopy.
-	records removeKey: anOid ifAbsent: [ nil ]
-]
-
-{ #category : #awaiting }
 TesseraStaging >> leastRevisionFor: aHome [
 	"The least revision a fetch from aHome names: the highest at which an answer showed an object of aHome published, 0 where none did (§1.2 rule 5)."
 	^ revisions at: aHome ifAbsent: [ 0 ]
@@ -447,13 +435,6 @@ TesseraStaging >> lookupAnswerOf: anOid [
 ]
 
 { #category : #awaiting }
-TesseraStaging >> answered: anOid code: aCode home: aHome revision: aRevision record: aRecord [
-	"An answer of an observation of publication at aHome, at aRevision, under the credential aRecord names, shows nothing published under anOid, aCode #unpublished or #spent: staged as a fact at one fact charge (answered:code:home:revision:), with the record of what answered (§1.2 rule 5, 'Records of answers': 'An observation gives the turn's lineage and timeline, and the revision of its entry at the object's home'; TM5's slice 5e4b), which a rise of the floor past its credential drops (dropAnswersRefusedBy:at:)."
-	(members includesKey: anOid) ifFalse: [ answerRecords at: anOid put: { #observation. aCode. aHome. aRevision. aRecord } asReadOnlyCopy ].
-	self answered: anOid code: aCode home: aHome revision: aRevision
-]
-
-{ #category : #awaiting }
 TesseraStaging >> published: anOid home: aHome revision: aRevision record: aRecord [
 	"An answer of an observation of publication at aHome, under the credential aRecord names, shows anOid published at aRevision: I fetch it again, and every fetch from aHome from now on names the highest such revision as its least (§1.2 rule 5, 'After an answer shows an OID published'), while the answer's record stands (answerRecords; 'Records of answers'; TM5's slice 5e4b). Its wait is over (waiting); should a later fetch find it unpublished, a further wait begins. A parked staging puts nothing into work: its next pass starts again from what my binding declares and reaches the OID from there (takePlace:), so that it is fetched once, not twice (TM5's slice 5e6, §7.2 L2300), as lookedUp:home:ownHome:record: does."
 	unpublished removeKey: anOid ifAbsent: [ nil ].
@@ -462,17 +443,6 @@ TesseraStaging >> published: anOid home: aHome revision: aRevision record: aReco
 	answerRecords at: anOid put: { #observation. #published. aHome. aRevision. aRecord } asReadOnlyCopy.
 	revisions at: aHome put: ((revisions at: aHome ifAbsent: [ 0 ]) max: aRevision).
 	parked ifFalse: [ work add: { anOid. wanted at: anOid ifAbsent: [ #read ] } asReadOnlyCopy ]
-]
-
-{ #category : #lookups }
-TesseraStaging >> lookedUp: anOid home: aHome ownHome: anOwnHome record: aRecord [
-	"A lookup's answer for anOid, which I await (§1.2 rule 5, 'The fact'; TM5's slice 5e4a), under the credential aRecord names: aHome, whose reserved range holds it, puts it back at the front of work, to be fetched from that home — a parked staging reaches it again from what it declares when it takes a place (takePlace:) —; nil, no reserved range, stages the fact { #answered. #noRange. anOwnHome. nil } at one fact charge (answered:code:home:revision:). Either is kept (lookedUp), so that the OID is not looked up again in this attempt, with the record of the answer, which gives no lineage, timeline or position in Phase 0 ('Records of answers'; TM5's slice 5e4b) and which a rise of the floor past its credential drops (dropAnswersRefusedBy:at:)."
-	| kind |
-	kind := lookups removeKey: anOid ifAbsent: [ ^ self ].
-	lookedUp at: anOid put: (aHome ifNil: [ #none ]).
-	answerRecords at: anOid put: { #lookup. (aHome ifNil: [ #noRange ] ifNotNil: [ #home ]). aHome. nil. aRecord } asReadOnlyCopy.
-	aHome ifNil: [ ^ self answered: anOid code: #noRange home: anOwnHome revision: nil ].
-	parked ifFalse: [ work addFirst: { anOid. kind } asReadOnlyCopy ]
 ]
 
 { #category : #awaiting }
@@ -686,4 +656,46 @@ TesseraStaging >> keptWhileParked [
 TesseraStaging >> workOf: aHome [
 	"What is left to fetch of the home aHome, each { oid. kind }, in its order: what early shedding asks the leader's cache about (TesseraHome mayStageFromCache:home:; §1.2 rule 8; TM5's slice 5f)."
 	^ (work select: [ :each | (TesseraOids homeOf: each first) = aHome ]) asArray
+]
+
+{ #category : #awaiting }
+TesseraStaging >> answered: anOid code: aCode home: aHome revision: aRevision token: aToken [
+	"An answer of an observation of publication at aHome, at aRevision, shows nothing published under anOid, aCode #unpublished or #spent — or a lookup found it in no reserved range, #noRange —: staged as a fact at one fact charge, on which the decision rests (§1.2 rule 5; §7.2 L2270), with aToken, the token of the request it answers, so that an evaluation of a query serves only the members that arrived before it was requested (requestsReliedOnConsulting:; §6.2, 'What an evaluation of a query serves'; TM5's slice 5h2)."
+	unpublished removeKey: anOid ifAbsent: [ nil ].
+	unpublishedHomes := nil.
+	waiting remove: anOid ifAbsent: [ nil ].
+	(members includesKey: anOid) ifTrue: [ ^ self ].
+	(facts includesKey: anOid) ifFalse: [ used := used + TesseraProfile factCharge ].
+	facts at: anOid put: { #answered. aCode. aHome. aRevision. aToken } asReadOnlyCopy.
+	records removeKey: anOid ifAbsent: [ nil ]
+]
+
+{ #category : #awaiting }
+TesseraStaging >> answered: anOid code: aCode home: aHome revision: aRevision record: aRecord token: aToken [
+	"An answer of an observation of publication at aHome, at aRevision, under the credential aRecord names, to the request sent under aToken, shows nothing published under anOid, aCode #unpublished or #spent: staged as a fact at one fact charge (answered:code:home:revision:token:), with the record of what answered (§1.2 rule 5, 'Records of answers': 'An observation gives the turn's lineage and timeline, and the revision of its entry at the object's home'; TM5's slice 5e4b), which a rise of the floor past its credential drops (dropAnswersRefusedBy:at:)."
+	(members includesKey: anOid) ifFalse: [ answerRecords at: anOid put: { #observation. aCode. aHome. aRevision. aRecord } asReadOnlyCopy ].
+	self answered: anOid code: aCode home: aHome revision: aRevision token: aToken
+]
+
+{ #category : #lookups }
+TesseraStaging >> lookedUp: anOid home: aHome ownHome: anOwnHome record: aRecord token: aToken [
+	"A lookup's answer for anOid, which I await (§1.2 rule 5, 'The fact'; TM5's slice 5e4a), to the lookup sent under aToken, under the credential aRecord names: aHome, whose reserved range holds it, puts it back at the front of work, to be fetched from that home — a parked staging reaches it again from what it declares when it takes a place (takePlace:) —; nil, no reserved range, stages the fact { #answered. #noRange. anOwnHome. nil. aToken } at one fact charge (answered:code:home:revision:token:). Either is kept (lookedUp), so that the OID is not looked up again in this attempt, with the record of the answer, which gives no lineage, timeline or position in Phase 0 ('Records of answers'; TM5's slice 5e4b) and which a rise of the floor past its credential drops (dropAnswersRefusedBy:at:)."
+	| kind |
+	kind := lookups removeKey: anOid ifAbsent: [ ^ self ].
+	lookedUp at: anOid put: (aHome ifNil: [ #none ]).
+	answerRecords at: anOid put: { #lookup. (aHome ifNil: [ #noRange ] ifNotNil: [ #home ]). aHome. nil. aRecord } asReadOnlyCopy.
+	aHome ifNil: [ ^ self answered: anOid code: #noRange home: anOwnHome revision: nil token: aToken ].
+	parked ifFalse: [ work addFirst: { anOid. kind } asReadOnlyCopy ]
+]
+
+{ #category : #awaiting }
+TesseraStaging >> requestsReliedOnConsulting: someOids [
+	"The tokens of the requests that obtained the staged facts my attempt relied on that could have changed since (§6.2, 'What an evaluation of a query serves'; TM5's slice 5h2): an observation's answer that found an OID neither published nor spent (#unpublished), or a lookup's that found it in no reserved range (#noRange) — every other fact never changes: bytes, a flag, that an OID is spent —, where the evaluation used it (someOids, or #all) or where the OID is declared for reading, its fact giving the closure no members at one fact charge and so deciding whether the binding fits (rule 6). A fact about an object declared for testing alone counts one fact charge whether or not it is published, so admission does not rest on it."
+	| tokens |
+	tokens := OrderedCollection new.
+	facts keysAndValuesDo: [ :oid :fact |
+		((fact isArray and: [ fact first = #answered and: [ fact size = 5 and: [ #(#unpublished #noRange) includes: (fact at: 2) ] ] ])
+			and: [ someOids = #all or: [ (someOids includes: oid) or: [ (self declaredKindOf: oid) = #read ] ] ])
+			ifTrue: [ tokens add: (fact at: 5) ] ].
+	^ tokens asArray
 ]

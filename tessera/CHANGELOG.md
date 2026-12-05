@@ -637,6 +637,25 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   `Unavailable(UnstagedDependency)`; a stale read that declares dependencies is malformed (§2.3,
   'Only its home'). Which joined deliveries one evaluation serves is slice 5h2.
 
+### Which joined deliveries an evaluation of a query serves (slice 5h2)
+
+- **An evaluation of a query key serves a member only where every fact it relied on that could
+  have changed was requested after the member arrived** (§6.2, 'What an evaluation of a query
+  serves', 'What remains of a group'; §7.2 L2330–L2342; `TesseraJoinedQueryTest`). Each member of
+  a query key's group keeps a token of its arrival, and each staged fact that nothing is yet
+  published under an OID — an observation's `#unpublished`, a lookup's `#noRange` — the token of
+  the request that obtained it. The attempt relies on such a fact where its evaluation used it
+  (the object a `NotYetPublished` failure names; every one where `MutationRequiresRequest`
+  stopped it) and where the OID is declared for reading, since the fact decided whether the
+  binding fits; a fact about an object declared for testing alone does not count for admission.
+  The members the evaluation cannot serve stay: the earliest becomes the key's next attempt, on
+  the query kept, at a position of its own, staged afresh, and the others join it. An attempt that
+  ends unevaluated (`Unavailable`) still answers every member alike. So a query that joins after
+  the object it tests was published returns `true` from the next attempt where the first failed
+  `NotYetPublished`, and one that joins after the object grew past the bound is answered
+  `Unavailable(LimitExceeded(stagedBytes))`, although the first attempt's evaluation never
+  consulted it. A mutating member is answered from the completion, as before.
+
 ### §7.8's staging model
 
 - **The executable model of §7.8's staging progress** (L2792–L2813; decision T27;

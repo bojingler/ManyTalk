@@ -309,6 +309,14 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   home (`TesseraShopFixture keep:`). Count each home's observations of strict reads and its
   `NoOp`s in `ask: #committedLog` (`readsAt:`, `noOpsAt:`). `TesseraDeclaredQueryTest` is the
   example;
+- test which joined deliveries of a query key one evaluation serves (§6.2; §7.2 L2330–L2342):
+  deliver the same query bytes twice, and to have a delivery join after a fact was staged, hold
+  the fetches of a second dependency at a third home (`#holdFetchesOf`, `#releaseFetchesOf`; a
+  staging awaits a home's observation only once it knows of nothing more to fetch from that
+  home), run until the stager's `requesterReport` counts an answer, then publish under the OID
+  the home gives out next and deliver again. `#holdObservations` keeps a request sent but
+  unanswered. `responseOn:` takes the response off its queue, so keep it in a temporary.
+  `TesseraJoinedQueryTest` is the example;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

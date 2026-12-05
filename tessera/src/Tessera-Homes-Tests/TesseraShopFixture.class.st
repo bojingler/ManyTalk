@@ -480,3 +480,9 @@ TesseraShopFixture >> relabelKept [
 	large setLabel: 'relabelled' contents: large contents.
 	^ true
 ]
+
+{ #category : #staging }
+TesseraShopFixture >> sumOfKept [
+	"TM5's slice 5h2: the sum of the labels of the entries of the shelf that large holds, large a holder of another home (keep:, publishShelfHolding:): a query that reads two objects of that home, declared for reading (§7.2 L2331, 'Two deliveries while the key stages')."
+	^ self sumOfLabelsIn: large contents
+]

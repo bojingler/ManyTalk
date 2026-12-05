@@ -247,6 +247,14 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   while its turn does not wait for its proposal; `placeHolds` ends with each hold's count toward
   the bound. A case that needs a failed probe lets two deadlines pass after the last answered
   one. `TesseraCacheTest` is the example.
+- **Strict queries with declared dependencies** (§2.3, 'Queries that read across homes'; §6.2;
+  §7.2 L2313–L2317, L2330–L2342): deliver a QUERY built with `declared` as `#query:`; its
+  arguments' stand-ins arrive as qualified references, so reach another home's object through a
+  field of the root (`TesseraShopFixture keep:`). Count `readsAt:` and `noOpsAt:` in the
+  committed log. For joined deliveries, hold a second dependency at a third home
+  (`#holdFetchesOf`) until the stager's `requesterReport` counts an answer, then publish under the
+  OID the home gives out next and deliver again. `TesseraDeclaredQueryTest` and
+  `TesseraJoinedQueryTest` are the examples.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first
