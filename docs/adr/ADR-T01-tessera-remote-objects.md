@@ -3314,6 +3314,21 @@ survey of the tree.
     decided by the own state at the slot, so L2276 ("own state first") holds with no lookup; and
     L2278's second variant (a range reserved to `B` that neither the cache nor the state holds,
     `B` placed) has no form while the cache is the live directory.
+    *Answered* by the administrator on 2026-12-05, with no change to the text: an OID's bits
+    cannot replace the lookup. An OID names no home (edition 16 encodes it as an opaque string;
+    §1.1.2: "the range reservation record resolves any OID to its home"), the port's layout is its
+    own convention, and a declared OID's bits are what a caller sent (§6.3). The leader looks an
+    OID up at the identity authority whenever neither its cache of range reservation records nor
+    its home's own state holds a reservation containing it, whatever the bits say. Routing by bits
+    records a different rejection for a range no home holds (`NotYetPublished` naming `B` and its
+    revision, where rule 5 names the turn's own home and the revision the turn is recorded at),
+    sheds a key forever where the bits name a home that does not exist, and would send a fork's
+    object to its parent's home. What the port may save: a reservation is never withdrawn, moved or
+    given out again (§1.1.1), so a cached record of any age routes an OID without a lookup; only
+    the fact that an OID lies in no reserved range needs a fresh one. The port's directory stands
+    in for a cache it does not keep, so an OID of a placed home outside its reservations, and one
+    of the own home's key outside its own, are decided without the lookup they need. Slice 5m
+    keeps a cache of reservation records and routes by it.
 11. **Fact charges past the bound** (rule 6, L480–L481). Only a supplier's statement of a size
     establishes that a binding does not fit, yet a fact charge can pass the bound as well: a
     closure that fills the bound to within less than a charge, beside a declared OID under which
