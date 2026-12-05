@@ -152,14 +152,15 @@ the requests for observations of publication and their answers are in no entry, 
 fourteenth draft; its line numbers cite v1.6 (2026-12-05), in the repository, whose changes the port
 takes in slices 5k to 5q (ROADMAP, 'Left open by TM5'). Among them, the administrator's eighteenth
 draft of v1.5 moves the parts of L2281, L2282 and L2285 that need a collected member to the deletion
-gate (§7.5), and asks two things of 0b that the runs above do not show yet: that a member reached
+gate (§7.5), and asks two things of 0b that the runs above did not show: that a member reached
 through another home's closure is fetched at the revision of the answer that showed it published
-(L2281), and L2285's repeat without the collection, at most one wait at the identity authority and
-one at the object's home. Its nineteenth draft lets an observation of publication follow another
-where no other work waits for the slot, and so forbids the NoOp that the port commits at an idle
-home to keep the fourteenth draft's alternation (finding 9; slice 5l drops it). And the port routes
-a declared OID by the home its bits name where the directory places that home, so an OID of a placed
-home outside its reservations, or of its own home's key outside its own, is decided without being
-looked up at the identity authority as §1.2 rule 5 requires (finding 10; slice 5m routes by
-reservation records). The findings against the specification's text that the branch has sent to the
-administrator, and the administrator's answers, are listed in the design record (ADR-T01).
+(L2281), which slice 5k's assertion shows, and L2285's repeat without the collection, at most one
+wait at the identity authority and one at the object's home, which needs slice 5m's routing. Its
+nineteenth draft lets an observation of publication follow another where no other work waits for the
+slot, and so forbids the NoOp that the port commits at an idle home to keep the fourteenth draft's
+alternation (finding 9; slice 5l drops it). And the port routes a declared OID by the home its bits
+name where the directory places that home, so an OID of a placed home outside its reservations, or
+of its own home's key outside its own, is decided without being looked up at the identity authority
+as §1.2 rule 5 requires (finding 10; slice 5m routes by reservation records). The findings against
+the specification's text that the branch has sent to the administrator, and the administrator's
+answers, are listed in the design record (ADR-T01).

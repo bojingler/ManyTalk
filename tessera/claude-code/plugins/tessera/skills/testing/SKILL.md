@@ -232,15 +232,15 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   (`withObservationOids:`; at 478 the case passes the step budget) and the profile's deadline;
   an attempt named in part shows a named count below what it awaits in `requesterRecords`.
   `TesseraMoreThanARequestTest` is the example.
-- **Further waits, a chain behind a lagging replica** (§7.2 L2281, L2283, L2285, L2288):
+- **Further waits, a chain behind a lagging replica** (§7.2 L2281 to L2283, L2285, L2288):
   `TesseraLaggingReplicaCase` cuts B's replica on the stager's machine off
   (`cutOffTheStagersSupplier`) and publishes at B and a third home C
-  (`publishAtB:with:reading:token:`, `publishAtC:with:reading:token:`); the lagging replica stands
-  in for a collected member where the behaviour is the same. `fetchLog` gives each fetch's least
-  revision (its seventh element) and the stager's leader answers `parkedMemory`. Ask a replica
-  between runs only while its turn does not wait for its proposal (`waitsForProposal:`), or the
-  question and the run wait for each other. `TesseraFurtherWaitTest` and
-  `TesseraChainBehindALaggingReplicaTest` are the examples.
+  (`publishAtB:with:reading:token:`, `publishAtC:with:reading:token:`); the cases with a collected
+  member are §7.5's and not run (deletion is disabled). `fetchLog` gives each fetch's least revision
+  (its seventh element) and the stager's leader answers `parkedMemory`. Ask a replica between runs
+  only while its turn does not wait for its proposal (`waitsForProposal:`), or the question and the
+  run wait for each other. `TesseraFurtherWaitTest` and `TesseraChainBehindALaggingReplicaTest` are
+  the examples.
 - **The cache** (§1.2 rule 8; §7.2 L2195, L2196, L2221, L2242, L2297): off unless a configuration
   gives it room (`withCacheBytes:`; 3 MiB at the gate staging scale). The leader answers
   `cacheReport` (`{ entries. bytes. hits. kept. evicted. dropped }`) and `evictCache`, asked only

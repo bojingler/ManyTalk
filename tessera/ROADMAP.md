@@ -46,15 +46,15 @@ Appendix B are beyond this plan's horizon.
   request at once, and a staging's turn after a reply costing as many steps as its homes, not its
   OIDs (5e5c, L2286), and further waits — one begun while another home holds a fetch back, an
   attempt ahead that begins to wait later named first, an answer from before a commit deciding no
-  later key — and a chain behind a lagging replica awaited once, with a lagging replica standing
-  in for a collected member where the behaviour is the same (5e6, L2281, L2283, L2285, L2288),
+  later key — and a chain behind a lagging replica awaited once (5e6, L2281, L2283, L2285, L2288;
+  v1.6 describes these cases with a lagging replica and moves their collected members to §7.5),
   and the leader's optional cache of verified objects and facts, off by default, which changes no
   outcome and no count toward the bound, spares from early shedding an attempt whose declaration
   it holds, and loses what a rise of the floor refuses (5f, L2195, L2196, L2221, L2242, L2297),
-  and an answer that a rise of the floor drops named again by the next request (5g, L2282's
-  repeat). L2282's first part needs a member collected after a supplier applied the answer's
-  revision, which a lagging replica cannot stand in for, and deletion is disabled at the gate
-  (ADR-T01, finding 8); L2259's cache of ranges is not built. §7.8's staging model runs on
+  and an answer that a rise of the floor drops named again by the next request (5g, v1.6's 'A
+  second wait in the same pass', L2282). §7.5's cases of collected members (L2572 to L2575) are
+  not run: deletion is disabled at the gate (ADR-T01, finding 8); L2259's cache of ranges is not
+  built. §7.8's staging model runs on
   `stateright`, written apart from the implementation, with every staging fault of its list
   found. A strict query declares what it reads at other homes and is staged as a request is
   (5h1, L2298–L2302), and an evaluation of it serves only the joined deliveries that arrived
@@ -128,12 +128,12 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
 
 - **Several groups across processes**, and fetches from another node's replica (T52: TM5 runs
   one case across processes).
-- **L2282's first part and L2259's cache of ranges** (above).
-- **TESSERA v1.6** (2026-12-05), in slices: 5k, L2281's added assertion and
-  L2285's repeat without a collection; 5l, an observation that follows an observation where
-  nothing else waits, the NoOp dropped; 5m, routing by range reservation records, a lookup's range
-  dropped when the floor refuses its answer, early shedding only for ranges the leader holds; 5n,
-  fit on what staging counted, fact charges included; 5o, a status that names its answer alone
+- **L2259's cache of ranges** (above).
+- **TESSERA v1.6** (2026-12-05), in slices: 5k, L2281's added assertion (done) and L2285's repeat
+  without a collection, which needs 5m's routing; 5l, an observation that follows an observation
+  where nothing else waits, the NoOp dropped; 5m, routing by range reservation records, a lookup's
+  range dropped when the floor refuses its answer, early shedding only for ranges the leader holds;
+  5n, fit on what staging counted, fact charges included; 5o, a status that names its answer alone
   (`RetiredRequest`'s disposition from the retirement evidence), the entry type
   `PublicationObservation`, and the failing-home cases under one group; 5p, what a rebuilt voter
   keeps of its vote; 5q, the dependency set of the own home's objects read, with a read set (hood

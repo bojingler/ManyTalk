@@ -256,9 +256,9 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `TesseraLaggingReplicaCase`. Its `cutOffTheStagersSupplier` cuts B's voter on the stager's
   machine off from the others, the first group's leader moved off it first, so that it lags
   whatever B commits next; `publishAtB:with:reading:token:` and `publishAtC:with:reading:token:`
-  publish B's objects and those of a third home C. The lagging replica stands in for a collected
-  member where the behaviour is the same: deletion is disabled at the gate, so a case that needs a
-  collected member as such is not run. `ask: #fetchLog` gives each fetch's least revision as its
+  publish B's objects and those of a third home C. TESSERA v1.6 describes these cases with a
+  replica that lags and moves those with a collected member to §7.5, whose cases are not run:
+  deletion is disabled at the gate. `ask: #fetchLog` gives each fetch's least revision as its
   seventh element, 0 for none, and the stager's leader answers `parkedMemory`, `{ key digest.
   homes with a revision. OIDs awaited. answers kept }` for each attempt that gave up its place to
   await publication. Ask a replica between runs only while its turn does not wait for its proposal

@@ -33,6 +33,13 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   `publishLeaves:`, `publishHolderOf:`), and the oracle, written apart, their rules with fixtures.
   The oracle now accepts every one of the 159 simulated cases' histories
   (`export_histories.py --every`), where it decided 87 of 151 at TM5's close-out.
+- **v1.6's further waits** (slice 5k, its first part; §7.2 L2281, L2282): 'Not held by another
+  home' now asserts that once the answer shows the leaf published, the leaf's fetches name the
+  answer's revision (the lagging replica declines the first, another supplier answers the next),
+  and slice 5g's case is v1.6's 'A second wait in the same pass'. v1.6 describes these cases with
+  a lagging replica, which the port's ran already, and moves those with a collected member to
+  §7.5, not run. L2285's repeat, with an OID whose range the stager does not know, comes with
+  slice 5m's routing by range reservation records.
 
 ### Under the hood
 
