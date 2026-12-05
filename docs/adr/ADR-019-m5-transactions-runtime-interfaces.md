@@ -575,7 +575,9 @@ frame is gone is dropped where the limit is read (`Process::step_limit`).
 - **Steps** are `Process.steps`, the count the quantum spends: a primitive is one step, a barrier
   refill counts again, and the step that an attention yield or a chain switch gives back
   (`exec::step`) is not counted, so the limit counts executed steps exactly as the quantum does. A
-  wait or a hold costs none.
+  wait or a hold costs none. With the session's JIT on, an attempt's compiled `InAttempt` code
+  (ADR-036 D.3) is given the same clamped budget and ends at its first poll past it (ADR-036 B.3):
+  there the limit is at most one straight-line run late, and the attempt ends at the next dispatch.
 - **Misuse.** A count that is not a positive SmallInteger, or a block with arguments, fails into
   the method body, which signals `InvalidArgument`. Outside a transaction's attempt — no attempt,
   broader Level 0's chain record (ADR-028 B.2), the `afterCommit:` blocks — the primitive fails

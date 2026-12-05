@@ -25,6 +25,15 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   its version 4, a world of several groups, each with its log; the oracle's reader and rules for
   both, with fixtures. The writer's half, the image exporting them, follows.
 
+### Under the hood
+
+- **Main's batch AH merged** (6f22519c; WS-J3b1, WS-W6): attempts may run compiled `InAttempt`
+  code with the JIT on, through `run_for`'s new `run_in_attempt`. H3's step limit (`Transaction
+  stepLimit:during:`) wraps it: compiled code is given the steps left under the limit and ends at
+  its first poll past them, at most one straight-line run late, where the interpreter ends exactly
+  at the limit (ADR-019 B.12 as amended; ADR-T01's notes of H3). A test with the JIT on and under
+  its exit stress shows the interpreter's answers.
+
 ## TM5 — Phase 0b's staging, several homes (2026-12-05)
 
 The staging half of Phase 0b, with several homes in a group and several groups in the simulated

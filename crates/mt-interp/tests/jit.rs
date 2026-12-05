@@ -831,6 +831,49 @@ fn a_stand_in_never_takes_a_compiled_inline_cache_hit() {
     mt_interp::jit::collect_stats(false);
 }
 
+/// ADR-T01 H3 (`Transaction stepLimit:during:`, ADR-019 B.12 as amended) beside slice WS-J3b1:
+/// `run_metered` gives `run_in_attempt` the steps left under the limit, so an attempt's compiled
+/// `InAttempt` code is metered as the interpreter is. Compiled code may pass those steps by one
+/// straight-line run, to its first poll (ADR-036 B.3); the attempt then ends at the next dispatch
+/// with `#stepLimit`, rolled back. The answers are the interpreter's, with the JIT on and under
+/// its exit stress, for a limit reached in a hot loop and for one not reached.
+#[test]
+fn a_step_limit_ends_an_attempt_that_runs_compiled_code() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doits = [
+        "| owned var n result | owned := Array with: #entry. n := 0. \
+         result := [ Transaction atomic: [ owned at: 1 put: #tentative. \
+             Transaction stepLimit: 200000 during: [ \
+               [ true ] whileTrue: [ n := n + 1. owned at: 1 put: n ] ] ] ] \
+           on: TransactionFailure do: [ :e | e return: e reason ]. \
+         { result. owned at: 1. n }",
+        "Transaction atomic: [ Transaction stepLimit: 1000000 during: [ | var x | x := 0. \
+         1 to: 3000 do: [ :i | x := x + i ]. x ] ]",
+    ];
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    let off: Vec<String> = doits.iter().map(|d| session.eval(d)).collect();
+    assert_eq!(
+        off[0], "#(#stepLimit #entry 0)",
+        "the limit ended the attempt, rolled back"
+    );
+    assert_eq!(off[1], "4501500", "a limit not reached changes nothing");
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    for setting in [JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        for (doit, want) in doits.iter().zip(&off) {
+            assert_eq!(&session.eval(doit), want, "setting {setting}: {doit}");
+        }
+        assert_eq!(session.heap.open_attempt(), None, "setting {setting}");
+        let t = mt_interp::jit::take_totals();
+        assert!(t.entries > 0, "setting {setting}: compiled code ran: {t:?}");
+    }
+    mt_interp::jit::collect_stats(false);
+}
+
 /// The review's finding 1 of slice WS-J3b1: a worker that runs without its JIT although the
 /// session's is on — here withheld, as while a run is nested in a helper call — runs a quantum of
 /// `run_jit::<M>` with `M`'s own interpreter, so an attempt is never stepped as `Plain` (whose

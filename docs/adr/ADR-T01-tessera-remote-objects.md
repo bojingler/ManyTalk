@@ -2860,6 +2860,13 @@ home's use of it is the session's, not the slice's.
   call. A step is `Process.steps`, the quantum's own count: an attention yield's step is given back,
   a primitive is one step, a wait costs none. A yield requested by the limit's very last step gives
   way to the abort, which comes first.
+  *Since main's batch AH* (merged 2026-12-05; slice WS-J3b1): `run_for`'s arm for attempts calls
+  `run_in_attempt`, which runs an attempt's compiled `InAttempt` code with the session's JIT on, and
+  `run_metered` gives it the steps left under the limit where it gave `run_mode`. Compiled code ends
+  as ADR-036 B.3's quantum does, at its first poll past those steps, so there the limit is at most
+  one straight-line run late, and the abort comes at the next dispatch. A test in
+  `crates/mt-interp/tests/jit.rs` ends a hot loop's attempt at the limit with the JIT on and under
+  its exit stress, with the interpreter's answers.
 - **The abort** (`Interpreter::abort_step_limit`) is ADR-020 F.6's exhaustion path with one more
   rule: a cancellation already unwinding inside the attempt wins, as at a retry. Otherwise the
   frames above the boundary go without their cleanups, the attempt rolls back with its open layers,
