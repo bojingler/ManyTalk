@@ -2517,6 +2517,13 @@ usage error, with `--level0` or without. No reading was taken: no flag-off path 
 slice's changes under `crates` are the two tests, three comments and `manytalk help`'s `--jit`
 text, which since the review names x86-64 on Windows and `--level0` too).
 
+On the administrator's Windows machine (slice WS-W6, 2026-12-05, the whole `scripts/check.sh` on
+main ca011c3f, debug test binaries, untimed) both tests ran whole and passed: there
+`region_available` asserts the region and `--jit on` alone must compile the doit, as on macOS on
+arm64, so neither returns early. The check passed, exit 0, in 37 minutes (10:02:54 to 10:40:16 by
+`date`), the JIT's differential and stresses among its steps (308 s); the two golden checks printed
+their skip, no assembler being installed there, as at WS-J2b's visit.
+
 ## Implementation notes (slice WS-J3a: the ownership test made cheap, 2026-12-05)
 
 F's J3, its first part (D.3: "J3 therefore makes the ownership test cheap first, a change that

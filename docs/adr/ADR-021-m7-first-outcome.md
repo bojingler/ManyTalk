@@ -9200,3 +9200,5 @@ the test passes by the row's flag and not because the linker stopped folding: th
 test binary relinked with a map (`cargo rustc --release -p manytalk --test statement -- -C
 link-arg=/MAP`) lists `mt_interp::primitives::not_implemented` and
 `mt_interp::transactions::prim_after_commit` at one address, `prim_after_commit_in_attempt` apart.
+The whole `scripts/check.sh` on the same tree passed there, exit 0, in 37 minutes (ADR-036's
+notes of WS-J4).

@@ -9991,3 +9991,13 @@ the user to end the pid).
 hang's verdict alone, no deadline; its child's stop is bounded by its own body's grace
 (`serve::GRACE`, 5 s) and reads the parent's stop flag directly, with no queue between, so the
 case above does not arise there.
+
+**On the administrator's Windows machine** (slice WS-W6, 2026-12-05, the whole `scripts/check.sh`
+on main ca011c3f, debug test binaries, untimed): `tests/supervisor.rs` ran 25 of its 28 tests, all
+passing. Among them `a_child_that_never_begins_its_stop_is_killed_within_the_bound`, whose kill
+there is `TerminateProcess` (`Child::kill`; the test's check that the child is gone is POSIX's
+alone), and `calls_queued_behind_the_end_of_the_input_all_land`. The two signal tests and
+`a_hung_child_is_killed_and_restarted` are `cfg(unix)` and not built there; `tests/mcp.rs` ran 17 of
+22, its five signal tests (slice WS-K62's among them) being macOS's and Linux's. The unit tests (the
+limits, the tracker's unkeyed lines, the message reader) passed. A signal after the end of the
+input on Windows — a console event — has no test.
