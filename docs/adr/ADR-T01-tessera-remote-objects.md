@@ -3289,6 +3289,20 @@ survey of the tree.
    else to admit, would make no entry and never answer. The port commits a NoOp then, and only
    then, so that the next entry can be the observation (slice 5e1); the text does not say whether
    that is meant, or whether a second observation may follow when nothing else waits.
+   *Answered* by the administrator on 2026-12-05, in the nineteenth draft of v1.5: the gap is
+   real, and the NoOp is not what is meant. The alternation is about fair access to the slot,
+   and with nothing else waiting there is nothing to be fair to. §2.3 now has the observation go
+   first unless the preceding entry was an observation and other work waits for the slot, a
+   ready attempt or a transition of the home's own control work (retirement, session control);
+   with nothing else waiting an observation follows an observation directly, so that the NoOp is
+   an entry the rule does not allow. The bound of one observation for every two entries holds
+   while other work waits; at an idle home each observation answers the requests that arrived
+   during the one before. An observation is still at most the second state-dependent entry after
+   its request (the first at an idle home), and a ready attempt waits behind at most one (§2.5,
+   claim 2). §7.2 asserts the thousand-key count with `B`'s queue kept full and adds a case of a
+   request to an idle `B` just after it began an observation; §7.8 adds the variant that waits
+   for another entry. The port drops the NoOp (slice 5l), and the oracle's check that no
+   observation follows another, and the staging model, are revised apart (T27).
 10. **A lookup when the OID names its home.** §1.2 rule 5 looks an OID up at the authority where
     neither the cache of range reservation records nor the home's state holds a range for it, and
     §7.2 L2272–L2278 reserve a range to a home after a lookup found it in none. Here an OID's key

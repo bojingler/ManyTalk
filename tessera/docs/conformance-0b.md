@@ -167,6 +167,9 @@ in the repository. The administrator's eighteenth draft of v1.5 moves the parts 
 and L2300 that need a collected member to the deletion gate (§7.5), and asks two things of 0b that
 the runs above do not show yet: that a member reached through another home's closure is fetched
 at the revision of the answer that showed it published (L2296), and L2300's repeat without the
-collection, at most one wait at the identity authority and one at the object's home. The
-findings against the specification's text that the branch has sent to the administrator, and
-the administrator's answers, are listed in the design record (ADR-T01).
+collection, at most one wait at the identity authority and one at the object's home. Its
+nineteenth draft lets an observation of publication follow another where no other work waits
+for the slot, and so forbids the NoOp that the port commits at an idle home to keep the
+fourteenth draft's alternation (finding 9; slice 5l drops it). The findings against the
+specification's text that the branch has sent to the administrator, and the administrator's
+answers, are listed in the design record (ADR-T01).
