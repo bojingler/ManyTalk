@@ -296,6 +296,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a class's `testSelectors` answers twice is one test under both runners (`casesOf:selector:` drops
   the repeat too). The extension category a project's run reads is now that of the method a test's
   selector finds from its class, not from the root.
+- **On Windows, a release build no longer takes `afterCommit` for a primitive it lacks** (slice
+  WS-K61). The primitive table told a placeholder row by its function's address: Microsoft's
+  linker folds identical functions in a release build, and `afterCommit`'s function, which fails
+  into its method body outside a transaction by design, shared the placeholder's address. Dispatch
+  was right, but `manytalk inspect` listed `afterCommit` as not implemented, and the release
+  statement test failed on Windows for it. A row now says that it is a placeholder, and nothing
+  reads a row's implementation from an address any more
+  ([ADR-021](docs/adr/ADR-021-m7-first-outcome.md)'s notes of the slice).
 
 0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the
 administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by slice WS-MC5:

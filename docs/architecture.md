@@ -2270,7 +2270,9 @@ and runtime layout versions beside it (G.2); runtime layout version 8, the metac
 record as `{ name. form }` pairs, every entry `{ name. #var }` (F.1; `mt-core`'s constant and shape,
 `mt-boot`'s lowering, `mt-interp`'s class-side store and `bindingsSeal` paths reading the pair); the
 sixteen placeholder primitives of B.2, C.3, D.3, E.1 and E.4 (h) registered as always-failing rows
-for WS-B6 and WS-A11 (`corpus/PRIMITIVES.md` marks them); the one built primitive, `compilerCompile`
+for WS-B6 and WS-A11 (`corpus/PRIMITIVES.md` marks them; since slice WS-K61 a row says that it is a
+placeholder, `PrimitiveEntry::placeholder`, never its function's address, which a linker may fold
+with another's); the one built primitive, `compilerCompile`
 — `Compiler compile: aString in: aBehavior classified: aSymbol`, the method twin of
 `compilerEvaluate` over `mt_boot::compile_method_into_image`, which compiles a method in a class's
 scope through the boot's own lowering and installs nothing, equal slot by slot to what `build`

@@ -997,6 +997,11 @@ fn the_contract_states_every_rows_third_column() {
             .map(|e| e.name.to_owned())
             .collect()
     };
+    // Slice WS-K61's audit: a linker that folds identical functions joins only functions of the
+    // same machine code, and a built row's function differs from its row's own by construction
+    // (the guarded barrier, or a receiver check first), so the addresses cannot take a built row
+    // for a shared one; a fold that did would show a "built" function doing what the row's own
+    // does, which the lists should then call shared.
     let shared = of(&|e| {
         e.fun_speculative
             .is_some_and(|f| std::ptr::fn_addr_eq(f, e.fun))

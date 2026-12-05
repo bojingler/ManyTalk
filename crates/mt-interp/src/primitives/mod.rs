@@ -401,12 +401,32 @@ pub struct PrimitiveEntry {
     /// `fun_in_attempt` does for the attempt's mode, or a function of the module `speculative`
     /// that checks its receiver first (slice WS-L1.1, which classified the rows one by one).
     pub fun_speculative: Option<PrimFn>,
+    /// Whether the row is implemented: `false` for a placeholder alone
+    /// ([`PrimitiveEntry::placeholder`]), whose function [`not_implemented`] always fails into
+    /// the method body. A property of the row, never of its function's address (slice WS-K61):
+    /// an optimizing linker may give two functions of the same machine code one address —
+    /// Microsoft's linker folds identical functions in a release build, so
+    /// `transactions::prim_after_commit`, which fails into its body by design, shared
+    /// `not_implemented`'s — and Rust promises no distinct addresses for distinct functions.
+    /// The field fits the row's padding: the row stays 48 bytes.
+    pub implemented: bool,
 }
 
 impl PrimitiveEntry {
     /// A row classified by its effect category ([`TxClass::of`]), without a second function.
     pub const fn new(name: &'static str, effect: E, fun: PrimFn) -> PrimitiveEntry {
         PrimitiveEntry::classified(name, effect, TxClass::of(effect), fun)
+    }
+
+    /// A placeholder row (ADR-021's vocabulary rows, the exception markers): classified by its
+    /// effect category, its function [`not_implemented`], and not implemented
+    /// ([`implemented`](Self::implemented)) — what [`PrimitiveRegistry::is_implemented`],
+    /// [`implemented_count`] and `manytalk inspect` read. A row built with [`new`](Self::new)
+    /// is implemented, whatever its function does (slice WS-K61).
+    pub const fn placeholder(name: &'static str, effect: E) -> PrimitiveEntry {
+        let mut row = PrimitiveEntry::new(name, effect, not_implemented);
+        row.implemented = false;
+        row
     }
 
     /// A row of one of H.2's exceptions: `tx` is not its category's class.
@@ -423,6 +443,7 @@ impl PrimitiveEntry {
             fun,
             fun_in_attempt: None,
             fun_speculative: None,
+            implemented: true,
         }
     }
 
@@ -453,7 +474,10 @@ const fn entry_tx(name: &'static str, effect: E, tx: TxClass, fun: PrimFn) -> Pr
     PrimitiveEntry::classified(name, effect, tx, fun)
 }
 
-/// A primitive this slice does not implement: it always fails into its method body.
+/// A primitive this slice does not implement: it always fails into its method body. The function
+/// of a placeholder row ([`PrimitiveEntry::placeholder`]), which says that the row is not
+/// implemented; nothing compares a row's function with this one (slice WS-K61: the linker may
+/// fold it with any function of the same machine code).
 pub fn not_implemented(
     _: &mut Interpreter,
     _: &mut Heap,
@@ -901,8 +925,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("primitiveEffect", E::Pure, objects::primitive_effect)
         .speculative(speculative::primitive_effect),
     // Exceptions and unwinding
-    entry("handlerMarker", E::Pure, not_implemented),
-    entry("unwindMarker", E::Pure, not_implemented),
+    PrimitiveEntry::placeholder("handlerMarker", E::Pure),
+    PrimitiveEntry::placeholder("unwindMarker", E::Pure),
     // The signal context is stored through the mode (ADR-019 C.11): undo-logged inside an
     // attempt for an exception older than it.
     entry(
@@ -1397,10 +1421,12 @@ impl PrimitiveRegistry {
         self.entries.iter().map(|e| (e.name, e.effect)).collect()
     }
 
-    /// Whether `name` is in the registry and implemented (not the always-failing placeholder).
+    /// Whether `name` is in the registry and implemented: its row is no placeholder
+    /// ([`PrimitiveEntry::implemented`]; slice WS-K61 — read from the row, never from its
+    /// function's address).
     pub fn is_implemented(&self, name: &str) -> bool {
         self.lookup(name.as_bytes())
-            .is_some_and(|id| !std::ptr::fn_addr_eq(self.entry(id).fun, not_implemented as PrimFn))
+            .is_some_and(|id| self.entry(id).implemented)
     }
 
     /// Every primitive name, in registry order.
@@ -1409,12 +1435,15 @@ impl PrimitiveRegistry {
     }
 }
 
-/// Number of entries that are implemented (not [`not_implemented`]).
+/// Number of entries of this crate's table that are implemented: no placeholder
+/// ([`PrimitiveEntry::implemented`]; slice WS-K61).
 pub fn implemented_count() -> usize {
-    PRIMITIVES
-        .iter()
-        .filter(|e| !std::ptr::fn_addr_eq(e.fun, not_implemented as PrimFn))
-        .count()
+    implemented_in(PRIMITIVES)
+}
+
+/// Number of the rows of `table` that are implemented.
+fn implemented_in(table: &[PrimitiveEntry]) -> usize {
+    table.iter().filter(|e| e.implemented).count()
 }
 
 /// `name → effect` for every entry, for `mt_boot::BootOptions::primitive_effects`.
@@ -1721,6 +1750,65 @@ mod tests {
             );
             assert_eq!(L0Class::of_entry(row), L0Class::Guard, "{name}");
         }
+    }
+
+    #[test]
+    fn a_row_is_implemented_by_its_declaration_never_by_its_functions_address() {
+        // Slice WS-K61 (ADR-021 A.2, R-21.1-04): Microsoft's linker folds identical functions in
+        // a release build, so `transactions::prim_after_commit` — `Ok(PrimResult::Fail)`, failing
+        // into its body by design — shared `not_implemented`'s address, and the comparison of the
+        // two took `afterCommit` for a placeholder. The fold at its extreme, on every platform: a
+        // row over `not_implemented` itself is implemented, as are rows over functions of the
+        // same body; a placeholder alone is not.
+        fn fails_into_its_body(
+            _: &mut Interpreter,
+            _: &mut Heap,
+            _: &mut Process,
+            _: &PrimCall,
+        ) -> Result<PrimResult, VmError> {
+            Ok(PrimResult::Fail)
+        }
+        static TABLE: &[PrimitiveEntry] = &[
+            PrimitiveEntry::new("foldedIntoThePlaceholder", E::Pure, not_implemented),
+            PrimitiveEntry::new("failsIntoItsBody", E::Pure, fails_into_its_body),
+            PrimitiveEntry::new(
+                "afterCommit",
+                E::Unclassified,
+                crate::transactions::prim_after_commit,
+            ),
+            PrimitiveEntry::placeholder("notYet", E::Pure),
+        ];
+        let registry = PrimitiveRegistry::with(&[TABLE]);
+        for name in [
+            "foldedIntoThePlaceholder",
+            "failsIntoItsBody",
+            "afterCommit",
+        ] {
+            assert!(registry.is_implemented(name), "{name} is implemented");
+        }
+        assert!(!registry.is_implemented("notYet"), "a placeholder");
+        assert_eq!(implemented_in(TABLE), 3);
+        let placeholder = &TABLE[3];
+        assert_eq!(
+            (placeholder.effect, placeholder.tx, placeholder.implemented),
+            (E::Pure, TxClass::Transactional, false)
+        );
+        assert!(placeholder.fun_in_attempt.is_none() && placeholder.fun_speculative.is_none());
+        // The kernel table's placeholders are the two exception markers, which the interpreter
+        // resolves itself (`send::resolve_primitive`).
+        let placeholders: Vec<&str> = PRIMITIVES
+            .iter()
+            .filter(|e| !e.implemented)
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(placeholders, ["handlerMarker", "unwindMarker"]);
+        assert_eq!(implemented_count(), PRIMITIVES.len() - 2);
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(
+            std::mem::size_of::<PrimitiveEntry>(),
+            48,
+            "the flag fits the row's padding (ADR-022's 48 bytes)"
+        );
     }
 
     #[test]

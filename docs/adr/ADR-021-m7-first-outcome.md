@@ -9131,3 +9131,62 @@ under the parallel executor (285 passed).
    storage, left on the unchanged path.
 4. **`size` stays O(length)** on such a String: no loop of the probe asked it per character
    (`ValueSequence >> do:` asks it once); a position could carry the count if one does.
+
+## Implementation notes of slice WS-K61 (a placeholder told by its row, 2026-12-05)
+
+Slice WS-K61 (A.2, R-21.1-04; the placeholders of slice M7.0 above) on branch `ws-k61` from main
+0a3e638f, from 01:44 by `date`, on the shared Mac, nothing timed. ADR-036's notes of WS-J2b and
+WS-J2c found it on the administrator's Windows machine: in a release build
+`every_primitive_the_image_uses_is_implemented` named `afterCommit` unimplemented.
+`PrimitiveRegistry::is_implemented` and `implemented_count` compared a row's function with the
+placeholder `not_implemented` by address (`std::ptr::fn_addr_eq`), and Microsoft's linker folds
+identical functions in a release build (`/OPT:ICF`): `transactions::prim_after_commit`, which
+answers `Ok(PrimResult::Fail)` so that `afterCommit:` outside an attempt runs its method body
+(ADR-019 H.4), is the same machine code as `not_implemented`, and the release binary's map lists
+both at one address. Dispatch was right; the report of `manytalk inspect` and the statement test
+were wrong. Rust promises no distinct addresses for distinct functions (`std::ptr::fn_addr_eq`'s
+documentation).
+
+**What landed:**
+
+- **The row says it** (`mt-interp/src/primitives/mod.rs`): `PrimitiveEntry` gains `implemented:
+  bool`, `true` from `new` and `classified`, and the constructor `PrimitiveEntry::placeholder(name,
+  effect)` — the category's class, the function `not_implemented`, `implemented: false` — for the
+  rows that wait for a stream. `is_implemented` and `implemented_count` read the field. A row built
+  with `new` is implemented whatever its function does. The kernel table's two exception markers,
+  `handlerMarker` and `unwindMarker`, the only rows over `not_implemented` today, are placeholders
+  so; the facilities' and the transactions' tables have none. The `const` construction stays: a
+  table is still a `static` slice of constructor calls.
+- **The row's size is unchanged**: the flag takes a byte of the row's padding, which stays 48 bytes
+  on a 64-bit target (ADR-022's notes of slice M8.0), asserted by the new test.
+
+**The audit of function addresses** (every `fn_addr_eq`, every function pointer cast to an integer;
+rustc's lint `unpredictable_function_pointer_comparisons`, a warning by default and an error in the
+checks' clippy runs, flags every `==` of function pointers, a derived `PartialEq` over one among
+them, and finds none):
+
+1. `is_implemented` and `implemented_count`: folded wrongly on Windows; fixed as above.
+2. `mt-facilities/src/structured.rs`' test `the_observations_are_the_facilities_own`: cannot be
+   misled. Its first comparison is of a function with itself; its second, of the facilities'
+   `scoped_result_value` with `mt_interp::structured::prim_scoped_result_value`, a one-line failing
+   entry whose machine code differs. A comment says so.
+3. `mt-interp/tests/level0.rs`' check of `corpus/PRIMITIVES.md`'s shared and built rows: cannot be
+   misled as long as each built function differs from its row's own, which is what built means
+   (the guarded barrier's instantiation, or a function that checks its receiver first); a fold
+   that joined one would show a function doing what the row's own does, which the lists should
+   then call shared. A comment says so.
+4. The integer casts — the JIT's helper addresses (`mt-jit/src/lib.rs`), a return address the
+   unwinding test looks up (`mt-jit/src/tests.rs`), `placement`'s report of two hot functions'
+   offsets (`mt-interp/src/send/placement.rs`) and the signal handler handed to `signal`
+   (`mt-platform/src/signals.rs`) — are called, looked up, reported or installed, never compared: a
+   folded function's address runs the same code.
+
+**Test** (`mt-interp`'s
+`primitives::tests::a_row_is_implemented_by_its_declaration_never_by_its_functions_address`): a
+table of a row over `not_implemented` itself — the fold at its extreme, on every platform —, a row
+over a local function of the same body, a row over `prim_after_commit` and a placeholder: the first
+three are implemented and the placeholder is not, through the registry and through the count; the
+kernel table's placeholders are the two markers; the row is 48 bytes. With the old address test
+put back in a scratch edit the test failed on macOS too (two implemented rows counted, not three).
+The administrator's Windows machine was off: the release run there waits for the integrator's next
+visit.
