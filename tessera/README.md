@@ -55,7 +55,10 @@ and an attempt that awaits more OIDs than one request holds is named k at a time
 request at once; an attempt begins a further wait for a home whenever a fetch of it finds nothing
 published, while another home still holds its fetches back too, an answer from before a commit
 decides no later key, and a chain that alternates between two homes behind a lagging replica is
-awaited once, every fetch after the answer naming its revision.
+awaited once, every fetch after the answer naming its revision; and a home's leader may keep a
+cache of the objects and facts it verified, from which it stages a later attempt with the same
+outcome and the same count toward the bound, and spares from early shedding an attempt whose
+declaration it holds.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

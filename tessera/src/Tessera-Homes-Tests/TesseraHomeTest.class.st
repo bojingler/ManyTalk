@@ -789,10 +789,11 @@ TesseraHomeTest >> testAFullOutboxRefusesOnlyEffectProducingMutations [
 
 { #category : #'tests - outbox quota' }
 TesseraHomeTest >> testTheConfigurationCarriesTheBoundsOfAGateRun [
-	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1); a gate run scales the first, and each copying method changes what it sets alone (copyWith:). maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
-	| scaled |
+	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1) and with no cache of verified objects and facts (§1.2 rule 8; TM5's slice 5f); a gate run scales the first, and each copying method changes what it sets alone (copyWith:), the cache's room among them. maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
+	| scaled cached |
 	self assert: configuration outboxQuota equals: TesseraProfile outboxQuota.
 	self assert: configuration maxBatch equals: 1.
+	self assert: configuration cacheBytes equals: 0.
 	scaled := (((configuration withOutboxQuota: 4096) withQueueOf: 8 groupsOf: 2) withRetirementAfter: 60000000 inclusionLag: 1000000) withMaxBatch: 1.
 	self assert: scaled outboxQuota equals: 4096.
 	self assert: scaled maxBatch equals: 1.
@@ -805,6 +806,10 @@ TesseraHomeTest >> testTheConfigurationCarriesTheBoundsOfAGateRun [
 	self assert: scaled blockSerials equals: configuration blockSerials.
 	self assert: scaled home equals: configuration home.
 	self assert: scaled manifest equals: configuration manifest.
+	cached := scaled withCacheBytes: TesseraProfile stagingCacheBytes.
+	self assert: cached cacheBytes equals: TesseraProfile stagingCacheBytes.
+	self assert: cached outboxQuota equals: 4096.
+	self assert: (cached withOutboxQuota: 8192) cacheBytes equals: TesseraProfile stagingCacheBytes.
 	self should: [ configuration withMaxBatch: 2 ] raise: Error
 ]
 

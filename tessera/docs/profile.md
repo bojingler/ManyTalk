@@ -59,6 +59,7 @@ IDs it took stay burned (§1.1.1).
 | Coalescing | 64 members a waiting group (difference 14) | `NotAdmitted(QueueFull)` | `waitingAttemptsPerKey` |
 | Staged bytes, fact charge | 1 MiB a binding (the gate staging scale 256 KiB); 256 bytes an object, which a closure bundle's member counts beside its size (TM5's slice 5b2) | `NotAdmitted(LimitExceeded(stagedBytes))` on a supplier's verified size of an object a read covers, not yet staged, that with the fact charge passes what the bound has left (slice 5b3); never for being slow | `stagedBytes`, `gateStagedBytes`, `factCharge` |
 | Staging places | 4 a home, each with room for one staged-byte bound (slice 5b3a) | none: an attempt waits at its position for a place | `stagingPlaces` |
+| Staging cache | 12 MiB of a home's 16 MiB of staging memory, beside its 4 MiB of places (Appendix A, Staging memory), MAY hold the leader's cache of verified objects and facts, counted as staging counts them; off unless a configuration sets it (`cacheBytes`, 0 the default; TM5's slice 5f) | none: the entry used least recently is evicted, and one larger than the cache is not kept | `stagingCacheBytes` |
 | Fetch window | 16 replies of one attempt's staging unanswered or unverified at once, not scaled by a gate run (TM5's slice 5e5c); a fetch for reading names a share of what the bound has left less the limits of the fetches on their way, so that their limits together stay within it | none: a further fetch waits for a reply; a root too large for its share, not for the bound, is fetched again with the room it needs | `fetchWindow` |
 | Staging deadline | 10 seconds from the start of each pass of an attempt's staging, on the leader's timer (slice 5b3b); a fetch without a reply is not made again before it | `NotAdmitted(UnstagedDependency)` for a staging still fetching, its replies discarded unread and its place released; a staging that completed keeps its place until its evaluation ends | `stagingDeadlineMicros` |
 | OIDs a request | 478 (`k`; difference 24): what one request for observations of publication, or one lookup, names, within the binding bound less 64 bytes at 17 bytes an OID (TM5's slice 5e5b) | none: whole attempts as many as fit, the rest in the next request; an attempt that alone awaits more is named in part | `observationOids` |
@@ -210,7 +211,8 @@ live image but not within the reference executor's step budget; `TesseraFurtherW
 L2296, L2298 and L2303, at the gate staging scale with the profile's staging deadline of 10 s;
 `TesseraChainBehindALaggingReplicaTest`, §7.2 L2300: a deadline of 1 s, the profile's 10 s scaled
 by a tenth, and the followers of the chain's first home acknowledging 2.5 s late, so that its
-entries are slower than the deadline).
+entries are slower than the deadline; `TesseraCacheTest`, §7.2 L2212, L2213, L2237, L2258 and L2312:
+a deadline of 1 s and a cache of 3 MiB, the profile's 12 MiB at the gate staging scale).
 One configuration
 goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts
 two groups of three voters on the same three machines, so that a supplier's group can be down while

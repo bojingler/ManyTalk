@@ -241,6 +241,12 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   between runs only while its turn does not wait for its proposal (`waitsForProposal:`), or the
   question and the run wait for each other. `TesseraFurtherWaitTest` and
   `TesseraChainBehindALaggingReplicaTest` are the examples.
+- **The cache** (§1.2 rule 8; §7.2 L2212, L2213, L2237, L2258, L2312): off unless a configuration
+  gives it room (`withCacheBytes:`; 3 MiB at the gate staging scale). The leader answers
+  `cacheReport` (`{ entries. bytes. hits. kept. evicted. dropped }`) and `evictCache`, asked only
+  while its turn does not wait for its proposal; `placeHolds` ends with each hold's count toward
+  the bound. A case that needs a failed probe lets two deadlines pass after the last answered
+  one. `TesseraCacheTest` is the example.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first

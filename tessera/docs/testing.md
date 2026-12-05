@@ -153,8 +153,9 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   aBoolean }` (the machine signs one member to a reply, so that a chain arrives one member after
   another) make a supplier slow; `ask: #fetchLog` lists the stagers' fetches and their answers, from
   which the reply times follow, and the stager's leader replica answers `placeHolds` — `{ pass.
-  queued. taken. ended. released. outcome. members. key }` for each of the last 256 places it gave
-  up, on its timer in microseconds, `key` the digest of the attempt's key — and
+  queued. taken. ended. released. outcome. members. key. bytes }` for each of the last 256 places
+  it gave up, on its timer in microseconds, `key` the digest of the attempt's key, `bytes` its
+  count toward the bound — and
   `discardedReplies`. Report what a case measures beside the deadline in force,
   scaled as the gate runs say. `TesseraStagingTimeTest` is the example;
 - test probes and early shedding (§1.2 rule 8): a stager's leader replica answers `probeReport` —
@@ -243,8 +244,9 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   names. Scale `k` down (`withObservationOids:` in `scaleSecond:`; 40 in place of 478), not the
   objects up: at the profile's `k` some 1,800 fetches of 600 objects make one pass, past the
   reference executor's step budget. Keep the profile's staging deadline, not the cases' 1 s, so
-  that a pass outlasts the holds of B's observations and up to four requests. Fix the order of the waits with `#holdFetchesOf` and
-  `#holdObservations`; an attempt named in part has, in `requesterRecords`, an entry whose named
+  that a pass outlasts the holds of B's observations and up to four requests. Fix the order of
+  the waits with `#holdFetchesOf` and `#holdObservations`; an attempt named in part has, in
+  `requesterRecords`, an entry whose named
   count is less than what it awaits, and its rounds run from the first request that names or
   leaves it to the last that names it. `TesseraMoreThanARequestTest` is the example;
 - test further waits and a chain behind a lagging replica (§7.2 L2296, L2298, L2300, L2303; §1.2
@@ -261,6 +263,17 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (the world's `waitsForProposal:`, as `parkedMemoryAtA` does): its actor is in that turn, a
   question waits behind it, and the world, which only the test runs, never answers the proposal.
   `TesseraFurtherWaitTest` and `TesseraChainBehindALaggingReplicaTest` are the examples;
+- test the cache (§1.2 rule 8, 'An optional cache', 'Early shedding'; §7.2 L2212, L2213, L2237,
+  L2258, L2312): a home keeps no cache unless its configuration gives it room
+  (`withCacheBytes:`; `TesseraCacheTest cachingStager:` gives the profile's 12 MiB at the gate
+  staging scale, 3 MiB). Its leader answers `cacheReport`, `{ entries. bytes. hits. kept. evicted.
+  dropped }`, `hits` the items staged from it, and evicts every entry on `evictCache`; ask it only
+  while its turn does not wait for its proposal (`waitsForProposal:`, as `evictAt:` does). Count
+  what was fetched from `ask: #fetchLog`, the fetches with a limit above zero (`fetchCount`), and
+  compare each hold's count toward the bound, the last element of `placeHolds`. A probe answered
+  less than a deadline ago is recent and no staging sends another, so a case that needs a failed
+  probe lets two deadlines pass after the last answered one. `TesseraCacheTest` is the example,
+  `TesseraStagingCacheTest` the cache alone;
 - test a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'): an OID
   that no home holds is one of a home the authority issued (`authority request: #createHome`)
   and reserved no range to, which the directory does not place (`TesseraLookupTest unheldHome`,

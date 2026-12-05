@@ -1,10 +1,10 @@
 "I am a leader's attempt queue with its waiting groups (TESSERA §6.2, 'Retries are entries, so attempts are coalesced by key'): a request key has at most two groups, its attempt in progress and its status lookups, a query key one; each group holds one position, in the order the groups were formed, and at most positionBound positions are held (P0-default-22: 1,024); a group holds at most groupBound members (64). join:digest:kind:key:head: places a delivery: it joins its group (#joined), forms one with a position of its own (#formed), or finds no room (#groupFull, #queueFull), which the home answers as §6.2 says. A group that stages nothing is ready at once; an attempt that declares objects of other homes waits at its position for a staging place, stages, and is ready once its staging is complete (TesseraWaitingGroup staging; §1.2 rules 3 to 8, TM5's slice 5b3). placesFor: gives the free places to the groups that wait for one in the order of their positions (rule 8), and next is the ready group with the earliest position (§2.5 claim 2: an attempt that stages does not hold up the ready ones behind it). A fetch is named by a token of mine (nextToken), unique for the queue's life, so that a reply to a fetch of a group that has gone, or of an earlier attempt of the same key, finds no staging that waits for it and is discarded (stagingOf:); so is a staging's pass, which the wake of its deadline names, so that a wake for a pass that has gone finds none (groupOfPass:, stagingOfPass:; TM5's slice 5b3b), and a probe (TM5's slice 5d2). No attempt awaits another machine in the slot, so a full queue refuses the delivery itself, unless an attempt waits at its position for another home's observation holding no place: then the one of those with the latest position gives way (latestAwaiting; TesseraHome giveWay; §6.2, 'A full queue'; TM5's slice 5e3b). An attempt whose session closes before it proposes leaves its group to the key's lookups, joining their group or becoming it at its position (convertToLookup:; §6.2, 'When a session closes'; TM5's slice 5e3c). The home decides which group a delivery joins (TesseraHome receive:), since that depends on its applied state.
 
-What the places did (TM5's slice 5d1), leader memory as I am: holds keeps the records of the last 256 holds given up (TesseraStaging holdReleasedAt:, noteHold:of:), each naming its attempt by its key's digest, as the records of the requests for observations do (TM5's slice 5e5b), from which a run reports how long a place was held, beside the staging deadline and the evaluation that followed (§7.2 L2263), how long an attempt waited for one, and that places were given in the order of positions; discarded counts the replies discarded unread because no staging or probe awaited them (noteDiscarded; §1.2 rule 6, 'The staging deadline'). probes is the leader's record of its probes and of the attempts it shed early (TesseraProbes; §1.2 rule 8; TM5's slice 5d2). publications holds the requests for observations of publication that other homes sent, which take no position of mine (TesseraPublicationRequests; §2.3, 'No queue'; TM5's slice 5e1). requester is the record of the requests for observations of publication this leader sent to other homes, at most one outstanding to each, named by tokens of mine so that they order among the passes of the stagings (TesseraObservationRequester; §2.3, 'One request at a time from a staging home'; TM5's slice 5e2). workDue says that a tick of the ledger was proposed while the home's entry was unresolved (TesseraHome wakeWhileEntryWaits:; §1.2, a tick takes no part in the slot), so that the retirements and compactions it may have made due wait for the slot and are taken before its next group (noteWorkDue, takeWorkDue; TesseraHome serveNext; TM5's slice 5e5a). ahead keeps the log positions { index. term } of the home's entries its voter appended that nobody waits for — ticks and inclusion records (noteAhead:) —, so that an entry the leader proposes after them names the revision it will be applied at, every applied entry advancing the revision (aheadAfter:term:; TesseraHome nextRevision; decision T17; TM5's slice 5e5a)."
+What the places did (TM5's slice 5d1), leader memory as I am: holds keeps the records of the last 256 holds given up (TesseraStaging holdReleasedAt:, noteHold:of:), each naming its attempt by its key's digest, as the records of the requests for observations do (TM5's slice 5e5b), from which a run reports how long a place was held, beside the staging deadline and the evaluation that followed (§7.2 L2263), how long an attempt waited for one, and that places were given in the order of positions; discarded counts the replies discarded unread because no staging or probe awaited them (noteDiscarded; §1.2 rule 6, 'The staging deadline'). probes is the leader's record of its probes and of the attempts it shed early (TesseraProbes; §1.2 rule 8; TM5's slice 5d2). publications holds the requests for observations of publication that other homes sent, which take no position of mine (TesseraPublicationRequests; §2.3, 'No queue'; TM5's slice 5e1). requester is the record of the requests for observations of publication this leader sent to other homes, at most one outstanding to each, named by tokens of mine so that they order among the passes of the stagings (TesseraObservationRequester; §2.3, 'One request at a time from a staging home'; TM5's slice 5e2). cache is the leader's optional cache of verified objects and facts, within the configuration's cacheBytes and none at 0, its default (TesseraStagingCache; §1.2 rule 8, 'An optional cache'; TM5's slice 5f): the home sizes it when it starts (useCacheOf:) and it is lost when the leader's term changes (forgetCache). workDue says that a tick of the ledger was proposed while the home's entry was unresolved (TesseraHome wakeWhileEntryWaits:; §1.2, a tick takes no part in the slot), so that the retirements and compactions it may have made due wait for the slot and are taken before its next group (noteWorkDue, takeWorkDue; TesseraHome serveNext; TM5's slice 5e5a). ahead keeps the log positions { index. term } of the home's entries its voter appended that nobody waits for — ticks and inclusion records (noteAhead:) —, so that an entry the leader proposes after them names the revision it will be applied at, every applied entry advancing the revision (aheadAfter:term:; TesseraHome nextRevision; decision T17; TM5's slice 5e5a)."
 Class {
 	#name : #TesseraAttemptQueue,
 	#superclass : #IdentityObject,
-	#instVars : [ 'positions', 'groups', 'positionBound', 'groupBound', 'tokens', 'holds', 'discarded', 'probes', 'publications', 'requester', 'workDue', 'ahead' ],
+	#instVars : [ 'positions', 'groups', 'positionBound', 'groupBound', 'tokens', 'holds', 'discarded', 'probes', 'publications', 'requester', 'workDue', 'ahead', 'cache' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -64,6 +64,7 @@ TesseraAttemptQueue >> setPositions: aPositionBound groupsOf: aGroupBound [
 	probes := TesseraProbes empty.
 	publications := TesseraPublicationRequests empty.
 	requester := TesseraObservationRequester empty.
+	cache := TesseraStagingCache bytes: 0.
 	workDue := false.
 	ahead := OrderedCollection new
 ]
@@ -123,7 +124,7 @@ TesseraAttemptQueue >> stagingOfPass: aPass [
 
 { #category : #staging }
 TesseraAttemptQueue >> holds [
-	"The records of the last 256 holds given up, oldest first, read-only: each { pass. queued. taken. ended. released. outcome. members. key } (TesseraStaging holdReleasedAt:; TM5's slice 5d1), key the digest of its attempt's key (noteHold:of:; TM5's slice 5e5b)."
+	"The records of the last 256 holds given up, oldest first, read-only: each { pass. queued. taken. ended. released. outcome. members. key. bytes } (TesseraStaging holdReleasedAt:; TM5's slice 5d1), key the digest of its attempt's key (noteHold:of:; TM5's slice 5e5b), bytes what the bound counted of what it staged (TM5's slice 5f)."
 	^ holds asArray asReadOnlyCopy
 ]
 
@@ -205,8 +206,8 @@ TesseraAttemptQueue >> noteAhead: aPosition after: anIndex [
 
 { #category : #staging }
 TesseraAttemptQueue >> noteHold: aRecord of: aGroup [
-	"Keep the record of a hold given up by aGroup's staging (TesseraStaging holdReleasedAt:, parkAt:, closedAt:, dropAnswersRefusedBy:at:; TM5's slice 5d1), the last 256 of them — as many as the requests' records, so that a run of TM5's slice 5e5b, whose attempts each give up a place twice, keeps all of its own —, naming the attempt by its key's digest, as the requests for observations name it (TM5's slice 5e5b)."
-	holds add: (aRecord , { aGroup keyDigest }) asReadOnlyCopy.
+	"Keep the record of a hold given up by aGroup's staging (TesseraStaging holdReleasedAt:, parkAt:, closedAt:, dropAnswersRefusedBy:at:; TM5's slice 5d1), the last 256 of them — as many as the requests' records, so that a run of TM5's slice 5e5b, whose attempts each give up a place twice, keeps all of its own —, naming the attempt by its key's digest, as the requests for observations name it (TM5's slice 5e5b), after its members and before the bytes the bound counted (TM5's slice 5f): { pass. queued. taken. ended. released. outcome. members. key. bytes }."
+	holds add: ((aRecord copyFrom: 1 to: 7) , { aGroup keyDigest. aRecord at: 8 }) asReadOnlyCopy.
 	holds size > 256 ifTrue: [ holds removeFirst ]
 ]
 
@@ -220,4 +221,22 @@ TesseraAttemptQueue >> groupOfPass: aPass [
 TesseraAttemptQueue >> parkedMemory [
 	"For each group whose staging gave up its place to await publication and has not taken one since (TesseraStaging isParked), in the order of positions: { its key's digest. the homes its staging keeps a revision for. the OIDs it awaits. the answers it keeps } (TesseraStaging keptWhileParked; TM5's slice 5e6, §7.2 L2300)."
 	^ ((self stagingGroups select: [ :each | each staging isParked ]) collect: [ :each | ({ each keyDigest } , each staging keptWhileParked) asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #staging }
+TesseraAttemptQueue >> cache [
+	"The leader's optional cache of verified objects and facts (TesseraStagingCache; §1.2 rule 8, 'An optional cache'; TM5's slice 5f)."
+	^ cache
+]
+
+{ #category : #staging }
+TesseraAttemptQueue >> forgetCache [
+	"Lose what the cache keeps, as a leader change may (§1.2 rule 8: 'A leader change may lose everything staged'; TM5's slice 5f)."
+	cache forget
+]
+
+{ #category : #staging }
+TesseraAttemptQueue >> useCacheOf: aByteCount [
+	"Keep a cache of verified objects and facts within aByteCount bytes from now on, none at 0 (TesseraHomeConfiguration cacheBytes; TM5's slice 5f)."
+	cache := TesseraStagingCache bytes: aByteCount
 ]

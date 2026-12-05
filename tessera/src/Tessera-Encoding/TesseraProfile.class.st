@@ -354,3 +354,9 @@ TesseraProfile class >> fetchWindow [
 	"Appendix A, Evidence awaiting verification: at most 16 replies of one attempt's staging unanswered or unverified at one time (§1.2 rule 6, 'Evidence awaiting verification': the fetch window). A gate run does not scale it (Appendix A, Staging scale for gate runs). A staging makes up to this many fetches at once, their limits together within what the bound has left (TesseraStaging limitFor:window:; TM5's slice 5e5c)."
 	^ 16
 ]
+
+{ #category : #staging }
+TesseraProfile class >> stagingCacheBytes [
+	"Appendix A, Staging memory: of a home's 16 MiB, 4 MiB are its staging places and 'The other 12 MiB MAY hold a cache of verified objects and facts, of which nothing is promised (§1.2, rule 8)'. A home keeps no cache unless its configuration gives one room (TesseraHomeConfiguration withCacheBytes:; TM5's slice 5f)."
+	^ 12 * 1024 * 1024
+]

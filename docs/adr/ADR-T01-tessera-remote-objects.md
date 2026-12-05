@@ -4048,3 +4048,38 @@ collected after a supplier applied the answer's revision — every fetch after t
 revision, and a supplier at it holds the member, so no lagging replica stands in — and whose repeat
 is a rise of the floor (5g); L2300's repeat, an OID whose range A does not know with deletion
 enabled; and L2298's form in which E comes back from awaiting publication.
+
+**Slice 5f, the cache (2026-12-05).** §1.2 rule 8, 'An optional cache', 'Early shedding'; rule 5,
+'Verification records'; §7.2 L2212, L2213, L2237, L2258, L2312; T51. `TesseraStagingCache` is
+leader memory, held by the attempt queue: each member a staging verified, with its bytes and
+record, and each flag fact, `#mutable` or `{ #immutable. size }`, with its record, counted as
+staging counts them (a member its size and the fact charge, a fact one charge), the entry used
+least recently evicted first and one larger than the cache never kept. It keeps no answer of an
+observation or a lookup, since an answer serves only the stagings that began before its request
+(L2303), and no reply that found nothing published, and no decline. An entry serves only where rule
+4 holds at use: its record's lineage is the home's and its timeline the configuration's. The room
+is the configuration's `cacheBytes`, 0 by default, and the profile allows 12 MiB
+(`stagingCacheBytes`): the earlier cases count fetches, and a parked staging's next pass would
+stage again from a cache, so a cache on by default would change what they measure; rule 8 makes
+the cache optional, and the conformance claim does not rest on it. The cache is asked per item of
+work a staging takes next (`stagedFromCache:in:`, from `fetchNextFor:`), never by a walk of all
+work, so that a staging's turn after a reply costs what it did (L2301): a cached fact covers a
+test or a read as its kind allows, a cached member covers a test as the fact `{ #immutable. size }`
+at one charge, and a read where its size and the charge fit what the bound has left less the
+limits of the fetches on their way, its references then wanted as a fetched member's are. Anything
+else is fetched as before, so that `LimitExceeded(stagedBytes)` rests only on a live supplier's
+verified statement of a size and a silent supplier gives `UnstagedDependency` (L2212): in L2213's
+warm run the two shelves the cache holds are staged from it and the third is fetched and refused by
+its size. A staging keeps its own bytes and record, so no entry is held by an attempt, and evicting
+every entry at any point takes nothing staged (L2312; `evictCache`, asked every ten ticks in the
+case). Early shedding spares an attempt whose declared objects at the failed home the cache holds
+within what the bound has left (`mayStageFromCache:home:`), and probes are sent as before. A rise of
+the floor drops every entry whose record it refuses (`dropRefusedBy:`), and a replica forgets its
+cache when it finds it no longer leads, or leads in a new term. A hold's record gains its count
+toward the bound, `used`, at its eighth element (`placeHolds` keeps the key's digest eighth and the
+bytes ninth), on which L2312's comparison rests. L2258's first run shed nothing: the probe that key
+W's staging sent had been answered less than a deadline before the silent keys came, so it was
+recent and their stagings sent none; the case now lets two deadlines pass after W. Not built:
+L2275's cache of ranges; each attempt looks up afresh an OID that no home holds (5e4a), so no range
+answer kept from before a reservation decides a key, as the new key of 5e4a's
+`testARangeReservedLaterLeavesTheFirstKeyDecided`, sent after the reservation, shows.

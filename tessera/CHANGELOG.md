@@ -529,12 +529,12 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   commits, its fetch made again declined by the lagging replica and answered by another.
 - **A chain behind a lagging replica** (§7.2 L2300; §1.2 rule 5, 'After an answer shows an OID
   published', 'Not a fetch, and not bounded by the deadline';
-  `TesseraChainBehindALaggingReplicaTest`): B and C publish a deeply immutable chain M_1 → C_1 → … → M_8 that B's lagging replica lags, and
-  B's entries are slower than A's deadline of 1 s. A key at A that declares M_1 alone and sums the
-  labels along the chain awaits B once, in one request: at its deadline it gives up its place,
-  keeping no revision and the one OID it awaits, and once the answer shows M_1 published every one
-  of the 16 fetches of B's 8 members names the answer's revision, is declined by the lagging
-  replica and answered by another. The key commits 120.
+  `TesseraChainBehindALaggingReplicaTest`): B and C publish a deeply immutable chain M_1 → C_1 → … →
+  M_8 that B's lagging replica lags, and B's entries are slower than A's deadline of 1 s. A key at A
+  that declares M_1 alone and sums the labels along the chain awaits B once, in one request: at its
+  deadline it gives up its place, keeping no revision and the one OID it awaits, and once the answer
+  shows M_1 published every one of the 16 fetches of B's 8 members names the answer's revision, is
+  declined by the lagging replica and answered by another. The key commits 120.
 - **A parked staging fetches an answered OID once** (§1.2 rule 5, 'After an answer shows an OID
   published'): an answer that showed an OID published to a staging that had given up its place put
   the OID back into its work, and the pass it took next started again from what its binding
@@ -556,6 +556,52 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 - L2297 is not run here: its first part needs a member collected after a supplier applied the
   answer's revision, which a lagging replica cannot stand in for, and its repeat is a rise of the
   floor, slice 5g's (ADR-T01, finding 8).
+
+### The cache (slice 5f)
+
+- **The leader's optional cache** (§1.2 rule 8, 'An optional cache'; decision T51;
+  `TesseraStagingCache`): a home's leader may keep the members and flag facts its stagings
+  verified, each with the record it was verified under, within its configuration's `cacheBytes`
+  (0 for none, the default; the profile allows 12 MiB, `TesseraProfile stagingCacheBytes`), each
+  counted as staging counts it, a member its size and the fact charge, a fact one charge. An entry
+  serves only where rule 4 holds: its record's lineage is the home's and its timeline the
+  configuration's. It keeps no answer of an observation or a lookup, no reply that found nothing
+  published and no decline. The entry used least recently is evicted, and one larger than the
+  cache is not kept.
+- **Staging from the cache** (`TesseraHome stagedFromCache:in:`): the item of work a staging takes
+  next is staged from the cache where it holds it, in place of a fetch: a cached fact for testing
+  or reading, a cached member for testing as `{ #immutable. size }` at one charge, and a cached
+  member for reading where its size and the charge fit what the bound has left less the fetches
+  on their way, its references then wanted as a fetched member's are. Otherwise the fetch is made
+  as before, so that `LimitExceeded(stagedBytes)` still rests on a live supplier's statement of a
+  size and a silent supplier still gives `UnstagedDependency`. The bytes counted are the same
+  either way. The cache is asked per item taken, so that a staging's turn after a reply still
+  costs as many steps as its homes (L2301).
+- **Early shedding spares what the cache holds** (§1.2 rule 8, 'Early shedding': 'Not from a
+  cache'; `TesseraHome mayStageFromCache:home:`): an attempt waiting for a place is not shed for a
+  home whose declared objects the cache holds within what the bound has left. Probes are sent as
+  before.
+- **Floor drops and leadership** (§1.2 rule 5, 'Verification records'; rule 8): a rise of the
+  floor drops every entry whose record it refuses, and a replica forgets its cache when it stops
+  leading or leads in a new term.
+- **A cache changes nothing** (§7.2 L2312; `TesseraCacheTest`): a key that sums the labels along
+  a chain of three shelves runs with no cache, with a cold cache, with the cache it warmed, and
+  with one evicted every ten ticks while it stages: each commits with the same result, the same
+  three members and the same count toward the bound, and the warm run fetches nothing for reading.
+  A closure that does not fit is refused `LimitExceeded(stagedBytes)` cold and warm, and ends
+  `UnstagedDependency` with the supplier silent and the cache warm (L2212, L2213). With a home
+  silent, the four keys waiting for a place are shed while a key whose declaration the cache holds
+  takes a place, is staged from it and commits (L2258). A slow chain's retry stages its first two
+  members from the cache, fetches the third and commits; the run reports it (L2237). A rise of the
+  floor drops what the cache keeps, and the next key fetches again under the renewed credential.
+  `TesseraStagingCacheTest` covers the cache alone.
+- **The count toward the bound** is in each hold's record: `TesseraStaging holdReleasedAt:`
+  answers `{ pass. queued. taken. ended. released. outcome. members. bytes }` and a home's
+  `placeHolds` `{ … outcome. members. key. bytes }`. A home answers `cacheReport`, `{ entries.
+  bytes. hits. kept. evicted. dropped }`, and evicts every entry on `evictCache`.
+- L2275's cache of ranges is not built: each attempt looks up afresh an OID that no home holds
+  (5e4a), so that no answer kept from before a reservation can decide a key, as
+  `TesseraLookupTest`'s new key after the reservation shows.
 
 ### Under the hood
 
