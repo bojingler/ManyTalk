@@ -76,13 +76,6 @@ TesseraJoinedQueryTest >> readsAt: aStager [
 ]
 
 { #category : #helpers }
-TesseraJoinedQueryTest >> responseOn: someReplies after: someTicks [
-	"Run the world for someTicks, then the response on someReplies, or nil."
-	self runFor: someTicks.
-	^ self responseOn: someReplies
-]
-
-{ #category : #helpers }
 TesseraJoinedQueryTest >> runUntilAnswered: aStager [
 	"Run the world until aStager's leader has received the answer of a request for observations of publication (TesseraHome requesterReport, { sent. answered. closed }), at most three seconds."
 	| var waited |
@@ -102,21 +95,6 @@ TesseraJoinedQueryTest >> runUntilSent: aStager [
 		self runFor: 1.
 		waited := waited + 1 ].
 	self assert: (self at: aStager ask: #requesterReport) first >= 1 description: 'no observation requested'
-]
-
-{ #category : #helpers }
-TesseraJoinedQueryTest >> submit: aSelector with: someArguments at: aStager token: aToken [
-	"Alice's first attempt of aSelector at aStager's root, declaring nothing, the world run for three seconds: its response, committed."
-	| response |
-	response := self responseOn: (self at: aStager send: aSelector with: someArguments reading: #() testing: #() token: aToken attempt: 1) after: 3000.
-	self assert: (response notNil and: [ response isCommitted ]) description: 'not committed: ' , response printString.
-	^ response
-]
-
-{ #category : #helpers }
-TesseraJoinedQueryTest >> waitingStager [
-	"A stager of the gate's staged-byte bound and four places whose staging deadline, twenty seconds, outlasts a publication at B while a fetch is held."
-	^ self openStager: [ :each | each withStagedBytes: TesseraProfile gateStagedBytes places: 4 deadline: 20000 * 1000 ]
 ]
 
 { #category : #tests }
@@ -319,17 +297,6 @@ TesseraJoinedQueryTest >> testAJoinedQueryThatDeclaresTheObjectForTestingAloneIs
 	self assert: second reads: 2.
 	self assert: first revision equals: second revision.
 	self assert: reads + 1 equals: (self readsAt: narrow)
-]
-
-{ #category : #helpers }
-TesseraJoinedQueryTest >> heldSupplier [
-	"A catalogue of a third home, C, whose fetches the world holds (#holdFetchesOf) until a test releases them (#releaseFetchesOf): the second dependency that a query still stages while the observation of X at B is answered — B's own objects would be fetched first, since a staging awaits a home only once it knows of nothing more to fetch from it (§1.2 rule 5). Its OID."
-	| supplier oid |
-	supplier := self openStager: [ :each | each ].
-	oid := (self submit: #publishCatalogue:of: with: #(1 8) at: supplier token: 'held') result oid.
-	self runFor: 1000.
-	self fault: { #holdFetchesOf. oid } asReadOnlyCopy.
-	^ oid
 ]
 
 { #category : #helpers }

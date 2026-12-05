@@ -254,7 +254,9 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   committed log. For joined deliveries, hold a second dependency at a third home
   (`#holdFetchesOf`) until the stager's `requesterReport` counts an answer, then publish under the
   OID the home gives out next and deliver again. `TesseraDeclaredQueryTest` and
-  `TesseraJoinedQueryTest` are the examples.
+  `TesseraJoinedQueryTest` are the examples; a deposed leader's queries,
+  `TesseraDeposedLeaderQueryTest`. A supplier that misstates its lineage or timeline:
+  `TesseraMisstatingWorld`'s `{ #misstate. node. home. aspect }` (`TesseraMisstatedSupplierTest`).
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first

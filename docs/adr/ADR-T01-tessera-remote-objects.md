@@ -4163,6 +4163,26 @@ gave its own up when it took the slot), staged afresh, and the rest join it. An 
 unevaluated answers every member alike. L2336's mutating repeat needed nothing new: a request key's
 members are answered from the completion.
 
+**Slice 5h3, the remaining cases of §7.2's queries and staging (2026-12-05).** L2318–L2324 and L2345
+run on what 5b to 5h2 built; no code of the port changed. A failure from a deposed leader
+(L2319–L2322; `TesseraDeposedLeaderQueryTest`) is run with each failure the spec names, and each
+answer must be `Unavailable`, which shows that the cut-off leader evaluated the query and proposed
+its `NoOp` (a redirect would pass a weaker test, and TM2's case accepts one). `NotYetPublished`
+comes from a query whose receiver is the object the new leader published: a new leader allocates
+from a block of its own term, so the object's OID is not known before the partition and cannot be
+kept in a field the cut-off leader holds. A leader replaced between an attempt's staging and its
+evaluation (L2323) is crashed while the attempt stages, a fetch held at a further home; the retry
+stages again at the next leader. A lookup beside a staging attempt (L2345) is answered by its own
+observation while the attempt's fetch is held. A misstating supplier (L2324) is a world of the
+tests, `TesseraMisstatingWorld`, a subclass whose fault `{ #misstate. node. home. aspect }` remakes
+a replica's answers with another lineage or timeline before its machine signs them, so the statement
+verifies but names what is not the stager's: `isStatement:of:home:group:record:` refuses it and the
+attempt ends `NotAdmitted(UnstagedDependency)` at once (`stage:fetch:limit:in:`). L2324's third
+case, a publication position beyond the checkout cut, needs a checkout, which Phase 0 does not have;
+the port checks that the statement's position is the answer's revision and that every item was
+published at or before it. The helpers that hold a dependency at a further home (`heldSupplier`) and
+outlast it (`waitingStager`) moved up to `TesseraStagingCase`.
+
 **§7.8's staging model (2026-12-05; T27).** `crates/mt-conformance/tests/tessera_staging_model.rs`
 is the executable model of §7.8's staging progress (L2792–L2813) on `stateright`, written by an
 agent from the specification alone beside the 0a model. One staging home admits a few keys

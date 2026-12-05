@@ -62,7 +62,8 @@ declaration it holds; and a strict query declares what it reads at other homes a
 as a request is, failing as a turn would be recorded, or answered `Unavailable` where what it
 declares cannot be staged or does not fit; one evaluation serves the deliveries of a query key
 that arrived before every fact it relied on, which could have changed, was requested, and the
-others are served by the key's next attempt, staged afresh.
+others are served by the key's next attempt, staged afresh; a supplier whose answer states
+another recovery lineage or timeline is refused, even signed.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

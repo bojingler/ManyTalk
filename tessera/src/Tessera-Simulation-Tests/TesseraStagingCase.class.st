@@ -134,3 +134,36 @@ TesseraStagingCase >> standInOf: anOid [
 	"A stand-in of the shelf of OID anOid."
 	^ RemoteStandIn for: (Smalltalk at: #TesseraShelfFixture) oid: anOid timeline: 1
 ]
+
+{ #category : #helpers }
+TesseraStagingCase >> heldSupplier [
+	"A catalogue of a further home, C, whose fetches the world holds (#holdFetchesOf) until a test releases them (#releaseFetchesOf): a dependency that an attempt still stages while the rest is staged — of another home than the case's, since a staging awaits a home's observation only once it knows of nothing more to fetch from that home (§1.2 rule 5; TM5's slices 5h2 and 5h3). Its OID."
+	| supplier oid |
+	supplier := self openStager: [ :each | each ].
+	oid := (self submit: #publishCatalogue:of: with: #(1 8) at: supplier token: 'held') result oid.
+	self runFor: 1000.
+	self fault: { #holdFetchesOf. oid } asReadOnlyCopy.
+	^ oid
+]
+
+{ #category : #helpers }
+TesseraStagingCase >> waitingStager [
+	"A stager of the gate's staged-byte bound and four places whose staging deadline, twenty seconds, outlasts what a test does while a fetch is held (heldSupplier)."
+	^ self openStager: [ :each | each withStagedBytes: TesseraProfile gateStagedBytes places: 4 deadline: 20000 * 1000 ]
+]
+
+{ #category : #helpers }
+TesseraStagingCase >> submit: aSelector with: someArguments at: aStager token: aToken [
+	"Alice's first attempt of aSelector at aStager's root, declaring nothing, the world run for three seconds: its response, committed."
+	| response |
+	response := self responseOn: (self at: aStager send: aSelector with: someArguments reading: #() testing: #() token: aToken attempt: 1) after: 3000.
+	self assert: (response notNil and: [ response isCommitted ]) description: 'not committed: ' , response printString.
+	^ response
+]
+
+{ #category : #helpers }
+TesseraStagingCase >> responseOn: someReplies after: someTicks [
+	"Run the world for someTicks, then the response on someReplies, or nil."
+	self runFor: someTicks.
+	^ self responseOn: someReplies
+]

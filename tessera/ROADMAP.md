@@ -59,8 +59,8 @@ Appendix B are beyond this plan's horizon.
   found. A strict query declares what it reads at other homes and is staged as a request is
   (5h1, L2313–L2317), and an evaluation of it serves only the joined deliveries that arrived
   before every changeable fact it relied on was requested, the others staged afresh (5h2,
-  L2330–L2342). Next: the remaining query cases (5h3) and their part of the model, then the run
-  across processes (5i).
+  L2330–L2342), and §7.2's remaining query and staging cases run (5h3, L2318–L2324, L2345).
+  Next: the query cases' part of the staging model, then the run across processes (5i).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

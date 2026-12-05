@@ -316,7 +316,12 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   home), run until the stager's `requesterReport` counts an answer, then publish under the OID
   the home gives out next and deliver again. `#holdObservations` keeps a request sent but
   unanswered. `responseOn:` takes the response off its queue, so keep it in a temporary.
-  `TesseraJoinedQueryTest` is the example;
+  `TesseraJoinedQueryTest` is the example (`heldSupplier` and `waitingStager` are
+  `TesseraStagingCase`'s);
+- test a supplier that misstates (§7.2 L2324) on `TesseraMisstatingWorld`, a world of the tests
+  that a case's `setUp` spawns in place of `TesseraWorld`: `{ #misstate. node. home. aspect }`
+  has that replica's answers with objects state another `#lineage` or `#timeline`, signed as its
+  machine signs them, and `aspect` nil ends it. `TesseraMisstatedSupplierTest` is the example;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
   version 2 for one home (version 3 for several), with the log from its first entry (the world

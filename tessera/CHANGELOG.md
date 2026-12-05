@@ -656,6 +656,21 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   `Unavailable(LimitExceeded(stagedBytes))`, although the first attempt's evaluation never
   consulted it. A mutating member is answered from the completion, as before.
 
+### The remaining query and staging cases of §7.2 (slice 5h3)
+
+- **§7.2's last query and staging cases run, on what 5b to 5h2 built** (L2318–L2324, L2345).
+  A deposed leader, cut off while a new leader commits, answers `Unavailable` once its `NoOp`
+  cannot commit, where its own state would give `NotYetPublished` (a query to an object the new
+  leader published), `UndeclaredRead` or `MutationRequiresRequest` (through a field the new leader
+  changed), and logs nothing for them (`TesseraDeposedLeaderQueryTest`). A leader replaced while
+  an attempt stages leaves its retry to the next leader, which stages it again and commits; a
+  status lookup of a key whose attempt stages is answered `Unrecorded` by an observation of its
+  own while the attempt still stages (`TesseraStagingLeaderTest`). A supplier whose answers
+  state another recovery lineage or timeline, signed as its machine signs every answer, is
+  refused: the attempt ends `NotAdmitted(UnstagedDependency)` (`TesseraMisstatedSupplierTest`,
+  on `TesseraMisstatingWorld`). L2324's position beyond a checkout cut does not arise in Phase 0,
+  which has no checkouts.
+
 ### §7.8's staging model
 
 - **The executable model of §7.8's staging progress** (L2792–L2813; decision T27;
