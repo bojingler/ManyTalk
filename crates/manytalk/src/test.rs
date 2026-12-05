@@ -3,28 +3,28 @@
 //! `docs/conformance.md` with the M2 additions (ADR-011 A.1 "Seeds").
 //!
 //! Test classes are the class objects of the `CLASS_TABLE` whose superclass chain contains
-//! `TestCase` (not `TestCase` itself) and which answer `false` to `isAbstract`; their tests are
-//! the selectors their `testSelectors` answers — the MCP tool `run_tests`' selection (`TestRunner
-//! class >> testClassesIn:` and `casesOf:selector:`; ADR-035 E.3), so that both runners select
-//! the same tests, each selector once. Since slice WS-K64 a class whose metaclass finds a class
-//! method `isAbstract`, `testSelectors`, `selectors` or `withAllSuperclasses` other than the one
-//! `TestCase class` finds — an override of the selection or of what its defaults send, in the
-//! class or a superclass below `TestCase` — is sent `isAbstract` and `testSelectors`, in a
-//! process of its own under the session's executor, before the first test; every other class's
-//! answers are the defaults' (`TestCase class >> isAbstract` and `testSelectors`), read from the
-//! class table as they compute them: not abstract, and the unary `test*` selectors of every class
-//! in the chain but `TestCase`. A class is asked only when a test of a selector its instances
-//! understand would pass the project's filter and `--filter`, so that an unrelated class's
-//! override never runs. A class whose `isAbstract` or `testSelectors` fails — an unhandled
-//! exception, a time-out, an answer that is no Boolean, a selector that is no Symbol — is one
-//! entry, named `Package.Class>>isAbstract` or `Package.Class>>testSelectors`, an error with the
-//! report, which runs no seed and which the filters keep; it is never read as the default. A test
-//! runs as `(Class selector: #sel) runCase` in a process of its own against the post-boot image (no
-//! initialisation here, ADR-009); other processes the test creates (futures, tasks) run interleaved
-//! under the scheduler with the quantum and the choices the seed decides. Under the reference
-//! executor sleeps end on the virtual clock (`mt_sched::Clock::Virtual`, ADR-011 notes "WS-K3"): as
-//! soon as nothing else can run and no service operation is pending, so a test's interleaving,
-//! sleeps included, is a function of its seed; `--parallel` sleeps in real time.
+//! `TestCase` (not `TestCase` itself) and which answer `false` to `isAbstract`; their tests are the
+//! selectors their `testSelectors` answers — the MCP tool `run_tests`' selection (`TestRunner
+//! class >> testClassesIn:` and `casesOf:selector:`; ADR-035 E.3), so that both runners select the
+//! same tests, each selector once. Since slice WS-K64 a class whose metaclass finds a class method
+//! `isAbstract`, `testSelectors`, `selectors` or `withAllSuperclasses` other than the one `TestCase
+//! class` finds — an override of the selection or of what its defaults send, in the class or a
+//! superclass below `TestCase` — is sent `isAbstract` and `testSelectors`, in a process of its own
+//! under the session's executor, before the first test; every other class's answers are the
+//! defaults' (`TestCase class >> isAbstract` and `testSelectors`), read from the class table as
+//! they compute them: not abstract, and the unary `test*` selectors of every class in the chain but
+//! `TestCase`. A class is asked only when a test of a selector its instances understand, or one of
+//! its error entries below by name, would pass the project's filter and `--filter`, so that an
+//! unrelated class's override never runs. A class whose `isAbstract` or `testSelectors` fails — an
+//! unhandled exception, a time-out, an answer that is no Boolean, a selector that is no Symbol — is
+//! one entry, named `Package.Class>>isAbstract` or `Package.Class>>testSelectors`, an error with
+//! the report, which runs no seed and which the filters keep; it is never read as the default. A
+//! test runs as `(Class selector: #sel) runCase` in a process of its own against the post-boot
+//! image (no initialisation here, ADR-009); other processes the test creates (futures, tasks) run
+//! interleaved under the scheduler with the quantum and the choices the seed decides. Under the
+//! reference executor sleeps end on the virtual clock (`mt_sched::Clock::Virtual`, ADR-011 notes
+//! "WS-K3"): as soon as nothing else can run and no service operation is pending, so a test's
+//! interleaving, sleeps included, is a function of its seed; `--parallel` sleeps in real time.
 //! Outcomes: `Done` → passed; an unhandled `TestSkipped` (`TestCase >> skip:`) → skipped with
 //! the exception's `messageText` as the reason (never counted as passing by
 //! `tools/conformance_results.py`; the fault-injection rows skip in a build without the cargo
@@ -277,15 +277,22 @@ impl Keep<'_> {
 
     /// Whether the run might keep a test of `class` (slice WS-K64): a test of one of the
     /// selectors its instances understand, with the category of the method that selector
-    /// finds, would be kept. Only such a class is asked its selection.
+    /// finds, would be kept, or one of its error entries, `Package.Class>>isAbstract` and
+    /// `Package.Class>>testSelectors`, by the name a run printed. Only such a class is asked its
+    /// selection. A test whose selector its instances do not understand (one an instance-side
+    /// `doesNotUnderstand:` answers) is kept by a filter its class's name passes, never by one
+    /// only its selector passes: a recorded limit (ADR-035's notes of WS-K64).
     fn might_keep(&self, view: &ImageView, class: &TestClass, chain: &[Oop]) -> bool {
         if self.application.is_none() && self.filters.is_empty() {
             return true;
         }
-        understood(view, chain).iter().any(|(selector, method)| {
-            let name = format!("{}.{}>>{selector}", class.package, class.name);
-            self.test(&name, category_of(view, *method).as_deref())
-        })
+        let name = |selector: &str| format!("{}.{}>>{selector}", class.package, class.name);
+        SELECTION
+            .iter()
+            .any(|selector| self.test(&name(selector), None))
+            || understood(view, chain).iter().any(|(selector, method)| {
+                self.test(&name(selector), category_of(view, *method).as_deref())
+            })
     }
 }
 

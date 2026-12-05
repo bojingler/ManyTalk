@@ -9705,12 +9705,18 @@ WS-J4; revised after the independent review (2026-12-05 03:41).
   `testSelectors` signals and one whose `isAbstract` answers `nil`, then give `manytalk test` two
   `error` entries named after the selector while the ten tests pass; `--filter PicksPlainTest` runs
   its one test and asks no overriding class (the Transcript stays silent), and `--filter
-  PicksBrokenTest>>testHidden` keeps the signalling class's error entry.
+  PicksBrokenTest>>testHidden` keeps the signalling class's error entry, as `--filter
+  Picks-Tests.PicksBrokenTest>>testSelectors`, its printed name, does.
 - *Left as it was*: `testClassesIn:` also skips a class not bound to its name (a retired version in
   a live image); `manytalk test` runs a freshly built image, whose 204 test classes are all bound,
-  and does not test it. A `--filter` that only a selector a class's instances do not understand
-  could pass (one its `testSelectors` names without a method) does not ask that class, so such a
-  test, which could only fail, runs under `run_tests` alone. An application's test added to a kernel
-  test class under its extension category (the review's n5 on slice WS-AP1) still runs under
-  `manytalk test --project` alone: `run_tests`' default selection takes the application's packages'
-  classes.
+  and does not test it. An application's test added to a kernel test class under its extension
+  category (the review's n5 on slice WS-AP1) still runs under `manytalk test --project` alone:
+  `run_tests`' default selection takes the application's packages' classes.
+- *A recorded limit of the filters*: a class is asked when a test of a selector its instances
+  understand, or one of its error entries by its printed name (`Package.Class>>isAbstract`,
+  `>>testSelectors`; the re-review), would pass the filters. A test whose selector its instances do
+  not understand — `testSelectors ^ #(#testGenerated)` beside an instance-side `doesNotUnderstand:`
+  that answers it, which passes in a full run (the re-review's probe) — is therefore run by a
+  `--filter` its class's name passes, but a `--filter` only its selector passes drops it, silently
+  when another test matches. Asking every overriding class whatever the filter would bring back what
+  the review found: an unrelated class's slow or looping override delaying every filtered run.

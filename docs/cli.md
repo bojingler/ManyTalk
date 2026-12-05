@@ -743,13 +743,16 @@ of `TestCase` that answers `false` to `isAbstract`, and of each the selectors it
 answers, each once, so that a class-side override is honoured. A class whose class side overrides
 `isAbstract`, `testSelectors`, `selectors` or `withAllSuperclasses` (itself or a superclass below
 `TestCase`) is sent `isAbstract` and `testSelectors`, in a process of its own before the first test,
-when a test of a selector its instances understand would pass the project's filter and `--filter`;
-for every other class the defaults' answers are read from the class table — `isAbstract` is true of
-`TestCase` alone, and `testSelectors` answers the unary `test*` selectors of the class and its
-superclasses, `TestCase` left out. A class whose `isAbstract` or `testSelectors` fails, or answers
-no Boolean or a selector that is no Symbol, is one entry, `Package.Class>>isAbstract` or
-`Package.Class>>testSelectors`, an `error` with the report, which runs no seed and which the filters
-keep.
+when a test of a selector its instances understand, or one of its error entries below by name, would
+pass the project's filter and `--filter`; for every other class the defaults' answers are read from
+the class table — `isAbstract` is true of `TestCase` alone, and `testSelectors` answers the unary
+`test*` selectors of the class and its superclasses, `TestCase` left out. A class whose `isAbstract`
+or `testSelectors` fails, or answers no Boolean or a selector that is no Symbol, is one entry,
+`Package.Class>>isAbstract` or `Package.Class>>testSelectors`, an `error` with the report, which
+runs no seed and which the filters keep. A recorded limit: a test whose selector its class's
+instances do not understand (one an instance-side `doesNotUnderstand:` answers) runs under a
+`--filter` its class's name passes, but a `--filter` only its selector passes drops it, silently
+when another test matches.
 
 | Option | What it does |
 |---|---|

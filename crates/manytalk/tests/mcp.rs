@@ -2244,7 +2244,8 @@ fn tests_run(out: &str, prefix: &str) -> Vec<String> {
 /// A class whose `testSelectors` signals, and one whose `isAbstract` answers `nil`, are then
 /// `manytalk test`'s erroneous entries, named after the selector, while the other tests run; a
 /// `--filter` that no test of theirs could pass asks neither, nor the Transcript's class, and a
-/// `--filter` naming a test of the signalling class keeps its error entry.
+/// `--filter` naming a test of the signalling class, or its error entry by the printed name, keeps
+/// that entry.
 #[test]
 fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
     let kernel = repo_root().join("corpus");
@@ -2491,17 +2492,23 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
         "{out}"
     );
     assert!(!format!("{out}{err}").contains(asked), "{out}{err}");
-    let (status, out, err) = test(&["--filter", "PicksBrokenTest>>testHidden"]);
-    assert_eq!(status, Some(1), "{out}{err}");
-    assert_eq!(
-        tests_run(&out, "Picks-Tests."),
-        ["Picks-Tests.PicksBrokenTest>>testSelectors"],
-        "{out}"
-    );
-    assert!(
-        out.contains("1 tests: 0 passed, 0 failed, 1 errors"),
-        "{out}"
-    );
-    assert!(!format!("{out}{err}").contains(asked), "{out}{err}");
+    // A filter naming one of the class's tests, and one naming the error entry as it printed.
+    for filter in [
+        "PicksBrokenTest>>testHidden",
+        "Picks-Tests.PicksBrokenTest>>testSelectors",
+    ] {
+        let (status, out, err) = test(&["--filter", filter]);
+        assert_eq!(status, Some(1), "{out}{err}");
+        assert_eq!(
+            tests_run(&out, "Picks-Tests."),
+            ["Picks-Tests.PicksBrokenTest>>testSelectors"],
+            "{out}"
+        );
+        assert!(
+            out.contains("1 tests: 0 passed, 0 failed, 1 errors"),
+            "{out}"
+        );
+        assert!(!format!("{out}{err}").contains(asked), "{out}{err}");
+    }
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
