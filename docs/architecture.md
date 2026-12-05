@@ -2683,7 +2683,11 @@ with a `Handshake` — the parent's secret read first, the child's greeting sent
 parent checks before it forwards a byte —; a passed deadline makes the parent ping the endpoint,
 and only one that does not answer is hung; the image
 serves the adopted handle (`McpHttp serveOn:listenerHandle:…`). A child whose parent vanished ends
-at once.
+at once. After the end of the client's input the child answers what was queued and then begins its
+stop; since slice WS-K63 one left idle — every line answered, no host work or collection — without
+beginning it is killed as a hung one after the watchdog's `stop` (5 s), so that no idle image
+outlives its client holding the project's lock, and a signal meanwhile stops one that makes no
+progress for 5 s.
 
 *Tests in the running image (ADR-035 E.3, E.4; slice WS-MC2, 2026-11-20).* `ToolSession`'s
 `test.run`, the MCP tool `run_tests`, runs SUnit tests in a turn of the session's evaluator, so

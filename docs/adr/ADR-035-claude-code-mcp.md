@@ -9761,3 +9761,233 @@ after its probe's 10 s with the message above, and
 (the `SIGHUP` stop in 214 ms). Under the same ignored `SIGHUP`, `tests/serve.rs`'s
 `sighup_removes_the_token_files_and_ends_serve_as_before` and `mt-platform`'s
 `a_termination_signal_sets_the_flag_and_ends_nothing` saw it and passed, as before.
+
+## Implementation notes of slice WS-K63 (the supervisor's wait after the input's end, 2026-12-05)
+
+Slice WS-K63 (C.3, J.6; WS-RJ2's departure 7) on branch `ws-k61` from main 0a3e638f, with WS-K61
+and WS-K62, on the shared Mac, nothing timed. The TESSERA session's run of 2026-12-04 (WS-CC4's
+notes above, the guide's section 5.2): an old `manytalk mcp`, idle for 18 hours, outlived a `/mcp`
+Reconnect and kept the project's lock until the administrator sent it `SIGTERM`. In
+`Parent::serve`, after `Event::ClientEnd` (or a gone output), the parent's deadline —
+`STOP_AFTER_INPUT` and a second — was pushed out at every turn of its loop while the child was not
+hung and either still starting or not yet in its phase `stopping`. WS-RJ2's departure 7 counts the
+end of the input's stop from the child's own input end, which comes only once the child has taken
+every line queued before it (`channel::Inbox::ended`), so that what the client sent before closing
+is answered. A child that serves on — its reporter's health lines coming, its slices ending — and
+never begins its stop was never killed.
+
+**Whether that was the run's cause is doubtful.** A supervisor past the end of its input did not
+act on `SIGTERM`: `Parent::serve` read the termination flag only while it was not stopping. The old
+server stopped on the administrator's `SIGTERM` with nothing lost, so, if that run's binary had
+this supervisor, the old server had never seen its input end — Claude Code had not closed it, or
+another process held the pipe's write end — and the bound below would not have acted. A server
+whose input stays open is waited for by nothing in this slice; what the slice bounds is the
+supervisor's own wait for an idle image.
+
+**What landed** (`crates/manytalk/src/supervisor.rs`):
+
+- **A bound on an idle child's stop**: the watchdog's new limit `stop` (`Limits::stop`, `stop=` in
+  `MANYTALK_SUPERVISOR_LIMITS`). After the end of the input a child is idle while it serves (its
+  health lines' phase `serving`), owes the client no answer (`Tracker::owes_answers`: every line it
+  was sent answered, or cancelled by the client; below) and does no host work and no collection
+  (`hostWork` and `round` false: a collection longer than `stop` after the last answer is no
+  idleness, the re-review's point 4). One
+  idle for `stop` without beginning its stop is killed as a hung one — `manytalk mcp: the image hung
+  during its stop (idle after the end of the input, it did not begin its stop within 5 s)` — and the
+  command exits 1, its lock released by the front as after every return. The count starts afresh
+  whenever the child is not idle.
+- **What the extension exists for is kept**: a child working through the lines queued before the
+  end, in a long call or in host work, a child still starting (`!running.ready`, its build and load
+  run to their end, C.3) and one building and loading again for a rewind (J.7) are waited for as
+  before, as long as their health lines say they are alive; a child that began its stop keeps the
+  deadline the extension gave it, its own limit from then, which the bound never shortens. A hang's
+  verdict is unchanged at any time.
+- **A signal after the end of the input bounds only the time without progress** (the re-review's
+  point 1; the third review's design). The parent read the termination flag only while it was not
+  stopping, so after the end of the input a `SIGTERM` did nothing: the reviewer's, 3 s after the
+  end, was ignored and the server answered on for 22 s, and the guide's remedy, `kill <pid>`, could
+  not end a child that owed an answer that never came. The cause was the order of the stop: the
+  parent closed the child's input right after its `stop` line, so it could tell the child nothing
+  more. Nothing in C.3 or D139 asks for it, and the parent now keeps the child's input open after
+  the end's `stop` line. The re-review's version made a signal then the signal's stop at once: the
+  child dropped the lines it had not taken and, busy past its 350 ms, was killed, the next start
+  recovering and taking back answered saves. That was the wrong reading of a late signal. MCP's
+  shutdown over stdio (the specification's *Lifecycle*, *Shutdown*: the client closes the server's
+  input first, waits for the server to exit, sends `SIGTERM` if it does not exit within a reasonable
+  time, and `SIGKILL` if it still does not) makes a `SIGTERM` after the end the second step of a
+  clean shutdown, not a verdict that the server hung. Claude Code's timing for that sequence is not
+  documented: the stop recorded under *The client* above begins with signals on macOS and Linux, and
+  nothing says how long a client waits after closing the input. So after the end a signal starts a
+  deadline (`Limits::progress`, `progress=` in `MANYTALK_SUPERVISOR_LIMITS`; 5 s, the stop's limit
+  after the end of the input, tripled in a debug build as `stop` is — since the fourth review,
+  below), restarted at every progress of a serving child: an answer of the child's (`is_answer`: a
+  message with an `id` and no `method`), host work, a collection (`hostWork` and `round`, as the
+  idle bound reads them). While the child progresses it is told nothing; once the deadline passes
+  without progress the parent says so on standard error, sends the signal's `stop` line, closes the
+  child's input and gives it the signal's limit from then, killing it when that passes, as the
+  signal's stop before the end does. A child still starting or building and loading again (J.7) is
+  waited for until it serves, the deadline counting from then; one that began its own stop keeps
+  that stop's limit. What holds: the calls queued before the end finish as long as each answers
+  within the limit, and the child then stops cleanly; a child owing an answer that never comes is
+  ended within the limit and the signal's (about 5.5 s; 16 s in a debug build); a single call that
+  runs longer without an answer, host work or a collection — a synchronous `save_method` or compile
+  into a large class, which the carrier runs itself and which sends no frame meanwhile — is stopped,
+  on an explicit signal alone: the fourth review found no temporary file left and the sources
+  intact, and the next start offers its write for replay. A long `evaluate` or `run_tests` is no
+  such call: it runs beside the carrier, so the queue drains, the child begins its own stop and
+  cancels it before any signal (the fourth review measured exit 0 with one left as the last line). A
+  signal before the end of the input is unchanged.
+- **The fourth review's finding, the default changed**: the third review's default, the signal's
+  limit and margin (500 ms), was too short. A `save_method` in an optimised build sends no frame and
+  does no host work while it runs: 0.62 s into a class of 250 methods (300 KB, about a real project
+  class's size), 1.1 s at 700 methods, 4.2 s at 1 500. Eight such saves queued and `SIGTERM` 1 s
+  after the end: 3 answered, 5 dropped, exit 0; at 1 500 methods the save in flight was killed, exit
+  1, and the next start recovered offering one entry for replay. The integrator's decision:
+  `progress` defaults to the stop's limit, 5 s (tripled in a debug build), still set by `progress=`;
+  answers, host work and collections restart it as before.
+- **Every line the child owes is counted** (the re-review's points 2 and 3). The parent read the
+  client's lines with the journal's strict reader, which refuses every number that is no `i64`: a
+  request with a fraction anywhere (`"_meta":{"k63":1.5}`) went untracked, and the reviewer's 15
+  such saves under `stop=1` were killed after 1.07 s, none answered, the file reverted at the next
+  start. An answer with a fraction in its result left its request in flight for good, too. The
+  supervisor now reads messages with `json::parse_message`, which reads what the endpoint's `Json`
+  reads (RFC 8259: every number, a key named twice with the last one counting) and refuses what it
+  refuses (a lone surrogate); the journal keeps its strict reader. A line the endpoint answers under
+  an id the tracker does not key — no JSON text, too long, a batch, an `id` that is `null`, `true`,
+  `{}`, `[]`, a fraction or an integer beyond an `i64`, a `method` that is no string, a `jsonrpc`
+  that is not `"2.0"` — is counted (`Tracker::unkeyed`, `answered_unkeyed`, which follows
+  `McpEndpoint>>receive:exchange:session:`) and owed until an answer comes that no tracked request
+  takes: the endpoint answers each such line once, under `id` null or the id it was sent. A busy
+  child owing such a line is never idle, and the count cannot outlive its answers. It could leak
+  only for a line the parent cannot read that the endpoint reads as a notification or a response.
+  The re-review's version had two: nesting beyond 128 levels, and a string with bytes that are not
+  UTF-8, which the endpoint reads as U+FFFD (`SystemStdio class>>readLine` decodes the line so
+  before `Json` reads it) and the parent's reader refused. Since the third review `parse_message`
+  decodes a string's bytes as the endpoint does; the nesting is the one left. A stray answer (one to
+  a request the client cancelled) takes one off early; a new child starts at none. Odd ids were
+  tracked before and answered under `id` null, so owed for good.
+- **The review's finding, fixed before the merge**: the slice's first version counted `stop` from
+  the end while the child served. The carrier takes one line per synchronous `receive:`
+  (`McpStdio`, `McpEndpoint>>serveFrom:`), so lines queued behind browsing calls or code changes
+  wait, and host work inside a slice (the unit snapshot's syncs, `sourcesCompare`,
+  `sourcesDiverged`) keeps the phase `serving`. That version killed a child still working: a kill
+  writes no `stop` line, so the next start recovered as after a crash (J.4), back to the last
+  closed unit, taking back saves already answered as done. The reviewer's reproduction (a debug
+  build under load; 30 `save_method` calls piped, the input closed): under `stop=15` 13 saves were
+  answered without error, the command exited 1 after 15 s and the next start recovered to unit 0
+  (crash) offering 13 entries, no method on disk; under `stop=1000` all 30 were answered in 37.8 s,
+  exit 0, no recovery, all 30 on disk. This note's first wording, that "an image that serves takes
+  its queue in far less" than 5 s, was wrong.
+- **Why the parent's own request tracker**: it knows every line it forwarded and every answer the
+  child sent, so "owes an answer" needs no change to the health lines. It also covers one long
+  synchronous call that sends no frame for longer than the bound — a `save_method` into a large
+  class (the fourth review's correction: an evaluation or a `run_tests` run runs beside the carrier,
+  and the child's own stop cancels it) —: its request stays unanswered, so the bound does not count.
+  The review's other idea, restarting the count at every frame of the child's, would not have
+  covered that call.
+- **The bound: 5 s, tripled in a debug build** (`crate::mcp::STOP_AFTER_INPUT`, as every default
+  time of the watchdog but `hold`'s). C.3 gives the image 5 s after the end of its input. The host
+  loop asks `Inbox::ended` between two slices of 20 ms, so an idle image whose input ended begins
+  its stop within a slice; idle for 5 s without beginning it, the end never reached the image.
+- **Beside the plugin's timeout and Claude Code's**: the plugin's server `timeout` (1 560 000 ms,
+  H.2) and Claude Code's idle window (30 minutes on stdio) bound the calls of a connected client;
+  the bound counts only while no call is owed, so it neither shortens them nor stands in for them.
+  Claude Code's own stop overtakes it: on macOS and Linux `SIGINT`, `SIGTERM` 100 ms later and
+  `SIGKILL` 400 ms after that (the signal's stop, 350 ms, or the kill), on Windows standard input
+  closed and the process tree ended 300 ms later.
+
+**What the bound does not cover** (the review's point 2: only what the code guarantees):
+
+- A child still starting is waited for without a bound (C.3).
+- A child that owes an answer that never comes, a call stuck while its slices still end, is waited
+  for as before the slice, until a signal, which ends it once `progress` passes without progress
+  (above). The requests' deadlines run only while the client is connected: after the end's `stop`
+  line the parent sends the child nothing but a signal's `stop`, no ping. Host work counts as
+  progress, so a host call stuck after a signal is ended by the watchdog's `round` limit alone. The
+  watchdog's silence and slice verdicts still end a child that falls silent or stops its slices.
+- The bound lives in the parent. A parent killed outright after the end leaves its child to stop by
+  itself, as every child does; one that never begins its stop is then ended by nothing. A child
+  whose parent dies before the `stop` line ends at once, as before.
+- **The rewind's race** (the review's point 3): a rewind's call stays unanswered until the next
+  image answers it (`McpEndpoint`'s rewind leaves it to the next image), so the bound does not count
+  during a rewind's file work. Only a rewind whose call the client cancelled before the end could
+  meet the bound in its first file work (`mcp::body`, before `Phase::Building`, which reaches the
+  parent up to 200 ms late); the next start's recovery covers that (J.4, J.7).
+
+**The test seam** (none of the existing ones made an image that serves and never stops: the
+`SIGSTOP` leg silences the child, a hang of its own; the scheduler's quanta keep the carrier
+running beside any evaluation): `MANYTALK_SUPERVISED_IGNORES_STOP=1`, read by debug builds alone
+(`supervisor::IGNORES_STOP_ENV`, as `MANYTALK_OPEN_STUB` is), makes a supervised child take no stop
+from its parent's `stop` line and no death from the end of its pipe after it: it serves on, its
+health lines going, the healthy image whose stop never comes. Should nobody kill it — a failed test
+whose parent the test killed — it ends by itself two minutes after its pipe ended (the slice's
+first run of the test without the bound left such a child, killed by its pid).
+
+**Tests** (`tests/supervisor.rs`):
+
+- `a_child_that_never_begins_its_stop_is_killed_within_the_bound`: `manytalk mcp --project` over a
+  scratch copy of `examples/shapes` under `stop=2` and the knob; a call answered, the lock the
+  parent's; standard input closed: the command exits 1 not before 2 s and well within 20 s (2.0 s
+  here), standard error names the bound, `build/mcp.lock` is empty, the child's pid is gone
+  (POSIX), and the next start, under `stop=2` without the knob, writes the project (`readOnly`
+  `null`) and stops cleanly at the end of its input, exit 0; a release build, which reads no knob,
+  skips it. With the bound disabled (a scratch edit) the first start never exited: the test failed
+  on its minute's patience.
+- `calls_queued_behind_the_end_of_the_input_all_land` (the review's case): twelve `save_method`
+  calls in one write and the input closed at once, under `stop=1`: every save answered without
+  error, exit 0 (13.8 s after the end here), and the next start recovers nothing and finds all
+  twelve methods in the sources. With the first version's rule (a scratch edit) it failed: the child
+  was killed 1.1 s after the end, the first save unanswered. Since the re-review the last six saves
+  carry a fraction in their `_meta`, and a request whose id is `true` and a line that is no JSON
+  follow them, both answered under `id` null: with the strict reader put back (a scratch edit) the
+  child was killed 8.5 s after the end, save 107 unanswered. Its scratch folder is `queued-saves`:
+  `queued`, its first name, is `a_queued_call_and_a_slow_one_are_no_hang_over_http`'s, and two tests
+  of one process would share the folder.
+- `a_signal_after_the_end_of_the_input_lets_a_working_child_finish` (the third review, POSIX):
+  thirty saves queued, the last fifteen with a fraction in their `_meta`, and the input closed;
+  `SIGTERM` once the first is answered, under the default `progress` (15 s in a debug build, since
+  the fourth review; the third ran it under `progress=10`): each save answers within it while the
+  thirty take about twice as long, so a deadline that no answer restarted would stop the child in
+  the middle. Every save answered without error, exit 0 34.3 s after the signal, the lock released,
+  and the next start recovers nothing and finds all thirty methods in the sources. With the
+  re-review's rule put back (the signal's stop at the first turn, a scratch edit) the command exited
+  1 1.0 s after the signal.
+- `a_signal_after_the_end_of_the_input_ends_a_stuck_child_within_its_limit` (the third review,
+  POSIX, a debug build's knob): a call answered, the input closed, `stop=60` so that the idle bound
+  stays out of it, `progress=2` (set since the fourth review, whose default would be 15 s here),
+  `SIGTERM` two seconds later: the parent says so twice — the signal, then no progress — and exits 1
+  3.4 s after the signal, the lock released, the child gone. With the signal ignored after the end
+  (a scratch edit) the command had not exited after the test's minute. The fourth review saw it fail
+  once in six parallel runs under load (another session's image at 100 % CPU), exit 1 11.1 s after
+  the signal with both lines written, over the 10 s bound then: the parent took about 9 s more than
+  the limits to tell the child its stop, as if it had seen progress. Why is unverified: an idle
+  child with the knob reported no answer, host work or collection for 20 s on a quiet machine, and
+  six parallel runs under the old default all exited 2.5 s after the signal (a scratch print of
+  every restart: none). A collection in the loaded child (`round` holds for 2 s after one) or late
+  health lines are the candidates. The bound is 40 s now; the old behaviour never exits.
+- Seen once, not kept as a test (a scratch test): the specification's sequence with a short wait —
+  thirty saves queued and the input closed, `SIGTERM` once the first is answered, `SIGKILL` to the
+  parent 400 ms later, Claude Code's gap between the two signals. The child, told nothing, took its
+  second save to its end, could not write its answer (its output gone with the parent) and stopped
+  cleanly at once (`stopped (after 133 slices); the last replies could not be written`), the other
+  twenty-eight dropped untaken; the next start recovered nothing and found both saves in the
+  sources. A child working on after its parent's death would write while the next start takes the
+  project, so the output's end stopping it is right; a call the client never saw answered may or may
+  not have landed, as after any lost connection.
+- Unit tests: the limits read `stop`, `progress` and their defaults;
+  `every_line_the_endpoint_answers_is_owed_until_its_answer` (a fraction in a request's `_meta` and
+  in its answer, every kind of unkeyed line, notifications and the client's responses owed nothing,
+  a stray answer no credit, a dead child's lines dropped, a notification with a byte that is not
+  UTF-8 owed nothing); `json`'s `a_message_reads_every_json_text` (such a string read as U+FFFD).
+  With the strict decoding put back (a scratch edit) both failed.
+
+**Documents**: `docs/cli.md` (the stop under `mcp`, the rows of `stop` and `progress`, the knob
+among the variables of test builds), the guide's section 5.2 and section 9's row (what a `kill` does
+to a server whose input ended, and what ends nothing: an input left open, a supervisor killed
+outright), the workflow skill's step 5 (ask `image_info` again after a few seconds before telling
+the user to end the pid).
+
+**Not changed, noted**: `serve --project --mcp`'s supervisor waits for its child's stop with the
+hang's verdict alone, no deadline; its child's stop is bounded by its own body's grace
+(`serve::GRACE`, 5 s) and reads the parent's stop flag directly, with no queue between, so the
+case above does not arise there.

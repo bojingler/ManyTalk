@@ -769,17 +769,26 @@ change of the workers takes a Reconnect. A first entry, its approval and the plu
 off were not part of that run. Two things went wrong in it:
 
 - **The new server read-only after the Reconnect.** The server before outlived the Reconnect and
-  kept the project's lock (a defect, slice WS-K63's), so the new one served the project read-only:
-  `image_info`'s `readOnly` names that process, `process <pid> — manytalk mcp, over stdio (a
-  Claude Code session): work in that session, or stop it, to write`, and `build/mcp.lock` holds
-  the same pid (`ps -o command= -p <pid>` shows its command line on macOS and Linux). The text
-  reads the same for any process that writes the project: another Claude Code session of yours in
-  it, or the plugin's server where step 4 was skipped. With no other session in the project and
-  the plugin's server off in `/mcp`, it is the server before the Reconnect: end it — `kill <pid>`
-  on macOS, a clean stop; `Stop-Process -Id <pid>` on Windows, which ends it outright, as Claude
-  Code's own stop does there (section 4), nothing written lost. Within a few seconds the new
-  server takes writing over (section 1): `readOnly` `null`, `tookOverFrom` naming the old one,
-  the files as they were.
+  kept the project's lock, so the new one served the project read-only. That run did not show
+  whether Claude Code had closed the old server's standard input. A server whose input ends answers
+  what was queued before the end and then stops; since slice WS-K63 one whose image is left idle
+  without beginning its stop is killed 5 s later, its lock released (exit 1, said on its standard
+  error). Nothing ends by itself a server whose input stays open, and that bound lives in the
+  server's supervisor: an image whose supervisor was killed outright, and that never begins its
+  stop, is ended by nothing. When the new server serves the project read-only, `image_info`'s
+  `readOnly` names that process, `process <pid> — manytalk mcp, over stdio (a Claude Code session):
+  work in that session, or stop it, to write`, and `build/mcp.lock` holds the same pid (`ps -o
+  command= -p <pid>` shows its command line on macOS and Linux). The text reads the same for any
+  process that writes the project: another Claude Code session of yours in it, or the plugin's
+  server where step 4 was skipped. With no other session in the project and the plugin's server off
+  in `/mcp`, it is the server before the Reconnect: end it — `kill <pid>` on macOS, a clean stop;
+  when its input had ended (since slice WS-K63) the calls it still had queued finish as long as each
+  answers within 5 s, a single call that runs longer without an answer (a long save or compile) is
+  stopped, its write offered again at the next start, and a server still starting is waited for
+  until it serves; `Stop-Process -Id <pid>` on Windows, which ends it outright, as Claude Code's own
+  stop does there (section 4), nothing written lost. Within a few seconds the new server takes
+  writing over (section 1): `readOnly` `null`, `tookOverFrom` naming the old one, the files as they
+  were.
 - **The browser tab stayed on the old server.** Each start makes a new page token: with
   `--browser on` the new server opens a tab of its own, with `--web-port <n> --token-file <file>`
   the file holds the new URL. Close the old tab.
@@ -1073,7 +1082,7 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | `/mcp` shows the plugin's server failed right after `claude plugin install … --config …` | The install set only the options it named, and an unset `manytalk` leaves the server without its command (section 3.5): `claude plugin configure manytalk@manytalk` lists the options `not set` (by Claude Code's documentation; not yet walked here); set them with `/plugin configure manytalk@manytalk` or install again naming all four, then start the session again. |
 | `/mcp` shows the server failed, standard error `…/<Class>.class.st:<line>:<column>: unterminated string in method body, in the body of the method defined at line <n> (…)` | A Tonel file that does not read: the start builds the image from every file of the project and stops at the first that does not read, naming it — and, since slice WS-MC5, the definition whose body the reader could not end. 0.7.0's writer wrote such a file for a method whose source began with a comment (`Farewell >> "Edited in [` on the definition line); fix the definition line by hand (`git diff` shows the change), or check the file out again, then **Reconnect** in `/mcp`. Since slice WS-MC5 the writer puts such a comment in the body and never writes a file it cannot read back. |
 | `/mcp` shows your entry's server failed, standard error ``manytalk: `--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): the reference executor runs no compiled code (ADR-036 B.8)`` | The entry gave `--jit on` without `--parallel` or `--workers N`: a usage error, exit status 2, before anything is served ([the JIT](cli.md#the-jit)). Add `"--workers", "4"` or `"--parallel"` beside it (section 5.2), then **Reconnect**. The plugin's server cannot ask for the JIT: it runs the reference executor (section 2). |
-| After a Reconnect, `image_info`'s `readOnly` names `process <pid> — manytalk mcp, over stdio (a Claude Code session) …` | Another process writes the project: another session of yours in it, the plugin's server while it is on in `/mcp`, or, with neither, the server before the Reconnect, which outlived it (slice WS-K63's defect). End that last one — `kill <pid>` on macOS, a clean stop; `Stop-Process -Id <pid>` on Windows, outright —; the pid is in `build/mcp.lock` too, and the new server takes writing over within seconds (section 5.2). |
+| After a Reconnect, `image_info`'s `readOnly` names `process <pid> — manytalk mcp, over stdio (a Claude Code session) …` | Another process writes the project: another session of yours in it, the plugin's server while it is on in `/mcp`, or, with neither, the server before the Reconnect, which outlived it (section 5.2 says what ends one by itself and what does not). End that last one — `kill <pid>` on macOS, a clean stop (when its input had ended, its queued calls finish as long as each answers within 5 s, a single longer call such as a long save is stopped and its write offered again at the next start, and a server still starting is waited for until it serves); `Stop-Process -Id <pid>` on Windows, outright —; the pid is in `build/mcp.lock` too, and the new server takes writing over within seconds (section 5.2). |
 | `manytalk mcp: … could not be opened` with the `browser` option | The default browser did not start (no browser, a headless machine): the server serves all the same; a `.mcp.json` entry of your own with `--web-port <n> --token-file <file>` gives you the URL in a file (section 5.1). |
 
 ## 10. Testing ManyTalk this way

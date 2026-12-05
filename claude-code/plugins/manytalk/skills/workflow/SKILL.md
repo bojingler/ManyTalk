@@ -432,7 +432,8 @@ comes from; the guide's section 5.2 the whole procedure):
    `readOnly` names `process <pid> — manytalk mcp, over stdio …`, another process writes the
    project: ask the user whether another Claude Code session of theirs works in it, or whether
    the plugin's server is still on in `/mcp`. Only with neither is it the server from before the
-   reconnect: then tell the user to end that pid; the new server takes writing over within
+   reconnect, which may still be stopping: call `image_info` again after a few seconds, and if it
+   still names that pid, tell the user to end it; the new server takes writing over within
    seconds.
 
 A later change of the workers is the entry's `args` changed and a Reconnect. Back to the plugin's

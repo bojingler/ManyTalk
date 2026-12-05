@@ -310,6 +310,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   without saying why. It now asks first, as the signal tests of `serve` and `mt-platform` do, and
   fails before it starts a server, naming the ignored `SIGHUP`
   ([ADR-035](docs/adr/ADR-035-claude-code-mcp.md)'s notes of the slice).
+- **A `manytalk mcp` whose input ended no longer waits without end for an idle image that never
+  stops** (slice WS-K63). After the end of standard input the supervisor waited for its image's stop
+  as long as the image sent its health lines and had not begun the stop. An image left idle — every
+  line answered, no host work or collection under way — that has not begun its stop 5 s later is now
+  killed as a hung one — the supervisor's new limit `stop` (`MANYTALK_SUPERVISOR_LIMITS`), tripled
+  in a debug build — and the command exits 1, its lock released. An image still answering the calls
+  queued before the end (a piped script's), starting, or building and loading again is waited for as
+  before, and one that has begun its stop keeps the stop's own 5 s from then. A signal after the end
+  of the input, which the supervisor used to ignore, now bounds only the time without progress: the
+  calls queued before the end finish as long as each answers within 5 s (the new limit `progress`,
+  tripled in a debug build); a single call that runs longer without an answer — a long synchronous
+  save or compile — is stopped, its write offered again at the next start. The supervisor reads
+  every JSON number in a message, so a call with a fraction anywhere no longer goes untracked
+  ([docs/cli.md](docs/cli.md#mcp), [ADR-035](docs/adr/ADR-035-claude-code-mcp.md)'s notes of the
+  slice). Whether this was the server that outlived a `/mcp` Reconnect on 2026-12-04 is open: the
+  notes say why it may not have been.
 
 0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the
 administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by slice WS-MC5:
