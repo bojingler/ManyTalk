@@ -2980,5 +2980,7 @@ the two programs and the part on one worker were deferred at the slot's end. **N
 0.977 to 1.042 outside, each above 1.03 at one layout alone; the empty transaction 1.027 and
 1.012. A third hold read the rows left (17:40 to 18:20, D150's form under load, lock 18:11:41 to
 18:18:43): `Plain` 1.011 and 1.001, `Array` 1.012 and 0.991, `garbage` 1.000 and 1.000, `object`
-1.004 and 1.000 at L0 and L1, none flagged; the compiler and json were deferred at the slot's end
-and are unread.
+1.004 and 1.000 at L0 and L1, none flagged; the compiler and json, deferred there, were read by a
+fourth (19:20 to 20:15, D150's form under load, lock 19:52:54 to 19:57:16): the compiler 1.001
+and 0.994, json 0.989 and 1.003. Every row of the rule is read; none is above 1.03 at both
+layouts.

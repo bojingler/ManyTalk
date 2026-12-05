@@ -50681,7 +50681,25 @@ were deferred at the slot's end, unread.
 | `object` | L1 | 263 | 0.4 % | 263 | 1.000 |
 
 **No row flagged.** The eight `interp` rows, every one read in five rounds across the two holds,
-read 0.978 to 1.012 of the base's; `Plain` 1.011 and 1.001. WS-J0A's two programs are unread.
+read 0.978 to 1.012 of the base's; `Plain` 1.011 and 1.001.
+
+**The two programs** (2026-12-05 19:20 to 20:15, under D150's form; the same arms, rule and
+driver, after batch AH's full check released the measuring lock). No 60 s ran below 5 %, so after
+30 minutes the hold took the lock under D150's form at 19:52:54 (the floor's median 5.90 %),
+releasing it at 19:57:16; the load through the runs a median of 7.0 % (6 to 12 %), the measured
+process's own core included. 40 timed runs, 11 read at 5 % or more and run again (8 of the repeats
+still marked); every command answered status 0.
+
+| row (ms, the doit's own clock) | layout | base `ca011c3f` | σ | `ea6b739f` off | off / base |
+|---|---|---:|---:|---:|---:|
+| the compiler | L0 | 1 156 | 0.8 % | 1 157 | 1.001 |
+| the compiler | L1 | 1 160 | 0.5 % | 1 153 | 0.994 |
+| json | L0 | 2 147 | 0.3 % | 2 124 | 0.989 |
+| json | L1 | 2 113 | 0.4 % | 2 120 | 1.003 |
+
+**The rule, every row read: no row flagged.** Under D150's form under load, across three holds,
+the ten rows read 0.978 to 1.012 of the base's at L0 and L1 and `tx_costs`' attempts' twins 0.977
+to 1.047, none above 1.03 at both layouts.
 
 ## Commands
 
