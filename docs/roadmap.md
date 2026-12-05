@@ -77,6 +77,12 @@ series (D45).
   one 0.74; an attempt's own cost over the same loop outside falls from 45 % to 1.6 % on `Plain`
   and from 37 % to 2.6 % on the compiler. Outside attempts the readings are unchanged; the JIT is
   unchanged.
+- **J3b's first part, the attempt compiled on arm64** (WS-J3b1), behind `--jit on`: a method runs
+  compiled inside a transaction's attempt as well, as code of its own for that mode, never mixed
+  with the code outside attempts; the code epoch is compared inline, and a store into an object the
+  attempt allocated is tested inline against the attempt's current chunk, the rest through the
+  interpreter's own path. x86-64 runs attempts interpreted until J3b2, and a `--level0` session
+  still runs no compiled code. With the JIT off, no guard row is above 1.03 at both layouts.
 - **Level 0 stays interpreted under the JIT** (WS-J4, D164 (3)): `--level0` beside `--jit on` runs
   no compiled code, recorded with two tests that read the JIT's own counts at zero.
 - **Fixes:**
@@ -87,7 +93,8 @@ series (D45).
   - `manytalk test` honours a test class's `isAbstract` and `testSelectors`, as the MCP tool
     `run_tests` does (WS-K64);
   - a primitive told not implemented by its table row, not by its function's address, which
-    Windows' linker may fold with another's (WS-K61);
+    Windows' linker may fold with another's (WS-K61; confirmed on the administrator's Windows
+    machine, where batch AG's `scripts/check.sh` passed too: WS-W6);
   - `manytalk mcp`'s `SIGHUP` test says why it cannot run where `SIGHUP` is ignored (WS-K62);
   - `manytalk mcp`'s supervisor bounds an idle image's stop after the end of its input, and after a
     termination signal there lets queued calls finish while each answers within 5 s (WS-K63);
@@ -105,7 +112,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J3b: the transaction's attempt compiled, on J3a's cheap ownership test | ADR-036 F, D.3 | open (J3a and J4 are done) | — |
+| 1 | J3b's rest: the attempt compiled on x86-64 (J3b2), then the JIT's gates and the readings with attempts (J3b3) | ADR-036 F, D.3 | open (J3a, J3b1 and J4 are done) | — |
 | 2 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
 | 3 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
 | 4 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
@@ -122,7 +129,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - The JIT is off by default until J5's go/no-go (D164 (2)).
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
-- **Its sizes:** J3b most of J3's L, J5 M (J2, J3a and J4 are done).
+- **Its sizes:** J3b2 S to M, J3b3 M, J5 M (J2, J3a, J3b1 and J4 are done).
 - **Its platforms:**
   - arm64 macOS first, x86-64 Windows second (J2);
   - Windows on arm64 keeps compiling;
@@ -214,8 +221,6 @@ Each is recorded in the documents for the stream that next works there:
   - where heaps compact, the side tables' about 46 MiB at its first compaction.
 
   Mappings for these tables would widen the gap (ADR-032's notes of WS-K30 and WS-K37).
-- **WS-K61 on Windows:** the fix of the primitive table's placeholder awaits its confirmation on
-  the administrator's Windows machine, the release statement test, at the machine's next visit.
 - **WS-K66:** an `mt-heap` test, `auto_tests`'
   `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`, hung
   once under the machine's load (2026-12-05, WS-J3a's checks under GC stress): its thread joined
