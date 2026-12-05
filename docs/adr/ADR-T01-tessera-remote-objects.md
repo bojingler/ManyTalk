@@ -4083,3 +4083,16 @@ recent and their stagings sent none; the case now lets two deadlines pass after 
 L2275's cache of ranges; each attempt looks up afresh an OID that no home holds (5e4a), so no range
 answer kept from before a reservation decides a key, as the new key of 5e4a's
 `testARangeReservedLaterLeavesTheFirstKeyDecided`, sent after the reservation, shows.
+
+**Slice 5g, a rise of the floor (2026-12-05).** §7.2 L2297, its repeat; §1.2 rule 5, 'When the
+floor refuses one'. Most of the rise was built with the records of answers (5e4b: staged entries
+end the attempt before its evaluation, L2308–L2311; kept answers are dropped and asked for again,
+in a place or parked, L2279) and with the cache (5f: refused entries are dropped). What was left is
+L2297's repeat: after an answer showed X published to a key that a lagging replica's fetch had sent
+to await B, and before the fetch that follows was answered, the floor rises past the credential of
+B's leader's machine. The answer is dropped, the attempt gives up its place, and the next request
+names X again. It does, since a request names what each staging awaits now
+(`observationOidsFor:`), not what the last request left out; L2297's counterexample, a leader that
+sends a next request only for attempts the last one did not name, is not in the port.
+L2297's first part, a member collected after a supplier applied the answer's revision, needs
+deletion, which is disabled at the gate (finding 8). §7.8's rises (L2798) are the staging model's.

@@ -93,7 +93,7 @@ TesseraLaggingReplicaCase >> publishHolderOf: aRoot [
 
 { #category : #helpers }
 TesseraLaggingReplicaCase >> requestsToB [
-	"A's leader's requests for observations to B, in the order they were sent, { token. home. OIDs. named. left. sent. answered. awaiting } each, named { key digest. OIDs it awaits. of them named. token of its first pass } each (TesseraHome requesterRecords)."
+	"A's leader's requests for observations to B, in the order they were sent, { token. home. how many OIDs it names. named. left. sent. answered. awaiting } each, named { key digest. OIDs it awaits. of them named. token of its first pass } each (TesseraHome requesterRecords)."
 	^ ((self askSecondGroupHome: second home selector: #requesterRecords) select: [ :each | (each at: 2) = configuration home ]) asArray
 ]
 

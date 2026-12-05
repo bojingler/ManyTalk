@@ -101,3 +101,43 @@ TesseraFurtherWaitTest >> testAnAttemptAheadThatBeginsToWaitLaterIsNamedFirst [
 	self assert: rounds size <= 2 description: 'T named in round ' , rounds size printString , ' against j + 1 = 2'.
 	Transcript show: 'an attempt ahead begins to wait later, L2298: the first request named Z; the next named E before T, T in round ' , rounds size printString , ' (bound j + 1 = 2)'; cr
 ]
+
+{ #category : #tests }
+TesseraFurtherWaitTest >> testAnAnswerTheFloorDropsIsAskedForAgainByName [
+	"§7.2 L2297, its repeat: 'Repeat with a rise of the floor that refuses an answer that the attempt holds: the next request must name the OID again'; §1.2 rule 5, 'When the floor refuses one' (TM5's slice 5g): B's replica on A's leader's machine is cut off, and the OID X under which B will publish its next catalogue is learned as testAnAnswerFromBeforeTheCommitDecidesNoLaterKey learns it. With B's observations held, a key at A that sends to X fetches it from the lagging replica, finds nothing published and awaits B; B then commits a catalogue under X. The fetches of X are held and the request released: its answer shows X published, under the credential of B's leader's machine, and the fetch that follows is held. That machine renews its credential and the floor rises past the one the answer came under: the answer is dropped, the attempt gives up its place (#answerDropped), and the next request names X again — the one OID the key awaits —, although the first named it; once the fetches are released the key commits on the new answer. A leader that sends a next request only for attempts the last one did not name would never ask for X again, and the key would never be decided. L2297's first part, a member collected after the answer, is not run: deletion is disabled at the gate (ADR-T01, finding 8)."
+	| first secondSerial next standIn attempt k published records outcomes requests response |
+	self cutOffTheStagersSupplier.
+	first := TesseraOids serialOf: (self publishAtB: #publishCatalogue:of: with: #(1 8) reading: #() token: 'p1') oid.
+	secondSerial := TesseraOids serialOf: (self publishAtB: #publishCatalogue:of: with: #(1 8) reading: #() token: 'p2') oid.
+	next := TesseraOids oidOfHome: configuration home serial: secondSerial + (secondSerial - first).
+	standIn := RemoteStandIn for: (Smalltalk at: #TesseraShelfFixture) oid: next timeline: 1.
+	self fault: { #holdObservations. configuration home } asReadOnlyCopy.
+	attempt := self attemptReading: { standIn } token: 'k'.
+	k := self deliver: attempt toSecondGroupHome: second home.
+	self runFor: 200.
+	published := self publishAtB: #publishCatalogue:of: with: #(1 8) reading: #() token: 'p3'.
+	self assert: next equals: published oid.
+	self fault: { #holdFetchesOf. next } asReadOnlyCopy.
+	self fault: { #releaseObservations. configuration home } asReadOnlyCopy.
+	self runFor: 300.
+	records := ((self askSecondGroupHome: second home selector: #answerRecords) select: [ :each | (each at: 2) = configuration home ]) asArray.
+	self assert: 1 equals: records size.
+	self assert: (self responseOn: k) isNil description: 'decided before the floor rose'.
+	self assert: 1 equals: self requestsToB size.
+	self fault: { #renew. self leader } asReadOnlyCopy.
+	self fault: { #raiseFloor. { records first at: 3 } asReadOnlyCopy } asReadOnlyCopy.
+	self runFor: 300.
+	self assert: (self responseOn: k) isNil description: 'the attempt ended, or was evaluated, on the dropped answer'.
+	outcomes := (self holdsAtA collect: [ :each | each at: 6 ]) asArray.
+	self assert: (outcomes includes: #answerDropped) description: 'no hold was given up for the dropped answer: ' , outcomes printString.
+	requests := self requestsToB.
+	self assert: 2 equals: requests size.
+	self assert: #(1 1) equals: (requests collect: [ :each | each at: 3 ]) asArray.
+	self assert: #(1 1) equals: (requests collect: [ :each | self namedOf: (self digestOf: attempt) in: each ]) asArray.
+	self fault: { #releaseFetchesOf. next } asReadOnlyCopy.
+	self runUntilDecided: { k }.
+	response := k next.
+	self assert: (response notNil and: [ response isCommitted ]) description: 'the key was not decided on the new answer: ' , response printString.
+	self assert: 'catalogue' equals: response result.
+	Transcript show: 'an answer the floor drops, L2297''s repeat: the next request named X again (' , requests size printString , ' requests to B); committed ' , response result printString; cr
+]

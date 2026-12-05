@@ -50,10 +50,13 @@ Appendix B are beyond this plan's horizon.
   in for a collected member where the behaviour is the same (5e6, L2296, L2298, L2300, L2303),
   and the leader's optional cache of verified objects and facts, off by default, which changes no
   outcome and no count toward the bound, spares from early shedding an attempt whose declaration
-  it holds, and loses what a rise of the floor refuses (5f, L2212, L2213, L2237, L2258, L2312).
-  Next: the rise of the floor (5g), with L2297: its first part needs a member collected after a
-  supplier applied the answer's revision, which a lagging replica cannot stand in for, and
-  deletion is disabled at the gate (ADR-T01, finding 8). L2275's cache of ranges is not built.
+  it holds, and loses what a rise of the floor refuses (5f, L2212, L2213, L2237, L2258, L2312),
+  and an answer that a rise of the floor drops named again by the next request (5g, L2297's
+  repeat). L2297's first part needs a member collected after a supplier applied the answer's
+  revision, which a lagging replica cannot stand in for, and deletion is disabled at the gate
+  (ADR-T01, finding 8); L2275's cache of ranges is not built. Next: strict queries with declared
+  dependencies (5h), then the run across processes (5i); §7.8's staging model is written beside
+  them, apart from the implementation.
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

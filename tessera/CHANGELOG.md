@@ -603,6 +603,22 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   (5e4a), so that no answer kept from before a reservation can decide a key, as
   `TesseraLookupTest`'s new key after the reservation shows.
 
+### A rise of the floor (slice 5g)
+
+- **An answer the floor drops is asked for again by name** (§7.2 L2297, its repeat; §1.2 rule 5,
+  'When the floor refuses one'; `TesseraFurtherWaitTest`): a key awaits B for an OID X that a
+  lagging replica found unpublished; the answer shows X published, and before the fetch that
+  follows is answered, the floor rises past the credential the answer came under. The answer is
+  dropped, the attempt gives up its place (`#answerDropped`), the next request names X again
+  although the first named it, and the key commits on the new answer. L2297's first part needs a
+  member collected after the answer and is not run: deletion is disabled at the gate (ADR-T01,
+  finding 8).
+- With it the rise of the floor is complete for 0b's staging: what was staged under a refused
+  credential ends the attempt before its evaluation and its retry stages again (5e4b, L2308 to
+  L2311), a kept answer of an observation or a lookup is dropped and asked for again, in a place
+  or parked (5e4b, L2279), and the cache drops its refused entries (5f). §7.8's case of a rise
+  (L2798) is the staging model's.
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the
