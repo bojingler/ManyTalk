@@ -1208,6 +1208,11 @@ pub struct Interpreter {
     /// (a worker of the reference executor, ADR-036 B.8): no JIT is made (again) — not for a run
     /// nested in a helper call either, while the JIT is taken out.
     pub(crate) jit_made: bool,
+    /// A seeded failure of the tests (slice WS-J3b1; debug builds alone): the turn of
+    /// `run_jit::<InAttempt>` looks the top frame's code up in the `Plain` mode, which the entry's
+    /// assertion of the code's mode must catch ([`Interpreter::jit_seed_plain_in_attempt`]).
+    #[cfg(debug_assertions)]
+    pub(crate) jit_seed_plain_in_attempt: bool,
     /// The operation cache, entry selectors and spare native processes of the per-invocation
     /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
     pub(crate) operations: invocations::OperationCache,
@@ -1382,6 +1387,8 @@ impl Interpreter {
             code_places: fetch::CodePlaces::new(),
             jit: None,
             jit_made: false,
+            #[cfg(debug_assertions)]
+            jit_seed_plain_in_attempt: false,
             operations: invocations::OperationCache::default(),
             char_positions: primitives::CharPositions::default(),
             yield_requested: false,
@@ -1823,9 +1830,9 @@ impl Interpreter {
                 self.run_speculative(heap, process, &mut left)
             } else if process.txn.is_some() {
                 // ADR-019 B.12 as amended for ADR-T01 H3 (TESSERA): a live step limit clamps
-                // the steps the attempt's mode is given — one load and one compare without one.
+                // the steps `run_in_attempt` is given — one load and one compare without one.
                 match process.step_limit() {
-                    None => self.run_mode::<transactions::InAttempt>(heap, process, &mut left),
+                    None => self.run_in_attempt(heap, process, &mut left),
                     Some(limit) => self.run_metered(heap, process, &mut left, limit),
                 }
             } else if self.world.level0() {
@@ -1835,7 +1842,7 @@ impl Interpreter {
                 // runs in `run_jit`, compiled code where it can; one test of the session's flag.
                 // After Level 0's test, so that a Level 0 session runs no compiled code (D.4 (b),
                 // slice WS-J4; `tests/jit.rs`' `a_level0_session_runs_no_compiled_code`).
-                self.run_jit(heap, process, &mut left)
+                self.run_jit::<mt_authority::Plain>(heap, process, &mut left)
             } else {
                 self.run_mode::<mt_authority::Plain>(heap, process, &mut left)
             };
@@ -1849,13 +1856,15 @@ impl Interpreter {
     /// The steps of an attempt under a live step limit (ADR-019 B.12 as amended for ADR-T01 H3,
     /// TESSERA; `Transaction stepLimit:during:`), `limit` the absolute `Process.steps` value the
     /// innermost live meter names: at the limit the attempt ends by
-    /// [`Interpreter::abort_step_limit`] and the dispatch goes on with the whole of `left` —
-    /// the rest of the quantum —; below it [`transactions::InAttempt`]'s steps run, at most the
+    /// [`Interpreter::abort_step_limit`] and the dispatch goes on with the whole of `left` — the
+    /// rest of the quantum —; below it [`Interpreter::run_in_attempt`]'s steps run, at most the
     /// steps left under the limit, and the dispatch comes back with what remains of `left`, so a
-    /// limit not reached never moves a quantum boundary (main's answer 4 to the H3 draft).
-    /// Exact: the abort comes before the step past the limit (a step an attention yield gives
-    /// back is not counted, as the quantum does not count it). A yield that the limit's last
-    /// step itself requested gives way to the abort, which comes first.
+    /// limit not reached never moves a quantum boundary (main's answer 4 to the H3 draft). Exact
+    /// under the interpreter: the abort comes before the step past the limit (a step an attention
+    /// yield gives back is not counted, as the quantum does not count it). With the JIT on,
+    /// compiled `InAttempt` code may pass the steps it was given by one straight-line run, to its
+    /// first poll (ADR-036 B.3), and the abort comes at the next dispatch. A yield that the limit's
+    /// last step itself requested gives way to the abort, which comes first.
     #[inline(never)]
     fn run_metered(
         &mut self,
@@ -1869,14 +1878,14 @@ impl Interpreter {
             return self.abort_step_limit(heap, process);
         }
         let Ok(part) = u32::try_from(remaining) else {
-            return self.run_mode::<transactions::InAttempt>(heap, process, left);
+            return self.run_in_attempt(heap, process, left);
         };
         if part >= *left {
-            return self.run_mode::<transactions::InAttempt>(heap, process, left);
+            return self.run_in_attempt(heap, process, left);
         }
         let rest = *left - part;
         let mut part = part;
-        let step = self.run_mode::<transactions::InAttempt>(heap, process, &mut part);
+        let step = self.run_in_attempt(heap, process, &mut part);
         *left = rest + part;
         match step {
             // The part spent up to the limit: the dispatch comes back, reads the limit again —
@@ -1884,6 +1893,34 @@ impl Interpreter {
             Step::Yield if part == 0 && process.steps >= limit => Step::ModeSwitch,
             other => other,
         }
+    }
+
+    /// The steps of a process inside a transaction's attempt ([`transactions::InAttempt`]; ADR-019
+    /// C.1), at most `left` of them, giving back in `left` what they left unspent — `run_mode`'s
+    /// shape, so that a caller that clamps the attempt's budget (the TESSERA branch's
+    /// `Transaction stepLimit:during:`, ADR-036 D.3) calls it where it called `run_mode` —:
+    /// with the session's JIT on, outside Level 0 (D.4 (b)) and where the templates compile the
+    /// mode ([`mt_jit::COMPILES_IN_ATTEMPT`]), through `run_jit::<InAttempt>`, compiled
+    /// `InAttempt` code where it can (ADR-036 D.3; slice WS-J3b1), else interpreted. Compiled code
+    /// overshoots `left` by at most one straight-line run, to the first poll past it, and leaves
+    /// 0 then (B.3). Out of line, as `run_speculative` is, so that `run_for`'s loop keeps its
+    /// layout (the review's note 9). A step whose `Process.txn` a test set without a record runs
+    /// interpreted.
+    #[inline(never)]
+    pub(crate) fn run_in_attempt(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        left: &mut u32,
+    ) -> Step {
+        if mt_jit::COMPILES_IN_ATTEMPT
+            && self.world.jit()
+            && !self.world.level0()
+            && process.attempt.is_some()
+        {
+            return self.run_jit::<transactions::InAttempt>(heap, process, left);
+        }
+        self.run_mode::<transactions::InAttempt>(heap, process, left)
     }
 
     /// The steps of a speculative attempt's shell (ADR-022 C.4; [`transactions::Speculative`]),

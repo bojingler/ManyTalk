@@ -4,7 +4,12 @@
 //! `thisContext`, collections under allocation —; compiled code counts the interpreter's steps
 //! (B.3); a compiled loop without sends is cancelled while unmasked and not while masked (B.3);
 //! the reference executor runs no compiled code (B.8), nor does a session under either Level 0
-//! form (D.4 (b), slice WS-J4). The image is built once per test binary.
+//! form (D.4 (b), slice WS-J4). Since slice WS-J3b1 the doits include programs inside attempts
+//! (ADR-036 D.3), which run `InAttempt` code where the templates compile the mode: their answers,
+//! steps and collections are the interpreter's, a mode switch from compiled code goes back to
+//! `run_for`, a code change retries the attempt, a worker without its JIT runs the attempt's own
+//! interpreter, and debug builds stop `Plain` code entered inside an attempt. The image is built
+//! once per test binary.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -28,7 +33,12 @@ static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn registry() -> PrimitiveRegistry {
-    PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES])
+    // The transactions' primitives (`Transaction atomic:`) for the doits inside attempts.
+    PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        mt_tx::PRIMITIVES,
+    ])
 }
 
 fn image_bytes() -> &'static [u8] {
@@ -95,6 +105,7 @@ fn open_with_budget(mode: Mode, setting: u8, budget: usize) -> Session {
     let mut interp = Interpreter::new(&heap);
     interp.set_registry(registry());
     mt_facilities::install(&mut interp);
+    mt_tx::install(&mut interp);
     interp.set_scheduler(Arc::clone(&sched));
     interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
     interp
@@ -243,6 +254,62 @@ const DOITS: &[&str] = &[
     "(1 to: 20) inject: 0 into: [ :a :b | (a == b) | (a ~~ nil) ifTrue: [ a + b ] \
      ifFalse: [ a ] ]",
     "$a < $b and: [ ($a == $a) and: [ $a ~~ $b ] ]",
+    // Inside attempts (ADR-036 D.3; slice WS-J3b1): the paths above in `InAttempt` code; the
+    // attempt begun (`atomic:`, a mode switch) from compiled `Plain` code and committed; stores
+    // into outer temporaries and older objects, undone by a rollback; `atomicNested:` layers; a
+    // non-local return out of the attempt; errors inside it.
+    "Transaction atomic: [ | var x | x := 0. 1 to: 3000 do: [ :i | x := x + i ]. x ]",
+    "| var x | x := 0. Transaction atomic: [ 1 to: 3000 do: [ :i | x := x + i ] ]. x",
+    "Transaction atomic: [ | oc | oc := OrderedCollection new. 1 to: 500 do: [ :i | oc addLast: \
+     i \\\\ 7 ]. oc size + oc last ]",
+    "Transaction atomic: [ | var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f \
+     value: n - 1) + (f value: n - 2) ] ]. f value: 15 ]",
+    "Transaction atomic: [ (((1 to: 300) asArray collect: [ :i | i * 7 \\\\ 101 ]) \
+     asSortedCollection: [ :a :b | a >= b ]) asArray ]",
+    "Transaction atomic: [ (2 raisedTo: 200) printString size + (100 factorial printString size) ]",
+    "Transaction atomic: [ [ 1 / 0 ] on: ZeroDivide do: [ :e | e return: 7 ] ]",
+    "Transaction atomic: [ | var r | r := 0. [ r := 1 ] ensure: [ r := r + 10 ]. r ]",
+    "Transaction atomic: [ #(1 2 3 4) detect: [ :e | e > 2 ] ]",
+    "Transaction atomic: [ | d | d := Dictionary new. 1 to: 200 do: [ :i | d at: i printString \
+     put: i ]. (d at: '77') + d size ]",
+    "| var x | x := 0. 1 to: 50 do: [ :i | x := x + (Transaction atomic: [ i * 2 ]) ]. x",
+    "| oc | oc := OrderedCollection new. oc addLast: 1. [ Transaction atomic: [ oc addLast: 2. oc \
+     addLast: 3. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. oc size",
+    "| var x | x := 0. [ Transaction atomic: [ 1 to: 100 do: [ :i | x := x + i ]. 1 / 0 ] ] on: \
+     ZeroDivide do: [ :e | e return: nil ]. x",
+    "| a | a := Array new: 3. [ Transaction atomic: [ a at: 1 put: 5. Transaction atomicNested: [ \
+     a at: 2 put: 6 ]. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. a",
+    "Transaction atomic: [ | a | a := Array new: 3. Transaction atomicNested: [ a at: 1 put: 5. 1 \
+     to: 100 do: [ :i | a at: 2 put: i ] ]. a ]",
+    // Stores inside an `atomicNested:` layer into an object or a context the enclosing label
+    // allocated, the layer then discarded (the review of slice WS-J3b1): compiled code's window is
+    // the innermost label's ranges (`Attempt::innermost_chunks`), so the store goes through the
+    // helper and the layer's undo restores it; after a merge the merged objects are the enclosing
+    // label's and their stores go inline. Each answers as with the JIT off: 1, 1, 100, 2000.
+    "Transaction atomic: [ | oc | oc := OrderedCollection new. oc addLast: 1. [ Transaction \
+     atomicNested: [ oc addLast: 2. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. oc size ]",
+    "Transaction atomic: [ | var x | x := 1. [ Transaction atomicNested: [ x := 2. 1 / 0 ] ] on: \
+     ZeroDivide do: [ :e | e return: nil ]. x ]",
+    "Transaction atomic: [ | var x | x := 100. [ Transaction atomicNested: [ 1 to: 3000 do: [ :i | \
+     x := i ]. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. x ]",
+    "Transaction atomic: [ | var oc | Transaction atomicNested: [ oc := OrderedCollection new ]. 1 \
+     to: 2000 do: [ :i | oc addLast: i ]. oc size ]",
+    // The same three with a read of a shared region's Array first inside the layer (§4.14.5): its
+    // ownership test (ADR-019 J.7) refreshes the record's own ranges under the layer's stamp, so a
+    // window taken from them would hold the enclosing label's objects. Only these fail with the
+    // window seeded to the record's ranges; without the read those are never current in a layer.
+    "| r a | r := SharedRegion create. a := r allocateDuring: [ Array with: 0 ]. Transaction \
+     atomic: [ | oc | oc := OrderedCollection new. oc addLast: 1. [ Transaction atomicNested: [ a \
+     at: 1. oc addLast: 2. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. oc size ]",
+    "| r a | r := SharedRegion create. a := r allocateDuring: [ Array with: 0 ]. Transaction \
+     atomic: [ | var x | x := 1. [ Transaction atomicNested: [ a at: 1. x := 2. 1 / 0 ] ] on: \
+     ZeroDivide do: [ :e | e return: nil ]. x ]",
+    "| r a | r := SharedRegion create. a := r allocateDuring: [ Array with: 0 ]. Transaction \
+     atomic: [ | var x | x := 100. [ Transaction atomicNested: [ a at: 1. 1 to: 3000 do: [ :i | x \
+     := i ]. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. x ]",
+    "#(1 2 3 4) do: [ :e | Transaction atomic: [ e > 2 ifTrue: [ ^ e ] ] ]. 0",
+    "Transaction atomic: [ nil foo ]",
+    "Transaction atomic: [ 3 + nil ]",
 ];
 
 fn answers(setting: u8) -> Vec<String> {
@@ -286,6 +353,15 @@ fn the_jit_answers_as_the_interpreter() {
         t.compiled > 50 && t.entries > 100 && t.helper_sends > 100 && t.ic_fills > 20,
         "the JIT compiled, ran, sent through its helper and filled inline caches: {t:?}"
     );
+    // Slice WS-J3b1: the attempts ran compiled `InAttempt` code where the templates compile it.
+    if mt_jit::COMPILES_IN_ATTEMPT {
+        assert!(
+            t.attempt_compiled > 20 && t.attempt_entries > 100,
+            "the attempts compiled and entered InAttempt code: {t:?}"
+        );
+    } else {
+        assert_eq!((t.attempt_compiled, t.attempt_entries), (0, 0), "{t:?}");
+    }
     for ((doit, a), b) in DOITS.iter().zip(&off).zip(&on) {
         assert_eq!(a, b, "JIT on: {doit}");
     }
@@ -317,6 +393,13 @@ fn compiled_code_counts_the_interpreters_steps() {
         "| var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f value: n - 1) + \
          (f value: n - 2) ] ]. f value: 12",
         "[ 1 / 0 ] on: ZeroDivide do: [ :e | e return: 7 ]",
+        // Inside attempts (slice WS-J3b1).
+        "Transaction atomic: [ | var x | x := 0. 1 to: 3000 do: [ :i | x := x + i ]. x ]",
+        "| var x | x := 0. 1 to: 50 do: [ :i | x := x + (Transaction atomic: [ i * 2 ]) ]. x",
+        "Transaction atomic: [ | var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f \
+         value: n - 1) + (f value: n - 2) ] ]. f value: 12 ]",
+        "| oc | oc := OrderedCollection new. oc addLast: 1. [ Transaction atomic: [ oc addLast: 2. \
+         oc addLast: 3. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. oc size",
     ];
     for setting in [JIT_OFF, JIT_ON, JIT_STRESS] {
         let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
@@ -399,6 +482,11 @@ fn blocks_created_under_collection_stress_answer_as_the_interpreter() {
         "(1 to: 50) inject: 0 into: [ :a :b | a + ([ :x | x \\ 7 ] value: b) ]",
         "| var f | f := nil. f := [ :n | n < 2 ifTrue: [ n ] ifFalse: [ (f value: n - 1) + \
          (f value: n - 2) ] ]. f value: 10",
+        // Inside attempts (slice WS-J3b1): closures and objects allocated in the attempt's chunks.
+        "Transaction atomic: [ | var s | s := 0. 1 to: 200 do: [ :i | s := s + ([ :k | k + 1 ] \
+         value: i) ]. s ]",
+        "| var s | s := 0. Transaction atomic: [ #(1 2 3 4 5) do: [ :e | s := s + ([ e * 2 ] \
+         value) ] ]. s",
     ];
     for every in [1, 3] {
         let mut answers = Vec::new();
@@ -421,6 +509,23 @@ fn blocks_created_under_collection_stress_answer_as_the_interpreter() {
     }
 }
 
+/// Attempts and their answers with the JIT off: a loop, a mode switch from a loop, a rollback.
+const ATTEMPTS: [(&str, &str); 3] = [
+    (
+        "Transaction atomic: [ | var x | x := 0. 1 to: 3000 do: [ :i | x := x + i ]. x ]",
+        "4501500",
+    ),
+    (
+        "| var x | x := 0. 1 to: 50 do: [ :i | x := x + (Transaction atomic: [ i * 2 ]) ]. x",
+        "2550",
+    ),
+    (
+        "| oc | oc := OrderedCollection new. oc addLast: 1. [ Transaction atomic: [ oc addLast: 2. \
+         oc addLast: 3. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. oc size",
+        "1",
+    ),
+];
+
 /// B.8: the reference executor stays the interpreter, the session's JIT on or not.
 #[test]
 fn the_reference_executor_runs_no_compiled_code() {
@@ -435,6 +540,11 @@ fn the_reference_executor_runs_no_compiled_code() {
         session.eval("| var x | x := 0. 1 to: 3000 do: [ :i | x := x + i ]. x"),
         "4501500"
     );
+    // Attempts too (the review's finding 1 of slice WS-J3b1): their own interpreter, an attempt's
+    // stores undone by its rollback.
+    for (doit, want) in ATTEMPTS {
+        assert_eq!(session.eval(doit), want, "{doit}");
+    }
     let t = mt_interp::jit::take_totals();
     assert_eq!((t.compiled, t.entries), (0, 0), "{t:?}");
     mt_interp::jit::collect_stats(false);
@@ -513,6 +623,12 @@ fn a_level0_session_runs_no_compiled_code() {
     assert!(
         t.compiled > 50 && t.entries > 100 && region.entries() > 50,
         "the JIT alone compiled and entered code: {t:?}"
+    );
+    // Slice WS-J3b1: the attempts among the doits too, so that the zero counts under Level 0
+    // cover the attempts' arm of `run_for` (`run_in_attempt` tests Level 0 itself).
+    assert!(
+        !mt_jit::COMPILES_IN_ATTEMPT || t.attempt_entries > 100,
+        "the JIT alone entered InAttempt code: {t:?}"
     );
     mt_interp::jit::collect_stats(false);
 }
@@ -713,4 +829,202 @@ fn a_stand_in_never_takes_a_compiled_inline_cache_hit() {
         );
     }
     mt_interp::jit::collect_stats(false);
+}
+
+/// The review's finding 1 of slice WS-J3b1: a worker that runs without its JIT although the
+/// session's is on — here withheld, as while a run is nested in a helper call — runs a quantum of
+/// `run_jit::<M>` with `M`'s own interpreter, so an attempt is never stepped as `Plain` (whose
+/// stores no rollback would undo). Stepped by `run_for` on the session's interpreter, the attempts
+/// answer and count as with the JIT off, and no code is entered.
+#[test]
+fn a_worker_without_its_jit_runs_an_attempt_in_its_own_mode() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    let want: Vec<(String, u64)> = ATTEMPTS
+        .iter()
+        .map(|(d, _)| session.steps(d, 997))
+        .collect();
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_ON);
+    session.interp.jit_withhold();
+    for ((doit, answer), want) in ATTEMPTS.iter().zip(&want) {
+        let got = session.steps(doit, 997);
+        assert_eq!(&got, want, "{doit}");
+        assert_eq!(&got.0, answer, "{doit}");
+    }
+    let t = mt_interp::jit::take_totals();
+    assert_eq!((t.compiled, t.entries), (0, 0), "{t:?}");
+    mt_interp::jit::collect_stats(false);
+}
+
+/// A primitive that answers `Step::ModeSwitch` from compiled code (the integrator's Q5/Q6 of
+/// slice WS-J3b1): `atomic:` sent from compiled `Plain` code begins the attempt and answers
+/// `ModeSwitch`, which the send helper hands back to `run_jit` (`EXIT_RESULT`) and `run_jit` to
+/// `run_for`, which dispatches the quantum again — to `InAttempt` code —, never continuing in the
+/// `Plain` code that sent it. Fifty attempts in one quantum: the answer and the steps are the
+/// interpreter's, every `atomic:` ended a run, and `InAttempt` code ran in the same quantum.
+#[test]
+fn a_mode_switch_from_compiled_code_goes_back_to_run_for() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doit = ATTEMPTS[1].0;
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    let want = session.steps(doit, u32::MAX);
+    assert_eq!(want.0, ATTEMPTS[1].1);
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_ON);
+    let mut process = session.process(doit);
+    let step = session
+        .interp
+        .run_for(&mut session.heap, &mut process, u32::MAX);
+    assert_eq!(
+        (session.outcome(step), process.steps),
+        want,
+        "one quantum: {doit}"
+    );
+    let t = mt_interp::jit::take_totals();
+    assert!(
+        t.exits[mt_jit::EXIT_RESULT as usize] >= 50,
+        "every atomic: ended its run: {t:?}"
+    );
+    if mt_jit::COMPILES_IN_ATTEMPT {
+        assert!(t.attempt_entries >= 50, "InAttempt code ran: {t:?}");
+    }
+    mt_interp::jit::collect_stats(false);
+}
+
+/// ADR-019 B.10 in compiled code (slice WS-J3b1): a code change while an attempt runs — the
+/// session's code epoch bumped between quanta, as a world stop's code installation does — retries
+/// the attempt at its next send or backward jump, whether `InAttempt` code or the interpreter runs
+/// it. The loop has no send, so only the backward jump's comparison finds the change before the
+/// commit: an attempt that ran on to its commit would count about twice the steps. The answers
+/// equal; the steps, whose quanta end at different polls with the JIT on (B.3), stay within 5 %.
+#[test]
+fn a_code_change_retries_an_attempt_running_compiled_code() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doit = "Transaction atomic: [ | var x | x := 0. 1 to: 40000 do: [ :i | x := x + i ]. x ]";
+    let run = |setting: u8, bumps: u32| -> (String, u64) {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        let mut process = session.process(doit);
+        let mut quanta = 0;
+        loop {
+            match session.interp.run_for(&mut session.heap, &mut process, 997) {
+                Step::Continue | Step::Yield => {}
+                other => return (session.outcome(other), process.steps),
+            }
+            quanta += 1;
+            if quanta % 20 == 0 && quanta / 20 <= bumps {
+                session.interp.bump_code_epoch();
+            }
+        }
+    };
+    let (answer, plain) = run(JIT_OFF, 0);
+    assert_eq!(answer, "800020000");
+    let (off_answer, off) = run(JIT_OFF, 3);
+    assert_eq!(off_answer, answer);
+    assert!(
+        off > plain + 3 * 15_000,
+        "the interpreter retried: {off} after {plain}"
+    );
+    for setting in [JIT_ON, JIT_STRESS] {
+        let (on_answer, on) = run(setting, 3);
+        assert_eq!(on_answer, answer, "setting {setting}");
+        assert!(
+            on.abs_diff(off) * 20 < off,
+            "setting {setting}: {on} steps against the interpreter's {off}"
+        );
+    }
+}
+
+/// `InAttempt` code's stores (slice WS-J3b1; ADR-019 C.2, C.3; ADR-036 D.3): into an object
+/// the attempt allocated — an `OrderedCollection` made inside it, the attempt block's own context
+/// — inline, the window's hit, almost never through the store helper; into one older than the
+/// attempt — the same made before it, the doit's context — through the helper, once per store,
+/// each undo-logged by the runtime. The answers are the interpreter's.
+#[test]
+fn an_attempts_stores_into_its_own_objects_go_inline_and_into_older_ones_through_the_helper() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() || !mt_jit::COMPILES_IN_ATTEMPT {
+        return;
+    }
+    // (own, older, the stores each makes into its object)
+    let pairs = [
+        (
+            "Transaction atomic: [ | oc | oc := OrderedCollection new. 1 to: 3000 do: [ :i | oc \
+             addLast: i ]. oc size ]",
+            "| oc | oc := OrderedCollection new. Transaction atomic: [ 1 to: 3000 do: [ :i | oc \
+             addLast: i ] ]. oc size",
+            3000,
+        ),
+        (
+            "Transaction atomic: [ | var x | x := 0. (1 to: 3000) do: [ :i | x := x + i ]. x ]",
+            "| var x | x := 0. Transaction atomic: [ (1 to: 3000) do: [ :i | x := x + i ] ]. x",
+            3000,
+        ),
+    ];
+    mt_interp::jit::collect_stats(true);
+    for (own, older, stores) in pairs {
+        let mut off = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+        let mut on = open(Mode::Parallel { workers: 1 }, JIT_ON);
+        let _ = mt_interp::jit::take_totals();
+        let own_answer = on.eval(own);
+        let own_stats = mt_interp::jit::take_totals();
+        let older_answer = on.eval(older);
+        let older_stats = mt_interp::jit::take_totals();
+        assert_eq!(own_answer, off.eval(own), "{own}");
+        assert_eq!(older_answer, off.eval(older), "{older}");
+        assert!(
+            own_stats.attempt_entries > 0 && older_stats.attempt_entries > 0,
+            "InAttempt code ran: {own_stats:?} {older_stats:?}"
+        );
+        assert!(
+            own_stats.helper_stores * 20 < stores,
+            "{own}: {} stores through the helper",
+            own_stats.helper_stores
+        );
+        assert!(
+            older_stats.helper_stores >= stores,
+            "{older}: {} stores through the helper",
+            older_stats.helper_stores
+        );
+    }
+    mt_interp::jit::collect_stats(false);
+}
+
+/// The seeded failure (c2) of slice WS-J3b1 (debug builds): with the look of
+/// `run_jit::<InAttempt>` made in `Plain`'s table, `Plain` code would run inside an attempt —
+/// the entry's assertion of the code's mode (`Jit::run`) stops it.
+#[cfg(debug_assertions)]
+#[test]
+fn plain_code_entered_inside_an_attempt_is_caught() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() || !mt_jit::COMPILES_IN_ATTEMPT {
+        return;
+    }
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_ON);
+    session.interp.jit_seed_plain_in_attempt();
+    let mut process = session.process(ATTEMPTS[0].0);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        session
+            .interp
+            .run_for(&mut session.heap, &mut process, u32::MAX)
+    }));
+    let message = caught
+        .err()
+        .and_then(|e| e.downcast::<String>().ok())
+        .expect("the entry's assertion fired");
+    assert!(
+        message.contains("compiled code of the Plain mode entered for a process inside an attempt"),
+        "{message}"
+    );
 }

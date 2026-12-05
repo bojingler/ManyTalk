@@ -487,6 +487,18 @@ The record's layout is unchanged; what its code field holds is J1b's (ADR-036 B.
   then, since it belonged to the code the field named before). The interpreter still never reads or
   writes it.
 
+## Amendment (ADR-036 B.10: the code field's mode bit; slice WS-J3b1, 2026-12-05)
+
+The record's layout is unchanged. **Bit 31 of `jit_flush` marks the compiled code's mode**: set
+for code of the `InAttempt` mode (code run inside a transaction's attempt, ADR-036 D.3), clear for
+`Plain` code. Flush counts leave the bit free (`mt-jit`'s process-wide counter is masked to its
+low 31 bits and skips 0, wrapping through the bit), so the field reads as "index `jit_index` of
+flush count `jit_flush & 0x7FFF_FFFF`, in the mode of bit 31". A run of compiled code is one mode:
+its sends stamp the frames they push with its mode's bit, its returns go on in a caller's code
+only where the caller's field carries the same stamp, bit included, and `run_jit`'s look of the
+other mode finds the field stale and looks the frame's code up again. The interpreter still never
+reads or writes it.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

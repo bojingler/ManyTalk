@@ -179,6 +179,43 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   (`MANYTALK_JIT_STATS`' `compiled=0`), while the same doits compile under `--jit on` alone; a
   seeded change that tests the JIT first fails both. `docs/cli.md` says what the two flags do
   together; ADR-022 and ADR-028 record the decision. No code path changed.
+- **The JIT compiles code inside a transaction's attempt, on arm64, behind `--jit on`** (ADR-036
+  D.3 and F's J3, its second part; slice WS-J3b1). A method is compiled once per mode it runs in —
+  `Plain` outside attempts, `InAttempt` inside —, each compilation a code-table entry of its own,
+  and the mode is part of every stamp compiled code trusts: bit 31 of a frame's code field, which
+  a flush count leaves free, marks `InAttempt` code, so that a turn looks up again a frame stamped
+  in the other mode and a compiled return into a caller of the other mode exits (B.10 amended).
+  `run_for` sends an attempt's quanta to `run_in_attempt`, which runs `run_jit::<InAttempt>` with
+  the session's JIT on, outside Level 0 and where the templates compile the mode — macOS on arm64;
+  Windows on x86-64 runs attempts interpreted until slice J3b2 —, else the attempt's own
+  interpreter; a quantum whose process enters or leaves an attempt without a mode switch ends and
+  is dispatched again, and a worker without its JIT runs the mode's own interpreter, never
+  `Plain`'s. `InAttempt` code compares the code epoch (ADR-019 B.10) with the attempt's inline —
+  at an inline cache's hit, after a backward jump's poll, at a sealed binding's read —, a change
+  going to the interpreter, which retries the attempt; its sends miss their caches into the
+  interpreter's send in the attempt's mode (the effect gate on primitives, H.1). A store into an
+  instance variable or an outer temporary is made inline when the attempt's innermost label
+  allocated the object — a window, the label's range of its last hit, copied into the worker's
+  context at the entry and after every call into the runtime — and otherwise through a helper that
+  makes the interpreter's owned store, its undo entry included, leaving the frame as the
+  interpreter would should the code be flushed meanwhile. An attempt's chunk ranges join where
+  chunks lie back to back (ADR-019's C.2 amended), so that the window holds a label's adjoining
+  chunks: of 3 000 stores into an attempt's own collection, 3 go through the helper (2 745 with a
+  range per chunk). Debug builds assert at every entry into compiled code, and wherever a helper
+  goes on in it, that the process is inside an attempt exactly when the code is `InAttempt` code.
+  `MANYTALK_JIT_STATS` counts `attempt_compiled`, `attempt_entries` and `helper_stores`. Tests: the
+  JIT's doits inside attempts (rollbacks, `atomicNested:` layers — discarded after stores into the
+  enclosing label's objects, with and without a shared region's read first, which a window taken
+  from the attempt's own ranges fails —, a non-local return out of one) answer, count their steps
+  and survive collections as the interpreter; the reference executor and a worker without its JIT
+  run attempts interpreted; `atomic:` sent from compiled code goes back to `run_for`; a code change
+  retries an attempt running compiled code; a Level 0 session still runs no compiled code; the
+  mode bit's unit tests and a seeded `Plain` entry inside an attempt, which the assertion stops;
+  the window, the helper's refusal and a flush inside it, and each inline epoch compare, every one
+  with a seeded failure it catches. With the JIT off, its guard rows (read under load:
+  `tx_costs`' attempts' sections, the eight `interp` rows, `Plain` among them, and WS-J0A's two
+  programs) read 0.98 to 1.05 of main's at two layouts, no row above 1.03 at both (RESULTS.md's
+  "J3b1: the flag-off guard rows (WS-J3b1)").
 
 ### Changed
 
@@ -303,7 +340,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   was right, but `manytalk inspect` listed `afterCommit` as not implemented, and the release
   statement test failed on Windows for it. A row now says that it is a placeholder, and nothing
   reads a row's implementation from an address any more
-  ([ADR-021](docs/adr/ADR-021-m7-first-outcome.md)'s notes of the slice).
+  ([ADR-021](docs/adr/ADR-021-m7-first-outcome.md)'s notes of the slice); a release build on the
+  administrator's Windows machine confirmed it (slice WS-W6).
 - **`manytalk mcp`'s `SIGHUP` test says why it cannot run where `SIGHUP` is ignored** (slice
   WS-K62). Under `nohup` the test process ignores `SIGHUP`, the `manytalk mcp` it starts inherits
   that and keeps it ignored (the administrator's decision D139), and the test waited out its limit

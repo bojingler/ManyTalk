@@ -43,6 +43,16 @@
 //! `isb` (the context's and the `Jit`'s `isb` flags ask for either); helpers are entered by jumps
 //! and return by jumps, so that every `call` is paired with its `ret` (C.3's CET note).
 //!
+//! **What slice WS-J3b1 adds** (F's J3, D.3): the `InAttempt` mode compiled on arm64, a method
+//! compiled once per mode it runs in ([`CodeMode`]). The mode is part of the code's identity — a
+//! code-table entry is a method in one mode, each mode with its own index ([`Jit::find_or_add`])
+//! — and of every stamp compiled code trusts: a frame's code field and the context's flush word
+//! carry [`MODE_BIT`] for `InAttempt` code, so that the compiled send's stamp and the compiled
+//! return's check of its caller (B.10) never join code of two modes. A run ([`Jit::run`]) is one
+//! mode; in debug builds every entry and every helper's return into compiled code asserts that
+//! the process's `txn` agrees with the code's mode. x86-64 compiles `Plain` alone until WS-J3b2
+//! ([`COMPILES_IN_ATTEMPT`]).
+//!
 //! **Where the `unsafe` lives** (B.10; ADR-007's amendment of slice WS-J1a): in this crate, the
 //! entry into compiled code ([`Jit::run`]) and the `extern "C"` shims compiled code calls, which
 //! turn the context's raw pointers back into references for the runtime's half — a safe trait,
@@ -183,6 +193,48 @@ pub(crate) const NO_SITE: u64 = u64::MAX;
 /// while the helper ran).
 pub(crate) const ABORT: u64 = u64::MAX;
 
+/// The mode compiled code runs in (ADR-036 D.3; slice WS-J3b1), a compile-time parameter of the
+/// templates as `M` is of the interpreter's `step::<M>`: a method is compiled once per mode it
+/// runs in, each compilation a code-table entry of its own. `Plain` outside transactions,
+/// `InAttempt` inside a transaction's attempt (ADR-019 C.1); Level 0's modes are never compiled
+/// (D.4 (b)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum CodeMode {
+    /// Outside transactions (D.1).
+    Plain = 0,
+    /// Inside a transaction's attempt (D.3).
+    InAttempt = 1,
+}
+
+impl CodeMode {
+    /// The bit a frame's code field (`Frame::jit_flush`) and the context's flush word carry for
+    /// code of this mode: [`MODE_BIT`] for `InAttempt`, none for `Plain`.
+    pub const fn bit(self) -> u32 {
+        match self {
+            CodeMode::Plain => 0,
+            CodeMode::InAttempt => MODE_BIT,
+        }
+    }
+
+    /// The mode's index into per-mode tables.
+    const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// The mode's bit in a frame's code field (ADR-036 B.10 as slice WS-J3b1 amends it): bit 31 of
+/// `Frame::jit_flush`, which a flush count never carries (`next_flush_count` masks it), set for
+/// `InAttempt` code. A frame stamped in one mode reads as stale to the other — the interpreter's
+/// turn looks its code up again, a compiled return into it exits —, so no stamp joins code of two
+/// modes.
+pub const MODE_BIT: u32 = 1 << 31;
+
+/// Whether this build's templates compile the `InAttempt` mode: arm64's since slice WS-J3b1;
+/// x86-64's from WS-J3b2 on, until then a process inside an attempt runs interpreted there
+/// (`mt-interp`'s `run_in_attempt`).
+pub const COMPILES_IN_ATTEMPT: bool = cfg!(not(target_arch = "x86_64"));
+
 /// The receiver's key of an immediate `oop` in the inline caches, `None` for a reference, the
 /// null word or a deferred one (the runtime keys a reference by its class index): its class's
 /// tag with [`IMMEDIATE_KEY`] — a SmallInteger's one bit, whatever its value's low bits.
@@ -227,12 +279,12 @@ pub struct Region {
 #[repr(align(128))]
 struct Executing(AtomicBool);
 
-/// The code table: entries by index, an index by identity hash, the inline caches' sites
-/// numbered so far.
+/// The code table: entries by index, an index by identity hash for each mode ([`CodeMode`]), the
+/// inline caches' sites numbered so far.
 #[derive(Default)]
 struct Table {
     entries: Vec<Entry>,
-    index: HashIndex,
+    index: [HashIndex; 2],
     sites: u32,
     /// A flush took the table back and waits for the moment no worker executes compiled code to
     /// take the code's space back (compilations wait meanwhile).
@@ -302,10 +354,11 @@ impl HashIndex {
 }
 
 /// One entry of the code table, found by its method's identity hash (H1, stable across moves:
-/// ADR-001) in the table's index: its code once compiled. The runtime keeps the entry's method
-/// and bytecodes beside, at the same index, held weakly (B.2).
+/// ADR-001) in its mode's index: its code in that mode once compiled. The runtime keeps the
+/// entry's method and bytecodes beside, at the same index, held weakly (B.2).
 struct Entry {
     state: State,
+    mode: CodeMode,
 }
 
 /// What a code-table entry holds.
@@ -369,6 +422,8 @@ struct Compiled {
     generation: u64,
     /// Its first send site's number in the inline caches.
     sites: u32,
+    /// The mode it was compiled for.
+    mode: CodeMode,
 }
 
 /// One inline cache (B.6): a send site's last resolution in one worker, as data — the receiver's
@@ -419,11 +474,19 @@ static FLUSH_COUNTS: AtomicU32 = AtomicU32::new(1);
 
 fn next_flush_count() -> u32 {
     loop {
-        let n = FLUSH_COUNTS.fetch_add(1, Ordering::Relaxed);
-        if n != 0 {
+        if let Some(n) = flush_count_of(FLUSH_COUNTS.fetch_add(1, Ordering::Relaxed)) {
             return n;
         }
     }
+}
+
+/// The flush count a raw counter value gives (slice WS-J3b1): its bits below [`MODE_BIT`], which
+/// the mode's bit leaves free; `None` for 0. The process-wide counter wraps through the bit (the
+/// review's note 8: a loop skipping it would spin 2^31 times once the counter reached it), so a
+/// count recurs after 2^31 tables and flushes, where it recurred after 2^32 before.
+fn flush_count_of(raw: u32) -> Option<u32> {
+    let n = raw & !MODE_BIT;
+    (n != 0).then_some(n)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -536,7 +599,7 @@ impl Region {
     pub fn flush(&self) {
         let mut table = lock(&self.table);
         table.entries.clear();
-        table.index = HashIndex::default();
+        table.index = Default::default();
         table.sites = 0;
         table.rewind_pending = true;
         self.flush.store(next_flush_count(), Ordering::SeqCst);
@@ -707,6 +770,51 @@ pub trait Runtime {
         let _ = (jit, process);
         None
     }
+
+    /// What `InAttempt` code reads of `process`'s attempt (slice WS-J3b1), taken at the entry and
+    /// after every helper: [`AttemptView`]. The default knows nothing
+    /// ([`AttemptView::UNKNOWN`]): every inline compare fails and every store goes out of line.
+    fn attempt_view(&mut self, process: &Process) -> AttemptView {
+        let _ = process;
+        AttemptView::UNKNOWN
+    }
+
+    /// The owned store of `InAttempt` code that missed its window (slice WS-J3b1; ADR-019 C.2,
+    /// C.3): `value` into slot `slot` of `object`, whose write the barrier admitted — or an outer
+    /// context, which the runtime writes on the program's behalf —, through the attempt's mode,
+    /// its old contents undo-logged unless the innermost label allocated the object, as the
+    /// interpreter's `rt_set_owned_slot` stores. `true` when stored; `false`, nothing stored, for
+    /// any fault, and the interpreter executes the instruction again. Allocates nothing managed:
+    /// no collection runs. The default stores nothing.
+    fn owned_store(&mut self, process: &mut Process, object: Oop, slot: usize, value: Oop) -> bool {
+        let _ = (process, object, slot, value);
+        false
+    }
+}
+
+/// What `InAttempt` code reads of its process's attempt (ADR-036 D.3; slice WS-J3b1), copied into
+/// the worker's context at the entry and after every helper call — the only places where the
+/// attempt's record or its label's ranges change while compiled code runs: a stamp moves, a
+/// collection runs, a layer opens only in Rust, inside a call (ADR-036's notes of the slice).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttemptView {
+    /// The code-modification epoch the attempt began under (ADR-019 B.10), which compiled code
+    /// compares with the session's at an inline cache's hit, a backward jump and a sealed
+    /// binding's read: a change goes to the interpreter, whose step retries the attempt.
+    pub code_epoch: u64,
+    /// The window: `[start, end)`, addresses the innermost open label allocated, read under the
+    /// worker's current stamp — the range of the label's last hit —, `(0, 0)` for none. A store
+    /// into an object inside it needs no undo entry (the label's discard takes the object away)
+    /// and is made inline; any other goes to [`Runtime::owned_store`].
+    pub owned: (u64, u64),
+}
+
+impl AttemptView {
+    /// Nothing known: an epoch no session reaches, so that every compare fails, and no window.
+    pub const UNKNOWN: AttemptView = AttemptView {
+        code_epoch: u64::MAX,
+        owned: (0, 0),
+    };
 }
 
 /// A place compiled code may be entered at (B.1): an entry point of one compiled method or block
@@ -721,6 +829,14 @@ pub struct EntryPoint {
     reserve: u32,
     table: u32,
     index: u32,
+    mode: CodeMode,
+}
+
+impl EntryPoint {
+    /// The mode of the code it enters (slice WS-J3b1).
+    pub fn mode(&self) -> CodeMode {
+        self.mode
+    }
 }
 
 /// The counts a report gives (ADR-036 E.5's "read beside"): code compiled, exits by cause, the
@@ -729,6 +845,8 @@ pub struct EntryPoint {
 pub struct Stats {
     /// Methods and blocks compiled.
     pub compiled: u64,
+    /// Of them, compiled in the `InAttempt` mode (slice WS-J3b1).
+    pub attempt_compiled: u64,
     /// Compilations refused (the method runs interpreted).
     pub refused: u64,
     /// The compiled methods' bytecodes, in bytes.
@@ -739,6 +857,8 @@ pub struct Stats {
     pub compile_ns: u64,
     /// Entries into compiled code from `run_jit`.
     pub entries: u64,
+    /// Of them, into `InAttempt` code (slice WS-J3b1).
+    pub attempt_entries: u64,
     /// Entries refused by [`Jit::run`]'s check (the frame not as the code expects).
     pub not_entered: u64,
     /// Interpreter steps `run_jit` executed between entries (counted by the runtime).
@@ -748,6 +868,9 @@ pub struct Stats {
     /// Sends compiled code made through the send helper (inline caches' misses, sends without a
     /// cache, `sendSpecial`'s cases without a fast path).
     pub helper_sends: u64,
+    /// Stores of `InAttempt` code outside its window, made through the runtime
+    /// (`helper_store`; slice WS-J3b1).
+    pub helper_stores: u64,
     /// Callees the send helper entered directly in compiled code.
     pub entered: u64,
     /// Inline caches filled.
@@ -762,17 +885,20 @@ impl Stats {
     /// Adds `other` into `self`.
     pub fn add(&mut self, other: &Stats) {
         self.compiled += other.compiled;
+        self.attempt_compiled += other.attempt_compiled;
         self.refused += other.refused;
         self.bytecode_bytes += other.bytecode_bytes;
         self.code_bytes += other.code_bytes;
         self.compile_ns += other.compile_ns;
         self.entries += other.entries;
+        self.attempt_entries += other.attempt_entries;
         self.not_entered += other.not_entered;
         self.interpreted += other.interpreted;
         for (a, b) in self.exits.iter_mut().zip(other.exits.iter()) {
             *a += b;
         }
         self.helper_sends += other.helper_sends;
+        self.helper_stores += other.helper_stores;
         self.entered += other.entered;
         self.ic_fills += other.ic_fills;
         self.mirrored += other.mirrored;
@@ -789,7 +915,7 @@ impl Stats {
         let mut s = format!(
             "compiled={} refused={} bytecode_bytes={} code_bytes={} compile_ns={} entries={} \
              not_entered={} interpreted={} helper_sends={} entered={} ic_fills={} mirrored={} \
-             flushes={}",
+             flushes={} attempt_compiled={} attempt_entries={} helper_stores={}",
             self.compiled,
             self.refused,
             self.bytecode_bytes,
@@ -803,6 +929,9 @@ impl Stats {
             self.ic_fills,
             self.mirrored,
             self.flushes,
+            self.attempt_compiled,
+            self.attempt_entries,
+            self.helper_stores,
         );
         for (name, n) in EXIT_NAMES.iter().zip(self.exits.iter()).skip(1) {
             s.push_str(&format!(" exit_{name}={n}"));
@@ -841,7 +970,8 @@ pub struct Jit {
     flush: u32,
     mirror: Vec<Option<Arc<Compiled>>>,
     conts: Vec<ContTable>,
-    local: HashIndex,
+    /// This worker's copy of the table's indexes, one per mode.
+    local: [HashIndex; 2],
     ic: Vec<IcEntry>,
     /// The generation this worker's instruction stream is synchronised at (B.6).
     synced: u64,
@@ -874,7 +1004,7 @@ impl Jit {
             region,
             mirror: Vec::new(),
             conts: Vec::new(),
-            local: HashIndex::default(),
+            local: Default::default(),
             ic: Vec::new(),
             synced: 0,
             // The first entry synchronises the instruction stream.
@@ -896,6 +1026,23 @@ impl Jit {
         self.flush
     }
 
+    /// The stamp a frame's code field (`Frame::jit_flush`) carries for code of `mode` under this
+    /// worker's flush count: the count with the mode's bit ([`CodeMode::bit`]; slice WS-J3b1), as
+    /// a compiled send stamps its callee's frame and a compiled return compares its caller's.
+    #[inline]
+    pub fn stamp(&self, mode: CodeMode) -> u32 {
+        self.flush | mode.bit()
+    }
+
+    /// The code-table index frame `frame`'s code field names for code of `mode`, while it carries
+    /// [`stamp`](Self::stamp)`(mode)`; `None` for a field of another flush count or of the other
+    /// mode — a frame stamped by `Plain` code is looked up again by an `InAttempt` turn, and the
+    /// reverse (slice WS-J3b1) — or never stamped.
+    #[inline]
+    pub fn current(&self, frame: &Frame, mode: CodeMode) -> Option<u32> {
+        (frame.jit_flush == self.stamp(mode)).then_some(frame.jit_index)
+    }
+
     /// Whether code is compiled with the exit stress.
     pub fn stress(&self) -> bool {
         self.region.stress
@@ -908,7 +1055,7 @@ impl Jit {
         if flush != self.flush {
             self.mirror.clear();
             self.conts.clear();
-            self.local = HashIndex::default();
+            self.local = Default::default();
             self.ic.clear();
             self.flush = flush;
         }
@@ -927,16 +1074,20 @@ impl Jit {
     }
 
     /// The code-table index of the method or block of identity hash `hash` that `is_it` accepts
-    /// (the runtime compares the method it keeps at the index), added when absent: `add` records
-    /// the method at the new index under the table's lock and answers whether it had room.
+    /// (the runtime compares the method it keeps at the index) in mode `mode`, added when absent:
+    /// `add` records the method at the new index under the table's lock and answers whether it had
+    /// room. Each mode has its own index (slice WS-J3b1), so a lookup of one mode never answers
+    /// the other's entry of the same method.
     pub fn find_or_add(
         &mut self,
         hash: u32,
+        mode: CodeMode,
         is_it: impl Fn(u32) -> bool,
         add: impl FnOnce(u32) -> bool,
     ) -> Lookup {
         self.sync();
-        if let Some(idx) = self.local.find(hash, &is_it) {
+        let m = mode.index();
+        if let Some(idx) = self.local[m].find(hash, &is_it) {
             return Lookup::Found(idx);
         }
         let region = Arc::clone(&self.region);
@@ -947,8 +1098,8 @@ impl Jit {
             self.sync();
             return Lookup::Full;
         }
-        if let Some(idx) = table.index.find(hash, &is_it) {
-            self.local.insert(hash, idx);
+        if let Some(idx) = table.index[m].find(hash, &is_it) {
+            self.local[m].insert(hash, idx);
             return Lookup::Found(idx);
         }
         // A flush waiting for its rewind: taken now if no worker executes compiled code.
@@ -967,9 +1118,10 @@ impl Jit {
         }
         table.entries.push(Entry {
             state: State::Uncompiled,
+            mode,
         });
-        table.index.insert(hash, idx);
-        self.local.insert(hash, idx);
+        table.index[m].insert(hash, idx);
+        self.local[m].insert(hash, idx);
         Lookup::Found(idx)
     }
 
@@ -1054,16 +1206,20 @@ impl Jit {
         if region.flush_count() != self.flush {
             return Err(CompileError::RegionFull);
         }
-        match table.entries.get(idx as usize).map(|e| e.state.clone()) {
-            Some(State::Compiled(record)) => {
+        let mode = match table
+            .entries
+            .get(idx as usize)
+            .map(|e| (e.state.clone(), e.mode))
+        {
+            Some((State::Compiled(record), _)) => {
                 drop(table);
                 self.stats.mirrored += 1;
                 self.hold(idx, record);
                 return Ok(());
             }
-            Some(State::Refused) | None => return Err(CompileError::Unverified),
-            Some(State::Uncompiled) => {}
-        }
+            Some((State::Refused, _)) | None => return Err(CompileError::Unverified),
+            Some((State::Uncompiled, mode)) => mode,
+        };
         if table.rewind_pending && !region.try_rewind(&mut table) {
             return Err(CompileError::RegionFull);
         }
@@ -1076,6 +1232,7 @@ impl Jit {
             region.helper,
             helper_addresses(),
             sites,
+            mode,
         );
         self.stats.compile_ns += u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let out = match compiled {
@@ -1134,11 +1291,15 @@ impl Jit {
             max_depth: out.max_depth,
             generation,
             sites,
+            mode,
         });
         table.entries[idx as usize].state = State::Compiled(Arc::clone(&record));
         table.sites = end;
         drop(table);
         self.stats.compiled += 1;
+        if mode == CodeMode::InAttempt {
+            self.stats.attempt_compiled += 1;
+        }
         self.stats.bytecode_bytes += info.bytecodes.len() as u64;
         self.stats.code_bytes += out.bytes.len() as u64;
         self.hold(idx, record);
@@ -1161,6 +1322,7 @@ impl Jit {
             reserve: code.max_depth + 1,
             table: self.flush,
             index: idx,
+            mode: code.mode,
         })
     }
 
@@ -1269,6 +1431,19 @@ impl Jit {
             self.stats.not_entered += 1;
             return None;
         }
+        // ADR-036 D.2, D.3 (slice WS-J3b1): a run is one mode, its code's, and inside an attempt
+        // exactly when the process is.
+        debug_assert_eq!(
+            process.txn.is_some(),
+            at.mode == CodeMode::InAttempt,
+            "compiled code of the {:?} mode entered for a process {} an attempt",
+            at.mode,
+            if process.txn.is_some() {
+                "inside"
+            } else {
+                "outside"
+            },
+        );
         self.on_this_thread();
         let view = rt.view()?;
         // The room the code's deepest point needs above the entry's operands (the code checks no
@@ -1276,16 +1451,22 @@ impl Jit {
         process.stack.reserve(at.reserve as usize);
         let mut ctx = Ctx::new(budget);
         ctx.reserve = at.reserve as usize;
-        ctx.flush = u64::from(self.flush);
+        // The mode's bit beside the flush count (slice WS-J3b1): the compiled send's stamp of its
+        // callee's frame and the compiled return's check of its caller's carry it.
+        ctx.flush = u64::from(self.flush | at.mode.bit());
         ctx.lend(process);
         ctx.lend_jit(self);
         ctx.take(&view);
+        ctx.take_attempt(process, rt);
         if !self.enter_code(at.table) {
             self.stats.not_entered += 1;
             return None;
         }
         ctx.isb = u64::from(std::mem::take(&mut self.isb));
         self.stats.entries += 1;
+        if at.mode == CodeMode::InAttempt {
+            self.stats.attempt_entries += 1;
+        }
         let trampoline = self.region.trampoline;
         ctx.process = std::ptr::from_mut(process);
         // SAFETY: only the trait object's lifetime is erased; the pointer is used by the shims
@@ -1398,7 +1579,9 @@ pub(crate) struct Ctx {
     pub(crate) conts: usize,
     /// Their count.
     pub(crate) conts_len: usize,
-    /// The flush count the worker's code and caches belong to.
+    /// The flush count the worker's code and caches belong to, with the running code's mode's bit
+    /// ([`MODE_BIT`] for `InAttempt`; slice WS-J3b1): the stamp compiled sends write into their
+    /// callees' frames and the value compiled returns compare their callers' with.
     pub(crate) flush: u64,
     /// 1 when the process's handler list is empty (a compiled return links only then).
     pub(crate) handlers_empty: u64,
@@ -1407,6 +1590,12 @@ pub(crate) struct Ctx {
     /// The room above the value stack's length reserved again after every call of the runtime:
     /// the running code's deepest point, written by compiled code before every helper call.
     pub(crate) reserve: usize,
+    /// `InAttempt` code's copy of its attempt's code epoch ([`AttemptView::code_epoch`]; slice
+    /// WS-J3b1), taken at the entry and after every helper.
+    pub(crate) attempt_epoch: u64,
+    /// `InAttempt` code's window ([`AttemptView::owned`]), its start and end.
+    pub(crate) own_lo: u64,
+    pub(crate) own_hi: u64,
     /// The budget at the last synchronisation of `Process.steps`.
     synced_budget: i64,
     /// The record `frame_top` names when a helper left no frame: compiled code's reload reads it
@@ -1459,6 +1648,9 @@ impl Ctx {
             handlers_empty: 0,
             isb: 0,
             reserve: 0,
+            attempt_epoch: AttemptView::UNKNOWN.code_epoch,
+            own_lo: 0,
+            own_hi: 0,
             synced_budget: budget,
             empty: Frame::new(FrameKind::Method, Oop::NULL, 0, 0, Oop::NULL),
             process: std::ptr::null_mut(),
@@ -1504,6 +1696,30 @@ impl Ctx {
         self.code_epoch = std::ptr::from_ref(view.code_epoch) as usize;
     }
 
+    /// What `InAttempt` code reads of its attempt, taken from the runtime (slice WS-J3b1): at the
+    /// entry and after every helper call, for `InAttempt` code alone.
+    fn take_attempt(&mut self, process: &Process, rt: &mut dyn Runtime) {
+        if self.mode() == CodeMode::InAttempt {
+            let view = rt.attempt_view(process);
+            self.attempt_epoch = view.code_epoch;
+            (self.own_lo, self.own_hi) = view.owned;
+        }
+    }
+
+    /// The flush count of the code running ([`flush`](Self::flush) without the mode's bit).
+    fn table(&self) -> u32 {
+        self.flush as u32 & !MODE_BIT
+    }
+
+    /// The mode of the code running (the mode's bit in [`flush`](Self::flush)).
+    fn mode(&self) -> CodeMode {
+        if self.flush as u32 & MODE_BIT == 0 {
+            CodeMode::Plain
+        } else {
+            CodeMode::InAttempt
+        }
+    }
+
     /// Adds the steps compiled code charged since the last synchronisation to `Process.steps`.
     fn sync(&mut self, process: &mut Process) {
         let charged = self.synced_budget - self.budget;
@@ -1517,12 +1733,14 @@ impl Ctx {
 pub(crate) struct Helpers {
     pub(crate) create_block: usize,
     pub(crate) send: usize,
+    pub(crate) store: usize,
 }
 
 fn helper_addresses() -> Helpers {
     Helpers {
         create_block: helper_create_block as *const () as usize,
         send: helper_send as *const () as usize,
+        store: helper_store as *const () as usize,
     }
 }
 
@@ -1582,11 +1800,14 @@ fn back_into_code(
         // A runtime that gives no view now: compiled code exits at once, reading no heap word.
         None => u64::from(EXIT_RESULT),
     };
+    // The attempt's epoch and window again (slice WS-J3b1): the call may have moved the worker's
+    // stamp, collected, opened or closed a layer.
+    ctx.take_attempt(process, rt);
     // Out of compiled code at once — the run's end kept (the review of 038eee19: a send that
     // ended the run during a flush answered `flushed`) — when the region was flushed during the
     // call, or the JIT the runtime was lent is no longer one of the context's flush count (a safe
     // runtime may swap it: its caches and continuations may name code the flush took back).
-    let flush = ctx.flush as u32;
+    let flush = ctx.table();
     if jit.flush != flush || !jit.enter_code(flush) {
         let cause = if answer == u64::from(EXIT_RESULT) {
             EXIT_RESULT
@@ -1598,6 +1819,21 @@ fn back_into_code(
             b: u64::from(cause),
         };
     }
+    // ADR-036 D.2, D.3 (slice WS-J3b1; the review's finding 3): where execution goes on in
+    // compiled code — the helper's answer 0 or a callee's code —, the process is inside an attempt
+    // exactly when the running code is `InAttempt` code. An answer that leaves compiled code
+    // asserts nothing: a send of `atomic:` from `Plain` code ends the run with `txn` set.
+    debug_assert!(
+        !(answer == 0 || answer >= EXIT_CAUSES as u64)
+            || process.txn.is_some() == (ctx.mode() == CodeMode::InAttempt),
+        "a helper went on in {:?} code for a process {} an attempt",
+        ctx.mode(),
+        if process.txn.is_some() {
+            "inside"
+        } else {
+            "outside"
+        },
+    );
     // B.6 on this thread (the re-review of def8e510): a runtime may have run the JIT it was lent
     // on another thread meanwhile, whose record of the generation it synchronised at is not this
     // thread's.
@@ -1645,6 +1881,58 @@ unsafe extern "C" fn helper_create_block(ctx: *mut Ctx, literal: u64, depth: u64
     // is its length), and compiled code checks no capacity of its own here. One compare where the
     // room is there.
     process.stack.reserve(ctx.reserve);
+    back_into_code(ctx, process, rt, jit, 0)
+}
+
+/// The owned store's helper (slice WS-J3b1; ADR-019 C.2, C.3): `InAttempt` code's store whose
+/// object lies outside its window, the top of the value stack into slot `slot` of `object`
+/// through [`Runtime::owned_store`] — the receiver's instance variable after the barrier's
+/// admission, or an outer context's temporary. `next` is the instruction's following `pc`, bit
+/// 32 set for a store that pops. Compiled code charged the instruction and wrote the frame's `pc`
+/// as the instruction's before the call (`createBlock`'s discipline, ADR-036's notes of the
+/// slice), so that an exit at the helper's return — a flush meanwhile — leaves the frame as the
+/// interpreter would: on a store the helper pops and advances the `pc` to `next`, and `0` goes
+/// on; on a refusal nothing is stored, the instruction's charge is given back and
+/// [`EXIT_STEP_MISS`] leaves the instruction to the interpreter. No collection runs here.
+///
+/// # Safety
+///
+/// As [`helper_create_block`]'s.
+unsafe extern "C" fn helper_store(ctx: *mut Ctx, object: u64, slot: u64, next: u64) -> Answer {
+    // SAFETY: the function's contract is `parts`'.
+    let (ctx, process, rt, jit) = unsafe { parts(ctx) };
+    jit.leave_code();
+    ctx.sync(process);
+    jit.stats.helper_stores += 1;
+    let frames = process.frames.len();
+    let before = process.frames.last().map(|f| (f.base, f.num_temps, f.kind));
+    let depth = process.stack.len();
+    let stored = match process.stack.last().copied() {
+        Some(value) => rt.owned_store(process, Oop::from_raw(object), slot as usize, value),
+        None => false,
+    };
+    if !stored {
+        // Nothing stored: the instruction's charge back (its earlier instructions' stays), the
+        // frame's `pc` the instruction's, the interpreter's step executing it from its start.
+        ctx.budget += 1;
+        ctx.sync(process);
+        return back_into_code(ctx, process, rt, jit, u64::from(EXIT_STEP_MISS));
+    }
+    // A store made is never left to the interpreter to make again (its undo entry would log the
+    // new contents as the old): the contract is the frames and the operands as they were.
+    assert!(
+        process.frames.len() == frames
+            && process.frames.last().map(|f| (f.base, f.num_temps, f.kind)) == before
+            && process.stack.len() == depth,
+        "the runtime's owned_store left the frames or the operands otherwise than the JIT's \
+         contract says (slice WS-J3b1)"
+    );
+    if next >> 32 != 0 {
+        process.stack.pop();
+    }
+    if let Some(frame) = process.frames.last_mut() {
+        frame.pc = next as u32;
+    }
     back_into_code(ctx, process, rt, jit, 0)
 }
 
@@ -1710,12 +1998,15 @@ unsafe extern "C" fn helper_send(
                         let plain_method = process.frames.last().is_some_and(|f| {
                             f.kind == FrameKind::Method && f.marker == Marker::None
                         });
+                        // The callee's code is the running code's mode (the runtime's look is the
+                        // run's mode): what the context's stamp says of the frames it pushes.
+                        debug_assert_eq!(at.mode, ctx.mode(), "a callee of another mode");
                         // Not after a flush inside the call: the site's number is the old
                         // table's.
                         if let Some(fill) = fill
                             && site != NO_SITE
                             && plain_method
-                            && u64::from(jit.flush) == ctx.flush
+                            && jit.flush == ctx.table()
                         {
                             jit.fill_ic(site, fill, &at, arity);
                         }

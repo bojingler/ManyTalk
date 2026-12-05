@@ -50557,6 +50557,150 @@ numbers (1 ± σ). The empty transaction's 10 ns more an attempt (782.5 against 
 that spread, is the size of the slice's added work per attempt — four kept entries looked at on
 attach and the label's entry dropped at the commit —, not looked into further (D75).
 
+## J3b1: the flag-off guard rows (WS-J3b1)
+
+ADR-036 F's J3, its second part (D.3): the `InAttempt` mode compiled on arm64, behind `--jit on`,
+off by default. With the JIT off the build changes in four places: `run_for`'s attempts' arm calls
+`run_in_attempt`, an out-of-line function that tests the session's JIT flag before it runs
+`run_mode::<InAttempt>`; the code table's index is one per mode; a flush count is masked to
+31 bits; and, since the slice's second commit, an attempt's chunk ranges join where chunks touch at
+every refresh (ADR-019's C.2 amended), one pass over them, fewer to search after it. These rows
+read what that costs the interpreter; the last reaches the attempts' rows alone.
+
+**Fixed before the first timed number** (the slice's records, 2026-12-05 11:10; the integrator's
+word of 10:43, after the design's review): J1's rule — the rows `platform_costs`' eight `interp`
+rows, `Plain` among them (`tx_costs`' loop verbatim), and WS-J0A's two programs (the compiler over
+`OrderedCollection`'s methods, json's rendering and parsing), each doit's own clock — and, added
+by the review, **`tx_costs`' sections under `--jit off`**, the attempts' rows the flag-off path
+reaches through `run_in_attempt`; the arms — main's release build of the slice's base,
+`ca011c3f`, against the slice's with the JIT off, at L0 and L1, medians of five, the arms
+alternating run by run; the rule — **a row above 1.03 at both layouts is flagged** to the
+integrator, who takes it to the administrator. The hold is the integrator's to book, after the
+slice's code review, under D164 (8)'s rule on the release machine; WS-J0A's attempt rows with the
+JIT on and off are J3b3's readings, not these.
+
+**A first hold, void** (2026-12-05; its arms main `ca011c3f` and the review's fixes, `ea6b739f`,
+release builds of `git archive`s at L0 and L1, one image built byte for byte by every arm, every
+command under `--jit off` and `MANYTALK_JIT=off`). The slot opened at 13:20; no 60 s ran below
+5 %, so after 30 minutes the hold waited under D150's form and took the measuring lock at 13:54:07
+(the floor's median 5.26 %). From 14:00 a system media-analysis daemon ran at about three cores
+(total CPU 25 to 30 %), two settle guards in a row found no reading below 10 %, and the hold was
+void at 14:02:06, the lock released. It had read, under the reference executor, `loop` and `send`
+(five rounds) and `SmallInteger` (three): slice over base 0.968 and 0.978, 0.977 and 1.002, 0.973
+and 0.994 at L0 and L1, 106 of 118 runs marked — not readings under the rule, kept for the record.
+
+**The hold** (2026-12-05 15:54 to 16:40, under D150's form; the same arms, rule and driver, run by
+the integrator after a session restart ended the slot's first wait before any lock). No 60 s ran
+below 5 % — another `manytalk` process, not the hold's, read about 6 % (the integrator's record) —
+so after 30 minutes the hold waited under D150's form and took the measuring lock at 16:26:40 (the
+floor's median 4.49 %): `tx_costs` first (300 s), then the rows under the reference executor,
+until the slot's end (16:40) deferred the rest at 16:39:41, the lock held 805 s. The load through
+the runs: total CPU every 10 s a median of 7.0 % (5 to 19 %), the measured process's own core
+(6.25 %) included. 91 timed runs, 45 read at 5 % or more and run again (42 of the repeats still
+marked); every command answered status 0. Every reading is under load, as D150's form says.
+
+**What it did not read.** Of the reference executor's ten rows `loop`, `send`, `SmallInteger` and
+`Float` ran five rounds and `object` two or three; `Array`, `garbage`, `Plain` and the two programs
+were deferred at the slot's end, as was the part on one worker, which was to run only if it fit.
+
+| row (ms, the doit's own clock) | layout | base `ca011c3f` | σ | `ea6b739f` off | off / base |
+|---|---|---:|---:|---:|---:|
+| `loop` | L0 | 277 | 2.4 % | 271 | 0.978 |
+| `loop` | L1 | 273 | 1.0 % | 274 | 1.004 |
+| `send` | L0 | 505 | 1.3 % | 500 | 0.990 |
+| `send` | L1 | 505 | 1.2 % | 495 | 0.980 |
+| `SmallInteger` | L0 | 330 | 1.6 % | 326 | 0.988 |
+| `SmallInteger` | L1 | 327 | 2.0 % | 326 | 0.997 |
+| `Float` | L0 | 543 | 1.4 % | 548 | 1.009 |
+| `Float` | L1 | 543 | 0.6 % | 546 | 1.006 |
+| `object` (two or three rounds) | L0 | 264 | 0.2 % | 267 | 1.011 |
+| `object` (two or three rounds) | L1 | 262 | 0.6 % | 260 | 0.992 |
+
+`tx_costs`' attempts' sections under `MANYTALK_JIT=off` (the twins' medians of five, ms; the
+failures' µs per failure), the four builds round by round:
+
+| measurement | layout | outside: base, slice | ratio | inside: base, slice | ratio |
+|---|---|---:|---:|---:|---:|
+| an empty transaction (400 000 × 1) | L0 | 27, 27 | 1.000 | 336, 345 | 1.027 |
+| an empty transaction | L1 | 27, 27 | 1.000 | 331, 335 | 1.012 |
+| owned write, first in the attempt (3 000 × 1 000) | L0 | 596, 586 | 0.983 | 684, 680 | 0.994 |
+| owned write, first | L1 | 589, 586 | 0.995 | 686, 696 | 1.015 |
+| owned write, repeated (3 000 × 1 000) | L0 | 587, 594 | 1.012 | 661, 655 | 0.991 |
+| owned write, repeated | L1 | 599, 590 | 0.985 | 663, 668 | 1.008 |
+| owned read (3 000 × 1 000) | L0 | 547, 547 | 1.000 | 587, 577 | 0.983 |
+| owned read | L1 | 541, 550 | 1.017 | 579, 587 | 1.014 |
+| `SharedStorage` read (2 000 × 1 000) | L0 | 260, 271 | 1.042 | 293, 298 | 1.017 |
+| `SharedStorage` read | L1 | 262, 260 | 0.992 | 295, 309 | 1.047 |
+| `SharedStorage` write (2 000 × 1 000) | L0 | 456, 462 | 1.013 | 515, 516 | 1.002 |
+| `SharedStorage` write | L1 | 461, 458 | 0.993 | 517, 523 | 1.012 |
+| `var` class variable read (2 000 × 1 000) | L0 | 369, 381 | 1.033 | 403, 405 | 1.005 |
+| `var` class variable read | L1 | 370, 375 | 1.014 | 403, 407 | 1.010 |
+| `var` class variable write (2 000 × 1 000) | L0 | 399, 405 | 1.015 | 422, 414 | 0.981 |
+| `var` class variable write | L1 | 409, 401 | 0.980 | 427, 418 | 0.979 |
+| class-side `var` slot read (2 000 × 1 000) | L0 | 381, 397 | 1.042 | 414, 421 | 1.017 |
+| class-side `var` slot read | L1 | 387, 386 | 0.997 | 414, 418 | 1.010 |
+| class-side `var` slot write (2 000 × 1 000) | L0 | 513, 503 | 0.981 | 521, 531 | 1.019 |
+| class-side `var` slot write | L1 | 505, 507 | 1.004 | 523, 526 | 1.006 |
+| `Error signal:` (20 000 failures, µs) | L0 | 1.30, 1.30 | 1.000 | 15.60, 15.65 | 1.003 |
+| `Error signal:` | L1 | 1.30, 1.35 | 1.038 | 15.50, 15.80 | 1.019 |
+| a payload of 0 elements (µs) | L0 | 2.30, 2.30 | 1.000 | 18.2, 18.4 | 1.011 |
+| a payload of 0 elements | L1 | 2.25, 2.30 | 1.022 | 18.0, 18.0 | 1.000 |
+| a payload of 64 elements (µs) | L0 | 2.20, 2.15 | 0.977 | 18.90, 19.05 | 1.008 |
+| a payload of 64 elements | L1 | 2.20, 2.15 | 0.977 | 19.0, 18.6 | 0.979 |
+| a payload of 1 024 elements (µs) | L0 | 2.25, 2.20 | 0.978 | 28.7, 28.7 | 1.000 |
+| a payload of 1 024 elements | L1 | 2.20, 2.20 | 1.000 | 28.6, 28.6 | 1.000 |
+
+**The rule: no row flagged.** The reference executor's rows read 0.978 to 1.011 of the base's. The
+attempts' rows read 0.979 to 1.047 inside and 0.977 to 1.042 outside; the five above 1.03 are so
+at one layout alone — `SharedStorage` read inside at L1 (1.047; L0 1.017) and outside at L0
+(1.042; L1 0.992), the class-side `var` slot read outside at L0 (1.042; L1 0.997), the `var` class
+variable read outside at L0 (1.033; L1 1.014), and `Error signal:` outside at L1 (1.038; 1.30 µs
+against 1.35, the report's resolution) —, three of the five in the twins outside an attempt. The
+empty transaction, which passes `run_in_attempt` once an attempt, reads 1.027 and 1.012: 22 and
+10 ns an attempt more, the size of the spread J3a read there (1.012). `Plain`, `Array`, `garbage`
+and the two programs are unread by this hold.
+
+**The rows left** (2026-12-05 17:40 to 18:20, under D150's form; the same arms, rule and driver,
+the integrator's word: `run_for`'s dispatch, which the slice changes, is on every quantum's path).
+No 60 s ran below 5 %, so after 30 minutes the hold waited under D150's form and took the measuring
+lock at 18:11:41 (the floor's median 6.10 %), releasing it at 18:18:43 before the slot's end; the
+load through the runs a median of 7.0 % (4 to 12 %), the measured process's own core included. 80
+timed runs, 22 read at 5 % or more and run again (20 of the repeats still marked); every command
+answered status 0. `Plain`, `Array`, `garbage` and `object` ran five rounds; the compiler and json
+were deferred at the slot's end, unread.
+
+| row (ms, the doit's own clock) | layout | base `ca011c3f` | σ | `ea6b739f` off | off / base |
+|---|---|---:|---:|---:|---:|
+| `Plain` | L0 | 2 228 | 0.8 % | 2 253 | 1.011 |
+| `Plain` | L1 | 2 250 | 0.7 % | 2 252 | 1.001 |
+| `Array` | L0 | 425 | 1.5 % | 430 | 1.012 |
+| `Array` | L1 | 427 | 2.1 % | 423 | 0.991 |
+| `garbage` | L0 | 68 | 0.0 % | 68 | 1.000 |
+| `garbage` | L1 | 68 | 5.8 % | 68 | 1.000 |
+| `object` | L0 | 264 | 1.3 % | 265 | 1.004 |
+| `object` | L1 | 263 | 0.4 % | 263 | 1.000 |
+
+**No row flagged.** The eight `interp` rows, every one read in five rounds across the two holds,
+read 0.978 to 1.012 of the base's; `Plain` 1.011 and 1.001.
+
+**The two programs** (2026-12-05 19:20 to 20:15, under D150's form; the same arms, rule and
+driver, after batch AH's full check released the measuring lock). No 60 s ran below 5 %, so after
+30 minutes the hold took the lock under D150's form at 19:52:54 (the floor's median 5.90 %),
+releasing it at 19:57:16; the load through the runs a median of 7.0 % (6 to 12 %), the measured
+process's own core included. 40 timed runs, 11 read at 5 % or more and run again (8 of the repeats
+still marked); every command answered status 0.
+
+| row (ms, the doit's own clock) | layout | base `ca011c3f` | σ | `ea6b739f` off | off / base |
+|---|---|---:|---:|---:|---:|
+| the compiler | L0 | 1 156 | 0.8 % | 1 157 | 1.001 |
+| the compiler | L1 | 1 160 | 0.5 % | 1 153 | 0.994 |
+| json | L0 | 2 147 | 0.3 % | 2 124 | 0.989 |
+| json | L1 | 2 113 | 0.4 % | 2 120 | 1.003 |
+
+**The rule, every row read: no row flagged.** Under D150's form under load, across three holds,
+the ten rows read 0.978 to 1.012 of the base's at L0 and L1 and `tx_costs`' attempts' twins 0.977
+to 1.047, none above 1.03 at both layouts.
+
 ## Commands
 
 ```

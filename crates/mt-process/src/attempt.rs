@@ -509,9 +509,10 @@ impl EntryCheckpoint {
 /// trace.
 ///
 /// **The check** (slice WS-J3a; ADR-036 D.3): the heap answers a label's ranges in address order
-/// and disjoint (its chunk list is sorted, ADR-020 A.5; checked in debug builds, never sorted or
-/// merged here), so [`contains`](Self::contains) tries the range of the last hit — two compares,
-/// what J3b's compiled `InAttempt` mode inlines —, and otherwise halves the ranges: an exact
+/// and disjoint (its chunk list is sorted, ADR-020 A.5; checked in debug builds, never sorted
+/// here; touching ranges joined, slice WS-J3b1), so [`contains`](Self::contains) tries the range
+/// of the last hit — two compares, what J3b's compiled `InAttempt` mode inlines —, and otherwise
+/// halves the ranges: an exact
 /// answer in O(log n) at worst, O(1) while the hits stay in one range. The heap keeps an
 /// attempt's chunks few (its TLAB survives a detach, `Heap::end_attempt`), so n is small.
 /// Equality ignores the hint.
@@ -548,7 +549,10 @@ impl ChunkRanges {
     }
 
     /// Reads the ranges of `attempt`'s chunks again from the heap's chunk table, under the
-    /// current stamp.
+    /// current stamp, touching ranges — chunks back to back, as a label's growing chunks often
+    /// lie — joined into one (slice WS-J3b1): the same addresses, fewer ranges, and a hint's range
+    /// that holds them all, which compiled `InAttempt` code tests inline (its window,
+    /// [`hint_range`](Self::hint_range)).
     pub fn refresh(&mut self, heap: &Heap, attempt: AttemptId) {
         self.ranges.clear();
         heap.attempt_chunk_ranges(attempt, &mut self.ranges);
@@ -556,12 +560,30 @@ impl ChunkRanges {
             self.ranges.windows(2).all(|w| w[0].1 <= w[1].0),
             "the heap answers a label's ranges in address order, disjoint (ADR-020 A.5)"
         );
+        self.ranges.dedup_by(|next, joined| {
+            let touching = joined.1 == next.0;
+            if touching {
+                joined.1 = next.1;
+            }
+            touching
+        });
         self.stamp = Some(heap.attempt_stamp());
     }
 
     /// Number of ranges.
     pub fn len(&self) -> usize {
         self.ranges.len()
+    }
+
+    /// The range at the hint, `[start, end)`: the last hit's, or after a [`refresh`](Self::refresh)
+    /// — which rebuilds the ranges, chunks back to back joined into one, and leaves the hint where
+    /// it was — whichever of the label's ranges now sits there; `None` without a range or with the
+    /// hint past the last one, until the next hit sets it. Only a place to look, as the hint is:
+    /// the JIT's `InAttempt` code tests a store's object against it inline while the ranges are
+    /// current (its window; ADR-036 D.3, slice WS-J3b1), any of the label's ranges a sound window,
+    /// a miss asking [`Attempt::owns_innermost`]'s question out of line, whose hit sets the hint.
+    pub fn hint_range(&self) -> Option<(u64, u64)> {
+        self.ranges.get(self.hint as usize).copied()
     }
 
     /// Whether there is none (the attempt allocated nothing).
@@ -1325,6 +1347,15 @@ impl Attempt {
         chunks.contains(oop)
     }
 
+    /// The innermost open label's chunk ranges (ADR-020 B.2): the innermost layer's, or the
+    /// attempt's own without a layer — the ranges [`owns_innermost`](Self::owns_innermost) tests,
+    /// and the undo log's question at a store (slice WS-J3b1: the JIT's window).
+    pub fn innermost_chunks(&self) -> &ChunkRanges {
+        self.layers
+            .last()
+            .map_or(&self.chunks, |layer| &layer.chunks)
+    }
+
     /// The innermost open label (ADR-020 B.2): the innermost layer's, or the attempt's id without
     /// a layer — what the worker allocates for while the attempt runs, and `Process.epoch`.
     pub fn innermost_label(&self) -> AttemptId {
@@ -1873,6 +1904,22 @@ mod tests {
             .map(|_| alloc(&mut heap, &mut roots, false))
             .collect();
         assert!(many.iter().all(|&h| attempt.owns(&heap, roots[h])));
+        // Slice WS-J3b1: chunks back to back read as one range, so that the range of the last
+        // hit — compiled `InAttempt` code's window — holds them all; here, alone in the heap, the
+        // attempt's chunks follow each other.
+        let ranges = &attempt.chunks.ranges;
+        assert!(
+            ranges.windows(2).all(|w| w[0].1 < w[1].0),
+            "touching ranges joined: {ranges:x?}"
+        );
+        assert_eq!(ranges.len(), 1, "{ranges:x?}");
+        assert!(
+            many.iter().all(|&h| {
+                let (lo, hi) = attempt.chunks.hint_range().unwrap();
+                (lo..hi).contains(&roots[h].raw())
+            }),
+            "the window holds every fresh object"
+        );
         // A collection moves every object and every chunk: the ranges are read again. Two
         // collections bring the objects back into the semispace they started in, where the
         // ranges read before the first one could cover an older object: never trusted.
