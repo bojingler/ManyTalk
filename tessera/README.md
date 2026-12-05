@@ -48,7 +48,8 @@ OID that no home holds is looked up at the identity authority, and a send to it 
 and a rise of the floor drops the answers it refuses and asks for them again, or ends an attempt
 that staged a member under a refused credential before it is evaluated; under a full queue
 of the home's own work, each request is still answered within two of its entries, and the home's
-ledger ticks while its entry waits.
+ledger ticks while its entry waits; more attempts than one request names are named over several
+requests, whole and in the order of their positions, each within the rounds §2.3 bounds.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

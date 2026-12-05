@@ -547,3 +547,9 @@ TesseraStaging >> answerRecordOf: anOid [
 	"{ #observation or #lookup. what it showed. home. revision. record } of the answer kept for anOid, or nil (answerRecords; §1.2 rule 5, 'Records of answers'; TM5's slice 5e4b)."
 	^ answerRecords at: anOid ifAbsent: [ nil ]
 ]
+
+{ #category : #'awaiting publication' }
+TesseraStaging >> began [
+	"The token of my first pass, the queue's (takePlace:), or nil before my staging began: a request whose token is higher was sent after it began (beganBefore:), and its record names me with it (TesseraHome oidsAwaitedBy:; TM5's slice 5e5b)."
+	^ began
+]

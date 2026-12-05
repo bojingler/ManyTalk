@@ -184,7 +184,7 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
 - **Time in staging** (§1.2 rules 6 and 8): the world's faults `#slowSupplier` (an answer with more
   members' bytes than it names arrives later) and `#signEach` (one member to a reply) make a
   supplier slow; `ask: #fetchLog` gives the reply times, and a stager's leader replica answers
-  `placeHolds` (when each place was taken, its fetching ended and it was given up) and
+  `placeHolds` (when each place was taken, its fetching ended and it was given up, and by whom) and
   `discardedReplies`. `TesseraStagingTimeTest` is the example.
 - **Probes and shedding** (§1.2 rule 8): a stager's leader replica answers `probeReport`
   (`{ sent. answered. failed. shed }`) and `shedRecords`; a supplier slow on large answers still
@@ -215,6 +215,13 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   floor past those identities (`answerRecords` gives them): refused answers are dropped and asked
   again (`#answerDropped`), and an attempt that staged a member under one ends
   `UnstagedDependency`.
+- **Requests and rounds** (§2.3; §7.2 L2291–L2294): `requesterRecords` gives each request's named
+  and left attempts (by key digest, as `placeHolds` names a hold's attempt), when it was sent and
+  answered, and what was still awaited after the answer. Scale the stager's queue
+  (`withQueueOf:groupsOf:`) and `k` (`withObservationOids:`) and report both;
+  `{ #holdObservations. home }` holds the requests to a home until `#releaseObservations`. Refill
+  freed positions one per reply, never into a full queue. `TesseraObservationRoundsTest` is the
+  example.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first

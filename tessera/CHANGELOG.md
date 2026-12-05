@@ -189,14 +189,14 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   left that the attempt knows to fetch from that home, it awaits the home, and its staging is not
   complete while it does. The stager's leader sends the home's leader a request for observations
   of publication at once, one outstanding to each home, naming whole attempts in the order of their
-  positions, each OID once, up to the 254 OIDs that the binding bound holds
-  (`TesseraObservationRequester`, `TesseraProfile observationOids`), and sends the next at once
-  when the answer arrives or the channel closes. An answer that verifies, from the home in the
-  stager's lineage and timeline with a credential that the floor admits in the role of a replica
-  of the home's group, serves only the stagings that began before its request was sent. An OID
-  shown published is fetched again, every later fetch from that home naming the answer's revision
-  as its least. One shown unpublished or spent is staged as a fact at one fact charge. At the
-  serialization point a send to such an object, or a test of its flag, records
+  positions, each OID once, up to `k` OIDs, as many as the binding bound holds (478 since slice
+  5e5b, below; `TesseraObservationRequester`, `TesseraProfile observationOids`), and sends the
+  next at once when the answer arrives or the channel closes. An answer that verifies, from the
+  home in the stager's lineage and timeline with a credential that the floor admits in the role of
+  a replica of the home's group, serves only the stagings that began before its request was sent.
+  An OID shown published is fetched again, every later fetch from that home naming the answer's
+  revision as its least. One shown unpublished or spent is staged as a fact at one fact charge.
+  At the serialization point a send to such an object, or a test of its flag, records
   `Rejected(NotYetPublished)` or `Rejected(ObjectGone)`, naming the OID, its home and the
   observation's revision (`TesseraUnpublishedRead`). A turn that does not send to the object
   commits. No flag test is answered `false`. An OID of the turn's own home that its table does not
@@ -390,6 +390,51 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   (`putOff:for:`) and scheduled a tick after the proposal is answered or the voter crashes
   (`releasePutOff:`), the tick at which trying again first found the proposal gone: the same
   case takes 5,299 events, with the same observations, ticks, commits and refusals.
+
+### More than one request, and its rounds (slice 5e5b)
+
+- **More than one request holds** (§2.3, 'What a request names', 'The first request, and the next
+  at once', 'Rounds are bounded', 'Who waits'; §1.2 rule 8; §7.2 L2291–L2294;
+  `TesseraObservationRoundsTest`): at A, 23 attempts each declare an OID of B under which nothing
+  is published and a 24th declares `k` of them, so that A's queue, scaled to 24 positions with `k`
+  of 6, holds its positions. In every run each key is decided `Rejected(NotYetPublished)`, places
+  are given in the order of positions, and every request names whole attempts in that order, as
+  many as fit, none whose staging had not begun when it was sent. With B answering at once: 14
+  requests, none naming more than three attempts against four places, no attempt awaiting
+  publication, and each key's wait for a place within rule 8's bound (the longest 323 ms). With
+  B's followers acknowledging 300 ms late and B's observations held back until more than `k`
+  attempts await it: every first pass gives up its place at its deadline, at most four in a
+  deadline; six requests of 1, 6, 6, 6, 4 and 6 OIDs, each sent at the answer to the one before
+  wherever something was still awaited; the large binding named whole in one; each attempt named
+  in round 1 to 4, within one more than the waits ahead of it. With 24 new attempts taking the
+  positions freed as keys are decided, one a reply and none into a full queue, every key is still
+  decided, no request that names a newcomer leaves out an earlier attempt, and the earlier
+  attempts' rounds are those of the run without newcomers.
+- **`k` is 478, and a configuration value** (§2.3, 'What a request names'; `docs/profile.md`
+  difference 24): `TesseraProfile observationOids` was 254, the binding bound less 64 bytes at 32
+  bytes a qualified reference, but a binding at the binding bound declares 370 OIDs at 22 bytes
+  each, so its OIDs did not fit in one request, as §2.3 says they always do
+  (`TesseraRequestsTest testTheOidsOfTheLargestBindingFitInOneRequestForObservations`). A request
+  names bare OIDs of one home in one timeline, 17 bytes each in `TCE-1`, so `k` is now 478. The
+  home reads it from its configuration (`TesseraHomeConfiguration` version 2, `observationOids`,
+  `withObservationOids:`), which a gate run may scale and reports.
+- **The records of requests and holds**: `TesseraHome requesterRecords` gives
+  `{ token. home. OIDs named. named. left. sent. answered. awaiting }` in place of
+  `{ token. home. OIDs. attempts }` — the attempts named, by their keys' digests, each with the
+  OIDs it awaits, those of them named and the token of its first pass; those left; the leader's
+  timer when the request was sent and answered; and the OIDs still awaited once the answer served
+  the stagings (`oidsAwaitedBy:` answers what a request names and leaves;
+  `TesseraObservationRequester send:to:token:named:left:at:` and `end:at:awaiting:` replace
+  `send:to:token:attempts:` and `end:`). `placeHolds` names each hold's attempt by the same digest
+  (`TesseraAttemptQueue noteHold:of:`, `groupOfPass:`) and keeps the last 256 holds, not 64.
+- **A simulated world holds back a home's observations** (`TesseraWorld` version 4,
+  `heldObservations`): from `{ #holdObservations. home }` until `{ #releaseObservations. home }`,
+  a request for observations of the home waits as one waits for a leader, noted `#held`, and the
+  release sends them in the order they were made.
+- `TesseraSeveralGroupsCase` scales the second home's configuration further where a case asks
+  (`scaleSecond:`), and gives stand-ins of OIDs of the first home under which nothing is published
+  (`unpublishedOfB:`) and the check of a key rejected on one (`assertNotYetPublished:oid:`), both
+  from `TesseraObservationLoadTest`.
 
 ### Under the hood
 

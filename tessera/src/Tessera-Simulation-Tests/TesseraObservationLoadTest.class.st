@@ -12,15 +12,6 @@ TesseraObservationLoadTest >> askB: aSelector [
 ]
 
 { #category : #helpers }
-TesseraObservationLoadTest >> assertNotYetPublished: aResponse oid: anOid [
-	"aResponse records Rejected(NotYetPublished) naming anOid, B and the revision of one of B's observations (§1.2 rule 5; R7): a first attempt's outcome, never NotAdmitted(UnstagedDependency)."
-	| revisions |
-	self assert: (aResponse notNil and: [ aResponse isRejected ]) description: 'not rejected: ' , aResponse printString.
-	revisions := self publicationRevisionsOf: configuration home.
-	self assert: (revisions anySatisfy: [ :each | aResponse outcome = (TesseraTce encode: (self unpublished: #NotYetPublished oid: anOid home: configuration home position: each)) ]) description: 'another rejection: ' , aResponse outcomeRecord printString
-]
-
-{ #category : #helpers }
 TesseraObservationLoadTest >> checkLoad: someQueues [
 	"Every attempt of B's callers was committed or refused NotAdmitted(QueueFull), and some were refused, so that the queue was full: answers { committed. refused }."
 	| responses committed refused |
@@ -150,15 +141,6 @@ TesseraObservationLoadTest >> testUnderSlowCommitsTheTicksAreReportedApart [
 	(#(1 2 3) reject: [ :each | each = leader ]) do: [ :each | self fault: { #slowAcks. each. 60 } asReadOnlyCopy ].
 	mostTicks := self sendUnderLoad: 10.
 	self assert: mostTicks > 0 description: 'no tick came between a receipt and its observation: ' , (self askB: #publicationRecords) printString , ' ticks committed ' , (self ticks collect: [ :each | each last ]) printString
-]
-
-{ #category : #helpers }
-TesseraObservationLoadTest >> unpublishedOfB: aCount [
-	"aCount stand-ins of OIDs of B under which nothing is published: the top serials of its leader's latest allocation block, which no turn of the run takes (§1.1.1)."
-	| blocks last |
-	blocks := (((self ask: #committedLog) select: [ :each | each home = configuration home ]) collect: [ :each | TesseraTce decode: each payload ]) select: [ :each | each first = 68 ].
-	last := blocks last at: 5.
-	^ (0 to: aCount - 1) collect: [ :each | RemoteStandIn for: (Smalltalk at: #TesseraShelfFixture) oid: (TesseraOids oidOfHome: configuration home serial: last - each) timeline: 1 ]
 ]
 
 { #category : #helpers }

@@ -60,6 +60,7 @@ IDs it took stay burned (§1.1.1).
 | Staged bytes, fact charge | 1 MiB a binding (the gate staging scale 256 KiB); 256 bytes an object, which a closure bundle's member counts beside its size (TM5's slice 5b2) | `NotAdmitted(LimitExceeded(stagedBytes))` on a supplier's verified size of an object a read covers, not yet staged, that with the fact charge passes what the bound has left (slice 5b3); never for being slow | `stagedBytes`, `gateStagedBytes`, `factCharge` |
 | Staging places | 4 a home, each with room for one staged-byte bound (slice 5b3a); one fetch at a time an attempt | none: an attempt waits at its position for a place | `stagingPlaces` |
 | Staging deadline | 10 seconds from the start of each pass of an attempt's staging, on the leader's timer (slice 5b3b); a fetch without a reply is not made again before it | `NotAdmitted(UnstagedDependency)` for a staging still fetching, its replies discarded unread and its place released; a staging that completed keeps its place until its evaluation ends | `stagingDeadlineMicros` |
+| OIDs a request | 478 (`k`; difference 24): what one request for observations of publication, or one lookup, names, within the binding bound less 64 bytes at 17 bytes an OID (TM5's slice 5e5b) | none: whole attempts as many as fit, the rest in the next request; an attempt that alone awaits more is named in part | `observationOids` |
 | Evidence, dependency set | not enabled yet: a supplier signs one statement a bundle | — | — |
 | Code closure | not enabled: no `CodeControl` (difference 19) | — | — |
 
@@ -169,6 +170,12 @@ record is ADR-T01 (its section G, and the notes of each milestone).
     reserves nothing more; the text keys them only at Phase 1's authority home.
 23. **Client retry:** the façade in one image retries at once, three deliveries at most, with no
     backoff.
+24. **`k`, the OIDs one request names,** is 478, not "about 250" (§2.3): a request names bare OIDs
+    of one home in one timeline, 17 bytes each in `TCE-1`, within the binding bound less 64 bytes.
+    At 32 bytes, a qualified reference's size, `k` would be 254, fewer than the 370 OIDs a binding
+    at the binding bound declares at 22 bytes each, and §2.3's "The OIDs that an attempt declares
+    always fit" would fail. A request crosses actors as an object and is never encoded, so `k` is
+    the port's accounting (TM5's slice 5e5b).
 
 ## Gate runs
 
@@ -185,7 +192,12 @@ profile's 10 s scaled by a tenth, with §7.2's reply times of 4 s and 2 s scaled
 `TesseraObservationLoadTest`, §7.2 L2289 and L2290: the loaded home's attempt queue of nine
 positions and its tick interval of 128 ms at a rate bound of 101/100, the staging homes' deadline of
 100 ms, so that ten deadlines are a second, a restock every four ticks as the load, ten keys in
-L2289, and 24 keys from each of two homes in L2290 in place of a thousand). One configuration
+L2289, and 24 keys from each of two homes in L2290 in place of a thousand;
+`TesseraObservationRoundsTest`, §7.2 L2291–L2294: the staging home's attempt queue of 24 positions
+in place of 1,024 and `k` of 6 in place of 478 (`withObservationOids:`), so that the large binding
+declares six OIDs in place of the 370 the binding bound holds, its deadline 250 ms, the object's
+home's followers acknowledging 300 ms late, and 24 new attempts taking freed positions in L2294).
+One configuration
 goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts
 two groups of three voters on the same three machines, so that a supplier's group can be down while
 the staging home's is not; its second group's voters hold no leases, since the identity authority's

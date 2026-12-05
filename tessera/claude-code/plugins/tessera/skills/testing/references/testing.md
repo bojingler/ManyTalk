@@ -156,8 +156,9 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   aBoolean }` (the machine signs one member to a reply, so that a chain arrives one member after
   another) make a supplier slow; `ask: #fetchLog` lists the stagers' fetches and their answers, from
   which the reply times follow, and the stager's leader replica answers `placeHolds` — `{ pass.
-  queued. taken. ended. released. outcome. members }` for each place it gave up, on its timer in
-  microseconds — and `discardedReplies`. Report what a case measures beside the deadline in force,
+  queued. taken. ended. released. outcome. members. key }` for each of the last 256 places it gave
+  up, on its timer in microseconds, `key` the digest of the attempt's key — and
+  `discardedReplies`. Report what a case measures beside the deadline in force,
   scaled as the gate runs say. `TesseraStagingTimeTest` is the example;
 - test probes and early shedding (§1.2 rule 8): a stager's leader replica answers `probeReport` —
   `{ sent. answered. failed. shed }` — and `shedRecords` — `{ at. home. failedAt. oid }` for each
@@ -210,6 +211,22 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   closed meanwhile is a `TesseraSessionClose` delivered as `#closeSession:`
   (`deliver:operation:toSecondGroupHome:`). The 5e3 cases of `TesseraSeveralGroupsTest` are the
   examples;
+- test what requests for observations name, and their rounds (§2.3, 'What a request names',
+  'Rounds are bounded'; §7.2 L2291–L2294): the stager's leader answers `requesterRecords` —
+  `{ token. home. OIDs named. named. left. sent. answered. awaiting }` for each of its last 256
+  requests and lookups, `named` the attempts it named in the order of their positions, each
+  `{ key digest. OIDs awaited. of them named. token of its first pass }`, `left` those that
+  awaited and that it did not name, each `{ key digest. OIDs awaited }`, `sent` and `answered` on
+  its timer, and `awaiting` the OIDs still awaited from that home once the answer served the
+  stagings. A hold in `placeHolds` names its attempt by the same digest (`TesseraRecords
+  digestOf:` the decoded key). Scale the stager's queue (`withQueueOf:groupsOf:`) and `k`, the
+  OIDs one request names (`withObservationOids:`), and report both. The world's fault
+  `{ #holdObservations. home }` holds back every request for observations of the home made from
+  then on, as one waits for a leader, until `{ #releaseObservations. home }` sends them in order;
+  with `#slowAcks` it lets more attempts await the home than one request names. To let new
+  attempts take freed positions, deliver one for each reply that came, never into a full queue,
+  which would shed its latest attempt awaiting publication. `TesseraObservationRoundsTest` is the
+  example;
 - test a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'): an OID
   that no home holds is one of a home the authority issued (`authority request: #createHome`)
   and reserved no range to, which the directory does not place (`TesseraLookupTest unheldHome`,

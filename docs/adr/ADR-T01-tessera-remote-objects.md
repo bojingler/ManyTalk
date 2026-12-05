@@ -3699,7 +3699,9 @@ queue (version 6), has at most one request outstanding to each home, named by a 
 so that it orders among the stagings' passes: its answer serves only the stagings whose first pass
 began before it was sent, and a request is built from the stagings in the order of their positions,
 whole attempts, each OID once, up to k = 254 (`TesseraProfile observationOids`: the binding bound
-less 64 bytes, at 32 bytes a reference). The next request goes at once when an answer arrives or the
+less 64 bytes, at 32 bytes a reference; *amended 2026-12-05 by slice 5e5b:* k is 478, at 17 bytes
+a bare OID, since at 254 a binding at the binding bound could not have its OIDs named in one
+request). The next request goes at once when an answer arrives or the
 channel closes, if an attempt still awaits an answer the last did not give, and none on a timer. An
 answer verifies when it names the home, the stager's lineage and timeline, and carries a credential
 that the floor admits in the role of a replica of the home's group (role kind 1, the group the
@@ -3878,3 +3880,54 @@ observations, ticks, commits and refusals. The scales — nine positions, a
 deadline of 100 ms, 128 ms ticks, 24 keys from each of two homes in place of a thousand — are in
 `tessera/docs/profile.md`. Not yet: `k` as a configuration value and the rounds of requests
 (5e5b), the fetch window (5e5c).
+
+**Slice 5e5b, more than one request (2026-12-05).** §2.3, 'What a request names', 'The first
+request, and the next at once', 'Rounds are bounded', 'Who waits'; §1.2 rule 8, 'The wait for a
+place'; §7.2 L2291–L2294. `TesseraObservationRoundsTest` fills A's queue with attempts that each
+await one unpublished OID of B and one that awaits `k` of them, and runs it three times: with B
+answering at once; with B's entries slower than A's deadline and B's observations held back until
+more attempts await it than one request names; and as the second, with new attempts taking the
+positions freed as keys are decided. One finding changed the profile, and the checks needed records
+the leader did not keep.
+First, `k`. The 5e2 note set it at 254, the binding bound less 64 bytes at 32 bytes a reference, as
+§2.3's "about 250" suggests. But §2.3 also says that the OIDs an attempt declares always fit in one
+request, because its binding declares them within the same bound, and a binding at the binding bound
+declares 370 OIDs at 22 bytes each (measured: `TesseraRequestsTest
+testTheOidsOfTheLargestBindingFitInOneRequestForObservations` finds the largest binding by
+halving). At 254 the largest binding's OIDs took two requests. A request names bare OIDs of
+one home in one timeline — `TCE-1`'s 16-byte string and its tag, 17 bytes — not qualified
+references, so k is now (8,192 − 64) ÷ 17 = 478, and the profile states the reading as its
+difference 24. The port never encodes a request (it crosses actors as an object), so k is its
+accounting, and the configuration carries it (`TesseraHomeConfiguration` version 2,
+`observationOids`, `withObservationOids:`), so that a gate run scales it as it scales the queue: at
+24 positions, k of 6 lets more attempts await B than one request names. A scaled k below the OIDs
+of a run's largest binding breaks §2.3 and is the run's to report.
+Second, the records. A request's record was `{ token. home. OIDs. attempts }`; to check that a
+request named whole attempts in the order of positions, as many as fit and none whose staging began
+after it, and to give each attempt's round, the leader now records, for each request, the attempts
+it named — by their keys' digests, each with the OIDs it awaits, those named and the token of its
+first pass — and those it left, which `oidsAwaitedBy:` answers as it builds the request; when it was
+sent and answered on the leader's timer; and the OIDs still awaited once the answer had served the
+stagings, from which "the next at once" is checked: a request whose answer left something awaited
+is followed by one sent at the same reading (`requesterRecords`, `{ token. home. OIDs named. named.
+left. sent. answered. awaiting }`). A hold's record names its attempt by the same digest
+(`placeHolds`, `noteHold:of:`), and the queue keeps the last 256 holds, not 64, since every attempt
+of the slowed runs gives up a place twice. Positions are the order of delivery, since the world's
+invocations at one time are taken in order. The round of an attempt is one more than the requests
+sent after it began to wait that left it; §2.3's j counts the waits ahead of it before it is named,
+and since every request after it began names a wait ahead of it or its own, the check is the
+stronger one: its round is at most one more than the waits ahead of it that those requests named.
+Third, the hold. To have more attempts await B than one request names, the simulated world holds a
+home's observations back (`TesseraWorld` version 4, `{ #holdObservations. home }` until
+`{ #releaseObservations. home }`): a request made meanwhile waits as one does while the group has no
+leader, and the release sends them in order. With B at once, 14 requests named at most three
+attempts each against four places, no attempt awaited publication, and the longest wait for a place
+was 323 ms, within rule 8's bound once the time a place was held by a ready attempt or an evaluation
+is taken out. With B slowed and held, every first pass gave up its place at its deadline, at most
+four in a deadline; six requests named 1, 6, 6, 6, 4 and 6 OIDs, the 4 because the large binding of
+6 did not fit and took the next whole; rounds ran from 1 to 4. With 24 newcomers, 23 of them
+delivered while earlier keys were undecided, one for each reply and none into a full queue (whose
+`giveWay` would shed the latest attempt awaiting publication), the earlier attempts' rounds were
+those of the run without them, and no request that named a newcomer left out an earlier attempt.
+The runs take 1,992, 2,841 and 4,107 events. The scales are in `tessera/docs/profile.md`. Not yet:
+the fetch window (5e5c).

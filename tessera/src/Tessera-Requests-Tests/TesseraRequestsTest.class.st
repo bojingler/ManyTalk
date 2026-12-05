@@ -365,3 +365,30 @@ TesseraRequestsTest >> testADeclarationOfAnotherHomesObjectIsNotYetStaged [
 	self assert: (self on: root request: 'x1' send: #stock:count: with: { 'widget'. 2 }) = 2 description: 'the refusals recorded nothing against the key'.
 	self assert: (root countOf: 'widget') equals: 2
 ]
+
+{ #category : #tests }
+TesseraRequestsTest >> testTheOidsOfTheLargestBindingFitInOneRequestForObservations [
+	"§2.3, 'What a request names': 'The OIDs that an attempt declares always fit, because they are references that its binding declares, within the same bound' (§1.2 rule 2; TM5's slice 5e5b). The smallest binding — a unary send without arguments — that declares k + 1 objects of another home, k being TesseraProfile observationOids, is past the binding bound, for reading and for testing alike, so no binding within the bound declares more OIDs than one request for observations names. The most that one declares, found by halving, is reported: 370 at 22 bytes a declaration, more than the 254 that k at §2.3's 32 bytes a reference would have been, which the test asserts, since that is why k counts bare OIDs."
+	| target declares var low var high |
+	target := RemoteStandIn for: TesseraShopFixture oid: (TesseraOids oidOfHome: 5 serial: 1) timeline: 1.
+	declares := [ :count :reading | | standIns |
+		standIns := (1 to: count) collect: [ :each | RemoteStandIn for: TesseraShelfFixture oid: (TesseraOids oidOfHome: 7 serial: each) timeline: 1 ].
+		[ Tessera sendRequestOn: target send: #size withArguments: #() declared: (reading
+				ifTrue: [ Tessera declaredReading: standIns testing: #() ]
+				ifFalse: [ Tessera declaredReading: #() testing: standIns ]).
+			true ]
+			on: TesseraEncodingError
+			do: [ :e | e return: false ] ].
+	self deny: (declares value: TesseraProfile observationOids + 1 value: true).
+	self deny: (declares value: TesseraProfile observationOids + 1 value: false).
+	low := 1.
+	high := TesseraProfile observationOids + 1.
+	[ high - low > 1 ] whileTrue: [ | middle |
+		middle := low + high // 2.
+		(declares value: middle value: true)
+			ifTrue: [ low := middle ]
+			ifFalse: [ high := middle ] ].
+	self assert: (declares value: low value: false) description: 'a binding that declares ' , low printString , ' objects for testing is past the bound'.
+	self assert: low > (TesseraProfile bindingBound - 64 // 32) description: 'the largest binding declares ' , low printString , ' OIDs, no more than k at 32 bytes a reference'.
+	Transcript show: 'the largest binding declares ' , low printString , ' objects of another home; one request for observations names ' , TesseraProfile observationOids printString; cr
+]
