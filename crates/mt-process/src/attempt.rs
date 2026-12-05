@@ -494,7 +494,9 @@ impl ChunkRanges {
     }
 
     /// [`contains`](Self::contains) past the hint: the last range starting at or below `addr`,
-    /// found by halving, holds it or no range does.
+    /// found by halving, holds it or no range does. Out of line, so that the hint's check stays
+    /// small where `owns` inlines it.
+    #[inline(never)]
     fn search(&mut self, addr: u64) -> bool {
         let k = self.ranges.partition_point(|&(start, _)| start <= addr);
         if k > 0 && addr < self.ranges[k - 1].1 {
@@ -1387,7 +1389,7 @@ mod tests {
         wait.trace(&mut |o| seen.push(*o));
         assert_eq!(seen, [int(5)]);
         RetryWait::None.trace(&mut |_| panic!("no oop"));
-        let ranges = ChunkRanges::new();
+        let mut ranges = ChunkRanges::new();
         assert!(!ranges.contains(int(1)) && ranges.is_empty());
         assert_eq!(QuotaCharges::new().charged(LeaseIdx::new(0, 0)), 0);
     }
@@ -1642,7 +1644,9 @@ mod tests {
         // nothing; one range over the whole address space holds every reference; equality ignores
         // the hint.
         let scan = |ranges: &[(u64, u64)], addr: u64| {
-            ranges.iter().any(|&(start, end)| (start..end).contains(&addr))
+            ranges
+                .iter()
+                .any(|&(start, end)| (start..end).contains(&addr))
         };
         let mut ranges = Vec::new();
         let mut at = 0x1_0000u64;
@@ -1674,9 +1678,15 @@ mod tests {
             }
         }
         set.hint = 5_000;
-        assert!(set.contains(Oop::from_address(ranges[999].0)), "a hint out of bounds");
+        assert!(
+            set.contains(Oop::from_address(ranges[999].0)),
+            "a hint out of bounds"
+        );
         assert_eq!(set.hint, 999, "a hit's range remembered");
-        assert!(!set.contains(Oop::from_raw(ranges[999].0 | 1)), "an immediate");
+        assert!(
+            !set.contains(Oop::from_raw(ranges[999].0 | 1)),
+            "an immediate"
+        );
         assert!(!set.contains(Oop::NULL));
         let mut none = ChunkRanges::new();
         assert!(!none.contains(Oop::from_address(0x1_0000)), "no range");
@@ -1685,7 +1695,11 @@ mod tests {
             stamp: None,
             hint: 0,
         };
-        assert!([8, 0x1_0000, u64::MAX & !7].into_iter().all(|p| all.contains(Oop::from_address(p))));
+        assert!(
+            [8, 0x1_0000, u64::MAX & !7]
+                .into_iter()
+                .all(|p| all.contains(Oop::from_address(p)))
+        );
         let other = ChunkRanges {
             hint: 17,
             ..set.clone()
@@ -1804,7 +1818,12 @@ mod tests {
                 5 => heap.collect(&mut [&mut roots]),
                 _ => {}
             }
-            agree(&heap, &roots, &mut attempt, &format!("after run {run}'s step"));
+            agree(
+                &heap,
+                &roots,
+                &mut attempt,
+                &format!("after run {run}'s step"),
+            );
             // The run ends; another process allocates committed objects; the next run begins.
             detach(&mut heap, &attempt);
             alloc(&mut heap, &mut roots, 5, false);
@@ -1835,8 +1854,16 @@ mod tests {
         });
         drop(h1);
         attempt.chunks.invalidate();
-        assert!(attempt.owns(&heap, roots1[k]), "the member's object, after the invalidation");
-        agree(&heap, &roots, &mut attempt, "after the member's establishment");
+        assert!(
+            attempt.owns(&heap, roots1[k]),
+            "the member's object, after the invalidation"
+        );
+        agree(
+            &heap,
+            &roots,
+            &mut attempt,
+            "after the member's establishment",
+        );
         // The commit: relabelled into committed state, the record's ranges cleared.
         heap.end_attempt(w0, id).unwrap();
         heap.commit_attempt(id, None).unwrap();

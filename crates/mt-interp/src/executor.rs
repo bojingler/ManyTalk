@@ -814,8 +814,9 @@ impl<'vm> Executor<'vm> {
     /// producer preferred (helping, B.5) —, or settled. A process inside a transaction's attempt
     /// detaches the attempt from this worker first, whatever the step (ADR-019 B.8): another
     /// process on the worker never allocates into the attempt's chunks, and the resumed attempt
-    /// opens a fresh chunk wherever it runs. Debug builds check that no collection of the run
-    /// cleared a reference into a discarded attempt's chunks (B.7).
+    /// continues in the chunk it left when this worker takes it again before a collection, and
+    /// opens a fresh chunk elsewhere (`Heap::end_attempt`, slice WS-J3a). Debug builds check that
+    /// no collection of the run cleared a reference into a discarded attempt's chunks (B.7).
     fn end_run(&mut self, pid: Pid, process: Box<Process>, step: Step) {
         self.interp.detach_attempt(self.heap, &process);
         self.interp.check_discards(self.heap);

@@ -4840,3 +4840,21 @@ only the entries whose object the new innermost label does not hold (`UndoLog::r
 The segment is then what the enclosing label's own stores would have logged, and by induction no
 segment holds an entry for its own label's objects. The entries for older objects stay, for the
 enclosing label's discard; nothing else moves (ADR-021's notes of slice WS-K54).
+## Amendment (slice WS-J3a: a label's open chunk kept across its detach, 2026-12-05)
+
+ADR-019 B.8 as slice WS-J3a amends it reaches every label A.5 names: a layer's, a member's, a report
+label's and a Level 0 attempt's label, detached at a run's end, continues in the chunk it left when
+the same worker attaches it again before a collection (the worker keeps the frames of the four
+labels it detached last, so an attempt with up to three open layers keeps all of them), and opens a
+fresh first chunk — `NESTED_CHUNK_WORDS`, `MEMBER_CHUNK_WORDS`, `LEVEL0_CHUNK_WORDS` — only on
+another worker or after a collection; the doubling goes on across the runs. A.5's other parts stand:
+the chunk lists, the relabel stamp, the first sizes and the one-worker assertion, on which the kept
+frame's soundness rests — a label open on one worker at a time, the frame kept only by the worker
+that detached it, the chunk read again under the table's lock before it is resumed, so that a
+relabel or a discard in between, which takes the label's chunks away, is never resumed into. A
+relabel into a label leaves the label's own chunk where it was. WS-F4.3's note above, "an attach
+opens a new chunk", holds since slice WS-J3a only where the label's frame was not kept; a candidate
+resumed on the worker that ran it last continues its chunk, and its positions arrive in order more
+often, which the merge (`merge_sorted_run`) handles as before. The ownership test's hint (ADR-019
+C.2 as amended) reads the record's ranges and each layer's alike, so B.2's two predicates and C.6's
+fold keep their answers; `Labels` asks them as before.

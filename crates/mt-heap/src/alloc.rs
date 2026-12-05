@@ -808,8 +808,8 @@ impl Heap {
     /// Closes the worker's current attempt, which must be `attempt`; its chunks keep their label
     /// until [`Heap::commit_attempt`] or [`Heap::discard_attempt`] decides their fate. Its frame,
     /// when it holds a chunk, is kept for the label's next attach on this worker (ADR-019 B.8 as
-    /// amended by slice WS-J3a; [`Heap::begin_attempt`]). Allocation-free (a
-    /// rollback detaches inside a `NoAllocZone`, ADR-019 B.7).
+    /// amended by slice WS-J3a; [`Heap::begin_attempt`]). Allocation-free (a rollback detaches
+    /// inside a `NoAllocZone`, ADR-019 B.7).
     pub fn end_attempt(
         &mut self,
         worker: WorkerId,
@@ -1183,7 +1183,9 @@ mod tests {
             alloc(&mut h, &mut roots, 1);
         }
         check(&h, &labels, "after the turns");
-        {
+        // Under collector stress a collection may gather a label's chunks into one: no order to
+        // check then.
+        if h.collections() == 0 {
             let table = h.shared.chunks.lock().unwrap();
             let (p, c1s, c2s) = (table.label(parent), table.label(c1), table.label(c2));
             let between = |c: &[usize]| c.iter().any(|&x| x > p[0] && x < p[p.len() - 1]);
@@ -1249,8 +1251,9 @@ mod tests {
         let mut last = alloc(&mut h, &mut roots, 4);
         h.end_attempt(W0, label).unwrap();
         for _ in 0..60 {
-            alloc(&mut h, &mut roots, 3);
+            // The collection count the last run's detach kept its frame under.
             let collections = h.collections();
+            alloc(&mut h, &mut roots, 3);
             let left = chunk_of_object(&h, &roots, last);
             h.begin_attempt(W0, label);
             let k = alloc(&mut h, &mut roots, 4);

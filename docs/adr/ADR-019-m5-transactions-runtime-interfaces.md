@@ -4284,3 +4284,33 @@ gone. B.3's attempt record, whose `chunks` the collector keeps current (C.2), ne
 `Attempt::owns` reads its ranges again when the attempt stamp changes, a collection among the
 causes. A discarded chunk's objects are never marked and a reference to one is cleared, as the copy
 clears it.
+## Amendment (slice WS-J3a: the open chunk kept across a detach, the test's hint, 2026-12-05)
+
+B.8 left "carrying the open chunk in the record across resumptions" to the measurement (D.9; open
+question 13). ADR-036's WS-J0A put 19.7 of the 20.7 points of an attempt's own cost on `Plain` in
+`Attempt::owns`, and slice WS-J3a's counts found why (ADR-036's notes of slice WS-J3a): under the
+reference executor a run is one quantum, every run's end detached the attempt and the next run
+attached it again without its open chunk, so nearly every allocation of the attempt opened a fresh
+chunk of `ATTEMPT_CHUNK_WORDS` — 4 546 chunks for 4 551 allocations of 155 000 words in 100 000
+iterations of the row, 97 % of the label's chunk words unused — and the record scanned about 1 030
+ranges at every test and rebuilt as many at every refresh. Since slice WS-J3a:
+
+- **B.8**: `Heap::end_attempt` keeps the detached label's allocation frame — its chunk, top, end and
+  next chunk size — in the worker's state, the four detached last, a fixed array, so that the
+  detach stays allocation-free inside a rollback's `NoAllocZone` (B.7); the label's next attach on
+  that worker, before a collection, continues in that chunk, its next chunk's size doubling on,
+  once the chunk table, read under its lock, shows the chunk still the label's, not discarded, with
+  the top and end the detach left. On another worker, after a collection, or once four other labels
+  were detached there since, the attach opens a fresh chunk as before. No allocator can have used
+  the chunk's rest meanwhile: a chunk is one frame's TLAB, a label is open on one worker at a time
+  (ADR-020 A.5), and only the worker that detached the label keeps its frame. The frame is kept by
+  the worker rather than by the record: the record would carry a heap frame for its label and each
+  layer's through every attach and detach site, where kept in the worker the heap's interface and
+  the record are unchanged and a label's first attach looks at four entries and takes no lock. The
+  attach and the detach advance the worker's stamp as before.
+- **C.2**: the range check tries the range of the record's last hit, then searches the ranges by
+  halving: the heap answers a label's ranges in address order and disjoint (ADR-020 A.5's sorted
+  lists), which debug builds check at every refresh; nothing is sorted or merged, and the record's
+  equality ignores the hint. The answer is the linear scan's, exactly.
+- **Open question 13's first half** is answered: a resumed attempt continues in its chunk on the
+  worker that detached it.
