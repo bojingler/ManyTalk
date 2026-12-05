@@ -61,7 +61,8 @@
 //! or a collection, it sends a signal's `stop` line, and the child has the signal's limit from
 //! then. Queued calls finish as long as each answers within that limit, as MCP's shutdown over
 //! stdio expects of a server whose input was closed; a single call that runs longer without one is
-//! stopped, cleanly, its write offered again at the next start.
+//! killed when the signal's limit has passed too: no file is left half-written, and the next start
+//! recovers as after a crash, offering its write again.
 //!
 //! # A crash or a hang
 //!
@@ -179,8 +180,9 @@ pub(crate) struct Limits {
     /// limit after the end of the input (`crate::mcp::STOP_AFTER_INPUT`), as `stop` has it. Each
     /// progress restarts it, so queued calls finish as long as each answers within it; a single
     /// call that runs longer without an answer, host work or a collection — a save into a large
-    /// class takes seconds in an optimised build and sends no frame meanwhile — is stopped, the
-    /// stop clean and its write offered again at the next start.
+    /// class takes seconds in an optimised build and sends no frame meanwhile — is killed when the
+    /// signal's limit has passed too: no file is left half-written, and the next start recovers as
+    /// after a crash, offering its write again.
     pub progress: Duration,
     /// How many restarts within `window` stop the restarting (3, J.6).
     pub restarts: usize,
