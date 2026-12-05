@@ -1,7 +1,8 @@
-//! The oracle of TESSERA §7.2 (L2129–L2150) for one home, the operation specifications `stock-1`
-//! and `shop-1` of `tessera/docs/history-format.md`, and the durable-status order of §1.4; and for
-//! version 3 of the format, several homes in one group (§1.1.2), the same for each home and the
-//! checks of the group's log that binds them ([`check`]).
+//! The oracle of TESSERA §7.2 (L2129–L2150) for one home, the operation specifications `stock-1`,
+//! `shop-1` and `shop-2` of `tessera/docs/history-format.md`, and the durable-status order of §1.4;
+//! for version 3 of the format, several homes in one group (§1.1.2), the same for each home and the
+//! checks of the group's log that binds them ([`check`]); and for version 4, several groups, the
+//! same for each group's log.
 //!
 //! **What it takes as given.** The operation specification, the invocations with their keys,
 //! bindings and arguments, and the committed log as the evidence that §7.2 lets it use: the order
@@ -58,6 +59,14 @@
 //! is published under the OID there through it; the reason is 11 exactly where the prefix through
 //! it shows the OID spent (§1.1.1, L2149); and an OID found spent is never published there later.
 //!
+//! **What version 4 and `shop-2` add** (slice 5j; the format's 'Several groups' and `shop-2`): each
+//! group's log is checked as version 3's is, every entry naming a group of the header and a home of
+//! that group; a rejection or a query's failure naming a home of another group is decided from that
+//! home's entries as in version 3, its observation's index compared with the turn's only within a
+//! group. `shop-2`'s turns and queries read, test and store into objects of other homes; what each
+//! gives is decided from what the request declared and what the object's home's log shows of it,
+//! as §1.1.3, §1.1.4's table and §1.2's rules 2, 5 and 7 say ([`shop2`]).
+//!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
 //! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A
@@ -68,12 +77,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use super::history::{
-    Binding, Body, Disposition, EffectRecord, Entry, Event, Header, History, Initial, Key,
-    Observation, Oid, Op, Outcome, Position, Profile, Query, QueryRef, RangeKind, Record, Response,
-    Retired, RetiredKey, Value, hex,
+    Binding, Body, Declared, Disposition, EffectRecord, Entry, Event, Header, History, HomeSpec,
+    Initial, Key, Observation, Oid, Op, Outcome, Position, Profile, Query, QueryRef, RangeKind,
+    Record, Response, Retired, RetiredKey, Value, hex,
 };
 use super::sha384::sha384;
 use super::tce::{self, Tce};
+
+mod shop2;
+
+use shop2::{Kept, NodeKey, Turn, World};
 
 /// The check a finding names; its `name` is stable, for tests and reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -256,8 +269,8 @@ impl fmt::Display for Verdict {
     }
 }
 
-/// Checks a history: in versions 1 and 2 its one home; in version 3 each home and the group's log
-/// that binds them (`check_group`).
+/// Checks a history: in versions 1 and 2 its one home; in versions 3 and 4 each home and each
+/// group's log that binds them (`check_group`).
 pub fn check(h: &History) -> Verdict {
     if h.header.version >= 3 {
         return check_group(h);
@@ -281,10 +294,16 @@ pub fn check(h: &History) -> Verdict {
 /// allocated twice across homes, the identity authority's ranges are disjoint; §1.1.2: an object
 /// belongs to the one home whose commit published it); and the stale reads of the whole history
 /// name one recovery lineage. Real time is each home's (§0.1: "for each home ... one legal serial
-/// history"); a send to another home's object is refused as unsupported (§1.1.4, Phase 0b's),
-/// except where it is recorded `NotYetPublished` or `ObjectGone` naming that home, which the
-/// oracle of the sending home decides from what each home's log shows of publication
-/// ([`HomeFacts`], TM5's slice 5e2; §1.2 rule 5).
+/// history"); in `stock-1` and `shop-1` a send to another home's object is refused as unsupported
+/// (§1.1.4), except where it is recorded `NotYetPublished` or `ObjectGone` naming that home, which
+/// the oracle of the sending home decides from what each home's log shows of publication
+/// ([`HomeFacts`], TM5's slice 5e2; §1.2 rule 5); in `shop-2` every such send is decided from it
+/// ([`World`], slice 5j).
+///
+/// Version 4 (the format's 'Several groups'): the same, with each group's log checked by itself
+/// (its indices, terms and homes' entries), every entry naming a group of the header and a home of
+/// that group; what binds the groups is what binds two homes beyond their log, which the homes'
+/// oracles decide over every group's entries.
 fn check_group(h: &History) -> Verdict {
     let hd = &h.header;
     let mut top = Oracle::new(h);
@@ -300,16 +319,34 @@ fn check_group(h: &History) -> Verdict {
             message,
         });
     };
-    let listed: BTreeSet<u64> = hd.homes.iter().map(|s| s.home).collect();
+    // Each home with its group (`None` in version 3) and that group's voters.
+    let homes: Vec<(&HomeSpec, Option<u64>, u64)> = if hd.version >= 4 {
+        hd.groups
+            .iter()
+            .flat_map(|g| g.homes.iter().map(move |s| (s, Some(g.group), g.voters)))
+            .collect()
+    } else {
+        hd.homes.iter().map(|s| (s, None, hd.voters)).collect()
+    };
+    let listed: BTreeSet<u64> = homes.iter().map(|(s, _, _)| s.home).collect();
+    let groups: BTreeSet<u64> = hd.groups.iter().map(|g| g.group).collect();
     let mut by_home: BTreeMap<u64, Vec<Event>> = listed.iter().map(|&n| (n, Vec::new())).collect();
     // The home of each unanswered invocation by connection and attempt, `None` for one addressed
     // to a home the header does not list.
     let mut open: HashMap<(u64, String), VecDeque<Option<u64>>> = HashMap::new();
-    let mut prev: Option<&Entry> = None;
+    // Each group's last entry: version 4's checks of a log are each group's (the format,
+    // 'Several groups').
+    let mut prev: HashMap<Option<u64>, &Entry> = HashMap::new();
     let mut publisher: HashMap<Oid, (u64, u64)> = HashMap::new();
     let mut recorder: HashMap<Oid, (u64, u64)> = HashMap::new();
-    let mut facts: BTreeMap<u64, HomeFacts> =
-        listed.iter().map(|&n| (n, HomeFacts::default())).collect();
+    let mut world = World {
+        homes: listed.iter().map(|&n| (n, HomeFacts::default())).collect(),
+        specs: homes
+            .iter()
+            .map(|(s, g, _)| (s.home, (s.operations.clone(), *g)))
+            .collect(),
+        ..World::default()
+    };
     for ev in &h.events {
         let seq = ev.seq;
         match &ev.body {
@@ -362,12 +399,36 @@ fn check_group(h: &History) -> Verdict {
                 ),
             },
             Body::Entry(e) => {
-                if let Some(p) = prev
+                if hd.version >= 4 {
+                    let g = e.group.unwrap_or_default();
+                    if !groups.contains(&g) {
+                        let msg = format!(
+                            "an entry of group {g}, which the header's groups do not list \
+                             {groups:?} (the format, 'Several groups')"
+                        );
+                        reject(&mut v, Check::LogOrder, seq, msg);
+                        continue;
+                    }
+                    if let Some(&(_, hg, _)) = homes.iter().find(|(s, _, _)| s.home == e.home)
+                        && hg != e.group
+                    {
+                        let msg = format!(
+                            "an entry of home {} in group {g}'s log, where the header lists the \
+                             home in group {}: a home is served by one group, whose log holds its \
+                             entries (§1.1.2)",
+                            e.home,
+                            hg.unwrap_or_default()
+                        );
+                        reject(&mut v, Check::LogOrder, seq, msg);
+                        continue;
+                    }
+                }
+                if let Some(p) = prev.get(&e.group)
                     && p.home != e.home
                 {
                     // Within one home the oracle of that home checks the order; here, between
-                    // entries of two homes: one index sequence, one term and one home at each
-                    // index.
+                    // entries of two homes of a group: one index sequence, one term and one home
+                    // at each index.
                     let mut wrong = Vec::new();
                     if e.index < p.index {
                         wrong.push(format!(
@@ -393,7 +454,7 @@ fn check_group(h: &History) -> Verdict {
                         reject(&mut v, Check::LogOrder, seq, msg);
                     }
                 }
-                prev = Some(e);
+                prev.insert(e.group, e);
                 let Some(events) = by_home.get_mut(&e.home) else {
                     let msg = format!(
                         "an entry of home {}, which the header's homes do not list {listed:?}",
@@ -418,10 +479,7 @@ fn check_group(h: &History) -> Verdict {
                     ),
                     _ => (Vec::new(), Vec::new()),
                 };
-                facts
-                    .get_mut(&e.home)
-                    .expect("a listed home")
-                    .add(seq, e, &oids);
+                world.add(seq, e, &oids);
                 for (ids, first_by, what) in [
                     (oids, &mut publisher, "OID"),
                     (effects, &mut recorder, "effect ID"),
@@ -450,44 +508,79 @@ fn check_group(h: &History) -> Verdict {
             Body::Dropped { .. } | Body::Fault => {}
         }
     }
-    let mut lineages: Vec<(u64, u64)> = Vec::new();
-    for spec in &hd.homes {
-        let sub = History {
-            header: Header {
-                version: hd.version,
-                operations: spec.operations.clone(),
-                timeline: hd.timeline,
-                home: spec.home,
-                initial: spec.initial.clone(),
-                voters: hd.voters,
-                max_batch: hd.max_batch,
-                profile: Profile {
-                    oids: Some(spec.oids),
-                    effect_ids: Some(spec.effect_ids),
-                    ..hd.profile.clone()
+    let subs: Vec<(u64, Option<u64>, History)> = homes
+        .iter()
+        .map(|&(spec, group, voters)| {
+            let sub = History {
+                header: Header {
+                    version: hd.version,
+                    operations: spec.operations.clone(),
+                    timeline: hd.timeline,
+                    home: spec.home,
+                    initial: spec.initial.clone(),
+                    voters,
+                    max_batch: hd.max_batch,
+                    profile: Profile {
+                        oids: Some(spec.oids),
+                        effect_ids: Some(spec.effect_ids),
+                        ..hd.profile.clone()
+                    },
+                    homes: Vec::new(),
+                    groups: Vec::new(),
                 },
-                homes: Vec::new(),
-            },
-            events: by_home.remove(&spec.home).unwrap_or_default(),
-        };
-        let mut o = Oracle::new(&sub);
-        o.foreign = publisher
-            .iter()
-            .filter(|(_, (home, _))| *home != spec.home)
-            .map(|(oid, (home, _))| (*oid, *home))
-            .collect();
-        o.facts = Some(&facts);
-        if o.specification() {
-            o.run();
+                events: by_home.remove(&spec.home).unwrap_or_default(),
+            };
+            (spec.home, group, sub)
+        })
+        .collect();
+    // `shop-2`: a result at one home may name an object of a graph that another home reads, so
+    // the homes are checked again while results bind more objects to OIDs; the last round's
+    // findings stand (the format, 'Shelves': an object is known from a result that names it).
+    let mut found;
+    let mut lineages: Vec<(u64, u64)>;
+    let mut round = 0;
+    loop {
+        round += 1;
+        found = Verdict::default();
+        lineages = Vec::new();
+        let mut learned: Vec<(NodeKey, Oid)> = Vec::new();
+        for (home, group, sub) in &subs {
+            let mut o = Oracle::new(sub);
+            o.foreign = publisher
+                .iter()
+                .filter(|(_, (h, _))| h != home)
+                .map(|(oid, (h, _))| (*oid, *h))
+                .collect();
+            o.facts = Some(&world);
+            o.group = *group;
+            if o.specification() {
+                o.run();
+            }
+            lineages.extend(o.lineages.first().copied());
+            learned.extend(o.learned.iter().map(|(n, oid, _)| (n.clone(), *oid)));
+            let at_home = |f: Finding| Finding {
+                message: format!("home {home}: {}", f.message),
+                ..f
+            };
+            found
+                .rejections
+                .extend(o.v.rejections.into_iter().map(at_home));
+            found.notes.extend(o.v.notes.into_iter().map(at_home));
         }
-        lineages.extend(o.lineages.first().copied());
-        let at_home = |f: Finding| Finding {
-            message: format!("home {}: {}", spec.home, f.message),
-            ..f
-        };
-        v.rejections.extend(o.v.rejections.into_iter().map(at_home));
-        v.notes.extend(o.v.notes.into_iter().map(at_home));
+        let mut grew = false;
+        for (n, oid) in learned {
+            if !world.bound.contains_key(&n) && !world.by_oid.contains_key(&oid) {
+                world.bound.insert(n.clone(), oid);
+                world.by_oid.insert(oid, n);
+                grew = true;
+            }
+        }
+        if !grew || round >= ROUNDS {
+            break;
+        }
     }
+    v.rejections.extend(found.rejections);
+    v.notes.extend(found.notes);
     // Each home's oracle holds its own stale answers to one lineage; across homes, the first of
     // each home to the first of the history (the run restores nothing, §2.3).
     lineages.sort_unstable();
@@ -505,6 +598,9 @@ fn check_group(h: &History) -> Verdict {
     }
     v
 }
+
+/// The most rounds of [`check_group`] that bind objects of graphs to OIDs.
+const ROUNDS: u32 = 8;
 
 /// The reasons of R7 that §1.4 requires recorded where they decide an attempt: never a refusal.
 const RECORDED_REASONS: &[&str] = &[
@@ -651,6 +747,11 @@ enum State {
     Stock(i128),
     /// `shop-1`: each label's count.
     Shop(BTreeMap<String, i128>),
+    /// `shop-2`: `shop-1`'s counts and what the shop keeps.
+    Shop2 {
+        items: BTreeMap<String, i128>,
+        kept: Kept,
+    },
 }
 
 /// A key's durable status at a position (§1.4), as the log's prefix before it establishes it.
@@ -704,10 +805,18 @@ enum QueryOutcome {
     /// The query fails, its answer not fixed by the specification (`shop-1`'s `countOf:` of an
     /// absent label).
     FailsAnyDetail,
-    /// The receiver is not published: `NotYetPublished` or `ObjectGone`, by the position named.
-    Unpublished,
+    /// The object is not published: `NotYetPublished` or `ObjectGone`, by the position named.
+    Unpublished(Oid),
     MutationRequiresRequest,
     Unsupported(String),
+    /// `shop-2`: a live reference to an object of a graph whose OID no result has shown.
+    ReadsNode(NodeKey),
+    /// `shop-2`: fails with the reason, naming an object of a graph whose OID no result has shown.
+    FailsNamingNode(u32, NodeKey),
+    /// `shop-2`: staging could only have found an object not published; why.
+    MustBeUnpublished(String),
+    /// `shop-2`: the answer rests on what the format leaves open; why.
+    Open(String),
 }
 
 /// What the operation specification gives a keyed request at a position.
@@ -724,8 +833,26 @@ enum RequestOutcome {
         objects: usize,
         result: Option<Value>,
     },
-    Unpublished,
+    /// Nothing is published under the OID: of the receiver, or (`shop-2`) of an object the turn
+    /// reaches.
+    Unpublished(Oid),
     Unsupported(String),
+    /// `shop-2`: rejected with the reason, naming an object of a graph whose OID no result has
+    /// shown; nothing changes.
+    RejectedNamingNode(u32, NodeKey),
+    /// `shop-2`: committed with a live reference to an object of a graph whose OID no result has
+    /// shown, and the state after.
+    NamesNode(NodeKey, State),
+    /// `shop-2`: a publication of a graph of shelves; `keep_root` keeps its root.
+    Graph {
+        keep_root: bool,
+    },
+    /// `shop-2`'s `keepNewShelf`.
+    NewKept,
+    /// `shop-2`: staging could only have found an object not published; why.
+    MustBeUnpublished(String),
+    /// `shop-2`: the outcome rests on what the format leaves open; why.
+    Open(String),
 }
 
 /// The largest result `shop-1`'s `bytesOfSize:` is evaluated for: an entry's bound of 1 MiB
@@ -820,6 +947,10 @@ fn describe_state(state: &State) -> String {
         State::Shop(items) => {
             let items: Vec<String> = items.iter().map(|(l, n)| format!("{l:?}: {n}")).collect();
             format!("items {{{}}}", items.join(", "))
+        }
+        State::Shop2 { items, kept } => {
+            let items: Vec<String> = items.iter().map(|(l, n)| format!("{l:?}: {n}")).collect();
+            format!("items {{{}}} and kept {kept:?}", items.join(", "))
         }
     }
 }
@@ -993,8 +1124,12 @@ struct Oracle<'h> {
     /// Version 3: the OIDs other homes of the group publish, with each one's home.
     foreign: HashMap<Oid, u64>,
     /// Version 3: what each home's log shows of publication, for a rejection here that names
-    /// another home (§1.2 rule 5); `None` in versions 1 and 2.
-    facts: Option<&'h BTreeMap<u64, HomeFacts>>,
+    /// another home (§1.2 rule 5), and (`shop-2`) what each published; `None` in versions 1 and 2.
+    facts: Option<&'h World>,
+    /// Version 4: the home's group.
+    group: Option<u64>,
+    /// `shop-2`: the objects of graphs that results here bound to OIDs, with each result's `seq`.
+    learned: Vec<(NodeKey, Oid, u64)>,
     /// The stale answers' recovery lineages, with each reply's `seq`.
     lineages: Vec<(u64, u64)>,
 }
@@ -1029,6 +1164,8 @@ impl<'h> Oracle<'h> {
             outbox: Vec::new(),
             foreign: HashMap::new(),
             facts: None,
+            group: None,
+            learned: Vec::new(),
             lineages: Vec::new(),
         }
     }
@@ -1063,8 +1200,8 @@ impl<'h> Oracle<'h> {
         let hd = &self.h.header;
         if matches!(hd.initial, Initial::Unknown) {
             let msg = format!(
-                "the operation specification {:?} is not one the checker knows (stock-1, shop-1): it cannot \
-                 compute the results again (§7.2, L2131)",
+                "the operation specification {:?} is not one the checker knows (stock-1, shop-1, \
+                 shop-2): it cannot compute the results again (§7.2, L2131)",
                 hd.operations
             );
             self.reject(Check::Unsupported, None, msg);
@@ -1076,7 +1213,12 @@ impl<'h> Oracle<'h> {
     /// The header's values for the group (Appendix A): `false` where the oracle cannot go on.
     fn profile(&mut self) -> bool {
         let hd = &self.h.header;
-        if hd.voters == 0 || hd.max_batch == 0 {
+        let voters = if hd.version >= 4 {
+            hd.groups.iter().all(|g| g.voters >= 1)
+        } else {
+            hd.voters >= 1
+        };
+        if !voters || hd.max_batch == 0 {
             self.reject(
                 Check::Header,
                 None,
@@ -1273,6 +1415,10 @@ impl<'h> Oracle<'h> {
         let hd = &self.h.header;
         let mut state = match &hd.initial {
             Initial::Count(n) => State::Stock(*n),
+            Initial::Items(items) if hd.operations == "shop-2" => State::Shop2 {
+                items: items.clone(),
+                kept: Kept::Nil,
+            },
             Initial::Items(items) => State::Shop(items.clone()),
             Initial::Unknown => unreachable!("the header refuses an unknown specification"),
         };
@@ -1928,9 +2074,12 @@ impl<'h> Oracle<'h> {
             self.reject(Check::Admission, s, msg.into());
         }
         let elsewhere = self.home_named_elsewhere(recorded);
-        let (outcome, after) = match self.evaluate_request(binding, state, r - 1, elsewhere) {
+        let shop2 = matches!(state, State::Shop2 { .. });
+        let evaluated = self.evaluate_request(binding, state, r - 1, e.index, recorded);
+        let (outcome, after) = match evaluated {
             RequestOutcome::Outcome(expected, after) => {
-                if !self.unpublished_where_published(s, binding, recorded) && expected != *recorded
+                if expected != *recorded
+                    && (shop2 || !self.unpublished_where_published(s, binding, recorded))
                 {
                     let msg = format!(
                         "the log records {} for key {key} at revision {r}; {spec} gives {} with {}",
@@ -1968,49 +2117,101 @@ impl<'h> Oracle<'h> {
                     self.publication(s, r, key, binding, recorded, published, objects, result);
                 (expected, state.clone())
             }
-            RequestOutcome::Unpublished => {
+            RequestOutcome::Unpublished(x) => {
                 let expected = match (recorded, elsewhere) {
                     // Version 3: a rejection naming another home rests on that home's log, which
                     // decides it; the oracle has no other outcome to put in its place.
                     (Outcome::Rejected { reason, detail }, Some(named)) => {
                         self.rejection_naming_another_home(
-                            seq, e, key, binding, *reason, detail, named,
+                            seq, e, key, binding, x, *reason, detail, named,
                         );
                         recorded.clone()
                     }
                     (Outcome::Rejected { reason, detail }, None) if matches!(reason, 10 | 11) => {
-                        if self.unpublished_rejection(
-                            s,
-                            binding.receiver,
-                            r,
-                            *reason,
-                            detail,
-                            "the completion",
-                        ) {
+                        if self.unpublished_rejection(s, x, r, *reason, detail, "the completion") {
                             recorded.clone()
                         } else {
-                            self.expected_unpublished(binding.receiver, r)
+                            self.expected_unpublished(x, r)
                         }
                     }
                     _ => {
                         let msg = format!(
-                            "nothing is published under the receiver {} at revision {}: the send is recorded as \
-                             NotYetPublished or ObjectGone (§1.2, rule 5; §1.4), not as {}",
-                            binding.receiver,
+                            "nothing is published under {x} at revision {}: the send is recorded \
+                             as NotYetPublished or ObjectGone (§1.2, rule 5; §1.4), not as {}",
                             r - 1,
                             describe(recorded)
                         );
                         self.reject(Check::Outcome, s, msg);
-                        self.expected_unpublished(binding.receiver, r)
+                        self.expected_unpublished(x, r)
                     }
                 };
                 (expected, state.clone())
+            }
+            RequestOutcome::RejectedNamingNode(reason, n) => {
+                match recorded {
+                    Outcome::Rejected { reason: q, detail } if *q == reason => {
+                        self.bind(seq, &n, detail, "the completion's detail");
+                    }
+                    _ => {
+                        let msg = format!(
+                            "the log records {} for key {key} at revision {r}; {spec} gives a \
+                             rejection with reason {reason} naming {n}",
+                            describe(recorded)
+                        );
+                        self.reject(Check::Outcome, s, msg);
+                    }
+                }
+                (recorded.clone(), state.clone())
+            }
+            RequestOutcome::NamesNode(n, after) => {
+                match recorded {
+                    Outcome::Committed { result, effects } if effects.is_empty() => {
+                        self.bind(seq, &n, result, "the completion's result");
+                    }
+                    _ => {
+                        let msg = format!(
+                            "the log records {} for key {key} at revision {r}; {spec} commits \
+                             with a live reference to {n}",
+                            describe(recorded)
+                        );
+                        self.reject(Check::Outcome, s, msg);
+                    }
+                }
+                (recorded.clone(), after)
+            }
+            RequestOutcome::Graph { keep_root } => {
+                self.graph_completion(s, r, key, binding, recorded, published, keep_root, state)
+            }
+            RequestOutcome::NewKept => self.new_kept(s, r, key, recorded, state),
+            RequestOutcome::Open(why) => self.open_completion(s, binding, recorded, state, why),
+            RequestOutcome::MustBeUnpublished(why) => {
+                let msg = format!(
+                    "the log records {} for key {key} at revision {r}; {why}, so staging found \
+                     nothing published under its OID and the turn is rejected NotYetPublished or \
+                     ObjectGone naming it (§1.1.4; §1.2 rules 4 and 5)",
+                    describe(recorded)
+                );
+                self.reject(Check::Outcome, s, msg);
+                (recorded.clone(), state.clone())
             }
             RequestOutcome::Unsupported(why) => {
                 self.reject(Check::Unsupported, s, why);
                 (recorded.clone(), state.clone())
             }
         };
+        if shop2
+            && matches!(recorded, Outcome::Committed { .. })
+            && shop2::ALLOCATE_NOTHING.contains(&binding.selector.as_str())
+            && !published.is_empty()
+        {
+            let msg = format!(
+                "key {key} at revision {r} publishes {} object(s); {spec}'s {} reads and \
+                 publishes nothing",
+                published.len(),
+                binding.selector
+            );
+            self.reject(Check::Outcome, s, msg);
+        }
         match recorded {
             Outcome::Rejected { .. } => {
                 if !published.is_empty() || !changed.is_empty() || !effects.is_empty() {
@@ -2240,6 +2441,10 @@ impl<'h> Oracle<'h> {
                 b.selector.as_str(),
                 "replenish:" | "sellOneThenChangeMindFor:"
             ),
+            Initial::Items(_) if self.h.header.operations == "shop-2" => {
+                b.selector == "bytesOfSize:"
+                    || shop2::ALLOCATE_NOTHING.contains(&b.selector.as_str())
+            }
             Initial::Items(_) => b.selector == "bytesOfSize:",
             Initial::Unknown => false,
         }
@@ -2255,15 +2460,16 @@ impl<'h> Oracle<'h> {
         b: &Binding,
         state: &State,
         prior: u64,
-        elsewhere: Option<i128>,
+        index: u64,
+        recorded: &Outcome,
     ) -> RequestOutcome {
         if !self.published_at(&b.receiver, prior) {
-            if elsewhere.is_none()
+            if self.home_named_elsewhere(recorded).is_none()
                 && let Some(why) = self.of_another_home(&b.receiver)
             {
                 return RequestOutcome::Unsupported(why);
             }
-            return RequestOutcome::Unpublished;
+            return RequestOutcome::Unpublished(b.receiver);
         }
         if Some(b.receiver) != self.root {
             return RequestOutcome::Unsupported(format!(
@@ -2274,7 +2480,28 @@ impl<'h> Oracle<'h> {
         match state {
             State::Stock(count) => Self::stock_request(b, *count),
             State::Shop(items) => Self::shop_request(b, items),
+            State::Shop2 { items, kept } => {
+                let claim = match recorded {
+                    Outcome::Rejected { reason, detail } => self.claim_of(*reason, detail),
+                    Outcome::Committed { .. } => None,
+                };
+                let turn = Turn {
+                    declared: b.declared.as_deref().unwrap_or(&[]),
+                    prior,
+                    index: Some(index),
+                    claim,
+                    query: false,
+                };
+                self.shop2_request(b, items, kept, &turn)
+            }
         }
+    }
+
+    /// The object and the home that a recorded `NotYetPublished` or `ObjectGone` names, where the
+    /// home is another (version 3): what staging found, which that home's log decides.
+    fn claim_of(&self, reason: u32, detail: &Value) -> Option<(Oid, u64)> {
+        self.facts?;
+        shop2::claim(reason, detail).filter(|(_, home)| *home != self.h.header.home)
     }
 
     /// `stock-1` for a keyed request, with the count `count`.
@@ -2402,7 +2629,16 @@ impl<'h> Oracle<'h> {
     /// The operation specification for a strict query at the position `p` of its observation or
     /// `NoOp`, against the state before the entry at `p`; a stale read at revision `r` is
     /// evaluated so at `r + 1`.
-    fn evaluate_query(&self, q: &Query, p: u64) -> QueryOutcome {
+    ///
+    /// A stale read (`stale`) declares nothing and stages nothing (§2.3 'Only its home'); a strict
+    /// query's recorded failure may say what staging found (`claim`, `shop-2`).
+    fn evaluate_query(
+        &self,
+        q: &Query,
+        p: u64,
+        stale: bool,
+        claim: Option<(Oid, u64)>,
+    ) -> QueryOutcome {
         let Some(state) = self.state_before(p) else {
             return QueryOutcome::Unsupported(format!("revision {p} is outside the committed log"));
         };
@@ -2410,9 +2646,15 @@ impl<'h> Oracle<'h> {
             if let Some(why) = self.of_another_home(&q.receiver) {
                 return QueryOutcome::Unsupported(why);
             }
-            return QueryOutcome::Unpublished;
+            return QueryOutcome::Unpublished(q.receiver);
         }
         if Some(q.receiver) != self.root {
+            if matches!(state, State::Shop2 { .. })
+                && q.selector == "isDeeplyImmutable"
+                && q.args.is_empty()
+            {
+                return self.flag_query(&q.receiver);
+            }
             return QueryOutcome::Unsupported(format!(
                 "{} defines no object {} beside its root",
                 self.h.header.operations, q.receiver
@@ -2421,6 +2663,24 @@ impl<'h> Oracle<'h> {
         match state {
             State::Stock(count) => Self::stock_query(q, *count),
             State::Shop(items) => Self::shop_query(q, items),
+            State::Shop2 { items, kept } => {
+                let turn = Turn {
+                    declared: if stale {
+                        &[]
+                    } else {
+                        q.declared.as_deref().unwrap_or(&[])
+                    },
+                    prior: p - 1,
+                    index: if stale {
+                        None
+                    } else {
+                        self.entry_at(p).map(|e| e.index)
+                    },
+                    claim,
+                    query: true,
+                };
+                self.shop2_query(q, items, kept, &turn)
+            }
         }
     }
 
@@ -2620,20 +2880,9 @@ impl<'h> Oracle<'h> {
     }
 
     /// Version 3 (TM5's slice 5e2): `NotYetPublished` or `ObjectGone` recorded at this home for
-    /// the send to `binding`'s receiver `x`, its detail naming another home `B` (`named`) and a
-    /// position `p`. Such a rejection rests on an observation of publication at `B` (§1.2 rule 5
-    /// 'By an observation of publication at its home'; §2.3), whose answers are in no entry, and
-    /// `B`'s log decides it, since "a checker that holds the log finds the same answers from the
-    /// revision" (§2.3 'What it records'). It holds where: the detail names the receiver in the
-    /// turn's timeline (R7); `x` is of `B`, its upper 64 bits naming `B` (the format, 'Several
-    /// homes'); the binding declares `x` (rule 5 stages the fact only for an OID that the request
-    /// declares, and a send to an undeclared cross-home object is `UndeclaredRead`, rule 7); `B`
-    /// is a home of the history, whose log the oracle holds; `B`'s entry at revision `p` is an
-    /// observation of publication, committed before this entry, and seen committed after a
-    /// delivery that could have run the key was invoked (its request is sent after the attempt's
-    /// staging began); nothing is published under `x` in `B`'s state through `p`; and the reason
-    /// is 11 exactly where the prefix of `B` through `p` shows `x` spent (§1.1.1, L2149). An OID
-    /// spent there is never published at `B` afterwards (§1.1.1 'Spent OIDs', L2266).
+    /// the send to `x` (the binding's receiver, or in `shop-2` an object the turn reaches), its
+    /// detail naming another home `B` (`named`) and a position `p`, which [`Self::foreign_claim`]
+    /// decides from `B`'s log.
     #[allow(clippy::too_many_arguments)]
     fn rejection_naming_another_home(
         &mut self,
@@ -2641,16 +2890,64 @@ impl<'h> Oracle<'h> {
         e: &Entry,
         key: &Key,
         binding: &Binding,
+        x: Oid,
         reason: u32,
         detail: &Value,
         named: i128,
     ) {
-        let s = Some(seq);
-        let Some(facts) = self.facts else {
-            return;
+        let start = self.first_runnable_invocation(key, binding);
+        let declared = binding.declared.as_deref().unwrap_or(&[]);
+        let what = format!("the completion of key {key} at seq {seq}");
+        let found = self.foreign_claim(
+            x,
+            reason,
+            detail,
+            named,
+            declared,
+            Some(e.index),
+            start,
+            &what,
+        );
+        for (check, at, msg) in found {
+            self.reject(check, at.or(Some(seq)), msg);
+        }
+    }
+
+    /// Why a `NotYetPublished` or `ObjectGone` (`reason`) for `x`, its detail naming another home
+    /// `B` (`named`) and a position `p`, is wrong, if it is; each finding with its `seq` where it
+    /// is not the rejection's or failure's own. Such an answer rests on an observation of
+    /// publication at `B` (§1.2 rule 5 'By an observation of publication at its home'; §2.3),
+    /// whose answers are in no entry, and `B`'s log decides it, since "a checker that holds the
+    /// log finds the same answers from the revision" (§2.3 'What it records'), whatever group
+    /// holds it (version 4, the format's 'Several groups'). It holds where: the detail names `x`
+    /// in the turn's timeline (R7); `x` is of `B`, its upper 64 bits naming `B` (the format,
+    /// 'Several homes'); the request declares `x` (`declared`: rule 5 stages the fact only for an
+    /// OID that the request declares, and a send to an undeclared cross-home object is
+    /// `UndeclaredRead`, rule 7); `B` is a home of the history, whose log the oracle holds; `B`'s
+    /// entry at revision `p` is an observation of publication, committed before the turn's entry
+    /// (at `index`) where the two homes share a group's log, and seen committed after a delivery
+    /// that could have run the key was invoked (at `start`: its request is sent after the
+    /// attempt's staging began); nothing is published under `x` in `B`'s state through `p`; and
+    /// the reason is 11 exactly where the prefix of `B` through `p` shows `x` spent (§1.1.1,
+    /// L2149). An OID spent there is never published at `B` afterwards (§1.1.1 'Spent OIDs',
+    /// L2266).
+    #[allow(clippy::too_many_arguments)]
+    fn foreign_claim(
+        &self,
+        x: Oid,
+        reason: u32,
+        detail: &Value,
+        named: i128,
+        declared: &[Declared],
+        index: Option<u64>,
+        start: Option<u64>,
+        what: &str,
+    ) -> Vec<(Check, Option<u64>, String)> {
+        let mut out = Vec::new();
+        let Some(w) = self.facts else {
+            return out;
         };
         let timeline = self.h.header.timeline;
-        let x = binding.receiver;
         let name = if reason == 10 {
             "NotYetPublished"
         } else {
@@ -2669,98 +2966,99 @@ impl<'h> Oracle<'h> {
         };
         let (Some(p), Ok(home)) = (position, u64::try_from(named)) else {
             let msg = format!(
-                "the completion: {name}'s detail {detail} is not [the receiver {x} in timeline \
-                 {timeline}, its home, a revision of that home] (R7)"
+                "{what}: {name}'s detail {detail} is not [{x} in timeline {timeline}, its home, a \
+                 revision of that home] (R7)"
             );
-            self.reject(Check::Outcome, s, msg);
-            return;
+            out.push((Check::Outcome, None, msg));
+            return out;
         };
         if home_of(&x) != home {
             let msg = format!(
-                "the completion: {name} names home {home} for OID {x}, which names home {} in its \
-                 upper 64 bits: the rejection names the object's home (§1.2 rule 5), and an OID's \
-                 home is read from its upper half (the format, 'Several homes')",
+                "{what}: {name} names home {home} for OID {x}, which names home {} in its upper \
+                 64 bits: the rejection names the object's home (§1.2 rule 5), and an OID's home \
+                 is read from its upper half (the format, 'Several homes')",
                 home_of(&x)
             );
-            self.reject(Check::Outcome, s, msg);
-            return;
+            out.push((Check::Outcome, None, msg));
+            return out;
         }
-        let declared = binding
-            .declared
+        let is_declared = declared
             .iter()
-            .flatten()
             .any(|d| d.oid == x && d.timeline == timeline && d.revision.is_none());
-        if !declared {
+        if !is_declared {
             let msg = format!(
-                "the completion: {name} for OID {x} of home {home}, which the binding does not \
-                 declare: a turn that sends to a cross-home object its request does not declare is \
-                 recorded Rejected(UndeclaredRead), naming it (§1.2 rule 7), and the fact that \
-                 nothing is published is staged only for an OID the request declares (rule 5)"
+                "{what}: {name} for OID {x} of home {home}, which the request does not declare: a \
+                 turn that sends to a cross-home object its request does not declare is recorded \
+                 Rejected(UndeclaredRead), naming it (§1.2 rule 7), and the fact that nothing is \
+                 published is staged only for an OID the request declares (rule 5)"
             );
-            self.reject(Check::Outcome, s, msg);
-            return;
+            out.push((Check::Outcome, None, msg));
+            return out;
         }
-        let Some(there) = facts.get(&home) else {
+        let Some(there) = w.homes.get(&home) else {
             let msg = format!(
-                "the completion: {name} names home {home}, which the header's homes do not list: \
-                 the fact rests on that home's log (§1.2 rule 5, §2.3), which the history does not \
-                 hold (a home of another group, §1.1.2)"
+                "{what}: {name} names home {home}, which the header does not list: the fact rests \
+                 on that home's log (§1.2 rule 5, §2.3), which the history does not hold"
             );
-            self.reject(Check::Unsupported, s, msg);
-            return;
+            out.push((Check::Unsupported, None, msg));
+            return out;
         };
         let Some(at) = there.entries.get(&p).copied() else {
             let msg = format!(
-                "the completion: {name} names revision {p} of home {home}, which its log does not \
-                 hold: the position is the revision of an observation of publication there (§1.2 \
-                 rule 5)"
+                "{what}: {name} names revision {p} of home {home}, which its log does not hold: \
+                 the position is the revision of an observation of publication there (§1.2 rule \
+                 5)"
             );
-            self.reject(Check::Observed, s, msg);
-            return;
+            out.push((Check::Observed, None, msg));
+            return out;
         };
         if !at.publication {
             let msg = format!(
-                "the completion: {name} names revision {p} of home {home}, whose entry there \
-                 (index {}) is a {}, not an observation of publication: a rejection that names \
-                 another home rests on the answer of an observation of publication at it, and \
-                 names that observation's revision (§1.2 rule 5, §2.3)",
+                "{what}: {name} names revision {p} of home {home}, whose entry there (index {}) \
+                 is a {}, not an observation of publication: a rejection that names another home \
+                 rests on the answer of an observation of publication at it, and names that \
+                 observation's revision (§1.2 rule 5, §2.3)",
                 at.index, at.record
             );
-            self.reject(Check::Observed, s, msg);
-            return;
+            out.push((Check::Observed, None, msg));
+            return out;
         }
-        if at.index >= e.index {
+        // The order of two groups' entries says nothing (the format, 'Several groups').
+        if let Some(i) = index
+            && w.group_of(home) == self.group
+            && at.index >= i
+        {
             let msg = format!(
-                "the completion at index {} rests on home {home}'s observation of publication at \
-                 index {}, which follows it in the log: the leader holds the observation's answers \
+                "{what}, at index {i}, rests on home {home}'s observation of publication at index \
+                 {}, which follows it in the log: the leader holds the observation's answers \
                  until its entry is applied (§2.3 'What it records'), and the turn that uses one \
                  is evaluated after (§1.2 rule 5)",
-                e.index, at.index
+                at.index
             );
-            self.reject(Check::Observed, s, msg);
+            out.push((Check::Observed, None, msg));
         }
-        if let Some(start) = self.first_runnable_invocation(key, binding)
+        if let Some(start) = start
             && start > at.seq
         {
             let msg = format!(
-                "the completion rests on home {home}'s observation of publication at revision {p}, \
-                 seen committed at seq {}, before any delivery that could run key {key} was \
-                 invoked (the first at seq {start}): its request is sent after the attempt's \
-                 staging began, and an observation answers no request received after its \
-                 evaluation (§1.2 rule 5; §2.3 'Coalesced')",
+                "{what} rests on home {home}'s observation of publication at revision {p}, seen \
+                 committed at seq {}, before any delivery that could run it was invoked (the \
+                 first at seq {start}): its request is sent after the attempt's staging began, \
+                 and an observation answers no request received after its evaluation (§1.2 rule \
+                 5; §2.3 'Coalesced')",
                 at.seq
             );
-            self.reject(Check::Observed, s, msg);
+            out.push((Check::Observed, None, msg));
         }
         let later = match there.published.get(&x) {
             Some(&(q, _)) if q <= p => {
                 let msg = format!(
-                    "the completion: {name} for OID {x}, which home {home} published at revision \
-                     {q}, at or before the observation's revision {p}, where the rejection says \
-                     nothing is published (§1.1.1, L2149)"
+                    "{what}: {name} for OID {x}, which home {home} published at revision {q}, at \
+                     or before the observation's revision {p}, where the rejection says nothing \
+                     is published (§1.1.1, L2149)"
                 );
-                self.reject(Check::Spent, s, msg);
-                return;
+                out.push((Check::Spent, None, msg));
+                return out;
             }
             Some(&(q, pseq)) => Some((q, pseq)),
             None => None,
@@ -2773,22 +3071,22 @@ impl<'h> Oracle<'h> {
         };
         if let Some(why) = wrong {
             let msg = format!(
-                "the completion: {name} for OID {x}, under which nothing is published at home \
-                 {home} through revision {p}; the prefix through it {why} term {}, the term of \
-                 the observation (§1.1.1 'Spent OIDs', L2149)",
+                "{what}: {name} for OID {x}, under which nothing is published at home {home} \
+                 through revision {p}; the prefix through it {why} term {}, the term of the \
+                 observation (§1.1.1 'Spent OIDs', L2149)",
                 at.term
             );
-            self.reject(Check::Spent, s, msg);
+            out.push((Check::Spent, None, msg));
         }
         if let (true, Some((q, pseq))) = (spent, later) {
             let msg = format!(
-                "OID {x}, which the rejection of key {key} at seq {seq} found spent at home {home} \
-                 at revision {p}, published there at revision {q}: if nothing is published under \
-                 an OID at a position where it is spent, nothing ever will be (§1.1.1 'Spent \
-                 OIDs'; §7.2 L2266)"
+                "OID {x}, which {what} found spent at home {home} at revision {p}, published there \
+                 at revision {q}: if nothing is published under an OID at a position where it is \
+                 spent, nothing ever will be (§1.1.1 'Spent OIDs'; §7.2 L2266)"
             );
-            self.reject(Check::NeverPublished, Some(pseq), msg);
+            out.push((Check::NeverPublished, Some(pseq), msg));
         }
+        out
     }
 
     // ----- logged observations ----------------------------------------------------------------
@@ -2826,8 +3124,15 @@ impl<'h> Oracle<'h> {
                             continue;
                         }
                     };
-                    match self.evaluate_query(&query, r) {
+                    match self.evaluate_query(&query, r, false, None) {
                         QueryOutcome::Read(v) if v == *result => {}
+                        QueryOutcome::ReadsNode(n) => {
+                            self.bind(seq, &n, result, "the read observation");
+                        }
+                        QueryOutcome::Open(why) => {
+                            let msg = format!("the read taken as logged: it rests on {why}");
+                            self.note(Check::Observation, Some(seq), msg);
+                        }
                         QueryOutcome::Unsupported(why) => {
                             self.reject(Check::Unsupported, Some(seq), why)
                         }
@@ -3072,15 +3377,42 @@ impl<'h> Oracle<'h> {
                         };
                         let p: Vec<u64> = all
                             .into_iter()
-                            .filter(|p| self.query_fails_so(&q, *p, &resp))
+                            .filter(|p| self.query_fails_so(&q, *p, &resp, false))
                             .collect();
                         if p.is_empty() {
-                            let msg = format!(
-                                "{} for the query {}, which fails so at no NoOp of the log (§2.3)",
-                                resp.name(),
-                                q.selector
-                            );
-                            self.reject(Check::Unexplained, s, msg);
+                            // What makes a failure naming another home wrong, where it is so
+                            // wherever it stands (§1.2 rule 5, as a turn's rejection).
+                            let claimed = match &resp {
+                                Response::QueryFailed { reason, detail } => self
+                                    .claim_of(*reason, detail)
+                                    .map(|(x, named)| {
+                                        let declared = q.declared.as_deref().unwrap_or(&[]);
+                                        self.foreign_claim(
+                                            x,
+                                            *reason,
+                                            detail,
+                                            i128::from(named),
+                                            declared,
+                                            None,
+                                            None,
+                                            "the query's failure",
+                                        )
+                                    })
+                                    .unwrap_or_default(),
+                                _ => Vec::new(),
+                            };
+                            if claimed.is_empty() {
+                                let msg = format!(
+                                    "{} for the query {}, which fails so at no NoOp of the log \
+                                     (§2.3)",
+                                    resp.name(),
+                                    q.selector
+                                );
+                                self.reject(Check::Unexplained, s, msg);
+                            }
+                            for (check, at, msg) in claimed {
+                                self.reject(check, at.or(s), msg);
+                            }
                             None
                         } else {
                             Some((p, format!("{} for query {}", resp.name(), q.selector)))
@@ -3332,10 +3664,14 @@ impl<'h> Oracle<'h> {
                 return None;
             }
         }
-        match self.evaluate_query(q, r) {
+        match self.evaluate_query(q, r, false, None) {
             QueryOutcome::Read(v) if v == *result => {
                 Some((vec![r], format!("read({r}) of {}", q.selector)))
             }
+            QueryOutcome::ReadsNode(n) => self
+                .bind(rseq, &n, result, "the read")
+                .then(|| (vec![r], format!("read({r}) of {}", q.selector))),
+            QueryOutcome::Open(_) => Some((vec![r], format!("read({r}) of {}", q.selector))),
             QueryOutcome::Unsupported(why) => {
                 self.reject(Check::Unsupported, s, why);
                 None
@@ -3442,8 +3778,15 @@ impl<'h> Oracle<'h> {
             self.reject(Check::StaleRead, s, msg);
             return;
         }
-        match self.evaluate_query(q, r + 1) {
+        match self.evaluate_query(q, r + 1, true, None) {
             QueryOutcome::Read(v) if v == *result => {}
+            QueryOutcome::ReadsNode(n) => {
+                self.bind(rseq, &n, result, "the stale read");
+            }
+            QueryOutcome::Open(why) => {
+                let msg = format!("the stale read taken as answered: it rests on {why}");
+                self.note(Check::StaleRead, s, msg);
+            }
             QueryOutcome::Unsupported(why) => self.reject(Check::Unsupported, s, why),
             other => {
                 let msg = format!(
@@ -3477,7 +3820,7 @@ impl<'h> Oracle<'h> {
         let low = self.base.max(minimum.map_or(0, |m| m.revision));
         let fails = self
             .last_revision()
-            .is_some_and(|last| (low..=last).any(|r| self.query_fails_so(q, r + 1, resp)));
+            .is_some_and(|last| (low..=last).any(|r| self.query_fails_so(q, r + 1, resp, true)));
         if !fails {
             let msg = format!(
                 "{} for the stale read of {}, which fails so at no revision of the committed log from revision {low} on \
@@ -3489,8 +3832,12 @@ impl<'h> Oracle<'h> {
         }
     }
 
-    fn query_fails_so(&self, q: &Query, p: u64, resp: &Response) -> bool {
-        match (self.evaluate_query(q, p), resp) {
+    fn query_fails_so(&self, q: &Query, p: u64, resp: &Response, stale: bool) -> bool {
+        let claim = match resp {
+            Response::QueryFailed { reason, detail } if !stale => self.claim_of(*reason, detail),
+            _ => None,
+        };
+        match (self.evaluate_query(q, p, stale, claim), resp) {
             (QueryOutcome::MutationRequiresRequest, Response::MutationRequiresRequest) => true,
             (QueryOutcome::FailsAnyDetail, Response::QueryFailed { .. }) => true,
             (
@@ -3500,12 +3847,33 @@ impl<'h> Oracle<'h> {
                     detail: d2,
                 },
             ) => reason == *r2 && detail == *d2,
-            (QueryOutcome::Unpublished, Response::QueryFailed { reason, detail }) => {
+            (QueryOutcome::Unpublished(x), Response::QueryFailed { reason, detail }) => {
                 matches!(reason, 10 | 11)
-                    && self
-                        .unpublished_error(q.receiver, p, *reason, detail)
-                        .is_none()
+                    && match claim {
+                        Some((c, named)) if c == x => {
+                            let declared = q.declared.as_deref().unwrap_or(&[]);
+                            let index = self.entry_at(p).map(|e| e.index);
+                            self.foreign_claim(
+                                x,
+                                *reason,
+                                detail,
+                                i128::from(named),
+                                declared,
+                                index,
+                                None,
+                                "the query's failure",
+                            )
+                            .is_empty()
+                        }
+                        _ => self.unpublished_error(x, p, *reason, detail).is_none(),
+                    }
             }
+            (
+                QueryOutcome::FailsNamingNode(reason, n),
+                Response::QueryFailed { reason: r2, detail },
+            ) => reason == *r2 && self.names_node(&n, detail).is_ok(),
+            (QueryOutcome::Open(_), Response::QueryFailed { .. })
+            | (QueryOutcome::Open(_), Response::MutationRequiresRequest) => true,
             _ => false,
         }
     }

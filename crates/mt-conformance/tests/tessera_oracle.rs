@@ -133,6 +133,22 @@ accept! {
     v3_not_yet_published_at_the_other_home: "a-v3-not-yet-published-elsewhere.jsonl",
     v3_object_gone_at_the_other_home: "a-v3-object-gone-elsewhere.jsonl",
     v3_both_kinds_beside_the_homes_own: "a-v3-unpublished-beside-own-home.jsonl",
+    // Version 4 (slice 5j), the format's 'Several groups': histories of version 3 written with
+    // one group mean what they mean there; two groups, each with its own index sequence and term,
+    // interleaved, a rejection at one resting on an observation at the other whose index, of
+    // another log, is higher.
+    v4_one_group: "a-v4-one-group.jsonl",
+    v4_one_group_unpublished_elsewhere: "a-v4-one-group-unpublished-elsewhere.jsonl",
+    v4_two_groups: "a-v4-two-groups.jsonl",
+    // shop-2 (slice 5j), §1.1.3, §1.1.4, §1.2 rules 2, 5 and 7: reads across groups of a
+    // catalogue, a chain, a blob and a holder, through closures and declared alone; what a shop
+    // keeps; and each refusal recorded rightly, as a request and as a query.
+    v4_shop_2_reads_across_groups: "a-v4-shop-2-reads-across-groups.jsonl",
+    v4_shop_2_chain_blob_holder: "a-v4-shop-2-chain-blob-holder.jsonl",
+    v4_shop_2_kept: "a-v4-shop-2-kept.jsonl",
+    v4_shop_2_refusals: "a-v4-shop-2-refusals.jsonl",
+    // What the format leaves open: which object of a graph an OID no result has named is.
+    v4_shop_2_unnamed_objects: "a-v4-shop-2-unnamed-objects.jsonl",
 }
 
 reject! {
@@ -252,6 +268,37 @@ reject! {
     v3_unpublished_naming_the_wrong_home: "r-v3-unpublished-names-wrong-home.jsonl" => Outcome at 7,
     v3_published_after_gone: "r-v3-published-after-object-gone.jsonl" => NeverPublished at 13,
     v3_unlisted_home_named: "r-v3-unpublished-at-unlisted-home.jsonl" => Unsupported at 6,
+    // Version 4 (slice 5j): within a group the observation still precedes the rejection; an
+    // entry of a group the header lacks; a home's entry in another group's log; an index of a
+    // group's log given twice.
+    v4_one_group_observation_after_the_rejection:
+        "r-v4-one-group-observation-after-rejection.jsonl" => Observed at 6,
+    v4_entry_of_an_unlisted_group: "r-v4-entry-of-unlisted-group.jsonl" => LogOrder at 5,
+    v4_home_in_another_groups_log: "r-v4-home-in-another-groups-log.jsonl" => LogOrder at 5,
+    v4_index_twice_in_a_group: "r-v4-index-twice-in-a-group.jsonl" => LogOrder at 7,
+    // shop-2 (slice 5j): a result the values contradict; reasons 3 and 9 swapped; a store into a
+    // staged deeply immutable object committed; a query that stores answered; one object under
+    // two OIDs; a read of the same group's object before its publication; a flag recorded
+    // wrong; a publication's result outside its publications; NotYetPublished for an object of
+    // another group published before the observation; a query's reason 3 recorded as 9.
+    v4_shop_2_sum_contradicted: "r-v4-shop-2-sum-contradicted.jsonl" => Outcome at 9,
+    v4_shop_2_mutable_recorded_undeclared:
+        "r-v4-shop-2-mutable-recorded-undeclared.jsonl" => Outcome at 6,
+    v4_shop_2_undeclared_recorded_cross_home:
+        "r-v4-shop-2-undeclared-recorded-cross-home.jsonl" => Outcome at 6,
+    v4_shop_2_store_into_immutable_committed:
+        "r-v4-shop-2-store-into-immutable-committed.jsonl" => Outcome at 9,
+    v4_shop_2_query_that_stores_read: "r-v4-shop-2-query-that-stores-read.jsonl" => Read at 10,
+    v4_shop_2_first_entry_two_oids: "r-v4-shop-2-first-entry-two-oids.jsonl" => Outcome at 12,
+    v4_shop_2_read_before_publication:
+        "r-v4-shop-2-read-before-publication.jsonl" => Outcome at 6,
+    v4_shop_2_flag_recorded_false: "r-v4-shop-2-flag-recorded-false.jsonl" => Outcome at 9,
+    v4_shop_2_catalogue_result_unpublished:
+        "r-v4-shop-2-catalogue-result-unpublished.jsonl" => Outcome at 6,
+    v4_shop_2_unpublished_but_published:
+        "r-v4-shop-2-unpublished-but-published.jsonl" => Spent at 10,
+    v4_shop_2_count_of_kept_undeclared_read:
+        "r-v4-shop-2-count-of-kept-undeclared-read.jsonl" => Unexplained at 10,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -273,6 +320,8 @@ malformed! {
     v2_with_an_invocations_home: "m-v2-invocation-home.jsonl" at line 4,
     // A record of version 3, an observation of publication (§2.3, slice 5e1), in version 2.
     v2_with_an_observation_of_publication: "m-v2-publication-observation.jsonl" at line 7,
+    // Version 4 (slice 5j), §1.1.2: a home listed in two groups.
+    v4_home_in_two_groups: "m-v4-home-in-two-groups.jsonl" at line 1,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -448,7 +497,7 @@ fn what_the_version_does_not_know_names_its_line() {
         (format!("{v2}\n{}\n", status(10)), 2),
         (v2.replace("\"oids\": [1, 1048576], ", ""), 1),
         (v2.replace("\"retireMicros\": 60000000, ", ""), 1),
-        (v1.replace("\"version\": 1", "\"version\": 4"), 1),
+        (v1.replace("\"version\": 1", "\"version\": 5"), 1),
         (
             format!("{v2}\n{}\n", entry(1, "sessionClose", r#"{"session": 5}"#)),
             2,
@@ -631,6 +680,60 @@ fn what_version_3_and_the_others_do_not_know_names_its_line() {
     }
 }
 
+/// The reader (slice 5j): version 4's header lists its groups (the format's 'Several groups'),
+/// each once, in the order of their IDs, a home in one group alone (§1.1.2), without version 3's
+/// `homes` and `voters`; each of its entries names a group, which no entry of version 3 does, and
+/// a header before version 4 has no `groups`. `shop-2` is a specification from version 3 on.
+#[test]
+fn what_version_4_and_the_others_do_not_know_names_its_line() {
+    use tessera_support::history::History;
+    let first_two = |name: &str| -> (String, String) {
+        let text = std::fs::read_to_string(fixture(name)).expect("a fixture");
+        let mut lines = text.lines().map(str::to_string);
+        (
+            lines.next().expect("a header"),
+            lines.next().expect("an entry"),
+        )
+    };
+    let (v2, _) = first_two("a-v2-retirement-across-terms.jsonl");
+    let (v3, v3_entry) = first_two("a-v3-two-homes.jsonl");
+    let (v4, v4_entry) = first_two("a-v4-two-groups.jsonl");
+    let ungrouped = v4_entry.replacen("\"group\": 2, ", "", 1);
+    assert_ne!(ungrouped, v4_entry);
+    let grouped = v3_entry.replacen("\"term\": 1, ", "\"term\": 1, \"group\": 1, ", 1);
+    assert_ne!(grouped, v3_entry);
+    let cases = [
+        (format!("{v3}\n{grouped}\n"), 2),
+        (v3.replacen('{', "{\"groups\": [], ", 1), 1),
+        (format!("{v4}\n{ungrouped}\n"), 2),
+        (v4.replacen('{', "{\"homes\": [], ", 1), 1),
+        (v4.replacen('{', "{\"voters\": 3, ", 1), 1),
+        (v4.replacen("\"group\": 1", "\"group\": 9", 1), 1),
+        (v4.replacen("\"group\": 2", "\"group\": 1", 1), 1),
+        (v4.replacen("\"home\": 3", "\"home\": 2", 1), 1),
+        (
+            format!(
+                "{}\"groups\": []}}",
+                &v4[..v4.find("\"groups\"").expect("groups")]
+            ),
+            1,
+        ),
+        (
+            v2.replacen("\"stock-1\"", "\"shop-2\"", 1).replacen(
+                "{\"count\": 0}",
+                "{\"items\": {}}",
+                1,
+            ),
+            1,
+        ),
+    ];
+    for (text, line) in cases {
+        let err = History::parse(&text).expect_err(&text);
+        assert_eq!(err.line, line, "{err}");
+    }
+    History::parse(&format!("{v4}\n{v4_entry}\n")).unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// Every fixture is accepted or rejected as its name says (`a-*`, `r-*`), or refused by the reader
 /// (`m-*`), and every one has a test above.
 #[test]
@@ -658,7 +761,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 110, "the fixtures generate.py writes");
+    assert_eq!(n, 134, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

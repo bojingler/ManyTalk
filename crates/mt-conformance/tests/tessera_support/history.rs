@@ -1,4 +1,4 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 to 3, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 4, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
 //! know: an entry type, a status answer or a field of another version.
 //!
@@ -26,11 +26,17 @@
 //! Version 3 has no `installation`, and versions 1 and 2 have none of version 3's fields or
 //! records. Every other record, response and field means in version 3 what it means in version 2.
 //!
-//! The header's `operations` names the operation specification, `stock-1` or `shop-1`, and its
-//! `initial` the starting state, read by the specification: `{"count": n}` for `stock-1`,
-//! `{"items": {label: count, ...}}` for `shop-1`. The `initial` of a specification the reader does
-//! not know is not read; the oracle refuses such a history (or such a home) as one it cannot
-//! decide.
+//! Version 4 (several groups, TM5's slice 5j; T50) gives the header's `groups` in place of its
+//! `homes` and `voters`: each group's ID, its number of voters and its homes as version 3 gives
+//! them, in the order of the groups' IDs, no group and no home twice; and every entry's `group`,
+//! one of the header's, whose `index` and `term` are that group's. Versions 1 to 3 know neither.
+//! Everything else is version 3's.
+//!
+//! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
+//! version 3) `shop-2`, and its `initial` the starting state, read by the specification:
+//! `{"count": n}` for `stock-1`, `{"items": {label: count, ...}}` for `shop-1` and `shop-2` (whose
+//! `kept` starts nil). The `initial` of a specification the reader does not know is not read; the
+//! oracle refuses such a history (or such a home) as one it cannot decide.
 //!
 //! Where the format leaves a form open, the reader takes each that the specification allows: a
 //! committed reply and a committed outcome may leave out their instructions (the entry's
@@ -469,11 +475,14 @@ pub enum Record {
     },
 }
 
-/// An entry of the committed log: in version 3 the group's log, each entry of one home.
+/// An entry of the committed log: in version 3 the group's log, each entry of one home; in
+/// version 4 one group's log, which `group` names, its `index` and `term` that group's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub index: u64,
     pub term: u64,
+    /// Version 4: the group whose log holds the entry; `None` in versions 1 to 3.
+    pub group: Option<u64>,
     pub home: u64,
     pub revision: u64,
     pub record: Record,
@@ -552,13 +561,23 @@ pub struct HomeSpec {
     pub effect_ids: (u64, u64),
 }
 
+/// One group of a version 4 header's `groups`: its ID, its number of voters, and its homes as
+/// version 3's `homes` gives them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupSpec {
+    pub group: u64,
+    pub voters: u64,
+    pub homes: Vec<HomeSpec>,
+}
+
 /// The header. In versions 1 and 2 `operations`, `home`, `initial` and the profile's `oids` and
 /// `effect_ids` are the one home's, and `homes` is empty. In version 3 `homes` holds every home,
 /// in the order they opened, and those fields are empty (`""`, 0, `Initial::Unknown`, `None`)
-/// until the oracle makes the history of one home, whose header gives them as that home's.
+/// until the oracle makes the history of one home, whose header gives them as that home's. In
+/// version 4 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 to 3.
+    /// The format's version, 1 to 4.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -570,6 +589,8 @@ pub struct Header {
     pub profile: Profile,
     /// Version 3: every home the run opened in the group, in the order they opened.
     pub homes: Vec<HomeSpec>,
+    /// Version 4: every group the run opened, in the order of their IDs.
+    pub groups: Vec<GroupSpec>,
 }
 
 /// A history: its header and its events in order of observation.
@@ -1247,14 +1268,15 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
 }
 
 /// The header's `initial`, read by the operation specification: `stock-1`'s `count`, an
-/// Integer; `shop-1`'s `items`, an object from each label to its count, a non-negative Integer.
+/// Integer; `shop-1`'s and `shop-2`'s `items`, an object from each label to its count, a
+/// non-negative Integer (`shop-2`'s `kept` starts nil and is not written).
 fn initial(operations: &str, initial: &Json) -> R<Initial> {
     Ok(match operations {
         "stock-1" => match value(field(initial, "count")?)? {
             Value::Int(n) => Initial::Count(n),
             _ => return Err("\"initial\": \"count\" is not an Integer".into()),
         },
-        "shop-1" => match field(initial, "items")? {
+        "shop-1" | "shop-2" => match field(initial, "items")? {
             Json::Obj(members) => {
                 let mut items = BTreeMap::new();
                 for (label, count) in members {
@@ -1317,31 +1339,82 @@ fn homes(j: &Json) -> R<Vec<HomeSpec>> {
     Ok(out)
 }
 
+/// Version 4's `groups`: at least one, each with its `group`, its `voters` and its `homes` as
+/// version 3 gives them, in the order of their IDs, no group twice and no home in two groups (a
+/// home is served by one group, §1.1.2).
+fn groups(j: &Json) -> R<Vec<GroupSpec>> {
+    let Json::Arr(items) = field(j, "groups")? else {
+        return Err("\"groups\" is not an array".into());
+    };
+    if items.is_empty() {
+        return Err("\"groups\" names no group: a run opens one or more".into());
+    }
+    let mut out: Vec<GroupSpec> = Vec::new();
+    for (n, g) in items.iter().enumerate() {
+        let at = |e: String| format!("groups[{n}]: {e}");
+        let group = uint(g, "group").map_err(at)?;
+        if let Some(last) = out.last()
+            && last.group >= group
+        {
+            return Err(at(format!(
+                "group {group} after group {}: the groups are listed once each, in the order of \
+                 their IDs",
+                last.group
+            )));
+        }
+        let voters = uint(g, "voters").map_err(at)?;
+        let homes = homes(g).map_err(at)?;
+        for h in &homes {
+            if let Some(other) = out
+                .iter()
+                .find(|o| o.homes.iter().any(|x| x.home == h.home))
+            {
+                return Err(at(format!(
+                    "home {} is listed in group {group} and in group {}: a home is served by one \
+                     group (§1.1.2)",
+                    h.home, other.group
+                )));
+            }
+        }
+        out.push(GroupSpec {
+            group,
+            voters,
+            homes,
+        });
+    }
+    Ok(out)
+}
+
 fn header(j: &Json) -> R<Header> {
     if string(j, "format")? != "tessera-history" {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=3).contains(&version) {
+    if !(1..=4).contains(&version) {
         return Err(format!(
-            "the header's \"version\" is {version}, not 1, 2 or 3"
+            "the header's \"version\" is {version}, not 1, 2, 3 or 4"
         ));
     }
     let p = field(j, "profile")?;
-    // Version 3 gives each home's in `homes`, and has none of these; versions 1 and 2 have no
-    // `homes`.
+    // Version 3 gives each home's in `homes`, and version 4 each group's in `groups`, and neither
+    // has these; versions 1 and 2 have no `homes`, and only version 4 has `groups`.
     if version >= 3 {
+        let per = if version >= 4 {
+            "of its \"groups\""
+        } else {
+            "of its \"homes\""
+        };
         for name in ["home", "operations", "initial"] {
             if j.get(name).is_some() {
                 return Err(format!(
-                    "the header's \"{name}\", which version 3 gives for each of its \"homes\""
+                    "the header's \"{name}\", which version {version} gives for each home {per}"
                 ));
             }
         }
         for name in ["oids", "effectIds"] {
             if p.get(name).is_some() {
                 return Err(format!(
-                    "profile: \"{name}\", which version 3 gives for each of its \"homes\""
+                    "profile: \"{name}\", which version {version} gives for each home {per}"
                 ));
             }
         }
@@ -1350,12 +1423,39 @@ fn header(j: &Json) -> R<Header> {
             "the header's \"homes\", which version {version} of the format does not know"
         ));
     }
-    let (operations, home, initial, homes) = if version >= 3 {
-        (String::new(), 0, Initial::Unknown, homes(j)?)
-    } else {
-        let operations = string(j, "operations")?;
-        let initial = initial(&operations, field(j, "initial")?)?;
-        (operations, uint(j, "home")?, initial, Vec::new())
+    if version >= 4 {
+        for name in ["homes", "voters"] {
+            if j.get(name).is_some() {
+                return Err(format!(
+                    "the header's \"{name}\", which version 4 gives for each of its \"groups\""
+                ));
+            }
+        }
+    } else if j.get("groups").is_some() {
+        return Err(format!(
+            "the header's \"groups\", which version {version} of the format does not know"
+        ));
+    }
+    let (operations, home, initial, homes, groups) = match version {
+        4 => (String::new(), 0, Initial::Unknown, Vec::new(), groups(j)?),
+        3 => (String::new(), 0, Initial::Unknown, homes(j)?, Vec::new()),
+        _ => {
+            let operations = string(j, "operations")?;
+            if operations == "shop-2" {
+                return Err(format!(
+                    "the operation specification \"shop-2\", which version {version} of the \
+                     format does not know (version 3 on)"
+                ));
+            }
+            let initial = initial(&operations, field(j, "initial")?)?;
+            (
+                operations,
+                uint(j, "home")?,
+                initial,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
     };
     // Version 2's fields of the profile; version 1 has none of them, and they are not read there.
     let v2 = |name: &str, read: &dyn Fn(&Json, &str) -> R<u64>| -> R<Option<u64>> {
@@ -1380,7 +1480,7 @@ fn header(j: &Json) -> R<Header> {
         timeline: uint(j, "timeline")?,
         home,
         initial,
-        voters: uint(j, "voters")?,
+        voters: if version >= 4 { 0 } else { uint(j, "voters")? },
         max_batch: uint(j, "maxBatch")?,
         profile: Profile {
             block_serials: uint(p, "blockSerials")?,
@@ -1393,6 +1493,7 @@ fn header(j: &Json) -> R<Header> {
             inclusion_lag_micros: v2("inclusionLagMicros", &uint)?,
         },
         homes,
+        groups,
     })
 }
 
@@ -1480,9 +1581,21 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
         "fault" => Body::Fault,
         "entry" => {
             let kind = string(j, "type")?;
+            // Version 4: every entry names the group whose log holds it.
+            let group = match (j.get("group"), version >= 4) {
+                (_, true) => Some(uint(j, "group")?),
+                (None, false) => None,
+                (Some(_), false) => {
+                    return Err(format!(
+                        "an entry's \"group\", which version {version} of the format does not \
+                         know"
+                    ));
+                }
+            };
             Body::Entry(Entry {
                 index: uint(j, "index")?,
                 term: uint(j, "term")?,
+                group,
                 home: uint(j, "home")?,
                 revision: uint(j, "revision")?,
                 record: record(&kind, field(j, "record")?, version)
