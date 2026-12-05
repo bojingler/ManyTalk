@@ -23,7 +23,16 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   under T27): the history format's operation specification `shop-2`, for TM5's staging cases
   (shelves, catalogues, chains, blobs, marks, and what a turn keeps), allowed from version 2, and
   its version 4, a world of several groups, each with its log; the oracle's reader and rules for
-  both, with fixtures. The writer's half, the image exporting them, follows.
+  both, with fixtures.
+- **The simulated world writes them** (slice 5j, its writer's half): a world whose homes are open
+  in more than one group writes the format's version 4 (`TesseraWorld historyLines`;
+  `TesseraHistoryWriter linesFor:log:groups:`), each group with its voters, its homes and its
+  whole committed log, for which the world now keeps the entries a compaction drops by group
+  (`committedLogOfGroup:`); the shop is written as `shop-2` from version 2. The format's `shop-2`
+  gains the three publications two cases used and it lacked (`publishLink:holding:`,
+  `publishLeaves:`, `publishHolderOf:`), and the oracle, written apart, their rules with fixtures.
+  The oracle now accepts every one of the 159 simulated cases' histories
+  (`export_histories.py --every`), where it decided 87 of 151 at TM5's close-out.
 
 ### Under the hood
 

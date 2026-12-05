@@ -1,4 +1,4 @@
-"I write a simulated run as a history in the format of tessera/docs/history-format.md, the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; the branch's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq —, then the committed log's entries, each record decoded. linesFor:log:entries:configurations:voters: answers the lines, one JSON object each, for the group's homes in the order they opened (linesFor:log:entries:configuration:voters: for one). Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}. I write the format's version 2 (TM4's slice 4g), unless told version: 1 or 3. Version 1 is the version the checker read before version 2. Version 2 adds the home's first reservations and the retirement intervals to the header, the responses closedSession, retiredRequest and sessionRetired, and the records of retirement (each key mapped back from the digest the RET names to the key of the completion it retires, keysByDigest), session control, ticks, checkpoint control and further ranges. Version 3 (TM5's slice 5a4) writes several homes of one group: the header lists the homes, each with its operation specification, initial state and first reservations (homeOf:); each invocation names its home, the event's seventh element; a binding and a query carry their declared dependencies (declared:); and a home's creation is a placementControl entry, homeCreate (§2.1), where versions 1 and 2 write an installation. Versions 1 and 2 write the first home alone. Revisions are counted per home (revisions), OIDs published across homes (published: an OID names its home)."
+"I write a simulated run as a history in the format of tessera/docs/history-format.md, the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; the branch's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq (timedPairsFor:log:) —, then the committed log's entries, each record decoded. linesFor:log:entries:configurations:voters: answers the lines, one JSON object each, for the group's homes in the order they opened (linesFor:log:entries:configuration:voters: for one); linesFor:log:groups: for several groups. Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}. I write the format's version 2 (TM4's slice 4g), unless told version: 1, 3 or 4. Version 1 is the version the checker read before version 2. Version 2 adds the home's first reservations and the retirement intervals to the header (profileOf:), the responses closedSession, retiredRequest and sessionRetired, and the records of retirement (each key mapped back from the digest the RET names to the key of the completion it retires, keysByDigest), session control, ticks, checkpoint control and further ranges. Version 3 (TM5's slice 5a4) writes several homes of one group: the header lists the homes, each with its operation specification, initial state and first reservations (homeOf:); each invocation names its home, the event's seventh element; a binding and a query carry their declared dependencies (declared:); and a home's creation is a placementControl entry, homeCreate (§2.1), where versions 1 and 2 write an installation. Version 4 (TM5's follow-up slice 5j) writes several groups: the header lists each group with its voters and its homes as version 3 lists them, and each entry names its group, whose index and term it carries (entry:group:); a version 4 history of one group means what version 3's does. Versions 1 and 2 write the first home alone. The shop of the simulated cases is the operation specification shop-2 from version 2, shop-1 in version 1 (operationsOf:). Revisions are counted per home (revisions), OIDs published across homes (published: an OID names its home)."
 Class {
 	#name : #TesseraHistoryWriter,
 	#superclass : #IdentityObject,
@@ -259,8 +259,8 @@ TesseraHistoryWriter >> value: aValue [
 
 { #category : #initialization }
 TesseraHistoryWriter >> version: anInteger [
-	"Write the format's version anInteger, 1 to 3 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4)."
-	(#(1 2 3) includes: anInteger) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
+	"Write the format's version anInteger, 1 to 4 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j)."
+	(#(1 2 3 4) includes: anInteger) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
 	version := anInteger
 ]
 
@@ -286,9 +286,9 @@ TesseraHistoryWriter >> recordOfVersion2: aPayload [
 
 { #category : #writing }
 TesseraHistoryWriter >> operationsOf: aRootClassName [
-	"{ name. initial state } of the operation specification (tessera/docs/history-format.md) that a home rooted in aRootClassName runs: stock-1 for TESSERA §1.2's stock (count 0), shop-1 for the shop of the simulated cases' receipts, coalescing, allocation and ranges (no items). Another root has none the checker knows: its name, so that the checker says so rather than recomputing another specification's results."
+	"{ name. initial state } of the operation specification (tessera/docs/history-format.md) that a home rooted in aRootClassName runs: stock-1 for TESSERA §1.2's stock (count 0); for the shop of the simulated cases (TesseraShopFixture, no items) shop-2 from version 2 (TM5's follow-up slice 5j: shop-1's operations and the staging cases' shelves, with the same results for shop-1's), shop-1 in version 1. Another root has none the checker knows: its name, so that the checker says so rather than recomputing another specification's results."
 	aRootClassName = #TesseraStock ifTrue: [ ^ { 'stock-1'. self object: { 'count' -> 0 } } ].
-	aRootClassName = #TesseraShopFixture ifTrue: [ ^ { 'shop-1'. self object: { 'items' -> (self object: #()) } } ].
+	aRootClassName = #TesseraShopFixture ifTrue: [ ^ { version >= 2 ifTrue: [ 'shop-2' ] ifFalse: [ 'shop-1' ]. self object: { 'items' -> (self object: #()) } } ].
 	^ { 'root:' , aRootClassName asString. self object: #() }
 ]
 
@@ -313,47 +313,23 @@ TesseraHistoryWriter >> queryBinding: aQuery [
 
 { #category : #writing }
 TesseraHistoryWriter >> linesFor: aHistory log: aLog entries: someEntries configurations: someConfigurations voters: aCount [
-	"The history's lines: the header; the invocations, replies, drops and faults in the order of their time (and of their record at one time); then the committed entries. someConfigurations are the group's homes in the order they opened, the first at least. Versions 1 and 2 write one home, the first: the header names the operation specification of its root and its initial state (operationsOf:), and version 2's adds its first reservations and the retirement intervals to the profile. Version 3 (TM5's slice 5a4) writes every home in homes, each with its operation specification, initial state and first reservations; the rest of the profile, the first home's, holds for all."
-	| var timed var seq lines var profile first header |
+	"The history's lines: the header; the invocations, replies, drops and faults in the order of their time (and of their record at one time; timedPairsFor:log:); then the committed entries. someConfigurations are the group's homes in the order they opened, the first at least. Versions 1 and 2 write one home, the first: the header names the operation specification of its root and its initial state (operationsOf:), and version 2's adds its first reservations and the retirement intervals to the profile (profileOf:). Version 3 (TM5's slice 5a4) writes every home in homes, each with its operation specification, initial state and first reservations; the rest of the profile, the first home's, holds for all. Version 4 writes the group as group 1 (linesFor:log:groups:), which means what version 3 means."
+	| first header |
+	version = 4 ifTrue: [ ^ self linesFor: aHistory log: aLog groups: { { 1. aCount. someConfigurations. someEntries } } ].
 	first := someConfigurations first.
-	timed := OrderedCollection new.
-	aHistory doWithIndex: [ :each :i | | pairs |
-		pairs := self eventPairs: each.
-		pairs ifNotNil: [ timed add: { each first. i. pairs } ] ].
-	aLog doWithIndex: [ :each :i |
-		(each at: 2) = #fault ifTrue: [ timed add: { each first. aHistory size + i. self faultPairs: each } ] ].
-	timed := timed asArray sorted: [ :a :b | a first < b first or: [ a first = b first and: [ (a at: 2) <= (b at: 2) ] ] ].
-	profile := { 'blockSerials' -> first blockSerials. 'blockEffects' -> first blockEffects. 'reserveSerials' -> first reserveSerials. 'reserveEffects' -> first reserveEffects }.
-	version = 2 ifTrue: [
-		profile := profile , {
-			'oids' -> (self value: { first lowSerial. first highSerial }).
-			'effectIds' -> (self value: { first lowEffect. first highEffect }) } ].
-	version >= 2 ifTrue: [
-		profile := profile , {
-			'retireMicros' -> first retireAfter.
-			'inclusionLagMicros' -> first inclusionLag } ].
 	header := version >= 3
 		ifTrue: [ {
 			'format' -> 'tessera-history'. 'version' -> version.
 			'timeline' -> first timeline. 'voters' -> aCount. 'maxBatch' -> 1.
-			'profile' -> (self object: profile).
+			'profile' -> (self profileOf: first).
 			'homes' -> (self array: (someConfigurations collect: [ :each | self homeOf: each ])) } ]
 		ifFalse: [ | operations |
 			operations := self operationsOf: first rootClass.
 			{ 'format' -> 'tessera-history'. 'version' -> version. 'operations' -> operations first.
 			'timeline' -> first timeline. 'home' -> first home.
 			'initial' -> operations last. 'voters' -> aCount. 'maxBatch' -> 1.
-			'profile' -> (self object: profile) } ].
-	lines := OrderedCollection new.
-	lines add: (self object: header) text.
-	seq := 0.
-	timed do: [ :each |
-		seq := seq + 1.
-		lines add: (self object: { 'seq' -> seq. 'time' -> each first } , (each at: 3)) text ].
-	someEntries do: [ :each |
-		seq := seq + 1.
-		lines add: (self object: { 'seq' -> seq } , (self entry: each)) text ].
-	^ lines asArray
+			'profile' -> (self profileOf: first) } ].
+	^ self lines: header timed: (self timedPairsFor: aHistory log: aLog) entries: (someEntries asArray collect: [ :each | self entry: each ])
 ]
 
 { #category : #writing }
@@ -367,4 +343,73 @@ TesseraHistoryWriter >> homeOf: aConfiguration [
 		'initial' -> operations last.
 		'oids' -> (self value: { aConfiguration lowSerial. aConfiguration highSerial }).
 		'effectIds' -> (self value: { aConfiguration lowEffect. aConfiguration highEffect }) }
+]
+
+{ #category : #writing }
+TesseraHistoryWriter >> timedPairsFor: aHistory log: aLog [
+	"The invocations, replies, drops and faults of a run as { time. order. pairs } each, in the order of their simulated time and, at one time, of their record (eventPairs:, faultPairs:): the events of every version between the header and the entries."
+	| timed |
+	timed := OrderedCollection new.
+	aHistory doWithIndex: [ :each :i | | pairs |
+		pairs := self eventPairs: each.
+		pairs ifNotNil: [ timed add: { each first. i. pairs } ] ].
+	aLog doWithIndex: [ :each :i |
+		(each at: 2) = #fault ifTrue: [ timed add: { each first. aHistory size + i. self faultPairs: each } ] ].
+	^ timed asArray sorted: [ :a :b | a first < b first or: [ a first = b first and: [ (a at: 2) <= (b at: 2) ] ] ]
+]
+
+{ #category : #writing }
+TesseraHistoryWriter >> profileOf: aConfiguration [
+	"The header's profile, from the configuration of the first home: its block and reserve sizes; in version 2 its first reservations, which version 3 and 4 give for each home (homeOf:); from version 2 the retirement intervals the run used."
+	| var profile |
+	profile := { 'blockSerials' -> aConfiguration blockSerials. 'blockEffects' -> aConfiguration blockEffects. 'reserveSerials' -> aConfiguration reserveSerials. 'reserveEffects' -> aConfiguration reserveEffects }.
+	version = 2 ifTrue: [
+		profile := profile , {
+			'oids' -> (self value: { aConfiguration lowSerial. aConfiguration highSerial }).
+			'effectIds' -> (self value: { aConfiguration lowEffect. aConfiguration highEffect }) } ].
+	version >= 2 ifTrue: [
+		profile := profile , {
+			'retireMicros' -> aConfiguration retireAfter.
+			'inclusionLagMicros' -> aConfiguration inclusionLag } ].
+	^ self object: profile
+]
+
+{ #category : #writing }
+TesseraHistoryWriter >> lines: aHeader timed: someTimed entries: someEntries [
+	"The history's lines, one JSON object each: the header aHeader (its pairs), the timed events (timedPairsFor:log:) with their time, then the entries (their pairs, entry: or entry:group:), seq numbering the events from 1."
+	| var seq lines |
+	lines := OrderedCollection new.
+	lines add: (self object: aHeader) text.
+	seq := 0.
+	someTimed do: [ :each |
+		seq := seq + 1.
+		lines add: (self object: { 'seq' -> seq. 'time' -> each first } , (each at: 3)) text ].
+	someEntries do: [ :each |
+		seq := seq + 1.
+		lines add: (self object: { 'seq' -> seq } , each) text ].
+	^ lines asArray
+]
+
+{ #category : #records }
+TesseraHistoryWriter >> entry: anEntry group: aGroupNumber [
+	"A committed entry of group aGroupNumber as entry: writes it, naming its group (the format's version 4, TM5's follow-up slice 5j): its index and term are that group's."
+	^ { 'group' -> aGroupNumber } , (self entry: anEntry)
+]
+
+{ #category : #writing }
+TesseraHistoryWriter >> linesFor: aHistory log: aLog groups: someGroups [
+	"The history's lines in the format's version 4 (TM5's follow-up slice 5j: several groups, T50): the header lists every group as { group. voters. homes }, its homes as version 3's (homeOf:), and holds no homes and no voters of its own; then the timed events as in every version; then each group's committed entries in the order of its indexes, each naming its group (entry:group:). someGroups are { group number. voter count. configurations of its homes in the order they opened. committed entries } each, in the order of the groups' numbers; the profile is the first group's first home's, and holds for every group."
+	| first header entries |
+	first := (someGroups first at: 3) first.
+	header := {
+		'format' -> 'tessera-history'. 'version' -> 4.
+		'timeline' -> first timeline. 'maxBatch' -> 1.
+		'profile' -> (self profileOf: first).
+		'groups' -> (self array: (someGroups collect: [ :each | self object: {
+			'group' -> each first.
+			'voters' -> (each at: 2).
+			'homes' -> (self array: ((each at: 3) collect: [ :home | self homeOf: home ])) } ])) }.
+	entries := OrderedCollection new.
+	someGroups do: [ :each | (each at: 4) do: [ :entry | entries add: (self entry: entry group: each first) ] ].
+	^ self lines: header timed: (self timedPairsFor: aHistory log: aLog) entries: entries asArray
 ]

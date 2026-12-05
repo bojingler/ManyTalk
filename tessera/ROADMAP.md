@@ -126,11 +126,6 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
 
 ## Left open by TM5
 
-- **The checker for TM5's simulated histories** ([docs/conformance-0b.md](docs/conformance-0b.md),
-  'What the oracle does not decide yet'): an operation specification for the staging cases'
-  shop, which fixes the order in which a published graph's objects take their OIDs, so that the
-  oracle computes `labelOf:`, `sumAlong:`, `keptLabelsAnd:` and the others again; and a history
-  format for a world of several groups, a log for each. Both written apart (T27).
 - **Several groups across processes**, and fetches from another node's replica (T52: TM5 runs
   one case across processes).
 - **L2282's first part and L2259's cache of ranges** (above).

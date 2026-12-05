@@ -111,8 +111,7 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
   shedding, observations of publication and their rounds under load, awaiting publication and
   lookups, the fetch window, the cache, a rise of the floor, a misstating supplier, a change of
   leader during staging, and queries with declared dependencies, joined and from a deposed leader.
-  Their histories are not all decided by the oracle (below, 'What the oracle does not decide
-  yet');
+  The oracle accepts the history of each (below, 'The oracle over every simulated case');
 - across processes, `staging_across_homes` (TM5's slice 5i3) beside 0a's cases: three node
   processes, each a replica of two homes of one group, and the identity authority's process. At
   the second home three requests declare for reading an item the first home published, staged
@@ -123,27 +122,15 @@ its exact tree before it was pushed (the branch's rule, T21, T33):
 - in one image, the node loops of two homes stage a read, an observation and, under leases, a
   lookup (`TesseraSeveralHomesNodeLoopTest`, `TesseraLeasedSeveralHomesNodeLoopTest`).
 
-## What the oracle does not decide yet
+## The oracle over every simulated case
 
-`export_histories.py --every` writes the history of every simulated group case: 151 of
-2026-12-05, of which the oracle accepts every one of Phase 0a's 77 cases and 10 of TM5's 74. It
-decides none of the other 64, and none of its findings in them points at the implementation:
-
-- **59 use operations no operation specification defines.** The staging cases run the shop's
-  publications of shelves and chains and the reads of them (`publishCatalogue:of:`, `labelOf:`,
-  `publishChainOf:`, `sumAlong:`, `keep:` and some fifteen others), which `shop-1` does not hold.
-  The oracle refuses such a history as one it cannot decide (`unsupported`), and a query's failure
-  it cannot compute is then also unexplained. Six of them are also of two groups (below).
-- **5 more are of two groups only.** The simulated world writes its first group's history
-  ([history-format.md](history-format.md)), with the invocations the case made at the second
-  group's home but not that group's log; four are refused for the second group's keys, and one,
-  written in version 2 since the first group has one home, holds a refusal
-  (`UnstagedDependency`) that version 2 cannot hold.
-
-What decides these cases instead is each case's own assertions, under both executors, and the
-staging model's checks of the same properties. An operation specification for the staging cases,
-which fixes the order in which a published graph's objects take their OIDs, and a format for a
-world of several groups are the next work on the checker, written apart as before (T27).
+`export_histories.py --every` writes the history of every simulated group case: 159 of
+2026-12-06, every one of which the oracle accepts. At TM5's close-out it accepted 87 of 151 and
+decided none of the other 64: the staging cases used operations no operation specification
+defined, and a world of two groups wrote its first group's history alone. Slice 5j answered both
+([history-format.md](history-format.md)): the operation specification `shop-2` defines the staging
+cases' shop, and the format's version 4 writes every group in which a home is open, with its
+whole committed log. The checker that reads them is written apart from the implementation (T27).
 
 ## Disabled
 
@@ -161,19 +148,18 @@ The differences [profile.md](profile.md) lists, among them those above; across p
 and one case. What the oracle cannot see is named in [checker.md](checker.md), 'Not yet checked':
 the requests for observations of publication and their answers are in no entry, so their timing
 (L948, L949) is checked by the models and the simulated cases, not in histories; a strict query's
-`NotYetPublished` naming another home is not decided; and 64 of TM5's simulated histories are not
-decided yet (above). This report's runs are those of v1.5's fourteenth draft; its line numbers cite
-v1.6 (2026-12-05), in the repository, whose changes the port takes in slices 5k to 5q (ROADMAP,
-'Left open by TM5'). Among them, the administrator's eighteenth draft of v1.5 moves the parts of
-L2281, L2282 and L2285 that need a collected member to the deletion gate (§7.5), and asks two things
-of 0b that the runs above do not show yet: that a member reached through another home's closure is
-fetched at the revision of the answer that showed it published (L2281), and L2285's repeat without
-the collection, at most one wait at the identity authority and one at the object's home. Its
-nineteenth draft lets an observation of publication follow another where no other work waits for the
-slot, and so forbids the NoOp that the port commits at an idle home to keep the fourteenth draft's
-alternation (finding 9; slice 5l drops it). And the port routes a declared OID by the home its bits
-name where the directory places that home, so an OID of a placed home outside its reservations, or
-of its own home's key outside its own, is decided without being looked up at the identity authority
-as §1.2 rule 5 requires (finding 10; slice 5m routes by reservation records). The findings against
-the specification's text that the branch has sent to the administrator, and the administrator's
-answers, are listed in the design record (ADR-T01).
+`NotYetPublished` naming another home is not decided. This report's runs are those of v1.5's
+fourteenth draft; its line numbers cite v1.6 (2026-12-05), in the repository, whose changes the port
+takes in slices 5k to 5q (ROADMAP, 'Left open by TM5'). Among them, the administrator's eighteenth
+draft of v1.5 moves the parts of L2281, L2282 and L2285 that need a collected member to the deletion
+gate (§7.5), and asks two things of 0b that the runs above do not show yet: that a member reached
+through another home's closure is fetched at the revision of the answer that showed it published
+(L2281), and L2285's repeat without the collection, at most one wait at the identity authority and
+one at the object's home. Its nineteenth draft lets an observation of publication follow another
+where no other work waits for the slot, and so forbids the NoOp that the port commits at an idle
+home to keep the fourteenth draft's alternation (finding 9; slice 5l drops it). And the port routes
+a declared OID by the home its bits name where the directory places that home, so an OID of a placed
+home outside its reservations, or of its own home's key outside its own, is decided without being
+looked up at the identity authority as §1.2 rule 5 requires (finding 10; slice 5m routes by
+reservation records). The findings against the specification's text that the branch has sent to the
+administrator, and the administrator's answers, are listed in the design record (ADR-T01).

@@ -123,8 +123,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   of the group it names (`ask: #groupNames`), `leaderOfGroup:` reads a group's leader (`leader`
   is the first group's), and a stager fetches from the replica of the fetched home's group on its
   own machine, signed by one machine credential with a role for each group. The second group's
-  voters hold no leases (the identity authority's genesis names one group), and the history,
-  the committed log and the inclusion lag are the first group's. `TesseraSeveralGroupsCase` is
+  voters hold no leases (the identity authority's genesis names one group), and the inclusion
+  lag is the first group's; the history names every group in which a home is open, each with its
+  whole committed log (`committedLogOfGroup:`; the format's version 4, slice 5j), and
+  `committedLog` is the first group's. `TesseraSeveralGroupsCase` is
   the ground of two groups, abstract, so that a test class built on it runs only its own cases
   (`manytalk test` takes every `test*` selector of the chain and no `testSelectors` override);
   `TesseraSeveralGroupsTest` is the example;

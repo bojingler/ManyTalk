@@ -4342,6 +4342,18 @@ The report states this rather than drop the cases from the export; an operation 
 fixes the order in which a published graph's objects take their OIDs, and a format of several
 groups, are the checker's next work.
 
+**Slice 5j: the checker decides TM5's histories (2026-12-05 to 12-06; T27).** The history format
+gains the operation specification `shop-2`, the staging cases' shop, allowed from version 2, and
+version 4, several groups: the header lists each group with its voters and homes, each entry names
+its group, and each group's log is checked as version 3 checks one. The format leaves open which
+OID a published graph's inner objects take; a reader learns an inner object only from a later
+result that names it, so no order of allocation became part of the interface. The oracle's half
+was written apart from the implementation; in the image's half the world keeps the entries a
+compaction drops by group (`committedLogOfGroup:`) and writes version 4 for homes open in more than
+one group, version 3 and below of such a world still its first group alone. Of 159 simulated
+histories the oracle first accepted 157; the other two used three publications `shop-2` lacked,
+which the format then defined and the oracle's second round decides. It accepts all 159.
+
 **§7.8's staging model (2026-12-05; T27).** `crates/mt-conformance/tests/tessera_staging_model.rs`
 is the executable model of §7.8's staging progress (L2785–L2806) on `stateright`, written by an
 agent from the specification alone beside the 0a model. One staging home admits a few keys
