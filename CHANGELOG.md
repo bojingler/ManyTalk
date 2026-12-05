@@ -212,9 +212,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   retries an attempt running compiled code; a Level 0 session still runs no compiled code; the
   mode bit's unit tests and a seeded `Plain` entry inside an attempt, which the assertion stops;
   the window, the helper's refusal and a flush inside it, and each inline epoch compare, every one
-  with a seeded failure it catches. With the JIT off, its guard rows (read under load, in part:
-  `tx_costs`' attempts' sections and five of the ten rows) read 0.98 to 1.05 of main's at two
-  layouts, no row above 1.03 at both (RESULTS.md's "J3b1: the flag-off guard rows (WS-J3b1)").
+  with a seeded failure it catches. With the JIT off, its guard rows (read under load:
+  `tx_costs`' attempts' sections and the eight `interp` rows, `Plain` among them; the two programs
+  unread) read 0.98 to 1.05 of main's at two layouts, no row above 1.03 at both (RESULTS.md's
+  "J3b1: the flag-off guard rows (WS-J3b1)").
 
 ### Changed
 

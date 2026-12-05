@@ -2978,4 +2978,7 @@ rows, `loop`, `send`, `SmallInteger`, `Float` and part of `object`; `Array`, `ga
 the two programs and the part on one worker were deferred at the slot's end. **No row is above
 1.03 at both layouts**: the rows 0.978 to 1.011, the attempts' twins 0.979 to 1.047 inside and
 0.977 to 1.042 outside, each above 1.03 at one layout alone; the empty transaction 1.027 and
-1.012.
+1.012. A third hold read the rows left (17:40 to 18:20, D150's form under load, lock 18:11:41 to
+18:18:43): `Plain` 1.011 and 1.001, `Array` 1.012 and 0.991, `garbage` 1.000 and 1.000, `object`
+1.004 and 1.000 at L0 and L1, none flagged; the compiler and json were deferred at the slot's end
+and are unread.

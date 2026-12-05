@@ -50660,6 +50660,29 @@ empty transaction, which passes `run_in_attempt` once an attempt, reads 1.027 an
 10 ns an attempt more, the size of the spread J3a read there (1.012). `Plain`, `Array`, `garbage`
 and the two programs are unread by this hold.
 
+**The rows left** (2026-12-05 17:40 to 18:20, under D150's form; the same arms, rule and driver,
+the integrator's word: `run_for`'s dispatch, which the slice changes, is on every quantum's path).
+No 60 s ran below 5 %, so after 30 minutes the hold waited under D150's form and took the measuring
+lock at 18:11:41 (the floor's median 6.10 %), releasing it at 18:18:43 before the slot's end; the
+load through the runs a median of 7.0 % (4 to 12 %), the measured process's own core included. 80
+timed runs, 22 read at 5 % or more and run again (20 of the repeats still marked); every command
+answered status 0. `Plain`, `Array`, `garbage` and `object` ran five rounds; the compiler and json
+were deferred at the slot's end, unread.
+
+| row (ms, the doit's own clock) | layout | base `ca011c3f` | σ | `ea6b739f` off | off / base |
+|---|---|---:|---:|---:|---:|
+| `Plain` | L0 | 2 228 | 0.8 % | 2 253 | 1.011 |
+| `Plain` | L1 | 2 250 | 0.7 % | 2 252 | 1.001 |
+| `Array` | L0 | 425 | 1.5 % | 430 | 1.012 |
+| `Array` | L1 | 427 | 2.1 % | 423 | 0.991 |
+| `garbage` | L0 | 68 | 0.0 % | 68 | 1.000 |
+| `garbage` | L1 | 68 | 5.8 % | 68 | 1.000 |
+| `object` | L0 | 264 | 1.3 % | 265 | 1.004 |
+| `object` | L1 | 263 | 0.4 % | 263 | 1.000 |
+
+**No row flagged.** The eight `interp` rows, every one read in five rounds across the two holds,
+read 0.978 to 1.012 of the base's; `Plain` 1.011 and 1.001. WS-J0A's two programs are unread.
+
 ## Commands
 
 ```
