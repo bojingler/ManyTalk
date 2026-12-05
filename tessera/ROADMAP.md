@@ -44,8 +44,13 @@ Appendix B are beyond this plan's horizon.
   within the bound, a root too large for its share fetched again (5e5c, L2295), and more than a
   request holding, an attempt awaiting more OIDs than `k` named `k` at a time with each next
   request at once, and a staging's turn after a reply costing as many steps as its homes, not its
-  OIDs (5e5c, L2301). Next: §7.2's remaining cases of 5e (L2296–L2298, L2300,
-  L2303; a lagging replica standing in for a collected member), then the cache (5f).
+  OIDs (5e5c, L2301), and further waits — one begun while another home holds a fetch back, an
+  attempt ahead that begins to wait later named first, an answer from before a commit deciding no
+  later key — and a chain behind a lagging replica awaited once, with a lagging replica standing
+  in for a collected member where the behaviour is the same (5e6, L2296, L2298, L2300, L2303).
+  Next: the cache (5f). L2297 comes with the rise of the floor (5g): its first part needs a member
+  collected after a supplier applied the answer's revision, which a lagging replica cannot stand
+  in for, and deletion is disabled at the gate (ADR-T01, finding 8).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

@@ -52,7 +52,10 @@ ledger ticks while its entry waits; more attempts than one request names are nam
 requests, whole and in the order of their positions, each within the rounds §2.3 bounds; and a
 staging keeps up to 16 fetches on their way, their limits together within the staged-byte bound,
 and an attempt that awaits more OIDs than one request holds is named k at a time, each next
-request at once.
+request at once; an attempt begins a further wait for a home whenever a fetch of it finds nothing
+published, while another home still holds its fetches back too, an answer from before a commit
+decides no later key, and a chain that alternates between two homes behind a lagging replica is
+awaited once, every fetch after the answer naming its revision.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

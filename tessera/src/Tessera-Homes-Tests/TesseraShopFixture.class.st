@@ -442,3 +442,9 @@ TesseraShopFixture >> publishHolderOf: aShelf [
 	"TM5's slice 5e5c: a deeply immutable object of this home that holds references to every entry of aShelf, an object of another home this turn declares for reading (§7.2 L2301) — a shelf labelled 'holder' whose contents are a new Array of them —, published with the turn and answered as a live reference; each entry is held as its object's stored reference and takes its flag from what was staged (TESSERA §1.1.3, §1.1.4)."
 	^ (TesseraShelfFixture label: 'holder' contents: (Array withAll: aShelf contents)) publishDeeplyImmutable
 ]
+
+{ #category : #staging }
+TesseraShopFixture >> publishLink: aLabel holding: anObject [
+	"TM5's slice 5e6: a deeply immutable shelf labelled aLabel whose contents are anObject — nil, or an object of another home this turn declares for reading —, published with the turn and answered as a live reference: a link of a chain that alternates between two homes (§7.2 L2300, 'A chain behind a lagging replica'), walked by sumAlong:."
+	^ (TesseraShelfFixture label: aLabel contents: anObject) publishDeeplyImmutable
+]

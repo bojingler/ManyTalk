@@ -2905,3 +2905,9 @@ TesseraHome >> stage: anAnswer fetch: aWork limit: aLimit in: aStaging [
 			ifFalse: [ aStaging want: each kind: #read ] ].
 	^ nil
 ]
+
+{ #category : #'awaiting publication' }
+TesseraHome >> parkedMemory [
+	"What the stagings that await publication keep, their places given up, leader memory: { key digest. homes with a revision. OIDs awaited. answers kept } each (TesseraAttemptQueue parkedMemory; TM5's slice 5e6, §7.2 L2300: one revision for the home a chain's members are fetched from, and nothing for each member)."
+	^ queue parkedMemory
+]

@@ -250,6 +250,20 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `#holdObservations`; an attempt named in part has, in `requesterRecords`, an entry whose named
   count is less than what it awaits, and its rounds run from the first request that names or
   leaves it to the last that names it. `TesseraMoreThanARequestTest` is the example;
+- test further waits and a chain behind a lagging replica (§7.2 L2296, L2298, L2300, L2303; §1.2
+  rule 5, 'When an attempt comes to wait', 'After an answer shows an OID published'): stand on
+  `TesseraLaggingReplicaCase`. Its `cutOffTheStagersSupplier` cuts B's voter on the stager's
+  machine off from the others, the first group's leader moved off it first, so that it lags
+  whatever B commits next; `publishAtB:with:reading:token:` and `publishAtC:with:reading:token:`
+  publish B's objects and those of a third home C. The lagging replica stands in for a collected
+  member where the behaviour is the same: deletion is disabled at the gate, so a case that needs a
+  collected member as such is not run. `ask: #fetchLog` gives each fetch's least revision as its
+  seventh element, 0 for none, and the stager's leader answers `parkedMemory`, `{ key digest.
+  homes with a revision. OIDs awaited. answers kept }` for each attempt that gave up its place to
+  await publication. Ask a replica between runs only while its turn does not wait for its proposal
+  (the world's `waitsForProposal:`, as `parkedMemoryAtA` does): its actor is in that turn, a
+  question waits behind it, and the world, which only the test runs, never answers the proposal.
+  `TesseraFurtherWaitTest` and `TesseraChainBehindALaggingReplicaTest` are the examples;
 - test a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'): an OID
   that no home holds is one of a home the authority issued (`authority request: #createHome`)
   and reserved no range to, which the directory does not place (`TesseraLookupTest unheldHome`,

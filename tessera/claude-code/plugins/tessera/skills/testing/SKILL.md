@@ -232,6 +232,15 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   (`withObservationOids:`; at 478 the case passes the step budget) and the profile's deadline;
   an attempt named in part shows a named count below what it awaits in `requesterRecords`.
   `TesseraMoreThanARequestTest` is the example.
+- **Further waits, a chain behind a lagging replica** (§7.2 L2296, L2298, L2300, L2303):
+  `TesseraLaggingReplicaCase` cuts B's replica on the stager's machine off
+  (`cutOffTheStagersSupplier`) and publishes at B and a third home C
+  (`publishAtB:with:reading:token:`, `publishAtC:with:reading:token:`); the lagging replica stands
+  in for a collected member where the behaviour is the same. `fetchLog` gives each fetch's least
+  revision (its seventh element) and the stager's leader answers `parkedMemory`. Ask a replica
+  between runs only while its turn does not wait for its proposal (`waitsForProposal:`), or the
+  question and the run wait for each other. `TesseraFurtherWaitTest` and
+  `TesseraChainBehindALaggingReplicaTest` are the examples.
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
   `historyLines` is the run as the checker's history, in the format's version 2 for one home and
   version 3 for several (each invocation and entry naming its home), the log from its first

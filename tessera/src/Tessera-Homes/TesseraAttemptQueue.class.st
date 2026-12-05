@@ -215,3 +215,9 @@ TesseraAttemptQueue >> groupOfPass: aPass [
 	"The group whose staging's pass is numbered aPass (a token of mine, TesseraStaging takePlace:), or nil where none is: its group has gone, or another pass of its key has begun."
 	^ positions detect: [ :each | each staging notNil and: [ each staging isPass: aPass ] ] ifNone: [ nil ]
 ]
+
+{ #category : #staging }
+TesseraAttemptQueue >> parkedMemory [
+	"For each group whose staging gave up its place to await publication and has not taken one since (TesseraStaging isParked), in the order of positions: { its key's digest. the homes its staging keeps a revision for. the OIDs it awaits. the answers it keeps } (TesseraStaging keptWhileParked; TM5's slice 5e6, §7.2 L2300)."
+	^ ((self stagingGroups select: [ :each | each staging isParked ]) collect: [ :each | ({ each keyDigest } , each staging keptWhileParked) asReadOnlyCopy ]) asArray asReadOnlyCopy
+]

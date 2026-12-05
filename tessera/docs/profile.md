@@ -206,7 +206,11 @@ that 60 objects in place of 600 are more than a request holds, an attempt ahead 
 binding declares 30 OIDs, three quarters of a request as 360 are of 478, and the profile's staging
 deadline of 10 s in place of the 1 s of the cases beside it, so that the key's one pass outlasts
 the holds of B's observations and up to four requests; at the profile's `k` its runs passed in the
-live image but not within the reference executor's step budget).
+live image but not within the reference executor's step budget; `TesseraFurtherWaitTest`, §7.2
+L2296, L2298 and L2303, at the gate staging scale with the profile's staging deadline of 10 s;
+`TesseraChainBehindALaggingReplicaTest`, §7.2 L2300: a deadline of 1 s, the profile's 10 s scaled
+by a tenth, and the followers of the chain's first home acknowledging 2.5 s late, so that its
+entries are slower than the deadline).
 One configuration
 goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts
 two groups of three voters on the same three machines, so that a supplier's group can be down while

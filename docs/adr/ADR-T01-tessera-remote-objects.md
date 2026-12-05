@@ -3259,7 +3259,10 @@ survey of the tree.
 7. **"At most twice"** (L460) leaves out the further waits after a floor refusal that L457 and
    L967 count. Wording only.
 8. Collected members appear in cases of a step in which deletion is disabled (L2296, L2297,
-   L2300; L3311, L482). The port skips those parts and says so.
+   L2300; L3311, L482). The port skips those parts and says so. Where the behaviour is the same,
+   a replica that lags the member's publication stands in for it (slice 5e6: L2296, and L2300 but
+   its repeat); L2297's first part has no such stand-in, since a supplier at the answer's revision
+   holds the member, and is not run.
 9. **An idle home and two observations in a row.** L971 makes the next state-dependent entry an
    observation "unless the preceding one was", and L972 bounds observations to one for every two
    such entries. A home whose last entry was an observation, that holds a request and has nothing
@@ -4013,3 +4016,35 @@ phases fell from about 15 s of wall time in the live image to 3.4 s. The test sc
 objects and an attempt ahead of 30 OIDs, the same proportions at a tenth of the work: the requests
 name 40 and 21 OIDs, and 1, 40, 40 and 10, the key in full in 2 of 2 and 3 of 3 requests, staged in
 about 0.4 s; the class runs in 4 s under the reference executor.
+
+**Slice 5e6, further waits and a chain behind a lagging replica (2026-12-05).** §7.2 L2296, L2298,
+L2300, L2303; §1.2 rule 5, 'When an attempt comes to wait', 'After an answer shows an OID
+published', 'One request may serve every attempt that began staging before it was sent'; §2.3, 'The
+first request, and the next at once', 'Rounds are bounded'. The cases stand on
+`TesseraLaggingReplicaCase`, which 5e5c's test now shares: B's voter on the stager's machine is cut
+off before B publishes, so that it lags every object of the case, and a third home C in the
+stager's group publishes beside B. That replica stands in for 'every replica of B but its leader
+lags' and, where the behaviour is the same, for a collected member (finding 8): the member's fetch
+finds nothing published, and the attempt awaits B. In L2296 the key's wait for X begins while C's
+object is held back, the answer comes before C is released, and the leaf C's object reaches begins
+a further wait, which the next request names alone. In L2298 the attempt ahead, whose fetch is
+answered after the one behind began to wait, is named before it in the next request, in the order
+of positions, the one behind in its first round. In L2303 the further key awaits B again in a
+request of its own, since the earlier answer serves only the stagings that began before its request
+was sent, and commits. In L2300 the key awaits B once for the chain of 8 members of B and 7 of C:
+it gives up its place at its deadline keeping no revision and the one OID it awaits, and after the
+answer every fetch of a member of B names the answer's revision, kept once for B, never per member;
+each is declined by the lagging replica and answered by the next supplier. The run found one fault:
+an answer that showed an OID published to a parked staging put the OID back into the staging's
+work, and the pass it took next started again from what its binding declares, so that M_1 was
+fetched twice at once; each decline then moved the next fetch on by one supplier. `published:home:
+revision:record:` now leaves a parked staging's work alone, as `lookedUp:home:ownHome:record:` did
+already. The world's fetch log names each fetch's least revision, and a home reports what its
+parked stagings keep (`parkedMemory`). A test that asks a replica between runs must not ask one
+whose turn waits for its proposal: the question waits behind that turn and the world, which only
+the test runs, never answers the proposal; the first run of L2300 hung so, and the world now says
+whether a replica waits (`waitsForProposal:`). Not run: L2297, whose first part needs a member
+collected after a supplier applied the answer's revision — every fetch after the answer names that
+revision, and a supplier at it holds the member, so no lagging replica stands in — and whose repeat
+is a rise of the floor (5g); L2300's repeat, an OID whose range A does not know with deletion
+enabled; and L2298's form in which E comes back from awaiting publication.

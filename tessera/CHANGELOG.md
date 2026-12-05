@@ -506,6 +506,57 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 - `TesseraShopFixture publishLeaves:` publishes a root of many small objects, and `publishHolderOf:`
   an object that holds references to every object another home's object holds.
 
+### Further waits, and a chain behind a lagging replica (slice 5e6)
+
+- **Not held by another home** (§7.2 L2296; §1.2 rule 5, 'When an attempt comes to wait'; §2.3,
+  'The first request, and the next at once'; `TesseraFurtherWaitTest`): a key at A declares X, an
+  OID of B under which nothing is published, and an object of a third home C that holds a leaf of
+  B, which B's replica on the stager's machine lags, and C's object's fetches are held back. The key
+  awaits B and is named with X alone while C is held, and the answer comes before C is released;
+  once C's object arrives and the leaf's fetch finds nothing published, the key begins a further
+  wait, and the next request names it with the leaf alone. The leaf is fetched first and again from
+  the lagging replica, which declines the second, then from another, and the key commits. The
+  lagging replica stands in for L2296's collected member: deletion is disabled at the gate.
+- **An attempt ahead that begins to wait later is named first** (§7.2 L2298; §2.3, 'What a request
+  names', 'Rounds are bounded'): of three attempts that each await one unpublished OID of B, the
+  one ahead whose fetch is answered last, after the one behind it began to wait, is named before
+  it in the next request, and the one behind is named in its first round against a bound of 2.
+  All three are decided `Rejected(NotYetPublished)`.
+- **An answer from before the commit decides no later key** (§7.2 L2303; §1.2 rule 5, 'One request
+  may serve every attempt that began staging before it was sent'): a first key is recorded
+  `Rejected(NotYetPublished)` for X; B then commits a catalogue under X, and a further key whose
+  fetch of X goes to the replica that lags the commit awaits B again, in a second request, and
+  commits, its fetch made again declined by the lagging replica and answered by another.
+- **A chain behind a lagging replica** (§7.2 L2300; §1.2 rule 5, 'After an answer shows an OID
+  published', 'Not a fetch, and not bounded by the deadline';
+  `TesseraChainBehindALaggingReplicaTest`): B and C publish a deeply immutable chain M_1 → C_1 → … → M_8 that B's lagging replica lags, and
+  B's entries are slower than A's deadline of 1 s. A key at A that declares M_1 alone and sums the
+  labels along the chain awaits B once, in one request: at its deadline it gives up its place,
+  keeping no revision and the one OID it awaits, and once the answer shows M_1 published every one
+  of the 16 fetches of B's 8 members names the answer's revision, is declined by the lagging
+  replica and answered by another. The key commits 120.
+- **A parked staging fetches an answered OID once** (§1.2 rule 5, 'After an answer shows an OID
+  published'): an answer that showed an OID published to a staging that had given up its place put
+  the OID back into its work, and the pass it took next started again from what its binding
+  declares, so that the OID was fetched twice at once; both fetches went to the lagging supplier,
+  and each decline moved the next fetch on by one supplier. `TesseraStaging published:home:revision:
+  record:` now leaves a parked staging's work alone, as a lookup's answer did already.
+- **The fetch log names each fetch's least revision** (`TesseraWorld fetchLog`): `{ time. #fetch.
+  delivery. supplier. root. limit. leastRevision }`, and the same for a fetch lost, 0 for a fetch
+  that names none. A home answers `parkedMemory`, for each attempt that gave up its place to await
+  publication `{ key digest. homes with a revision. OIDs awaited. answers kept }`
+  (`TesseraAttemptQueue parkedMemory`, `TesseraStaging keptWhileParked`), and the world
+  `waitsForProposal:`, whether a replica's turn waits for its proposal, while which a question to it
+  waits behind that turn until the world runs.
+- `TesseraLaggingReplicaCase` is the ground of the cases with a lagging replica of B
+  (`cutOffTheStagersSupplier`, `publishAtB:with:reading:token:`, `publishAtC:with:reading:token:`,
+  `parkedMemoryAtA` and the helpers of `TesseraMoreThanARequestTest`, which stands on it);
+  `TesseraShopFixture publishLink:holding:` publishes a link of a chain that alternates between two
+  homes.
+- L2297 is not run here: its first part needs a member collected after a supplier applied the
+  answer's revision, which a lagging replica cannot stand in for, and its repeat is a rise of the
+  floor, slice 5g's (ADR-T01, finding 8).
+
 ### Under the hood
 
 - **One process per data directory** (ADR-T01 F row H5; slice tessera-hood-datalock; the

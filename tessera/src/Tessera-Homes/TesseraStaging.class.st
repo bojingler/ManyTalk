@@ -454,13 +454,13 @@ TesseraStaging >> answered: anOid code: aCode home: aHome revision: aRevision re
 
 { #category : #awaiting }
 TesseraStaging >> published: anOid home: aHome revision: aRevision record: aRecord [
-	"An answer of an observation of publication at aHome, under the credential aRecord names, shows anOid published at aRevision: I fetch it again, and every fetch from aHome from now on names the highest such revision as its least (§1.2 rule 5, 'After an answer shows an OID published'), while the answer's record stands (answerRecords; 'Records of answers'; TM5's slice 5e4b). Its wait is over (waiting); should a later fetch find it unpublished, a further wait begins."
+	"An answer of an observation of publication at aHome, under the credential aRecord names, shows anOid published at aRevision: I fetch it again, and every fetch from aHome from now on names the highest such revision as its least (§1.2 rule 5, 'After an answer shows an OID published'), while the answer's record stands (answerRecords; 'Records of answers'; TM5's slice 5e4b). Its wait is over (waiting); should a later fetch find it unpublished, a further wait begins. A parked staging puts nothing into work: its next pass starts again from what my binding declares and reaches the OID from there (takePlace:), so that it is fetched once, not twice (TM5's slice 5e6, §7.2 L2300), as lookedUp:home:ownHome:record: does."
 	unpublished removeKey: anOid ifAbsent: [ nil ].
 	unpublishedHomes := nil.
 	waiting remove: anOid ifAbsent: [ nil ].
 	answerRecords at: anOid put: { #observation. #published. aHome. aRevision. aRecord } asReadOnlyCopy.
 	revisions at: aHome put: ((revisions at: aHome ifAbsent: [ 0 ]) max: aRevision).
-	work add: { anOid. wanted at: anOid ifAbsent: [ #read ] } asReadOnlyCopy
+	parked ifFalse: [ work add: { anOid. wanted at: anOid ifAbsent: [ #read ] } asReadOnlyCopy ]
 ]
 
 { #category : #lookups }
@@ -673,4 +673,10 @@ TesseraStaging >> noteUnpublishedHome: aHome [
 	"An OID of aHome is unpublished again or anew, and not yet awaited: aHome is among the homes of unpublished (unpublishedHomes), and its waits begin again once nothing is left to fetch from it (begun; TM5's slice 5e5c)."
 	begun remove: aHome ifAbsent: [ nil ].
 	unpublishedHomes ifNotNil: [ :homes | (homes includes: aHome) ifFalse: [ homes add: aHome ] ]
+]
+
+{ #category : #awaiting }
+TesseraStaging >> keptWhileParked [
+	"What I keep while I await publication, my place given up (parkAt:as:): { the homes I keep a revision for. the OIDs I await. the answers I keep } — one revision for a home, r_obs, and nothing for each member an OID of it reaches (§1.2 rule 5, 'After an answer shows an OID published'; §7.2 L2300; TM5's slice 5e6)."
+	^ { revisions size. unpublished size. facts size } asReadOnlyCopy
 ]
