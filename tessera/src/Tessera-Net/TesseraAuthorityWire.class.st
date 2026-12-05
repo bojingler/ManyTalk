@@ -7,14 +7,14 @@ Class {
 
 { #category : #answers }
 TesseraAuthorityWire class >> answerFrom: someBytes [
-	"What an answer says, read-only at every level: { #facts. facts } (the eleven fields factsBytes: takes), { #session. statement }, { #grant. request. statement }, { #range. kind. number. { low. high } } or { #refused. request or nil. text (a String) }."
+	"What an answer says, read-only at every level: { #facts. facts } (the eleven or twelve fields factsBytes: takes), { #session. statement }, { #grant. request. statement }, { #range. kind. number. { low. high } }, with the home it is for as a fifth element where the answer names it (rangeBytes:number:range:home:; TM5's slice 5i1), or { #refused. request or nil. text (a String) }."
 	| structure |
 	structure := self structureOf: someBytes.
-	(structure first = 1 and: [ structure size = 12 ]) ifTrue: [ ^ self readOnly: { #facts. self factsFrom: structure allButFirst } ].
+	(structure first = 1 and: [ structure size = 12 or: [ structure size = 13 ] ]) ifTrue: [ ^ self readOnly: { #facts. self factsFrom: structure allButFirst } ].
 	(structure first = 2 and: [ structure size = 2 and: [ (structure at: 2) class == ByteArray ] ]) ifTrue: [ ^ self readOnly: { #session. structure at: 2 } ].
 	(structure first = 6 and: [ structure size = 3 and: [ (structure at: 2) class == ByteArray and: [ (structure at: 3) class == ByteArray ] ] ]) ifTrue: [ ^ self readOnly: { #grant. structure at: 2. structure at: 3 } ].
-	(structure first = 8 and: [ structure size = 5 and: [ (#(1 2) includes: (structure at: 2)) and: [ (structure at: 3) isInteger and: [ self isRange: { structure at: 4. structure at: 5 } ] ] ] ]) ifTrue: [
-		^ self readOnly: { #range. #(#oids #effectIds) at: (structure at: 2). structure at: 3. { structure at: 4. structure at: 5 } } ].
+	(structure first = 8 and: [ (structure size = 5 or: [ structure size = 6 and: [ (structure at: 6) isInteger ] ]) and: [ (#(1 2) includes: (structure at: 2)) and: [ (structure at: 3) isInteger and: [ self isRange: { structure at: 4. structure at: 5 } ] ] ] ]) ifTrue: [
+		^ self readOnly: { #range. #(#oids #effectIds) at: (structure at: 2). structure at: 3. { structure at: 4. structure at: 5 } } , (structure size = 6 ifTrue: [ { structure at: 6 } ] ifFalse: [ #() ]) ].
 	(structure first = 7 and: [ structure size = 3 and: [ ((structure at: 2) isNil or: [ (structure at: 2) class == ByteArray ]) and: [ (structure at: 3) class == ByteArray ] ] ]) ifTrue: [ ^ self readOnly: { #refused. structure at: 2. (structure at: 3) utf8Decoded } ].
 	^ self refuse: 'no answer of the authority''s wire'
 ]
@@ -32,14 +32,14 @@ TesseraAuthorityWire class >> deploymentRequest [
 
 { #category : #answers }
 TesseraAuthorityWire class >> factsBytes: someFacts [
-	"The answer to a deployment request: someFacts are { deployment. timeline. home. oidRange. effectRange. credential. floor. groupNumber. servingEpoch. machines. leaseMillis } (TesseraAuthority deploymentFacts)."
-	someFacts size = 11 ifFalse: [ ^ self refuse: 'facts that are not eleven fields' ].
+	"The answer to a deployment request: someFacts are { deployment. timeline. home. oidRange. effectRange. credential. floor. groupNumber. servingEpoch. machines. leaseMillis }, with a twelfth field, the deployment's further homes { home. oidRange. effectRange }, where it has several (TesseraAuthority deploymentFactsOf:; TM5's slice 5i1)."
+	(someFacts size = 11 or: [ someFacts size = 12 ]) ifFalse: [ ^ self refuse: 'facts that are not eleven or twelve fields' ].
 	^ TesseraTce encode: { 1 } , someFacts asArray
 ]
 
 { #category : #structures }
 TesseraAuthorityWire class >> factsFrom: someFields [
-	"The eleven fields of the facts, each of its kind, or a TesseraFrameError."
+	"The eleven fields of the facts, each of its kind, with the twelfth where the deployment has further homes (a non-empty Array of { home. oidRange. effectRange }; TM5's slice 5i1), or a TesseraFrameError."
 	| var ok |
 	ok := (someFields at: 1) class == ByteArray
 		and: [ (someFields at: 2) isInteger
@@ -52,6 +52,11 @@ TesseraAuthorityWire class >> factsFrom: someFields [
 		and: [ (someFields at: 9) isInteger
 		and: [ ((someFields at: 10) isArray and: [ (someFields at: 10) allSatisfy: [ :each | each class == ByteArray ] ])
 		and: [ (someFields at: 11) isInteger and: [ (someFields at: 11) > 0 ] ] ] ] ] ] ] ] ] ] ].
+	(ok and: [ someFields size = 12 ]) ifTrue: [
+		ok := (someFields at: 12) isArray
+			and: [ (someFields at: 12) notEmpty
+			and: [ (someFields at: 12) allSatisfy: [ :each |
+				each isArray and: [ each size = 3 and: [ each first isInteger and: [ (self isRange: (each at: 2)) and: [ self isRange: (each at: 3) ] ] ] ] ] ] ] ].
 	ok ifFalse: [ ^ self refuse: 'facts whose fields are not of their kinds' ].
 	^ someFields
 ]
@@ -135,4 +140,10 @@ TesseraAuthorityWire class >> rangeRequest: aRequest [
 TesseraAuthorityWire class >> rangeBytes: aKind number: aNumber range: aRange [
 	"A further range the authority answered: [8, kind, number, low, high]."
 	^ TesseraTce encode: { 8. #(#oids #effectIds) indexOf: aKind. aNumber. aRange first. aRange last }
+]
+
+{ #category : #answers }
+TesseraAuthorityWire class >> rangeBytes: aKind number: aNumber range: aRange home: aHome [
+	"A further range the authority answered for aHome: [8, kind, number, low, high, home], so that a node of several homes hands it to that home's replica (TM5's slice 5i1)."
+	^ TesseraTce encode: { 8. #(#oids #effectIds) indexOf: aKind. aNumber. aRange first. aRange last. aHome }
 ]

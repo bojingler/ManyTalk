@@ -60,7 +60,9 @@ Appendix B are beyond this plan's horizon.
   (5h1, L2313–L2317), and an evaluation of it serves only the joined deliveries that arrived
   before every changeable fact it relied on was requested, the others staged afresh (5h2,
   L2330–L2342), and §7.2's remaining query and staging cases run (5h3, L2318–L2324, L2345).
-  Next: the query cases' part of the staging model, then the run across processes (5i).
+  §7.8's query model, written apart as well, checks the query cases (L2810, L2811). A node
+  process runs a replica of each home of its group (5i1). Next: staging on a node (5i2) and the
+  run across processes (5i3).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -111,7 +113,7 @@ this order:
 - a rise of the floor that drops what was staged under a refused signer;
 - strict queries with declared dependencies;
 - one run across processes: two homes of one group on three node processes (T52);
-- §7.8's staging model in stateright, written apart from the implementation.
+- §7.8's staging and query models in stateright, written apart from the implementation.
 
 §7.2's staging cases come with these, among them those moved here by name: `UndeclaredRead` from
 a deposed leader, and a leader replaced between an attempt's staging and its evaluation. The

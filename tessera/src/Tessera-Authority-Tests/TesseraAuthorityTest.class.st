@@ -471,3 +471,26 @@ TesseraAuthorityTest >> testFurtherRangesAreKeyedByTheirNumber [
 	self assert: (authority range: 3 of: #oids for: home incarnation: 1) equals: #(201 300).
 	self assert: (authority homeOfOid: (TesseraOids oidOfHome: home serial: 250)) equals: home
 ]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testTheDeploymentsHomesAreMadeOnceAndTravelInItsFacts [
+	"TM5's slice 5i1: an authority process of a deployment of two homes makes both and their first reservations at its first start (ensureGenesisHomes:), each only while it is missing, across a partial genesis; its facts are home 1's with a twelfth field naming home 2 and its first ranges (serials of home 2, which its OIDs name), which the wire carries (TesseraAuthorityWire factsBytes:, answerFrom:), while a deployment of one home answers the eleven fields alone."
+	| disk var authority facts answer |
+	disk := TesseraMemoryDisk empty.
+	authority := self authorityOnDisk: disk.
+	authority ensureGenesisHomes: 1.
+	self assert: (authority deploymentFactsOf: 1) size equals: 11.
+	self assert: authority createHome equals: 2.
+	authority := self authorityOnDisk: disk.
+	self assert: (authority ensureGenesisHomes: 2) equals: 2.
+	self assert: authority reservationCount equals: 4.
+	authority := self authorityOnDisk: disk.
+	authority ensureGenesisHomes: 2.
+	self assert: authority reservationCount equals: 4.
+	facts := authority deploymentFactsOf: 1.
+	self assert: 12 equals: facts size.
+	self assert: { { 2. authority rangesOf: 2 } } equals: ((facts at: 12) collect: [ :each | { each first. { each at: 2. each at: 3 } } ]).
+	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire factsBytes: facts).
+	self assert: #facts equals: answer first.
+	self assert: facts equals: answer last
+]

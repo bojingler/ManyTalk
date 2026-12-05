@@ -99,3 +99,17 @@ TesseraWireTest >> testTheCommittedLogCrossesVerified [
 	damaged at: 6 put: #[1 2 3].
 	self should: [ TesseraWire answerFrom: (TesseraTce encode: { 6. { damaged } }) ] raise: TesseraFrameError
 ]
+
+{ #category : #tests }
+TesseraWireTest >> testADeliveryNamesItsHome [
+	"TM5's slice 5i1: a delivery may name the home it is for as its fourth element (delivery:toHome:), read as a third element of the delivery, for a node that runs replicas of several homes; one that names none reads as before, and a home that is not an integer is refused."
+	| plain named |
+	plain := TesseraWire deliveryFrom: (TesseraWire entriesFrom: 3).
+	named := TesseraWire deliveryFrom: (TesseraWire delivery: (TesseraWire entriesFrom: 3) toHome: 2).
+	self assert: { #entriesFrom:. #(3) } equals: plain.
+	self assert: { #entriesFrom:. #(3). 2 } equals: named.
+	self assert: #hello equals: (TesseraWire deliveryFrom: (TesseraWire delivery: TesseraWire hello toHome: 7)) first.
+	self assert: 7 equals: (TesseraWire deliveryFrom: (TesseraWire delivery: (TesseraWire delivery: TesseraWire hello toHome: 5) toHome: 7)) last.
+	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 1. 4. nil. #[1] }) ] raise: TesseraFrameError.
+	self assert: { #range. #oids. 2. #(5 9). 2 } equals: (TesseraAuthorityWire answerFrom: (TesseraAuthorityWire rangeBytes: #oids number: 2 range: #(5 9) home: 2))
+]

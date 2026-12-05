@@ -81,6 +81,15 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
   that a completion is included and retired within the run. Every node of a group takes the same;
   a run that scales them reports them (Appendix A: `T_retire` no less than 60 s). Under the
   profile's intervals a node cuts its first checkpoint half an hour after a completion.
+- **Several homes in one group** (TM5's slice 5i1): start the authority with
+  `runAuthority: 7400 deployment: 'shop' voters: 3 leaseMillis: 3600000 homes: 2`, which makes
+  the deployment's homes 1 and 2 and their first reservations at its first start, and every node
+  with `runNode: 1 peerPorts: … clientPorts: … authorityPort: 7400 deployment: 'shop' homes:
+  #(#(#TesseraStock #(#TesseraStock)) #(#TesseraStock #(#TesseraStock))) scaled: nil`, one
+  `{ root. classes }` for each home in the deployment's order. Each node runs a replica of each
+  home on its one voter, opens each on whichever node leads, and serves callers of all of them on
+  its client port: a caller names the home in each delivery (`TesseraNodeClient home:`), and a
+  delivery that names none goes to the first home, as a caller of a one-home deployment sends it.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
 - **One process per data directory**, enforced: two nodes over one directory would corrupt each
   other's log and could vote twice in a term (§2.1), so `run` locks its directory, and a second

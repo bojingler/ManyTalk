@@ -36,11 +36,11 @@ TesseraAuthorityLoop >> answer: aQuestion [
 
 { #category : #answering }
 TesseraAuthorityLoop >> answerTo: aPayload from: aReader [
-	"The answer's bytes to one request, or nil for a lease request that waits (its grant goes on aReader once committed). A request the wire does not read is a TesseraFrameError, which ends the connection; one the authority refuses is answered with its reason."
+	"The answer's bytes to one request, or nil for a lease request that waits (its grant goes on aReader once committed). A request the wire does not read is a TesseraFrameError, which ends the connection; one the authority refuses is answered with its reason. The deployment's facts are my home's with the deployment's further homes (TesseraAuthority deploymentFactsOf:), and a further range names the home it is for (TM5's slice 5i1)."
 	| request selector argument |
 	request := TesseraAuthorityWire requestFrom: aPayload.
 	selector := request first.
-	selector = #deployment ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire factsBytes: (authority factsOfHome: home) ] ].
+	selector = #deployment ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire factsBytes: (authority deploymentFactsOf: home) ] ].
 	argument := (request at: 2) first.
 	selector = #session: ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire sessionBytes: (authority issueSessionTo: argument) ] ].
 	selector = #range: ifTrue: [
@@ -48,7 +48,8 @@ TesseraAuthorityLoop >> answerTo: aPayload from: aReader [
 			TesseraAuthorityWire
 				rangeBytes: (argument at: 3)
 				number: (argument at: 4)
-				range: (authority range: (argument at: 4) of: (argument at: 3) for: argument first incarnation: (argument at: 2)) ] ].
+				range: (authority range: (argument at: 4) of: (argument at: 3) for: argument first incarnation: (argument at: 2))
+				home: argument first ] ].
 	^ self lease: argument from: aReader
 ]
 

@@ -3306,6 +3306,25 @@ survey of the tree.
     every refused answer, a lookup's that named a home too, gives up the place and with it every
     fetch on its way, and looks the OID up again (5e4b); the staging model keeps a lookup's
     mapping across a rise and drops only the answers that decide.
+16. **L2809's "one evaluation" for a query.** L2809 promises one staging and one evaluation for one
+    query delivered twice "in every order". That holds only where the attempt relies on no fact that
+    nothing is published, as in §7.2 L2330, whose objects are published: a second delivery that
+    arrives after a request whose answer found X unpublished needs a second attempt (§6.2; L2811).
+    The case should say so. Found by the query model.
+17. **"And so decides whether the binding fits"** (§6.2). It can be read as a condition. The query
+    model, like the port (5h2), takes every fact that nothing is published under a read declaration
+    as relied on, since the leader cannot know what X's closure would have been; so with a constant
+    query and a small X, a joined delivery that arrived after the request waits for a second
+    attempt, which answers the same constant. The text could say "always".
+18. **"Answered" in L2811.** Taken literally, "no delivery ... may be answered from an attempt that
+    relied on" such a fact covers refusals too, yet §6.2 answers every member of a group with a
+    refusal such as `UnstagedDependency` at the deadline. The model, like the port, reads "answered
+    with a result or a failure", as §6.2's wording and §2.3's "Neither is an answer" suggest; L2811
+    could say so.
+19. **"An attempt that relied on an answer"** (§1.2 rule 5, 'Nothing else serves', last sentence)
+    would include an answer that showed X published. §6.2 counts only facts that nothing was
+    published; the model and the port follow §6.2. The rule could say "an answer that found nothing
+    published".
 
 **What the port decides itself:**
 
@@ -4183,6 +4202,21 @@ the port checks that the statement's position is the answer's revision and that 
 published at or before it. The helpers that hold a dependency at a further home (`heldSupplier`) and
 outlast it (`waitingStager`) moved up to `TesseraStagingCase`.
 
+**Slice 5i1, several homes of one group on a node (2026-12-05; T52).** The run across processes
+begins with what a node process holds. The authority's process makes the deployment's homes at its
+first start and names the further ones in a twelfth field of its facts, { home. oidRange.
+effectRange } each, so that a one-home deployment's facts, and a node's cached copy of them, are
+unchanged; the OID ranges are serials of each home, since an OID names its home. A node spawns a
+replica per home on its one voter; each replica's address and port name its home, which a wake needs
+(the loop must know whose wake it is) and nothing else does, since every other question names its
+home already. The loop's waiting proposal becomes one per home: the old loop answered any waiting
+proposal `#lost` when a new one came, which is §1.2's rule for one home and would have made two
+homes on a node fail each other. A further range's answer names its home, a sixth element on the
+authority's wire. The client wire's delivery may name its home as a fourth element; the server
+serves the first home for a delivery that names none, so TM3's and TM4's callers and harness are
+unchanged. On a node of one home nothing is named: the address, port and loop behave as before, and
+the file store is told its homes only where the node has several.
+
 **§7.8's staging model (2026-12-05; T27).** `crates/mt-conformance/tests/tessera_staging_model.rs`
 is the executable model of §7.8's staging progress (L2792–L2813) on `stateright`, written by an
 agent from the specification alone beside the 0a model. One staging home admits a few keys
@@ -4206,3 +4240,34 @@ questions on the text are findings 11 to 15. Its author noted that the 0a model'
 looks for components of the whole graph in which a key is owed in every state, and so misses a
 fair cycle confined to owed states inside a larger component; whether "owed" can change within
 a component of the 0a model is still to be checked.
+
+**§7.8's query model (2026-12-05; T27).** `crates/mt-conformance/tests/tessera_query_model.rs` is
+the executable model of §7.8's queries with declared dependencies and of the joined query after a
+publication (L2810, L2811) on `stateright`, written by an agent from the specification alone beside
+the staging model, whose "Not modelled" it takes up. One staging home serves one query key; two or
+three deliveries arrive at any point and join the attempt in progress or become it. The query
+declares X, of another home or of its own, for reading or for testing alone, and a second dependency
+at a supplier held back; it tests X's flag or returns a constant. The start of staging, the replies
+(from the supplier's leader or a lagging follower), the request for an observation of publication,
+the observation and its answer, a deadline where the held-back supplier is silent, the evaluation,
+the entry it proposes (a result's observation or a failure's `NoOp`) and its commit, the next
+attempt staged afresh, the publication (small, or the root of a closure past the bound), the
+caller's learning of it, and a deposed leader are events of their own. Eleven properties are checked
+in every reachable state, and progress (every delivery answered) under weak fairness: every answer
+ordered inside its invocation, judged against the publication and the observations; no member served
+on a fact that nothing is published requested before it arrived, whether the evaluation used it or
+admission rested on it; every member an evaluation may serve served by it; a failure never logged
+and answered only after its `NoOp`; every delivery answered by the first attempt staged after it
+arrived, at the latest. Witnesses pin the configurations to §7.2's cases (L2318, L2331 and its
+repeats, L2337, L2342), and a sweep checks all 208 combinations of the model's switches (823,846
+states). The faults of L2873's query half, L2874, L2875 (one leader with §7.2 L2342's), §7.2 L2322,
+L2843, L2857, L2858 and L2886 yield their counterexamples, L2886's by the progress check alone, as
+do two seeded defects of L2811's clauses and a variant in which machine trust fails. Ten tests run
+in about 15 s. The model shows that §7.2 L2322's leader breaks no answer's order where the failure
+rests on another home's observation: the `NoOp` orders what the evaluation read of its own home. It
+shows too that a query key's late member (L2843) is already kept out by the fact rule wherever a
+fact that nothing is published was relied on, so that L2843's fault breaks only the property that no
+delivery is answered by an evaluation made before it arrived. Not modelled: an attempt that awaits
+publication past its deadline and is staged again, home batches, the other query failures, lookups
+at the identity authority, deletion, the queue bound and other keys. Its questions on the text are
+findings 16 to 19.

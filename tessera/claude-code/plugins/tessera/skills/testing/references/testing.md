@@ -341,7 +341,9 @@ check what only real sockets and timers show. `TesseraLeasedNodeLoopTest` runs i
 under fencing mechanism 3 (§6.4.3), the identity authority's loop (`TesseraAuthorityLoop`) in a
 task of its own granting the voters' leases; its inbox takes `#crash` and `#restart`, so a test
 can take the authority away and bring it back. `TesseraAuthorityLoopTest` reaches that loop over
-real connections. Two rules:
+real connections. `TesseraSeveralHomesNodeLoopTest` runs three loops with a replica of each of two
+homes on each (`TesseraNodeLoop address:peers:group:store:homes:timing:`, each replica's address
+naming its home with `TesseraNodeAddress forHome:`). Two rules:
 
 - **Bound every wait**, and stop the loops in `tearDown`. A home whose loop is gone answers
   itself, but a test left waiting holds a process.

@@ -671,6 +671,23 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   on `TesseraMisstatingWorld`). L2324's position beyond a checkout cut does not arise in Phase 0,
   which has no checkouts.
 
+### Several homes of one group on a node (slice 5i1)
+
+- **A node process runs a replica of each of its group's homes** (T52; the first part of the run
+  across processes). The identity authority's process makes the deployment's homes at its first
+  start (`runAuthority:…homes:`, `TesseraAuthority ensureGenesisHomes:`), and its facts name the
+  further homes and their first reservations in a twelfth field (`deploymentFactsOf:`), which a
+  one-home deployment and its cached facts do without. A node builds each home's configuration
+  from the facts (`TesseraNodeMain runNode:…homes:scaled:`), its replicas reaching the one loop
+  through addresses that name their homes (`TesseraNodeAddress forHome:`). The loop keeps a
+  waiting proposal per home (§1.2, one unresolved entry per home), so that a proposal of one home
+  no longer answers another's `#lost`; it tells every replica what commits and that it leads,
+  wakes the replica a wake names, and hands a further range to the home the authority's answer
+  now names. One server per node answers callers for each home: a delivery may name its home as
+  a fourth element (`TesseraWire delivery:toHome:`, `TesseraNodeClient home:`), and one that
+  names none goes to the first home, so TM3's and TM4's callers are unchanged.
+  `TesseraSeveralHomesNodeLoopTest` runs three loops of two homes in one image.
+
 ### §7.8's staging model
 
 - **The executable model of §7.8's staging progress** (L2792–L2813; decision T27;
@@ -683,6 +700,18 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   Nineteen tests run in about 15 s (`cargo test -p mt-conformance --test tessera_staging_model`);
   [docs/checker.md](docs/checker.md) describes it. Queries with declared dependencies come with
   slice 5h. Five questions on the text for the administrator are ADR-T01's findings 11 to 15.
+- **The executable model of §7.8's queries with declared dependencies** (L2810, L2811; T27;
+  `crates/mt-conformance/tests/tessera_query_model.rs`), the cases the staging model left to
+  slice 5h, written from the specification alone: one staging home serving one query key, two or
+  three deliveries arriving at any point, a query that declares an object of another home or of
+  its own for reading or for testing alone beside a supplier held back, observations of
+  publication, the evaluation and the entry it proposes (a result's observation, a failure's
+  `NoOp`), the next attempt staged afresh, a publication, the caller's learning of it and a
+  deposed leader. Eleven properties hold in every reachable state and progress holds under weak
+  fairness; a sweep checks all 208 configurations (823,846 states), and the faults of L2873's
+  query half, L2874, L2875, §7.2 L2322, L2843, L2857, L2858 and L2886, two seeded defects of
+  L2811 and a failing dependency each yield a counterexample. Ten tests run in about 15 s. Four
+  questions on the text are ADR-T01's findings 16 to 19.
 
 ### Under the hood
 

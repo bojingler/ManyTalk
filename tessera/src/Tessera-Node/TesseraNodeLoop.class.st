@@ -1,17 +1,19 @@
 "I am one TESSERA node's loop (the TESSERA session's TM3 design, slice 3c): I own everything of the node that blocks — its voter (TesseraRaftNode) over its store (a TesseraFileStore over the process's data directory), the listener its peers connect to, its connections to them and its deadlines — and I run in the one process that holds them (a connection is its process's, WS-MV3b), never in an actor, whose waiting turn would block its mailbox. Each pass (pass) answers the questions on my inbox — the home replica's port (TesseraNodeLogPort) and a controller put them there —, takes the connections peers made, reads every whole frame their connections hold (TesseraFrameReader; never waiting for one) and steps the voter on each message, fires the voter's deadlines, performs what the voter asks — a message written as a frame (TesseraPeerWire) on my connection to that peer, the home's waiting proposal answered on its reply cell once the voter committed it ({ index. term }) or left leadership first (#lost), the home told when the voter is elected (led) —, connects to every peer I hold no connection to once its backoff has passed, wakes the home where it asked to be woken (wake:) — a wake of the ledger's schedule that falls due while the home's proposal waits going on that proposal's reply cell, where the waiting turn takes it, since a tick may be proposed while an entry of the home is unresolved (wakeWaitingProposal:; §1.2; TM5's slice 5e5a) —, and tells the home to apply what the voter committed (applyThrough:, §2.2). A message to a peer I hold no connection to is lost, as Raft allows: the voter sends again; so is one beyond the frame bound, such as a checkpoint larger than a frame, which I note (#unsent). The home's ticks and inclusion records (§1.5) are appended by the voter as leader, which takes its commit index and then my monotonic clock's reading in microseconds (proposeTick:into:, proposeInclusion:into:); nobody waits for their commit, and the home is answered the position each was appended at, or nil, so that the entry it proposes next names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a). The home's full checkpoints (TM4's slice 4b) go to the voter's store on its question; after an inclusion record the store drops its log's prefix through the cut (#compactThrough, TM4's slice 4b2), committed entries some of which are gone are answered #compacted, and a leader's checkpoint the voter installs in place of entries is noted (#installed). Time is milliseconds since I started; timing is the voter's { electionMin. electionMax. heartbeat. batch } in milliseconds, the batch small enough that an append of entries at the entry bound fits a frame. stop answers the waiting proposal #lost, sets the life cell to 2 — so that the home's port answers its questions itself from then on and never waits on a loop that is gone —, answers what is still on the inbox, detaches the voter from its store and closes every connection. run: runs loops pass after pass, passMillis apart at least, until each is stopped: one in a node's process, three in one process for a test in one image.
 
-Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I start, my voter's lease holder and the identity authority's port (lease:authorityPort:): the holder becomes my voter's fence and reads the clock that counts through sleep afresh whenever it is asked (TesseraLeaseHolder timer:, hood item H13; L2694). Each pass, after my peers' frames and before the voter's deadlines, I read what the authority sent on my connection to it (readAuthority): a grant the holder takes (take:) makes the voter validate what it holds durably (revalidate), so that a voter whose lease had lapsed reports again at once; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5), the answer to a request the home put on my inbox (#wantRange) that I sent on the same connection (askRange:), or lost with it; a refusal is noted. After the voter's actions I take the holder's validations, which no oracle reads in a process (counted for status), and, once its due time has come, send the request the holder has due (serviceLease) — a new one, or a repeat under the same ID on Appendix A's backoff — on my connection to the authority, which I make after a backoff when I hold none; a request is asked of the holder only while I hold a connection, and one lost with its connection is repeated on the holder's backoff. Without a holder I am TM3's plain loop. status's ninth element is { live. milliseconds remaining. validations } under a holder, nil without one."
+Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I start, my voter's lease holder and the identity authority's port (lease:authorityPort:): the holder becomes my voter's fence and reads the clock that counts through sleep afresh whenever it is asked (TesseraLeaseHolder timer:, hood item H13; L2694). Each pass, after my peers' frames and before the voter's deadlines, I read what the authority sent on my connection to it (readAuthority): a grant the holder takes (take:) makes the voter validate what it holds durably (revalidate), so that a voter whose lease had lapsed reports again at once; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5), the answer to a request the home put on my inbox (#wantRange) that I sent on the same connection (askRange:), or lost with it; a refusal is noted. After the voter's actions I take the holder's validations, which no oracle reads in a process (counted for status), and, once its due time has come, send the request the holder has due (serviceLease) — a new one, or a repeat under the same ID on Appendix A's backoff — on my connection to the authority, which I make after a backoff when I hold none; a request is asked of the holder only while I hold a connection, and one lost with its connection is repeated on the holder's backoff. Without a holder I am TM3's plain loop. status's ninth element is { live. milliseconds remaining. validations } under a holder, nil without one.
+
+Several homes of my group (TM5's slice 5i1): homes holds { home ID. replica } for each home whose replica runs on my node, in the order the homes opened (address:peers:group:store:homes:timing:); a node of one home holds { nil. replica }, which takes every question as its one home's (address:peers:group:store:home:timing:). Each home has at most one waiting proposal (pending, by the home its proposal names; §1.2, one unresolved entry per home), so that a proposal of one home leaves another's waiting: a commit answers each whose entry it reached, leaving leadership answers them all #lost. applyThrough: and led go to every replica; a wake to the replica whose port asked for it (TesseraNodeLogPort home), or onto that home's waiting proposal alone; a further range to the home the authority's answer names (replicaOf:). The store is told the homes (TesseraFileStore homes:), so that a compaction keeps what each of them still needs."
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'home', 'inbox', 'life', 'listener', 'ports', 'outgoing', 'retryAt', 'readers', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityPort', 'authority', 'authorityReader', 'authorityRetryAt', 'leaseDueAt', 'validations' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'listener', 'ports', 'outgoing', 'retryAt', 'readers', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityPort', 'authority', 'authorityReader', 'authorityRetryAt', 'leaseDueAt', 'validations' ],
 	#category : 'Tessera-Node'
 }
 
 { #category : #'instance creation' }
 TesseraNodeLoop class >> address: anAddress peers: someIds group: aGroup store: aStore home: aHome timing: anArray [
-	"The loop of the node anAddress names (its id, inbox and life cell), with its peers' ids, over aStore, telling aHome (an actor's reference, or nil) what commits."
-	^ self new setAddress: anAddress peers: someIds group: aGroup store: aStore home: aHome timing: anArray
+	"The loop of the node anAddress names (its id, inbox and life cell), with its peers' ids, over aStore, telling aHome (an actor's reference, or nil) what commits: a node of one home (address:peers:group:store:homes:timing:)."
+	^ self address: anAddress peers: someIds group: aGroup store: aStore homes: (aHome isNil ifTrue: [ #() ] ifFalse: [ { { nil. aHome } } ]) timing: anArray
 ]
 
 { #category : #bounds }
@@ -65,7 +67,7 @@ TesseraNodeLoop >> acceptPeers [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction and a request for a further range have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1)."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction and a request for a further range have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1)."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -74,7 +76,7 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 	selector = #propose ifTrue: [ ^ self propose: arguments reply: cell into: someActions ].
 	selector = #tick ifTrue: [ ^ self reply: (self proposeTick: arguments first into: someActions) to: cell ].
 	selector = #inclusion ifTrue: [ ^ self reply: (self proposeInclusion: arguments first into: someActions) to: cell ].
-	selector = #wake ifTrue: [ ^ self wakeAfter: arguments first token: (arguments at: 2) ].
+	selector = #wake ifTrue: [ ^ self wakeAfter: arguments first token: (arguments at: 2) home: (arguments size > 2 ifTrue: [ arguments at: 3 ] ifFalse: [ nil ]) ].
 	selector = #wantRange ifTrue: [ ^ self askRange: arguments first ].
 	selector = #compactThrough ifTrue: [
 		^ [ raft store compactThrough: arguments first by: 1 ]
@@ -117,19 +119,18 @@ TesseraNodeLoop >> answerGone: aQuestion [
 
 { #category : #proposing }
 TesseraNodeLoop >> answerPendingWith: aValue [
-	pending isNil ifTrue: [ ^ self ].
-	self reply: aValue to: (pending at: 3).
-	pending := nil
+	"Answer every home's waiting proposal aValue."
+	pending keys asArray do: [ :each | self answerPendingOf: each with: aValue ]
 ]
 
 { #category : #proposing }
 TesseraNodeLoop >> committed: anIndex [
-	"The voter committed through anIndex: the waiting proposal is answered, { index. term } when the entry at its index is still its own, #lost otherwise."
-	| own |
-	pending isNil ifTrue: [ ^ self ].
-	anIndex >= pending first ifFalse: [ ^ self ].
-	own := [ (raft store entryAt: pending first) term = (pending at: 2) ] on: TesseraLogFault do: [ :e | e return: false ].
-	self answerPendingWith: (own ifTrue: [ { pending first. pending at: 2 } asReadOnlyCopy ] ifFalse: [ #lost ])
+	"The voter committed through anIndex: each waiting proposal whose index it reached is answered, { index. term } when the entry at its index is still its own, #lost otherwise."
+	pending keys asArray do: [ :each | | waiting |
+		waiting := pending at: each.
+		anIndex >= waiting first ifTrue: [ | own |
+			own := [ (raft store entryAt: waiting first) term = (waiting at: 2) ] on: TesseraLogFault do: [ :e | e return: false ].
+			self answerPendingOf: each with: (own ifTrue: [ { waiting first. waiting at: 2 } asReadOnlyCopy ] ifFalse: [ #lost ]) ] ]
 ]
 
 { #category : #connections }
@@ -209,13 +210,11 @@ TesseraNodeLoop >> note: anEvent [
 
 { #category : #home }
 TesseraNodeLoop >> notifyHome [
-	"Tell the home replica that the log committed through the voter's commit index, once for each advance (§2.2: every replica applies the committed entries in order); a notice its mailbox refuses goes again in a later pass."
+	"Tell every home replica that the log committed through the voter's commit index, once for each advance (§2.2: every replica applies the committed entries in order); where a replica's mailbox refuses the notice, the replicas are told again in a later pass (applying through an index a replica applied already changes nothing)."
+	| told |
 	raft commitIndex > notified ifFalse: [ ^ self ].
-	home isNil ifTrue: [ ^ notified := raft commitIndex ].
-	[ home send: #applyThrough: withArguments: { raft commitIndex } asReadOnlyCopy.
-	notified := raft commitIndex ]
-		on: Error
-		do: [ :e | e return: nil ]
+	told := homes allSatisfy: [ :each | self tell: each last selector: #applyThrough: arguments: { raft commitIndex } ].
+	told ifTrue: [ notified := raft commitIndex ]
 ]
 
 { #category : #running }
@@ -261,15 +260,16 @@ TesseraNodeLoop >> perform: someActions [
 
 { #category : #proposing }
 TesseraNodeLoop >> propose: someArguments reply: aCellReference into: someActions [
-	"The home's proposal { type. home. payload }: appended and sent by the voter as leader, answered once it resolves; #lost at once when the voter does not lead or its store refuses the entry, #exhausted at once when the store has no room left for the entry's storage class (§2.4, TesseraLogExhausted), nothing appended. A home has one unresolved entry (§1.2): one still waiting is answered #lost first."
-	| position |
-	self answerPendingWith: #lost.
-	position := [ raft propose: (someArguments at: 1) home: (someArguments at: 2) payload: (someArguments at: 3) into: someActions ]
+	"The home's proposal { type. home. payload }: appended and sent by the voter as leader, answered once it resolves; #lost at once when the voter does not lead or its store refuses the entry, #exhausted at once when the store has no room left for the entry's storage class (§2.4, TesseraLogExhausted), nothing appended. A home has one unresolved entry (§1.2): one of the same home still waiting is answered #lost first; another home's waits on (TM5's slice 5i1)."
+	| owner position |
+	owner := someArguments at: 2.
+	self answerPendingOf: owner with: #lost.
+	position := [ raft propose: (someArguments at: 1) home: owner payload: (someArguments at: 3) into: someActions ]
 		on: TesseraStoreRefused, TesseraLogFault, TesseraLogExhausted
 		do: [ :e | e return: ((e isKindOf: TesseraLogExhausted) ifTrue: [ #exhausted ] ifFalse: [ nil ]) ].
 	position = #exhausted ifTrue: [ ^ self reply: #exhausted to: aCellReference ].
 	position isNil ifTrue: [ ^ self reply: #lost to: aCellReference ].
-	pending := { position first. position last. aCellReference }
+	pending at: owner put: { position first. position last. aCellReference } asReadOnlyCopy
 ]
 
 { #category : #accessing }
@@ -335,32 +335,7 @@ TesseraNodeLoop >> serveInboxInto: someActions [
 
 { #category : #initialization }
 TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aStore home: aHome timing: anArray [
-	id := anAddress node.
-	peers := someIds asArray.
-	group := aGroup.
-	raft := TesseraRaftNode id: id peers: peers group: aGroup store: aStore incarnation: 1 timing: anArray.
-	home := aHome.
-	inbox := SharedQueue on: anAddress inbox.
-	life := anAddress life.
-	listener := nil.
-	ports := #().
-	outgoing := Dictionary new.
-	retryAt := Dictionary new.
-	readers := OrderedCollection new.
-	random := TesseraSeededRandom seed: id + (SystemClock wallMillis \\ 1000000).
-	origin := SystemClock monotonicMillis.
-	pending := nil.
-	notified := 0.
-	stopped := false.
-	events := OrderedCollection new.
-	wakes := OrderedCollection new.
-	holder := nil.
-	authorityPort := nil.
-	authority := nil.
-	authorityReader := nil.
-	authorityRetryAt := 0.
-	leaseDueAt := 0.
-	validations := 0
+	self setAddress: anAddress peers: someIds group: aGroup store: aStore homes: (aHome isNil ifTrue: [ #() ] ifFalse: [ { { nil. aHome } } ]) timing: anArray
 ]
 
 { #category : #running }
@@ -401,11 +376,11 @@ TesseraNodeLoop >> stop [
 
 { #category : #'elapsed time' }
 TesseraNodeLoop >> fireWakes [
-	"Wake the home for every wake that is due (TesseraHome wake:); one its mailbox refuses goes again in a later pass. A wake of the ledger's schedule that falls due while the home's proposal waits goes to the waiting turn instead (wakeWaitingProposal:; TM5's slice 5e5a)."
+	"Wake each replica for every wake of it that is due (TesseraHome wake:); one its mailbox refuses goes again in a later pass. A wake of the ledger's schedule that falls due while its home's proposal waits goes to the waiting turn instead (wakeWaitingProposal:home:; TM5's slice 5e5a)."
 	| due |
 	due := wakes select: [ :each | each first <= self now ].
 	due do: [ :each |
-		((self wakeWaitingProposal: each last) or: [ self tellHome: #wake: arguments: { each last } ]) ifTrue: [ wakes remove: each ] ]
+		((self wakeWaitingProposal: (each at: 2) home: (each at: 3)) or: [ self tellHome: (each at: 3) selector: #wake: arguments: { each at: 2 } ]) ifTrue: [ wakes remove: each ] ]
 ]
 
 { #category : #'elapsed time' }
@@ -422,18 +397,16 @@ TesseraNodeLoop >> proposeTick: aHome into: someActions [
 
 { #category : #home }
 TesseraNodeLoop >> tellHome: aSelector arguments: someArguments [
-	"Send the home aSelector without waiting; whether it was sent (a node without a home counts as told; a full mailbox does not)."
-	home isNil ifTrue: [ ^ true ].
-	^ [ home send: aSelector withArguments: someArguments asReadOnlyCopy.
-		true ]
-		on: Error
-		do: [ :e | e return: false ]
+	"Send every home replica aSelector without waiting (led); whether each was sent (a node without a home counts as told; a full mailbox does not)."
+	^ homes inject: true into: [ :all :each | | sent |
+		sent := self tell: each last selector: aSelector arguments: someArguments.
+		sent and: [ all ] ]
 ]
 
 { #category : #'elapsed time' }
 TesseraNodeLoop >> wakeAfter: someMicros token: aToken [
-	"The home asks to be woken after someMicros microseconds (whole milliseconds, rounded up) with aToken."
-	wakes add: { self now + ((someMicros + 999) // 1000). aToken } asReadOnlyCopy
+	"wakeAfter:token:home: for a node of one home."
+	self wakeAfter: someMicros token: aToken home: nil
 ]
 
 { #category : #'elapsed time' }
@@ -461,7 +434,7 @@ TesseraNodeLoop >> lease: aHolder authorityPort: aPort [
 
 { #category : #lease }
 TesseraNodeLoop >> readAuthority [
-	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5); a refusal is noted. A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
+	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); a refusal is noted. A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
 	authorityReader isNil ifTrue: [ ^ self ].
 	[ 16 timesRepeat: [ | payload answer |
 		payload := authorityReader nextPayload.
@@ -472,7 +445,11 @@ TesseraNodeLoop >> readAuthority [
 				self guarded: [ raft revalidate ] otherwise: false.
 				leaseDueAt := 0.
 				self note: { #leased. holder remaining // 1000 } ] ].
-		answer first = #range ifTrue: [ self tellHome: #rangeGranted: arguments: { answer allButFirst asArray asReadOnlyCopy } ].
+		answer first = #range ifTrue: [
+			self
+				tellHome: (answer size > 4 ifTrue: [ answer at: 5 ] ifFalse: [ nil ])
+				selector: #rangeGranted:
+				arguments: { { answer at: 2. answer at: 3. answer at: 4 } asReadOnlyCopy } ].
 		answer first = #refused ifTrue: [ self note: { #authorityRefused. answer at: 3 } ] ] ]
 		on: NetError, TesseraFrameError
 		do: [ :e | e return: self disconnectAuthority ]
@@ -535,10 +512,107 @@ TesseraNodeLoop >> askRange: aRequest [
 
 { #category : #'elapsed time' }
 TesseraNodeLoop >> wakeWaitingProposal: aToken [
-	"Put aToken, a wake of the ledger's schedule, { epoch. offset }, on the reply cell of the home's waiting proposal, where its waiting turn takes it, since a tick may be proposed while an entry of the home is unresolved (§1.2, §1.5; TesseraNodeLogPort propose:home:payload:whileWaiting:; TM5's slice 5e5a). Whether it went: only a schedule's wake, only while a proposal waits and its cell is empty, so that the answer finds room; any other goes to the home's mailbox (fireWakes)."
-	| cell |
-	(pending notNil and: [ (aToken first isKindOf: Symbol) not ]) ifFalse: [ ^ false ].
-	cell := SharedQueue on: (pending at: 3).
+	"wakeWaitingProposal:home: for a node of one home."
+	^ self wakeWaitingProposal: aToken home: nil
+]
+
+{ #category : #'instance creation' }
+TesseraNodeLoop class >> address: anAddress peers: someIds group: aGroup store: aStore homes: someHomes timing: anArray [
+	"The loop of the node anAddress names, with its peers' ids, over aStore, telling the replicas of someHomes, { home ID. replica } each in the order the homes opened, what commits (TM5's slice 5i1)."
+	^ self new setAddress: anAddress peers: someIds group: aGroup store: aStore homes: someHomes timing: anArray
+]
+
+{ #category : #proposing }
+TesseraNodeLoop >> answerPendingOf: aHome with: aValue [
+	"Answer aHome's waiting proposal aValue, if one waits."
+	| waiting |
+	waiting := pending at: aHome ifAbsent: [ ^ self ].
+	pending removeKey: aHome.
+	self reply: aValue to: (waiting at: 3)
+]
+
+{ #category : #proposing }
+TesseraNodeLoop >> pendingOf: aHomeOrNil [
+	"The waiting proposal { index. term. cell } of aHomeOrNil, or nil; for nil, on a node of one home, the one that waits."
+	aHomeOrNil isNil ifTrue: [ ^ pending size = 1 ifTrue: [ pending values first ] ifFalse: [ nil ] ].
+	^ pending at: aHomeOrNil ifAbsent: [ nil ]
+]
+
+{ #category : #home }
+TesseraNodeLoop >> replicaOf: aHomeOrNil [
+	"The replica of the home aHomeOrNil on my node: of the first home for nil, and of my one home on a node of one home, whose ID I was not given; nil for a home I run no replica of."
+	| found |
+	homes isEmpty ifTrue: [ ^ nil ].
+	(aHomeOrNil isNil or: [ homes first first isNil ]) ifTrue: [ ^ homes first last ].
+	found := homes detect: [ :each | each first = aHomeOrNil ] ifNone: [ nil ].
+	found isNil ifTrue: [ ^ nil ].
+	^ found last
+]
+
+{ #category : #initialization }
+TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aStore homes: someHomes timing: anArray [
+	id := anAddress node.
+	peers := someIds asArray.
+	group := aGroup.
+	homes := (someHomes collect: [ :each | each asArray asReadOnlyCopy ]) asArray asReadOnlyCopy.
+	(homes notEmpty and: [ homes allSatisfy: [ :each | each first notNil ] ]) ifTrue: [
+		aStore homes: ((homes collect: [ :each | each first ]) asArray sorted: [ :a :b | a <= b ]) ].
+	raft := TesseraRaftNode id: id peers: peers group: aGroup store: aStore incarnation: 1 timing: anArray.
+	inbox := SharedQueue on: anAddress inbox.
+	life := anAddress life.
+	listener := nil.
+	ports := #().
+	outgoing := Dictionary new.
+	retryAt := Dictionary new.
+	readers := OrderedCollection new.
+	random := TesseraSeededRandom seed: id + (SystemClock wallMillis \\ 1000000).
+	origin := SystemClock monotonicMillis.
+	pending := Dictionary new.
+	notified := 0.
+	stopped := false.
+	events := OrderedCollection new.
+	wakes := OrderedCollection new.
+	holder := nil.
+	authorityPort := nil.
+	authority := nil.
+	authorityReader := nil.
+	authorityRetryAt := 0.
+	leaseDueAt := 0.
+	validations := 0
+]
+
+{ #category : #home }
+TesseraNodeLoop >> tell: aReplica selector: aSelector arguments: someArguments [
+	"Send aReplica aSelector without waiting; whether it was sent (a full mailbox refuses it)."
+	^ [ aReplica send: aSelector withArguments: someArguments asReadOnlyCopy.
+		true ]
+		on: Error
+		do: [ :e | e return: false ]
+]
+
+{ #category : #home }
+TesseraNodeLoop >> tellHome: aHomeOrNil selector: aSelector arguments: someArguments [
+	"Send the replica of aHomeOrNil (replicaOf:) aSelector without waiting; whether it was sent (a home I run no replica of counts as told; a full mailbox does not)."
+	| replica |
+	replica := self replicaOf: aHomeOrNil.
+	replica isNil ifTrue: [ ^ true ].
+	^ self tell: replica selector: aSelector arguments: someArguments
+]
+
+{ #category : #'elapsed time' }
+TesseraNodeLoop >> wakeAfter: someMicros token: aToken home: aHomeOrNil [
+	"The replica of aHomeOrNil asks to be woken after someMicros microseconds (whole milliseconds, rounded up) with aToken."
+	wakes add: { self now + ((someMicros + 999) // 1000). aToken. aHomeOrNil } asReadOnlyCopy
+]
+
+{ #category : #'elapsed time' }
+TesseraNodeLoop >> wakeWaitingProposal: aToken home: aHomeOrNil [
+	"Put aToken, a wake of the ledger's schedule, { epoch. offset }, on the reply cell of aHomeOrNil's waiting proposal (pendingOf:), where its waiting turn takes it, since a tick may be proposed while an entry of the home is unresolved (§1.2, §1.5; TesseraNodeLogPort propose:home:payload:whileWaiting:; TM5's slice 5e5a). Whether it went: only a schedule's wake, only while that home's proposal waits and its cell is empty, so that the answer finds room; any other goes to the replica's mailbox (fireWakes)."
+	| waiting cell |
+	(aToken first isKindOf: Symbol) ifTrue: [ ^ false ].
+	waiting := self pendingOf: aHomeOrNil.
+	waiting isNil ifTrue: [ ^ false ].
+	cell := SharedQueue on: (waiting at: 3).
 	cell isEmpty ifFalse: [ ^ false ].
 	cell nextPut: { #wake. aToken } asReadOnlyCopy.
 	^ true

@@ -561,3 +561,31 @@ TesseraAuthority >> rangeSizes: somePair [
 	self record: { 89. somePair first. somePair at: 2 }.
 	^ rangeSizes
 ]
+
+{ #category : #homes }
+TesseraAuthority >> ensureGenesisHomes: aCount [
+	"The deployment's aCount homes, homes 1 to aCount, each with its first reservations of OIDs and effect IDs (TM4's slice 4f4; several homes in one group across processes, TM5's slice 5i1): as ensureGenesisHome makes home 1, each home and reservation made only while it is missing, in order, so that an authority process killed in the middle of its genesis completes it when it starts again and never makes a home or a reservation twice. Answers aCount."
+	self checkAvailable.
+	1 to: aCount do: [ :home | | ranges |
+		(incarnations includesKey: home) ifFalse: [
+			self createHome = home ifFalse: [ ^ TesseraAuthorityRefused new signal: 'home ' , home printString , ' is not the next home to create' ] ].
+		ranges := self rangesOf: home.
+		ranges first isNil ifTrue: [ self reserveOidsFor: home incarnation: (self incarnationOf: home) ].
+		(ranges at: 2) isNil ifTrue: [ self reserveEffectIdsFor: home incarnation: (self incarnationOf: home) ] ].
+	^ aCount
+]
+
+{ #category : #homes }
+TesseraAuthority >> deploymentFactsOf: aHome [
+	"The deployment's facts as its authority's process answers them (TM5's slice 5i1): aHome's facts (factsOfHome:), and where the deployment has further homes with their first reservations (ensureGenesisHomes:), a twelfth field with each of them in ascending order, { home. its first OID range. its first effect-ID range }, from which a node builds the configuration of each further home of its group. A deployment of one home answers the eleven fields alone, as before."
+	| facts further |
+	facts := self factsOfHome: aHome.
+	further := ((incarnations keys reject: [ :each | each = aHome ]) asArray sorted: [ :a :b | a <= b ])
+		inject: OrderedCollection new
+		into: [ :found :home | | ranges |
+			ranges := self rangesOf: home.
+			(ranges first notNil and: [ (ranges at: 2) notNil ]) ifTrue: [ found add: { home. ranges first. ranges at: 2 } asReadOnlyCopy ].
+			found ].
+	further isEmpty ifTrue: [ ^ facts ].
+	^ (facts asArray , { further asArray asReadOnlyCopy }) asReadOnlyCopy
+]

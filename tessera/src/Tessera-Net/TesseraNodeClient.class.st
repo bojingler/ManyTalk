@@ -1,8 +1,8 @@
-"I am a caller's connection to a node in another process (TesseraNodeServer): each delivery is a frame out and its answer a frame back (TesseraFrames, TesseraWire). hello answers { timeline. homeId. rootOid }, from which the caller builds its keys and bindings (TesseraRecords); sessionFor: a session's statement issued to a caller; submit:, lookUp: and query:references: the home's TesseraResponse, as the home's actor answers it; entriesFrom: the group's committed log, each entry verified, for a harness (T27). send: delivers without reading the answer, a harness's lost reply (§8). A connection that cannot be made answers nil from connectToPort:; one that breaks, or an answer that cannot be read, signals NetError or TesseraFrameError, and the caller retries under the same key (§1.4)."
+"I am a caller's connection to a node in another process (TesseraNodeServer): each delivery is a frame out and its answer a frame back (TesseraFrames, TesseraWire). hello answers { timeline. homeId. rootOid }, from which the caller builds its keys and bindings (TesseraRecords); sessionFor: a session's statement issued to a caller; submit:, lookUp: and query:references: the home's TesseraResponse, as the home's actor answers it; entriesFrom: the group's committed log, each entry verified, for a harness (T27). send: delivers without reading the answer, a harness's lost reply (§8). A connection that cannot be made answers nil from connectToPort:; one that breaks, or an answer that cannot be read, signals NetError or TesseraFrameError, and the caller retries under the same key (§1.4). Told a home (home:), every delivery I make names it (TesseraWire delivery:toHome:), for a node that runs replicas of several homes of its group (TM5's slice 5i1); told none, my deliveries go to the node's first home."
 Class {
 	#name : #TesseraNodeClient,
 	#superclass : #IdentityObject,
-	#instVars : [ 'socket' ],
+	#instVars : [ 'socket', 'home' ],
 	#category : 'Tessera-Net'
 }
 
@@ -28,7 +28,7 @@ TesseraNodeClient class >> connectToPort: aPort [
 
 { #category : #delivering }
 TesseraNodeClient >> ask: someBytes [
-	TesseraFrames write: someBytes on: socket.
+	TesseraFrames write: (self named: someBytes) on: socket.
 	^ TesseraWire answerFrom: (TesseraFrames readFrom: socket timeout: self class answerMillis)
 ]
 
@@ -108,6 +108,19 @@ TesseraNodeClient >> entriesFrom: anIndex [
 
 { #category : #delivering }
 TesseraNodeClient >> send: someBytes [
-	"Deliver someBytes, a delivery of the wire (TesseraWire), without reading its answer: a harness's lost reply (§8). The node runs the delivery all the same; its answer finds the connection closed once the caller closes it."
-	TesseraFrames write: someBytes on: socket
+	"Deliver someBytes, a delivery of the wire (TesseraWire), naming my home where I was told one, without reading its answer: a harness's lost reply (§8). The node runs the delivery all the same; its answer finds the connection closed once the caller closes it."
+	TesseraFrames write: (self named: someBytes) on: socket
+]
+
+{ #category : #initialization }
+TesseraNodeClient >> home: aHome [
+	"Name the home aHome in every delivery from now on (nil: none)."
+	home := aHome
+]
+
+{ #category : #delivering }
+TesseraNodeClient >> named: someBytes [
+	"someBytes, naming my home where I was told one."
+	home isNil ifTrue: [ ^ someBytes ].
+	^ TesseraWire delivery: someBytes toHome: home
 ]

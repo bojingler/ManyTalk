@@ -7,23 +7,35 @@ Class {
 
 { #category : #configuration }
 TesseraAuthorityMain class >> authorityOn: aDisk deployment: someBytes voters: aCount leaseMillis: aMillis [
-	"The authority of the deployment someBytes over its journal in aDisk's directory authority, with the deployment's home and its first reservations (ensureGenesisHome)."
+	"The authority of the deployment someBytes over its journal in aDisk's directory authority, with the deployment's home and its first reservations (authorityOn:deployment:voters:leaseMillis:homes: with one home)."
+	^ self authorityOn: aDisk deployment: someBytes voters: aCount leaseMillis: aMillis homes: 1
+]
+
+{ #category : #running }
+TesseraAuthorityMain class >> runAuthority: aPort deployment: aName voters: aCount leaseMillis: aMillis [
+	"Run the authority of the deployment aName, of one home, on the loopback port aPort until the process ends (runAuthority:deployment:voters:leaseMillis:homes:); answer how many passes its loop ran."
+	^ self runAuthority: aPort deployment: aName voters: aCount leaseMillis: aMillis homes: 1
+]
+
+{ #category : #configuration }
+TesseraAuthorityMain class >> authorityOn: aDisk deployment: someBytes voters: aCount leaseMillis: aMillis homes: aHomeCount [
+	"The authority of the deployment someBytes over its journal in aDisk's directory authority, with the deployment's aHomeCount homes, all of its one group, and the first reservations of each (TesseraAuthority ensureGenesisHomes:; TM5's slice 5i1)."
 	| authority |
 	authority := TesseraAuthority new
 		setDeployment: someBytes
 		machines: (TesseraAuthority machinesOf: aCount)
 		lease: aMillis * 1000
 		journal: (TesseraAuthorityJournal on: (TesseraFileStore node: 0 disk: aDisk prefix: 'authority' segmentBytes: 8388608 quota: TesseraAuthorityJournal quota) incarnation: 1).
-	authority ensureGenesisHome.
+	authority ensureGenesisHomes: aHomeCount.
 	^ authority
 ]
 
 { #category : #running }
-TesseraAuthorityMain class >> runAuthority: aPort deployment: aName voters: aCount leaseMillis: aMillis [
-	"Run the authority of the deployment aName on the loopback port aPort until the process ends; answer how many passes its loop ran."
+TesseraAuthorityMain class >> runAuthority: aPort deployment: aName voters: aCount leaseMillis: aMillis homes: aHomeCount [
+	"Run the authority of the deployment aName, with its aHomeCount homes in one group (TM5's slice 5i1), on the loopback port aPort until the process ends; answer how many passes its loop ran."
 	| authority loop lease |
 	SystemClock continuousMicros.
-	authority := self authorityOn: SystemData deployment: aName utf8Encoded voters: aCount leaseMillis: aMillis.
+	authority := self authorityOn: SystemData deployment: aName utf8Encoded voters: aCount leaseMillis: aMillis homes: aHomeCount.
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: nil.
 	loop listenOn: aPort.
 	lease := authority leaseFacts.

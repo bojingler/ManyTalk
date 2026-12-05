@@ -119,40 +119,81 @@ TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someCli
 
 { #category : #running }
 TesseraNodeMain class >> serve: aHome authorityPort: anAuthorityPort facts: someFacts port: aPort [
-	"A node's callers, in a Task of their own: the home opened once a node leads (this node's replica asked every 200 ms until it holds the root), then callers served one connection after the other until the process ends, their sessions relayed to the identity authority's process on anAuthorityPort."
-	| server |
-	server := TesseraNodeServer home: aHome authorityPort: anAuthorityPort facts: someFacts port: aPort.
-	[ (aHome request: #openIfLeading) observation value isNil ] whileTrue: [ SystemClock sleepMillis: 200 ].
-	server serveUntilStopped
+	"A node's callers for its one home aHome (serveHomes:authorityPort:port:)."
+	^ self serveHomes: { { aHome. someFacts } } authorityPort: anAuthorityPort port: aPort
 ]
 
 { #category : #running }
 TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName root: aRootName classes: someNames scaled: someIntervalsOrNil [
-	"Run node anId as runNode:…classes: does; someIntervalsOrNil, when given, are a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros } (Appendix A: T_retire no less than 60 seconds, the tick interval with it; reported by the run), so that a completion retires within the run (TM4's slice 4g). The home's configuration and the voter's lease holder are built from the deployment's facts (deploymentFactsAt:deployment:disk:, cached in the data directory); the loop holds the voter's lease from the authority (TesseraNodeLoop lease:authorityPort:); callers' sessions are relayed to the authority. A process where the continuous clock fails (H13) does not start."
-	| deployment facts var configuration address home loop serverFacts clientPort runner |
+	"Run node anId as runNode:…classes: does; someIntervalsOrNil, when given, are a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros } (Appendix A: T_retire no less than 60 seconds, the tick interval with it; reported by the run), so that a completion retires within the run (TM4's slice 4g). The home's configuration and the voter's lease holder are built from the deployment's facts (deploymentFactsAt:deployment:disk:, cached in the data directory); the loop holds the voter's lease from the authority (TesseraNodeLoop lease:authorityPort:); callers' sessions are relayed to the authority. A process where the continuous clock fails (H13) does not start. A deployment of one home: runNode:…homes:scaled: with it alone."
+	^ self runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: { { aRootName. someNames } } scaled: someIntervalsOrNil
+]
+
+{ #category : #configuration }
+TesseraNodeMain class >> configurationFromFacts: someFacts index: anIndex root: aRootName classes: someNames [
+	"The configuration of the deployment's anIndex-th home as every node builds it from the facts (TM5's slice 5i1): the first home's as configurationFromFacts:root:classes: builds it, a further home's from the facts' twelfth field, { home. oidRange. effectRange } (TesseraAuthority deploymentFactsOf:), with the deployment's timeline, group, manifest, credential and floor."
+	| further |
+	anIndex = 1 ifTrue: [ ^ self configurationFromFacts: someFacts root: aRootName classes: someNames ].
+	(someFacts size > 11 and: [ anIndex - 1 <= (someFacts at: 12) size ]) ifFalse: [
+		^ TesseraAuthorityRefused new signal: 'the deployment has no home ' , anIndex printString ].
+	further := (someFacts at: 12) at: anIndex - 1.
+	^ TesseraHomeConfiguration
+		home: further first
+		timeline: (someFacts at: 2)
+		group: 'group ' utf8Encoded , someFacts first
+		root: aRootName
+		classes: someNames
+		serials: (further at: 2)
+		effects: (further at: 3)
+		manifest: (TesseraSha384 digestOf: someFacts first)
+		credential: (someFacts at: 6)
+		floor: (someFacts at: 7)
+]
+
+{ #category : #running }
+TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: someHomes scaled: someIntervalsOrNil [
+	"Run node anId as runNode:…classes:scaled: does, with a replica of each of the deployment's homes in someHomes, { rootName. classNames } each in the order of the deployment's homes (TM5's slice 5i1; T52): each home's configuration built from the deployment's facts (configurationFromFacts:index:root:classes:), its replica reaching the one loop through an address that names its home, the loop holding them all (TesseraNodeLoop address:peers:group:store:homes:timing:), and one server answering callers for each home, a delivery going to the home it names (serveHomes:authorityPort:port:). A deployment of one home runs as before, its address and its loop naming no home. The server's task captures only values: the replicas' references with each home's facts, read-only."
+	| deployment facts named base configurations replicas served loop clientPort runner |
 	SystemClock continuousMicros.
 	deployment := aName utf8Encoded.
 	facts := self deploymentFactsAt: anAuthorityPort deployment: deployment disk: SystemData.
-	configuration := self configurationFromFacts: facts root: aRootName classes: someNames.
-	someIntervalsOrNil ifNotNil: [ :intervals |
-		configuration := (configuration withTicksOf: intervals first rateBound: TesseraProfile timerRateBound)
-			withRetirementAfter: (intervals at: 2) inclusionLag: (intervals at: 3) ].
-	address := TesseraNodeAddress node: anId inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife.
-	home := TesseraHome spawnWith: configuration log: address.
+	configurations := ((1 to: someHomes size) collect: [ :index | | made |
+		made := self configurationFromFacts: facts index: index root: (someHomes at: index) first classes: ((someHomes at: index) at: 2).
+		someIntervalsOrNil isNil
+			ifTrue: [ made ]
+			ifFalse: [
+				(made withTicksOf: someIntervalsOrNil first rateBound: TesseraProfile timerRateBound)
+					withRetirementAfter: (someIntervalsOrNil at: 2) inclusionLag: (someIntervalsOrNil at: 3) ] ]) asArray asReadOnlyCopy.
+	named := someHomes size > 1.
+	base := TesseraNodeAddress node: anId inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife.
+	replicas := (configurations collect: [ :each |
+		{ named ifTrue: [ each home ] ifFalse: [ nil ].
+		  TesseraHome spawnWith: each log: (named ifTrue: [ base forHome: each home ] ifFalse: [ base ]) } asReadOnlyCopy ]) asArray asReadOnlyCopy.
+	served := ((1 to: configurations size) collect: [ :index |
+		{ (replicas at: index) last. { (configurations at: index) timeline. (configurations at: index) home. nil } asReadOnlyCopy } asReadOnlyCopy ]) asArray asReadOnlyCopy.
 	loop := TesseraNodeLoop
-		address: address
+		address: base
 		peers: ((1 to: somePorts size) reject: [ :each | each = anId ])
-		group: configuration group
+		group: configurations first group
 		store: (TesseraFileStore node: anId disk: SystemData quota: self quota)
-		home: home
+		homes: replicas
 		timing: TesseraNodeLoop defaultTiming.
 	loop lease: (self holderFor: anId facts: facts) authorityPort: anAuthorityPort.
 	loop listenOn: (somePorts at: anId).
 	loop peerPorts: somePorts.
-	serverFacts := { configuration timeline. configuration home. nil } asReadOnlyCopy.
 	clientPort := someClientPorts at: anId.
 	runner := self.
-	Task execute: [ runner serve: home authorityPort: anAuthorityPort facts: serverFacts port: clientPort ].
+	Task execute: [ runner serveHomes: served authorityPort: anAuthorityPort port: clientPort ].
 	Transcript show: 'tessera node ' , anId printString , ' ready'; cr.
 	^ TesseraNodeLoop run: { loop }
+]
+
+{ #category : #running }
+TesseraNodeMain class >> serveHomes: someServed authorityPort: anAuthorityPort port: aPort [
+	"A node's callers, in a Task of their own: each home opened once a node leads (this node's replica of each asked every 200 ms until it holds the home's root), then callers served one connection after the other until the process ends, a delivery going to the home it names (TesseraNodeServer homes:authorityPort:port:; TM5's slice 5i1), their sessions relayed to the identity authority's process on anAuthorityPort. someServed holds { replica. facts } for each home."
+	| server |
+	server := TesseraNodeServer homes: someServed authorityPort: anAuthorityPort port: aPort.
+	someServed do: [ :each |
+		[ (each first request: #openIfLeading) observation value isNil ] whileTrue: [ SystemClock sleepMillis: 200 ] ].
+	server serveUntilStopped
 ]
