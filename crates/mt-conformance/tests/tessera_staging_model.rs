@@ -556,7 +556,10 @@ enum St {
     Local,
     /// A fetch outstanding, naming a least revision; `late` where it was made after an answer of
     /// an observation or of a lookup that arrived in this pass.
-    Fetch { min: u8, late: bool },
+    Fetch {
+        min: u8,
+        late: bool,
+    },
     Staged,
     /// The size and flag of an object declared for testing.
     TestFact,
@@ -585,7 +588,9 @@ impl Ans {
     fn refused(self) -> bool {
         matches!(
             self,
-            Ans::Pub { stale: true, .. } | Ans::NotPub { stale: true, .. } | Ans::NoRange { stale: true }
+            Ans::Pub { stale: true, .. }
+                | Ans::NotPub { stale: true, .. }
+                | Ans::NoRange { stale: true }
         )
     }
 
@@ -933,11 +938,7 @@ impl Staging {
     }
 
     fn decl_kind(&self, key: u8, o: u8) -> Option<Kind> {
-        self.kc(key)
-            .decls
-            .iter()
-            .find(|d| d.0 == o)
-            .map(|d| d.1)
+        self.kc(key).decls.iter().find(|d| d.0 == o).map(|d| d.1)
     }
 
     fn closed(&self, s: &State, key: u8) -> bool {
@@ -976,9 +977,11 @@ impl Staging {
     /// What the binding's declared dependencies cost (§1.2 rule 6): each member of the declared
     /// closure in another home its size plus the fact charge, an object staged as a fact alone
     /// and an object declared for testing one fact charge, objects of A nothing. With an
-    /// attempt's answers, as its staging sees them: an object answered not published, or in no
-    /// range, counts one fact charge.
-    fn cost(&self, s: &State, key: u8, ans: Option<&[Ans; NOBJ]>) -> u8 {
+    /// attempt, as its pass staged each object: one staged as a fact from an answer (not
+    /// published, or in no range) counts one fact charge, even where A has since come to hold the
+    /// OID's range; one that the pass read from A's state counts nothing (rule 5: the home's own
+    /// state first).
+    fn cost(&self, s: &State, key: u8, att: Option<&Att>) -> u8 {
         let kc = self.kc(key);
         let mut seen = 0u8;
         let mut total = 0u8;
@@ -994,16 +997,15 @@ impl Staging {
             }
             seen |= bit(o);
             let ob = self.ob(o);
-            let fact = ans.is_some_and(|a| a[usize::from(o)].fact());
-            // The home's own state first (rule 5): an answer for an OID that A has come to hold
-            // counts nothing.
+            let oi = usize::from(o);
+            let fact = att.is_some_and(|a| a.st[oi] == St::Answered && a.ans[oi].fact());
             match self.home(s, o) {
+                _ if fact => total += FACT,
                 Home::A => {
                     if self.published(s, o) {
                         stack.extend(ob.refs.iter().copied());
                     }
                 }
-                _ if fact => total += FACT,
                 Home::Nowhere => total += FACT,
                 _ => {
                     if !self.published(s, o) || !ob.immutable {
@@ -1078,9 +1080,7 @@ impl Staging {
                     };
                     let fetchable = self.cfg.entries[hi] != Entries::Never || self.cfg.lagging[hi];
                     let observe = !self.published(s, o) || self.cfg.lagging[hi];
-                    if !timely
-                        || !fetchable
-                        || (observe && self.cfg.entries[hi] == Entries::Never)
+                    if !timely || !fetchable || (observe && self.cfg.entries[hi] == Entries::Never)
                     {
                         return false;
                     }
@@ -1519,7 +1519,8 @@ impl Staging {
         if s.ld.lookup.is_none() {
             let mut pairs = Vec::new();
             for a in &s.ld.queue {
-                if a.kind != GroupKind::Attempt || !matches!(a.stage, Stage::Fetching | Stage::Parked)
+                if a.kind != GroupKind::Attempt
+                    || !matches!(a.stage, Stage::Fetching | Stage::Parked)
                 {
                     continue;
                 }
@@ -1553,7 +1554,8 @@ impl Staging {
         let targets: Vec<(u8, u8)> = if self.fault(Fault::AnswerServesLater) {
             let mut t = Vec::new();
             for a in &s.ld.queue {
-                if a.kind == GroupKind::Attempt && matches!(a.stage, Stage::Fetching | Stage::Parked)
+                if a.kind == GroupKind::Attempt
+                    && matches!(a.stage, Stage::Fetching | Stage::Parked)
                 {
                     for o in 0..self.nobj() {
                         if a.st[usize::from(o)] == St::Unpub && self.resolve(s, a, o) == h {
@@ -1950,7 +1952,7 @@ impl Staging {
         }
         if !self.fault(Fault::EvaluateEarly) && !self.closure_staged(s, &a) {
             // The declared closure has grown since the staging began (claim 3).
-            s.grown[k] += 1;
+            s.grown[k] = s.grown[k].saturating_add(1).min(NOBJ as u8 + 1);
             let bound = (self.static_local(key) & s.lpub).count_ones() as u8;
             if s.grown[k] > bound {
                 s.broke |= PC;
@@ -1967,7 +1969,7 @@ impl Staging {
                 s.broke |= PV;
             }
         }
-        let c = self.cost(s, key, Some(&a.ans));
+        let c = self.cost(s, key, Some(&a));
         if a.counted != c || c > self.cfg.bound {
             s.broke |= PX;
         }
@@ -2066,11 +2068,10 @@ impl Staging {
             let key = a.key;
             let members = a.members;
             self.forget(s, key);
-            if let Some(j) = s
-                .ld
-                .queue
-                .iter()
-                .position(|g| g.kind == GroupKind::Lookups && g.key == key)
+            if let Some(j) =
+                s.ld.queue
+                    .iter()
+                    .position(|g| g.kind == GroupKind::Lookups && g.key == key)
             {
                 s.ld.queue[j].members += members;
                 s.ld.queue.remove(i);
@@ -2148,8 +2149,7 @@ impl Staging {
             }
             let placed = matches!(a.stage, Stage::Fetching | Stage::Ready);
             if placed
-                && a
-                    .st
+                && a.st
                     .iter()
                     .any(|x| matches!(x, St::Staged | St::TestFact | St::Mutable))
             {
@@ -2247,11 +2247,10 @@ impl Staging {
     }
 
     fn join_lookups(&self, s: &mut State, key: u8, n: u8) {
-        if let Some(g) = s
-            .ld
-            .queue
-            .iter_mut()
-            .find(|g| g.kind == GroupKind::Lookups && g.key == key)
+        if let Some(g) =
+            s.ld.queue
+                .iter_mut()
+                .find(|g| g.kind == GroupKind::Lookups && g.key == key)
         {
             g.members += n;
             return;
@@ -2278,11 +2277,10 @@ impl Staging {
             return;
         }
         if !self.fault(Fault::NoCoalesce)
-            && let Some(a) = s
-                .ld
-                .queue
-                .iter_mut()
-                .find(|a| a.kind == GroupKind::Attempt && a.key == key)
+            && let Some(a) =
+                s.ld.queue
+                    .iter_mut()
+                    .find(|a| a.kind == GroupKind::Attempt && a.key == key)
         {
             a.members += 1;
             return;
@@ -2325,8 +2323,7 @@ impl Staging {
 
     fn places_ok(&self, s: &State) -> bool {
         self.placed(s) <= usize::from(self.cfg.places)
-            && s
-                .ld
+            && s.ld
                 .queue
                 .iter()
                 .filter(|a| a.stage == Stage::WaitPlace)
@@ -2347,8 +2344,7 @@ impl Staging {
     }
 
     fn deadline_kept(&self, s: &State) -> bool {
-        s.ld
-            .queue
+        s.ld.queue
             .iter()
             .any(|a| a.stage == Stage::Fetching && a.dl)
     }
@@ -2572,11 +2568,10 @@ impl Model for Staging {
                 }
             }
             Action::Deadline(key) => {
-                let i = s
-                    .ld
-                    .queue
-                    .iter()
-                    .position(|a| a.key == key && self.deadline_enabled(last, a))?;
+                let i =
+                    s.ld.queue
+                        .iter()
+                        .position(|a| a.key == key && self.deadline_enabled(last, a))?;
                 if let Some(why) = self.deadline(&mut s, i) {
                     self.end(&mut s, i, why);
                 }
@@ -2978,7 +2973,12 @@ fn a_fitting_closure_commits_staged_once() {
 
 /// A chain `R → R1 → R2` at B, one member to a reply, that fits the bound, and a key H of C.
 fn chain(speed_b: Speed) -> Config {
-    let objs = vec![obj(B, 1, &[1]), obj(B, 1, &[2]), obj(B, 1, &[]), obj(C, 1, &[])];
+    let objs = vec![
+        obj(B, 1, &[1]),
+        obj(B, 1, &[2]),
+        obj(B, 1, &[]),
+        obj(C, 1, &[]),
+    ];
     let keys = vec![key(0, Op::Use, &[read(0)]), key(1, Op::Use, &[read(3)])];
     let mut cfg = Config::new(objs, keys);
     cfg.bundles = [false; 3];
@@ -3060,7 +3060,10 @@ fn a_read_chosen_by_local_state() {
     let mut cfg = read_by_field();
     cfg.dups = 1;
     cfg.elections = 1;
-    holds("read by field, a second delivery and a change of leader", cfg);
+    holds(
+        "read by field, a second delivery and a change of leader",
+        cfg,
+    );
 }
 
 /// A key that reads a published object of B, and one that declares an OID of B under which
@@ -3111,10 +3114,19 @@ fn churn() -> Config {
 fn rises_without_end_keep_no_attempt_from_a_place() {
     let started = std::time::Instant::now();
     let found = safety(churn());
-    assert!(found.broken.is_empty(), "broken: {:?}\n{}", found.broken, found.paths.join("\n"));
+    assert!(
+        found.broken.is_empty(),
+        "broken: {:?}\n{}",
+        found.broken,
+        found.paths.join("\n")
+    );
     let p = progress_of(&Staging { cfg: churn() }, Staging::waits);
     assert_eq!(p.states, found.states);
-    assert!(p.stuck.is_empty(), "a waiting attempt is kept from a place:\n{}", p.stuck.join("\n"));
+    assert!(
+        p.stuck.is_empty(),
+        "a waiting attempt is kept from a place:\n{}",
+        p.stuck.join("\n")
+    );
     eprintln!(
         "rises without end: {} states, every waiting attempt is given a place ({:.1?})",
         p.states,
@@ -3124,7 +3136,10 @@ fn rises_without_end_keep_no_attempt_from_a_place() {
     let mut cfg = churn();
     cfg.fault = Some(Fault::PlaceOutOfOrder);
     let p = progress_of(&Staging { cfg }, Staging::waits);
-    assert!(!p.stuck.is_empty(), "PlaceOutOfOrder must keep a waiting attempt from a place");
+    assert!(
+        !p.stuck.is_empty(),
+        "PlaceOutOfOrder must keep a waiting attempt from a place"
+    );
 }
 
 /// Two keys that stage at B and one that declares nothing, one place.
@@ -3637,10 +3652,19 @@ fn the_dependency_variants_show_what_falls() {
         .finish_when(HasDiscoveries::AnyOf([P_].into_iter().collect()))
         .spawn_bfs()
         .join();
-    assert!(checker.discovery(P_).is_some(), "a reservation given again must break {P_}");
+    assert!(
+        checker.discovery(P_).is_some(),
+        "a reservation given again must break {P_}"
+    );
     let mut cfg = silent(false);
     cfg.fault = Some(Fault::TimerStops);
     let p = progress(&Staging { cfg });
-    assert!(!p.stuck.is_empty(), "a stopped timer must leave a key behind a silent one undecided");
-    eprintln!("the dependency variants: {P_} falls; progress falls ({} states)", p.states);
+    assert!(
+        !p.stuck.is_empty(),
+        "a stopped timer must leave a key behind a silent one undecided"
+    );
+    eprintln!(
+        "the dependency variants: {P_} falls; progress falls ({} states)",
+        p.states
+    );
 }
