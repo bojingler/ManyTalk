@@ -201,13 +201,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   interpreter would should the code be flushed meanwhile. An attempt's chunk ranges join where
   chunks lie back to back (ADR-019's C.2 amended), so that the window holds a label's adjoining
   chunks: of 3 000 stores into an attempt's own collection, 3 go through the helper (2 745 with a
-  range per chunk). Debug builds assert at every entry
-  into compiled code, and wherever a helper goes on in it, that the process is inside an attempt
-  exactly when the code is `InAttempt` code. `MANYTALK_JIT_STATS` counts `attempt_compiled`,
-  `attempt_entries` and `helper_stores`. Tests: the JIT's doits inside attempts (rollbacks,
-  `atomicNested:` layers, a non-local return out of one) answer, count their steps and survive
-  collections as the interpreter; the reference executor and a worker without its JIT run
-  attempts interpreted; `atomic:` sent from compiled code goes back to `run_for`; a code change
+  range per chunk). Debug builds assert at every entry into compiled code, and wherever a helper
+  goes on in it, that the process is inside an attempt exactly when the code is `InAttempt` code.
+  `MANYTALK_JIT_STATS` counts `attempt_compiled`, `attempt_entries` and `helper_stores`. Tests: the
+  JIT's doits inside attempts (rollbacks, `atomicNested:` layers — discarded after stores into the
+  enclosing label's objects, with and without a shared region's read first, which a window taken
+  from the attempt's own ranges fails —, a non-local return out of one) answer, count their steps
+  and survive collections as the interpreter; the reference executor and a worker without its JIT
+  run attempts interpreted; `atomic:` sent from compiled code goes back to `run_for`; a code change
   retries an attempt running compiled code; a Level 0 session still runs no compiled code; the
   mode bit's unit tests and a seeded `Plain` entry inside an attempt, which the assertion stops;
   the window, the helper's refusal and a flush inside it, and each inline epoch compare, every one

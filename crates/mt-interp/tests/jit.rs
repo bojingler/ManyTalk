@@ -281,6 +281,32 @@ const DOITS: &[&str] = &[
      a at: 2 put: 6 ]. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. a",
     "Transaction atomic: [ | a | a := Array new: 3. Transaction atomicNested: [ a at: 1 put: 5. 1 \
      to: 100 do: [ :i | a at: 2 put: i ] ]. a ]",
+    // Stores inside an `atomicNested:` layer into an object or a context the enclosing label
+    // allocated, the layer then discarded (the review of slice WS-J3b1): compiled code's window is
+    // the innermost label's ranges (`Attempt::innermost_chunks`), so the store goes through the
+    // helper and the layer's undo restores it; after a merge the merged objects are the enclosing
+    // label's and their stores go inline. Each answers as with the JIT off: 1, 1, 100, 2000.
+    "Transaction atomic: [ | oc | oc := OrderedCollection new. oc addLast: 1. [ Transaction \
+     atomicNested: [ oc addLast: 2. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. oc size ]",
+    "Transaction atomic: [ | var x | x := 1. [ Transaction atomicNested: [ x := 2. 1 / 0 ] ] on: \
+     ZeroDivide do: [ :e | e return: nil ]. x ]",
+    "Transaction atomic: [ | var x | x := 100. [ Transaction atomicNested: [ 1 to: 3000 do: [ :i | \
+     x := i ]. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. x ]",
+    "Transaction atomic: [ | var oc | Transaction atomicNested: [ oc := OrderedCollection new ]. 1 \
+     to: 2000 do: [ :i | oc addLast: i ]. oc size ]",
+    // The same three with a read of a shared region's Array first inside the layer (§4.14.5): its
+    // ownership test (ADR-019 J.7) refreshes the record's own ranges under the layer's stamp, so a
+    // window taken from them would hold the enclosing label's objects. Only these fail with the
+    // window seeded to the record's ranges; without the read those are never current in a layer.
+    "| r a | r := SharedRegion create. a := r allocateDuring: [ Array with: 0 ]. Transaction \
+     atomic: [ | oc | oc := OrderedCollection new. oc addLast: 1. [ Transaction atomicNested: [ a \
+     at: 1. oc addLast: 2. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. oc size ]",
+    "| r a | r := SharedRegion create. a := r allocateDuring: [ Array with: 0 ]. Transaction \
+     atomic: [ | var x | x := 1. [ Transaction atomicNested: [ a at: 1. x := 2. 1 / 0 ] ] on: \
+     ZeroDivide do: [ :e | e return: nil ]. x ]",
+    "| r a | r := SharedRegion create. a := r allocateDuring: [ Array with: 0 ]. Transaction \
+     atomic: [ | var x | x := 100. [ Transaction atomicNested: [ a at: 1. 1 to: 3000 do: [ :i | x \
+     := i ]. 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. x ]",
     "#(1 2 3 4) do: [ :e | Transaction atomic: [ e > 2 ifTrue: [ ^ e ] ] ]. 0",
     "Transaction atomic: [ nil foo ]",
     "Transaction atomic: [ 3 + nil ]",

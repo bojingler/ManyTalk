@@ -482,10 +482,12 @@ impl ChunkRanges {
         self.ranges.len()
     }
 
-    /// The range of the last hit, `[start, end)` — one of the label's chunks —, `None` without a
-    /// range. Only a place to look, as the hint is: the JIT's `InAttempt` code tests a store's
-    /// object against it inline while the ranges are current (its window; ADR-036 D.3, slice
-    /// WS-J3b1), a miss asking [`Attempt::owns_innermost`]'s question out of line.
+    /// The range of the last hit, `[start, end)` — one of the label's ranges, chunks back to back
+    /// joined into one ([`refresh`](Self::refresh)) —, `None` without a range, or while a refresh
+    /// left the hint past the last range, until the next hit sets it. Only a place to look, as
+    /// the hint is: the JIT's `InAttempt` code tests a store's object against it inline while the
+    /// ranges are current (its window; ADR-036 D.3, slice WS-J3b1), a miss asking
+    /// [`Attempt::owns_innermost`]'s question out of line, whose hit sets the hint again.
     pub fn hint_range(&self) -> Option<(u64, u64)> {
         self.ranges.get(self.hint as usize).copied()
     }

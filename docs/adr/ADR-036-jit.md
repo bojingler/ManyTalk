@@ -2943,5 +2943,31 @@ the verifying binary's lane — `barrier-verify`, `heap-verify` and `frozen-veri
 `--gc-compact always`, `--gc-frozen-code on` — paired the same way (2 139, every one the oracle's;
 no store bypassed the site, none into the frozen region).
 
+**The code review's fixes** (2026-12-05 12:00–12:40; nothing blocking, two should-fix items, two
+notes). *A test gap*: no doit discarded an `atomicNested:` layer after a store compiled code makes
+inline into an object the enclosing label allocated, and `Attempt::innermost_chunks` seeded to
+answer the record's own ranges, not the layer's, passed every test (the reviewer's seed). The
+doits gain the reviewer's four (an `OrderedCollection` and an outer temporary stored in a layer
+then discarded, answering 1 and 1; 3 000 stores of an outer temporary in one, answering 100; a
+layer merged, then 2 000 stores after it, answering 2 000) and the first three again with a read of
+a `SharedRegion`'s Array first inside the layer. Only the second set fails under the seed (the
+first answers 1 with the JIT off, 2 on): inside a layer the record's own ranges are current only
+after an ownership test of shared storage (J.7's `owner_only`) refreshed them under the layer's
+stamp — the layer's attach moved the stamp, and nothing else refreshes them — so without one the
+window stays empty and every store goes through the helper. *Stale words*: `--jit`'s help and
+`docs/cli.md` named the `Plain` mode alone, and `cli.md` still gave the stores, the global reads
+and the backward jumps to the interpreter. *A note*: `ChunkRanges::hint_range`'s doc said "one of
+the label's chunks", now its ranges; `refresh` keeps the hint where it was, a position the ranges
+may have moved under or past, as before the slice — the inline window is only a place to look
+(after a join or a shrink `get` answers `None` and the window stays empty until the next
+out-of-line hit), so nothing on the flag-off path changes. *A note, untested*: a retry noticed at
+a compiled send (`helper_send`: `retry_attempt` answers `ModeSwitch`, `Rt::send` ends the run) has
+no integration test. The epoch moves only when code is installed: a doit cannot install code
+inside its own attempt and then reach the send deterministically, and another process's install
+lands wherever the scheduler puts it. The in-process test that bumps the epoch between quanta
+(`a_code_change_retries_an_attempt_running_compiled_code`) meets the compare at a backward jump.
+The send's compare is tested in `mt-jit` (`an_inline_cache_hit_compares_the_attempts_code_epoch`);
+its retry path through `helper_send` is checked by reading alone.
+
 **The flag-off guard rows**: the rule is RESULTS.md's section "J3b1: the flag-off guard rows
 (WS-J3b1)", fixed before any number; the hold is the integrator's, after the code review.
