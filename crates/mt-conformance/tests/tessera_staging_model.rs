@@ -35,8 +35,9 @@
 //! - **(F)** no fetch of an object that the binding neither declares nor reaches by a declared
 //!   closure (L2795; §1.2 rule 3: "staging takes what the binding declares and nothing else");
 //! - **(X)** `LimitExceeded(stagedBytes)` only for a binding whose declared dependencies do not
-//!   fit, and at evaluation a count toward the bound that is the binding's, whatever the order of
-//!   the replies and the content of the cache (L2797; §1.2 rule 6);
+//!   fit, and only on a report that the bound cannot hold what they cover, and at evaluation a
+//!   count toward the bound that is the binding's, whatever the order of the replies and the
+//!   content of the cache (L2797; §1.2 rule 6);
 //! - **(R)** recorded or refused (L2807; §1.4): no reason that the binding, the home's state and
 //!   facts that never change determine is ever a refusal;
 //! - **(O)** every evaluated outcome is the binding's on A's state at its position, the home's own
@@ -314,6 +315,8 @@ enum Fault {
     NoShedBound,
     /// L2893: early shedding on evidence that another machine reports.
     ShedOnOthers,
+    /// L2893: early shedding on a failed probe that the leader carried from an earlier term.
+    ProbesAcrossTerms,
     /// L2894: a leader that does not shed when the conditions of rule 8 hold.
     NoShed,
     /// L2899: a fetch after an answer that showed an OID published, answered by any supplier.
@@ -640,6 +643,8 @@ struct Att {
     evals: u8,
     /// A pass kept past its deadline (only under a fault).
     dl: bool,
+    /// The pass obtained a report that the bound cannot hold what it covers.
+    reported: bool,
 }
 
 impl Att {
@@ -657,6 +662,7 @@ impl Att {
             seen,
             evals: 0,
             dl: false,
+            reported: false,
         }
     }
 }
@@ -688,6 +694,8 @@ struct Probe {
     last: Option<bool>,
     /// It ended no longer than one staging deadline ago.
     fresh: bool,
+    /// Carried from an earlier leader's term (only under a fault).
+    inherited: bool,
 }
 
 /// A request for observations of publication (§2.3): the pairs (key, OID) it names, and the
@@ -1108,6 +1116,9 @@ impl Staging {
     fn charge(&self, s: &mut State, i: usize, c: u8) -> Staged {
         let a = &mut s.ld.queue[i];
         if a.counted + c > self.cfg.bound {
+            // A verified size (of a reply, or a cached entry's verification record) or a fact
+            // charge that the bound cannot hold: the report of rule 6.
+            a.reported = true;
             return Err(Refusal::StagedBytes);
         }
         a.counted += c;
@@ -1217,7 +1228,7 @@ impl Staging {
             return;
         }
         let p = &mut s.ld.probes[hi];
-        if !p.out && !(p.last == Some(true) && p.fresh) {
+        if !p.out && !(p.last == Some(true) && p.fresh && !p.inherited) {
             p.out = true;
         }
     }
@@ -1292,6 +1303,7 @@ impl Staging {
         let left = self.cfg.bound - s.ld.queue[i].counted;
         if ob.size + FACT > left {
             // The root's size, reported: the declared dependencies do not fit (rule 6).
+            s.ld.queue[i].reported = true;
             return Err(Refusal::StagedBytes);
         }
         // A closure bundle: the root, then its members of the same home in breadth-first order
@@ -1654,7 +1666,9 @@ impl Staging {
             }
             let p = s.ld.probes[hi];
             let stale_ok = !rule && self.fault(Fault::NoShedBound);
-            let failed = p.last == Some(false) && (p.fresh || stale_ok);
+            // The leader's own probe, in its current term (rule 8).
+            let own = !p.inherited || !rule;
+            let failed = p.last == Some(false) && (p.fresh || stale_ok) && own;
             let other = !rule
                 && ((self.fault(Fault::ShedOnOthers) && s.ld.rumor[hi])
                     || (self.fault(Fault::ShedOnDeadline) && s.ld.dl_ev[hi]));
@@ -2105,7 +2119,15 @@ impl Staging {
         for a in queue {
             self.respond(s, a.key, a.members, Resp::OutcomeUnknown);
         }
+        let probes = s.ld.probes;
         s.ld = Leader::new(self.cfg.keys.len(), false);
+        if self.fault(Fault::ProbesAcrossTerms) {
+            s.ld.probes = probes.map(|p| Probe {
+                out: false,
+                inherited: p.last.is_some(),
+                ..p
+            });
+        }
     }
 
     /// A rise of the floor (§6.5.3; rule 5): what was staged under a credential it refuses is
@@ -2199,7 +2221,8 @@ impl Staging {
         match why {
             Refusal::Undeclared | Refusal::NotYetPublished => s.broke |= PR,
             Refusal::StagedBytes => {
-                if self.fits(s, a.key) {
+                // Only for a binding that does not fit, and on the report alone (L2797).
+                if self.fits(s, a.key) || !a.reported {
                     s.broke |= PX;
                 }
             }
@@ -2580,6 +2603,7 @@ impl Model for Staging {
                 p.out = false;
                 p.last = Some(true);
                 p.fresh = true;
+                p.inherited = false;
             }
             Action::ProbeFail(h) => {
                 let home = if h == 1 { Home::B } else { Home::C };
@@ -2594,6 +2618,7 @@ impl Model for Staging {
                 let p = &mut s.ld.probes[usize::from(h)];
                 p.last = Some(false);
                 p.fresh = true;
+                p.inherited = false;
                 // Another when a probe fails while an attempt that declares an object there is
                 // queued (rule 8, 'When').
                 p.out = queued;
@@ -3376,6 +3401,17 @@ fn every_staging_fault_is_found() {
     let cases: Vec<(Fault, Config, &str)> = vec![
         (Fault::KeepPastDeadline, chain(Speed::Late), T_),
         (Fault::SlowIsTooBig, chain(Speed::Late), X_),
+        // The same refusal for a binding that does not fit is still not on a report (L2797).
+        (
+            Fault::SlowIsTooBig,
+            {
+                let mut c = too_big(4);
+                c.speed[B as usize] = Speed::Late;
+                c.keys.truncate(1);
+                c
+            },
+            X_,
+        ),
         (
             Fault::CountTwice,
             {
@@ -3460,6 +3496,15 @@ fn every_staging_fault_is_found() {
             H_,
         ),
         (Fault::NoShed, silent_one(), H_),
+        (
+            Fault::ProbesAcrossTerms,
+            {
+                let mut c = silent_one();
+                c.elections = 1;
+                c
+            },
+            H_,
+        ),
         (Fault::RefetchAny, awaiting(Entries::Timely), W_),
         (Fault::HoldWhileAwaiting, awaiting(Entries::Slow), T_),
         (Fault::RangeCacheDecides, nowhere(false), P_),
