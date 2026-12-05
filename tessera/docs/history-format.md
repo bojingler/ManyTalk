@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 3)
+# The history format of TESSERA's gate runs (version 4)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -471,6 +471,20 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   where the request declares nothing that covers it, and `NotYetPublished` or `ObjectGone`
   (reasons 10, 11) where nothing is published under its OID. The result is a live reference to
   the holder.
+- **`publishLink: label holding: x`** (request; slice 5e6): publishes a shelf labelled `label`,
+  an Integer, whose contents are `x`, nil or a reference argument, as `publishShelfHolding:`
+  publishes its holder, with the same outcomes where `x` is an object of another home. The result
+  is a live reference to the link. A chain whose links alternate between two homes is built by
+  turns at each, every link holding the last link the other home published.
+- **`publishLeaves: n`** (request, `n` ≥ 1; slice 5e5c): publishes a shelf labelled `"leaves"`
+  whose contents are a list of `n` shelves labelled 1 to `n`, each with no contents. The result is
+  a live reference to it.
+- **`publishHolderOf: x`** (request; slice 5e5c): reads `x`'s contents, a list of shelves, as the
+  reads below do, and publishes a shelf labelled `"holder"` whose contents are a new list of the
+  same references, in the same order: the holder refers to `x`'s entries and not to `x`. Where `x`
+  is an object of another home, its outcomes are the reads', and the entries take their flag from
+  what was staged as `publishShelfHolding:`'s `x` does. The result is a live reference to the
+  holder; `firstOf:` it answers `x`'s first entry.
 - **Reads of a shelf.** `labelOf: x` answers `x`'s label; `sumOfLabelsIn: x` the sum of the
   labels of the entries in `x`'s contents, a list of shelves labelled by Integers; `firstOf: x` a
   live reference to the first entry of `x`'s contents; `sumAlong: x` the sum of the labels along
@@ -534,12 +548,17 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 3 for a run of several homes (the cases of
-`TesseraSeveralHomesTest`) and version 2 for a run of one; `historyLinesOfVersion:` writes the
-version it is told. A world of several groups (TM5's slice 5c) writes its first group's history:
-that group's homes, voters and committed log. Across processes, a node's caller writes version 3
-for a deployment of several homes (`TesseraNodeCaller writeHistory:configurations:entries:`;
-TM5's slice 5i3), naming each invocation's home.
+A simulated world's `historyLines` writes version 4 for a run whose homes are open in more than
+one group (the cases of `TesseraSeveralGroupsTest` and the others built on
+`TesseraSeveralGroupsCase`; slice 5j), version 3 for a run of several homes in one group (the
+cases of `TesseraSeveralHomesTest`) and version 2 for a run of one; `historyLinesOfVersion:`
+writes the version it is told, version 3 and below of a world of several groups its first group
+alone. In version 4 each group in which a home is open is written with its voters, its homes and
+its whole committed log, the entries a compaction dropped among them. The shop of the simulated
+cases (`TesseraShopFixture`) is written as `shop-2` from version 2 and as `shop-1` in version 1.
+Across processes, a node's caller writes version 3 for a deployment of several homes
+(`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's slice 5i3), naming each
+invocation's home.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history
