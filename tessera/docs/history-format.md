@@ -484,10 +484,10 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   where nothing is published under the OID. A query fails with the same reasons, as §2.3 orders
   a failure; an object of the shop's own home is read as it is.
 - **`relabel: x`** (request): reads `x`'s contents and stores `"relabelled"` into its label, both
-  sends to `x` (§1.1.4). For `x` of another home: declared for reading and staged deeply
-  immutable, the turn is rejected `ImmutabilityViolation` (reason 4) naming `x`; declared for
-  reading and staged mutable, `CrossHomeTransaction` (reason 3); declared for testing alone or not
-  at all, `UndeclaredRead` (reason 9).
+  sends to `x` (§1.1.4). For `x` of another home: staged mutable, declared for reading or for
+  testing alone, the turn is rejected `CrossHomeTransaction` (reason 3) naming `x`; staged deeply
+  immutable and declared for reading, `ImmutabilityViolation` (reason 4); deeply immutable and
+  declared for testing alone, or not declared, `UndeclaredRead` (reason 9).
 - **`isImmutable: x`** (request): `x`'s flag (§1.1.3, 'The flag test reads no state'): `true`
   where it was staged deeply immutable, `false` where staged mutable; for `x` of another home that
   the request declares for neither reading nor testing, `UndeclaredRead` (reason 9); for nothing
