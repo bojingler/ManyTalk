@@ -298,16 +298,23 @@ same history means in version 3 (the fixtures check two of version 3's written s
 
 **`shop-2`** (the format's statement; §1.1.3, §1.1.4's table, §1.2 rules 2, 5 and 7, R5.6). The
 state is `shop-1`'s and `kept`; every operation of `shop-1` gives what it gives there. A publication
-(`publishCatalogue:of:`, `publishChainOf:`, `publishBlob:`, `publishShelfHolding:`,
+(`publishCatalogue:of:`, `publishChainOf:`, `publishBlob:`, `publishShelfHolding:`, and from slice
+5j's second round `publishLink:holding:`, `publishLeaves:` and `publishHolderOf:`;
 `publishMarkedShelf`) commits with no instruction, publishes at least its graph's root, and answers
 a live reference to the root, under an OID among those it publishes, fresh and inside the home's
 reservations; `publishMarkedShelf` keeps the root, `keepNewShelf` keeps a new mutable shelf of the
 home's own, `keep:` and `keepFirstOf:` what they name or reach. What every object of a graph holds
 follows from the publishing request's selector and arguments, which its completion records, so the
-oracle computes it from the publishing home's log, in whichever group. A turn or a query reaches
-objects as each operation says (`labelOf:`, `sumOfLabelsIn:`, `firstOf:`, `sumAlong:`, `relabel:`,
-`isImmutable:`, `countAt:of:`, `testIfMarked:` and the reads of what is kept); each reach is decided
-in this order:
+oracle computes it from the publishing home's log, in whichever group: a link of
+`publishLink: label holding: x` is labelled `label` and holds `x` (or nil), so that `sumAlong:`
+follows a chain of links from home to home; `publishLeaves: n` publishes a root holding `n` leaves
+labelled 1 to `n`; and a holder of `publishHolderOf: x` holds a new list of `x`'s entries, which
+are `x`'s objects and of `x`'s home (through holders of holders), so that its `firstOf:` answers
+`x`'s first entry and a declaration of the holder covers the entries and not `x`. A turn or a query
+reaches objects as each operation says (`labelOf:`, `sumOfLabelsIn:`, `firstOf:`, `sumAlong:`,
+`relabel:`, `isImmutable:`, `countAt:of:`, `testIfMarked:`, the reads of what is kept, and
+`publishHolderOf:`, which reads `x` and tests each entry's flag); each reach is decided in this
+order:
 
 - an object of the home's own is read from the home's state at the serialization point: published
   there or `NotYetPublished`/`ObjectGone` by the home's own rule (above), a store into one deeply
@@ -326,8 +333,9 @@ in this order:
   immutable): a mutable object is `CrossHomeTransaction` (3, as a query `CrossHomeQuery`, recorded
   as 3) when sent to and `false` when tested; a deeply immutable one `true` when tested, its value
   when read under a declaration for reading, `UndeclaredRead` (9) when read under one for testing
-  alone, and `ImmutabilityViolation` (4) when stored into (§1.1.3); a holder takes its referent's
-  flag (4 where staged mutable).
+  alone, and `ImmutabilityViolation` (4) when stored into (§1.1.3); a holder or a link takes its
+  referent's flag (4 where staged mutable), and a holder of `publishHolderOf:` each entry's, after
+  its read of `x` (3, 9, 10 or 11 where `x` is of another home).
 
 The reads of what is kept (`labelOfKept`, `keptLabelsAnd:`, `sumOfKept`, `isKeptImmutable`,
 `countOfKept:`, `relabelKept`) are requests, and queries where the history sends them as ones;
@@ -404,27 +412,36 @@ half names another home than the one named; an OID found spent and published aft
 home the header does not list, refused as unsupported.
 
 For version 4 and `shop-2` (slice 5j) they cover two histories of version 3 written as one group's;
-two groups with their own index sequences and terms, interleaved, and `ObjectGone` at one resting
-on an observation of the other at a higher index of the other log; a catalogue of another group
-read for its label sum, its label, its first entry and that entry's label through the closure and
+two groups with their own index sequences and terms, interleaved, and `ObjectGone` at one resting on
+an observation of the other at a higher index of the other log; a catalogue of another group read
+for its label sum, its label, its first entry and that entry's label through the closure and
 declared alone, flags tested, the same as queries, and the home's own blob; a chain summed through
 its closure, a blob, a holder of another home's catalogue declared for testing alone and kept, its
 catalogue summed as a query; what a shop keeps, `testIfMarked:` chosen by `kept`, a kept new mutable
-shelf a query cannot relabel, and another home's kept root failing with reason 3; the reads of
-what is kept as requests (reasons 3, 4 and 9 among them); `shop-2` in version 2, its own catalogue,
-holder and kept shelf read, tested and relabelled as requests and as queries; each refusal
-recorded rightly (reasons 3, 4, 9 and 10, `mutationRequiresRequest`); and an object of a graph read
-before a result names it; and these seeded defects: a label sum the values contradict, a declared
+shelf a query cannot relabel, and another home's kept root failing with reason 3; the reads of what
+is kept as requests (reasons 3, 4 and 9 among them); `shop-2` in version 2, its own catalogue,
+holder and kept shelf read, tested and relabelled as requests and as queries; each refusal recorded
+rightly (reasons 3, 4, 9 and 10, `mutationRequiresRequest`); and an object of a graph read before a
+result names it; from the second round, a chain of four links alternating between homes of two
+groups, summed along through its closure at each home (passing the reader's own links) and as a
+query, and undeclared beyond the reader's own link (9); three leaves, a holder of them at another
+group's home and a holder of that holder, their label sums and first entries at both homes and as
+queries, `publishHolderOf:` as a query (`mutationRequiresRequest` after its read); a holder of an
+undeclared catalogue or one declared for testing alone (9) and of a declared mutable root (3, as a
+query too), a link holding a root staged mutable (4) and an undeclared catalogue (9), a holder of an
+object never given out (10); and these seeded defects: a label sum the values contradict, a declared
 mutable root recorded 9 and an undeclared one recorded 3, a store into a staged deeply immutable
 object committed, a query that stores answered with a read, one object under two OIDs, a read of a
-catalogue of the same group before its publication, a flag recorded `false`, a publication's
-result outside what it publishes, `NotYetPublished` for an object of another group published
-before the observation, a query's reason 3 recorded as 9, `countOfKept:` of an undeclared kept
-root recorded 3, `relabelKept` of a kept deeply immutable object committed, and a kept shelf's
-old label read after `relabelKept`; within one group, an observation
-after the rejection; an entry of a group the header lacks, an entry of a home in another group's
-log, an index of a group given twice; and the reader's refusal of a home in two groups and of what
-versions 3 and 4 do not know of each other.
+catalogue of the same group before its publication, a flag recorded `false`, a publication's result
+outside what it publishes, `NotYetPublished` for an object of another group published before the
+observation, a query's reason 3 recorded as 9, `countOfKept:` of an undeclared kept root recorded 3,
+`relabelKept` of a kept deeply immutable object committed, a kept shelf's old label read after
+`relabelKept`, a sum along links the labels contradict, a holder's first entry answered with an OID
+of the holder's own publication, a link holding a staged mutable object committed, and a holder of a
+declared mutable object recorded 4; within one group, an observation after the rejection; an entry
+of a group the header lacks, an entry of a home in another group's log, an index of a group given
+twice; and the reader's refusal of a home in two groups and of what versions 3 and 4 do not know of
+each other.
 
 For `shop-1`, the invocation `close` and stale reads (slice tessera-history-v2b) they cover a shop's
 stock, shipments (one refused for want of stock, one of an absent label), a new object, a price
@@ -634,8 +651,16 @@ and dependency assumptions.
   - `shop-2`: what `countAt:of:` and `countOfKept:` give for an object other than another home's
     root, a read of what is kept where `kept` is nil or a value, `firstOf:` of a list whose first
     entry is no shelf, a store into a mutable object of the home's own other than a shelf, and
-    `publishShelfHolding:` of another home's object as a query (whether it stops before the
-    referent's flag) the format does not say; such an evaluation is refused as unsupported.
+    `publishShelfHolding:` or `publishLink:holding:` of another home's object as a query (whether
+    it stops before the referent's flag), and `publishHolderOf:` as a query where an entry's flag
+    would refuse the publication, the format does not say; such an evaluation is refused as
+    unsupported. `publishHolderOf:` as a query reads `x` first, as the format orders its steps
+    ("reads `x`'s contents ... and publishes"), so the read's failure is the query's.
+  - `shop-2`: a link's referent and a holder's entries are objects of their own publications,
+    not of the link's or the holder's graph, and the holder's entries bind to OIDs that the
+    publication of `x`'s graph published; how many objects `publishLink:holding:`,
+    `publishLeaves:` (its root, list and leaves would be 2 + `n`) and `publishHolderOf:` publish
+    beside their root is open, as for every publication, and only the root is required.
   - `shop-2`: its reads and flag tests (`labelOf:`, `sumOfLabelsIn:`, `firstOf:`, `sumAlong:`,
     `isImmutable:`, `countAt:of:`, `testIfMarked:` and the reads of what is kept but
     `relabelKept`) allocate and publish nothing;

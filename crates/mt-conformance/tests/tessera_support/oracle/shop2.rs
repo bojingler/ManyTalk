@@ -11,7 +11,11 @@
 //! publishes beside its root and which OID each takes. The oracle knows the root's OID from the
 //! publication's result, and another object's only from a later result that names it
 //! (`firstOf:`, or a rejection naming it), which binds the object to that OID ([`NodeKey`]); it
-//! never assumes one, and an object has one OID (§1.1.1).
+//! never assumes one, and an object has one OID (§1.1.1). A holder of `publishHolderOf: x` (slice
+//! 5j's second round) holds a new list of the same references as `x`'s contents: its entries are
+//! the objects of `x`'s graph, of `x`'s home, whose OIDs bind as theirs do; a link of
+//! `publishLink:holding:` holds its referent, an object already published, as a holder of
+//! `publishShelfHolding:` does.
 //!
 //! **Reads.** An object of the turn's own home is read from the home's state at the serialization
 //! point (§1.2 rule 5: "the home's own state at the serialization point"). One of another home is
@@ -146,6 +150,9 @@ const SHELVES: &[&str] = &[
     "publishChainOf:",
     "publishBlob:",
     "publishShelfHolding:",
+    "publishLink:holding:",
+    "publishLeaves:",
+    "publishHolderOf:",
     "publishMarkedShelf",
     "keepNewShelf",
 ];
@@ -159,6 +166,9 @@ const PUBLICATIONS: &[&str] = &[
     "publishChainOf:",
     "publishBlob:",
     "publishShelfHolding:",
+    "publishLink:holding:",
+    "publishLeaves:",
+    "publishHolderOf:",
     "publishMarkedShelf",
 ];
 
@@ -566,6 +576,52 @@ impl<'h> Oracle<'h> {
                         v => Contents::Value(v.clone()),
                     },
                 },
+                // The format: "a shelf labelled label, an Integer, whose contents are x, nil or
+                // a reference argument".
+                ("publishLink:holding:", [Value::Int(label), x], []) => Shelf {
+                    label: Value::Int(*label),
+                    contents: match x {
+                        Value::Nil => Contents::Nil,
+                        Value::Ref { oid, .. } => Contents::Obj(Target::Oid(*oid)),
+                        _ => return None,
+                    },
+                },
+                // The format: "a shelf labelled "leaves" whose contents are a list of n shelves
+                // labelled 1 to n, each with no contents".
+                ("publishLeaves:", [k], path) => {
+                    let k = count(k)?;
+                    match path {
+                        [] if k >= 1 => Shelf {
+                            label: text("leaves"),
+                            contents: Contents::List(
+                                (1..=k).map(|i| Member::Obj(at(vec![i]))).collect(),
+                            ),
+                        },
+                        [i] if (1..=k).contains(i) => Shelf {
+                            label: int(*i),
+                            contents: Contents::Nil,
+                        },
+                        _ => return None,
+                    }
+                }
+                // The format: "a shelf labelled "holder" whose contents are a new list of the
+                // same references, in the same order: the holder refers to x's entries and not
+                // to x". Its entries are those of the object it was made from, through holders
+                // of holders ([`Oracle::held_from`]), which is no holder, so this recurses once.
+                ("publishHolderOf:", [_], []) => {
+                    let from = self.held_from(n).ok()?;
+                    match self.shape(&from)?.contents {
+                        Contents::List(members)
+                            if members.iter().all(|m| matches!(m, Member::Obj(_))) =>
+                        {
+                            Shelf {
+                                label: text("holder"),
+                                contents: Contents::List(members),
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
                 ("publishMarkedShelf", [], []) => Shelf {
                     label: text("marked"),
                     contents: Contents::Nil,
@@ -577,6 +633,33 @@ impl<'h> Oracle<'h> {
                 _ => return None,
             },
         )
+    }
+
+    /// The object whose contents a holder of `publishHolderOf:` holds, followed through holders
+    /// of holders: `n` itself where it is no such holder; `Err(Some(oid))` where an `x` is an OID
+    /// of a graph that no result has named (the format leaves open which object it is),
+    /// `Err(None)` where the walk ends at no object of a graph or nowhere.
+    fn held_from(&self, n: &NodeKey) -> Result<NodeKey, Option<Oid>> {
+        let w = self.facts.ok_or(None)?;
+        let mut at = n.clone();
+        for _ in 0..CLOSURE_LIMIT {
+            match w.pubs.get(&(at.home, at.revision)) {
+                Some(p) if at.path.is_empty() && p.selector == "publishHolderOf:" => {
+                    let [Value::Ref { oid, .. }] = p.args.as_slice() else {
+                        return Err(None);
+                    };
+                    at = match self.node_of(oid) {
+                        Some(next) => next,
+                        None => {
+                            let x = Target::Oid(*oid);
+                            return Err(self.unplaced(&x, &self.locate(&x)).then_some(*oid));
+                        }
+                    };
+                }
+                _ => return Ok(at),
+            }
+        }
+        Err(None)
     }
 
     /// Whether the closure of `root`, declared for reading, holds the object `x`: everything
@@ -774,11 +857,19 @@ impl<'h> Oracle<'h> {
         if r.node.is_none() && self.unplaced(x, &self.locate(x)) {
             return Err(Self::open(x));
         }
-        r.node.as_ref().and_then(|n| self.shape(n)).ok_or_else(|| {
-            Stop::Unsupported(format!(
-                "{x} is read as a shelf, which no publication of shop-2 made it"
-            ))
-        })
+        if let Some(s) = r.node.as_ref().and_then(|n| self.shape(n)) {
+            return Ok(s);
+        }
+        // A holder of `publishHolderOf:` made from an object of a graph that no result names:
+        // what it holds is that object's contents, which are open.
+        if let Some(n) = &r.node
+            && let Err(Some(o)) = self.held_from(n)
+        {
+            return Err(Self::open(&Target::Oid(o)));
+        }
+        Err(Stop::Unsupported(format!(
+            "{x} is read as a shelf, which no publication of shop-2 made it"
+        )))
     }
 
     /// `sumOfLabelsIn: x`: the sum of the labels of the entries in `x`'s contents, a list of
@@ -849,6 +940,69 @@ impl<'h> Oracle<'h> {
         }
     }
 
+    /// `publishShelfHolding: x` and `publishLink: label holding: x`: a shelf holding `x`, frozen
+    /// and published (§1.1.3 'The frozen graph must be closed over immutable objects'). A
+    /// referent must be published deeply immutable, one of another home its flag taken from
+    /// what the request declared: `ImmutabilityViolation` (4) where it was staged mutable,
+    /// `UndeclaredRead` (9), `NotYetPublished` or `ObjectGone` (10, 11) as the flag test gives
+    /// them. As a query it stops with `MutationRequiresRequest`; whether before or after the flag
+    /// of a referent of another home, the format does not say, and that is refused as
+    /// unsupported.
+    fn hold(&self, selector: &str, x: &Value, t: &Turn) -> Result<Done, Stop> {
+        if t.query {
+            return match x {
+                Value::Ref { oid, .. } if home_of(oid) != self.h.header.home => Err(
+                    Stop::Unsupported(format!("{selector} of {oid}, of another home, as a query")),
+                ),
+                _ => Err(Stop::MutationRequiresRequest),
+            };
+        }
+        if let Value::Ref { .. } = x {
+            let x = self.target(x)?;
+            if !self.access(&x, Mode::Test, t)?.flag {
+                return Err(self.naming(4, &x));
+            }
+        }
+        Ok(Done::Graph { keep_root: false })
+    }
+
+    /// `publishHolderOf: x` (the format, slice 5e5c): reads `x`'s contents, a list of shelves, as
+    /// the reads do (of another home: 3, 9, 10, 11), then publishes a holder of the same entries,
+    /// each a reference leaving the frozen graph whose flag is taken as `publishShelfHolding:`
+    /// takes its referent's (§1.1.3: 4 where staged mutable). As a query, the read's failure is
+    /// the query's (the format orders the read first), and the publication stops with
+    /// `MutationRequiresRequest` where every entry's flag would let it commit; where one would not,
+    /// which comes first the format does not say, and that is refused as unsupported.
+    fn holder_of(&self, x: &Target, t: &Turn) -> Result<Done, Stop> {
+        let Contents::List(members) = self.shelf(x, t)?.contents else {
+            return Err(Stop::Unsupported(format!(
+                "publishHolderOf: {x}, whose contents are no list"
+            )));
+        };
+        for m in &members {
+            let Member::Obj(entry) = m else {
+                return Err(Stop::Unsupported(format!(
+                    "publishHolderOf: {x}, whose contents hold a byte string"
+                )));
+            };
+            match self.access(entry, Mode::Test, t) {
+                Ok(r) if r.flag => {}
+                _ if t.query => {
+                    return Err(Stop::Unsupported(format!(
+                        "publishHolderOf: {x} as a query, where the flag of its entry {entry} \
+                         would refuse the publication"
+                    )));
+                }
+                Ok(_) => return Err(self.naming(4, entry)),
+                Err(stop) => return Err(stop),
+            }
+        }
+        if t.query {
+            return Err(Stop::MutationRequiresRequest);
+        }
+        Ok(Done::Graph { keep_root: false })
+    }
+
     /// `relabel: x` (and `relabelKept`, as it does to the kept shelf): reads `x`'s contents and
     /// stores `"relabelled"` into its label, both sends to `x` (§1.1.4; the format): the read
     /// decides an object of another home (3, 9, 10, 11), the store a deeply immutable one (4, or a
@@ -896,29 +1050,17 @@ impl<'h> Oracle<'h> {
                 stores(Done::Graph { keep_root: false })
             }
             ("publishBlob:", [s]) if count(s) => stores(Done::Graph { keep_root: false }),
-            ("publishShelfHolding:", [x]) => {
-                if t.query {
-                    // Whether a query stops at the publication or at the referent's flag first,
-                    // the format does not say for a referent of another home.
-                    return match x {
-                        Value::Ref { oid, .. } if home_of(oid) != self.h.header.home => {
-                            Err(Stop::Unsupported(format!(
-                                "publishShelfHolding: of {oid}, of another home, as a query"
-                            )))
-                        }
-                        _ => Err(Stop::MutationRequiresRequest),
-                    };
-                }
-                // §1.1.3 'The frozen graph must be closed over immutable objects': the flag of
-                // a referent of another home taken from what the request declared.
-                if let Value::Ref { .. } = x {
-                    let x = self.target(x)?;
-                    if !self.access(&x, Mode::Test, t)?.flag {
-                        return Err(self.naming(4, &x));
-                    }
-                }
-                Ok(Done::Graph { keep_root: false })
+            ("publishShelfHolding:", [x]) => self.hold(selector, x, t),
+            // The format: publishLink: label holding: x "publishes a shelf labelled label, an
+            // Integer, whose contents are x, nil or a reference argument, as
+            // publishShelfHolding: publishes its holder, with the same outcomes".
+            ("publishLink:holding:", [Value::Int(_), x @ (Value::Nil | Value::Ref { .. })]) => {
+                self.hold(selector, x, t)
             }
+            ("publishLeaves:", [Value::Int(n)]) if *n >= 1 => {
+                stores(Done::Graph { keep_root: false })
+            }
+            ("publishHolderOf:", [x]) => self.holder_of(&self.target(x)?, t),
             ("publishMarkedShelf", []) => stores(Done::Graph { keep_root: true }),
             ("labelOf:", [x]) => Ok(Done::Value(self.shelf(&self.target(x)?, t)?.label)),
             ("sumOfLabelsIn:", [x]) => Ok(Done::Value(Value::Int(

@@ -153,6 +153,13 @@ accept! {
     // its group, its own objects read without declarations and its kept shelf relabelled.
     v4_shop_2_kept_reads_as_requests: "a-v4-shop-2-kept-reads-as-requests.jsonl",
     v2_shop_2: "a-v2-shop-2.jsonl",
+    // The publications of slices 5e5c and 5e6 (slice 5j's second round): a chain of links
+    // alternating between two homes of two groups, summed along through its closure; leaves, a
+    // holder of them at another home and a holder of the holder, summed and their first entry
+    // answered; each refusal of a holder and a link recorded rightly (reasons 3, 4, 9 and 10).
+    v4_shop_2_chain_of_links: "a-v4-shop-2-chain-of-links.jsonl",
+    v4_shop_2_leaves_and_holders: "a-v4-shop-2-leaves-and-holders.jsonl",
+    v4_shop_2_holder_and_link_refusals: "a-v4-shop-2-holder-and-link-refusals.jsonl",
 }
 
 reject! {
@@ -311,6 +318,17 @@ reject! {
     v4_shop_2_relabel_kept_committed:
         "r-v4-shop-2-relabel-kept-committed.jsonl" => Outcome at 12,
     v2_shop_2_label_after_relabel: "r-v2-shop-2-label-after-relabel.jsonl" => Outcome at 10,
+    // The publications of slices 5e5c and 5e6: a sum along links the labels contradict; a
+    // holder's first entry answered with an OID of the holder's own publication; a link holding
+    // a staged mutable object committed (it is 4); a holder of a declared mutable object recorded
+    // 4 (it is 3, as the reads give it).
+    v4_shop_2_sum_along_links_contradicted:
+        "r-v4-shop-2-sum-along-links-contradicted.jsonl" => Outcome at 15,
+    v4_shop_2_holder_first_its_own: "r-v4-shop-2-holder-first-its-own.jsonl" => Outcome at 12,
+    v4_shop_2_link_holding_mutable_committed:
+        "r-v4-shop-2-link-holding-mutable-committed.jsonl" => Outcome at 6,
+    v4_shop_2_holder_of_mutable_recorded_4:
+        "r-v4-shop-2-holder-of-mutable-recorded-4.jsonl" => Outcome at 6,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -778,7 +796,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 139, "the fixtures generate.py writes");
+    assert_eq!(n, 146, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

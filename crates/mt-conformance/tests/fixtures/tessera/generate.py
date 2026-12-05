@@ -3280,6 +3280,169 @@ def r_v4_shop_2_count_of_kept_undeclared_read(g: Group):
     g.mark("reject", q_fail(g, 2, "q-1", q, failed(9, root3)))
 
 
+# shop-2's publications of slices 5e5c and 5e6 (slice 5j's second round): links, leaves, holders.
+
+
+def link(g: Group, home: int, token: str, label: int, x=None, declared=None) -> str:
+    """publishLink: label holding: x at `home` (x an OID, or nil), its one new object the link."""
+    o = alloc(g, home, 1)[0]
+    held = None if x is None else ref(x)
+    s2(g, home, token, "publishLink:holding:", [label, held], ok(ref(o)), declared, published=[o])
+    return o
+
+
+def leaves(g: Group, home: int, token: str, n: int) -> tuple:
+    """publishLeaves: n at `home`: the root, a list and n leaves, 2 + n objects, under OIDs of the
+    history's choosing (the format leaves them open); returns the root and the leaves' OIDs."""
+    oids = graph(g, home, token, "publishLeaves:", [n], n + 2)
+    return oids[0], oids[2:]
+
+
+def holder_of(g: Group, home: int, token: str, x: str, declared=None) -> str:
+    """publishHolderOf: x at `home`: the holder and its new list; returns the holder's OID."""
+    oids = alloc(g, home, 2)
+    s2(g, home, token, "publishHolderOf:", [ref(x)], ok(ref(oids[0])), declared, published=oids)
+    return oids[0]
+
+
+def links(g: Group, n: int) -> list:
+    """A chain of `n` links alternating between homes 2 and 3 (the format: 'built by turns at
+    each, every link holding the last link the other home published'), link i labelled i, each
+    holding the one before, declared for testing (§1.1.3: its flag decides) or, from the third,
+    for reading."""
+    out = [link(g, 2, "link-1", 1)]
+    for i in range(2, n + 1):
+        mode = "test" if i < 3 else "read"
+        out.append(link(g, 3 if i % 2 == 0 else 2, f"link-{i}", i, out[-1],
+                        declares(out[-1], mode)))
+    return out
+
+
+@fixture3
+def a_v4_shop_2_chain_of_links(g: Group):
+    """shop-2's publishLink:holding: (slice 5e6), across homes of two groups: a chain of four
+    links alternating between homes 2 and 3, labelled 1 to 4; sumAlong: the last (10) at home 2,
+    declared, through its closure, which passes home 2's own third link (§1.2 rule 5: a member of
+    the staging home is read from its state, and staging goes on through it); the same at home 3,
+    its own last link declared, and as a query; the label of the last; sumAlong: home 2's own
+    third link undeclared, UndeclaredRead (9) naming home 3's second, which it holds."""
+    two_shops(g)
+    chain = links(g, 4)
+    last = chain[-1]
+    s2(g, 2, "along-1", "sumAlong:", [ref(last)], ok(10), declares(last))
+    s2(g, 3, "along-2", "sumAlong:", [ref(last)], ok(10), declares(last))
+    q_read(g, 2, "q-1", s2_query(g, 2, "sumAlong:", [ref(last)], declares(last)), 10)
+    s2(g, 2, "label-1", "labelOf:", [ref(last)], ok(4), declares(last))
+    s2(g, 2, "along-3", "sumAlong:", [ref(chain[2])], rej(9, chain[1]))
+    s2(g, 2, "along-4", "sumAlong:", [ref(chain[2])], ok(6), declares(chain[2]))
+
+
+@fixture3
+def a_v4_shop_2_leaves_and_holders(g: Group):
+    """shop-2's publishLeaves: and publishHolderOf: (slice 5e5c): home 3 publishes three leaves;
+    home 2, of another group, a holder of them, declared for reading; the holder's label sum (6)
+    and first entry (home 3's first leaf, which binds its OID) at home 2, its own holder declared
+    so that its closure covers home 3's leaves and read undeclared for firstOf:, which sends to the
+    holder alone; the same at home 3, the holder declared, its entries home 3's own; a holder of
+    the holder at home 3, whose sum and first entry are the leaves' at home 2; the leaves' sum and
+    the first leaf's label through their closure; as queries, the holder's sum and first entry,
+    and publishHolderOf: itself (mutationRequiresRequest, after its read)."""
+    two_shops(g)
+    root, leaf = leaves(g, 3, "leaves-1", 3)
+    held = holder_of(g, 2, "hold-1", root, declares(root))
+    s2(g, 2, "sum-1", "sumOfLabelsIn:", [ref(held)], ok(6), declares(held))
+    s2(g, 2, "first-1", "firstOf:", [ref(held)], ok(ref(leaf[0])))
+    s2(g, 2, "label-1", "labelOf:", [ref(held)], ok("holder"))
+    s2(g, 3, "sum-2", "sumOfLabelsIn:", [ref(held)], ok(6), declares(held))
+    s2(g, 3, "first-2", "firstOf:", [ref(held)], ok(ref(leaf[0])), declares(held))
+    twice = holder_of(g, 3, "hold-2", held, declares(held))
+    s2(g, 2, "sum-3", "sumOfLabelsIn:", [ref(twice)], ok(6), declares(twice))
+    s2(g, 2, "first-3", "firstOf:", [ref(twice)], ok(ref(leaf[0])), declares(twice))
+    s2(g, 2, "sum-4", "sumOfLabelsIn:", [ref(root)], ok(6), declares(root))
+    s2(g, 2, "label-2", "labelOf:", [ref(leaf[0])], ok(1), declares(root))
+    q_read(g, 3, "q-1", s2_query(g, 3, "sumOfLabelsIn:", [ref(held)], declares(held)), 6)
+    q_read(g, 2, "q-2", s2_query(g, 2, "firstOf:", [ref(held)]), ref(leaf[0]))
+    q_fail(g, 2, "q-3", s2_query(g, 2, "publishHolderOf:", [ref(root)], declares(root)), MRR)
+
+
+@fixture3
+def a_v4_shop_2_holder_and_link_refusals(g: Group):
+    """§1.1.3, §1.1.4's table, §1.2 rules 5 and 7, for the publications of slices 5e5c and 5e6:
+    publishHolderOf: home 3's catalogue undeclared (9) and declared for testing alone (9: a read
+    of a deeply immutable object), and home 3's root declared for reading or testing alone (3);
+    publishLink:holding: home 3's root declared for testing, staged mutable (4), and the
+    undeclared catalogue (9); as queries, publishHolderOf: the declared root (3), publishLeaves:
+    and publishLink:holding: nil (mutationRequiresRequest); and publishHolderOf: X of home 3,
+    declared and never given out, NotYetPublished on home 3's observation."""
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    root3 = g.homes[3].root
+    s2(g, 2, "h-1", "publishHolderOf:", [ref(cat)], rej(9, cat))
+    s2(g, 2, "h-2", "publishHolderOf:", [ref(cat)], rej(9, cat), declares(cat, "test"))
+    s2(g, 2, "h-3", "publishHolderOf:", [ref(root3)], rej(3, root3), declares(root3))
+    s2(g, 2, "h-4", "publishHolderOf:", [ref(root3)], rej(3, root3), declares(root3, "test"))
+    s2(g, 2, "l-1", "publishLink:holding:", [5, ref(root3)], rej(4, root3),
+       declares(root3, "test"))
+    s2(g, 2, "l-2", "publishLink:holding:", [5, ref(cat)], rej(9, cat))
+    q = s2_query(g, 2, "publishHolderOf:", [ref(root3)], declares(root3))
+    q_fail(g, 2, "q-1", q, failed(3, root3))
+    q_fail(g, 2, "q-2", s2_query(g, 2, "publishLeaves:", [2]), MRR)
+    q_fail(g, 2, "q-3", s2_query(g, 2, "publishLink:holding:", [1, None]), MRR)
+    x = oid_at(3, 900)
+    k = key("erin", 8, "nyp-1")
+    b = binding3("publishHolderOf:", [ref(x)], g.homes[2].root, declares(x))
+    g.invoke(2, "erin", 2, "nyp-1", "request", k, b)
+    _, p = g.publication(3)
+    g.complete(2, k, b, ("rejected", 10, [ref(x), 3, p]))
+    g.reply(2, "nyp-1", g.resp(2, k))
+
+
+@fixture3
+def r_v4_shop_2_sum_along_links_contradicted(g: Group):
+    """shop-2's publishLink:holding:: sumAlong: a chain of three links alternating between homes
+    2 and 3 recorded 7; its labels sum to 6."""
+    two_shops(g)
+    last = links(g, 3)[-1]
+    g.mark("reject", s2(g, 3, "along-1", "sumAlong:", [ref(last)], ok(7), declares(last)))
+
+
+@fixture3
+def r_v4_shop_2_holder_first_its_own(g: Group):
+    """shop-2's publishHolderOf:: firstOf: the holder answers an OID that the holder's own
+    publication published; the format: "firstOf: it answers x's first entry", an object that
+    home 3's publication of the leaves published (§1.1.1: an object has one OID)."""
+    two_shops(g)
+    root, _ = leaves(g, 3, "leaves-1", 2)
+    oids = alloc(g, 2, 2)
+    s2(g, 2, "hold-1", "publishHolderOf:", [ref(root)], ok(ref(oids[0])), declares(root),
+       published=oids)
+    g.mark("reject", s2(g, 2, "first-1", "firstOf:", [ref(oids[0])], ok(ref(oids[1]))))
+
+
+@fixture3
+def r_v4_shop_2_link_holding_mutable_committed(g: Group):
+    """§1.1.3 'The frozen graph must be closed over immutable objects': publishLink:holding: home
+    3's root, declared for testing and staged mutable, committed; it is ImmutabilityViolation
+    (4)."""
+    two_shops(g)
+    root3 = g.homes[3].root
+    o = alloc(g, 2, 1)[0]
+    seq = s2(g, 2, "l-1", "publishLink:holding:", [1, ref(root3)], ok(ref(o)),
+             declares(root3, "test"), published=[o])
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v4_shop_2_holder_of_mutable_recorded_4(g: Group):
+    """§1.1.4, the format's publishHolderOf: ("its outcomes are the reads'"): a holder of home 3's
+    root, declared for reading, recorded ImmutabilityViolation; reading a declared mutable object
+    of another home is CrossHomeTransaction (3)."""
+    two_shops(g)
+    root3 = g.homes[3].root
+    seq = s2(g, 2, "h-1", "publishHolderOf:", [ref(root3)], rej(4, root3), declares(root3))
+    g.mark("reject", seq)
+
+
 def m_v2_invocation_home(h: Hist):
     """The reader: a field of version 3, an invocation's home, in a version 2 history."""
     h.version = 2
